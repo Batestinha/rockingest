@@ -42,7 +42,10 @@ export function FactRows(props:Props){
         {fact.approval?<details className="fact-approval"><summary>{t('Approval history')}</summary><a href={`?view=source&source=${workspace.sourceId}&document=${fact.approval.documentId}`}>{t('Original approval source version')}</a></details>:null}
       </div>
       {Object.hasOwn(fact,'previousValue')?<Typography.Text type="secondary">{t('Previously:')} {valueText(fact.previousValue)}</Typography.Text>:null}
-      {fact.verificationNote?<Typography.Paragraph className="fact-verification-note">{fact.verificationNote}</Typography.Paragraph>:null}
+      {fact.verificationNote?<Typography.Paragraph className="fact-verification-note">{t(fact.verificationNote)}</Typography.Paragraph>:null}
+      {fact.alternatives?.length?<details><summary>{t('Other source versions')}</summary>{fact.alternatives.map((variant,index)=><div key={index}>
+        <Tag>{workspace.pages.find(p=>p.id===variant.citation.pageId)?.language?.toUpperCase()} · {t('Page {0}',variant.citation.pageNumber)}</Tag>
+        <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{valueText(variant.value)}</Typography.Paragraph></div>)}</details>:null}
     </div>;
   };
   return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{subjects.map(subject=>{

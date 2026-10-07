@@ -27,3 +27,11 @@ test('letters extend after z and mentions distinguish rows, subjects and populat
   assert.equal(factReference(data,'@9'),null);
   assert.deepEqual(promptMentions('Compare @1, (@2B), @2b and @27aa. Ignore name@3.com and @@4.'),['@1','@2b','@27aa']);
 });
+test('explicit web place groups use exact page membership without swallowing intervening pages',()=>{
+  const data=workspace([{...row('one',[1,5],1),groupKey:'place'}, {...row('two',[3],2),groupKey:'other'}]);
+  data.reviewGroups=[{key:'place',title:'Guincho',pageIds:['page-5','page-1'],order:0},
+    {key:'other',title:'Other place',pageIds:['page-2','page-3','page-4'],order:1}];
+  const groups=reviewPageGroups(data);
+  assert.deepEqual(groups.map(g=>g.pageIds),[['page-5','page-1'],['page-2','page-3','page-4']]);
+  assert.deepEqual(groups.map(g=>g.subjects.map(s=>s.key)),[['one'],['two']]);
+});

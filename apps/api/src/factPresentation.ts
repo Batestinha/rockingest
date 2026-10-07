@@ -152,11 +152,12 @@ export function textHeight(page:Row):number|null{
 }
 export function presentWorkspace<T extends FactWorkspace>(workspace:T):T{
   const pageIds=new Set(workspace.pages.map(p=>p.id));
+  const pageOrder=new Map(workspace.pages.map(p=>[p.id,p.reviewOrder??p.pageNumber]));
   const readingPosition=(location:NonNullable<ReviewFact['sourceLocations']>[number])=>{
     const rotation=workspace.pages.find(page=>page.id===location.pageId)?.presentation?.rotation;
     const box=location.boxes[0];
     const order=!box?location.order:rotation===90?[box.x,1-box.y-box.height]:rotation===180?[1-box.y-box.height,1-box.x-box.width]:rotation===270?[1-box.x-box.width,box.y]:location.order;
-    return {pageNumber:location.pageNumber,order};
+    return {pageNumber:pageOrder.get(location.pageId)??location.pageNumber,order};
   };
   const position=(row:FactWorkspace['subjects'][number])=>{
     // A shared sector/header citation must not move all its route rows above
@@ -167,6 +168,8 @@ export function presentWorkspace<T extends FactWorkspace>(workspace:T):T{
       .filter(location=>pageIds.has(location.pageId)).map(readingPosition).sort((a,b)=>a.pageNumber-b.pageNumber||compare(a.order,b.order))[0];
   };
   workspace.subjects.sort((a,b)=>{
+    if(workspace.reviewGroups?.length){const groups=workspace.reviewGroups;const groupOrder=(key:string|undefined)=>groups.find(g=>g.key===key)?.order??groups.length;
+      const difference=groupOrder(a.groupKey)-groupOrder(b.groupKey);if(difference)return difference;}
     const left=position(a),right=position(b);
     return left&&right?left.pageNumber-right.pageNumber||compare(left.order,right.order):left?-1:right?1:0;
   });
@@ -176,6 +179,7 @@ export function presentWorkspace<T extends FactWorkspace>(workspace:T):T{
   const fields=[...preferred.filter(field=>encountered.includes(field)),...encountered.filter(field=>!preferred.includes(field))];
   workspace.columns=['$subject',...fields].map((field,index)=>({field,letter:columnLetter(index)}));
   workspace.reviewRevision=evidenceHash({runId:workspace.runId,columns:workspace.columns,
+    ...(workspace.reviewGroups?{reviewGroups:workspace.reviewGroups}:{}),
     rows:workspace.subjects.map(subject=>({key:subject.key,facts:subject.facts.map(fact=>[fact.key,fact.factSha256,fact.citation.evidenceSha256])}))});
   return workspace;
 }

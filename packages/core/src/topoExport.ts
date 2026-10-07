@@ -51,7 +51,7 @@ function validateExport(artifact:Omit<z.infer<typeof TopoExportBaseSchema>,'sche
 }
 const TopoExportV1Schema=TopoExportBaseSchema.superRefine(validateExport);
 
-export const TopoExportV2Schema=TopoExportBaseSchema.extend({
+const TopoExportV2BaseSchema=TopoExportBaseSchema.extend({
   schemaVersion:z.literal('rockingest.topo-export.v2'),
   independentReceipt:z.object({schemaVersion:z.literal(1),jobId:Id,sourceEvidenceSha256:Hash,
     sourceSha256:Hash,runSha256:Hash,inventorySha256:Hash,recordsSha256:Hash,censusSha256:Hash,
@@ -62,7 +62,8 @@ export const TopoExportV2Schema=TopoExportBaseSchema.extend({
   imageAssessments:z.array(z.object({pageId:Id,imageSha256:Hash,regionKey:z.string(),
     decision:z.enum(['cited_labels','no_route_labels','unresolved','unlinked_labels']),labels:z.array(z.string()),
     sourcePassId:Id.nullable(),humanCorrectionId:Id.optional(),sourceAssetSha256:Hash.optional()}).strict())
-}).superRefine((artifact,ctx)=>{
+});
+function validateIndependent(artifact:z.infer<typeof TopoExportV2BaseSchema>,ctx:z.RefinementCtx){
   validateExport(artifact,ctx);
   if(artifact.independentReceipt.sourceEvidenceSha256!==artifact.source.evidenceSha256||
     artifact.independentReceipt.sourceSha256!==artifact.source.sha256||
@@ -85,8 +86,27 @@ export const TopoExportV2Schema=TopoExportBaseSchema.extend({
       ctx.addIssue({code:'custom',message:'Image assessments contradict export readiness or repeat a region'});
     regionKeys.add(key);
   }
+}
+export const TopoExportV2Schema=TopoExportV2BaseSchema.superRefine(validateIndependent);
+export const TopoExportV3Schema=TopoExportV2BaseSchema.extend({
+  schemaVersion:z.literal('rockingest.topo-export.v3'),
+  independentReceipt:TopoExportV2BaseSchema.shape.independentReceipt.extend({
+    recipe:z.literal('web-semantic-review-v1'),contextSha256:Hash,
+    context:z.array(z.object({key:Hash,sourceUnitKey:Hash,pageId:Id,
+      kind:z.enum(['description','history','narrative']),heading:z.string(),text:z.string(),verified:z.boolean()}).strict())
+  }).strict()
+}).superRefine((artifact,ctx)=>{
+  validateIndependent({...artifact,schemaVersion:'rockingest.topo-export.v2'},ctx);
+  const units=new Map(artifact.inventory.units.map(unit=>[unit.key,unit])),seen=new Set<string>();
+  for(const passage of artifact.independentReceipt.context){
+    const unit=units.get(passage.sourceUnitKey);
+    if(!unit||unit.kind!=='text_region'||unit.pageId!==passage.pageId||unit.rawText!==passage.text||
+      seen.has(passage.sourceUnitKey)||artifact.verification.ready&&!passage.verified)
+      ctx.addIssue({code:'custom',message:'Web context must cite a unique retained text region and support export readiness'});
+    seen.add(passage.sourceUnitKey);
+  }
 });
 
-export const TopoExportArtifactSchema=z.union([TopoExportV1Schema,TopoExportV2Schema]);
+export const TopoExportArtifactSchema=z.union([TopoExportV1Schema,TopoExportV2Schema,TopoExportV3Schema]);
 
 export type TopoExportArtifact=z.infer<typeof TopoExportArtifactSchema>;

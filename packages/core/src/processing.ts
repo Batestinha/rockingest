@@ -83,6 +83,8 @@ export const FactApprovalSchema=z.object({id:z.string().uuid(),actorUserId:z.str
   kind:z.enum(['fact_decision','topo_export'])}).strict();
 export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:FactValueSchema,
   factSha256:z.string().regex(/^[a-f0-9]{64}$/u),citation:FactCitationSchema,
+  supportingCitations:z.array(FactCitationSchema).max(500).optional(),
+  alternatives:z.array(z.object({value:FactValueSchema,citation:FactCitationSchema}).strict()).max(100).optional(),
   decision:z.enum(['pending','approved','rejected','corrected']),reviewerUserId:z.string().uuid().nullable(),
   approval:FactApprovalSchema.nullable(),removed:z.boolean().default(false),verificationNote:z.string().nullable().default(null),
   sourceLocations:z.array(z.object({pageId:z.string().uuid(),pageNumber:z.number().int(),
@@ -91,6 +93,7 @@ export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:Fa
   repairId:z.string().uuid().optional(),
   previousValue:z.unknown().optional(),uncertain:z.boolean(),ready:z.boolean()}).strict();
 export const ReviewSubjectSchema=z.object({key:z.string(),kind:z.string(),name:z.string(),section:z.string(),
+  groupKey:z.string().optional(),placeKey:z.string().optional(),
   rowNumber:z.number().int().positive().optional(),
   facts:z.array(ReviewFactSchema),ready:z.boolean(),waitingReason:z.string().nullable()}).strict();
 export const PagePresentationSchema=z.object({version:z.literal('review-page-presentation-v1'),
@@ -103,9 +106,13 @@ export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId
   runId:z.string().uuid().nullable(),displayName:z.string(),status:z.enum(['ready_for_review','processing','approved']),
   activity:z.string(),processing:z.boolean(),pendingFacts:z.number().int(),nextCheckAt:z.string().datetime({offset:true}).nullable(),
   reviewRevision:z.string().optional(),columns:z.array(z.object({letter:z.string(),field:z.string()}).strict()).optional(),
+  reviewGroups:z.array(z.object({key:z.string(),title:z.string(),pageIds:z.array(z.string().uuid()),order:z.number().int()}).strict()).optional(),
+  context:z.array(z.object({key:z.string(),groupKey:z.string(),kind:z.enum(['description','history','narrative']),
+    heading:z.string(),text:z.string(),citation:FactCitationSchema,verified:z.boolean()}).strict()).optional(),
   feedback:z.array(z.object({id:z.string().uuid(),prompt:z.string(),state:z.string(),summary:z.string().nullable(),
     createdAt:z.string(),targetKeys:z.array(z.string())}).strict()).optional(),
   subjects:z.array(ReviewSubjectSchema),pages:z.array(z.object({id:z.string().uuid(),pageNumber:z.number().int(),
+    title:z.string().optional(),language:z.string().optional(),role:z.string().optional(),reviewOrder:z.number().int().optional(),
     width:z.number().nullable().optional(),height:z.number().nullable().optional(),textHeight:z.number().nullable().optional(),
     presentation:PagePresentationSchema.nullable().optional(),
     text:z.string(),imageUrl:z.string().nullable(),sourceUrl:z.string().nullable()}).strict()),

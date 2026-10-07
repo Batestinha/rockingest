@@ -18,7 +18,16 @@ export function factReference(workspace:FactWorkspace,token:string):{subject:Sou
   const fact=subject.facts.find(item=>item.field===column.field);
   return fact?{subject,facts:[fact],field:column.field}:null;
 }
-export function reviewPageGroups(workspace:FactWorkspace):{key:string;pageIds:string[];pageNumbers:number[];subjects:SourceFactSubject[]}[]{
+export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:string;pageIds:string[];pageNumbers:number[];subjects:SourceFactSubject[]}[]{
+  if(workspace.reviewGroups?.length){
+    // Web groups have exact membership. A translation citation must never join
+    // every intervening capture page as a printed PDF span would.
+    const groups=workspace.reviewGroups.map(group=>({...group,pageNumbers:group.pageIds.map(id=>workspace.pages.find(p=>p.id===id)?.pageNumber).filter((n):n is number=>n!==undefined),
+      subjects:workspace.subjects.filter(s=>s.groupKey===group.key)}));
+    const unmatched=workspace.subjects.filter(s=>!groups.some(g=>g.subjects.includes(s)));
+    if(unmatched.length)groups.push({key:'unlocated',title:'Unlocated evidence',order:groups.length,pageIds:[],pageNumbers:[],subjects:unmatched});
+    return groups;
+  }
   const pages=[...workspace.pages].sort((a,b)=>a.pageNumber-b.pageNumber);
   const indices=new Map(pages.map((page,index)=>[page.id,index]));
   const joins=new Set<number>();

@@ -2,6 +2,8 @@ import {z} from 'zod';
 import {evidenceHash} from './evidenceReviewStore.js';
 import {type SourceUnit,type TopoIssue,type TopoPage,type TopoRecord} from './topoRecords.js';
 import {matchesRenderedHtmlNote} from './topoHtmlText.js';
+import {WebSemanticSchema,verifyWebSemantics,type WebContextPassage} from './webSemantics.js';
+import {WEB_REVIEW_RECIPE,type WebSourceContext} from './webSourceContext.js';
 
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Id=z.string().uuid();
@@ -9,11 +11,11 @@ const Fields=z.record(z.unknown());
 const Region=z.object({regionKey:z.string().min(1),decision:z.enum(['cited_labels','no_route_labels','unlinked_labels','unresolved']),
   labels:z.array(z.string())}).strict();
 const Extraction=z.object({observations:z.array(z.object({sourceUnitKey:Hash,kind:z.string().min(1),
-  fields:Fields}).strict()),imageRegions:z.array(Region)}).strict();
+  fields:Fields}).strict()),imageRegions:z.array(Region),semantics:WebSemanticSchema.optional()}).strict();
 const Census=z.object({rows:z.array(z.object({ordinal:z.number().int().nonnegative(),fields:Fields}).strict()),
   headings:z.array(z.string()),notes:z.array(z.object({heading:z.string(),text:z.string()}).strict()),
-  imageRegions:z.array(Region)}).strict();
-const Envelope=z.object({schemaVersion:z.literal(1),pageId:Id,sourceEvidenceSha256:Hash,
+  imageRegions:z.array(Region),semantics:WebSemanticSchema.optional()}).strict();
+const Envelope=z.object({schemaVersion:z.union([z.literal(1),z.literal(2)]),recipe:z.string().optional(),contextSha256:Hash.optional(),pageId:Id,sourceEvidenceSha256:Hash,
   sourceSha256:Hash,runSha256:Hash,
   inventorySha256:Hash,imageSha256:Hash,result:z.unknown()}).strict();
 export interface TopoModelPass { id:string;source_page_id:string;pass_kind:string;pass_number:number;
@@ -135,6 +137,10 @@ export function planTopoDiscrepancyRetry(issues:readonly TopoIssue[],units:reado
   const byPage=new Map<string,{extraction:TopoIssue[];source_census:TopoIssue[]}>();
   for(const issue of issues) {
     if(!issue.pageId)continue;
+    if(issue.code==='source_census_semantics'){
+      const page=byPage.get(issue.pageId)??{extraction:[],source_census:[]};
+      page.extraction.push(issue);page.source_census.push(issue);byPage.set(issue.pageId,page);continue;
+    }
     const kind=extractionCodes.has(issue.code)?'extraction':
       issue.code.startsWith('source_census_')||['census_record_difference','duplicate_census_row'].includes(issue.code)
         ?'source_census':null;
@@ -154,14 +160,18 @@ export function planTopoDiscrepancyRetry(issues:readonly TopoIssue[],units:reado
 export function compareTopoPasses(input:{units:readonly SourceUnit[];records:TopoRecord[];pages:readonly TopoPage[];
   passes:readonly TopoModelPass[];sourceEvidenceSha256:string;inventorySha256:string;
   sourceSha256:string;runSha256:string;
-  imageSha256ByPage:Readonly<Record<string,string>>}):{
+  imageSha256ByPage:Readonly<Record<string,string>>;webContext?:WebSourceContext}):{
     issues:TopoIssue[];assessments:TopoImageAssessment[];censusSha256:string;records:TopoRecord[];
-    confirmedEmptyPageIds:string[]
+    confirmedEmptyPageIds:string[];context:WebContextPassage[]
   } {
   const issues:TopoIssue[]=[];
   const assessments:TopoImageAssessment[]=[];
   const censusOutputs:unknown[]=[];
   const confirmedEmptyPageIds:string[]=[];
+  const context:WebContextPassage[]=[];
+  const dispositions=new Map<string,{pageId:string;key:string;sha256:string}>();
+  const semantic=Boolean(input.webContext);
+  if(input.webContext)issues.push(...input.webContext.issues);
   const byUnit=new Map(input.units.map(unit=>[unit.key,unit]));
   const records=input.records.map(record=>({...record,fields:{...record.fields},citations:{...record.citations}}));
   for(const page of input.pages) {
@@ -185,7 +195,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
       const envelope=Envelope.safeParse(pass.output_json);
       // Retained pre-migration passes keep their source proof. Every new pass
       // carries a provider-independent controller receipt checked by SQL.
-      if(!envelope.success||!pass.model||pass.agent_call_id&&pass.controller_verified!==true||
+      if(!envelope.success||semantic&&(envelope.data.schemaVersion!==2||envelope.data.recipe!==WEB_REVIEW_RECIPE||envelope.data.contextSha256!==input.webContext!.sha256)||!pass.model||pass.agent_call_id&&pass.controller_verified!==true||
         pass.source_evidence_sha256!==input.sourceEvidenceSha256||
         pass.source_sha256!==input.sourceSha256||pass.run_sha256!==input.runSha256||
         pass.inventory_sha256!==input.inventorySha256||
@@ -228,6 +238,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         // parser's named projection. Infer absent named fields only after all
         // ordered displayed cells match; an explicit conflicting value still fails.
         const observedFields=unit.columns?{...record.fields,...seen[0]!.fields}:seen[0]!.fields;
+        if(semantic&&unit.columns)for(const field of ['areaName','sectorName'])observedFields[field]=seen[0]!.fields[field];
         for(const field of comparableFields) {
           const expected=record.fields[field];
           if(expected===undefined)continue;
@@ -290,6 +301,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         // already blocking above; it must not invent missing normalized-field
         // differences. Explicit normalized fields still override and compare.
         const observedFields=unit.columns?{...record.fields,...entry.fields}:entry.fields;
+        if(semantic&&unit.columns)for(const field of ['areaName','sectorName'])observedFields[field]=entry.fields[field];
         for(const field of comparableFields)if(record.fields[field]!==undefined&&
           !(unit.columns?sameDisplayField(observedFields[field],record.fields[field]):
             samePdfField(field,observedFields[field],record.fields[field])))
@@ -306,7 +318,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         byUnit.get(record.sourceUnitKey)?.pageId===page.id);
       const notes=noteRecords.map(record=>({heading:String(record.fields.heading??''),
           text:String(record.fields.text??'')}));
-      if(!(webPage?(sameDisplayNotes(census.notes,notes)||sameRenderedNotes(census.notes,noteRecords,page)):
+      if(!semantic&&!(webPage?(sameDisplayNotes(census.notes,notes)||sameRenderedNotes(census.notes,noteRecords,page)):
         same(census.notes,notes)))
         issues.push(issue('source_census_notes',page.id,'Access or safety notes differ from the independent source census'));
       const expectedRegions=pageUnits.filter(unit=>unit.kind==='image_region').map(unit=>String(unit.locator.imageRegionIndex));
@@ -375,8 +387,23 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         census.imageRegions.every(region=>region.decision==='no_route_labels'))
         confirmedEmptyPageIds.push(page.id);
     }
+    if(semantic){
+      const checked=verifyWebSemantics(page,pageUnits,extraction?.semantics,census?.semantics);
+      records.push(...checked.records);context.push(...checked.context);issues.push(...checked.issues);
+      for(const entry of checked.dispositions){
+        const unit=byUnit.get(entry.sourceUnitKey);if(!unit)continue;
+        const contextKey=evidenceHash({family:input.webContext!.pages.find(p=>p.pageId===page.id)?.familyKey,
+          heading:unit.fieldHints?.sectionHeading??'',text:displayText(unit.rawText)});
+        const sha256=evidenceHash({contextKind:entry.contextKind,notes:entry.notes.map(({rationale:_rationale,...note})=>({...note,text:displayText(note.text)})).sort((a,b)=>evidenceHash(a).localeCompare(evidenceHash(b)))});
+        const previous=dispositions.get(contextKey);
+        if(previous&&previous.sha256!==sha256){
+          issues.push(issue('source_census_semantics',page.id,'Repeated source prose has contradictory semantic dispositions',unit.key),
+            issue('source_census_semantics',previous.pageId,'Repeated source prose has contradictory semantic dispositions',previous.key));
+        }else dispositions.set(contextKey,{pageId:page.id,key:unit.key,sha256});
+      }
+    }
   }
-  return {issues,assessments,censusSha256:evidenceHash(censusOutputs),records,confirmedEmptyPageIds};
+  return {issues,assessments,censusSha256:evidenceHash(censusOutputs),records,confirmedEmptyPageIds,context};
 }
 
 export function citedImageLabelLinked(units:readonly SourceUnit[],records:readonly TopoRecord[],label:string):boolean {

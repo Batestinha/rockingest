@@ -61,3 +61,16 @@ test('v2 keeps the source-only receipt and image assessment bound to the exporte
   assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[
     {...unlinked,labels:[]}]}).success,false);
 });
+
+test('v3 context retains exact source text and cannot claim unverified or foreign passages',()=>{
+  const prose={key:'b'.repeat(64),pageId,pageNumber:1,kind:'text_region',rawText:'An account of the early climbers.',locator:{sectionKey:'history'}};
+  const passage={key:'c'.repeat(64),sourceUnitKey:prose.key,pageId,kind:'history',heading:'History',text:prose.rawText,verified:true};
+  const v3={...artifact,schemaVersion:'rockingest.topo-export.v3',inventory:{...artifact.inventory,units:[unit,prose]},
+    verification:{...artifact.verification,counts:{...artifact.verification.counts,units:2}},independentReceipt:{schemaVersion:1,
+      jobId:'00000000-0000-4000-8000-000000000005',sourceEvidenceSha256:hash,sourceSha256:hash,runSha256:hash,inventorySha256:hash,
+      recordsSha256:hash,censusSha256:hash,issues:[],recipe:'web-semantic-review-v1',contextSha256:hash,context:[passage]},imageAssessments:[]};
+  assert.equal(TopoExportArtifactSchema.safeParse(v3).success,true);
+  for(const changed of [{text:'An invented warning.'},{pageId:documentId},{sourceUnitKey:hash},{verified:false}])
+    assert.equal(TopoExportArtifactSchema.safeParse({...v3,independentReceipt:{...v3.independentReceipt,context:[{...passage,...changed}]}}).success,false);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v3,independentReceipt:{...v3.independentReceipt,context:[passage,passage]}}).success,false);
+});

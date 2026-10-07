@@ -1616,6 +1616,11 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
                     if isinstance(group.get("tableContext"), dict) and group["tableContext"]:
                         candidate.setdefault("normalized_payload", {})["tableContext"] = group["tableContext"]
                         candidate["raw_payload"]["tableContext"] = group["tableContext"]
+                        sector_name = group["tableContext"].get("subsector")
+                        if sector_name:
+                            candidate["raw_payload"]["sectorName"] = {"value": sector_name,
+                                "citations": candidate["source_citations"]}
+                            candidate["normalized_payload"]["sectorName"] = sector_name
                         if group["tableContext"].get("gradeVariants"):
                             candidate["raw_payload"].pop("gradeSystem", None)
                             candidate["normalized_payload"].pop("gradeSystem", None)
@@ -2143,8 +2148,13 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
     boulder_context = page_has_boulder_context(text)
     sector_list_context = page_has_sector_list_context(text)
     sector_header_crag_name = sector_list_header_crag_name(text)
+    is_web = isinstance(page.artifact, dict) and page.artifact.get("source", {}).get("kind") == "web_snapshot"
 
     for index, line in enumerate(lines):
+        # Web prose is classified with full context by two source-bound passes.
+        # A keyword or number in prose cannot establish a route, sector or note.
+        if is_web:
+            continue
         sector = extract_sector_candidate(job, page, line)
         if sector:
             candidates[sector["dedupe_key"]] = sector
@@ -2190,12 +2200,12 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
             candidates[route["dedupe_key"]] = route
 
-    for route in extract_reversed_pdf_table_candidates(job, page):
+    for route in ([] if is_web else extract_reversed_pdf_table_candidates(job, page)):
         existing = candidates.get(route["dedupe_key"])
         if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
             candidates[route["dedupe_key"]] = route
 
-    for route in extract_project_placeholder_boulder_candidates(job, page):
+    for route in ([] if is_web else extract_project_placeholder_boulder_candidates(job, page)):
         existing = candidates.get(route["dedupe_key"])
         if existing is None:
             candidates[route["dedupe_key"]] = route

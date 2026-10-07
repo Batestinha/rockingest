@@ -6,7 +6,7 @@ const arr = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const str = (value: unknown): string => typeof value === 'string' ? value : '';
 const norm = (value: unknown): string => str(value).normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase().replace(/\s+/gu, ' ').trim();
 
-export interface TopoPage { id: string; pageNumber: number; sourceUrl?: string | null; text?: string | null; artifact: unknown;
+export interface TopoPage { id: string; pageNumber: number; sourceUrl?: string | null; sourceTitle?:string|null; text?: string | null; artifact: unknown;
   imageStoragePath?: string | null; rawStoragePath?: string | null; rawSha256?: string | null; sourceMember?: string | null;
   rawHtmlBytes?:Buffer }
 export interface SourceUnit {
@@ -344,7 +344,7 @@ export function verifyTopoRecords(units: readonly SourceUnit[], records: readonl
   pages: readonly TopoPage[]; checkedAt?: string; verifiedPageRecordHashes?: Readonly<Record<string,string>>;
   pagesNeedingCorrection?: readonly string[]; independentSourceCheckPassed?: boolean;
   externalIssues?: readonly TopoIssue[]; assessedPageImages?: readonly string[];
-  confirmedEmptyPageIds?: readonly string[]
+  confirmedEmptyPageIds?: readonly string[]; semanticWebPageIds?:readonly string[]
 }): TopoReceipt {
   const issues:TopoIssue[]=[...(input.externalIssues??[])];
   if(!input.independentSourceCheckPassed)
@@ -432,6 +432,7 @@ export function verifyTopoRecords(units: readonly SourceUnit[], records: readonl
     if(records.filter(r=>r.sourceUnitKey===unit.key&&r.kind===unit.fieldHints?.placeKind).length!==1)
       issues.push({code:'missing_place_heading',sourceUnitKey:unit.key,message:'Place heading has no unique record'});
   for(const unit of units.filter(u=>u.kind==='text_region')) {
+    if(input.semanticWebPageIds?.includes(unit.pageId))continue;
     if(str(unit.fieldHints?.noteKind)!=='access_note') {
       const sectionIndex=Number(unit.locator.sectionIndex);
       const sourceSection=Number.isSafeInteger(sectionIndex)?
@@ -461,13 +462,18 @@ export function verifyTopoRecords(units: readonly SourceUnit[], records: readonl
     for(const [field,value] of Object.entries(record.fields)) {
       if(value===null||value===undefined||value===''||(Array.isArray(value)&&!value.length))continue;
       const cite=record.citations[field],citedUnit=cite?byKey.get(cite.sourceUnitKey):undefined;
-      if(!unit||!cite||!citedUnit||cite.pageId!==citedUnit.pageId||cite.sourceText!==citedUnit.rawText||evidenceHash(cite.locator)!==evidenceHash(citedUnit.locator))
+      const semanticSpan=Boolean(citedUnit&&cite&&input.semanticWebPageIds?.includes(citedUnit.pageId)&&
+        ['access_note','safety_note'].includes(record.kind)&&cite.locator.semanticRecipe==='web-semantic-review-v1'&&
+        Number.isSafeInteger(cite.locator.normalizedTextStart)&&Number.isSafeInteger(cite.locator.normalizedTextEnd)&&
+        str(citedUnit.rawText).normalize('NFC').replace(/[\s\u200b]+/gu,' ').trim().slice(Number(cite.locator.normalizedTextStart),Number(cite.locator.normalizedTextEnd))===cite.sourceText&&
+        evidenceHash(Object.fromEntries(Object.entries(cite.locator).filter(([key])=>!['normalizedTextStart','normalizedTextEnd','semanticRecipe'].includes(key))))===evidenceHash(citedUnit.locator));
+      if(!unit||!cite||!citedUnit||cite.pageId!==citedUnit.pageId||!semanticSpan&&(cite.sourceText!==citedUnit.rawText||evidenceHash(cite.locator)!==evidenceHash(citedUnit.locator)))
         issues.push({code:'invalid_field_citation',recordKey:record.key,field,message:'Field citation does not bind the exact source unit'});
       else if(['name','grade','firstAscent','sectorName','areaName','subsectorName','sectorNumber','heading','labelText'].includes(field)&&
         !(field==='name'&&record.fields.nameState==='source_placeholder'&&citedUnit.kind==='route_row'&&!citedUnit.columns)&&
         !norm(citedUnit.rawText).includes(norm(value)))
         issues.push({code:'unsupported_field_value',recordKey:record.key,field,message:'Field wording is absent from its cited source unit'});
-      else if(['description','text'].includes(field)&&['area','sector','access_note','safety_note'].includes(record.kind)&&str(value)!==citedUnit.rawText)
+      else if(['description','text'].includes(field)&&['area','sector','access_note','safety_note'].includes(record.kind)&&str(value)!==(semanticSpan?cite.sourceText:citedUnit.rawText))
         issues.push({code:'field_mismatch',recordKey:record.key,field,message:'Text field differs from cited source wording'});
     }
   }

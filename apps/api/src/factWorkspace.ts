@@ -5,6 +5,11 @@ import {storageSha256} from './topoRecordStore.js';
 import {citationLocations,presentWorkspace,textHeight} from './factPresentation.js';
 import {enqueueFactFeedback,resolveFeedback} from './factFeedback.js';
 import {factActivity,factActivityState} from './factActivity.js';
+import {webSourceContext} from './webSourceContextStore.js';
+import {WEB_REVIEW_RECIPE} from './webSourceContext.js';
+import {projectWebFacts,type RawFactSubject} from './webFactProjection.js';
+import type {TopoModelPass} from './topoSourceVerifier.js';
+import {enumerateTopoUnits} from './topoRecords.js';
 
 type Row=Record<string,any>;
 type Approval={id:string;actorUserId:string;documentId:string;factSha256:string;evidenceSha256:string;kind:'fact_decision'|'topo_export'};
@@ -19,6 +24,7 @@ const text=(value:unknown)=>typeof unwrap(value)==='string'?String(unwrap(value)
 const internalFields=new Set(['entityType','selectedValues','sourceColumns','tableContext','confidence','raw','citations',
   'sourceNameState','sourceBlankNameVerified','sourceLabelVerified','normalization','gradeState','nameState',
   'firstAscentState','descriptionState','labelState','sourcePageId','sourceUnitKey','extractionVersion','sourceContextText']);
+const webInternalFields=new Set(['parentAreaRecordKey','parentSectorRecordKey','temporalScope','subsectorName','webIdentityFamilyKey','webReviewGroupKey']);
 
 export async function factSource(client:EvidenceClient,id:string){
   const web=(await client.query(`SELECT id,display_name,start_url,next_check_at,monitoring_status,
@@ -111,10 +117,26 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
       WHERE v.decision_id=d.id ORDER BY created_at DESC,id DESC LIMIT 1)v ON true
     WHERE d.source_document_id=ANY($1::uuid[]) ORDER BY d.created_at DESC,d.id DESC`,[
       [...new Set([documentId,...versions.slice(versionIndex+1).map(version=>String(version.documentId))])]])).rows as Row[];
+  const webJob=source.kind==='web'?(await client.query(`SELECT * FROM topo_record_jobs WHERE ingestion_run_id=$1
+    ORDER BY created_at DESC,id DESC LIMIT 1`,[run.id])).rows[0] as Row|undefined:undefined;
+  const semanticWeb=source.kind==='web'&&(webJob?.input_json?.recipe===WEB_REVIEW_RECIPE||
+    !revision?.independent_receipt&&!revision?.approval_id&&pages.some(p=>p.artifact?.source?.kind==='web_snapshot'));
+  const topoPages=pages.map(page=>({id:String(page.id),pageNumber:Number(page.page_number),sourceUrl:page.source_url,
+    sourceTitle:page.source_title,text:page.text_content,artifact:page.presentation_artifact??page.artifact}));
+  const webContext=semanticWeb?await webSourceContext(client,String(run.id),String(document.sha256),topoPages):undefined;
+  const webPasses=semanticWeb&&webJob?(await client.query(`SELECT p.*,
+    (c.state='succeeded' AND c.job_id=p.job_id AND c.model=p.model AND c.task IN('topo_extraction','topo_verification')
+      AND receipt.output_sha256=p.agent_output_sha256) AS controller_verified
+    FROM topo_model_passes p LEFT JOIN agent_calls c ON c.id=p.agent_call_id
+    LEFT JOIN agent_attempt_receipts receipt ON receipt.call_id=c.id WHERE p.job_id=$1
+    ORDER BY p.source_page_id,p.pass_kind,p.pass_number`,[webJob.id])).rows as unknown as TopoModelPass[]:[];
+  const webProjection=webContext?projectWebFacts({pages:pages.map(page=>({...page,artifact:page.presentation_artifact??page.artifact})),context:webContext,passes:webPasses,
+    ...(webJob&&webJob.source_sha256===document.sha256?{job:webJob}:{})}):undefined;
   const independent=Boolean(revision?.independent_receipt);
   const factOrigins:Record<string,{jobId:string;unitKey:string}>={};
-  const rawSubjects:{key:string;kind:string;fields:Row;citations:Row;allCitations?:Row;page:Row;uncertain:boolean;legacy:Row|null;ready:boolean}[]=[];
-  if((independent||revision?.approval_id)&&list(revision?.records).length){
+  const rawSubjects:RawFactSubject[]=[];
+  if(webProjection)rawSubjects.push(...webProjection.subjects);
+  else if((independent||revision?.approval_id)&&list(revision?.records).length){
     for(const item of list(revision!.records)){
       const cited=record(item.citations),first=Object.values(cited).map(record).find(value=>value.pageId);
       const page=pageById.get(String(first?.pageId));if(!page)continue;
@@ -139,32 +161,50 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
         legacy:null,ready:page.verified===true});
     }
   }
+  const webMeaningSha256=webContext?evidenceHash({recipe:WEB_REVIEW_RECIPE,pages:webContext.pages.map(({order:_order,...page})=>page).sort((a,b)=>a.pageId.localeCompare(b.pageId))}):null;
+  const webCitation=(cited:Row,fallback:Row):ReviewFact['citation']=>{
+    const page=pageById.get(String(cited.pageId))??fallback,quote=String(cited.sourceText??cited.source_text??page.text_content??'').slice(0,16000);
+    const locator={...record(cited.locator??cited.sourceLocator),recipe:WEB_REVIEW_RECIPE,sourceContextSha256:webMeaningSha256};
+    return {sourceDocumentId:documentId,pageId:String(page.id),pageNumber:Number(page.page_number),sourceText:quote,locator,
+      evidenceSha256:evidenceHash({sourceSha256:document.sha256,pageInputSha256:page.input_sha256,quote,locator}),
+      imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null};
+  };
   const repeats=new Map<string,number>();for(const subject of rawSubjects)repeats.set(subject.key,(repeats.get(subject.key)??0)+1);
   const subjects:BoundSubject[]=rawSubjects.map((subject,index)=>{
     const ambiguous=(repeats.get(subject.key)??0)>1;
     const key=ambiguous?`${subject.key}:${index}`:subject.key;
-    const facts:BoundFact[]=Object.entries(subject.fields).filter(([field])=>!internalFields.has(field)).map(([field,raw])=>{
+    const facts:BoundFact[]=Object.entries(subject.fields).filter(([field])=>!internalFields.has(field)&&(!semanticWeb||!webInternalFields.has(field))).map(([field,raw])=>{
       const cited=record(subject.citations[field]??Object.values(subject.citations)[0]);
       const quote=String(cited.sourceText??cited.source_text??subject.page.text_content??'').slice(0,16000);
       const locator=record(cited.locator??cited.sourceLocator??cited.boundingBox);
-      const evidenceSha256=evidenceHash({sourceSha256:document.sha256,pageInputSha256:subject.page.input_sha256,
+      let evidenceSha256=evidenceHash({sourceSha256:document.sha256,pageInputSha256:subject.page.input_sha256,
         quote,locator,contextSha256:subject.page.context_sha256??null});
-      const citation={sourceDocumentId:documentId,pageId:String(subject.page.id),pageNumber:Number(subject.page.page_number),sourceText:quote,
+      let citation:ReviewFact['citation']={sourceDocumentId:documentId,pageId:String(subject.page.id),pageNumber:Number(subject.page.page_number),sourceText:quote,
         locator,evidenceSha256,imageUrl:subject.page.image_storage_path?`/api/workspace/v1/source-pages/${subject.page.id}/image`:null};
+      const supportingCitations=semanticWeb?list(subject.allCitations?.[field]).filter(c=>evidenceHash(c)!==evidenceHash(cited)).map(c=>webCitation(c,subject.page)):[];
+      const alternatives=(subject.alternatives?.[field]??[]).map(a=>({value:a.value,citation:webCitation(a.citation,subject.page)}));
+      if(semanticWeb){
+        const primary=webCitation(cited,subject.page);
+        const locator={...primary.locator,supportingCitations,sourceVariants:alternatives};
+        evidenceSha256=evidenceHash({primaryEvidenceSha256:primary.evidenceSha256,supportingCitations,alternatives});
+        citation={...primary,locator,evidenceSha256};
+      }
       let value=unwrap(raw)??null;
-      const sourceUncertain=subject.uncertain||ambiguous;
       const latest=decisions.find(decision=>decision.subject_key===key&&decision.field_name===field&&decision.source_document_id===documentId);
       const correction=decisions.find(decision=>decision.subject_key===key&&decision.field_name===field&&
         decision.source_document_id===documentId&&decision.decision==='corrected'&&decision.evidence_sha256===evidenceSha256)??null;
       if(correction)value=correction.value_json;
+      const unresolvedSector=semanticWeb&&field==='sectorName'&&!value&&Boolean(subject.fields.sourceScope);
+      const sourceUncertain=subject.uncertain||ambiguous||alternatives.length>0||unresolvedSector;
       const uncertain=sourceUncertain||correction?.supported===false;
       const factSha256=factBinding(key,field,value,citation,uncertain);
-      if(!correction&&independent&&typeof revision?.independent_receipt?.jobId==='string'&&typeof cited.sourceUnitKey==='string')
-        factOrigins[`${key}/${field}`]={jobId:revision.independent_receipt.jobId,unitKey:cited.sourceUnitKey};
+      const originJob=semanticWeb?webJob?.id:revision?.independent_receipt?.jobId;
+      if(!correction&&typeof originJob==='string'&&typeof cited.sourceUnitKey==='string')
+        factOrigins[`${key}/${field}`]={jobId:originJob,unitKey:cited.sourceUnitKey};
       const ready=subject.ready&&(!correction||correction.verified_evidence_sha256===evidenceSha256);
       const exact=latest&&latest.fact_sha256===factSha256&&latest.evidence_sha256===evidenceSha256?latest:null;
       const previous=decisions.find(decision=>decision.subject_key===key&&decision.field_name===field&&decision.decision==='approved');
-      const carried=ready&&!uncertain&&previous&&evidenceHash(previous.value_json)===evidenceHash(value)?previous:null;
+      const carried=ready&&!uncertain&&previous&&(!semanticWeb||previous.evidence_sha256===evidenceSha256)&&evidenceHash(previous.value_json)===evidenceHash(value)?previous:null;
       const legacy=ready&&subject.legacy&&!uncertain&&evidenceHash(field==='kind'?subject.legacy.record.kind:
         unwrap(record(subject.legacy.record.fields)[field])??null)===evidenceHash(value)&&
         evidenceHash(record(subject.legacy.record.citations)[field]??null)===evidenceHash(subject.citations[field]??null)?subject.legacy:null;
@@ -174,15 +214,17 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
         evidenceSha256:String(accepted.evidence_sha256),kind:'fact_decision'}:legacy&&legacy.actor?{
           id:String(legacy.id),actorUserId:String(legacy.actor),documentId,kind:'topo_export',factSha256,evidenceSha256}:null;
       return {key:`${key}/${field}`,field,value,factSha256,citation,ready,
+        ...(semanticWeb?{supportingCitations,alternatives}:{}),
         sourceLocations:citationLocations(subject.allCitations?.[field]??cited,subject.page,pageById),
         uncertain,
         decision:exact?.decision==='rejected'?'rejected':approval?'approved':correction?'corrected':'pending',
-        removed:false,verificationNote:correction?.supported===false?`The corrected value is not supported by the cited source. ${String(correction.rationale??'Review its evidence.')}`:null,
+        removed:false,verificationNote:correction?.supported===false?`The corrected value is not supported by the cited source. ${String(correction.rationale??'Review its evidence.')}`:alternatives.length?'Source versions contain different wording or values. Review all cited variants.':unresolvedSector?'The retained links do not establish one sector for this row. Its printed table heading is preserved as source scope.':null,
         reviewerUserId:approval?.actorUserId??null,approval,
         ...(previous&&evidenceHash(previous.value_json)!==evidenceHash(value)?{previousValue:previous.value_json}:{})};
     });
     return {key,kind:subject.kind,name:text(subject.fields.name)||text(subject.fields.heading)||text(subject.fields.label)||`${subject.kind.replace(/_/gu,' ')} ${index+1}`,
-      section:`${text(subject.fields.sectorName)||text(subject.fields.areaName)||'Source'} · Page ${subject.page.page_number}`,facts,
+      section:semanticWeb?text(subject.fields.sectorName)||text(subject.fields.sourceScope)||text(subject.fields.areaName)||webContext?.groups.find(g=>g.key===subject.groupKey)?.title||'Source':`${text(subject.fields.sectorName)||text(subject.fields.areaName)||'Source'} · Page ${subject.page.page_number}`,facts,
+      ...(subject.groupKey?{groupKey:subject.groupKey}:{}),...(subject.placeKey?{placeKey:subject.placeKey}:{}),
       ready:facts.length>0&&facts.every(fact=>fact.ready),waitingReason:facts.some(fact=>!fact.ready)?'Verification is underway':null};
   });
   if(source.kind==='web'&&options.includeRemoved!==false){
@@ -251,16 +293,24 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
   const sections=new Map<string,boolean>();for(const subject of subjects)sections.set(subject.section,(sections.get(subject.section)??true)&&subject.ready);
   for(const subject of subjects)if(!sections.get(subject.section)){subject.ready=false;for(const fact of subject.facts)fact.ready=false;}
   const state=await factActivityState(client,String(run.id));
+  if(semanticWeb)state.jobs=state.jobs.filter(job=>job.kind==='topo');
   state.paused=state.paused||source.paused||run.cycle_state==='suspended';
   const pending=subjects.flatMap(subject=>subject.facts).filter(fact=>fact.decision==='pending'||fact.decision==='corrected');
   const processing=feedback.some(item=>['queued','repairing','verifying'].includes(item.state))||(requestedDocumentId?false:source.capturing)||state.jobs.length>0||
-    run.status!=='completed'||pages.length!==Number(run.page_count)||pages.some(page=>!page.verified)||pending.some(fact=>!fact.ready);
+    run.status!=='completed'||pages.length!==Number(run.page_count)||(webProjection?webProjection.verifiedGroupKeys.length!==webContext!.groups.length:pages.some(page=>!page.verified))||pending.some(fact=>!fact.ready);
   const readyCount=pending.filter(fact=>fact.ready).length;
   const deliveries=(await client.query(`SELECT id,state,error_code AS "errorCode",receipt FROM approved_delivery_outbox
     WHERE source_document_id=$1 ORDER BY created_at DESC LIMIT 50`,[documentId])).rows as FactWorkspace['deliveries'];
+  const contextUnits=webProjection?new Map(enumerateTopoUnits(topoPages).map(u=>[u.key,u])):undefined;
+  const pagePresentation=new Map(webContext?.pages.map(page=>[page.pageId,{title:page.title,language:page.language,role:page.role,reviewOrder:page.order}]));
   return presentWorkspace({...empty,documentId,runId:String(run.id),sourceSha256:String(document.sha256),subjects,factOrigins,feedback,
+    ...(webContext?{reviewGroups:webContext.groups.map(group=>({...group,pageIds:[...new Set([...group.pageIds,
+      ...subjects.filter(s=>s.groupKey===group.key).flatMap(s=>s.facts.flatMap(f=>[f.citation.pageId,...f.supportingCitations?.map(c=>c.pageId)??[]]))])]})),context:(webProjection?.context??[]).map(passage=>({key:passage.key,
+      groupKey:webContext.pages.find(p=>p.pageId===passage.pageId)!.groupKey,kind:passage.kind,heading:passage.heading,text:passage.text,verified:passage.verified,
+      citation:webCitation({pageId:passage.pageId,sourceText:passage.text,locator:contextUnits?.get(passage.sourceUnitKey)?.locator??{}},pageById.get(passage.pageId)!)}))}:{}),
     processing,status:sourceReviewState(readyCount,processing),pendingFacts:pending.length,
     activity:factActivity(state,String(run.status),processing),pages:pages.map(page=>({id:String(page.id),pageNumber:Number(page.page_number),
+      ...pagePresentation.get(String(page.id)),
       width:page.width??null,height:page.height??null,textHeight:textHeight(page),presentation:PagePresentationSchema.safeParse(page.display_presentation).data??null,text:String(page.text_content??''),sourceUrl:page.source_url??null,imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null})),
     versions:versions.map(version=>({documentId:String(version.documentId),capturedAt:evidenceDate(version.capturedAt),
       current:version.documentId===source.documentId,approvedFacts:Number(version.approvedFacts)})),deliveries});

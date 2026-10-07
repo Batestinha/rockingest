@@ -190,8 +190,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       .map(column=>({value:`${subject.rowNumber}${column.letter}`,label:`@${subject.rowNumber}${column.letter} · ${subjectTitle(subject)} · ${column.field==='$subject'?t('Subject'):fieldLabel(column.field)}`}))
   ]).filter(option=>option.label.toLowerCase().includes(mentionSearch.toLowerCase())).slice(0,30):[];
   const invalidMentions=reject?promptMentions(prompt).filter(token=>!factReference(reject.workspace,token)):[];
-  const groupLabel=(item:typeof groups[number])=>item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
-    item.pageNumbers.length?t('Page {0}',item.pageNumbers[0]):t('Historical or unlocated evidence');
+  const groupLabel=(item:typeof groups[number])=>item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
+    item.pageNumbers.length?t('Page {0}',item.pageNumbers[0]):t('Historical or unlocated evidence'));
   const toggle=(keys:string[],checked:boolean)=>setSelected(current=>checked?[...new Set([...current,...keys])]:current.filter(key=>!keys.includes(String(key))));
   const decide=async(decision:'approved'|'rejected'|'corrected',single?:{subject:ReviewSubject;fact:ReviewFact},value?:unknown)=>{
     const workspace=decision==='rejected'?reject?.workspace:data;
@@ -241,6 +241,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     {...(!evidenceOpen?{onExpand:()=>setEvidenceOpen(true)}:{})}/>:null;
   const readyCount=data?.subjects.flatMap(s=>s.facts).filter(reviewable).length??0;
   const pagePending=group?.subjects.flatMap(s=>s.facts).filter(f=>['pending','corrected'].includes(f.decision)).length??0;
+  const sourceContext=data?.context?.filter(item=>item.groupKey===group?.key)??[];
   const activeIndex=visible.findIndex(s=>s.key===activeSubject?.key);
   const compactFact=activeFact??(activeSubject?(rowFields(activeSubject).primary.find(f=>['text','description','grade'].includes(f.field))??activeSubject.facts[0]):undefined);
   return <div className="fact-workspace" ref={screen}><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
@@ -261,6 +262,11 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {narrow?<Button onClick={()=>setEvidenceOpen(true)}>{t('View source')}</Button>:null}</div>
       {rowProps?<FactRows {...rowProps} subjects={visible}/>:<Spin/>}
       {data&&!visible.length?<Empty description={group?.subjects.length?t('No facts match these filters on this page.'):t('No extracted facts on this page.')}/>:null}
+      {sourceContext.length?<Collapse items={[{key:'source-context',label:t('Description and history'),children:<Space direction="vertical" className="full-width">
+        {sourceContext.map(item=><article key={item.key}><Text strong>{item.heading}</Text> <Tag>{data?.pages.find(p=>p.id===item.citation.pageId)?.language?.toUpperCase()}</Tag>
+          <Text type="secondary">{t('Page {0}',item.citation.pageNumber)} · {t(item.verified?'Verified context':'Context awaiting verification')}</Text>
+          <Paragraph style={{whiteSpace:'pre-wrap'}} ellipsis={{rows:5,expandable:true,symbol:t('Read more')}}>{item.text}</Paragraph></article>)}
+      </Space>}]} />:null}
       {data?.deliveries.length?<Collapse ghost items={[{key:'delivery',label:t("Delivery to RockDB"),children:<Space direction="vertical">{data.deliveries.map(item=><div key={item.id}><Tag color={item.state==='delivered'?'green':item.state==='revoked'?'red':'blue'}>{item.state==='delivered'?t("Delivered"):item.state==='revoked'?t("Authorization revoked"):t("Delivery pending")}</Tag><Text type="secondary">{item.state==='waiting'?t("Rockingest will retry automatically."):''}</Text></div>)}</Space>}]} />:null}
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>

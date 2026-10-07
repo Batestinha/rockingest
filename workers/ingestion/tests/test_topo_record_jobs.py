@@ -14,6 +14,30 @@ from climbing_ingest_worker.topo_record_jobs import (TopoPassStageError,_prompt,
 
 
 class TopoRecordPassTest(unittest.TestCase):
+    def test_web_semantic_recipe_requires_complete_typed_classification(self) -> None:
+        value = {"observations":[],"imageRegions":[],"semantics":[{"sourceUnitKey":"a"*64,
+            "contextKind":"history","notes":[]}]}
+        self.assertEqual(parse_output(json.dumps(value),"extraction",semantic_web=True),value)
+        with self.assertRaises(ValueError):
+            parse_output(json.dumps(value),"extraction")
+        value["semantics"][0]["notes"]=[{"kind":"safety_note","text":"Bring long slings.","placeName":"",
+            "temporalScope":"operational","rationale":"Equipment instruction"}]
+        self.assertEqual(parse_output(json.dumps(value),"extraction",semantic_web=True),value)
+        del value["semantics"][0]["notes"][0]["temporalScope"]
+        with self.assertRaises(ValueError):
+            parse_output(json.dumps(value),"extraction",semantic_web=True)
+
+    def test_web_census_has_raw_text_context_without_extraction_answers(self) -> None:
+        page={"pageNumber":10,"recipe":"web-semantic-review-v1","units":[{"key":"private-inventory"}],
+              "textUnits":[{"key":"a"*64,"rawText":"History"}],"sourceContext":[{"title":"Guincho"}]}
+        instruction,raw=_prompt("source_census",page,"page.png","source.html",[]).split("\n",1)
+        context=json.loads(raw)
+        self.assertIsNone(context["units"])
+        self.assertEqual(context["textUnits"],page["textUnits"])
+        self.assertNotIn("private-inventory",raw)
+        self.assertIn("historical scope",instruction)
+        self.assertIn("h4-h6",instruction)
+
     def test_failure_diagnostics_keep_only_fixed_stage_and_bounded_metadata(self) -> None:
         class DatabaseFailure(RuntimeError):
             sqlstate = "23514"

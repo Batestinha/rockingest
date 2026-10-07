@@ -308,7 +308,7 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertIn("access_note", entity_types)
         self.assertIn("hazard_note", entity_types)
 
-    def test_web_comments_extract_open_access_and_concise_portuguese_hazards(self) -> None:
+    def test_web_comments_wait_for_source_bound_semantic_passes(self) -> None:
         comments = " ".join(
             [
                 "Restrições Sem restrições.",
@@ -341,22 +341,8 @@ class CandidateExtractionTest(unittest.TestCase):
         }
 
         candidates = extract_candidates(self.job, self.page(comments, artifact=artifact))
-        access_notes = [candidate for candidate in candidates if candidate["entity_type"] == "access_note"]
-        hazards = [candidate for candidate in candidates if candidate["entity_type"] == "hazard_note"]
-
-        self.assertEqual(len(access_notes), 1)
-        self.assertEqual(access_notes[0]["raw_payload"]["status"]["value"], "open")
-        self.assertEqual(access_notes[0]["raw_payload"]["note"]["value"], "Restrições Sem restrições.")
-        hazard_notes = [candidate["raw_payload"]["note"]["value"] for candidate in hazards]
-        self.assertTrue(any("quebradiça" in note and "escassa" in note for note in hazard_notes))
-        self.assertTrue(any("desmoronamento" in note for note in hazard_notes))
-        self.assertTrue(any("exposição" in note for note in hazard_notes))
-        self.assertTrue(all(len(note) < 180 for note in hazard_notes))
-        restriction_locator = access_notes[0]["source_citations"][0]["sourceLocator"]
-        self.assertEqual(restriction_locator["normalizedHtmlDomPath"], normalized_dom_path)
-        self.assertEqual(restriction_locator["normalizedHtmlSha256"], "d" * 64)
-        self.assertEqual(restriction_locator["textStartCharacter"], 0)
-        self.assertEqual(restriction_locator["sectionHeading"], "COMENTÁRIOS")
+        self.assertEqual(candidates, [])
+        self.assertEqual(artifact["textBlocks"][1]["text"], comments)
 
     def test_access_status_does_not_match_ban_inside_portuguese_abandonando(self) -> None:
         candidates = extract_candidates(
@@ -366,7 +352,7 @@ class CandidateExtractionTest(unittest.TestCase):
 
         self.assertEqual([candidate for candidate in candidates if candidate["entity_type"] == "access_note"], [])
 
-    def test_web_note_provenance_prefers_exact_body_over_heading_substring(self) -> None:
+    def test_web_approach_prose_is_retained_for_semantic_verification(self) -> None:
         approach = "Dirigir até Forte do Guincho e estacionar, seguindo depois pelo trilho marcado."
         artifact = {
             "source": {
@@ -393,12 +379,14 @@ class CandidateExtractionTest(unittest.TestCase):
         }
 
         candidates = extract_candidates(self.job, self.page(approach, artifact=artifact))
-        approach_candidate = next(candidate for candidate in candidates if candidate["entity_type"] == "approach")
-        locator = approach_candidate["source_citations"][0]["sourceLocator"]
+        self.assertEqual(candidates, [])
+        self.assertEqual(artifact["textBlocks"][1]["text"], approach)
 
-        self.assertEqual(locator["blockKey"], "approach-body")
-        self.assertNotIn("domPath", locator)
-        self.assertIn("normalizedHtmlDomPath", locator)
+    def test_web_slings_and_historical_trails_do_not_become_route_or_note_candidates(self) -> None:
+        text = ('For Via dos Tectos, bring large slings (minimum 3 metres).\n'
+                'Ao longo destas encostas serpenteiam trilhos formados por gerações de pescadores.\n'
+                'Alexandre wrote: Very dangerous because of loose rock.')
+        self.assertEqual(extract_candidates(self.job, self.page(text, artifact={"source":{"kind":"web_snapshot"}})), [])
 
     def test_rejects_topo_label_noise(self) -> None:
         candidates = extract_candidates(self.job, self.page("4 **** 7b\n**** 6\n7 6b ****"))
@@ -1253,6 +1241,8 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(route["raw_payload"]["grade"]["value"], "6c")
         self.assertEqual(route["normalized_payload"]["extractionSubsource"], "html_table")
         self.assertEqual(route["normalized_payload"]["tableContext"]["subsector"], "Força na Verga")
+        self.assertEqual(route["raw_payload"]["sectorName"]["value"], "Força na Verga")
+        self.assertEqual(route["raw_payload"]["sectorName"]["citations"][0]["sourcePageId"], "33333333-3333-3333-3333-333333333333")
         citation = route["source_citations"][0]
         self.assertEqual(citation["sourcePageId"], "33333333-3333-3333-3333-333333333333")
         self.assertEqual(citation["sourceUrl"], "https://www.cabodaroca.pt/sectores/espinhaco?table_page=1")

@@ -17,13 +17,13 @@ function citedPassages(workspace:FactWorkspace,pageId:string|undefined,subject:S
   if(!pageId)return [];
   const active=new Set((fact?[fact]:subject?.facts??[]).map(item=>item.key));
   const passages=new Map<string,SourcePassage>();
-  for(const row of workspace.subjects)for(const item of row.facts){
-    if(item.citation.pageId!==pageId||!item.citation.sourceText.trim())continue;
-    const locator=item.citation.locator,identity=JSON.stringify([normalized(item.citation.sourceText),locator.blockKey,locator.sectionKey,
+  for(const row of workspace.subjects)for(const item of row.facts)for(const citation of [item.citation,...item.supportingCitations??[]]){
+    if(citation.pageId!==pageId||!citation.sourceText.trim())continue;
+    const locator=citation.locator,identity=JSON.stringify([normalized(citation.sourceText),locator.blockKey,locator.sectionKey,
       locator.normalizedHtmlDomPath,locator.domPath,locator.textStartCharacter,locator.textEndCharacter]);
     const existing=passages.get(identity),selected=active.has(item.key);
     if(existing){if(selected)existing.active=true;continue;}
-    passages.set(identity,{key:identity,text:item.citation.sourceText.trim(),
+    passages.set(identity,{key:identity,text:citation.sourceText.trim(),
       ...(typeof locator.sectionHeading==='string'&&locator.sectionHeading.trim()?{heading:locator.sectionHeading.trim()}:{}),active:selected});
   }
   return [...passages.values()];
@@ -48,11 +48,12 @@ function HighlightedText({text,quotes}:{text:string;quotes:string[]}){
 }
 
 export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpand}:Props){
-  const currentPages=workspace.pages.filter(page=>pageIds.includes(page.id));
+  const currentPages=workspace.pages.filter(page=>pageIds.includes(page.id)).sort((a,b)=>(a.reviewOrder??a.pageNumber)-(b.reviewOrder??b.pageNumber));
   const pages=currentPages.length?currentPages:[...new Map((subject?.facts??[]).map(item=>[item.citation.pageId,{
     id:item.citation.pageId,pageNumber:item.citation.pageNumber,imageUrl:item.citation.imageUrl,
     text:item.citation.sourceText,sourceUrl:null,width:null,height:null,textHeight:null,presentation:null}])).values()].sort((a,b)=>a.pageNumber-b.pageNumber);
-  const locations=(fact?[fact]:subject?.facts??[]).flatMap(item=>item.sourceLocations??[]);
+  const locations=(fact?[fact]:subject?.facts??[]).flatMap(item=>item.sourceLocations??[]).sort((a,b)=>
+    (workspace.pages.find(p=>p.id===a.pageId)?.reviewOrder??a.pageNumber)-(workspace.pages.find(p=>p.id===b.pageId)?.reviewOrder??b.pageNumber));
   const unique=[...new Map(locations.flatMap(location=>location.boxes.map(box=>[`${location.pageId}:${JSON.stringify(box)}`,{...box,pageId:location.pageId}] as const))).values()];
   const groupKey=`${workspace.documentId}:${pageIds.join(',')}`;
   const [pageId,setPageId]=useState(()=>memory.pages.get(groupKey)??locations[0]?.pageId??pages[0]?.id);
@@ -171,7 +172,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       </>:null}
       {pages.some(item=>item.text)||passages.length?<Button title={t('Captured text')} aria-label={t('Captured text')} icon={<FileText size={18}/>} onClick={()=>setTextOpen(true)}/>:null}
     </div>
-    <nav className="evidence-pages" aria-label={t('Evidence pages')}>{pages.map(item=><Button key={item.id} type={item.id===page?.id?'primary':'text'} aria-current={item.id===page?.id?'page':undefined} onClick={()=>setPageId(item.id)}>{t('Page {0}',item.pageNumber)}</Button>)}
+    <nav className="evidence-pages" aria-label={t('Evidence pages')}>{pages.map(item=>{const metadata=workspace.pages.find(p=>p.id===item.id);return <Button key={item.id} type={item.id===page?.id?'primary':'text'} aria-current={item.id===page?.id?'page':undefined} onClick={()=>setPageId(item.id)}>{metadata?.language?`${metadata.language.toUpperCase()} · ${t(metadata.role??'context')} · `:''}{t('Page {0}',item.pageNumber)}</Button>;})}
       {page?.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">{t('Open original source')}</a>:null}</nav>
     <div className={`source-page-viewport ${page?.imageUrl?'':'textual-source'}`} ref={root} tabIndex={0} aria-label={page?.imageUrl?t('Pan source page'):t('Captured source text')}
       onPointerDown={page?.imageUrl?pointerStart:undefined} onPointerMove={page?.imageUrl?pointerMove:undefined} onPointerUp={page?.imageUrl?pointerEnd:undefined} onPointerCancel={page?.imageUrl?pointerEnd:undefined}

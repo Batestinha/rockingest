@@ -1,10 +1,21 @@
-import {ApprovedFactsEnvelopeSchema,type ApprovedFactsEnvelope} from '@topomare/rockingest-core';
+import {ApprovedFactsEnvelopeSchema,FactCitationSchema,type ApprovedFactsEnvelope} from '@topomare/rockingest-core';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {boundFactWorkspace,type BoundWorkspace} from './factWorkspace.js';
 import {evidenceHash,EvidenceReviewError,type EvidenceClient,type EvidencePool} from './evidenceReviewStore.js';
 import {readRuntimeToken} from './runtimeSecret.js';
 import type {TopomareBrowserUpstream,TopomareBrowserRequestContext} from './topomareBrowser.js';
+
+export function deliveryCitations(facts:ApprovedFactsEnvelope['facts']){
+  return facts.flatMap(fact=>{
+    const refs=fact.citation.locator.supportingCitations;
+    if(refs===undefined)return [fact.citation];
+    const supporting=z.array(FactCitationSchema).max(500).parse(refs);
+    if(supporting.some(c=>c.sourceDocumentId!==fact.citation.sourceDocumentId||c.locator.supportingCitations!==undefined))
+      throw new EvidenceReviewError(409,'approval_seal_invalid','Supporting evidence must belong to the same captured source.');
+    return [fact.citation,...supporting];
+  });
+}
 
 async function boundedDeliveryJson(response:Response){
   const reader=response.body?.getReader();if(!reader)throw new Error('delivery_response_empty');
@@ -56,10 +67,11 @@ export async function approvedDeliveryProof(database:EvidencePool,raw:unknown){
           throw new EvidenceReviewError(409,'approval_seal_invalid','The value does not belong to the original approved source export.');
       }
     }
+    const citations=deliveryCitations(payload.facts);
     const citationPages=(await client.query(`SELECT id,source_document_id FROM source_pages WHERE id=ANY($1::uuid[])`,
-      [[...new Set(payload.facts.map(fact=>fact.citation.pageId))]])).rows;
+      [[...new Set(citations.map(citation=>citation.pageId))]])).rows;
     const citationDocuments=new Map(citationPages.map(page=>[String(page.id),String(page.source_document_id)]));
-    if(payload.facts.some(fact=>citationDocuments.get(fact.citation.pageId)!==fact.citation.sourceDocumentId))
+    if(citations.some(citation=>citationDocuments.get(citation.pageId)!==citation.sourceDocumentId))
       throw new EvidenceReviewError(409,'approval_seal_invalid','A citation does not belong to its declared source.');
     const sourceIds=[...new Set([payload.sourceDocumentId,...payload.facts.flatMap(fact=>[fact.approval.documentId,fact.citation.sourceDocumentId])])];
     const sources=(await client.query('SELECT id AS "sourceDocumentId",sha256 FROM source_documents WHERE id=ANY($1::uuid[]) ORDER BY id',[sourceIds])).rows;

@@ -497,5 +497,17 @@
   "Access note": "Nota de acesso",
   "Boulder problem": "Bloco",
   "Sector number": "Número do setor",
-  "Sit start": "Início sentado"
+  "Sit start": "Início sentado",
+  "Description and history": "Descrição e história",
+  "Verified context": "Contexto verificado",
+  "Context awaiting verification": "Contexto a aguardar verificação",
+  "Other source versions": "Outras versões da fonte",
+  "Source versions contain different wording or values. Review all cited variants.": "As versões da fonte contêm textos ou valores diferentes. Reveja todas as variantes citadas.",
+  "overview": "apresentação",
+  "details": "detalhes",
+  "continuation": "continuação",
+  "context": "contexto",
+  "index": "índice",
+  "Source scope": "Âmbito na fonte",
+  "The retained links do not establish one sector for this row. Its printed table heading is preserved as source scope.": "As ligações preservadas não permitem determinar um único setor para esta linha. O título da tabela é preservado como âmbito na fonte."
 }
