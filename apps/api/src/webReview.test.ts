@@ -86,6 +86,27 @@ test('semantic verification separates historical/context prose and extracts genu
   assert.ok(verifyWebSemantics(page,sourceUnits,semantic,[]).issues.length>0);
 });
 
+test('semantic agreement compares exact classified coverage despite sentence grouping',()=>{
+  const first='Park at the fort. Follow the northern trail.',second='Use the alternative parking only in summer.';
+  const page:TopoPage={id:id(201),pageNumber:1,artifact:{source:{kind:'web_snapshot'},sections:[
+    {sectionKey:'access',headingLevel:4,heading:'Approach',bodyText:`${first}\n\n${second}`}]}};
+  const sourceUnits=enumerateTopoUnits([page]),unit=webTextUnits(sourceUnits)[0]!;
+  const note=(text:string)=>({kind:'access_note',text,placeName:'',temporalScope:'operational',rationale:'Printed access instruction'});
+  const split=[{sourceUnitKey:unit.key,contextKind:'none',notes:[note(first),note(second)]}];
+  const joined=[{sourceUnitKey:unit.key,contextKind:'none',notes:[note(`${first} ${second}`)]}];
+  const checked=verifyWebSemantics(page,sourceUnits,split,joined);
+  assert.deepEqual(checked.issues,[]);
+  assert.equal(checked.records.length,1);
+  assert.equal(checked.records[0]!.fields.text,`${first} ${second}`);
+  assert.deepEqual(verifyWebSemantics(page,sourceUnits,joined,split).records,checked.records);
+  for(const notes of [[note(first)],[note(first),note(first),note(second)],
+    [note(first),{...note(second),temporalScope:'historical'}],
+    [{...note(`${first} ${second}`),kind:'safety_note'}]]){
+    const different=[{...joined[0]!,notes}];
+    assert.ok(verifyWebSemantics(page,sourceUnits,split,different).issues.some(i=>i.code==='source_census_semantics'));
+  }
+});
+
 test('new recipe refuses legacy passes and requires explicit independent sector assignment',()=>{
   const selected=pages.find(p=>p.id===id(50))!,local=units.filter(u=>u.pageId===selected.id),base=webReviewRecords(local,[selected],context);
   const hash='a'.repeat(64),inventory=evidenceHash(local),imageRegions=[{regionKey:'page',decision:'no_route_labels',labels:[]}];

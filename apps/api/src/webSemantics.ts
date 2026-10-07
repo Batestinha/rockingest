@@ -19,7 +19,32 @@ export function webTextUnits(units:readonly SourceUnit[]):SourceUnit[]{
     (displayText(other.rawText).length>displayText(unit.rawText).length||at<index&&displayText(other.rawText)===displayText(unit.rawText))&&
     displayText(other.rawText).includes(displayText(unit.rawText))));
 }
-const normalizedNotes=(entry:WebSemantics[number])=>entry.notes.map(n=>({kind:n.kind,text:displayText(n.text),placeName:displayText(n.placeName),temporalScope:n.temporalScope})).sort((a,b)=>evidenceHash(a).localeCompare(evidenceHash(b)));
+type NoteSpan=Pick<WebSemantics[number]['notes'][number],'kind'|'placeName'|'temporalScope'>&{text:string;start:number;end:number};
+function normalizedNotes(entry:WebSemantics[number],rawText:string):NoteSpan[]|null{
+  const source=displayText(rawText),spans:NoteSpan[]=[];
+  for(const note of entry.notes){
+    const text=displayText(note.text),start=source.indexOf(text);
+    if(!text||start<0||source.indexOf(text,start+1)>=0)return null;
+    spans.push({kind:note.kind,placeName:displayText(note.placeName),temporalScope:note.temporalScope,
+      text,start,end:start+text.length});
+  }
+  const scope=(note:NoteSpan)=>evidenceHash({kind:note.kind,placeName:note.placeName,temporalScope:note.temporalScope});
+  spans.sort((a,b)=>scope(a).localeCompare(scope(b))||a.start-b.start);
+  const merged:NoteSpan[]=[];
+  for(const span of spans){
+    const prior=merged.at(-1);
+    if(prior&&scope(prior)===scope(span)){
+      // Repeated/overlapping claims remain invalid. Only a whitespace boundary
+      // between equivalent, independently source-proven spans is immaterial.
+      if(span.start<prior.end)return null;
+      if(!source.slice(prior.end,span.start).trim()){
+        prior.end=span.end;prior.text=source.slice(prior.start,span.end);continue;
+      }
+    }
+    merged.push({...span});
+  }
+  return merged;
+}
 
 /** The two agents classify the same raw spans independently. Literal matching
  * proves provenance only; it does not supply a semantic verdict. */
@@ -38,11 +63,13 @@ export function verifyWebSemantics(page:TopoPage,units:readonly SourceUnit[],ext
   for(const unit of expected){
     const left=a.data.find(s=>s.sourceUnitKey===unit.key),right=b.data.find(s=>s.sourceUnitKey===unit.key);
     if(!left||!right)continue;
-    const agreement=left.contextKind===right.contextKind&&evidenceHash(normalizedNotes(left))===evidenceHash(normalizedNotes(right));
+    const leftNotes=normalizedNotes(left,unit.rawText),rightNotes=normalizedNotes(right,unit.rawText);
+    if(!leftNotes||!rightNotes){fail('source_census_semantics','Both passes must cite unique retained note spans without repetition',unit.key);continue;}
+    const agreement=left.contextKind===right.contextKind&&evidenceHash(leftNotes)===evidenceHash(rightNotes);
     if(!agreement){fail('source_census_semantics','Independent classifications disagree about relevance, scope or place',unit.key);continue;}
     if(left.contextKind!=='none')context.push({key:evidenceHash({unit:unit.key,kind:left.contextKind}),sourceUnitKey:unit.key,pageId:page.id,
       kind:left.contextKind,heading:String(unit.fieldHints?.sectionHeading??''),text:unit.rawText,verified:true});
-    for(const note of left.notes){
+    for(const note of leftNotes){
       const text=displayText(note.text),source=displayText(unit.rawText),at=source.indexOf(text);
       if(at<0||source.indexOf(text,at+1)>=0){fail('source_census_semantics','Note must cite a unique retained text span',unit.key);continue;}
       if(note.temporalScope==='historical'){

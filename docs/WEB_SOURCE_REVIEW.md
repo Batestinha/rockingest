@@ -18,6 +18,8 @@ Two source-bound passes independently classify every retained prose region.
 They distinguish description, history, and narrative from concrete access or
 safety guidance, including mixed sections and lower-level headings. Operational
 notes require agreeing classifications and an exact, unique source span.
+Different sentence grouping can agree only when the classified source coverage,
+note kind, place, and temporal scope are identical; omitted qualifiers still fail.
 Literal matching establishes provenance, not relevance. Before verification,
 prose is visible as provisional context and cannot become an approvable note.
 
