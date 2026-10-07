@@ -4,6 +4,7 @@ import {availableWebSnapshotSql} from './webSnapshotDisposition.js';
 import {storageSha256} from './topoRecordStore.js';
 import {citationLocations,presentWorkspace,textHeight} from './factPresentation.js';
 import {enqueueFactFeedback,resolveFeedback} from './factFeedback.js';
+import {factActivity,factActivityState} from './factActivity.js';
 
 type Row=Record<string,any>;
 type Approval={id:string;actorUserId:string;documentId:string;factSha256:string;evidenceSha256:string;kind:'fact_decision'|'topo_export'};
@@ -66,17 +67,6 @@ export function matchingTopoApproval(revision:Row,item:Row):LegacyTopoApproval|n
 }
 export function sourceReviewState(readyFacts:number,processing:boolean):FactWorkspace['status']{
   return readyFacts>0?'ready_for_review':processing?'processing':'approved';
-}
-
-function activityFor(state:Row,processing:boolean){
-  if(state.paused)return 'Background processing is paused';
-  if(state.waiting_code){const code=String(state.waiting_code);
-    if(code.includes('auth'))return 'Waiting for a provider connection';
-    if(code.includes('rate')||code.includes('quota'))return 'Waiting for provider capacity';
-    return 'Recovery is underway';}
-  if(state.run_status==='queued')return 'Preparing the source';
-  if(state.run_status==='processing')return 'Capturing and extracting facts';
-  return processing?'Verifying facts and source coverage':'No new facts await review';
 }
 
 export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,requestedDocumentId?:string,
@@ -260,24 +250,17 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
   // Ready sections include their complete table and all cited page contexts.
   const sections=new Map<string,boolean>();for(const subject of subjects)sections.set(subject.section,(sections.get(subject.section)??true)&&subject.ready);
   for(const subject of subjects)if(!sections.get(subject.section)){subject.ready=false;for(const fact of subject.facts)fact.ready=false;}
-  const state=(await client.query(`SELECT
-    (SELECT state='suspended' FROM source_automation_controls WHERE singleton) AS paused,
-    (SELECT last_error_code FROM codex_jobs WHERE state IN('queued','rate_limited','failed') AND
-      (input_json->>'ingestionRunId'=$1::text OR resource_id IN(SELECT id FROM source_pages WHERE ingestion_run_id=$1::uuid))
-      AND last_error_code IS NOT NULL ORDER BY updated_at DESC LIMIT 1) AS waiting_code,
-    EXISTS(SELECT 1 FROM topo_record_jobs WHERE ingestion_run_id=$1::uuid AND state IN('queued','running','passes_complete','finalizing')) AS topo_active,
-    EXISTS(SELECT 1 FROM codex_jobs WHERE state IN('queued','running','rate_limited') AND
-      (input_json->>'ingestionRunId'=$1::text OR resource_id IN(SELECT id FROM source_pages WHERE ingestion_run_id=$1::uuid))) AS review_active`,[run.id])).rows[0] as Row;
-  state.run_status=run.status;state.paused=state.paused||source.paused;
+  const state=await factActivityState(client,String(run.id));
+  state.paused=state.paused||source.paused||run.cycle_state==='suspended';
   const pending=subjects.flatMap(subject=>subject.facts).filter(fact=>fact.decision==='pending'||fact.decision==='corrected');
-  const processing=feedback.some(item=>['queued','repairing','verifying'].includes(item.state))||(requestedDocumentId?false:source.capturing)||state.topo_active||state.review_active||
+  const processing=feedback.some(item=>['queued','repairing','verifying'].includes(item.state))||(requestedDocumentId?false:source.capturing)||state.jobs.length>0||
     run.status!=='completed'||pages.length!==Number(run.page_count)||pages.some(page=>!page.verified)||pending.some(fact=>!fact.ready);
   const readyCount=pending.filter(fact=>fact.ready).length;
   const deliveries=(await client.query(`SELECT id,state,error_code AS "errorCode",receipt FROM approved_delivery_outbox
     WHERE source_document_id=$1 ORDER BY created_at DESC LIMIT 50`,[documentId])).rows as FactWorkspace['deliveries'];
   return presentWorkspace({...empty,documentId,runId:String(run.id),sourceSha256:String(document.sha256),subjects,factOrigins,feedback,
     processing,status:sourceReviewState(readyCount,processing),pendingFacts:pending.length,
-    activity:activityFor(state,processing),pages:pages.map(page=>({id:String(page.id),pageNumber:Number(page.page_number),
+    activity:factActivity(state,String(run.status),processing),pages:pages.map(page=>({id:String(page.id),pageNumber:Number(page.page_number),
       width:page.width??null,height:page.height??null,textHeight:textHeight(page),presentation:PagePresentationSchema.safeParse(page.display_presentation).data??null,text:String(page.text_content??''),sourceUrl:page.source_url??null,imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null})),
     versions:versions.map(version=>({documentId:String(version.documentId),capturedAt:evidenceDate(version.capturedAt),
       current:version.documentId===source.documentId,approvedFacts:Number(version.approvedFacts)})),deliveries});
