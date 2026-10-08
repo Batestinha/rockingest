@@ -118,15 +118,21 @@ class ProgressOracleTests(unittest.TestCase):
 
     def test_injected_failure_expectation_is_exact_and_expires(self):
         oracle = ProgressOracle()
-        oracle.expect('Cabo','Fact checks','agent_invalid_response',1100)
+        oracle.expect('cabo','Fact checks','agent_invalid_response',1100)
         o = observation()
         o['sources'][0]['progress']['issues']=[{'kind':'defect','stage':'Fact checks','code':'agent_invalid_response'}]
         oracle.observe(o)
-        o['sources'][0]['displayName']='Baia'
+        # A duplicate display name must not exempt a different source.
+        o['sources'][0]['sourceId']='other-cabo'
         with self.assertRaises(ScenarioFailure):oracle.observe(o)
-        o['sources'][0]['displayName']='Cabo';o['observedAt']=1100
+        o['sources'][0]['sourceId']='cabo';o['observedAt']=1100
         with self.assertRaises(ScenarioFailure):oracle.observe(o)
-        with self.assertRaises(ValueError):oracle.expect('Cabo','Extraction','durable_progress_stalled',9999)
+        with self.assertRaises(ValueError):oracle.expect('cabo','Extraction','durable_progress_stalled',9999)
+
+    def test_expected_errors_require_identity_and_finite_expiry(self):
+        for identity, expiry in [('',1100),('cabo',float('inf')),('cabo',float('nan'))]:
+            with self.assertRaises(ValueError):
+                ProgressOracle().expect(identity,'Fact checks','agent_invalid_response',expiry)
 
     def test_preparation_heartbeats_do_not_count_as_durable_progress(self):
         oracle = ProgressOracle(stall_seconds=30)

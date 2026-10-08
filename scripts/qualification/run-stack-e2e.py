@@ -681,7 +681,11 @@ class Stack:
                 self.sql("SELECT count(*) FROM agent_connection_tests WHERE state='succeeded'")!='0',900)
             self.passed('native-canary', dispatch='native scheduler')
             if scenario == 'providers':
-                before=scheduler.probe()
+                # Promotion replaces the intake capture ID with the document
+                # ID. Scope injected faults to the final, captured cohort.
+                before=wait_for('provider fault cohort finishes capture',lambda o:
+                    bool(o['sources']) and all(s['progress']['capture']['state']=='complete'
+                                               for s in o['sources']),900,activities=('guide-processing',))
                 assert any(not row['progress']['automatedComplete'] for row in before['sources'])
                 self.docker('exec',self.name+'-api','node','--input-type=module','-e',
                     "const r=await fetch('http://rockingest-local-model:8000/__control',{method:'POST',"
@@ -691,7 +695,7 @@ class Stack:
                 for source in before['sources']:
                     for stage in ['Fact checks', 'Source verification']:
                         for code_name in ['agent_rate_limited','agent_unavailable','agent_invalid_response','agent_schema_mismatch']:
-                            self.oracle.expect(source['displayName'],stage,code_name,before['observedAt']+600)
+                            self.oracle.expect(source['sourceId'],stage,code_name,before['observedAt']+600)
                 # Canaries may run while review is held. Release only after the
                 # external faults are armed, so a tiny source cannot finish first.
                 scheduler.fault(withholdProviderWork=False)
@@ -827,8 +831,10 @@ class Stack:
               AND c.filename IN('praia-da-ursa.pdf','espinhaco.pdf');
             UPDATE source_captures SET state='failed'
               WHERE filename IN('praia-da-ursa.pdf','espinhaco.pdf');""")
-        for name in ['praia-da-ursa.pdf','espinhaco.pdf']:
-            self.oracle.expect(name,'Preparation','pdf_unsupported_text_layer',time.time()+900)
+        affected=json.loads(self.sql("SELECT json_agg(id) FROM source_captures WHERE filename IN('praia-da-ursa.pdf','espinhaco.pdf')"))
+        assert len(affected)==2
+        for source_id in affected:
+            self.oracle.expect(source_id,'Preparation','pdf_unsupported_text_layer',time.time()+900)
         scheduler.start()
         def small_finished_while_large_pending(observation):
             captures={row['filename']:row for row in observation['captures'] if row['filename'] in inputs}

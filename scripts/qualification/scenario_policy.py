@@ -6,6 +6,7 @@ capacity deferrals receive a separate, bounded allowance.
 """
 from dataclasses import dataclass, field
 from datetime import datetime
+from math import isfinite
 
 CAPACITY_CODES = {'cpu_capacity', 'memory_capacity', 'io_pressure'}
 
@@ -95,10 +96,12 @@ with a finite expiry; durable-progress stalls are never allowlisted.
         self.expected = []
         self.previous_at = None
 
-    def expect(self, source, stage, code, until):
+    def expect(self, source_id, stage, code, until):
         if code == 'durable_progress_stalled':
             raise ValueError('A durable stall cannot be excused')
-        self.expected.append((source, stage, code, until))
+        if not source_id or not isfinite(until):
+            raise ValueError('An expectation requires a source identity and finite expiry')
+        self.expected.append((source_id, stage, code, until))
 
     def observe(self, observation):
         now = observation['observedAt']
@@ -116,8 +119,8 @@ with a finite expiry; durable-progress stalls are never allowlisted.
                     continue
                 if issue['kind'] != 'defect':
                     continue
-                expected = any(source['displayName'] == name and issue['stage'] == stage and
-                    issue['code'] == code and now < until for name, stage, code, until in self.expected)
+                expected = any(source['sourceId'] == source_id and issue['stage'] == stage and
+                    issue['code'] == code and now < until for source_id, stage, code, until in self.expected)
                 if not expected:
                     raise ScenarioFailure('product_defect', 'Unexpected source defect',
                         source=source['displayName'], issue=issue)
