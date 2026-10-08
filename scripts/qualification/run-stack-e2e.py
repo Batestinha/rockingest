@@ -478,11 +478,15 @@ class Stack:
             ['node', '/app/tests/e2e/stack_assertions.mjs', 'provider-block'], mounts=code)
         self.run('commission-fixture', self.args.worker_image,
             ['python', '/app/tests/e2e/stack_controller.py', 'commission'], mounts=self.stack_mounts, user='0:0')
-        for index in range(5):
+        for index in range(20):
             self.run('native-canary' if index==0 else f'native-canary-{index}', self.args.automation_image,
             ['/app/.venv/bin/python', '-m', 'climbing_ingest_worker.agent_broker', 'check-once'],
             env={'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
                 mounts=self.stack_mounts, memory='768m', user='0:0')
+            if self.sql("SELECT count(*) FROM agent_connection_tests WHERE state IN('queued','running')")=='0':
+                break
+        else:
+            raise RuntimeError('Configured vision and text canaries did not drain')
         self.drain_pipeline()
         self.run('browser-review', self.args.tests_image, ['node', '/app/tests/e2e/stack_browser.mjs', 'review'],
                  mounts=code, memory='768m', timeout=180)
@@ -544,7 +548,8 @@ class Stack:
         self.record()
 
     def drain_pipeline(self,prefix='pipeline'):
-        for iteration in range(60):
+        deadline=time.monotonic()+20*60
+        for iteration in range(120):
             result = self.run(f'{prefix}-{iteration}', self.args.automation_image,
                 ['/app/.venv/bin/python', '/app/tests/e2e/stack_controller.py', 'advance'],
                 env={'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
@@ -553,8 +558,16 @@ class Stack:
                 raise RuntimeError('Extraction failed to finish before automated verification')
             # This controller prints completion only after the production zero-
             # work projection succeeds. Activity or a successful exit is insufficient.
-            if '"automatedComplete": true' in (self.root / f'{prefix}-{iteration}.log').read_text():
+            log=(self.root / f'{prefix}-{iteration}.log').read_text()
+            if '"automatedComplete": true' in log:
                 return
+            if time.monotonic()>=deadline:
+                break
+            # A busy shared host can legitimately defer a background quantum.
+            # Respect that admission and avoid a tight retry/container loop.
+            compact=log.replace(' ','')
+            if any(reason in compact for reason in ['"reason":"host_pressure"','"reason":"agent_test_waiting"']):
+                time.sleep(10)
         raise RuntimeError('Automated pipeline did not reach zero work within its bound')
 
     def cleanup(self):
