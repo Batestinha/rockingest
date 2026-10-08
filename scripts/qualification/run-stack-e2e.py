@@ -642,12 +642,24 @@ class Stack:
             passed('native-api-restart', sourceIdentitiesAndHashesPreserved=True)
             # Keep observing the same durable queues across repeated protective
             # pauses. Releasing these injected host conditions is the only resume.
+            def io_admission_closed(observation):
+                admission = observation.get('schedulerAdmission') or {}
+                return any(reason['code']=='io_pressure' for reason in admission.get('stateReasons',[]))
             for pulse in range(3):
                 scheduler.fault(ioPressure=100)
-                wait_for('pressure pause', lambda o:o['scheduler'] and o['scheduler']['state']=='paused', 180)
+                closed = wait_for('pressure closes new admission', io_admission_closed, 180)
+                closed_at = closed['schedulerAdmission']['observedAt']
+                # A bounded capture already running may keep the aggregate
+                # state "busy". Prove admission stays closed across a later
+                # scheduler tick and that no new executor was launched.
+                wait_for('pressure holds admission closed', lambda o:io_admission_closed(o) and
+                    o['schedulerAdmission']['observedAt']>closed_at, 180)
+                launches=[json.loads(line) for line in (scheduler.root/'scheduler.jsonl').read_text().splitlines()]
+                assert not any(row['event']=='launch' and row['at']>closed_at for row in launches)
                 scheduler.fault(ioPressure=0)
-                wait_for('automatic pressure recovery', lambda o:o['scheduler'] and o['scheduler']['state']!='paused', 180)
-            passed('native-pressure-recovery', pulses=3)
+                wait_for('automatic pressure recovery', lambda o:o.get('schedulerAdmission') and
+                    not io_admission_closed(o), 180)
+            passed('native-pressure-recovery', pulses=3, newAdmissionsWhileClosed=0)
             queued_before={file.name for directory in ['queue','processing'] for file in (scheduler.root/directory).glob('*.json')}
             scheduler.stop()
             scheduler.start()
