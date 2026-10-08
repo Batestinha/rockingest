@@ -54,6 +54,10 @@ The runner records source digests, actual image IDs, bounded check results,
 whole-container memory peaks and exact resource ownership. Changing staged code
 during a run invalidates it. Exit failure, missing required checks, skipped
 database checks and partial phases cannot produce `qualifiedForSoak: true`.
+Native host protection remains enabled. A pressure deferral waits up to twenty
+minutes for the native admission check and resumes the same durable work; it
+does not consume a processing quantum or establish completion. Continued host
+pressure fails the gate with its retained admission log.
 Independent phase runs help diagnosis but do not replace a final complete run.
 The tests image must contain the matching compiled core and web assets; rebuild
 it when those sources or dependencies change. The gate compares their baked

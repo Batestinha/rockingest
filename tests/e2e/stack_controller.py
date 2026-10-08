@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from uuid import uuid4
 import psycopg
@@ -12,6 +13,26 @@ from psycopg.types.json import Jsonb
 from climbing_ingest_worker.resource_receipt import resource_receipt
 
 URL = os.environ['DATABASE_URL']
+
+
+def wait_for_host():
+    from climbing_ingest_worker.db import Database
+    from climbing_ingest_worker.host_pressure import automation_pause_reason
+    db = Database(URL)
+    deadline = time.monotonic() + 20 * 60
+    while True:
+        settings = db.read_worker_runtime_settings()
+        reason = automation_pause_reason(
+            safe_mode_enabled=settings.automation_safe_mode_enabled,
+            safe_mode_reason=settings.automation_safe_mode_reason,
+            max_host_load_1m=settings.automation_max_host_load_1m,
+            min_available_memory_mb=settings.automation_min_available_memory_mb)
+        print(json.dumps({'hostAdmission': not bool(reason), 'reason': reason}), flush=True)
+        if not reason:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Host protection remained active for the qualification admission window')
+        time.sleep(10)
 
 
 def commission():
@@ -107,6 +128,8 @@ if __name__ == '__main__':
             advance()
         elif sys.argv[1] == 'provider-recovery':
             provider_recovery()
+        elif sys.argv[1] == 'wait-for-host':
+            wait_for_host()
         else:
             raise ValueError('Unknown qualification controller action')
     finally:

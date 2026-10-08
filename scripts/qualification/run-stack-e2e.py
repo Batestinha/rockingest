@@ -168,6 +168,37 @@ class Stack:
             raise RuntimeError(f'{key} failed; see {self.root / (key + ".log")}')
         return status
 
+    def wait_for_host(self, key):
+        self.run(key, self.args.worker_image,
+            ['python', '/app/tests/e2e/stack_controller.py', 'wait-for-host'],
+            memory='128m', timeout=1260)
+
+    def run_worker(self, key, image, command, **options):
+        """Admission deferrals are waits; only actual work consumes a quantum."""
+        started=time.monotonic()
+        for attempt in range(10):
+            name=key if attempt==0 else f'{key}-resume-{attempt}'
+            result=self.run(name,image,command,**options)
+            log=(self.root/f'{name}.log').read_text()
+            outcomes=[]
+            for line in log.splitlines():
+                try:
+                    row=json.loads(line)
+                    if isinstance(row,dict) and row.get('schemaVersion')=='topomare.worker-result.v1':
+                        outcomes.append(row)
+                except ValueError:pass
+            deferred=any(row.get('outcome')=='deferred' and row.get('reason') in
+                         ('host_pressure','agent_test_waiting') for row in outcomes)
+            if not deferred or '"automatedComplete": true' in log:
+                if attempt:
+                    self.results.append({'name':f'{key}-host-deferral-recovery','status':'passed',
+                        'classification':'working_properly','interruptions':attempt,
+                        'secondsIncludingWait':round(time.monotonic()-started,3)})
+                    self.record()
+                return result
+            self.wait_for_host(f'{key}-host-wait-{attempt}')
+        raise RuntimeError(f'{key} repeatedly lost host admission after waiting')
+
     def setup(self):
         self.own('network', self.name)
         self.docker('network', 'create', '--internal', '--subnet', self.args.subnet,
@@ -423,6 +454,7 @@ class Stack:
                  mounts=[*code, fixture_mount], memory='768m', timeout=180)
         # Interrupt an actual claimed preparation process. Its handler must
         # release the lease promptly; a fresh process resumes the same source.
+        self.wait_for_host('interruption-host-admission')
         interrupted=self.run('interrupted-preparation',self.args.worker_image,
             ['python','-m','climbing_ingest_worker.main'],
             env={'TOPOMARE_WORK_JOB':'rockingest-preparation',
@@ -435,7 +467,7 @@ class Stack:
         self.docker('stop','--time','45',interrupted,stdout=subprocess.DEVNULL,timeout=60)
         if self.sql("SELECT count(*) FROM capture_preparation_jobs WHERE state='queued' AND lease_expires_at IS NULL")!='1':
             raise RuntimeError('Interrupted preparation failed to release its durable work')
-        self.run('prepare-first-quantum', self.args.worker_image, ['python', '-m', 'climbing_ingest_worker.main'],
+        self.run_worker('prepare-first-quantum', self.args.worker_image, ['python', '-m', 'climbing_ingest_worker.main'],
                  env={'TOPOMARE_WORK_JOB': 'rockingest-preparation', 'TOPOMARE_WORK_QUANTUM_SECONDS': '30',
                       'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
                  mounts=self.stack_mounts, memory='2048m', timeout=300)
@@ -444,7 +476,7 @@ class Stack:
         # Repeat native one-shot workers under the same SQL predicates as the
         # host dispatcher. Every invocation is bounded and independently metered.
         for iteration in range(30):
-            self.run(f'preparation-{iteration}', self.args.worker_image, ['python', '-m', 'climbing_ingest_worker.main'],
+            self.run_worker(f'preparation-{iteration}', self.args.worker_image, ['python', '-m', 'climbing_ingest_worker.main'],
                 env={'TOPOMARE_WORK_JOB': 'rockingest-preparation', 'TOPOMARE_WORK_QUANTUM_SECONDS': '30',
                      'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
                 mounts=self.stack_mounts, memory='2048m', timeout=300)
@@ -455,19 +487,19 @@ class Stack:
         self.results.append({'name':'interruption-recovery','status':'passed',
             'interruption':'SIGTERM during claimed PDF preparation','classification':'working_properly'})
         self.record()
-        self.run('capture', self.args.capture_image, ['python','-m','climbing_ingest_worker.resource_receipt',
+        self.run_worker('capture', self.args.capture_image, ['python','-m','climbing_ingest_worker.resource_receipt',
             '--command','python','-m','climbing_web_capture'],
             env={'WEB_CAPTURE_RUN_ONCE': 'true', 'TOPOMARE_WORK_JOB':'rockingest-capture',
                  'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
             mounts=[evidence_mount], user='62005:62005', memory='768m', network=capture_network, timeout=300)
         self.run('capture-relevance', self.args.tests_image,
                  ['node', '/app/tests/e2e/stack_assertions.mjs', 'capture'], mounts=code)
-        self.run('linked-preparation', self.args.worker_image, ['python', '-m', 'climbing_ingest_worker.main'],
+        self.run_worker('linked-preparation', self.args.worker_image, ['python', '-m', 'climbing_ingest_worker.main'],
             env={'TOPOMARE_WORK_JOB': 'rockingest-preparation', 'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
             mounts=self.stack_mounts, memory='2048m', timeout=300)
         for iteration in range(12):
             for kind, job, memory in [('file','rockingest-ingestion','2048m'),('web','rockingest-web-extraction','768m')]:
-                self.run(f'{kind}-extraction-{iteration}', self.args.worker_image, ['python', '-m', 'climbing_ingest_worker.main'],
+                self.run_worker(f'{kind}-extraction-{iteration}', self.args.worker_image, ['python', '-m', 'climbing_ingest_worker.main'],
                     env={'TOPOMARE_WORK_JOB': job, 'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
                     mounts=self.stack_mounts, memory=memory, timeout=300)
             if self.sql("SELECT count(*) FROM ingestion_runs WHERE status<>'completed'") == '0':
@@ -479,7 +511,7 @@ class Stack:
         self.run('commission-fixture', self.args.worker_image,
             ['python', '/app/tests/e2e/stack_controller.py', 'commission'], mounts=self.stack_mounts, user='0:0')
         for index in range(20):
-            self.run('native-canary' if index==0 else f'native-canary-{index}', self.args.automation_image,
+            self.run_worker('native-canary' if index==0 else f'native-canary-{index}', self.args.automation_image,
             ['/app/.venv/bin/python', '-m', 'climbing_ingest_worker.agent_broker', 'check-once'],
             env={'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
                 mounts=self.stack_mounts, memory='768m', user='0:0')
@@ -550,7 +582,7 @@ class Stack:
     def drain_pipeline(self,prefix='pipeline'):
         deadline=time.monotonic()+20*60
         for iteration in range(120):
-            result = self.run(f'{prefix}-{iteration}', self.args.automation_image,
+            result = self.run_worker(f'{prefix}-{iteration}', self.args.automation_image,
                 ['/app/.venv/bin/python', '/app/tests/e2e/stack_controller.py', 'advance'],
                 env={'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
                 mounts=self.stack_mounts, memory='1536m', user='0:0', timeout=300)
