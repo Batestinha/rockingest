@@ -100,15 +100,14 @@ function readPending({app}){
     const raw=checked('/usr/bin/docker',['exec','--user','62005:62005','--env','NODE_ENV=production','--workdir','/app',cfg.api,
       'node','--max-old-space-size=96','/app/ops/production/pending-heavy-work.mjs'],{maxBuffer:32768});
     const jobs=validatePendingWork(app,raw);
-    let suppress=state().negativeControl==='suppress-web-discovery';
-    if(state().negativeControl==='freeze-web-at-27'){
-      const count=checked('/usr/bin/docker',['exec',cfg.api,'node','--input-type=module','-e',
-        "import pg from 'pg';const d=new pg.Client({connectionString:process.env.DATABASE_URL});await d.connect();"+
-        "console.log((await d.query(\"SELECT count(*)::int n FROM source_pages p JOIN source_documents d ON d.id=p.source_document_id WHERE d.source_kind='web_snapshot'\")).rows[0].n);await d.end();"]);
-      suppress=Number(count.trim())>=27;
-    }
+    const suppress=state().negativeControl==='suppress-web-discovery';
     if(suppress){
       for(const cls of ['foreground','background'])jobs['rockingest-web-extraction'][cls].queued=0;
+    }
+    if(state().withholdProviderWork){
+      for(const name of ['rockingest-runtime-review','rockingest-topo-records','rockingest-candidate-review']){
+        for(const cls of ['foreground','background'])jobs[name][cls].queued=0;
+      }
     }
     return jobs;
   }

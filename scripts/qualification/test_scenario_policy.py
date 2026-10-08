@@ -1,0 +1,184 @@
+import copy
+from datetime import datetime, timezone
+import unittest
+
+from scenario_policy import ProgressOracle, ScenarioFailure, WaitBudget, admission, zero_automated_work
+
+
+def observation(now=1000, *, extracted=27, verified=0, capacity=None):
+    empty = {'queued': 0, 'active': 0, 'blocked': 0}
+    return {'observedAt': now, 'sources': [{'sourceId': 'cabo', 'sourceKind': 'web', 'displayName': 'Cabo',
+        'progress': {'capture': {'state': 'complete', 'pages': 121},
+            'extraction': {'completed': extracted, 'total': 121},
+            'verification': {'completed': verified, 'total': 121},
+            'presentation': {'completed': verified, 'total': 121},
+            'facts': {'ready': 0, 'awaitingVerification': 0},
+            'automatedComplete': False, 'issues': [], 'remaining': [{'stage': 'Extraction', 'count': 121-extracted}]}}],
+        'jobs': {'rockingest-web-extraction': {'foreground': dict(empty, queued=1), 'background': dict(empty)}},
+        'schedulerAdmission': {'availability': 'current',
+            'observedAt': datetime.fromtimestamp(now, timezone.utc).isoformat(), 'running': [], 'stateReasons': [],
+            'queue': [{'applicationKey': 'climbing-ingest', 'activityKey': 'guide-processing',
+                       'waitReasons': [{'code': capacity or 'lane_busy'}]}]}}
+
+
+class BudgetTests(unittest.TestCase):
+    def test_capacity_has_separate_bounded_allowance(self):
+        budget = WaitBudget(120, 900)
+        budget.tick(110, 'eligible')
+        budget.tick(800, 'capacity', {'memory_capacity'})
+        self.assertIsNone(budget.failure())
+        self.assertEqual(budget.report()['wallSeconds'], 910)
+        budget.tick(101, 'capacity', {'memory_capacity'})
+        self.assertEqual(budget.failure(), 'environment_capacity_timeout')
+
+    def test_lane_busy_and_provider_waits_cannot_hide_starvation(self):
+        for code in ['lane_busy', 'agent_assignment_unavailable', 'retry_backoff']:
+            o = observation(capacity=code)
+            state, reasons = admission(o, {'guide-processing'})
+            self.assertEqual(state, 'eligible')
+            budget = WaitBudget(120)
+            budget.tick(120, state, reasons)
+            self.assertEqual(budget.failure(), 'progress_deadline')
+
+    def test_stale_or_missing_admission_does_not_excuse_wait(self):
+        o = observation(capacity='cpu_capacity')
+        o['observedAt'] += 61
+        self.assertEqual(admission(o, {'guide-processing'})[0], 'unknown')
+        budget = WaitBudget(120)
+        budget.tick(61, 'unknown')
+        self.assertEqual(budget.failure(), 'observation_unavailable')
+
+    def test_mixed_reasons_active_workers_and_other_apps_are_not_capacity_proof(self):
+        for change in ['mixed', 'running', 'other_app', 'empty_reasons']:
+            o = observation(capacity='cpu_capacity')
+            row = o['schedulerAdmission']['queue'][0]
+            if change == 'mixed':
+                row['waitReasons'].append({'code': 'lane_busy'})
+            elif change == 'running':
+                o['schedulerAdmission']['running'].append(row)
+            elif change == 'other_app':
+                row['applicationKey'] = 'rockdev'
+            else:
+                row['waitReasons'] = []
+            self.assertEqual(admission(o, {'guide-processing'})[0], 'eligible', change)
+
+    def test_only_target_activity_capacity_is_excluded(self):
+        o = observation(capacity='memory_capacity')
+        self.assertEqual(admission(o, {'guide-processing'})[0], 'capacity')
+        self.assertEqual(admission(o, {'content-review'})[0], 'eligible')
+
+
+class ProgressOracleTests(unittest.TestCase):
+    def test_recorded_27_shape_cannot_be_hidden_by_review_progress(self):
+        oracle = ProgressOracle(stall_seconds=30)
+        oracle.observe(observation(1000))
+        oracle.observe(observation(1015, verified=1))
+        with self.assertRaises(ScenarioFailure) as failure:
+            oracle.observe(observation(1030, verified=2))
+        self.assertEqual(failure.exception.classification, 'durable_progress_stalled')
+        self.assertEqual(failure.exception.evidence['stage'], 'Extraction')
+
+    def test_one_source_cannot_hide_another(self):
+        oracle = ProgressOracle(stall_seconds=30)
+        for now in [1000, 1015]:
+            o = observation(now)
+            second = copy.deepcopy(o['sources'][0]);second['sourceId']='baia'
+            second['progress']['extraction']['completed'] = now-1000
+            o['sources'].append(second)
+            oracle.observe(o)
+        with self.assertRaises(ScenarioFailure):
+            oracle.observe(observation(1030))
+
+    def test_capacity_wait_not_counted_but_continuation_required(self):
+        oracle = ProgressOracle(stall_seconds=30)
+        oracle.observe(observation(1000, verified=27, capacity='memory_capacity'))
+        oracle.observe(observation(1500, verified=27, capacity='memory_capacity'))
+        oracle.observe(observation(1501, verified=27))
+        with self.assertRaises(ScenarioFailure):
+            oracle.observe(observation(1531, verified=27))
+
+    def test_external_review_blocker_does_not_hide_extraction_stall(self):
+        oracle = ProgressOracle(stall_seconds=30)
+        def blocked(now):
+            o = observation(now)
+            o['sources'][0]['progress']['issues']=[{'kind':'external','stage':'Fact checks','code':'agent_assignment_unavailable'}]
+            return o
+        oracle.observe(blocked(1000))
+        with self.assertRaises(ScenarioFailure) as failure:
+            oracle.observe(blocked(1030))
+        self.assertEqual(failure.exception.evidence['stage'], 'Extraction')
+
+    def test_product_defect_cannot_be_erased_by_completed_flag(self):
+        o = observation()
+        o['sources'][0]['progress'].update(automatedComplete=True, issues=[
+            {'kind':'defect','stage':'Evidence presentation','code':'durable_progress_stalled'}])
+        with self.assertRaises(ScenarioFailure) as failure:
+            ProgressOracle().observe(o)
+        self.assertEqual(failure.exception.classification, 'product_defect')
+
+    def test_injected_failure_expectation_is_exact_and_expires(self):
+        oracle = ProgressOracle()
+        oracle.expect('Cabo','Fact checks','agent_invalid_response',1100)
+        o = observation()
+        o['sources'][0]['progress']['issues']=[{'kind':'defect','stage':'Fact checks','code':'agent_invalid_response'}]
+        oracle.observe(o)
+        o['sources'][0]['displayName']='Baia'
+        with self.assertRaises(ScenarioFailure):oracle.observe(o)
+        o['sources'][0]['displayName']='Cabo';o['observedAt']=1100
+        with self.assertRaises(ScenarioFailure):oracle.observe(o)
+        with self.assertRaises(ValueError):oracle.expect('Cabo','Extraction','durable_progress_stalled',9999)
+
+    def test_preparation_heartbeats_do_not_count_as_durable_progress(self):
+        oracle = ProgressOracle(stall_seconds=30)
+        def preparing(now, completed=2):
+            o = observation(now, extracted=0)
+            s=o['sources'][0];s['sourceKind']='file';s['progress']['capture']['state']='preparing'
+            s['progress']['lastProgressAt']=now
+            o['preparationProgress']=[{'resource_id':'cabo','phase':'ocr','completed_pages':completed}]
+            return o
+        oracle.observe(preparing(1000))
+        oracle.observe(preparing(1029, 3))
+        oracle.observe(preparing(1058, 3))
+        with self.assertRaises(ScenarioFailure):oracle.observe(preparing(1059, 3))
+
+    def test_decreased_page_count_is_lost_progress_not_a_fresh_deadline(self):
+        oracle=ProgressOracle()
+        oracle.observe(observation(1000,extracted=27))
+        with self.assertRaises(ScenarioFailure) as failed:
+            oracle.observe(observation(1001,extracted=26))
+        self.assertEqual(failed.exception.classification,'durable_progress_regressed')
+
+    def test_preparation_only_case_does_not_claim_to_qualify_disabled_extraction(self):
+        oracle=ProgressOracle(scope={'Preparation'})
+        o=observation()
+        o['sources'][0]['progress']['issues']=[{'kind':'defect','stage':'Extraction','code':'durable_progress_stalled'}]
+        oracle.observe(o)
+        o['sources'][0]['progress']['issues'][0]['stage']='Preparation'
+        with self.assertRaises(ScenarioFailure):oracle.observe(o)
+
+
+class CompletionTests(unittest.TestCase):
+    def complete(self):
+        o=observation(extracted=121,verified=121)
+        o['sources'][0]['progress'].update(automatedComplete=True,remaining=[])
+        o['sources'][0]['progress']['facts']['ready']=242
+        o['jobs']['rockingest-web-extraction']['foreground']['queued']=0
+        return o
+
+    def test_only_human_review_may_remain(self):
+        self.assertTrue(zero_automated_work(self.complete()))
+        for state in ['queued','active','blocked']:
+            o=self.complete();o['jobs']['rockingest-web-extraction']['background'][state]=1
+            self.assertFalse(zero_automated_work(o))
+
+    def test_complete_projection_cannot_hide_missing_pages_or_verification(self):
+        for stage in ['extraction','verification','presentation']:
+            o=self.complete();o['sources'][0]['progress'][stage]['completed']=120
+            self.assertFalse(zero_automated_work(o))
+            o=self.complete();o['sources'][0]['progress'][stage]['total']=None
+            self.assertFalse(zero_automated_work(o))
+        o=self.complete();o['jobs']={}
+        self.assertFalse(zero_automated_work(o))
+
+
+if __name__ == '__main__':unittest.main()

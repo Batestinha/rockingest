@@ -40,16 +40,19 @@ class ScheduledStack:
             "process.stdout.write(JSON.stringify(ROCKINGEST_CONNECTION_CHECK_JOB));",
             (self.platform/'ops/host-portability/release-manager.mjs').as_uri()], text=True)
         heavy['jobs']['rockingest-connection-check'] = json.loads(reviewed)
-        # Use the production memory admission policy. Short, valid quanta force
-        # many durable continuations instead of a tiny fixture finishing once.
-        for name, job in heavy['jobs'].items():
-            if name in ['rockingest-ingestion', 'rockingest-web-extraction', 'rockingest-preparation']:
-                job['quantumSeconds'] = 30
+        # Preserve the reviewed job budgets. A 30-second override collides with
+        # extraction's 30-second shutdown margin and forces one page per launch.
+        for name in ['rockingest-ingestion', 'rockingest-web-extraction', 'rockingest-preparation']:
+            if heavy['jobs'][name]['quantumSeconds'] <= 30:
+                raise ValueError('Qualification requires a processing window beyond the shutdown margin')
         self.write('profile.json', self.profile)
         self.write('empty-compose.json', {'services': {}})
         (self.root / 'runtime.env').write_text('')
-        self.write('faults.json', {'competingWork': True, 'memoryAvailableKiB': 1,
-            'negativeControl':'freeze-web-at-27' if stack.args.fixture_scale=='soak' else None})
+        recovery = stack.args.scenario == 'scheduler'
+        self.write('faults.json', {'competingWork': recovery,
+            'memoryAvailableKiB': 1 if recovery else None,
+            'withholdProviderWork': stack.args.scenario == 'providers',
+            'negativeControl': 'suppress-web-discovery' if recovery else None})
         self.make_compose()
         self.write('config.json', {
             'name': stack.name, 'root': str(self.root), 'platform': str(self.platform),

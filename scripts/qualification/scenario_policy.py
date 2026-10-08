@@ -1,0 +1,177 @@
+"""Qualification oracles; no application state changes or worker advancement.
+
+Eligible time is a test deadline measure, not soak active elapsed time. Queue
+and provider waits still count towards wall time. Only fresh, explicit host
+capacity deferrals receive a separate, bounded allowance.
+"""
+from dataclasses import dataclass, field
+from datetime import datetime
+
+CAPACITY_CODES = {'cpu_capacity', 'memory_capacity', 'io_pressure'}
+
+
+class ScenarioFailure(RuntimeError):
+    def __init__(self, classification, detail, **evidence):
+        super().__init__(detail)
+        self.classification = classification
+        self.evidence = evidence
+
+
+def admission(observation, activities):
+    summary = observation.get('schedulerAdmission') or {}
+    observed = summary.get('observedAt')
+    try:
+        age = observation['observedAt'] - datetime.fromisoformat(observed.replace('Z', '+00:00')).timestamp()
+    except (TypeError, ValueError, AttributeError):
+        age = float('inf')
+    if summary.get('availability') != 'current' or not -5 <= age <= 30:
+        return 'unknown', set()
+    relevant = lambda row: row.get('applicationKey') == 'climbing-ingest' and row.get('activityKey') in activities
+    if any(relevant(row) for row in summary.get('running', [])):
+        return 'eligible', set()
+    queues = [row for row in summary.get('queue', []) if relevant(row)]
+    reasons = {r['code'] for row in queues for r in row.get('waitReasons', [])}
+    # An empty or mixed reason set is not proof that all target work is gated.
+    if queues and all(row.get('waitReasons') for row in queues) and reasons and reasons <= CAPACITY_CODES:
+        return 'capacity', reasons
+    state_reasons = {r['code'] for r in summary.get('stateReasons', [])}
+    if not queues and state_reasons and state_reasons <= CAPACITY_CODES:
+        return 'capacity', state_reasons
+    return 'eligible', reasons
+
+
+@dataclass
+class WaitBudget:
+    eligible_limit: float
+    capacity_limit: float = 900
+    wall: float = 0
+    eligible: float = 0
+    capacity: float = 0
+    unknown: float = 0
+    reasons: dict = field(default_factory=dict)
+
+    def tick(self, seconds, state, reasons=()):
+        if seconds < 0:
+            raise ValueError('Observation clock moved backwards')
+        self.wall += seconds
+        if state == 'capacity':
+            self.capacity += seconds
+            for reason in reasons:
+                self.reasons[reason] = self.reasons.get(reason, 0) + seconds
+        else:
+            self.eligible += seconds
+            if state == 'unknown':
+                self.unknown += seconds
+
+    def failure(self):
+        if self.unknown >= 60:
+            return 'observation_unavailable'
+        if self.capacity > self.capacity_limit:
+            return 'environment_capacity_timeout'
+        if self.eligible >= self.eligible_limit:
+            return 'progress_deadline'
+        if self.wall >= self.eligible_limit + self.capacity_limit:
+            return 'wall_deadline'
+        return None
+
+    def report(self):
+        return {'wallSeconds': round(self.wall, 3), 'eligibleSeconds': round(self.eligible, 3),
+                'capacityWaitSeconds': round(self.capacity, 3), 'unknownSeconds': round(self.unknown, 3),
+                'capacityReasonsSeconds': self.reasons,
+                'limits': {'eligibleSeconds': self.eligible_limit, 'capacitySeconds': self.capacity_limit}}
+
+
+class ProgressOracle:
+    """Per-source counters cannot be refreshed by heartbeats or another stage.
+
+Product-reported defects fail immediately, even if a caller's success predicate
+is already true. Injected failures require exact source/stage/code expectations
+with a finite expiry; durable-progress stalls are never allowlisted.
+    """
+    def __init__(self, stall_seconds=900, scope=None):
+        self.stall_seconds = stall_seconds
+        self.scope = None if scope is None else set(scope)
+        self.stages = {}
+        self.expected = []
+        self.previous_at = None
+
+    def expect(self, source, stage, code, until):
+        if code == 'durable_progress_stalled':
+            raise ValueError('A durable stall cannot be excused')
+        self.expected.append((source, stage, code, until))
+
+    def observe(self, observation):
+        now = observation['observedAt']
+        elapsed = 0 if self.previous_at is None else max(0, now - self.previous_at)
+        self.previous_at = now
+        prep = {}
+        for row in observation.get('preparationProgress', []):
+            prep.setdefault(row['resource_id'], []).append((row['phase'], row['completed_pages']))
+        seen = set()
+        for source in observation['sources']:
+            progress = source['progress']
+            issues = progress['issues']
+            for issue in issues:
+                if self.scope is not None and issue['stage'] not in self.scope:
+                    continue
+                if issue['kind'] != 'defect':
+                    continue
+                expected = any(source['displayName'] == name and issue['stage'] == stage and
+                    issue['code'] == code and now < until for name, stage, code, until in self.expected)
+                if not expected:
+                    raise ScenarioFailure('product_defect', 'Unexpected source defect',
+                        source=source['displayName'], issue=issue)
+            counters = []
+            capture = progress['capture']
+            extracted, verified = progress['extraction']['completed'], progress['verification']['completed']
+            if capture['state'] != 'complete':
+                value = tuple(sorted(prep.get(source['sourceId'], []))) if source['sourceKind'] == 'file' else capture['pages']
+                counters.append(('Preparation' if source['sourceKind'] == 'file' else 'Capture', value, 'guide-processing'))
+            elif progress['extraction']['total'] is None or extracted < progress['extraction']['total']:
+                counters.append(('Extraction', extracted, 'guide-processing'))
+            if verified < extracted:
+                counters.append(('Fact checks', verified, 'content-review'))
+            if progress['presentation']['completed'] < verified:
+                counters.append(('Evidence presentation', progress['presentation']['completed'], 'content-review'))
+            if (capture['state'] == 'complete' and extracted == progress['extraction']['total'] and
+                    verified == extracted and progress['presentation']['completed'] == verified):
+                counters += [(row['stage'], -row['count'], 'content-review') for row in progress['remaining']]
+            for stage, value, activity in counters:
+                if self.scope is not None and stage not in self.scope:
+                    continue
+                key = (source['sourceId'], stage)
+                seen.add(key)
+                old = self.stages.get(key)
+                if old is not None:
+                    regressed = (stage in {'Capture','Extraction','Fact checks','Evidence presentation'} and
+                        isinstance(value, (int, float)) and isinstance(old['value'], (int, float)) and
+                        value < old['value'])
+                    if stage == 'Preparation':
+                        current_pages = dict(value)
+                        regressed = any(current_pages.get(phase, -1) < pages for phase, pages in old['value'])
+                    if regressed:
+                        raise ScenarioFailure('durable_progress_regressed', 'A durable checkpoint was lost',
+                                              source=source['displayName'], stage=stage)
+                state, _ = admission(observation, {activity})
+                external = any(i['stage'] == stage and i['kind'] == 'external' for i in issues)
+                waiting = state == 'capacity' or external
+                stalled = 0 if old is None or old['value'] != value else old['seconds'] + (
+                    elapsed if not waiting and not old['waiting'] else 0)
+                self.stages[key] = {'value': value, 'seconds': stalled, 'waiting': waiting}
+                if stalled >= self.stall_seconds:
+                    raise ScenarioFailure('durable_progress_stalled', 'Source stage made no durable progress',
+                        source=source['displayName'], stage=stage, eligibleSeconds=stalled, completed=value)
+        self.stages = {key: value for key, value in self.stages.items() if key in seen}
+
+
+def zero_automated_work(observation):
+    sources = observation['sources']
+    return bool(sources) and bool(observation['jobs']) and all(row['progress']['automatedComplete'] and
+        not row['progress']['remaining'] and not row['progress']['issues'] and
+        row['progress']['capture']['state'] == 'complete' and
+        all(row['progress'][stage]['total'] is not None and
+            row['progress'][stage]['completed'] == row['progress'][stage]['total']
+            for stage in ['extraction','verification','presentation']) and
+        row['progress']['facts']['awaitingVerification'] == 0 for row in sources) and all(
+        job[cls][state] == 0 for job in observation['jobs'].values()
+        for cls in ['foreground', 'background'] for state in ['queued', 'active', 'blocked'])

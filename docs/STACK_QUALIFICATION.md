@@ -6,8 +6,8 @@ native host scheduler/executor services. Each run creates
 empty databases and private networks with no host ports, production credentials,
 production state mounts or container access to the Docker socket.
 
-The default replay uses the failed soak's workload shape: 121 web pages, a
-20-page initial topo and six linked PDFs (57, 13, 8, 7, 16 and 2 pages). An
+The independent scheduler replay uses the failed soak's workload shape: 121 web
+pages, a 20-page initial topo and six linked PDFs (57, 13, 8, 7, 16 and 2 pages). An
 irrelevant botanical download and duplicate topo link exercise admission and
 deduplication. Printed routes and grades have independent expected values.
 The four exact retained PDFs listed in `tests/e2e/soak-inputs.json` separately
@@ -30,7 +30,7 @@ inputs stay outside Git and the live application is never used for test intake.
 
 | Observed condition | Required replay |
 | --- | --- |
-| Cabo stalled at 27/121 while Baía stayed at 0/20 | Native pending-work discovery, durable queue, admission, executor and workers; freeze web discovery at page 27, prove the watchdog rejects that state despite other activity, then resume automatically |
+| Cabo stalled at 27/121 while Baía stayed at 0/20 | Native pending-work discovery, durable queue, admission, executor and workers; replay the retained 27-page observation against the watchdog; separately suppress live web discovery, release it and require automatic continuation at production quanta |
 | Capacity-gated discovery and RockDev starvation | Discover before memory admission opens; continuously ready competing work; native scheduler replay must drain both backlogs. Negative controls restore the old 3 GiB reservation and suppress discovery and must fail completion |
 | Large scan monopolized preparation | Prepare the exact 97,868,435-byte, 57-page guide alongside Baía, Ursa and Espinhaço; smaller files must finish before the large guide; persist checkpoints across bounded quanta |
 | False PDF text-layer failures | Seed the historical failed validation version for the exact Ursa and Espinhaço inputs; current native scheduling must repair them without a manual retry or fabricated success |
@@ -43,10 +43,16 @@ inputs stay outside Git and the live application is never used for test intake.
 The scheduler replay advances an observation clock for long starvation cases;
 the stack runs real processes and leases. Test adapters isolate names, paths and
 external services. They do not call worker stages to advance the default run.
-Capacity injections can only make real host admission stricter. Initial 30-second
-quanta expose exact checkpoints; after the page-27 control, workers drain using
-the deployed 120-second quanta. Retained real PDFs qualify preparation, not AI
-extraction quality or full ingestion of those real documents.
+Capacity injections can only make real host admission stricter. All native cases
+preserve the reviewed profile's memory, quantum and timeout values (120-second
+extraction/preparation quanta in the current profile). The
+old 30-second override forced one page per extraction launch because it matched
+the worker's shutdown margin. It is removed. The exact 27/121 negative control
+uses a projected, provenance-hashed observation from a prior native run; the
+read-only watchdog clock advances without spending thirty minutes trying to
+land a live worker on one exact page. Live suppression/resumption is a separate
+scheduler assertion; no worker is launched manually. Retained real PDFs qualify
+preparation, not AI extraction quality or full ingestion of those real documents.
 
 Platform, RockDB and the external model HTTP transport use strict deterministic
 fixtures. Rockingest's gateway, API, private broker, controllers, parsers and
@@ -85,32 +91,77 @@ sudo python3 scripts/qualification/run-stack-e2e.py \
   --gateway-image "$NATIVE_GATEWAY_IMAGE" --output "$RECEIPT_DIRECTORY"
 ```
 
-The runner records source digests, actual image IDs, bounded check results,
-whole-container memory peaks and exact resource ownership. Changing staged code
-during a run invalidates it. Exit failure, missing required checks, skipped
-database checks and partial phases cannot produce `qualifiedForSoak: true`.
-The small `--fixture-scale smoke` and old `--legacy-controller` paths are
-diagnostic only. Neither can qualify a soak. Missing any required failed-soak
-scenario also fails the full gate; a successful worker exit alone is insufficient.
-Running a duplicate stack on a busy host can leave insufficient memory for the
-production reservations. `--diagnostic-host-reserve-mib 1024` permits a bounded
-diagnostic profile while preserving worker limits and actual pressure sampling.
-Every such receipt records the override and has `qualifiedForSoak: false`, even
-if all scenarios pass. Use sufficient dedicated capacity for the default gate.
-Native host protection remains enabled. A pressure deferral waits up to twenty
-minutes for the native admission check and resumes the same durable work; it
-does not consume a processing quantum or establish completion. Continued host
-pressure fails the gate with its retained admission log.
-Independent phase runs help diagnosis but do not replace a final complete run.
-The tests image must contain the matching compiled core and web assets; rebuild
-it when those sources or dependencies change. The gate compares their baked
-build inputs with the qualified source before accepting the compiled assets.
+## Independent cases and results
 
-Normal success and failure remove the exact owned containers, networks and
-scratch data while retaining logs and `receipt.json`. `--keep-failed` is an
-explicit diagnostic hold; its failed receipt never qualifies a soak. End that
-hold by using `Stack.cleanup()` with its recorded resource list, after debugging.
-Never clean other tasks' Docker resources.
+`--phase all` runs six cases sequentially, each with its own disposable resources.
+Stack cases have separate empty databases, private networks, evidence stores and
+native schedulers. A case failure is retained and the next case still runs after
+cleanup.
+
+| Case | Scope |
+| --- | --- |
+| `contracts` | Types, application contracts, scheduler regressions, suite-oracle tests and retained 27-page watchdog replay |
+| `database` | Migrations, roles, PostgreSQL integration and export boundaries; mandatory checks cannot skip |
+| `journey` | Small native climbing cohort through zero work, PDF/web highlighting, browser approval, delivery and restore |
+| `providers` | Separate small cohort; visible missing accounts, canaries, then 429/503/malformed/authentication faults before source completion and recovery to zero work |
+| `scheduler` | 244-page workload with competing RockDev work, closed admission, SIGTERM, API/scheduler restarts, pressure pulses, discovery suppression/resumption and zero work |
+| `retained-pdfs` | The four exact retained inputs, historical validator failures, preparation fairness and executor loss; qualifies preparation only |
+
+To diagnose one case, add `--phase stack --scenario providers` (or `journey`,
+`scheduler`, `retained-pdfs`). `--phase unit` and `--phase database` run the first
+two cases separately. `--phase stack --scenario all` runs all four stack cases.
+These partial runs never qualify a soak. `--fixture-scale smoke` reduces only
+the scheduler workload and also prevents full qualification. Small cohorts in
+the journey/provider cases are intentional: workload size is qualified by the
+separate scheduler case. Missing private PDF inputs fail their own case.
+
+The suite's `receipt.json` records every case, its receipt path, required checks
+and result. Qualification requires all six cases and their exact required
+checks, identical source digests and image IDs, unchanged source snapshots,
+normal host policy, native controllers, and completed resource cleanup. A
+successful process exit, a union of old partial receipts, a held failed stack or
+a missing check cannot qualify. Intermediate receipts never claim success.
+
+Every native wait records wall seconds, eligible seconds, capacity-wait seconds,
+capacity reasons, limits and failure classification. Only a fresh scheduler
+observation proving that all relevant work is capacity-gated receives the
+separate capacity allowance (normally at most 900 seconds per wait). An active
+worker, `lane_busy`, provider cooldown, mixed/unknown reasons or another app's
+resource wait does not stop the eligible clock. Unknown observations are bounded
+to 60 cumulative seconds. Exhausted capacity is `environment_capacity_timeout`;
+exhausted eligible time is `progress_deadline`. Neither passes. The total wall
+bound is the sum of the two allowances. These eligible seconds are a test budget,
+not the soak's active elapsed time: queue and provider waits remain part of soak
+active time.
+
+The shared per-source oracle tracks durable preparation checkpoints and page
+counts across wait phases. Heartbeats, another source's progress and another
+stage's progress cannot reset its 15-minute eligible stall deadline. Lost page
+counts/checkpoints fail immediately. Unexpected product defect reports fail
+before even a true completion predicate can pass. Injected provider and old
+validator errors have exact source/stage/code expectations with finite expiry;
+`durable_progress_stalled` can never be allowlisted. The retained-PDF case scopes
+this oracle to preparation because it intentionally has no extraction/review
+consumers. The other native cases cover all stages and require zero queued,
+active or blocked technical jobs, complete counters and no outstanding issues.
+
+Review, delivery and restore assertions run independently once their genuine
+zero-work prerequisite is satisfied. They are not fabricated when ingestion
+fails. A failed browser check is retained while the remaining eligible checks
+still execute. A timeout stops its exact owned check container. Every case
+cleans its resources on failure, including source-integrity failures.
+
+The runner records actual image IDs and whole-container memory peaks. The tests
+image must contain matching compiled core/web assets; the gate verifies baked
+build inputs before accepting them. Reuse compatible dependency images when
+only orchestration or mounted worker/test source changes.
+
+`--diagnostic-host-reserve-mib 1024` remains available for bounded diagnosis and
+always prevents qualification. Host protection remains enabled. The old
+`--legacy-controller` and `--keep-failed` options are restricted to explicit
+single-case diagnostics; multi-case qualification requires native dispatch and
+automatic cleanup. End a diagnostic hold through `Stack.cleanup()` using its
+recorded resource list. Never clean another task's resources.
 
 ## Soak measurements after qualification
 

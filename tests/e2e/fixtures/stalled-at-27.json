@@ -1,0 +1,119 @@
+{
+  "observedAt": 1791462851.3476348,
+  "sources": [
+    {
+      "sourceId": "0cc1f40d-a249-4d67-95ac-1739101d189b",
+      "documentId": "1539332c-7129-458a-9f96-9cfcfd7c2bd9",
+      "displayName": "http://fixture.rockingest.test/guide",
+      "sourceKind": "web",
+      "sourceUrl": "http://fixture.rockingest.test/guide",
+      "parentSourceId": null,
+      "originPageUrl": null,
+      "status": "processing",
+      "activity": "Waiting for an extraction slot",
+      "pendingFacts": 910,
+      "processing": true,
+      "nextCheckAt": "2026-11-07T12:27:08.607Z",
+      "lastApprovedAt": null,
+      "progress": {
+        "capture": {
+          "state": "complete",
+          "pages": 121,
+          "totalPages": 121,
+          "discoveredPages": 121,
+          "bytesReceived": null
+        },
+        "extraction": {
+          "completed": 27,
+          "total": 121
+        },
+        "verification": {
+          "completed": 0,
+          "total": 121
+        },
+        "presentation": {
+          "completed": 0,
+          "total": 121
+        },
+        "facts": {
+          "ready": 0,
+          "awaitingVerification": 910,
+          "reviewed": 0
+        },
+        "automatedComplete": false,
+        "activity": "Waiting for an extraction slot",
+        "lastProgressAt": "2026-10-08T12:34:10.906Z",
+        "linkedSources": {
+          "total": 6,
+          "complete": 0
+        },
+        "remaining": [
+          {
+            "stage": "Pages to extract",
+            "count": 94
+          },
+          {
+            "stage": "Page checks",
+            "count": 121
+          },
+          {
+            "stage": "Evidence presentation",
+            "count": 121
+          },
+          {
+            "stage": "Fact checks",
+            "count": 27
+          },
+          {
+            "stage": "Source verification",
+            "count": 1
+          },
+          {
+            "stage": "Prepared source transfer",
+            "count": 1
+          },
+          {
+            "stage": "Linked files",
+            "count": 6
+          }
+        ],
+        "issues": [
+          {
+            "kind": "external",
+            "stage": "Fact checks",
+            "code": "agent_assignment_unavailable",
+            "message": "No available provider account for this task",
+            "count": 27,
+            "retryAt": null
+          }
+        ]
+      }
+    }
+  ],
+  "jobs": {
+    "rockingest-web-extraction": {
+      "foreground": {
+        "queued": 1,
+        "active": 0,
+        "blocked": 0,
+        "oldestQueuedAt": "2026-10-08T12:27:08.607Z",
+        "blockedReason": null,
+        "retryAt": null
+      },
+      "background": {
+        "queued": 0,
+        "active": 0,
+        "blocked": 0,
+        "oldestQueuedAt": null,
+        "blockedReason": null,
+        "retryAt": null
+      },
+      "lastCompletedAt": null
+    }
+  },
+  "provenance": {
+    "run": "rockingest-e2e-ff82f65a476b",
+    "observationSha256": "13c6bc99be790899f7920423c39e1ae63f0dda8b616802bff1821c367fe48de0",
+    "kind": "Projection of recorded native test observation; replay input only, never application state"
+  }
+}

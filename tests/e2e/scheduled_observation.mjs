@@ -15,5 +15,9 @@ try{
   const calls=(await db.query("SELECT state,error_code,count(*)::int count FROM agent_calls GROUP BY state,error_code")).rows;
   const captures=(await db.query("SELECT id,filename,state,source_document_id FROM source_captures ORDER BY created_at")).rows;
   const stages=(await db.query("SELECT source_document_id,status FROM ingestion_runs ORDER BY created_at")).rows;
-  console.log(JSON.stringify({sources:overview.items,jobs,calls,captures,stages}));
+  const preparationProgress=(await db.query(`SELECT resource_id,phase,
+    COALESCE(max((evidence->>'completedPages')::int),0) AS completed_pages
+    FROM processing_checkpoints WHERE resource_type='capture' AND state='completed'
+    GROUP BY resource_id,phase ORDER BY resource_id,phase`)).rows;
+  console.log(JSON.stringify({sources:overview.items,jobs,calls,captures,stages,preparationProgress}));
 }finally{await db.end();}
