@@ -18,7 +18,7 @@ class ScenarioFailure(RuntimeError):
         self.evidence = evidence
 
 
-def admission(observation, activities):
+def admission(observation, activities=None):
     summary = observation.get('schedulerAdmission') or {}
     observed = summary.get('observedAt')
     try:
@@ -27,7 +27,8 @@ def admission(observation, activities):
         age = float('inf')
     if summary.get('availability') != 'current' or not -5 <= age <= 30:
         return 'unknown', set()
-    relevant = lambda row: row.get('applicationKey') == 'climbing-ingest' and row.get('activityKey') in activities
+    relevant = lambda row: row.get('applicationKey') == 'climbing-ingest' and (
+        activities is None or row.get('activityKey') in activities)
     if any(relevant(row) for row in summary.get('running', [])):
         return 'eligible', set()
     queues = [row for row in summary.get('queue', []) if relevant(row)]
@@ -129,16 +130,24 @@ with a finite expiry; durable-progress stalls are never allowlisted.
             extracted, verified = progress['extraction']['completed'], progress['verification']['completed']
             if capture['state'] != 'complete':
                 value = tuple(sorted(prep.get(source['sourceId'], []))) if source['sourceKind'] == 'file' else capture['pages']
-                counters.append(('Preparation' if source['sourceKind'] == 'file' else 'Capture', value, 'guide-processing'))
+                counters.append(('Preparation' if source['sourceKind'] == 'file' else 'Capture', value,
+                                 'guide-processing' if source['sourceKind'] == 'file' else 'web-captures'))
             elif progress['extraction']['total'] is None or extracted < progress['extraction']['total']:
                 counters.append(('Extraction', extracted, 'guide-processing'))
             if verified < extracted:
                 counters.append(('Fact checks', verified, 'content-review'))
             if progress['presentation']['completed'] < verified:
-                counters.append(('Evidence presentation', progress['presentation']['completed'], 'content-review'))
+                counters.append(('Evidence presentation', progress['presentation']['completed'], 'guide-processing'))
             if (capture['state'] == 'complete' and extracted == progress['extraction']['total'] and
                     verified == extracted and progress['presentation']['completed'] == verified):
-                counters += [(row['stage'], -row['count'], 'content-review') for row in progress['remaining']]
+                children = [s for s in observation['sources'] if s.get('parentSourceId') == source['sourceId']]
+                observed_children = (bool(children) and len(children) == progress.get('linkedSources', {}).get('total') and
+                                     any(not child['progress']['automatedComplete'] for child in children))
+                # Linked files are a completion barrier, not work on the parent.
+                # Each visible child has its own durable stage watchdog. Missing
+                # children remain an unexplained obligation and cannot be waived.
+                counters += [(row['stage'], -row['count'], 'content-review') for row in progress['remaining']
+                             if row['stage'] != 'Linked files' or not observed_children]
             for stage, value, activity in counters:
                 if self.scope is not None and stage not in self.scope:
                     continue

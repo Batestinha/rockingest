@@ -134,6 +134,11 @@ bound is the sum of the two allowances. These eligible seconds are a test budget
 not the soak's active elapsed time: queue and provider waits remain part of soak
 active time.
 
+Whole-pipeline waits include every Rockingest scheduler activity. Targeted waits
+use the native activity key: connection checks, web capture, guide processing
+or content review. A running canary or crawler cannot disappear from accounting
+because it uses a different activity from extraction.
+
 The shared per-source oracle tracks durable preparation checkpoints and page
 counts across wait phases. Heartbeats, another source's progress and another
 stage's progress cannot reset its 15-minute eligible stall deadline. Lost page
@@ -144,6 +149,9 @@ validator errors have exact source/stage/code expectations with finite expiry;
 this oracle to preparation because it intentionally has no extraction/review
 consumers. The other native cases cover all stages and require zero queued,
 active or blocked technical jobs, complete counters and no outstanding issues.
+The parent's linked-file count is a completion dependency: each observed child
+is watched for durable progress in its own stages. Missing children or a parent
+that still waits after its children complete remain unexplained obligations.
 
 Review, delivery and restore assertions run independently once their genuine
 zero-work prerequisite is satisfied. They are not fabricated when ingestion

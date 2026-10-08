@@ -112,6 +112,22 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(scheduler.profile['resources']['hostReserveMiB'],1536)
             self.assertEqual(json.loads((scheduler.root/'faults.json').read_text())['negativeControl'],'suppress-web-discovery')
 
+    def test_running_canary_prevents_global_capacity_allowance(self):
+        stack=runner.Stack.__new__(runner.Stack)
+        stack.oracle=ProgressOracle();stack.waits=[];stack.record=lambda:None
+        def sample(now):
+            o=observation(now,verified=27,capacity='memory_capacity')
+            o['schedulerAdmission']['running']=[{'applicationKey':'climbing-ingest','activityKey':'connection-check'}]
+            return o
+        samples=iter([sample(1000),sample(1031)])
+        wait=stack.observer(SimpleNamespace(probe=lambda:next(samples)))
+        with patch.object(runner.time,'monotonic',side_effect=[1000,1000,1031]),patch.object(runner.time,'sleep'):
+            with self.assertRaises(ScenarioFailure) as failed:
+                wait('all technical work',lambda o:o['observedAt']==1031,30)
+        self.assertEqual(failed.exception.classification,'progress_deadline')
+        self.assertEqual(stack.waits[0]['timing']['capacityWaitSeconds'],0)
+        self.assertEqual(stack.waits[0]['timing']['eligibleSeconds'],31)
+
     def test_failed_case_and_unreadable_source_still_clean_up(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);events=[]

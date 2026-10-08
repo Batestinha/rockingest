@@ -49,6 +49,11 @@ different source/image versions, overrides or diagnostic controllers cannot.
         except Exception as error:
             row.update(status='failed', classification=getattr(error, 'classification', 'harness_error'),
                        error=str(error), evidence=getattr(error, 'evidence', {}))
+        except KeyboardInterrupt:
+            row.update(status='interrupted', classification='qualification_interrupted')
+            report.update(interrupted=True, interruptedAt=datetime.now(timezone.utc).isoformat())
+            record(report)
+            raise
         record(report)
     report['finished'] = True
     report['finishedAt'] = datetime.now(timezone.utc).isoformat()

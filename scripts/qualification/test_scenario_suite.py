@@ -62,6 +62,20 @@ class ScenarioSuiteTests(unittest.TestCase):
     def test_duplicate_cases_rejected(self):
         with self.assertRaises(ValueError):run_cases(['journey','journey'],good_receipt,lambda r:None)
 
+    def test_interruption_is_retained_without_starting_more_cases(self):
+        visited=[];records=[]
+        def execute(name):
+            visited.append(name)
+            if name=='database':raise KeyboardInterrupt()
+            return good_receipt(name)
+        with self.assertRaises(KeyboardInterrupt):
+            run_cases(SCENARIOS,execute,lambda r:records.append(deepcopy(r)))
+        self.assertEqual(visited,['contracts','database'])
+        self.assertEqual(records[-1]['scenarios'][-1]['status'],'interrupted')
+        self.assertTrue(records[-1]['interrupted'])
+        self.assertFalse(records[-1]['finished'])
+        self.assertFalse(records[-1]['qualifiedForSoak'])
+
     def test_claimed_success_cannot_hide_failed_check_or_wrong_case(self):
         for defect in ['failed_check','unfinished','wrong_case']:
             def execute(name):

@@ -610,8 +610,7 @@ class Stack:
         print(name + ': passed', flush=True)
 
     def observer(self, scheduler):
-        def wait_for(name, predicate, seconds=1200, *, capacity_seconds=900,
-                     activities=('guide-processing', 'content-review')):
+        def wait_for(name, predicate, seconds=1200, *, capacity_seconds=900, activities=None):
             budget = WaitBudget(seconds, capacity_seconds)
             previous = time.monotonic()
             previous_state, previous_reasons = 'eligible', set()
@@ -624,7 +623,7 @@ class Stack:
                     now = time.monotonic()
                     budget.tick(now - previous, previous_state, previous_reasons)
                     previous = now
-                    previous_state, previous_reasons = admission(observation, set(activities))
+                    previous_state, previous_reasons = admission(observation, None if activities is None else set(activities))
                     # Inspect defects and expired budgets before accepting success:
                     # later progress cannot erase an earlier failed recovery.
                     self.oracle.observe(observation)
@@ -678,14 +677,15 @@ class Stack:
                 ['python','/app/tests/e2e/stack_controller.py','commission'],mounts=self.stack_mounts,user='0:0')
             wait_for('native scheduler drains all provider canaries',lambda o:
                 self.sql("SELECT count(*) FROM agent_connection_tests WHERE state IN('queued','running')")=='0' and
-                self.sql("SELECT count(*) FROM agent_connection_tests WHERE state='succeeded'")!='0',900)
+                self.sql("SELECT count(*) FROM agent_connection_tests WHERE state='succeeded'")!='0',900,
+                activities=('connection-check',))
             self.passed('native-canary', dispatch='native scheduler')
             if scenario == 'providers':
                 # Promotion replaces the intake capture ID with the document
                 # ID. Scope injected faults to the final, captured cohort.
                 before=wait_for('provider fault cohort finishes capture',lambda o:
                     bool(o['sources']) and all(s['progress']['capture']['state']=='complete'
-                                               for s in o['sources']),900,activities=('guide-processing',))
+                                               for s in o['sources']),900,activities=('guide-processing','web-captures'))
                 assert any(not row['progress']['automatedComplete'] for row in before['sources'])
                 self.docker('exec',self.name+'-api','node','--input-type=module','-e',
                     "const r=await fetch('http://rockingest-local-model:8000/__control',{method:'POST',"
@@ -794,7 +794,7 @@ class Stack:
         frozen=wait_for('captured website is durably queued with discovery suppressed', lambda o:
             any(s['sourceKind']=='web' and s['progress']['capture']['state']=='complete' for s in o['sources']) and
             sum(o['jobs']['rockingest-web-extraction'][cls]['queued'] for cls in ['foreground','background'])>0,
-            900,activities=('guide-processing',))
+            900,activities=('web-captures',))
         self.run('suppressed-discovery-watchdog',self.args.worker_image,
             ['python','/app/tests/e2e/assert_stalled_observation.py','--completed','0'],
             input=json.dumps(frozen),network='none',memory='128m')

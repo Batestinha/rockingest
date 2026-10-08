@@ -67,6 +67,23 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(admission(o, {'guide-processing'})[0], 'capacity')
         self.assertEqual(admission(o, {'content-review'})[0], 'eligible')
 
+    def test_all_work_includes_canaries_capture_and_automation(self):
+        for activity in ['connection-check','web-captures','automation']:
+            o=observation(capacity='memory_capacity')
+            row={'applicationKey':'climbing-ingest','activityKey':activity,'waitReasons':[{'code':'cpu_capacity'}]}
+            o['schedulerAdmission']['queue'].append(row)
+            self.assertEqual(admission(o)[0],'capacity')
+            o['schedulerAdmission']['running'].append(row)
+            self.assertEqual(admission(o)[0],'eligible')
+            self.assertEqual(admission(o,{'guide-processing'})[0],'capacity')
+
+    def test_canary_wait_uses_its_own_queue(self):
+        o=observation()
+        o['schedulerAdmission']['queue'].append({'applicationKey':'climbing-ingest',
+            'activityKey':'connection-check','waitReasons':[{'code':'cpu_capacity'}]})
+        self.assertEqual(admission(o)[0],'eligible')
+        self.assertEqual(admission(o,{'connection-check'})[0],'capacity')
+
 
 class ProgressOracleTests(unittest.TestCase):
     def test_recorded_27_shape_cannot_be_hidden_by_review_progress(self):
@@ -161,6 +178,49 @@ class ProgressOracleTests(unittest.TestCase):
         oracle.observe(o)
         o['sources'][0]['progress']['issues'][0]['stage']='Preparation'
         with self.assertRaises(ScenarioFailure):oracle.observe(o)
+
+    def test_capture_and_presentation_use_the_native_activity_keys(self):
+        for stage,activity in [('Capture','web-captures'),('Evidence presentation','guide-processing')]:
+            oracle=ProgressOracle(stall_seconds=30,scope={stage})
+            for now in [1000,1100]:
+                o=observation(now,verified=27,capacity='memory_capacity')
+                o['schedulerAdmission']['queue'][0]['activityKey']=activity
+                if stage=='Capture':o['sources'][0]['progress']['capture']['state']='capturing'
+                else:o['sources'][0]['progress']['presentation']['completed']=0
+                oracle.observe(o)
+            o['schedulerAdmission']['queue'][0]['activityKey']='unrelated-activity'
+            oracle.observe(o)
+            o['observedAt']+=30
+            with self.assertRaises(ScenarioFailure) as failed:oracle.observe(o)
+            self.assertEqual(failed.exception.evidence['stage'],stage)
+
+    def test_linked_parent_waits_for_observed_children_but_child_stalls_fail(self):
+        oracle=ProgressOracle(stall_seconds=30)
+        def linked(now,completed):
+            o=observation(now,extracted=121,verified=121)
+            parent=o['sources'][0]
+            parent['progress'].update(remaining=[{'stage':'Linked files','count':1}],
+                                      linkedSources={'total':1,'complete':0})
+            child=observation(now,extracted=completed,verified=completed)['sources'][0]
+            child.update(sourceId='child',displayName='Linked guide',parentSourceId='cabo')
+            o['sources'].append(child)
+            return o
+        for now in [1000,1020,1040,1060]:oracle.observe(linked(now,now-1000))
+        self.assertFalse(zero_automated_work(linked(1060,60)))
+        with self.assertRaises(ScenarioFailure) as failed:oracle.observe(linked(1090,60))
+        self.assertEqual(failed.exception.evidence['source'],'Linked guide')
+        self.assertEqual(failed.exception.evidence['stage'],'Extraction')
+
+    def test_unobserved_linked_files_cannot_be_excused(self):
+        oracle=ProgressOracle(stall_seconds=30)
+        for now in [1000,1030]:
+            o=observation(now,extracted=121,verified=121)
+            o['sources'][0]['progress'].update(remaining=[{'stage':'Linked files','count':1}],
+                                              linkedSources={'total':1,'complete':0})
+            if now==1000:oracle.observe(o)
+            else:
+                with self.assertRaises(ScenarioFailure) as failed:oracle.observe(o)
+                self.assertEqual(failed.exception.evidence['stage'],'Linked files')
 
 
 class CompletionTests(unittest.TestCase):
