@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from typing import Any
 from uuid import UUID
 
@@ -138,15 +139,17 @@ def match_run_topos(db: Any, run_id: str, *, after_artifact_id: str | None = Non
 
 
 def main() -> None:
-    from .config import get_config
     from .db import Database
 
     parser = argparse.ArgumentParser(description="Bounded source-local topo matching under the existing worker controller")
     parser.add_argument("--ingestion-run-id", required=True, type=lambda value: str(UUID(value)))
     parser.add_argument("--after-artifact-id", type=lambda value: str(UUID(value)))
     args = parser.parse_args()
-    config = get_config()
-    print(json.dumps(match_run_topos(Database(config.database_url), args.ingestion_run_id, after_artifact_id=args.after_artifact_id)))
+    # This CLI runs under the candidate controller, whose work-job identity is
+    # deliberately outside the ingestion worker's stage allowlist. It needs
+    # only the existing runtime database connection, not ingestion-loop config.
+    database = Database(os.environ['DATABASE_URL'])
+    print(json.dumps(match_run_topos(database, args.ingestion_run_id, after_artifact_id=args.after_artifact_id)))
 
 
 if __name__ == "__main__":

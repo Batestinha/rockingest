@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
@@ -27,7 +28,8 @@ class CaptureQueueTest(unittest.TestCase):
         cls.db = Database()
         with cls.db.connect() as conn:
             conn.execute("""
-                CREATE TABLE source_captures(id uuid PRIMARY KEY,state text,updated_at timestamptz);
+                CREATE TABLE source_captures(id uuid PRIMARY KEY,state text,updated_at timestamptz,
+                    received_path text DEFAULT '/unused');
                 CREATE TABLE capture_preparation_jobs(id uuid PRIMARY KEY,capture_id uuid,attempt int,state text,
                     created_at timestamptz DEFAULT now(),completed_at timestamptz DEFAULT now()-interval '2 days',
                     lease_expires_at timestamptz,lease_token uuid,error_code text,
@@ -55,6 +57,23 @@ class CaptureQueueTest(unittest.TestCase):
     def test_current_failed_attempt_remains_recoverable(self):
         _, job = self.capture()
         self.assertEqual(next_preparation(self.db), str(job))
+
+    def test_lost_preparation_executor_does_not_hide_work_for_fifteen_minutes(self):
+        _, job = self.capture(state='queued', job_state='queued')
+        # Lose the process immediately after its real PostgreSQL claim commits.
+        # No graceful cleanup runs; the scheduler must eventually rediscover it.
+        with patch('climbing_ingest_worker.capture_preparation.Path', side_effect=SystemExit(137)):
+            with self.assertRaises(SystemExit):
+                process_preparation(self.db, str(job), Path('/unused'), quantum_seconds=120)
+        with self.db.connect() as conn:
+            row=conn.execute("""SELECT state,extract(epoch FROM lease_expires_at-now()) AS seconds
+                FROM capture_preparation_jobs WHERE id=%s""",[job]).fetchone()
+        self.assertEqual(row['state'],'running')
+        self.assertIsNone(next_preparation(self.db),'a live lease still excludes another claimant')
+        self.assertLessEqual(row['seconds'],300,'a dead bounded executor must become runnable within five minutes')
+        with self.db.connect() as conn:
+            conn.execute("UPDATE capture_preparation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=%s",[job])
+        self.assertEqual(next_preparation(self.db),str(job))
 
     def test_new_repair_version_retries_recent_invalid_pdf_only_once(self):
         _, job = self.capture()

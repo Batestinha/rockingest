@@ -18,11 +18,17 @@ import sys
 import time
 import tarfile
 import uuid
+from scheduled_stack import ScheduledStack
 
 DB_IMAGE = 'postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5'
 REQUIRED_STACK_CHECKS = {'browser-intake', 'preparation-checkpoint', 'capture-relevance',
     'provider-unavailable', 'native-canary', 'browser-review', 'zero-automated-work',
     'interruption-recovery', 'provider-recovery', 'approved-delivery', 'backup-restore'}
+REQUIRED_SOAK_SCENARIOS = {'native-discovery-under-pressure', 'native-preparation-interrupted',
+    'native-api-restart', 'native-pressure-recovery', 'native-scheduled-completion',
+    'retained-pdf-repair-replay', 'large-pdf-preparation-fairness', 'scheduler-starvation-negative-control',
+    'stalled-at-27-negative-control', 'native-scheduler-restart', 'native-executor-recovery',
+    'visible-progress-and-blockers', 'native-compose'}
 REQUIRED_CHECKS = REQUIRED_STACK_CHECKS | {'api-contracts', 'worker-contracts', 'durable-progress',
     'capture-contracts', 'platform-contracts', 'runtime-roles', 'migration-ledger', 'migrate-current',
     'reconcile-runtime-access', 'worker-database', 'api-database', 'operational-database', 'capture-database', 'export-boundary', 'typecheck', 'web-typecheck', 'core-contracts', 'web-contracts', 'compiled-assets-match'}
@@ -86,8 +92,13 @@ class Stack:
             'passed': self.finished and passed,
             'requiredStackChecksMissing': sorted(REQUIRED_STACK_CHECKS - completed),
             'qualifiedForSoak': self.finished and passed and self.args.phase == 'all'
-                and REQUIRED_CHECKS <= completed,
+                and REQUIRED_CHECKS | REQUIRED_SOAK_SCENARIOS <= completed
+                and not self.args.legacy_controller and self.args.fixture_scale == 'soak'
+                and self.args.diagnostic_host_reserve_mib is None,
+            'hostPolicyOverride': self.args.diagnostic_host_reserve_mib,
             'requiredChecksMissing': sorted(REQUIRED_CHECKS - completed),
+            'requiredSoakScenariosMissing': sorted(REQUIRED_SOAK_SCENARIOS - completed),
+            'soakScenarios': [row for row in self.results if row['name'] in REQUIRED_SOAK_SCENARIOS],
         }, indent=2) + '\n')
 
     def own(self, kind, name):
@@ -108,6 +119,8 @@ class Stack:
                 '--pids-limit', '256', '--security-opt', 'no-new-privileges:true']
         if detached:
             args += ['-d']
+        if input is not None:
+            args += ['--interactive']
         if user:
             args += ['--user', user]
         for alias in aliases:
@@ -331,6 +344,35 @@ class Stack:
 
     def unit_checks(self):
         source = Path(self.args.source)
+        # Resolve the real deployment files before fixture substitutions. This
+        # catches broken stage services that a hand-built test Compose could hide.
+        start=time.monotonic()
+        command=['docker','compose','--project-name',self.name+'-config',
+            '--env-file',str(source/'ops/production/.env.example')]
+        for name in ['compose.yaml','compose.heavy.yaml','compose.agent-sandbox.yaml']:
+            command+=['--file',str(source/'ops/production'/name)]
+        result=subprocess.run([*command,'--profile','heavy','config','--format','json'],
+            capture_output=True,text=True,timeout=60)
+        (self.root/'native-compose.log').write_text(result.stdout+result.stderr)
+        try:
+            assert result.returncode==0,result.stderr
+            services=json.loads(result.stdout)['services']
+            for name,job in [('source-preparation-worker','rockingest-preparation'),
+                             ('web-extraction-worker','rockingest-web-extraction'),
+                             ('evidence-worker','rockingest-evidence')]:
+                service=services[name]
+                assert service['image']==services['ingestion-worker']['image']
+                assert service['entrypoint']==services['ingestion-worker']['entrypoint']
+                assert service['environment']['TOPOMARE_WORK_JOB']==job
+                assert service['volumes']==services['ingestion-worker']['volumes']
+            status='passed'
+        except Exception:
+            self.results.append({'name':'native-compose','status':'failed'})
+            self.record()
+            raise
+        self.results.append({'name':'native-compose','status':status,'seconds':round(time.monotonic()-start,3)})
+        self.record()
+        print('native-compose: passed',flush=True)
         self.run('compiled-assets-match',self.args.tests_image,['node','/verify-assets.mjs'],
             mounts=[f'type=bind,src={source.resolve()},dst=/qualified-source,readonly',
                     f'type=bind,src={source.resolve()}/tests/e2e/asset_manifest.mjs,dst=/verify-assets.mjs,readonly'],
@@ -366,12 +408,15 @@ class Stack:
         platform = Path(self.args.platform_source or (source/'platform')).resolve()
         if not (platform/'ops/host-portability/work-scheduler.mjs').is_file():
             raise ValueError('Platform scheduler source is required for stack qualification')
-        files=['work-fairness', 'work-scheduler', 'worker-outcomes', 'heavy-work-dispatch', 'host-resources',
+        files=['work-fairness', 'work-scheduler', 'work-history', 'worker-outcomes', 'heavy-work-dispatch', 'host-resources',
                'bootstrap-shell', 'tool-source', 'compose-matrix', 'release-manager']
         self.run('platform-contracts', self.args.tests_image,
             ['node', '--test', '--test-concurrency=1',
              *[f'/platform/ops/host-portability/test/{name}.test.mjs' for name in files]],
             mounts=[f'type=bind,src={platform},dst=/platform,readonly'], network='none', timeout=300)
+        self.run('scheduler-starvation-negative-control',self.args.tests_image,
+            ['node','--test','/platform/ops/host-portability/test/soak-replay.test.mjs'],
+            mounts=[f'type=bind,src={platform},dst=/platform,readonly'],network='none',timeout=300,require_no_skips=True)
 
     def sql(self, statement):
         return self.docker('exec', self.db, 'psql', '-XAt', '-U', 'climbing', '-d', 'climbing_guide_ingest',
@@ -411,6 +456,7 @@ class Stack:
         fixture_mount = f'type=bind,src={fixtures},dst=/fixtures'
         self.fixture = self.run('fixtures', self.args.worker_image,
             ['python', '/app/tests/e2e/services/stack_fixtures.py'], memory='192m', detached=True, user='0:0',
+            env={'QUALIFICATION_SOAK_REPLAY': '1' if self.args.fixture_scale == 'soak' else '0'},
             mounts=[*code, fixture_mount], aliases=['rockingest-local-model'])
         capture_network = self.own('network', self.name + '-capture-net')
         self.docker('network', 'create', '--internal', '--subnet', self.args.capture_subnet,
@@ -427,13 +473,16 @@ class Stack:
                  memory='96m', detached=True, aliases=['platform-api'])
         self.run('rockdb', self.args.tests_image, ['node', '/app/tests/e2e/services/rockdb.mjs'],
                  memory='96m', detached=True, aliases=['rockdb-api','rockdb-media'],mounts=[secret_mount])
-        self.run('api', self.args.tests_image, ['node', '--import', 'tsx', 'apps/api/src/server.ts'],
+        scheduler_summary=self.scratch/'scheduler/summary'
+        scheduler_summary.mkdir(parents=True)
+        status_mount=f'type=bind,src={scheduler_summary},dst=/run/topomare/workload-summary,readonly'
+        self.run('api', self.args.tests_image, ['node', 'apps/api/dist/server.js'],
                  env={'DATABASE_URL': 'postgresql://climbing_api@db/climbing_guide_ingest',
                       'ROCKDB_SOURCE_COPY_ORIGIN':'http://rockdb-media:3201',
                       'ROCKDB_SOURCE_COPY_TOKEN_FILE':'/run/secrets/source-copy',
                       'ROCKDB_APPROVED_DELIVERY_ORIGIN':'http://rockdb-api:3200',
                       'ROCKDB_APPROVED_DELIVERY_TOKEN_FILE':'/run/secrets/approved-delivery'},
-                 memory='512m', user='62005:62005', detached=True, aliases=['api'], mounts=[evidence_mount, broker_mount, secret_mount])
+                 memory='512m', user='62005:62005', detached=True, aliases=['api'], mounts=[evidence_mount, broker_mount, secret_mount,status_mount])
         self.run('broker', self.args.automation_image,
             ['/app/.venv/bin/python', '-m', 'climbing_ingest_worker.agent_broker'], user='0:0',
             env={'DATABASE_URL': 'postgresql://climbing_runtime@db/climbing_guide_ingest'},
@@ -452,6 +501,9 @@ class Stack:
             timeout=90)
         self.run('browser-intake', self.args.tests_image, ['node', '/app/tests/e2e/stack_browser.mjs', 'intake'],
                  mounts=[*code, fixture_mount], memory='768m', timeout=180)
+        if not self.args.legacy_controller:
+            self.scheduled_checks(code, fixture_mount, evidence)
+            return
         # Interrupt an actual claimed preparation process. Its handler must
         # release the lease promptly; a fresh process resumes the same source.
         self.wait_for_host('interruption-host-admission')
@@ -535,6 +587,217 @@ class Stack:
             ['/app/.venv/bin/python','/app/tests/e2e/stack_controller.py','provider-recovery'],
             mounts=self.stack_mounts,memory='768m',user='0:0')
 
+    def scheduled_checks(self, code, fixture_mount, evidence):
+        scheduler = self.scheduler = ScheduledStack(self)
+        def passed(name, **evidence):
+            self.results.append({'name': name, 'status': 'passed', **evidence})
+            self.record()
+            print(name + ': passed', flush=True)
+        def wait_for(name, predicate, seconds=1200):
+            deadline = time.monotonic() + seconds
+            last_report = 0
+            while time.monotonic() < deadline:
+                observation = scheduler.probe()
+                if predicate(observation):
+                    return observation
+                if time.monotonic() - last_report >= 30:
+                    print(json.dumps({'waitingFor': name, 'sources': [
+                        {'name': row['displayName'], 'extraction': row['progress']['extraction'],
+                         'remaining': row['progress']['remaining'],
+                         'issues': sorted({issue['code'] for issue in row['progress']['issues']})}
+                        for row in observation['sources']], 'host': (observation['scheduler'] or {}).get('state')}), flush=True)
+                    last_report = time.monotonic()
+                time.sleep(2)
+            raise RuntimeError('Native scheduled scenario stalled: ' + name)
+        def fixture_control(value):
+            self.docker('exec', self.name+'-api', 'node', '--input-type=module', '-e',
+                "const r=await fetch('http://rockingest-local-model:8000/__control',{method:'POST',"
+                "headers:{'Content-Type':'application/json'},body:process.argv[1]});if(!r.ok)process.exit(1)",
+                json.dumps(value), stdout=subprocess.DEVNULL)
+        try:
+            scheduler.start()
+            queued = wait_for('discovery while memory admission is closed',
+                lambda o: o['scheduler'] and bool(list((scheduler.root/'queue').glob('*.json'))), 120)
+            assert not scheduler.receipts(), 'closed capacity must not launch workers'
+            passed('native-discovery-under-pressure', queuedRequests=len(list((scheduler.root/'queue').glob('*.json'))))
+            scheduler.fault(memoryAvailableKiB=None)
+            wait_for('a natively claimed preparation to interrupt',
+                lambda o: any(row['state']=='preparing' for row in o['captures']), 900)
+            container = self.name+'-heavy-job'
+            self.docker('stop', '--time', '45', container, stdout=subprocess.DEVNULL, timeout=60)
+            passed('native-preparation-interrupted', signal='SIGTERM', container=container)
+            wait_for('released preparation lease', lambda o: self.sql(
+                "SELECT count(*) FROM capture_preparation_jobs WHERE state='running'")=='0', 90)
+            before = self.sql("SELECT json_agg(json_build_object('id',id,'sha256',input_sha256) ORDER BY id) FROM source_captures")
+            self.docker('restart', '--time', '20', self.name+'-api', stdout=subprocess.DEVNULL)
+            self.docker('exec',self.name+'-api','node','--input-type=module','-e',
+                "let ready=false;for(let n=0;n<60;n++){try{if((await fetch('http://127.0.0.1:4100/health',"
+                "{signal:AbortSignal.timeout(1000)})).ok){ready=true;break;}}catch{}"
+                "await new Promise(resolve=>setTimeout(resolve,500));}if(!ready)throw new Error('API restart did not recover');",
+                stdout=subprocess.DEVNULL,timeout=90)
+            after = self.sql("SELECT json_agg(json_build_object('id',id,'sha256',input_sha256) ORDER BY id) FROM source_captures")
+            prior={row['id']:row['sha256'] for row in json.loads(before or '[]')}
+            current={row['id']:row['sha256'] for row in json.loads(after or '[]')}
+            assert prior and all(current.get(key)==value for key,value in prior.items())
+            passed('native-api-restart', sourceIdentitiesAndHashesPreserved=True)
+            # Keep observing the same durable queues across repeated protective
+            # pauses. Releasing these injected host conditions is the only resume.
+            for pulse in range(3):
+                scheduler.fault(ioPressure=100)
+                wait_for('pressure pause', lambda o:o['scheduler'] and o['scheduler']['state']=='paused', 180)
+                scheduler.fault(ioPressure=0)
+                wait_for('automatic pressure recovery', lambda o:o['scheduler'] and o['scheduler']['state']!='paused', 180)
+            passed('native-pressure-recovery', pulses=3)
+            queued_before={file.name for directory in ['queue','processing'] for file in (scheduler.root/directory).glob('*.json')}
+            scheduler.stop()
+            scheduler.start()
+            wait_for('scheduler restart keeps serving the durable queue',lambda o:
+                o['scheduler'] and o['scheduler']['availability']=='current',120)
+            retained={file.name for directory in ['queue','processing','completed'] for file in (scheduler.root/directory).glob('*.json')}
+            assert queued_before<=retained,'scheduler restart lost requests'
+            passed('native-scheduler-restart',durableRequestsPreserved=len(queued_before))
+            if self.args.fixture_scale=='soak':
+                frozen=wait_for('the injected 27-page stall',lambda o:any(row['sourceKind']=='web' and
+                    row['progress']['extraction']['completed']>=27 for row in o['sources']),1800)
+                web=next(row for row in frozen['sources'] if row['sourceKind']=='web')
+                assert web['progress']['extraction']=={'completed':27,'total':121}
+                self.run('stalled-at-27-negative-control',self.args.worker_image,
+                    ['python','/app/tests/e2e/assert_stalled_observation.py'],
+                    input=json.dumps(frozen),network='none',memory='128m')
+                scheduler.fault(negativeControl=None)
+                wait_for('automatic continuation beyond the stalled page',lambda o:any(row['sourceKind']=='web' and
+                    row['progress']['extraction']['completed']>27 for row in o['sources']),900)
+                # The short initial quanta make the frozen page boundary exact.
+                # Once continuation is proved, drain with the deployed quanta.
+                for name in ['rockingest-ingestion','rockingest-web-extraction','rockingest-preparation']:
+                    scheduler.profile['resources']['heavyWork']['jobs'][name]['quantumSeconds']=120
+                scheduler.write('profile.json',scheduler.profile)
+            wait_for('extraction and linked-file preparation', lambda o:
+                len(o['sources']) == (8 if self.args.fixture_scale=='soak' else 3) and
+                all(row['progress']['capture']['state']=='complete' and
+                    row['progress']['extraction']['completed']==row['progress']['extraction']['total']
+                    for row in o['sources']), 5400)
+            self.run('capture-relevance', self.args.tests_image,
+                ['node','/app/tests/e2e/stack_assertions.mjs','capture'],mounts=[*code,fixture_mount])
+            self.run('preparation-checkpoint', self.args.tests_image,
+                ['node','/app/tests/e2e/stack_assertions.mjs','all-checkpoints'],mounts=[*code,fixture_mount])
+            self.run('provider-unavailable', self.args.tests_image,
+                ['node','/app/tests/e2e/stack_assertions.mjs','provider-block'],mounts=code)
+            self.run('visible-progress-and-blockers',self.args.tests_image,
+                ['node','/app/tests/e2e/stack_browser.mjs','progress'],mounts=code,memory='768m',timeout=180)
+            self.run('commission-fixture',self.args.worker_image,
+                ['python','/app/tests/e2e/stack_controller.py','commission'],mounts=self.stack_mounts,user='0:0')
+            wait_for('native scheduler drains all provider canaries',lambda o:
+                self.sql("SELECT count(*) FROM agent_connection_tests WHERE state IN('queued','running')")=='0' and
+                self.sql("SELECT count(*) FROM agent_connection_tests WHERE state='succeeded'")!='0',900)
+            passed('native-canary', dispatch='native scheduler')
+            # Faults happen while the source still has automated obligations.
+            before=scheduler.probe()
+            assert any(not row['progress']['automatedComplete'] for row in before['sources'])
+            fixture_control({'faults':['rate_limit','unavailable','malformed','authentication']})
+            final=wait_for('all sources reach zero automated work after provider faults',lambda o:
+                bool(o['sources']) and all(row['progress']['automatedComplete'] for row in o['sources']) and
+                sum(job[cls][state] for job in o['jobs'].values() for cls in ['foreground','background']
+                    for state in ['queued','active','blocked'])==0,5400)
+            observed=self.docker('exec',self.name+'-api','node','--input-type=module','-e',
+                "console.log(JSON.stringify(await (await fetch('http://rockingest-local-model:8000/__state')).json()))",
+                capture_output=True,text=True)
+            assert {row['fault'] for row in json.loads(observed.stdout)['faultsObserved']} >= {
+                'rate_limit','unavailable','malformed','authentication'}
+            assert any(row['state']=='failed' for row in final['calls'])
+            passed('provider-recovery', sourceCompletionAfterFaults=True, dispatch='native scheduler')
+            passed('interruption-recovery',classification='working_properly',
+                recovery='native scheduler resumed every source to zero automated work')
+            receipts=scheduler.receipts()
+            assert any(row['job']=='rockdev-detector' and row['status']=='succeeded' for row in receipts)
+            for job in ['rockingest-preparation','rockingest-ingestion','rockingest-web-extraction']:
+                assert sum(row['job']==job for row in receipts)>1, job+' must resume across multiple native dispatches'
+            passed('native-scheduled-completion', executions=len(receipts), competingRockdev=True,
+                sources=len(final['sources']), capturedPages=sum(row['progress']['capture']['pages'] or 0 for row in final['sources']))
+            self.run('browser-review',self.args.tests_image,['node','/app/tests/e2e/stack_browser.mjs','review'],
+                mounts=code,memory='768m',timeout=180)
+            self.run('zero-automated-work',self.args.tests_image,
+                ['node','/app/tests/e2e/stack_assertions.mjs','complete'],mounts=[*code,fixture_mount])
+            self.run('approved-delivery',self.args.tests_image,['node','/app/tests/e2e/stack_browser.mjs','approve'],
+                mounts=code,memory='768m',timeout=180)
+            scheduler.fault(competingWork=False)
+            wait_for('native host queues settle',lambda o:
+                not list((scheduler.root/'queue').glob('*.json')) and
+                not list((scheduler.root/'processing').glob('*.json')),180)
+            scheduler.stop()
+            self.backup_restore(evidence)
+            if self.args.retained_fixtures:
+                self.retained_preparation(scheduler,wait_for,passed)
+        finally:
+            scheduler.stop()
+            scheduler.retain()
+
+    def retained_preparation(self,scheduler,wait_for,passed):
+        inputs=json.loads((Path(self.args.source)/'tests/e2e/soak-inputs.json').read_text())['inputs']
+        fixtures=Path(self.args.retained_fixtures).resolve()
+        for name,expected in inputs.items():
+            assert hashlib.sha256((fixtures/name).read_bytes()).hexdigest()==expected['sha256'],name
+        # This is a separate preparation regression, after the entire synthetic
+        # cohort has passed zero work, human review, delivery and restore.
+        # Restrict the isolated executor to preparation: no scripted model may
+        # pretend to verify these real documents' climbing content.
+        scheduler.profile['resources']['heavyWork']['jobs']={
+            key:value for key,value in scheduler.profile['resources']['heavyWork']['jobs'].items()
+            if key=='rockingest-preparation'}
+        scheduler.write('profile.json',scheduler.profile)
+        self.run('retained-pdf-intake',self.args.tests_image,
+            ['node','/app/tests/e2e/stack_browser.mjs','retained-intake'],
+            mounts=[f'type=bind,src={fixtures},dst=/retained,readonly'],memory='768m',timeout=240)
+        names="'large-topo.pdf','baia.pdf','praia-da-ursa.pdf','espinhaco.pdf'"
+        assert self.sql(f"SELECT count(*) FROM source_captures WHERE filename IN({names})")=='4'
+        # Seed the historical failure at the start of the scenario, never a
+        # success receipt or a manual retry. The native version gate must claim
+        # and repair the two current failed attempts unaided.
+        self.sql("""UPDATE capture_preparation_jobs j SET state='failed',
+            error_code='pdf_unsupported_text_layer',completed_at=now(),
+            checkpoint='{"textLayerValidationVersion":"pre-soak-validator"}'
+            FROM source_captures c WHERE c.id=j.capture_id
+              AND c.filename IN('praia-da-ursa.pdf','espinhaco.pdf');
+            UPDATE source_captures SET state='failed'
+              WHERE filename IN('praia-da-ursa.pdf','espinhaco.pdf');""")
+        scheduler.start()
+        def small_finished_while_large_pending(observation):
+            captures={row['filename']:row for row in observation['captures'] if row['filename'] in inputs}
+            return len(captures)==4 and captures['large-topo.pdf']['state']!='promoted' and any(
+                captures[name]['state']=='promoted' for name in ['baia.pdf','praia-da-ursa.pdf','espinhaco.pdf']) and self.sql("""
+                SELECT count(*) FROM processing_checkpoints p JOIN source_captures big ON big.id=p.resource_id
+                  JOIN source_captures small ON small.filename IN('baia.pdf','praia-da-ursa.pdf','espinhaco.pdf')
+                  JOIN capture_preparation_jobs j ON j.capture_id=small.id AND j.state='succeeded'
+                WHERE big.filename='large-topo.pdf' AND p.resource_type='capture'
+                  AND (p.evidence->>'completedPages')::int>0 AND p.created_at<j.completed_at""")!='0'
+        wait_for('small real PDFs progress while the 57-page scan yields',small_finished_while_large_pending,2700)
+        passed('large-pdf-preparation-fairness',largePages=57,largeBytes=97868435,
+            policy='native 2048 MiB reservation; smaller sources progress between durable quanta')
+        wait_for('large PDF has a live claim before executor loss',lambda o:any(
+            row['filename']=='large-topo.pdf' and row['state']=='preparing' for row in o['captures']) and
+            self.sql("SELECT count(*) FROM capture_preparation_jobs j JOIN source_captures c ON c.id=j.capture_id WHERE c.filename='large-topo.pdf' AND j.state='running'")=='1',900)
+        before=self.sql("SELECT j.lease_token FROM capture_preparation_jobs j JOIN source_captures c ON c.id=j.capture_id WHERE c.filename='large-topo.pdf' AND j.state='running'")
+        subprocess.run(['systemctl','kill','--kill-whom=main','--signal=KILL',scheduler.units[1]],check=True)
+        wait_for('native executor reconciles and resumes its abandoned claim',lambda o:
+            self.sql("SELECT COALESCE(j.lease_token::text,'') FROM capture_preparation_jobs j JOIN source_captures c ON c.id=j.capture_id WHERE c.filename='large-topo.pdf'")!=before,360)
+        passed('native-executor-recovery',manualJobRetries=0,deadlineSeconds=360)
+        wait_for('all retained PDFs automatically finish preparation',lambda o:
+            sum(row['filename'] in inputs and row['state']=='promoted' for row in o['captures'])==4,7200)
+        raw=self.sql(f"""SELECT json_agg(json_build_object('filename',c.filename,'inputSha256',r.input_sha256,
+            'outputSha256',r.output_sha256,'validation',r.validation,'recipeVersion',r.recipe_version))
+            FROM source_captures c JOIN source_cleanup_receipts r ON r.capture_id=c.id WHERE c.filename IN({names})""")
+        receipts=json.loads(raw)
+        assert len(receipts)==4
+        for receipt in receipts:
+            expected=inputs[receipt['filename']]
+            assert receipt['inputSha256']==expected['sha256']
+            assert receipt['validation']['passed'] is True
+            assert len(receipt['validation']['pages'])==expected['pages']
+        (self.root/'retained-pdf-preparation.json').write_text(json.dumps(receipts,indent=2)+'\n')
+        passed('retained-pdf-repair-replay',inputHashes={name:value['sha256'] for name,value in inputs.items()},
+            preparedPages=sum(value['pages'] for value in inputs.values()),manualJobRetries=0)
+        scheduler.stop()
+
     def backup_restore(self,evidence):
         """Restore real source/fact state and bytes to a second empty server."""
         dump=self.scratch/'qualification.dump'
@@ -578,6 +841,7 @@ class Stack:
         self.results.append({'name':'backup-restore','status':'passed','evidenceFiles':len(original),
                              'verifiedTables':tables,'nativeRestorePolicy':True})
         self.record()
+        self.docker('stop','--time','20',target,stdout=subprocess.DEVNULL)
 
     def drain_pipeline(self,prefix='pipeline'):
         deadline=time.monotonic()+20*60
@@ -604,6 +868,17 @@ class Stack:
 
     def cleanup(self):
         errors = []
+        # Stop only the exact scheduler/executor units recorded by this run,
+        # before deleting their owned containers or isolated durable queues.
+        for resource in reversed(self.resources):
+            if resource['kind']!='systemd' or resource['removed']:
+                continue
+            subprocess.run(['systemctl','stop',resource['name']],capture_output=True)
+            active=subprocess.run(['systemctl','is-active',resource['name']],capture_output=True,text=True)
+            resource['removed']=active.stdout.strip() in ['inactive','failed','unknown','']
+            if not resource['removed']:errors.append('Unit remains active: '+resource['name'])
+        if hasattr(self,'scheduler'):
+            self.scheduler.retain()
         # Connected fixture containers may predate their secondary network.
         # Remove every owned container before removing any owned network.
         ordered = [r for kind in ('container', 'network') for r in reversed(self.resources) if r['kind'] == kind]
@@ -649,6 +924,11 @@ def main():
     parser.add_argument('--source', required=True, help='Credential-free source staging directory for stack fixtures')
     parser.add_argument('--platform-source', help='Matching Platform source checkout; defaults to SOURCE/platform')
     parser.add_argument('--gateway-image')
+    parser.add_argument('--fixture-scale',choices=['smoke','soak'],default='soak')
+    parser.add_argument('--retained-fixtures',help='Private copies of the four SHA-bound PDFs from the failed soak')
+    parser.add_argument('--legacy-controller',action='store_true',help='Diagnostic only; cannot qualify a soak')
+    parser.add_argument('--diagnostic-host-reserve-mib',type=int,choices=range(1024,1537),metavar='1024..1536',
+        help='Isolated diagnostic profile only; any override prevents soak qualification')
     parser.add_argument('--keep-failed',action='store_true',help='Retain this exact failed disposable stack for debugging; never qualifies for soak')
     args = parser.parse_args()
     stack = Stack(args)
@@ -667,7 +947,8 @@ def main():
         if source_digest(args.source,args.platform_source) != stack.source_sha256:
             raise RuntimeError('The source snapshot changed during qualification')
         if args.phase == 'all':
-            missing = REQUIRED_CHECKS - {row['name'] for row in stack.results if row['status']=='passed'}
+            required=REQUIRED_CHECKS | (REQUIRED_SOAK_SCENARIOS if args.fixture_scale=='soak' and not args.legacy_controller else set())
+            missing = required - {row['name'] for row in stack.results if row['status']=='passed'}
             if missing:
                 raise RuntimeError('Required qualification checks did not pass: '+', '.join(sorted(missing)))
         stack.finished = True

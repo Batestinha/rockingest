@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import hashlib
 import json
+import os
 import threading
 import sys
 from reportlab.pdfgen.canvas import Canvas
@@ -16,13 +17,19 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path('/fixtures')
 ROUTES = [('1', 'Moonlit Arete', '6a'), ('2', 'Sunlit Slab', '6b')]
 HEADERS = ['No.', 'Name', 'Grade', 'Style', 'Type', 'Sub Sector']
-state = {'calls': 0, 'nextFault': None, 'sourceVersion': 1, 'requests': []}
+SOAK = os.environ.get('QUALIFICATION_SOAK_REPLAY') == '1'
+WEB_PAGES = 121 if SOAK else 2
+PDFS = [('qualification-topo.pdf', 20 if SOAK else 3)] + (
+    [('linked-topo.pdf', 57), ('ursa-topo.pdf', 13), ('espinhaco-topo.pdf', 8),
+     ('anchors-topo.pdf', 7), ('coastal-topo.pdf', 16), ('cliff-topo.pdf', 2)] if SOAK else [('linked-topo.pdf', 1)])
+state = {'calls': 0, 'nextFault': None, 'sourceVersion': 1, 'requests': [], 'faults': [], 'faultsObserved': []}
 lock = threading.Lock()
 
 
 def generate():
     ROOT.mkdir(exist_ok=True)
-    for filename, pages in [('qualification-topo.pdf', 3), ('linked-topo.pdf', 1)]:
+    (ROOT / 'expected-pages.json').write_text(json.dumps({'website': WEB_PAGES, 'pdfs': dict(PDFS)}))
+    for filename, pages in PDFS:
         canvas = Canvas(str(ROOT / filename), pagesize=(600, 800), invariant=1)
         for page in range(1, pages+1):
             if pages > 1 and page == 2:
@@ -55,23 +62,24 @@ def document(path):
     if path == '/robots.txt':
         return b'User-agent: *\nAllow: /\n', 'text/plain'
     if path == '/sitemap.xml':
-        return (b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-                b'<url><loc>http://fixture.rockingest.test/guide</loc></url>'
-                b'<url><loc>http://fixture.rockingest.test/sector</loc></url></urlset>'), 'application/xml'
-    if path == '/linked-topo.pdf':
-        return (ROOT / 'linked-topo.pdf').read_bytes(), 'application/pdf'
+        paths = ['/guide', '/sector'] + [f'/sector-{n:03d}' for n in range(3, WEB_PAGES+1)]
+        return ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ''.join(
+            f'<url><loc>http://fixture.rockingest.test{url}</loc></url>' for url in paths) + '</urlset>').encode(), 'application/xml'
+    if path.lstrip('/') in dict(PDFS[1:]):
+        return (ROOT / path.lstrip('/')).read_bytes(), 'application/pdf'
     if path == '/flora.pdf':
         # A request for this path is a relevance-filter regression.
         return b'%PDF-irrelevant-fixture', 'application/pdf'
-    if path not in ('/guide', '/sector'):
+    if path not in ['/guide', '/sector'] + [f'/sector-{n:03d}' for n in range(3, WEB_PAGES+1)]:
         return None
     rows = ''.join('<tr>' + ''.join(f'<td>{cell}</td>' for cell in
         [label, name, grade, 'Sport', 'Single', 'TEST CRAG']) + '</tr>' for label, name, grade in ROUTES)
     table = '<table><thead><tr>' + ''.join(f'<th>{h}</th>' for h in HEADERS) + '</tr></thead><tbody>' + rows + '</tbody></table>'
+    downloads = ''.join(f'<a href="/{name}">Download the climbing topo and route list: {name}</a>' for name, _ in PDFS[1:])
     html = f'''<!doctype html><html lang="en"><head><title>Qualification climbing guide</title></head>
       <body><main><h1>TEST CRAG</h1><h2>Climbing routes</h2>{table}
       <nav><a href="/sector">Climbing sector</a><a href="/guide">Climbing guide</a></nav>
-      <section><h2>Climbing topos</h2><a href="/linked-topo.pdf">Download the climbing topo and route list</a>
+      <section><h2>Climbing topos</h2>{downloads}
       <a href="/linked-topo.pdf#duplicate">Same climbing topo</a></section>
       <section><h2>Botanical publications</h2><a href="/flora.pdf">Red list of vascular flora of Portugal</a></section>
       <footer>Climbing page {path}; fixture version {state['sourceVersion']}</footer></main></body></html>'''
@@ -104,7 +112,7 @@ def provider(payload):
         if 'candidates' in context:
             decisions = []
             for candidate in context['candidates']:
-                expected={name for _,name,_ in ROUTES}|{f'TEST CRAG {number}' for number in range(1,4)}
+                expected={name for _,name,_ in ROUTES}|{f'TEST CRAG {number}' for number in range(1,58)}
                 assert candidate['displayName'] in expected,repr(candidate['displayName'])
                 assert any(candidate['displayName'] in (cite.get('sourceText') or '') for cite in candidate['sourceCitations']),repr(candidate['sourceCitations'])
                 decisions.append({'candidateId': candidate['id'], 'decision': 'approved',
@@ -217,13 +225,17 @@ class Handler(BaseHTTPRequestHandler):
         payload = json.loads(self.rfile.read(length))
         if self.path == '/__control':
             with lock:
-                state.update({k: v for k, v in payload.items() if k in ('nextFault', 'sourceVersion')})
+                state.update({k: v for k, v in payload.items() if k in ('nextFault', 'sourceVersion', 'faults')})
             return self.respond({'ok': True})
         if self.path != '/v1/chat/completions':
             return self.respond({'error': 'not_found'}, 404)
         with lock:
             state['calls'] += 1
             fault, state['nextFault'] = state['nextFault'], None
+            if not fault and state['faults']:
+                fault = state['faults'].pop(0)
+            if fault:
+                state['faultsObserved'].append({'fault': fault, 'call': state['calls']})
         if fault in ('rate_limit', 'unavailable', 'authentication'):
             return self.respond({'error': fault}, {'rate_limit': 429, 'unavailable': 503, 'authentication': 401}[fault])
         try:

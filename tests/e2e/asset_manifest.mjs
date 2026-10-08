@@ -17,12 +17,12 @@ async function inputs(root){
   }
   for(const name of ['package-lock.json','tsconfig.base.json'])values[name]=
     createHash('sha256').update(await readFile(path.join(root,name))).digest('hex');
-  for(const name of ['packages/core','apps/web'])await walk(name);
+  for(const name of ['packages/core','apps/web','apps/api'])await walk(name);
   const packageJson=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
   delete packageJson.scripts;
   values['package.json (excluding commands)']=JSON.stringify(packageJson);
   return values;
 }
 assert.deepEqual(await inputs('/app'),await inputs('/qualified-source'),
-  'Rebuild the tests image: compiled web/core build inputs differ from the qualified source');
-console.log('Compiled web/core inputs match the qualified source snapshot.');
+  'Rebuild the tests image: compiled API/web/core build inputs differ from the qualified source');
+console.log('Compiled API/web/core inputs match the qualified source snapshot.');

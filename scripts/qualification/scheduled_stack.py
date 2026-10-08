@@ -1,0 +1,168 @@
+"""Host orchestration for an isolated native scheduler, never stage advancement."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+
+class ScheduledStack:
+    def __init__(self, stack):
+        self.stack = stack
+        self.root = stack.scratch / 'scheduler'
+        self.root.mkdir(exist_ok=True)
+        self.source = Path(stack.args.source).resolve()
+        self.platform = Path(stack.args.platform_source or self.source / 'platform').resolve()
+        self.driver = self.source / 'scripts/qualification/native_scheduler.mjs'
+        self.config_file = self.root / 'config.json'
+        for name in ['queue', 'processing', 'results', 'completed']:
+            directory = self.root / name
+            directory.mkdir(mode=0o750)
+            os.chown(directory, 62008, 62008)
+        self.profile = json.loads((self.platform / 'ops/host-portability/profiles/production-01.json').read_text())
+        if stack.args.diagnostic_host_reserve_mib is not None:
+            self.profile['resources']['hostReserveMiB']=stack.args.diagnostic_host_reserve_mib
+        for name, service in self.profile['services'].items():
+            service['enabled'] = name in ['rockingest', 'rockdev']
+            service['projectName'] = stack.name + ('-competitor' if name == 'rockdev' else '')
+            service['composeFiles'] = [str(self.root / 'compose.json')]
+        heavy = self.profile['resources']['heavyWork']
+        heavy['queueDirectory'] = str(self.root / 'queue')
+        heavy['summaryFile'] = str(self.root / 'summary/status.json')
+        heavy['jobs'] = {name: value for name, value in heavy['jobs'].items()
+                         if value['app'] == 'rockingest' or name == 'rockdev-detector'}
+        # The base profile predates the reviewed connection-check transition.
+        # Import that native job contract, just as its release transition does;
+        # otherwise queued canaries would have no scheduler consumer at all.
+        reviewed = subprocess.check_output(['node', '--input-type=module', '-e',
+            "const {ROCKINGEST_CONNECTION_CHECK_JOB}=await import(process.argv[1]);"
+            "process.stdout.write(JSON.stringify(ROCKINGEST_CONNECTION_CHECK_JOB));",
+            (self.platform/'ops/host-portability/release-manager.mjs').as_uri()], text=True)
+        heavy['jobs']['rockingest-connection-check'] = json.loads(reviewed)
+        # Use the production memory admission policy. Short, valid quanta force
+        # many durable continuations instead of a tiny fixture finishing once.
+        for name, job in heavy['jobs'].items():
+            if name in ['rockingest-ingestion', 'rockingest-web-extraction', 'rockingest-preparation']:
+                job['quantumSeconds'] = 30
+        self.write('profile.json', self.profile)
+        self.write('empty-compose.json', {'services': {}})
+        (self.root / 'runtime.env').write_text('')
+        self.write('faults.json', {'competingWork': True, 'memoryAvailableKiB': 1,
+            'negativeControl':'freeze-web-at-27' if stack.args.fixture_scale=='soak' else None})
+        self.make_compose()
+        self.write('config.json', {
+            'name': stack.name, 'root': str(self.root), 'platform': str(self.platform),
+            'profile': str(self.root / 'profile.json'), 'api': stack.name + '-api',
+            'compose': str(self.root / 'compose.json'), 'environment': str(self.root / 'runtime.env'),
+            'emptyCompose': str(self.root / 'empty-compose.json'),
+            'heavyCompose': str(self.source / 'ops/production/compose.heavy.yaml'),
+        })
+        self.units = [stack.own('systemd', stack.name + suffix) for suffix in
+                      ['-scheduler.service', '-heavy-executor.service', '-light-executor.service']]
+        for lane in ['heavy', 'light']:
+            stack.own('container', f'{stack.name}-{lane}-job')
+        self.observations = []
+
+    def write(self, name, value):
+        destination = self.root / name
+        temporary = destination.with_suffix(destination.suffix + '.tmp')
+        temporary.write_text(json.dumps(value, indent=2) + '\n')
+        temporary.replace(destination)
+
+    def fault(self, **values):
+        current = json.loads((self.root / 'faults.json').read_text())
+        current.update(values)
+        self.write('faults.json', current)
+        with (self.stack.root/'scenario-events.jsonl').open('a') as output:
+            output.write(json.dumps({'at':time.time(),'faultChanges':values})+'\n')
+
+    def make_compose(self):
+        s = self.stack
+        mounts = [f'{self.source / relative}:/app/{relative}:ro' for relative in
+                  ['workers/ingestion', 'workers/web_capture', 'ops', 'scripts', 'tests/e2e', 'apps/api/src']]
+        mounts += [f'{s.scratch / "evidence"}:/evidence', f'{s.scratch / "broker"}:/run/agent-broker',
+                   f'{s.scratch / "test-only-secrets"}:/run/secrets:ro']
+        runtime_secret = s.scratch / 'test-only-secrets/runtime-database-url'
+        runtime_secret.write_text('postgresql://climbing_runtime@db/climbing_guide_ingest')
+        runtime_secret.chmod(0o444)
+        api_secret = s.scratch / 'test-only-secrets/api-database-url'
+        api_secret.write_text('postgresql://climbing_api@db/climbing_guide_ingest')
+        os.chown(api_secret,62005,62005)
+        api_secret.chmod(0o400)
+        base = {'restart': 'no', 'entrypoint': ['/bin/sh', '-euc'], 'profiles': ['heavy'],
+                'security_opt': ['no-new-privileges:true'], 'pids_limit': 256, 'cpus': 1,
+                'volumes': mounts, 'networks': ['stack'], 'user': '62005:62005',
+                'environment': {**s.base_env, 'TOPOMARE_WORK_CLASS': 'background',
+                    'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'}}
+        services = {}
+        def add(name, image, command, memory=1536, user='0:0'):
+            services[name] = {**base, 'image': image, 'user': user,
+                              'mem_limit': f'{memory}m', 'memswap_limit': f'{memory}m',
+                              'command': [command]}
+        prefix = 'export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"; exec '
+        add('ingestion-worker', s.args.worker_image, prefix + 'rockingest-worker', 2048, '62005:62005')
+        # Compose resolves same-file extends before merging the native heavy
+        # overlay, so provide the base services just as production does.
+        for name in ['source-preparation-worker','web-extraction-worker','evidence-worker']:
+            add(name,s.args.worker_image,prefix+'rockingest-worker',
+                768 if name=='web-extraction-worker' else 2048,'62005:62005')
+        add('web-capture', s.args.capture_image, prefix + 'rockingest-web-capture-worker', 768, '62005:62005')
+        services['web-capture']['networks'] = ['capture']
+        services['web-capture']['environment'] = {**base['environment'],
+            'PYTHONPATH': '/app/workers/web_capture/src:/app/workers/ingestion/src'}
+        for name, module in [('codex-runtime-review', 'codex_review auto --run-once'),
+                             ('codex-topo-records', 'topo_record_jobs once'),
+                             ('agent-connection-check', 'agent_broker check-once'), ('auto-patch', 'auto_patch')]:
+            add(name, s.args.automation_image, prefix + '/app/.venv/bin/python -m climbing_ingest_worker.' + module)
+        add('codex-candidate-review', s.args.automation_image,
+            prefix + 'node apps/api/dist/run-codex-candidate-automation.js')
+        add('terrain-detector-worker', s.args.tests_image,
+            'exec node /app/tests/e2e/competing_work.mjs', 1024)
+        self.write('compose.json', {'services': services, 'networks': {
+            'stack': {'external': True, 'name': s.name},
+            'capture': {'external': True, 'name': s.name + '-capture-net'}}})
+
+    def start(self):
+        (self.root / 'stop').unlink(missing_ok=True)
+        subprocess.run(['systemd-run', '--quiet', '--collect', '--unit=' + self.units[0],
+                        '--property=RuntimeMaxSec=10800', '--property=TimeoutStopSec=30',
+                        '/usr/bin/node', str(self.driver), str(self.config_file), 'loop'], check=True)
+
+    def stop(self):
+        (self.root / 'stop').touch()
+        stopped = subprocess.run(['systemctl', 'stop', self.units[0]], capture_output=True, text=True)
+        if stopped.returncode:
+            state = subprocess.run(['systemctl', 'is-active', self.units[0]], capture_output=True, text=True)
+            if state.stdout.strip() not in ['inactive', 'failed', 'unknown', '']:
+                raise RuntimeError('Could not stop the isolated scheduler: ' + stopped.stderr)
+
+    def probe(self):
+        failed = self.root / 'scheduler-failed.json'
+        if failed.exists():
+            raise RuntimeError(failed.read_text())
+        try:
+            result = self.stack.docker('exec', self.stack.name + '-api',
+                'node', '/app/tests/e2e/scheduled_observation.mjs',
+                capture_output=True, text=True,timeout=45)
+        except subprocess.CalledProcessError as error:
+            (self.stack.root/'probe-failed.log').write_text((error.stdout or '')+(error.stderr or ''))
+            raise
+        value = json.loads(result.stdout)
+        value['observedAt'] = time.time()
+        summary = self.root / 'summary/status.json'
+        value['scheduler'] = json.loads(summary.read_text()) if summary.exists() else None
+        self.observations.append(value)
+        with (self.stack.root / 'scheduled-observations.jsonl').open('a') as output:
+            output.write(json.dumps(value) + '\n')
+        return value
+
+    def receipts(self):
+        return [json.loads(file.read_text()) for file in sorted((self.root / 'results').glob('*.json'))]
+
+    def retain(self):
+        for name in ['scheduler.jsonl', 'profile.json', 'fairness.json']:
+            source = self.root / name
+            if source.exists():
+                (self.stack.root / ('native-' + name)).write_bytes(source.read_bytes())
+        (self.stack.root / 'native-executions.json').write_text(json.dumps(self.receipts(), indent=2) + '\n')

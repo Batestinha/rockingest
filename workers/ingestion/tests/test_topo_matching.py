@@ -1,10 +1,29 @@
+import contextlib
+import io
+import json
+import os
 import unittest
+from unittest.mock import patch
 
 from climbing_ingest_worker.topo_extraction import match_topo_labels
-from climbing_ingest_worker.topo_matching import _page_hierarchy, source_identity
+from climbing_ingest_worker.topo_matching import _page_hierarchy, main, source_identity
 
 
 class TopoMatchingTest(unittest.TestCase):
+    def test_cli_accepts_the_native_candidate_controller_environment(self):
+        run_id = '11111111-1111-4111-8111-111111111111'
+        output = io.StringIO()
+        expected = {'artifactIds': [], 'more': False, 'afterArtifactId': None}
+        with patch.dict(os.environ, {'DATABASE_URL': 'postgresql://runtime@db/disposable',
+                'TOPOMARE_WORK_JOB': 'rockingest-candidate-review'}, clear=True), \
+                patch('sys.argv', ['topo_matching', '--ingestion-run-id', run_id]), \
+                patch('climbing_ingest_worker.topo_matching.match_run_topos', return_value=expected) as match, \
+                contextlib.redirect_stdout(output):
+            main()
+        self.assertEqual(match.call_args.args[0].database_url, 'postgresql://runtime@db/disposable')
+        self.assertEqual(match.call_args.args[1], run_id)
+        self.assertEqual(json.loads(output.getvalue()), expected)
+
     def candidate(self, identifier, name, index):
         return {"id":identifier,"sourceDocumentId":"document","sourcePageId":"page","entityType":"boulder_problem","name":name,
                 "sourceLocalIdentity":{"hierarchy":[{"kind":"crag","name":"Pedra"}],"hierarchyCertain":True,"listPosition":index}}

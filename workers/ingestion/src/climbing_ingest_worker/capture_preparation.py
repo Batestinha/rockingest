@@ -131,13 +131,17 @@ def delete_replaced_inputs(db, storage_dir: Path):
 def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int = 780):
     from psycopg.types.json import Jsonb
     token = str(uuid.uuid4())
+    # A killed executor cannot release its claim. Keep heartbeat protection
+    # within the bounded quantum plus the native executor's shutdown grace,
+    # instead of hiding a two-minute job for another fifteen minutes.
+    lease_seconds = quantum_seconds + 180
     with db.connect() as conn, conn.transaction():
         job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,last_dispatched_at=now(),
             checkpoint=checkpoint||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}',
               'textLayerValidationVersion','{PDF_TEXT_LAYER_VALIDATION_VERSION}'),
-            lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND
+            lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND
             rockingest_automation_allowed() AND {PREPARATION_CURRENT_SQL} AND
-            {PREPARATION_RUNNABLE_SQL} RETURNING *""", [token, job_id]).fetchone()
+            {PREPARATION_RUNNABLE_SQL} RETURNING *""", [token, lease_seconds, job_id]).fetchone()
         if not job:
             return
         capture = conn.execute("UPDATE source_captures SET state='preparing',updated_at=now() WHERE id=%s RETURNING *", [job['capture_id']]).fetchone()
@@ -145,10 +149,10 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
     def checkpoint(phase, data, *, durable=True):
         with db.connect() as conn, conn.transaction():
             result = conn.execute("""UPDATE capture_preparation_jobs SET phase=%s,checkpoint=%s,
-                lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND state='running' AND lease_token=%s""",
+                lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND state='running' AND lease_token=%s""",
                 [phase, Jsonb({**{k: v for k, v in data.items() if k != 'regionSet'},
                     'syntaxRepairVersion': PDF_SYNTAX_REPAIR_VERSION,
-                    'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION}), job_id, token])
+                    'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION}), lease_seconds, job_id, token])
             if result.rowcount != 1:
                 raise PreparationError('capture_lease_lost')
             if durable and not data.get('reused'):
@@ -343,7 +347,7 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
         return 'completed'
     except KeyboardInterrupt:
         # SIGTERM from the pressure guard is resumable. Completed OCR pages
-        # have already committed; release this lease instead of waiting 15 min.
+        # have already committed; release this lease immediately.
         with db.connect() as conn, conn.transaction():
             conn.execute("""UPDATE capture_preparation_jobs SET state='queued',lease_token=NULL,
                 lease_expires_at=NULL WHERE id=%s AND lease_token=%s AND state='running'""", [job_id,token])

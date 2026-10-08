@@ -10,7 +10,8 @@ const caddyfile = await readText(new URL("../../ops/caddy/Caddyfile", import.met
 const compose = await readText(new URL("../../compose.development.yaml", import.meta.url), "utf8");
 const productionCompose = await readText(new URL('../../ops/production/compose.yaml',import.meta.url));
 function serviceBlock(text,name){
-  const start=text.indexOf(`\n  ${name}:\n`);assert.ok(start>=0,`missing service ${name}`);
+  const start=text.search(new RegExp(`\\n  ${name}:(?:[ \\t]+&[\\w-]+)?[ \\t]*\\n`,'u'));
+  assert.ok(start>=0,`missing service ${name}`);
   const rest=text.slice(start+1),next=/\n(?:  [a-z][a-z0-9_-]*:|[^\s#])/u.exec(rest);
   return next?rest.slice(0,next.index):rest;
 }

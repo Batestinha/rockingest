@@ -20,4 +20,5 @@ COPY compose.development.yaml compose.development.yaml
 RUN npm --workspace @topomare/rockingest-core run build \
   && npm --workspace @topomare/rockingest-api run build \
   && npm --workspace @topomare/rockingest-web run build
+RUN chmod -R a+rX package.json packages apps db ops scripts tests workers compose.development.yaml
 ENV QA_TEST_PACKAGE_JSON=/app/package.json QA_CHROMIUM_PATH=/usr/bin/chromium QA_DIRECT_BROWSER=1

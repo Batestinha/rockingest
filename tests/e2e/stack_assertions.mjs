@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import http from 'node:http';
+import {existsSync,readFileSync} from 'node:fs';
 import {pendingHeavyWork} from '../../ops/production/pending-heavy-work.mjs';
 
 const db=new pg.Client({connectionString:process.env.DATABASE_URL});
+const expected=existsSync('/fixtures/expected-pages.json')?JSON.parse(readFileSync('/fixtures/expected-pages.json')):
+  {website:2,pdfs:{'qualification-topo.pdf':3,'linked-topo.pdf':1}};
 await db.connect();
 const headers={host:'rockingest.topomare.de',cookie:'__Host-topomare-session=rockingest-e2e-session; __Host-topomare-csrf=rockingest-e2e-csrf',
   origin:'https://rockingest.topomare.de','x-topomare-csrf':'rockingest-e2e-csrf'};
@@ -31,15 +34,23 @@ try{
       assert.ok(['queued','succeeded'].includes(rows[0].state),'normal quantum leaves resumable or complete work');
       break;
     }
+    case 'all-checkpoints':{
+      const rows=(await db.query('SELECT state,checkpoint FROM capture_preparation_jobs')).rows;
+      assert.equal(rows.length,Object.keys(expected.pdfs).length);
+      assert.ok(rows.every(row=>row.state==='succeeded'),'all preparations resumed to completion');
+      assert.equal((await db.query('SELECT count(*)::int n FROM source_finalization_checkpoints WHERE passed')).rows[0].n,
+        4*rows.length,'all immutable original, rendering, structure and text proofs survived');
+      break;
+    }
     case 'capture':{
       const sources=(await db.query('SELECT id FROM web_sources')).rows;assert.equal(sources.length,1);
       const snapshot=(await db.query('SELECT status,page_count FROM web_snapshots')).rows;
-      assert.equal(snapshot.length,1);assert.equal(snapshot[0].status,'completed');assert.equal(snapshot[0].page_count,2);
+      assert.equal(snapshot.length,1);assert.equal(snapshot[0].status,'completed');assert.equal(snapshot[0].page_count,expected.website);
       const attachments=(await db.query("SELECT filename,origin FROM source_captures WHERE origin->>'kind'='web_attachment'")).rows;
-      assert.equal(attachments.length,1,'relevant linked topo is admitted exactly once');
-      assert.ok(attachments.every(row=>row.filename==='linked-topo.pdf'),'irrelevant flora PDF never queued');
+      assert.equal(attachments.length,Object.keys(expected.pdfs).length-1,'each relevant linked topo is admitted exactly once');
+      assert.ok(attachments.every(row=>row.filename in expected.pdfs),'irrelevant flora PDF never queued');
       const data=await overview();
-      assert.equal(data.items.filter(row=>row.parentSourceId).length,1,'linked topo appears as a child');
+      assert.equal(data.items.filter(row=>row.parentSourceId).length,attachments.length,'linked topos appear as children');
       for(const child of data.items.filter(row=>row.parentSourceId))assert.equal(child.parentSourceId,sources[0].id);
       const fixture=await (await fetch('http://rockingest-local-model:8000/__state')).json();
       assert.ok(!fixture.requests.includes('/flora.pdf'),'relevance filtering happens before downloading');
@@ -72,7 +83,7 @@ try{
         '100% requires no technical jobs, including blocked work');
       const revisions=(await db.query(`SELECT DISTINCT ON(source_document_id) source_document_id,records,source_units
         FROM topo_record_revisions ORDER BY source_document_id,created_at DESC,id DESC`)).rows;
-      assert.equal(revisions.length,3,'two root sources and one relevant linked topo');
+      assert.equal(revisions.length,1+Object.keys(expected.pdfs).length,'both roots and all relevant linked topos');
       let routes=0;
       for(const revision of revisions){
         const units=new Map(revision.source_units.map(unit=>[unit.key,unit]));
@@ -86,7 +97,8 @@ try{
         for(const actual of byPage.values())assert.deepEqual(actual.sort(),[['Moonlit Arete','6a'],['Sunlit Slab','6b']],
           'every printed route and grade agrees with the independent fixture gold');
       }
-      assert.equal(routes,12,'all six source pages retain both printed routes');
+      assert.equal(routes,2*(expected.website+Object.values(expected.pdfs).reduce((a,b)=>a+b,0)),
+        'every expected source page retains both printed routes');
       break;
     }
     default:throw new Error('Unknown qualification assertion');

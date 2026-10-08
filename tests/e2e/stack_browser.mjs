@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire('/app/package.json');
-const {chromium}=require('@playwright/test');
+const {chromium,expect}=require('@playwright/test');
 const origin='https://rockingest.topomare.de';
 const browser=await chromium.launch({executablePath:process.env.QA_CHROMIUM_PATH,headless:true});
 const context=await browser.newContext({ignoreHTTPSErrors:true,locale:'en-GB',viewport:{width:1600,height:1000}});
@@ -25,12 +25,33 @@ try{
     await page.getByLabel('Choose source files',{exact:true}).setInputFiles('/fixtures/qualification-topo.pdf');
     await page.getByLabel('URLs to monitor',{exact:true}).fill('http://fixture.rockingest.test/guide');
     await page.getByRole('button',{name:'Add and process',exact:true}).click();
-    await page.getByText('Processing',{exact:true}).first().waitFor({timeout:60000});
+    await expect(page.locator('.intake-item .ant-tag').filter({hasText:/^Processing$/})).toHaveCount(2,{timeout:60000});
     await page.getByRole('button',{name:'Close',exact:true}).click();
     await page.getByRole('heading',{name:/Processing/}).waitFor({timeout:60000});
     assert.equal(await page.getByText('100% ingested · 0 automated work left',{exact:true}).count(),0);
     assert.equal(await page.getByRole('button',{name:/Begin ingestion|Start processing|Retry processing/}).count(),0,
       'source reviewers are not required to start technical work');
+  }else if(process.argv[2]==='progress'){
+    const data=await(await context.request.get(`${origin}/api/workspace/v1/sources-overview/v2`)).json();
+    const web=data.items.find(row=>row.sourceKind==='web');assert.ok(web);
+    assert.equal(web.progress.automatedComplete,false);
+    assert.ok(data.items.some(row=>row.progress.issues.some(issue=>issue.kind==='external')));
+    for(const width of [1600,390]){
+      await page.setViewportSize({width,height:1000});
+      await page.locator('.ant-tag:visible').filter({hasText:/^External blocker(?: × \d+)?$/}).first().waitFor();
+      const text=await page.locator('body').innerText();
+      for(const label of ['Captured','Extracted','Page checks complete','Evidence display ready','ready for human review','awaiting verification','Work remaining','Last progress'])assert.ok(text.includes(label),label);
+      assert.equal(await page.getByText('100% ingested · 0 automated work left',{exact:true}).count(),0);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+    }
+    assert.ok(await page.locator('.source-child-name:visible,.mobile-source.source-child:visible').count()>0,'linked sources are visibly children');
+  }else if(process.argv[2]==='retained-intake'){
+    await page.getByRole('button',{name:'Add sources',exact:true}).click();
+    await page.getByLabel('Choose source files',{exact:true}).setInputFiles([
+      '/retained/large-topo.pdf','/retained/baia.pdf','/retained/praia-da-ursa.pdf','/retained/espinhaco.pdf']);
+    await page.getByRole('button',{name:'Add and process',exact:true}).click();
+    await expect(page.locator('.intake-item .ant-tag').filter({hasText:/^Processing$/})).toHaveCount(4,{timeout:120000});
+    await page.getByRole('button',{name:'Close',exact:true}).click();
   }else if(process.argv[2]==='review'){
     const response=await context.request.get(`${origin}/api/workspace/v1/sources-overview/v2`);
     const data=await response.json();assert.ok(data.items.every(row=>row.progress.automatedComplete));
@@ -47,9 +68,10 @@ try{
     }
     for(const width of [1600,390]){
       await page.setViewportSize({width,height:1000});
-      await page.getByText(/ready for human review/).first().waitFor({timeout:30000});
+      const reviewProgress=page.getByText(/ready for human review/).and(page.locator(':visible')).first();
+      await reviewProgress.waitFor({timeout:30000});
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
-      assert.ok(await page.getByText(/ready for human review/).first().isVisible());
+      assert.ok(await reviewProgress.isVisible());
     }
   }else if(process.argv[2]==='approve'){
     const data=await (await context.request.get(`${origin}/api/workspace/v1/sources-overview/v2`)).json();

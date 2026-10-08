@@ -1,7 +1,5 @@
 services:
   source-preparation-worker:
-    extends:
-      service: ingestion-worker
     profiles: [heavy]
     restart: "no"
     environment:
@@ -9,8 +7,6 @@ services:
       TOPOMARE_WORK_JOB: rockingest-preparation
 
   web-extraction-worker:
-    extends:
-      service: ingestion-worker
     profiles: [heavy]
     restart: "no"
     mem_limit: 768m
@@ -20,8 +16,6 @@ services:
       TOPOMARE_WORK_JOB: rockingest-web-extraction
 
   evidence-worker:
-    extends:
-      service: ingestion-worker
     profiles: [heavy]
     restart: "no"
     environment:

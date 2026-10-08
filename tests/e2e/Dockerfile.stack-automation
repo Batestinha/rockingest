@@ -1,0 +1,12 @@
+ARG QUALIFIED_TESTS_IMAGE
+ARG QUALIFIED_AUTOMATION_BASE
+FROM ${QUALIFIED_TESTS_IMAGE} AS compiled
+FROM ${QUALIFIED_AUTOMATION_BASE}
+USER 0:0
+COPY --from=compiled /app/apps/api/dist /app/apps/api/dist
+COPY --from=compiled /app/packages/core/dist /app/packages/core/dist
+COPY workers/ingestion/src /app/workers/ingestion/src
+COPY ops /app/ops
+COPY scripts/qualification /app/scripts/qualification
+COPY tests/e2e /app/tests/e2e
+ENV PYTHONPATH=/app/workers/ingestion/src PYTHONDONTWRITEBYTECODE=1

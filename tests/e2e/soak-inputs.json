@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "rockingest.soak-regression-inputs.v1",
+  "soak": "20261007T125935Z-restart-1",
+  "inputs": {
+    "baia.pdf": {"pages": 20, "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c", "condition": "initial PDF waited behind other preparation and extraction work"},
+    "large-topo.pdf": {"pages": 57, "sha256": "b1739114cbc4cbc8df1b3313f54a002e5ead000130513585da2e9a66b0363c28", "condition": "97,868,435-byte scan-only linked guide repeatedly occupied the ingestion lane"},
+    "praia-da-ursa.pdf": {"pages": 13, "sha256": "cc8327154e6e8d0725149433abcfb4ed7a4b225951dc7c7ea656c361950af82f", "condition": "false PDF text-layer rejection; whitespace and verified hyphen markers"},
+    "espinhaco.pdf": {"pages": 8, "sha256": "21ef89adf93e6259d0f6ccdabe0b1771dc409ee2f5548be3264dc4ff1d213158", "condition": "false PDF text-layer rejection with automatic recovery still unverified at pause"}
+  },
+  "retention": "Binary inputs stay outside Git; use private retained originals with these exact hashes."
+}
