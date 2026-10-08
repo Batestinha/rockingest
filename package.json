@@ -25,6 +25,7 @@
     "test:backup-restore-rehearsal": "bash scripts/tests/backup-restore-rehearsal.sh",
     "test:codex-runtime-boundary": "bash scripts/tests/codex-runtime-boundary-smoke.sh",
     "test:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m unittest discover -s workers/ingestion/tests",
+    "test:stack:e2e": "python3 scripts/qualification/run-stack-e2e.py --phase all",
     "test:provider-contracts": "tsx scripts/verify-provider-contracts.ts",
     "test:browser-runtime": "bash scripts/tests/browser-boundary-smoke.sh",
     "test:viewer-browser": "node scripts/tests/viewer-browser.mjs",

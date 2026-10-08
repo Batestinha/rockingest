@@ -67,7 +67,7 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 071.
+The recovery verifier accepts exact supported migration prefixes through 072.
 Migration 062 adds versioned task policies and immutable, independently attributed
 task assessments. Releases containing it update the database recovery image as
 well as the API, web, ingestion and automation roles.
@@ -200,6 +200,18 @@ still validate every current page hash. The full completion report and receipt
 digest remain unchanged.
 The probe shares each run's prerequisite result across candidate and targeted
 repair jobs so the same source evidence is validated once per query.
+
+Migration 072 records fair dispatch order for preparation and extraction.
+Deploy the compatible Platform v6 workload reader and fairness module, then
+Rockingest's API, database, ingestion, capture and automation roles with
+`--migrate`. Apply Platform's reviewed `transition-rockingest-stages-profile`
+transition to add preparation, web extraction and evidence jobs while preserving
+the installed profile's unrelated values. Keep the soak paused until the
+[full-stack qualification](STACK_QUALIFICATION.md) receipt passes. The new stage
+jobs use 120-second quanta; file preparation/extraction reserve 2048 MiB and web
+extraction 768 MiB. Whole-container peak receipts, including child processes,
+must guide subsequent tuning. These are bounded starting budgets, not a claim
+that every real source fits them.
 
 The live queue excludes superseded capture-preparation attempts and missing-fixture
 gaps whose bound evidence belongs entirely to ended cycles. Capture preparation

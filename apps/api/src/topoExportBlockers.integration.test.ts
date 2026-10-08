@@ -6,7 +6,7 @@ import { after,test } from 'node:test';
 import Fastify from 'fastify';
 import { pool } from './db.js';
 import { config } from './config.js';
-import { currentTopoSource } from './topoRecordStore.js';
+import { currentTopoSource,enqueueTopoRecords,materializeTopoJob } from './topoRecordStore.js';
 import { registerDocumentWorkflowRoutes } from './routes/documentWorkflow.js';
 import { registerWorkspaceFacadeHooks,workspaceFacadeRewriteUrl } from './workspaceFacade.js';
 
@@ -99,6 +99,21 @@ test('native HTTP exports reject every unresolved source, model, citation, image
     await blocked('interrupted_lease','Topo extraction is running');
     await pool.query(`UPDATE topo_record_jobs SET state='failed',error_code='malformed_topo_pass',lease_expires_at=NULL WHERE id=$1`,[jobId]);
     await blocked('malformed_model_output','Topo extraction failed: malformed_topo_pass');
+    // PostgreSQL retains microseconds that JavaScript Date cannot represent.
+    // A current job must not compare newer than itself after a driver round-trip.
+    const queued=await enqueueTopoRecords(pool,documentId);
+    const exact=(await pool.query(`UPDATE topo_record_jobs SET
+      created_at=date_trunc('second',now()+interval '1 day')+interval '123456 microseconds'
+      WHERE id=$1 RETURNING *`,[queued.id])).rows[0]!;
+    await assert.doesNotReject(materializeTopoJob(pool,exact));
+    const uncheckedRevision=(await pool.query('SELECT verification_receipt FROM topo_record_revisions WHERE topo_job_id=$1',[queued.id])).rows[0]!;
+    assert.equal(uncheckedRevision.verification_receipt.ready,false,'missing independent passes remain blocking');
+    await pool.query(`INSERT INTO topo_record_jobs(source_document_id,ingestion_run_id,source_sha256,
+      source_evidence_sha256,run_sha256,inventory_sha256,input_json,total_pages,created_at)
+      SELECT source_document_id,ingestion_run_id,source_sha256,source_evidence_sha256,run_sha256,
+        inventory_sha256,input_json,total_pages,created_at+interval '1 microsecond' FROM topo_record_jobs WHERE id=$1`,[queued.id]);
+    await assert.rejects(materializeTopoJob(pool,exact),error=>
+      (error as {code?:string}).code==='stale_topo_job','a genuine successor, even one microsecond later, supersedes the old job');
     console.log(JSON.stringify({schemaVersion:'rockingest.topo-export-blockers-qa.v1',synthetic:true,
       database:'rockingest_topo_export_test',gates:reports,approvalsWritten:0}));
   }finally{await app.close();await rm(directory,{recursive:true,force:true});}

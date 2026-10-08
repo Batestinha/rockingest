@@ -19,6 +19,7 @@ from .source_verification import assert_source_file_identity, verify_ingestion_s
 from .source_asset_storage import promote_page_assets
 from .evidence_computation import next_computation, process_computation, requeue_interrupted_computations
 from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
+from .worker_result import emit_result
 
 logger = logging.getLogger("climbing_ingest_worker")
 RENDERED_TABLE_PRESSURE_WAIT_SECONDS = 90.0
@@ -391,74 +392,100 @@ def run_loop() -> None:
                     logger.info("Worker automation paused: %s", pause_reason)
                     last_pause_reason = pause_reason
                 if config.run_once:
+                    emit_result('deferred','automation_paused' if runtime_settings.automation_safe_mode_enabled
+                                or pause_reason=='source_queue_suspended' else 'host_pressure')
                     return
                 time.sleep(config.poll_interval_seconds)
                 continue
             last_pause_reason = None
             from .capture_preparation import next_preparation, process_preparation, delete_replaced_inputs, next_input_deletion
-            deletion_id = next_input_deletion(db)
+            deletion_id = next_input_deletion(db) if config.work_job in {"all", "rockingest-evidence"} else None
             if deletion_id:
                 with heavy_job_lease(config.database_url, workload="ingestion", run_id=deletion_id) as acquired:
                     if acquired:
                         delete_replaced_inputs(db, config.storage_dir)
                 if config.run_once:
+                    emit_result('progressed' if acquired else 'deferred',
+                                'received_input_cleanup' if acquired else 'lease_busy')
                     return
                 if not acquired:
                     time.sleep(config.poll_interval_seconds)
                 continue
-            preparation_id = next_preparation(db)
+            preparation_id = next_preparation(db) if config.work_job in {"all", "rockingest-preparation"} else None
             if preparation_id is not None:
                 with heavy_job_lease(config.database_url, workload="ingestion", run_id=preparation_id) as acquired:
                     if acquired:
-                        process_preparation(db, preparation_id, config.storage_dir)
+                        result = process_preparation(db, preparation_id, config.storage_dir,
+                                                     quantum_seconds=config.work_quantum_seconds)
                 if config.run_once:
+                    emit_result(result or 'idle' if acquired else 'deferred',
+                                'preparation_quantum' if acquired else 'lease_busy')
                     return
                 if not acquired:
                     time.sleep(config.poll_interval_seconds)
                 continue
-            if config.work_class in {"foreground", "background"}:
+            if config.work_job in {"all", "rockingest-evidence"}:
                 computation = next_computation(db, ocr_only=config.work_class == "foreground")
                 if computation is not None:
                     kind, computation_id = computation
                     with heavy_job_lease(config.database_url, workload="ingestion", run_id=computation_id) as acquired:
                         if acquired:
-                            process_computation(db, kind, computation_id, storage_dir=config.storage_dir)
+                            result = process_computation(db, kind, computation_id, storage_dir=config.storage_dir)
                     if config.run_once:
+                        emit_result('completed' if acquired and result.get('state')=='succeeded' else 'deferred',
+                                    'evidence_computation' if acquired else 'lease_busy')
                         return
                     if not acquired:
                         time.sleep(config.poll_interval_seconds)
                     continue
-            next_run_id = db.next_queued_job_id(config.work_class)
+            source_kind = "web" if config.work_job == "rockingest-web-extraction" else (
+                "file" if config.work_job == "rockingest-ingestion" else "all")
+            extraction_allowed = config.work_job in {"all", "rockingest-ingestion", "rockingest-web-extraction"}
+            next_run_id = db.next_queued_job_id(config.work_class, source_kind) if extraction_allowed else None
             if next_run_id is None:
-                if config.work_class != "foreground":
+                if config.work_job in {"all", "rockingest-evidence"} and config.work_class != "foreground":
                     from .page_presentation import next_presentation, process_presentation
                     presentation_id = next_presentation(db)
                     if presentation_id:
                         with heavy_job_lease(config.database_url, workload="ingestion", run_id=presentation_id) as acquired:
                             if acquired:
-                                process_presentation(db, presentation_id, storage_dir=config.storage_dir)
+                                result = process_presentation(db, presentation_id, storage_dir=config.storage_dir)
                         if config.run_once:
+                            emit_result(result or 'idle' if acquired else 'deferred',
+                                        'evidence_presentation' if acquired else 'lease_busy')
                             return
                         if not acquired:
                             time.sleep(config.poll_interval_seconds)
                         continue
                 if config.run_once:
                     logger.info("No queued ingestion jobs.")
+                    emit_result('idle','no_runnable_stage_work')
                     return
                 time.sleep(config.poll_interval_seconds)
                 continue
             acquired = False
             with heavy_job_lease(config.database_url, workload="ingestion", run_id=next_run_id) as acquired:
                 if acquired:
-                    job = db.claim_next_job(config.work_class, config.work_quantum_seconds + 180)
+                    job = db.claim_next_job(config.work_class, config.work_quantum_seconds + 180, source_kind)
                     if job is not None:
                         logger.info("Claimed ingestion run %s for %s", job.run_id, job.original_filename)
-                        process_job(db, job)
+                        completed = process_job(db, job)
+                        if config.run_once:
+                            emit_result('completed' if completed else 'progressed',
+                                        'extraction_complete' if completed else 'extraction_checkpoint')
             if not acquired or job is None:
                 if config.run_once:
+                    emit_result('deferred' if not acquired else 'idle','lease_busy' if not acquired else 'claim_lost')
                     return
                 time.sleep(config.poll_interval_seconds)
                 continue
+        except KeyboardInterrupt:
+            if job is not None:
+                db.yield_job(job)
+            logger.info("Worker interrupted; durable work remains queued")
+            if config.run_once:
+                emit_result('deferred','worker_interrupted')
+            return
         except Exception as error:
             if job is None:
                 logger.exception("Database or heavy-job gate is not ready; retrying")
@@ -487,7 +514,15 @@ def run_loop() -> None:
 
 
 def main() -> None:
-    run_loop()
+    import signal
+    from .resource_receipt import resource_receipt
+    def interrupted(_signal, _frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        run_loop()
+    finally:
+        resource_receipt()
 
 
 if __name__ == "__main__":

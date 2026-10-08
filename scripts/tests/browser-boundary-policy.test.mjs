@@ -8,6 +8,12 @@ async function readText(url, encoding = "utf8") {
 
 const caddyfile = await readText(new URL("../../ops/caddy/Caddyfile", import.meta.url), "utf8");
 const compose = await readText(new URL("../../compose.development.yaml", import.meta.url), "utf8");
+const productionCompose = await readText(new URL('../../ops/production/compose.yaml',import.meta.url));
+function serviceBlock(text,name){
+  const start=text.indexOf(`\n  ${name}:\n`);assert.ok(start>=0,`missing service ${name}`);
+  const rest=text.slice(start+1),next=/\n(?:  [a-z][a-z0-9_-]*:|[^\s#])/u.exec(rest);
+  return next?rest.slice(0,next.index):rest;
+}
 const browserSmoke = await readText(new URL("./browser-boundary-smoke.sh", import.meta.url), "utf8");
 const dockerfiles = await Promise.all([
   "../../apps/api/Dockerfile",
@@ -79,7 +85,7 @@ test("web and gateway checks exercise bearer rejection and exact cookie forwardi
 test("public runtime does not publish Postgres or run its browser-facing services as root", () => {
   const dbBlock = compose.slice(compose.indexOf("  db:"), compose.indexOf("\n  migrate:"));
   const migrateBlock = compose.slice(compose.indexOf("  migrate:"), compose.indexOf("\n  api:"));
-  const apiBlock = compose.slice(compose.indexOf("  api:"), compose.indexOf("\n  console:"));
+  const apiBlock = serviceBlock(compose,'api');
   const consoleBlock = compose.slice(compose.indexOf("  console:"), compose.indexOf("\n  web:"));
   const workerBlock = compose.slice(compose.indexOf("  worker:"), compose.indexOf("\n  web_capture:"));
   assert.doesNotMatch(dbBlock, /\n\s+ports:/u);
@@ -134,7 +140,7 @@ test("Codex automation uses image-contained code and a distinct reaped child ide
     compose.indexOf("\nvolumes:")
   );
 
-  assert.doesNotMatch(workerBlock, /workers\/ingestion\/src:/u);
+  assert.doesNotMatch(serviceBlock(productionCompose,'ingestion-worker'), /workers\/ingestion\/src:/u);
   assert.doesNotMatch(autoPatchBlock, /workers\/ingestion\/src:/u);
   assert.doesNotMatch(runtimeReviewBlock, /workers\/ingestion\/src:/u);
   assert.doesNotMatch(candidateReviewBlock, /apps\/api\/dist:/u);

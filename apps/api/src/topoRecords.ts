@@ -27,6 +27,19 @@ export function pageRecordsSha256(units: readonly SourceUnit[],records: readonly
   return evidenceHash(records.filter(record=>keys.has(record.sourceUnitKey)));
 }
 
+/** A bound, discrepancy-free native two-pass receipt is a machine image check,
+ * never a human approval. Edits invalidate the proof for the affected page. */
+export function independentlyVerifiedPageHashes(units:readonly SourceUnit[],records:readonly TopoRecord[],
+  receipt:unknown,referenceRecords:readonly TopoRecord[]=records):Record<string,string> {
+  const proof=obj(receipt);
+  if(!Array.isArray(proof.issues)||proof.issues.length||arr(proof.resolvedIssueHashes).length||
+    proof.inventorySha256!==evidenceHash(units)||proof.recordsSha256!==evidenceHash(referenceRecords))return {};
+  return Object.fromEntries([...new Set(units.map(unit=>unit.pageId))].flatMap(pageId=>{
+    const hash=pageRecordsSha256(units,records,pageId);
+    return hash===pageRecordsSha256(units,referenceRecords,pageId)?[[pageId,hash]]:[];
+  }));
+}
+
 function key(pageId: string, kind: string, locator: Json): string { return evidenceHash({pageId,kind,locator}); }
 function citation(unit: SourceUnit) { return {sourceUnitKey:unit.key,pageId:unit.pageId,sourceText:unit.rawText,locator:unit.locator}; }
 function routeKind(type: string, style: string, url: string): TopoRecord['kind'] {
@@ -49,7 +62,47 @@ function tableColumns(table: Json, row: Json): NonNullable<SourceUnit['columns']
 function column(columns: NonNullable<SourceUnit['columns']>, names: string[]): string {
   return columns.find(c=>names.includes(norm(c.header)))?.rawValue ?? '';
 }
-function pdfRows(page: TopoPage, text: string): SourceUnit[] {
+type PdfLayout = {text:string; lines?:Json[]};
+
+/** Keep the original PDF layout immutable. A complete, source-bound OCR
+ * adjudication can supply missing layout or explicit visual corrections. Its
+ * region identities and crop hashes travel with every resulting citation. */
+export function topoPdfLayout(page:TopoPage):PdfLayout {
+  const artifact=obj(page.artifact), native={text:str(artifact.nativeLayoutText)};
+  if(artifact.ocrAdjudicationsComplete!==true)return native;
+  const allRegions=arr(obj(artifact.ocrRegionSet).regions).map(obj);
+  const corrected=allRegions.some(region=>['ai_transcription','select_hypothesis','suppress','uncertain'].includes(str(obj(region.adjudication).action)));
+  const regions=allRegions.filter(region=>
+    region.ordinaryProse===true&&['text','table'].includes(str(region.role))&&str(region.admittedText)&&
+    str(region.regionId)&&str(region.cropSha256)&&str(obj(region.adjudication).runtimeReviewId));
+  if(!regions.length)return corrected?{text:'',lines:[]}:native;
+  if(!corrected&&pdfRows(page,native).length)return native;
+  regions.sort((a,b)=>Number(obj(a.boundingBox).y)-Number(obj(b.boundingBox).y)||Number(obj(a.boundingBox).x)-Number(obj(b.boundingBox).x));
+  const texts:string[]=[],lines:Json[]=[],seen:Json[]=[];
+  for(const region of regions) {
+    const box=obj(region.boundingBox), text=str(region.admittedText);
+    // Layout engines can report the same heading twice with slightly different
+    // crops. Only co-located, identical text is a duplicate; repeated words
+    // elsewhere on the page remain independent evidence.
+    if(seen.some(prior=>{
+      if(norm(prior.admittedText)!==norm(text))return false;
+      const other=obj(prior.boundingBox);
+      const overlap=Math.max(0,Math.min(Number(box.x)+Number(box.width),Number(other.x)+Number(other.width))-Math.max(Number(box.x),Number(other.x)))*
+        Math.max(0,Math.min(Number(box.y)+Number(box.height),Number(other.y)+Number(other.height))-Math.max(Number(box.y),Number(other.y)));
+      return overlap>=.8*Math.min(Number(box.width)*Number(box.height),Number(other.width)*Number(other.height));
+    }))continue;
+    seen.push(region);
+    for(const line of text.split(/\r?\n/u)) {
+      texts.push(line);lines.push({regionId:region.regionId,cropSha256:region.cropSha256,boundingBox:region.boundingBox,
+        runtimeReviewId:obj(region.adjudication).runtimeReviewId});
+    }
+  }
+  const admitted={text:texts.join('\n'),lines};
+  return corrected||pdfRows(page,admitted).length?admitted:native;
+}
+
+function pdfRows(page: TopoPage, layout: PdfLayout): SourceUnit[] {
+  const text=layout.text;
   const lines = text.split(/\r?\n/u);
   const units: SourceUnit[] = [];
   const tableRegion=arr(obj(page.artifact).regions).map(obj).find(region=>region.layoutLabel==='table');
@@ -85,7 +138,8 @@ function pdfRows(page: TopoPage, text: string): SourceUnit[] {
     const stars=/^[∗*★]+$/u.test(after[0]??'')?after.shift()!:'';
     const description=after.shift()??'';
     const firstAscent=after.join(' ').trim();
-    const locator={lineIndex:index,source:'native_pdf_layout',sector,routeOrdinal:units.length,
+    const locator={lineIndex:index,source:layout.lines?'adjudicated_pdf_layout':'native_pdf_layout',
+      ...(layout.lines?.[index]??{}),sector,routeOrdinal:units.length,
       tableBoundingBox:tableRegion?.boundingBox??null,sourceMember:page.sourceMember??null};
     units.push({key:key(page.id,'route_row',locator),pageId:page.id,pageNumber:page.pageNumber,kind:'route_row',
       rawText:line,locator,fieldHints:{name,nameState:name?name==='?'?'source_placeholder':'printed':'printed_blank',grade:parts[gradeAt]??'',label,
@@ -138,8 +192,11 @@ export function enumerateTopoUnits(pages: readonly TopoPage[]): SourceUnit[] {
         continue;
       }
       const pathname=(()=>{try{return new URL(page.sourceUrl??'').pathname;}catch{return '';}})();
-      const placeKind=section.headingLevel===1 && /\/(?:en\/)?sectores\//u.test(pathname)?'area':
-        section.headingLevel===1 && /\/(?:en\/)?norte-zonas\//u.test(pathname)?'area':undefined;
+      // The route projection already uses the page's H1 as its area context.
+      // Inventory that same heading on generic URLs too; independent model
+      // agreement is still required before it becomes reviewable evidence.
+      const hasRouteTable=units.some(unit=>unit.pageId===page.id&&unit.kind==='route_row');
+      const placeKind=section.headingLevel===1 && (hasRouteTable||/\/(?:en\/)?(?:sectores|norte-zonas)\//u.test(pathname))?'area':undefined;
       units.push({key:key(page.id,'place_heading',locator),pageId:page.id,pageNumber:page.pageNumber,
         kind:'place_heading',rawText:heading,locator,fieldHints:{headingLevel:section.headingLevel,bodyText:str(section.bodyText),...(placeKind?{placeKind,name:heading}:{})}});
       const body=str(section.bodyText).trim();
@@ -150,10 +207,11 @@ export function enumerateTopoUnits(pages: readonly TopoPage[]): SourceUnit[] {
             sectionKey:str(section.sectionKey)}});
       }
     }
-    if(!isWeb && str(artifact.nativeLayoutText)) {
-      const layout=str(artifact.nativeLayoutText);
+    const pdfLayout=!isWeb?topoPdfLayout(page):{text:''};
+    if(!isWeb && pdfLayout.text) {
+      const layout=pdfLayout.text;
       const layoutLines=layout.split(/\r?\n/u);
-      units.push(...pdfRows(page,layout));
+      units.push(...pdfRows(page,pdfLayout));
       for(const [index,line] of layoutLines.entries()) {
         const overviewTitle=/^\s*(BLOCOS DA\s+.+?)\s*$/iu.exec(line);
         if(overviewTitle) {
@@ -179,7 +237,8 @@ export function enumerateTopoUnits(pages: readonly TopoPage[]): SourceUnit[] {
         }
         const heading=/^\s*SECTOR\s+(\d+)\s*:\s*(.+?)\s*$/iu.exec(line);
         if(!heading)continue;
-        const locator={lineIndex:index,source:'native_pdf_layout',sourceMember:page.sourceMember??null};
+        const locator={lineIndex:index,source:pdfLayout.lines?'adjudicated_pdf_layout':'native_pdf_layout',
+          ...(pdfLayout.lines?.[index]??{}),sourceMember:page.sourceMember??null};
         units.push({key:key(page.id,'place_heading',locator),pageId:page.id,pageNumber:page.pageNumber,
           kind:'place_heading',rawText:line.trim(),locator,
           fieldHints:{name:heading[2]!.trim(),placeKind:'sector',sectorNumber:heading[1]}});

@@ -124,23 +124,24 @@ class Database:
             row = conn.execute("SELECT rockingest_automation_allowed() AS allowed").fetchone()
             return bool(row and row["allowed"])
 
-    def next_queued_job_id(self, service_class: str) -> str | None:
+    def next_queued_job_id(self, service_class: str, source_kind: str = "all") -> str | None:
         with self.connect() as conn:
             row = conn.execute(
                 """
-                SELECT id::text AS run_id
-                  FROM ingestion_runs
-                 WHERE status = 'queued'
-                   AND rockingest_cycle_allowed(id)
-                   AND service_class = %s
-                 ORDER BY created_at ASC
+                SELECT r.id::text AS run_id
+                  FROM ingestion_runs r JOIN source_documents d ON d.id=r.source_document_id
+                 WHERE r.status = 'queued'
+                   AND rockingest_cycle_allowed(r.id)
+                   AND r.service_class = %s
+                   AND (%s='all' OR (d.source_kind='web_snapshot')=(%s='web'))
+                 ORDER BY r.last_dispatched_at ASC NULLS FIRST,r.created_at,r.id
                  LIMIT 1
                 """,
-                [service_class],
+                [service_class, source_kind, source_kind],
             ).fetchone()
             return str(row["run_id"]) if row else None
 
-    def claim_next_job(self, service_class: str, lease_seconds: int) -> IngestionJob | None:
+    def claim_next_job(self, service_class: str, lease_seconds: int, source_kind: str = "all") -> IngestionJob | None:
         with self.connect() as conn:
             with conn.transaction():
                 row = conn.execute(
@@ -159,11 +160,12 @@ class Database:
                     WHERE r.status = 'queued'
                       AND rockingest_cycle_allowed(r.id)
                       AND r.service_class = %s
-                    ORDER BY r.created_at ASC
-                    FOR UPDATE SKIP LOCKED
+                      AND (%s='all' OR (d.source_kind='web_snapshot')=(%s='web'))
+                    ORDER BY r.last_dispatched_at ASC NULLS FIRST,r.created_at,r.id
+                    FOR UPDATE OF r SKIP LOCKED
                     LIMIT 1
                     """,
-                    [service_class],
+                    [service_class, source_kind, source_kind],
                 ).fetchone()
 
                 if row is None:
@@ -173,6 +175,7 @@ class Database:
                     """
                     UPDATE ingestion_runs
                     SET status = 'processing',
+                        last_dispatched_at = now(),
                         started_at = COALESCE(started_at, now()),
                         lease_expires_at = now() + make_interval(secs => %s)
                     WHERE id = %s

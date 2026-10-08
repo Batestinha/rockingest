@@ -7,9 +7,14 @@ import os
 import signal
 from pathlib import Path
 import sys
+import time
 
 from .capture_cleanup import clean_pdf, convert_docx
 from .capture_formats import DOCX, PreparationError, extract_archive, signature
+
+
+class PreparationYield(Exception):
+    """A persisted page boundary permits another source to receive a turn."""
 
 
 def main():
@@ -22,12 +27,17 @@ def main():
     request = json.loads((scratch / 'request.json').read_text())
     source = Path(request['source'])
     media = request['mediaType']
+    deadline = time.monotonic() + max(1, int(request.get('quantumSeconds', 780)) - 20)
 
     def checkpoint(phase, data):
         with (scratch / 'progress.ndjson').open('a') as handle:
             handle.write(json.dumps({'phase': phase, 'data': data}) + '\n')
             handle.flush()
             os.fsync(handle.fileno())
+        if (phase == 'cleaning_existing_ocr' and not data.get('reused')
+                and data.get('completedPages', 0) < data.get('totalPages', 0)
+                and time.monotonic() >= deadline):
+            raise PreparationYield
 
     try:
         if media == 'application/zip':
@@ -53,6 +63,8 @@ def main():
                             'toolVersions': {}, 'issues': []}
             result = {'prepared': prepared, 'mediaType': media, 'conversion': conversion, 'evidence': evidence}
         (scratch / 'result.json').write_text(json.dumps(result, default=str))
+    except PreparationYield:
+        (scratch / 'result.json').write_text(json.dumps({'yielded': True}))
     except Exception as error:
         code = error.code if isinstance(error, PreparationError) else (
             'preparation_storage_full' if isinstance(error, OSError) and error.errno == errno.ENOSPC

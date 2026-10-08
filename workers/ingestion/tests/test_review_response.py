@@ -40,14 +40,13 @@ class StrictResponseTests(unittest.TestCase):
         self.assertEqual(args[args.index("--output-schema")+1],"/evidence/schema.json")
         self.assertEqual(args[-1],"-")
 
-    def test_unhealthy_runtime_leaves_work_unclaimed(self):
-        with patch("climbing_ingest_worker.codex_review.runtime_review_preflight",side_effect=PermissionError), \
-             patch("climbing_ingest_worker.codex_review.record_readiness") as readiness, \
-             patch("climbing_ingest_worker.codex_review.next_job_id") as next_job:
+    def test_idle_native_api_worker_does_not_require_subscription_preflight(self):
+        with patch("climbing_ingest_worker.codex_review.runtime_review_preflight",side_effect=PermissionError) as preflight, \
+             patch("climbing_ingest_worker.codex_review.next_job_id",return_value=None) as next_job:
             result=auto_review_once("postgres://isolated",timeout_seconds=60)
-        self.assertEqual(result["action"],"runtime_unavailable")
-        next_job.assert_not_called()
-        readiness.assert_called_once_with("postgres://isolated",ready=False,error_code="codex_runtime_unavailable")
+        self.assertEqual(result["action"],"idle")
+        next_job.assert_called_once()
+        preflight.assert_not_called()
 
     def test_missing_audit_or_checklist_never_gets_a_successful_default(self):
         for key in ("candidateAudit", "checklist", "findings", "summary"):

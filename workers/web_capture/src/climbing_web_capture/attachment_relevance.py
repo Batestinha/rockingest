@@ -71,6 +71,23 @@ def _inspection_limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (256 * 1024, 256 * 1024))
 
 
+def excluded_pdf_link(page, link):
+    """Strong negative link evidence can avoid even downloading a reference.
+
+    Ambiguous links still receive the bounded PDF inspection: an opaque filename
+    must not hide a useful topo whose content identifies its purpose.
+    """
+    if link.get('kind') != 'document' or not urlsplit(link['url']).path.lower().endswith('.pdf'):
+        return None
+    assessment = classify_attachment(url=link['url'], page_url=page.normalized_url,
+        page_title=page.title or '', link_text=link.get('text', ''), context=link.get('context', ''),
+        placement=link.get('placement', 'content'))
+    if assessment['reason'] not in {'administrative_document', 'general_reference_not_a_climbing_source', 'navigation_download'}:
+        return None
+    return {**assessment, 'url': link['url'], 'sha256': None, 'pageUrl': page.normalized_url,
+            'inspection': 'excluded_before_download'}
+
+
 def inspect_pdf(path):
     """Two pages only; no OCR/model startup or unbounded metadata output."""
     outputs = []
@@ -104,7 +121,8 @@ def assess_pdf_attachments(pages):
             if page.raw_storage_path.is_file():
                 links = extract_html(page.raw_storage_path.read_bytes(), page.final_url).asset_links
         by_url = {link['url']: link for link in links}
-        page.attachment_assessments = []
+        page.attachment_assessments = [item for item in page.attachment_assessments
+                                      if item.get('inspection') == 'excluded_before_download']
         for asset in assets:
             link = by_url.get(asset.url, {})
             if asset.sha256 not in inspected:

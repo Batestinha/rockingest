@@ -68,6 +68,7 @@ class SourceEvidenceTest(unittest.TestCase):
             db.claim_next_job.return_value = job
             config = SimpleNamespace(database_url="postgres://isolated/test", run_once=True,
                                      work_class="foreground", work_quantum_seconds=780,
+                                     work_job="all",
                                      poll_interval_seconds=1)
             with (
                 patch("climbing_ingest_worker.main.get_config", return_value=config),

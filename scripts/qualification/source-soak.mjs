@@ -41,7 +41,7 @@ export async function observeSoak(database,{captureId,webSourceId,evidenceRoot='
     const capture=(await database.query('SELECT id,state,source_document_id,deletion_state FROM source_captures WHERE id=$1',[captureId])).rows[0]??null;
     const web=(await database.query(`SELECT s.id,s.next_check_at<=now() AS "checkDue",w.source_document_id AS "documentId",w.status AS "captureStatus",
       c.status AS "checkStatus",c.error_message AS "checkError",c.result_summary_json AS "captureSummary",
-      cp.updated_at AS "checkpointAt",jsonb_array_length(cp.checkpoint_json->'pages') AS "capturedPages",
+      cp.updated_at AS "checkpointAt",cp.checkpoint_json->>'lastPageCompletedAt' AS "captureProgressAt",jsonb_array_length(cp.checkpoint_json->'pages') AS "capturedPages",
       jsonb_array_length(cp.checkpoint_json->'queue') AS "queuedPages"
       FROM web_sources s LEFT JOIN LATERAL(SELECT * FROM web_snapshots w WHERE w.web_source_id=s.id ORDER BY captured_at DESC,id DESC LIMIT 1)w ON true
       LEFT JOIN LATERAL(SELECT * FROM web_source_checks c WHERE c.web_source_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1)c ON true
@@ -130,7 +130,7 @@ export async function observeSoak(database,{captureId,webSourceId,evidenceRoot='
     ];
     const workActivityAt=(await database.query('SELECT max(at) AS at FROM ('+activityTables.map(([table,columns])=>
       `SELECT max(greatest(${columns.join(',')})) AS at FROM ${table}`).join(' UNION ALL ')+') activity')).rows[0].at;
-    const lastProgressAt=[progress,web?.checkpointAt].filter(Boolean).sort((a,b)=>new Date(b)-new Date(a))[0]??null;
+    const lastProgressAt=[progress,web?.captureProgressAt].filter(Boolean).sort((a,b)=>new Date(b)-new Date(a))[0]??null;
     return classifySoak({observedAt:new Date().toISOString(),capture,web,attachments,sources,outstanding,jobs,accounts,lastProgressAt,workActivityAt,humanDecisions,paused});
   }finally{await database.query('ROLLBACK');}
 }

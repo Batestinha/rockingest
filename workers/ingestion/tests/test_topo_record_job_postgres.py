@@ -28,6 +28,17 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
     def setUp(self) -> None:
         self.conn = psycopg.connect(DATABASE_URL, autocommit=True, row_factory=dict_row)
         self.job_id, document_id, run_id, page_id = (uuid4() for _ in range(4))
+        self.original_routing = self.conn.execute('SELECT routing FROM processing_settings WHERE singleton').fetchone()['routing']
+        self.account_id = uuid4()
+        self.conn.execute("""INSERT INTO agent_connections(id,name,provider,access_type,endpoint,capabilities)
+          VALUES(%s,'Disposable topo fault provider','compatible','api','http://rockingest-local-model:8000/v1',%s)""",
+          [self.account_id, Jsonb({'verifiedConfigurations':[{'model':'fixture-topo','reasoningSettings':{},
+            'vision':True,'nativeContract':'2026-10-06.1','verifiedAt':'2026-10-08T00:00:00Z'}]})])
+        selection={'provider':'compatible','accessType':'api','endpoint':'http://rockingest-local-model:8000/v1',
+          'model':'fixture-topo','reasoningSettings':{},'accountPreferences':[str(self.account_id)]}
+        from climbing_ingest_worker.task_routing import TASK_ROLES
+        self.conn.execute('UPDATE processing_settings SET routing=%s WHERE singleton',
+          [Jsonb({'version':3,'preferredAccountId':None,'tasks':{task:{'primary':selection,'fallbacks':[]} for task in TASK_ROLES}})])
         source_sha256 = hashlib.sha256(str(document_id).encode()).hexdigest()
         self.page = {"id": str(page_id), "pageNumber": 1, "imageSha256": "b" * 64,
                      "units": [], "imageRegions": []}
@@ -51,6 +62,8 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
         self.conn.execute("""UPDATE topo_record_jobs SET state='failed',
             lease_expires_at=NULL,error_code='qa_fixture_complete',next_retry_at=now()+interval '100 years'
             WHERE id=%s""", [self.job_id])
+        self.conn.execute('UPDATE processing_settings SET routing=%s WHERE singleton',[Jsonb(self.original_routing)])
+        self.conn.execute('DELETE FROM agent_connections WHERE id=%s',[self.account_id])
         self.conn.close()
 
     def state(self) -> dict:

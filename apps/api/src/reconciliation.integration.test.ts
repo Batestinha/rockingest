@@ -1,3 +1,4 @@
+import {reviewedFixture} from './testing/reviewFixture.js';
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import test from "node:test";
@@ -19,6 +20,7 @@ async function source(pool: pg.Pool, name: string, grade: string, entityType = "
     sourceIdentity: { hierarchy: [{ kind: "crag", name: "Pedra do Urso" }], hierarchyCertain: true, citationIds: [] } };
   await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,entity_type,display_name,raw_payload,source_citations)
     VALUES($1,$2,$3,$4,$5,$6::jsonb,'[]'::jsonb)`, [candidateId, runId, documentId, entityType, name, JSON.stringify(raw)]);
+  await reviewedFixture(pool,runId);
   return { documentId, candidateId, runId };
 }
 

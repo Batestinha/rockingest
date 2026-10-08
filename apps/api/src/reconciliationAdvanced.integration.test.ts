@@ -1,3 +1,4 @@
+import {reviewedFixture} from './testing/reviewFixture.js';
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -21,11 +22,12 @@ async function source(pool: pg.Pool, scope: string, name: string, documentId = r
     sourceIdentity: { hierarchy: [{ kind: "crag", name: scope }], hierarchyCertain: true, citationIds: [] } };
   await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,entity_type,display_name,raw_payload,source_citations)
     VALUES($1,$2,$3,'boulder_problem',$4,$5::jsonb,'[]'::jsonb)`, [candidateId, runId, documentId, name, JSON.stringify(payload)]);
+  await reviewedFixture(pool,runId);
   return { documentId, runId, candidateId, payload };
 }
 async function approve(subjects: ReviewSubjectService, subject: ReviewSubject): Promise<ReviewSubject> {
   return subjects.stamp(actor, subject.subjectId, { requestId: randomUUID(), expectedRevision: subject.revision,
-    expectedDependencySha256: subject.dependencySha256, decision: "approve" });
+    expectedDependencySha256: subject.dependencySha256, decision: "approve", safetyAcknowledged:true });
 }
 async function sealFixture(pool: pg.Pool, subject: ReviewSubject): Promise<string> {
   const id = randomUUID(); const selection = { operation: "CREATE" }; const localRef = `cluster:${subject.subjectId}`;
@@ -81,7 +83,7 @@ databaseTest("manual reconciliation review cannot stamp source candidates before
   const pool = new pg.Pool({ connectionString: databaseUrl }); const service = new ReconciliationService(pool); const subjects = new ReviewSubjectService(pool);
   try {
     const entry = await source(pool, randomUUID(), "OCR-gated route"); const pageId = randomUUID();
-    await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,1,'Pending source interpretation')", [pageId, entry.documentId, entry.runId]);
+    await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,2,'Pending source interpretation')", [pageId, entry.documentId, entry.runId]);
     await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
       VALUES($1,$2,'ocr_region_set_v2','fixture','1',$3::jsonb)`, [entry.runId, pageId, JSON.stringify({ regions: [{ regionId: "needs-review", cropSha256: evidenceHash("pending crop") }] })]);
     const cluster = await service.create(actor, { requestId: randomUUID(), candidateIds: [entry.candidateId], reason: "Source identity reviewed while OCR is pending" });
@@ -232,7 +234,7 @@ databaseTest("historical backfill is bounded, source-selected, replayable and ex
     const cluster = await approve(subjects, await service.create(actor, { requestId: randomUUID(), candidateIds: [sealed.candidateId], reason: "Previously reviewed source" }));
     const snapshotId = await sealFixture(pool, cluster);
     const pending = await source(pool, scope, "Unfinished OCR page"); const pageId = randomUUID();
-    await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,1,'Pending OCR')", [pageId, pending.documentId, pending.runId]);
+    await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,2,'Pending OCR')", [pageId, pending.documentId, pending.runId]);
     await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
       VALUES($1,$2,'ocr_region_set_v2','fixture','1','{"regions":[{"regionId":"unfinished"}]}')`, [pending.runId, pageId]);
     const sourceDocumentIds = [...eligible.map((entry) => entry.documentId), legacy.documentId, sealed.documentId, pending.documentId];

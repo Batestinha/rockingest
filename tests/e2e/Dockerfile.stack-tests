@@ -1,0 +1,23 @@
+FROM node@sha256:4d676821dff059fd00d277ee4261ef34ea712317fed0737c03941481b5760c96
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/core/package.json packages/core/package.json
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/development-mobile/package.json apps/development-mobile/package.json
+RUN npm ci --include-workspace-root --workspace @topomare/rockingest-core --workspace @topomare/rockingest-api --workspace @topomare/rockingest-web
+RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates jq git openssh-client \
+  && rm -rf /var/lib/apt/lists/*
+COPY packages/core packages/core
+COPY apps/api apps/api
+COPY apps/web apps/web
+COPY db db
+COPY ops ops
+COPY scripts scripts
+COPY tests tests
+COPY workers workers
+COPY compose.development.yaml compose.development.yaml
+RUN npm --workspace @topomare/rockingest-core run build \
+  && npm --workspace @topomare/rockingest-api run build \
+  && npm --workspace @topomare/rockingest-web run build
+ENV QA_TEST_PACKAGE_JSON=/app/package.json QA_CHROMIUM_PATH=/usr/bin/chromium QA_DIRECT_BROWSER=1

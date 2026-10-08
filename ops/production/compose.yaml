@@ -338,7 +338,7 @@ services:
         test "$$(git -C /app rev-parse --verify FETCH_HEAD)" = "$$ROCKINGEST_RELEASE_COMMIT"
         test "$$(git -C /app rev-parse --verify "$$ROCKINGEST_RELEASE_COMMIT^{tree}")" = "$$ROCKINGEST_RELEASE_TREE"
         git -C /app update-ref refs/heads/main "$$ROCKINGEST_RELEASE_COMMIT"
-        exec /app/.venv/bin/python -m climbing_ingest_worker.auto_patch
+        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.auto_patch
     environment:
       AUTO_PATCH_REPO_ROOT: /app
       AUTO_PATCH_WORKDIR: /var/lib/rockingest/auto-patch

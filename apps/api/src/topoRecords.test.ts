@@ -2,7 +2,47 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import { TopoExportArtifactSchema } from '@topomare/rockingest-core';
-import {enumerateTopoUnits,extractTopoRecords,verifyTopoRecords,type TopoPage} from './topoRecords.js';
+import {enumerateTopoUnits,extractTopoRecords,independentlyVerifiedPageHashes,pageRecordsSha256,topoPdfLayout,verifyTopoRecords,type TopoPage} from './topoRecords.js';
+import {evidenceHash} from './evidenceReviewStore.js';
+
+test('native independent verification supplies machine page checks without human decisions',()=>{
+  const page:TopoPage={id:'pdf',pageNumber:1,artifact:{mediaType:'application/pdf',
+    nativeLayoutText:'SECTOR 1: Rock\n1  Moonlit Arete  6a'}};
+  const units=enumerateTopoUnits([page]),records=extractTopoRecords(units,[page]);
+  const proof={issues:[],inventorySha256:evidenceHash(units),recordsSha256:evidenceHash(records)};
+  assert.deepEqual(independentlyVerifiedPageHashes(units,records,proof),{pdf:pageRecordsSha256(units,records,'pdf')});
+  assert.deepEqual(independentlyVerifiedPageHashes(units,records,{...proof,issues:[{code:'source_census_field'}]}),{});
+  assert.deepEqual(independentlyVerifiedPageHashes(units,records,{...proof,recordsSha256:'0'.repeat(64)}),{});
+  const changed=structuredClone(records);changed[0]!.fields.grade='6b';
+  assert.deepEqual(independentlyVerifiedPageHashes(units,changed,proof,records),{});
+  assert.deepEqual(independentlyVerifiedPageHashes(units,records,{...proof,resolvedIssueHashes:['a'.repeat(64)]}),{},
+    'human correction of a discrepancy does not manufacture a machine check');
+});
+
+test('adjudicated scan layout replaces stale OCR and keeps crop-bound citations',()=>{
+  const heading={regionId:'heading',cropSha256:'a'.repeat(64),role:'text',ordinaryProse:true,
+    admittedText:'SECTOR 2: SCAN CRAG',boundingBox:{x:.1,y:.05,width:.6,height:.03},
+    adjudication:{action:'retain',runtimeReviewId:'review'}};
+  const route={regionId:'routes',cropSha256:'b'.repeat(64),role:'text',ordinaryProse:true,
+    admittedText:'1  Moonlit Arete  6a\n2  Sunlit Slab  6b',boundingBox:{x:.1,y:.15,width:.6,height:.1},
+    adjudication:{action:'ai_transcription',runtimeReviewId:'review'}};
+  const artifact={mediaType:'application/pdf',nativeLayoutText:'1  M00n  6c',ocrAdjudicationsComplete:true,
+    ocrRegionSet:{regions:[route,heading,{...heading,regionId:'duplicate',boundingBox:{...heading.boundingBox,y:.0501}}]}};
+  const page:TopoPage={id:'scan',pageNumber:2,artifact};
+  const units=enumerateTopoUnits([page]);
+  const rows=units.filter(unit=>unit.kind==='route_row');
+  assert.deepEqual(rows.map(unit=>[unit.fieldHints?.name,unit.fieldHints?.grade]),[['Moonlit Arete','6a'],['Sunlit Slab','6b']]);
+  assert.equal(units.filter(unit=>unit.kind==='place_heading').length,1);
+  for(const row of rows){
+    assert.equal(row.locator.source,'adjudicated_pdf_layout');assert.equal(row.locator.regionId,'routes');
+    assert.equal(row.locator.cropSha256,route.cropSha256);assert.deepEqual(row.locator.boundingBox,route.boundingBox);
+  }
+  assert.equal(artifact.nativeLayoutText,'1  M00n  6c');
+  assert.equal(topoPdfLayout({...page,artifact:{...artifact,ocrAdjudicationsComplete:false}}).text,artifact.nativeLayoutText);
+  const suppressed={...route,ordinaryProse:false,admittedText:'',adjudication:{action:'suppress',runtimeReviewId:'review'}};
+  assert.equal(enumerateTopoUnits([{...page,artifact:{...artifact,ocrRegionSet:{regions:[heading,suppressed]}}}])
+    .filter(unit=>unit.kind==='route_row').length,0,'suppressed OCR must not reappear from the old native layout');
+});
 
 test('repeated printed rows keep separate source identities and citations',()=>{
   const page:TopoPage={id:'page-a',pageNumber:1,sourceUrl:'https://example.test/sectores/one',sourceMember:'archive/sector-a.pdf',artifact:{source:{kind:'web_snapshot'},

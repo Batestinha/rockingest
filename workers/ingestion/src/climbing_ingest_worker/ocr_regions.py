@@ -446,12 +446,17 @@ def extract_region_set(
     outputs = []
     for region in regions:
         box = pixel_box(region["boundingBox"], image.width, image.height)
-        if region["role"] == "table":
+        if region["role"] in TEXT_ROLES | TYPED_TEXT_ROLES:
             # Layout boxes describe floating-point ink extents. Keep a two
             # source-pixel margin so an antialiased outside rule is not clipped
-            # before cell geometry is measured. The original locator survives.
+            # before cell geometry is measured. Text layout boxes may clip
+            # ascenders/descenders by several pixels, particularly on OCR-added
+            # PDF text layers. Give text a bounded context margin as well; the
+            # original locator and expanded crop hash both survive.
             region["layoutBoundingBox"] = region["boundingBox"]
-            box = (max(0, box[0]-2), max(0, box[1]-2), min(image.width, box[2]+2), min(image.height, box[3]+2))
+            margin=2 if region["role"]=="table" else max(2,min(12,round(min(image.size)*.007)))
+            region["cropRecipe"]="source-text-context-v1" if region["role"]!="table" else "source-table-margin-v1"
+            box = (max(0, box[0]-margin), max(0, box[1]-margin), min(image.width, box[2]+margin), min(image.height, box[3]+margin))
             region["boundingBox"] = {"x":box[0]/image.width,"y":box[1]/image.height,
                 "width":(box[2]-box[0])/image.width,"height":(box[3]-box[1])/image.height}
         crop = image.crop(box)

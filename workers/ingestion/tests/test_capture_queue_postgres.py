@@ -31,6 +31,7 @@ class CaptureQueueTest(unittest.TestCase):
                 CREATE TABLE capture_preparation_jobs(id uuid PRIMARY KEY,capture_id uuid,attempt int,state text,
                     created_at timestamptz DEFAULT now(),completed_at timestamptz DEFAULT now()-interval '2 days',
                     lease_expires_at timestamptz,lease_token uuid,error_code text,
+                    last_dispatched_at timestamptz,
                     checkpoint jsonb NOT NULL DEFAULT '{}');
                 CREATE FUNCTION rockingest_automation_allowed() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
             """)

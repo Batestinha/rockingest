@@ -94,7 +94,7 @@ databaseTest('partial cleanup preserves retained evidence, rejects approvals and
     await db.query('GRANT SELECT ON ALL TABLES IN SCHEMA public TO climbing_api');
     await db.query('GRANT INSERT ON source_purge_receipts TO climbing_api');
     await db.query('GRANT INSERT,UPDATE ON document_review_epochs TO climbing_api');
-    await db.query('GRANT UPDATE ON source_documents,source_pages,source_captures,extraction_artifacts,rendered_page_tables TO climbing_api');
+    await db.query('GRANT UPDATE ON source_documents,source_pages,source_captures,extraction_artifacts,rendered_page_tables,parser_gap_clusters TO climbing_api');
     const apiUrl=new URL(url);apiUrl.searchParams.set('options','-crole=climbing_api');
     process.env.DATABASE_URL=apiUrl.toString();process.env.STORAGE_DIR=root;
     const {pool}=await import('./db.js');nativePool=pool;

@@ -136,7 +136,7 @@ def next_presentation(db: Any) -> str | None:
         return str(row['id']) if row else None
 
 
-def process_presentation(db: Any, job_id: str, *, storage_dir: Path) -> None:
+def process_presentation(db: Any, job_id: str, *, storage_dir: Path) -> str | None:
     from psycopg.types.json import Jsonb
     from .evidence import file_sha256,validate_artifact_size
     with db.connect() as conn:
@@ -174,12 +174,14 @@ def process_presentation(db: Any, job_id: str, *, storage_dir: Path) -> None:
                     return
                 artifact=conn.execute("""INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
                     VALUES(%s,%s,%s,'page-presentation',%s,%s) RETURNING id""",[job['ingestion_run_id'],job['source_page_id'],VERSION,VERSION,Jsonb(payload)]).fetchone()
-                conn.execute("UPDATE source_page_presentation_jobs SET state='succeeded',artifact_id=%s,completed_at=now(),lease_expires_at=NULL,error_code=NULL WHERE id=%s",[artifact['id'],job_id])
+            conn.execute("UPDATE source_page_presentation_jobs SET state='succeeded',artifact_id=%s,completed_at=now(),lease_expires_at=NULL,error_code=NULL WHERE id=%s",[artifact['id'],job_id])
+        return 'completed'
     except Exception:
         with db.connect() as conn:
             conn.execute("""UPDATE source_page_presentation_jobs SET state=CASE WHEN attempt_count>=3 THEN 'failed' ELSE 'queued' END,
                 available_at=now()+interval '5 minutes',lease_expires_at=NULL,error_code='presentation_unavailable',
                 completed_at=CASE WHEN attempt_count>=3 THEN now() ELSE NULL END WHERE id=%s AND state='running'""",[job_id])
+        return 'failed'
 
 
 def main() -> None:

@@ -17,6 +17,8 @@ class WorkerConfig(BaseSettings):
     run_once: bool = Field(default=False, alias="WORKER_RUN_ONCE")
     work_class: str = Field(default="background", alias="TOPOMARE_WORK_CLASS", pattern="^(foreground|background)$")
     work_quantum_seconds: int = Field(default=780, alias="TOPOMARE_WORK_QUANTUM_SECONDS", ge=30, le=3600)
+    work_job: str = Field(default="all", alias="TOPOMARE_WORK_JOB",
+        pattern="^(all|rockingest-ingestion|rockingest-preparation|rockingest-web-extraction|rockingest-evidence)$")
 
 
 @dataclass(frozen=True)

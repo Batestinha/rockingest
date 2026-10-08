@@ -1,5 +1,6 @@
 import unittest
-from climbing_web_capture.attachment_relevance import classify_attachment
+from types import SimpleNamespace
+from climbing_web_capture.attachment_relevance import classify_attachment, excluded_pdf_link
 
 
 class AttachmentRelevanceTests(unittest.TestCase):
@@ -45,6 +46,13 @@ class AttachmentRelevanceTests(unittest.TestCase):
         for label in ['Topo de escalada','Guide d’escalade','Croquis das vias']:
             with self.subTest(label=label):
                 self.assertEqual(self.classify(link_text=label)['decision'],'ingest')
+
+    def test_negative_link_evidence_avoids_download_but_opaque_topos_remain_inspectable(self):
+        page=SimpleNamespace(normalized_url='https://climbing.test/guide',title='Climbing guide')
+        link={'kind':'document','url':'https://climbing.test/a1b2.pdf','text':'Red list of vascular flora'}
+        self.assertEqual(excluded_pdf_link(page,link)['inspection'],'excluded_before_download')
+        self.assertIsNone(excluded_pdf_link(page,{**link,'text':'Download'}))
+        self.assertIsNone(excluded_pdf_link(page,{**link,'text':'Climbing access restrictions for protected flora'}))
 
 
 if __name__=='__main__':unittest.main()

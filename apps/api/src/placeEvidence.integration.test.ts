@@ -1,3 +1,4 @@
+import {reviewedFixture} from './testing/reviewFixture.js';
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -27,6 +28,7 @@ async function fixture(pool: pg.Pool) {
   const work = await reconciliation.sourceWork(actor, { requestId: randomUUID(), title: "Immutable fixture edition" });
   const edition = await reconciliation.edition(actor, documentId, { requestId: randomUUID(), expectedRevision: 0, sourceWorkId: work.id,
     editionLabel: "2022", date: { precision: "year", value: "2022" }, reason: "Verified printed bibliography", citationIds: [citationId] });
+  await reviewedFixture(pool,runId);
   return { documentId, runId, pageId, citationId, workId: String(work.id), editionId: String(edition.id) };
 }
 async function assetFixture(pool: pg.Pool, source: Awaited<ReturnType<typeof fixture>>) {
@@ -44,7 +46,7 @@ async function assetFixture(pool: pg.Pool, source: Awaited<ReturnType<typeof fix
   return { assetId, payload, attest };
 }
 async function approve(subjects: ReviewSubjectService, subject: ReviewSubject) {
-  return subjects.stamp(actor, subject.subjectId, { requestId: randomUUID(), expectedRevision: subject.revision, expectedDependencySha256: subject.dependencySha256, decision: "approve" });
+  return subjects.stamp(actor, subject.subjectId, { requestId: randomUUID(), expectedRevision: subject.revision, expectedDependencySha256: subject.dependencySha256, decision: "approve", safetyAcknowledged:true });
 }
 
 databaseTest("cross-source comparisons retain complete evidence, comparable conflicts and exact generation-bound pagination without writes", async () => {
@@ -54,6 +56,7 @@ databaseTest("cross-source comparisons retain complete evidence, comparable conf
     await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,source_page_id,entity_type,raw_payload,source_citations)
       VALUES($1,$2,$3,$4,'crag','{"name":{"value":"Compared crag"},"sourceIdentity":{"hierarchy":[{"kind":"area","name":"Compared area"}],"hierarchyCertain":true,"citationIds":[]}}','[]')`,
     [candidateId, targetSource.runId, targetSource.documentId, targetSource.pageId]);
+    await reviewedFixture(pool,targetSource.runId);
     const cluster = await approve(subjects, await reconciliation.create(actor, { requestId: randomUUID(), candidateIds: [candidateId], reason: "Reviewed comparison target identity" }));
     const target = { clusterId: cluster.subjectId, clusterRevision: cluster.revision, clusterStampId: cluster.stamp!.id };
     const dependency = { subjectId: cluster.subjectId, revision: cluster.revision, stampId: cluster.stamp!.id };
@@ -200,6 +203,7 @@ databaseTest("visual legends and unnamed walking observations import with exact 
     await assert.rejects(place.importArtifact(actor, artifact, input), /every source page OCR adjudication/);
     await pool.query(`INSERT INTO ocr_adjudications(ingestion_run_id,source_document_id,source_page_id,region_id,runtime_review_id,sequence,action,crop_sha256,payload)
       VALUES($1,$2,$3,$4,$5,1,'suppress',$6,'{}')`, [source.runId, source.documentId, source.pageId, regionId, reviewId, crop]);
+    await reviewedFixture(pool,source.runId);
     const imported = await place.importArtifact(actor, artifact, input);
     const observation = (imported.subjects as ReviewSubject[])[0]!;
     const item = (observation.payload.observations as Record<string, unknown>[])[0]!;
@@ -570,6 +574,7 @@ databaseTest("topo-match imports preserve source geometry and require explicit c
     const candidateId = randomUUID();
     await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,source_page_id,entity_type,raw_payload,source_citations)
       VALUES($1,$2,$3,$4,'boulder_problem','{"name":{"value":"Visible route"},"sourceIdentity":{"hierarchy":[{"kind":"crag","name":"Source crag"}],"hierarchyCertain":true,"sourceLabel":"1","citationIds":[]}}','[]')`, [candidateId, source.runId, source.documentId, source.pageId]);
+    await reviewedFixture(pool,source.runId);
     const cluster = await approve(subjects, await reconciliation.create(actor, { requestId: randomUUID(), candidateIds: [candidateId], reason: "Reviewed route identity" }));
     const features = [ { id: "line-one", polylines: [[[0.1, 0.1], [0.2, 0.3]], [[0.3, 0.4], [0.4, 0.6]]], displayLabel: "1", componentConfidences: { stroke: 0.8 }, citationIds: [], disposition: "unresolved" },
       { id: "unknown-line", polylines: [[[0.7, 0.1], [0.9, 0.9]]], displayLabel: "", componentConfidences: {}, citationIds: [], disposition: "unresolved" } ];
@@ -668,6 +673,7 @@ databaseTest("identical coordinate wording on different source pages retains bot
     await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,width,height,text_content) VALUES($1,$2,$3,2,1000,1000,'Repeated coordinate')", [secondPage, source.documentId, source.runId]);
     const coordinate = { sourceText: "38.8 N, 9 W", coordinates: [-9, 38.8], datum: "WGS84", axisOrder: "longitude_latitude", status: "coordinate_candidate", issues: [] };
     const artifacts: string[] = [];
+    await reviewedFixture(pool,source.runId);
     for (const pageId of [source.pageId, secondPage]) {
       artifacts.push((await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
         VALUES($1,$2,'coordinate_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, pageId, JSON.stringify({ items: [coordinate] })])).rows[0].id);

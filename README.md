@@ -206,6 +206,10 @@ Database, Docker, restore, browser-runtime, and image-boundary tests require
 appropriate isolated infrastructure. Direct release snapshots and completed
 images are retained for reuse; production evidence is never cleanup material.
 
+Before another soak, run the complete [stack qualification suite](docs/STACK_QUALIFICATION.md).
+Only its successful `--phase all` receipt qualifies a source snapshot. A clean
+queue, passing unit tests or an individual browser check is insufficient.
+
 ## Shared display preferences
 
 Theme and interface language are shared with the Hub and its other child apps

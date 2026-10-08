@@ -1,4 +1,33 @@
 services:
+  source-preparation-worker:
+    extends:
+      service: ingestion-worker
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      WORKER_RUN_ONCE: "true"
+      TOPOMARE_WORK_JOB: rockingest-preparation
+
+  web-extraction-worker:
+    extends:
+      service: ingestion-worker
+    profiles: [heavy]
+    restart: "no"
+    mem_limit: 768m
+    memswap_limit: 768m
+    environment:
+      WORKER_RUN_ONCE: "true"
+      TOPOMARE_WORK_JOB: rockingest-web-extraction
+
+  evidence-worker:
+    extends:
+      service: ingestion-worker
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      WORKER_RUN_ONCE: "true"
+      TOPOMARE_WORK_JOB: rockingest-evidence
+
   ingestion-worker:
     profiles: [heavy]
     restart: "no"
@@ -10,6 +39,10 @@ services:
     restart: "no"
     environment:
       WEB_CAPTURE_RUN_ONCE: "true"
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec python -m climbing_ingest_worker.resource_receipt --command rockingest-web-capture-worker
 
   auto-patch:
     profiles: [heavy]
@@ -23,7 +56,7 @@ services:
     command:
       - |
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        exec /app/.venv/bin/python -m climbing_ingest_worker.codex_review auto --run-once
+        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.codex_review auto --run-once
 
   codex-topo-records:
     profiles: [heavy]
@@ -31,14 +64,22 @@ services:
     command:
       - |
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        exec /app/.venv/bin/python -m climbing_ingest_worker.topo_record_jobs once
+        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.topo_record_jobs once
 
   codex-candidate-review:
     profiles: [heavy]
     restart: "no"
     environment:
       CODEX_CANDIDATE_AUTOMATION_RUN_ONCE: "true"
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command node apps/api/dist/run-codex-candidate-automation.js
 
   agent-connection-check:
     profiles: [heavy]
     restart: "no"
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.agent_broker check-once

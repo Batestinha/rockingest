@@ -84,7 +84,16 @@ const pinnedMigrationHashes = [
   ["060_explicit_model_account_routing.sql", "12744b4f5e68f83c4b7118ddf2298977b0898c45c490584f9b3cdcca54605431"],
   ["061_account_configuration_checks.sql", "44f46db1dcfae05303d0a9ef39987e51133cee6b9a8eeaab972727cebb260934"],
   ["062_adaptive_task_routing.sql", "bce0f3c8ae6a98d4a8860ceb295efbde1fc14ec1371ff1a479856f61dd38fd6f"],
-  ["063_native_task_configurations.sql", "a44e9549ffd43408ff4e7ac97cc8e4175663a8e2a6016af0401f0a5e3d50bda7"]
+  ["063_native_task_configurations.sql", "a44e9549ffd43408ff4e7ac97cc8e4175663a8e2a6016af0401f0a5e3d50bda7"],
+  ["064_fact_feedback.sql", "674b40e2975a217e97db6d49474c416ad79fa53493e981ac3066b6b5e01e95f9"],
+  ["065_source_page_presentation.sql", "87536e63026aa1d96caec0f7c8bbc2fd93d9a85f1936f2925f106f46b53c10fc"],
+  ["066_agent_readiness.sql", "077ebece858a585b8cbe65ac6f55e06d50fd1bb7e7c1f6ec8de0aaca632d5a09"],
+  ["067_parser_fixture_readiness.sql", "b7113c9b4db0b8ecba5e0a3e860423696a47159010790b0017f01711861d3c86"],
+  ["068_legacy_check_readiness.sql", "9c07b89950ccc7216b2df6d9a03393ce76e0ce07c5689af608138bd6fdbf4189"],
+  ["069_review_readiness_indexes.sql", "b37eda72321a930ab2552e42cfbf492959b3842d397e8c3820de67616df432d2"],
+  ["070_bounded_review_readiness.sql", "3aa60062266ce33c53632d55d16b671dcfffbfdc4623afed5167a4a6a776466b"],
+  ["071_review_receipt_readiness_gate.sql", "07e8f8ef25d14428e2ca0c7e14f96b4d0b2164db9b0bd94e3b091af3b757b9fc"],
+  ["072_fair_stage_dispatch.sql", "d9b1bc512469f6180177c55feb96d80084cb37c915ae379088d09febd7ad301c"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+import sys
 import shutil
 import signal
 import stat
@@ -1137,7 +1138,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 repo_root=root,
                 work_dir=root / "artifacts",
                 run_once=True,
-                python_executable="python",
+                python_executable=sys.executable,
                 codex_command=["codex"],
                 codex_timeout_seconds=60,
             )
@@ -1151,7 +1152,7 @@ if [ "${PLATFORM_API_ORIGIN+x}" = x ]; then exit 25; fi
 if [ "${ROCKDB_API_ORIGIN+x}" = x ]; then exit 26; fi
 if [ "${HTTPS_PROXY+x}" = x ]; then exit 27; fi
 if cat "/proc/$PPID/environ" >/dev/null 2>&1; then exit 22; fi
-if python -c 'import socket; socket.socket()' >/dev/null 2>&1; then exit 28; fi
+if "$2" -c 'import socket; socket.socket()' >/dev/null 2>&1; then exit 28; fi
 if printf unsafe > tracked.txt 2>/dev/null; then exit 29; fi
 if rm tracked.txt 2>/dev/null; then exit 30; fi
 printf '{"ok": true}\n' > "$1"
@@ -1175,7 +1176,7 @@ printf '{"ok": true}\n' > "$1"
                 side_effect=lambda _config, _worktree, _fixtures, *, eval_output: [
                     (
                         "parser-eval",
-                        ["/bin/sh", "-eu", "-c", command, "verification-child", str(eval_output)],
+                        ["/bin/sh", "-eu", "-c", command, "verification-child", str(eval_output), sys.executable],
                         None,
                         30,
                     )

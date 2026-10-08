@@ -74,13 +74,17 @@ def next_preparation(db):
         row = conn.execute(f"""SELECT j.id FROM capture_preparation_jobs j WHERE rockingest_automation_allowed()
             AND {PREPARATION_CURRENT_SQL}
             AND {PREPARATION_RUNNABLE_SQL}
-            ORDER BY created_at,id LIMIT 1""").fetchone()
+            ORDER BY last_dispatched_at ASC NULLS FIRST,created_at,id LIMIT 1""").fetchone()
         return str(row['id']) if row else None
 
 
 def next_input_deletion(db):
     with db.connect() as conn:
-        row = conn.execute("SELECT id FROM source_captures WHERE deletion_state='pending' ORDER BY created_at LIMIT 1").fetchone()
+        row = conn.execute("""SELECT c.id FROM source_captures c WHERE deletion_state='pending'
+            AND EXISTS(SELECT 1 FROM processing_generations g WHERE g.final_source_document_id=c.source_document_id
+              AND g.state IN('final','needs_review') AND (SELECT count(*) FROM source_finalization_checkpoints f
+                WHERE f.generation_id=g.id AND f.passed)=4)
+            ORDER BY c.created_at,c.id LIMIT 1""").fetchone()
         return str(row['id']) if row else None
 
 
@@ -124,11 +128,11 @@ def delete_replaced_inputs(db, storage_dir: Path):
                 'deletedAt',now(),'policy','replaced-pdf-v1') WHERE id=%s""", [str(receipt['id']), capture['id']])
 
 
-def process_preparation(db, job_id: str, storage_dir: Path):
+def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int = 780):
     from psycopg.types.json import Jsonb
     token = str(uuid.uuid4())
     with db.connect() as conn, conn.transaction():
-        job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,
+        job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,last_dispatched_at=now(),
             checkpoint=checkpoint||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}',
               'textLayerValidationVersion','{PDF_TEXT_LAYER_VALIDATION_VERSION}'),
             lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND
@@ -147,7 +151,7 @@ def process_preparation(db, job_id: str, storage_dir: Path):
                     'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION}), job_id, token])
             if result.rowcount != 1:
                 raise PreparationError('capture_lease_lost')
-            if durable:
+            if durable and not data.get('reused'):
                 conn.execute("""INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
                     VALUES ('capture',%s,%s,'completed',%s)""", [capture['id'], phase, Jsonb({
                     'inputSha256': capture['input_sha256'], 'recipeVersion': RECIPE, **data})])
@@ -162,7 +166,8 @@ def process_preparation(db, job_id: str, storage_dir: Path):
             data = row['evidence']
             if isinstance(data.get('completedPages'), int) and data.get('regionSet'):
                 (scratch / f"regions-{data['completedPages']}.json").write_text(json.dumps(data['regionSet']))
-        (scratch / 'request.json').write_text(json.dumps({'source': str(source), 'mediaType': capture['media_type']}))
+        (scratch / 'request.json').write_text(json.dumps({'source': str(source), 'mediaType': capture['media_type'],
+                                                       'quantumSeconds': quantum_seconds}))
         position, last_heartbeat = 0, time.monotonic()
         phase, data = 'inspection', {}
         def progress():
@@ -201,6 +206,12 @@ def process_preparation(db, job_id: str, storage_dir: Path):
         with tempfile.TemporaryDirectory(prefix='capture-') as temporary:
             scratch = Path(temporary)
             result = prepare_offline(scratch)
+            if result.get('yielded'):
+                with db.connect() as conn, conn.transaction():
+                    require_lease(conn, job_id, token)
+                    conn.execute("""UPDATE capture_preparation_jobs SET state='queued',lease_token=NULL,
+                        lease_expires_at=NULL,error_code=NULL WHERE id=%s AND lease_token=%s""", [job_id,token])
+                return 'progressed'
             media = capture['media_type']
             if media == 'application/zip':
                 entries = result['entries']
@@ -235,7 +246,7 @@ def process_preparation(db, job_id: str, storage_dir: Path):
                     conn.execute("""UPDATE processing_generations SET state='superseded',blockers='["archive_expanded_into_child_generations"]'::jsonb
                         WHERE id=%s AND state='provisional'""",[capture['processing_generation_id']])
                     conn.execute("UPDATE capture_preparation_jobs SET state='succeeded',phase='archive_expanded',completed_at=now() WHERE id=%s",[job_id])
-                return
+                return 'completed'
             prepared = Path(result['prepared'])
             media, conversion, evidence = result['mediaType'], result['conversion'], result['evidence']
             if prepared != source and (prepared.is_symlink() or not prepared.resolve().is_relative_to(scratch.resolve())):
@@ -329,6 +340,14 @@ def process_preparation(db, job_id: str, storage_dir: Path):
                         conn.execute("""INSERT INTO ingestion_runs(source_document_id,status,parser_plan,service_class)
                             VALUES (%s,'queued',%s,'foreground')""",[document_id,Jsonb({'strategy':'deterministic_then_codex','cleanupReceiptId':str(receipt['id'])})])
         delete_replaced_inputs(db, storage_dir)
+        return 'completed'
+    except KeyboardInterrupt:
+        # SIGTERM from the pressure guard is resumable. Completed OCR pages
+        # have already committed; release this lease instead of waiting 15 min.
+        with db.connect() as conn, conn.transaction():
+            conn.execute("""UPDATE capture_preparation_jobs SET state='queued',lease_token=NULL,
+                lease_expires_at=NULL WHERE id=%s AND lease_token=%s AND state='running'""", [job_id,token])
+        raise
     except Exception as error:
         code = error.code if isinstance(error, PreparationError) else 'preparation_storage_full' if isinstance(error,OSError) and error.errno==errno.ENOSPC else 'preparation_failed'
         with db.connect() as conn, conn.transaction():

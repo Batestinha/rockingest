@@ -276,7 +276,7 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
         if (String(input).endsWith("/v1/auth/session")) {
           return Response.json({ authenticated: true, user: { id: submittedByUserId, displayName: "Integration reviewer" } });
         }
-        if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
+        if (String(input).endsWith("/v1/integrations/climbing-ingest/review-authorization")) {
           return submissionAuthorization(submittedByUserId);
         }
         persistedEnvelope = JSON.parse(String(init?.body));
@@ -332,7 +332,7 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
         if (String(input).endsWith("/v1/auth/session")) {
           return Response.json({ authenticated: true, user: { id: submittedByUserId, displayName: "Integration reviewer" } });
         }
-        if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
+        if (String(input).endsWith("/v1/integrations/climbing-ingest/review-authorization")) {
           return submissionAuthorization(submittedByUserId);
         }
         const envelope: unknown = JSON.parse(String(init?.body));
@@ -381,7 +381,7 @@ function submissionAuthorization(topomareUserId: string): Response {
     schemaVersion: 1,
     authorized: true,
     applicationKey: "climbing-ingest",
-    permissionKey: "climbing_ingest.submit",
+    permissionKey: "climbing_ingest.review",
     accountStatus: "ACTIVE",
     topomareUserId
   }), { status: 200, headers: { "content-type": "application/json" } });

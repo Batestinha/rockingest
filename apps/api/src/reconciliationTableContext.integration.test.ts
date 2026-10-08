@@ -1,3 +1,4 @@
+import {reviewedFixture} from './testing/reviewFixture.js';
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -35,6 +36,7 @@ databaseTest("SQL candidate review retains conditional table cells and matching 
       await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,1,$4)", [pageId, documentId, runId, citation.sourceText]);
       await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,source_page_id,entity_type,display_name,raw_payload,normalized_payload,source_citations)
         VALUES($1,$2,$3,$4,'sport_route','North Face',$5::jsonb,$6::jsonb,$7::jsonb)`, [candidateId, runId, documentId, pageId, JSON.stringify(raw), JSON.stringify(normalized), JSON.stringify([citation])]);
+  await reviewedFixture(pool,runId);
       entries.push({ documentId, candidateId, raw, normalized, tableContext });
     }
     const matched = await service.match(actor, { requestId: randomUUID(), sourceDocumentIds: entries.map((entry) => entry.documentId), applyUniqueMatches: true });

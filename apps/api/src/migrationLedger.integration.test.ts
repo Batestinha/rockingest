@@ -61,13 +61,21 @@ async function withDisposableDatabase(
   try {
     await operation(pool, connectionUrl);
   } finally {
-    await pool.end().catch(() => undefined);
-    await adminPool.query(
-      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
-      [databaseName]
-    );
-    await adminPool.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(databaseName)}`);
-    await adminPool.end();
+    try {
+      await pool.end();
+      // pg-pool releases its clients before every socket's termination has
+      // reached PostgreSQL. Killing those closing sessions races their error
+      // handlers and can fail the next test with an uncaught admin shutdown.
+      const deadline = Date.now() + 5000;
+      while ((await adminPool.query('SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=$1',
+        [databaseName])).rows[0].count > 0) {
+        assert.ok(Date.now() < deadline, 'Disposable migration connections did not close');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      await adminPool.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(databaseName)}`);
+    } finally {
+      await adminPool.end();
+    }
   }
 }
 
@@ -96,7 +104,7 @@ async function createLegacyLedger(client: Pool | PoolClient, filenames: readonly
   for (let index = 0; index < filenames.length; index += 1) {
     await client.query(
       "INSERT INTO public.schema_migrations (filename, applied_at) VALUES ($1, $2::timestamptz)",
-      [filenames[index], `2026-08-18T12:00:${String(index).padStart(2, "0")}.000000Z`]
+      [filenames[index], new Date(Date.UTC(2026,7,18,12,0,index)).toISOString()]
     );
   }
 }
@@ -130,11 +138,11 @@ function approvalForPlan(
   return parseMigrationAdoptionApproval(bytes, sha256Hex(bytes));
 }
 
-databaseTest("runs fresh database migrations 001-038 and verifies every raw-byte receipt", async () => {
+databaseTest("runs every current migration from a fresh database and verifies every raw-byte receipt", async () => {
   await withDisposableDatabase(async (pool) => {
     const directory = await findMigrationDirectory();
     const files = await loadMigrationFiles(directory);
-    assert.equal(files.length, 38);
+    assert.equal(files.at(-1)?.filename, '072_fair_stage_dispatch.sql');
     const lockClient = await pool.connect();
     const client = await pool.connect();
     try {
@@ -386,7 +394,8 @@ databaseTest("runs the credential-free CLI plan/apply contract end to end", asyn
     const artifactsDirectory = await mkdtemp(path.join(tmpdir(), "climbing-migration-cli-test-"));
     const planPath = path.join(artifactsDirectory, "plan.json");
     const approvalPath = path.join(artifactsDirectory, "approval.json");
-    const cliPath = fileURLToPath(new URL("./adoptMigrationLedger.js", import.meta.url));
+    const cliPath = fileURLToPath(new URL(import.meta.url.endsWith('.ts')?
+      '../dist/adoptMigrationLedger.js':'./adoptMigrationLedger.js', import.meta.url));
     const cliEnvironment = {
       ...process.env,
       CLIMBING_INGEST_MIGRATION_DATABASE_URL: connectionUrl,

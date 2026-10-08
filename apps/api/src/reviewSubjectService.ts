@@ -158,6 +158,8 @@ export async function stampSubjectInTransaction(client: EvidenceClient, actor: W
       if (input.decision === "approve") {
         const validation = await validateSubjectPayload(client, subject);
         if (validation.stampIssues.length) throw new EvidenceReviewError(409, "unresolved_review", `Final Stamp blocked: ${validation.stampIssues.join(", ")}`);
+        if (validation.safetySensitive && !input.safetyAcknowledged)
+          throw new EvidenceReviewError(409, "safety_acknowledgement_required", "Safety-sensitive evidence requires explicit human acknowledgement");
         // Every explicitly stamped dependency must be publication-ready; unresolved referenced subjects cannot be endorsed transitively.
         for (const dependency of subject.dependencies) if (dependency.stampId) await assertCurrentSubjectStamp(client, dependency.subjectId, dependency.stampId);
       }

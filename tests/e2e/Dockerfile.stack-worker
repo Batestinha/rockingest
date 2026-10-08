@@ -1,0 +1,18 @@
+ARG QUALIFIED_INGESTION_BASE
+FROM ${QUALIFIED_INGESTION_BASE}
+USER 0:0
+RUN apt-get update && apt-get install -y --no-install-recommends git python3-reportlab \
+  && rm -rf /var/lib/apt/lists/* \
+  && cp -a /usr/lib/python3/dist-packages/reportlab /usr/local/lib/python3.12/site-packages/
+WORKDIR /app
+COPY --chmod=755 workers/ingestion/src /app/workers/ingestion/src
+COPY --chmod=755 workers/ingestion/tests /app/workers/ingestion/tests
+COPY --chmod=755 workers/ingestion/evals /app/workers/ingestion/evals
+COPY --chmod=755 packages/core/src/providerRegistry.json /app/providerRegistry.json
+COPY --chmod=755 scripts/qualification /app/scripts/qualification
+COPY --chmod=755 tests/e2e /app/tests/e2e
+COPY --chmod=755 db /app/db
+ENV PYTHONPATH=/app/workers/ingestion/src PYTHONDONTWRITEBYTECODE=1
+USER 62005:62005
+ENTRYPOINT ["python"]
+CMD ["-m", "climbing_ingest_worker"]

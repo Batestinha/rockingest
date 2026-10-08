@@ -50,28 +50,36 @@ export async function pendingHeavyWork(database) {
           AND NOT EXISTS(SELECT 1 FROM extraction_artifacts a WHERE a.source_page_id=p.id AND a.artifact_type='captured-html-print-locations-v1'
             AND a.payload->>'imageSha256'=p.artifact->'webSnapshot'->'visualEvidence'->>'sha256'
             AND a.payload->>'normalizedHtmlSha256'=p.artifact->'webSnapshot'->'normalizedHtml'->>'sha256')`}`);
-  const ingestion = async (foreground) => count(`SELECT id,created_at,
-      COALESCE(status='processing' AND lease_expires_at>now(),false) AS active,NULL::timestamptz AS retry_at
-      FROM ingestion_runs r WHERE service_class=$1 AND (status IN('queued','processing') OR
-        (status='failed' AND completed_at<=now()-interval '24 hours' AND rockingest_cycle_allowed(r.id)
+  const ingestion = async (foreground,web) => count(`SELECT r.id,r.created_at,
+      COALESCE(r.status='processing' AND r.lease_expires_at>now(),false) AS active,NULL::timestamptz AS retry_at
+      FROM ingestion_runs r JOIN source_documents d ON d.id=r.source_document_id
+      WHERE (d.source_kind='web_snapshot')=$2 AND r.service_class=$1 AND (r.status IN('queued','processing') OR
+        (r.status='failed' AND r.completed_at<=now()-interval '24 hours' AND rockingest_cycle_allowed(r.id)
           AND NOT EXISTS(SELECT 1 FROM ingestion_runs n WHERE n.source_document_id=r.source_document_id
-            AND (n.created_at,n.id)>(r.created_at,r.id))))
-      ${foreground ? `UNION ALL SELECT id,created_at,COALESCE(state='running' AND lease_expires_at>now(),false),NULL::timestamptz
+            AND (n.created_at,n.id)>(r.created_at,r.id))))`,
+      [foreground ? 'foreground' : 'background',web]);
+  const preparation = async () => count(`SELECT id,created_at,
+          COALESCE(state='running' AND lease_expires_at>now(),false) AS active,NULL::timestamptz AS retry_at
           FROM capture_preparation_jobs j WHERE (state IN('queued','running') OR (state='failed' AND
             (completed_at<now()-interval '24 hours' OR (error_code='pdf_invalid' AND
-              checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM 'pikepdf-visible-equivalence-v1'))))
+              checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM 'pikepdf-visible-equivalence-v1') OR
+              (error_code='pdf_unsupported_text_layer' AND checkpoint->>'textLayerValidationVersion'
+                IS DISTINCT FROM 'admitted-positioned-sequence-v1'))))
             AND EXISTS(SELECT 1 FROM source_captures c WHERE c.id=j.capture_id AND c.state IN('queued','preparing','failed'))
             AND NOT EXISTS(SELECT 1 FROM capture_preparation_jobs newer WHERE newer.capture_id=j.capture_id
-              AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))
-        UNION ALL SELECT id,created_at,false,NULL::timestamptz FROM source_captures WHERE deletion_state='pending'
-        UNION ALL SELECT id,created_at,state='running',NULL::timestamptz FROM ocr_retry_jobs WHERE state IN('queued','running')`
-        : `UNION ALL SELECT id,created_at,state='running',NULL::timestamptz FROM evidence_computation_jobs WHERE state IN('queued','running')
+              AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))`);
+  const evidence = async (foreground) => count(foreground ? `SELECT id,created_at,state='running' AS active,
+          NULL::timestamptz AS retry_at FROM ocr_retry_jobs WHERE state IN('queued','running')
+        UNION ALL SELECT c.id,c.created_at,false,NULL::timestamptz FROM source_captures c WHERE deletion_state='pending'
+          AND EXISTS(SELECT 1 FROM processing_generations g WHERE g.final_source_document_id=c.source_document_id
+            AND g.state IN('final','needs_review') AND (SELECT count(*) FROM source_finalization_checkpoints f
+              WHERE f.generation_id=g.id AND f.passed)=4)`
+        : `SELECT id,created_at,state='running' AS active,NULL::timestamptz AS retry_at FROM evidence_computation_jobs WHERE state IN('queued','running')
         UNION ALL SELECT p.id,p.created_at,COALESCE(j.state='running' AND j.lease_expires_at>now(),false),j.available_at
           FROM source_pages p JOIN ingestion_runs r ON r.id=p.ingestion_run_id JOIN source_documents d ON d.id=p.source_document_id
           LEFT JOIN source_page_presentation_jobs j ON j.source_page_id=p.id AND j.source_sha256=d.sha256 AND j.recipe_version='review-page-presentation-v1'
           WHERE p.image_storage_path IS NOT NULL AND p.width>0 AND p.height>0 AND r.status IN('completed','processing')
-            AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id) AND (j.id IS NULL OR j.state IN('queued','running'))`}`,
-      [foreground ? 'foreground' : 'background']);
+            AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id) AND (j.id IS NULL OR j.state IN('queued','running'))`);
   const codex = (extra = '') => `WITH run_readiness AS MATERIALIZED (
       SELECT id,rockingest_page_adjudications_complete(id) AS ready
       FROM ingestion_runs WHERE status='completed'
@@ -179,7 +187,10 @@ export async function pendingHeavyWork(database) {
     checks.retryAt=null; checks.blockedReason='agent_auth_unavailable';
   }
   return { 'rockingest-capture':job(await capture(true),await capture(false)),
-    'rockingest-ingestion':job(await ingestion(true),await ingestion(false)),
+    'rockingest-ingestion':job(await ingestion(true,false),await ingestion(false,false)),
+    'rockingest-web-extraction':job(await ingestion(true,true),await ingestion(false,true)),
+    'rockingest-preparation':job(await preparation(),{...EMPTY}),
+    'rockingest-evidence':job(await evidence(true),await evidence(false)),
     'rockingest-runtime-review':job({...EMPTY},review), 'rockingest-topo-records':job({...EMPTY},topo),
     'rockingest-candidate-review':job({...EMPTY},candidate),'rockingest-automation':job({...EMPTY},repair),
     'rockingest-connection-check':job({...EMPTY},checks) };
@@ -208,7 +219,7 @@ async function main() {
     // more than execution on a live backlog. This changes only this transaction.
     await database.query("SET LOCAL jit=off");
     const jobs = await pendingHeavyWork(database);
-    console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v5", app: "rockingest", jobs }));
+    console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v6", app: "rockingest", jobs }));
   } finally {
     await database.query("ROLLBACK").catch(() => {});
     await database.end();

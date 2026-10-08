@@ -1,3 +1,4 @@
+import {reviewedFixture} from './testing/reviewFixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { after, test } from 'node:test';
@@ -30,6 +31,7 @@ async function fixture(names: string[] = []) {
     [candidate,JSON.stringify({candidateId:candidate,decision:'approved',rationale:'Source checked',checkedCitations:true,riskClass:'low'})]);
     candidates.push(candidate);
   }
+  await reviewedFixture(pool,run);
   return {id,run,page,candidates,workspace};
 }
 
@@ -60,8 +62,8 @@ integration('required review failures block approval while parser improvement st
     VALUES('candidate_review','ingestion_run',$1,'failed',now(),'fixture_failed')`,[source.run]);
   const failed=await loadReviewWorkspace(pool,source.id);
   assert.equal(failed.readiness.ready,false);
-  assert.ok(failed.readiness.blockers.some((item:string)=>item.includes('Automated review failed')));
-  await assert.rejects(stampDocument(actor,source.id,{requestId:randomUUID(),reviewSetSha256:failed.reviewSetSha256,outcome:'approved'}),/Automated review failed/);
+  assert.ok(failed.readiness.blockers.some((item:string)=>item.includes('AI Extraction Review recovery is exhausted')));
+  await assert.rejects(stampDocument(actor,source.id,{requestId:randomUUID(),reviewSetSha256:failed.reviewSetSha256,outcome:'approved'}),/AI Extraction Review recovery is exhausted/);
 });
 
 integration('document approval stamps every member once and rejects stale sets without partial approval', async () => {

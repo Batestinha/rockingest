@@ -5,7 +5,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
@@ -345,10 +345,17 @@ class WebCaptureEngine:
                 scope_complete=bool(checkpoint['scopeComplete']);warnings.extend(checkpoint['warnings'])
                 retrieved_at=recovered_at
                 captured_assets_by_url={asset.url:asset for page in recovered for asset in page.relevant_assets}
+        saved_page_count=len(pages)
+        last_page_completed_at=(checkpoint or {}).get('lastPageCompletedAt')
         def save_progress():
+            nonlocal saved_page_count,last_page_completed_at
+            if len(pages)>saved_page_count:
+                last_page_completed_at=datetime.now(timezone.utc).isoformat()
+                saved_page_count=len(pages)
             if self.checkpoint_save:self.checkpoint_save(job,{'pages':[pack_page(page) for page in pages],
                 'queue':queue,'visited':sorted(visited),'totalBytes':total_bytes,'totalAssetBytes':total_asset_bytes,
-                'scopeComplete':scope_complete,'warnings':warnings,'retrievedAt':retrieved_at.isoformat()})
+                'scopeComplete':scope_complete,'warnings':warnings,'retrievedAt':retrieved_at.isoformat(),
+                'lastPageCompletedAt':last_page_completed_at})
         while queue and len(visited) < limits.max_pages:
             requested_url = queue.pop(0)
             try:
@@ -451,7 +458,10 @@ class WebCaptureEngine:
                                        if asset.kind == "image"}
                     required_docs = {link["url"] for link in page.asset_links if
                                      link["kind"] == "document" and
-                                     urlsplit(link["url"]).hostname in asset_hosts}
+                                     urlsplit(link["url"]).hostname in asset_hosts and
+                                     not any(item.get('url')==link['url'] and
+                                       item.get('inspection')=='excluded_before_download'
+                                       for item in page.attachment_assessments)}
                     if required_images - captured_images or required_docs - captured_urls:
                         scope_complete = False
                 from .visual_evidence import render as render_visual_evidence
@@ -692,6 +702,13 @@ class WebCaptureEngine:
 
         for asset_link in sorted(page.asset_links,key=priority):
             asset_url = asset_link["url"]
+            from .attachment_relevance import excluded_pdf_link
+            excluded = excluded_pdf_link(page, asset_link)
+            if excluded:
+                if not any(item.get('url')==asset_url and item.get('inspection')=='excluded_before_download'
+                           for item in page.attachment_assessments):
+                    page.attachment_assessments.append(excluded)
+                continue
             spec=_wix_fit_dimensions(asset_url) if asset_link['kind']=='image' else None
             if spec and asset_link.get('displayed')!='true':
                 key,width,height=spec

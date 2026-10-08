@@ -7,6 +7,33 @@ const count=(value:unknown)=>Math.max(0,Number(value)||0);
 const timestamp=(value:unknown)=>value?evidenceDate(value):null;
 const total=(value:unknown)=>value===null||value===undefined?null:count(value);
 
+export function stalledStages(row:Row,paused:boolean,issues:SourceProgress['issues'],now=Date.now(),jobs:Row[]=[]):SourceProgress['issues']{
+  if(paused)return [];
+  const stages:[string,number,number|null,unknown][]=[
+    ['Extraction',count(row.extracted_pages),total(row.expected_pages??row.prepared_pages??row.snapshot_pages),row.extraction_progress_at??row.extraction_eligible_at],
+    ['Fact checks',count(row.verified_pages),total(row.extracted_pages),row.verification_progress_at??row.verification_eligible_at],
+    ['Evidence presentation',count(row.presented_pages),total(row.extracted_pages),row.presentation_progress_at??row.verification_eligible_at],
+    ['Preparation',row.extraction_eligible_at?1:0,row.preparation_eligible_at?1:0,row.preparation_progress_at??row.preparation_eligible_at],
+    ['Capture',row.snapshot_status==='completed'?1:0,row.capture_eligible_at?1:0,row.capture_progress_at??row.capture_eligible_at],
+    ['Source verification',row.topo_state==='succeeded'&&row.topo_verified?1:0,row.topo_eligible_at?1:0,row.topo_progress_at??row.topo_eligible_at],
+    ['Finalization',0,['passes_complete','finalizing'].includes(row.topo_state)?1:0,row.topo_progress_at??row.topo_eligible_at],
+    ['Prepared source transfer',row.copy_ready?1:0,row.copy_required?1:0,row.extraction_eligible_at],
+    ...jobs.map(job=>[String(job.stage),0,1,job.created_at] as [string,number,number,unknown]),
+  ];
+  return stages.flatMap(([stage,completed,required,progress])=>{
+    const at=timestamp(progress);
+    const retryTimes=issues.filter(issue=>issue.stage===stage&&issue.kind==='wait'&&issue.retryAt)
+      .map(issue=>Date.parse(issue.retryAt!)).filter(Number.isFinite);
+    if(required===null||completed>=required||!at||
+      issues.some(issue=>issue.stage===stage&&['external','paused'].includes(issue.kind)))return [];
+    const resumed=timestamp(row.resumed_at);
+    const elapsed=Math.max(0,now-Math.max(Date.parse(at),resumed?Date.parse(resumed):0,...retryTimes));
+    if(elapsed<15*60*1000)return [];
+    return [{kind:'defect' as const,stage:stage!,code:'durable_progress_stalled',count:1,retryAt:null,
+      message:`No completed work in this stage for ${Math.floor(elapsed/60000)} minutes; automatic recovery is overdue`}];
+  });
+}
+
 export function progressIssue(reason:string,stage:string,retryAt:string|null=null):SourceProgress['issues'][number]{
   const common={stage,code:reason,count:1,retryAt};
   if(reason==='automation_paused')return {...common,kind:'paused',message:'Background processing is paused'};
@@ -47,6 +74,7 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
   }
   for(const job of jobs.filter(job=>job.state==='failed'))
     issues.push(progressIssue(String(job.error_code??'processing_failed'),String(job.stage),timestamp(job.retry_at)));
+  issues.push(...stalledStages(row,issues.some(issue=>issue.kind==='paused'),issues,Date.now(),jobs));
   const grouped=new Map<string,SourceProgress['issues'][number]>();
   for(const issue of issues){const key=[issue.kind,issue.stage,issue.code,issue.retryAt].join(':');
     const previous=grouped.get(key);if(previous)previous.count++;else grouped.set(key,{...issue});}
@@ -95,6 +123,20 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     $4::boolean AS copy_required,EXISTS(SELECT 1 FROM source_copy_receipts copy
       WHERE copy.source_document_id=d.id AND copy.prepared_sha256=d.sha256) AS copy_ready,
     g.error_code AS pipeline_error,g.next_retry_at AS pipeline_retry,
+    d.created_at AS extraction_eligible_at,
+    c.created_at AS preparation_eligible_at,k.created_at AS capture_eligible_at,
+    (cp.checkpoint_json->>'lastPageCompletedAt')::timestamptz AS capture_progress_at,
+    (SELECT max(created_at) FROM processing_checkpoints WHERE resource_type='capture' AND resource_id=c.id
+      AND COALESCE((evidence->>'completedPages')::int,0)>0) AS preparation_progress_at,
+    t.created_at AS topo_eligible_at,(SELECT max(created_at) FROM topo_model_passes WHERE job_id=t.id) AS topo_progress_at,
+    greatest((SELECT max(created_at) FROM source_automation_events WHERE event_kind='continued'),
+      (SELECT max(created_at) FROM source_cycle_events WHERE cycle_id=$3 AND event_kind='continued')) AS resumed_at,
+    (SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3) AS extraction_progress_at,
+    (SELECT min(created_at) FROM source_pages WHERE ingestion_run_id=$3) AS verification_eligible_at,
+    (SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p
+      ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3) AS verification_progress_at,
+    (SELECT max(j.completed_at) FROM source_page_presentation_jobs j JOIN source_pages p
+      ON p.id=j.source_page_id WHERE p.ingestion_run_id=$3 AND j.state='succeeded') AS presentation_progress_at,
     greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),
       (SELECT max(created_at) FROM extraction_artifacts WHERE ingestion_run_id=$3 AND artifact_type='captured-html-print-locations-v1'),
       (SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3),
@@ -103,7 +145,7 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
       (SELECT max(created_at) FROM source_cleanup_receipts WHERE source_document_id=$2),
       (SELECT max(created_at) FROM processing_checkpoints WHERE resource_type='capture' AND resource_id=c.id
         AND COALESCE((evidence->>'completedPages')::int,0)>0),
-      cp.updated_at,s.captured_at,c.created_at,d.created_at) AS last_progress_at
+      (cp.checkpoint_json->>'lastPageCompletedAt')::timestamptz,s.captured_at,c.created_at,d.created_at) AS last_progress_at
     FROM (SELECT 1) seed LEFT JOIN source_documents d ON d.id=$2
     LEFT JOIN ingestion_runs r ON r.id=$3 LEFT JOIN source_cycles cycle ON cycle.id=r.id
     LEFT JOIN LATERAL(SELECT * FROM source_captures WHERE id=$1 OR source_document_id=$2 ORDER BY created_at DESC LIMIT 1)c ON true
@@ -118,20 +160,20 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     Boolean(process.env.ROCKDB_SOURCE_COPY_ORIGIN&&process.env.ROCKDB_SOURCE_COPY_TOKEN_FILE)])).rows[0]??{};
   const state=workspace.runId?await factActivityState(client,workspace.runId):{
     jobs:[],paused:(await client.query("SELECT state='suspended' AS paused FROM source_automation_controls WHERE singleton")).rows[0]?.paused===true};
-  const jobs=workspace.runId?(await client.query(`SELECT 'Evidence presentation' AS stage,j.state,j.error_code,j.available_at AS retry_at
+  const jobs=workspace.runId?(await client.query(`SELECT 'Evidence presentation' AS stage,j.state,j.error_code,j.available_at AS retry_at,j.created_at
       FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id WHERE p.ingestion_run_id=$1 AND j.state<>'succeeded'
-    UNION ALL SELECT 'Text recovery',j.state,j.error_code,NULL::timestamptz FROM ocr_retry_jobs j JOIN ocr_adjudications a ON a.id=j.adjudication_id
+    UNION ALL SELECT 'Text recovery',j.state,j.error_code,NULL::timestamptz,j.created_at FROM ocr_retry_jobs j JOIN ocr_adjudications a ON a.id=j.adjudication_id
       WHERE a.ingestion_run_id=$1 AND j.state<>'succeeded'
-    UNION ALL SELECT 'Fact corrections',j.state,j.error_code,j.next_retry_at FROM fact_correction_jobs j JOIN fact_decisions d ON d.id=j.decision_id
+    UNION ALL SELECT 'Fact corrections',j.state,j.error_code,j.next_retry_at,j.created_at FROM fact_correction_jobs j JOIN fact_decisions d ON d.id=j.decision_id
       WHERE d.ingestion_run_id=$1 AND j.state NOT IN('succeeded','cancelled')
-    UNION ALL SELECT 'Linked evidence',state,error_code,available_at FROM qr_capture_requests WHERE ingestion_run_id=$1 AND state<>'succeeded'
-    UNION ALL SELECT 'Evidence computation',j.state,j.error_code,NULL::timestamptz FROM evidence_computation_jobs j
+    UNION ALL SELECT 'Linked evidence',state,error_code,available_at,created_at FROM qr_capture_requests WHERE ingestion_run_id=$1 AND state<>'succeeded'
+    UNION ALL SELECT 'Evidence computation',j.state,j.error_code,NULL::timestamptz,j.created_at FROM evidence_computation_jobs j
       JOIN review_subject_revisions v ON v.subject_id=j.subject_id AND v.revision=j.expected_revision
       WHERE $2::uuid=ANY(v.source_document_ids) AND j.state<>'succeeded'
-    UNION ALL SELECT 'Approved fact delivery',CASE WHEN error_code IS NULL THEN 'queued' ELSE 'failed' END,error_code,next_attempt_at
+    UNION ALL SELECT 'Approved fact delivery',CASE WHEN error_code IS NULL THEN 'queued' ELSE 'failed' END,error_code,next_attempt_at,created_at
       FROM approved_delivery_outbox WHERE source_document_id=$2 AND state<>'delivered'
     UNION ALL SELECT 'Source highlights',CASE WHEN f.attempts>0 THEN 'failed' ELSE 'queued' END,'source_location_render_failed',
-      CASE WHEN f.attempts<3 THEN f.last_at+interval '5 minutes' END
+      CASE WHEN f.attempts<3 THEN f.last_at+interval '5 minutes' END,p.created_at
       FROM source_pages p LEFT JOIN LATERAL(SELECT count(*) AS attempts,max(created_at) AS last_at FROM extraction_artifacts a
         WHERE a.source_page_id=p.id AND a.artifact_type='captured-html-print-locations-v1-failure'
           AND a.payload->>'imageSha256'=p.artifact->'webSnapshot'->'visualEvidence'->>'sha256'

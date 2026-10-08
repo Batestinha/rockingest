@@ -196,8 +196,9 @@ test("runtime and restored ACL checks enforce the post-retirement role boundary"
   assert.match(verifier, /retired API-control relation/u);
   assert.match(verifier, /reject_runtime_provider_secret/u);
   assert.match(verifier, /restored immutable evidence trigger is missing/u);
-  assert.match(verifier, /count\(\*\) >= 26[\s\S]+count\(\*\) <= 62/u);
-  assert.match(verifier, /count\(\*\) IN \(26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62\)/u);
+  assert.match(verifier, /count\(\*\) >= 26[\s\S]+count\(\*\) <= 72/u);
+  assert.match(verifier, /count\(\*\) IN \(26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72\)/u);
+  assert.match(verifier, /072_fair_stage_dispatch\.sql/u);
   assert.match(verifier, /056_native_parser_release_receipts\.sql/u);
   assert.match(verifier, /057_source_bound_unlinked_image_labels\.sql/u);
   assert.match(verifier, /036_reconciliation_coordinator\.sql/u);

@@ -1,3 +1,4 @@
+import {reviewedFixture} from './testing/reviewFixture.js';
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -62,11 +63,12 @@ async function source(pool: pg.Pool, name: string, scope: string) {
     sourceIdentity: { hierarchy: [{ kind: "crag", name: scope }], hierarchyCertain: true, citationIds: [] } };
   await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,entity_type,display_name,raw_payload,source_citations)
     VALUES($1,$2,$3,'boulder_problem',$4,$5::jsonb,'[]'::jsonb)`, [candidateId, runId, documentId, name, JSON.stringify(raw)]);
+  await reviewedFixture(pool,runId);
   return { documentId, runId, candidateId, artifactId, artifact, raw };
 }
 async function approve(subjects: ReviewSubjectService, subject: ReviewSubject) {
   return subjects.stamp(actor, subject.subjectId, { requestId: randomUUID(), expectedRevision: subject.revision,
-    expectedDependencySha256: subject.dependencySha256, decision: "approve", reason: "Reviewed exact isolated evidence" });
+    expectedDependencySha256: subject.dependencySha256, decision: "approve", safetyAcknowledged:true, reason: "Reviewed exact isolated evidence" });
 }
 function publicationRequest(subject: ReviewSubject, version: 1 | 2) {
   return SubjectPublicationRequestSchema.parse({ requestId: randomUUID(), expectedRevision: subject.revision, finalStampId: subject.stamp!.id,
@@ -136,7 +138,8 @@ databaseTest("topo dependency seals retain contributing cluster candidates and r
       const captured = await captureSubjectPublicationEvidence(client, fixture, [cluster], publicationRequest(fixture, 2), actor.topomareUserId);
       assert.deepEqual(captured.memberSources.map(item => item.candidateId), [entry.candidateId]);
       assert.deepEqual((captured.evidence.candidates as { raw_payload: unknown }[])[0]!.raw_payload, entry.raw);
-      assert.deepEqual((captured.evidence.extractionArtifacts as { payload: unknown }[])[0]!.payload, entry.artifact);
+      assert.deepEqual((captured.evidence.extractionArtifacts as { id:string; payload: unknown }[])
+        .find(item=>item.id===entry.artifactId)!.payload, entry.artifact);
       await client.query("COMMIT");
     } finally { client.release(); }
     // A second immutable artifact can be large, but its full body must stay in PostgreSQL when it cannot fit in a complete seal.

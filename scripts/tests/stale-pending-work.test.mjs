@@ -17,7 +17,7 @@ test('live queue excludes obsolete captures and ended-cycle fixture blockers, pr
     await db.query(`
       CREATE TABLE ingestion_runs(id uuid,created_at timestamptz,status text,lease_expires_at timestamptz,service_class text,completed_at timestamptz,source_document_id uuid);
       CREATE TABLE source_captures(id uuid,state text,created_at timestamptz DEFAULT now(),deletion_state text DEFAULT 'retained');
-      CREATE TABLE capture_preparation_jobs(id uuid DEFAULT gen_random_uuid(),capture_id uuid,attempt int,state text,created_at timestamptz DEFAULT now(),completed_at timestamptz DEFAULT now()-interval '2 days',lease_expires_at timestamptz);
+      CREATE TABLE capture_preparation_jobs(id uuid DEFAULT gen_random_uuid(),capture_id uuid,attempt int,state text,created_at timestamptz DEFAULT now(),completed_at timestamptz DEFAULT now()-interval '2 days',lease_expires_at timestamptz,error_code text,checkpoint jsonb DEFAULT '{}');
       CREATE TABLE ocr_retry_jobs(id uuid DEFAULT gen_random_uuid(),state text,created_at timestamptz DEFAULT now());
       CREATE TABLE parser_gap_clusters(id uuid DEFAULT gen_random_uuid(),created_at timestamptz DEFAULT now(),fixture_readiness text,eligibility_json jsonb);
       CREATE TABLE auto_patch_runs(cluster_id uuid,status text);
@@ -29,7 +29,7 @@ test('live queue excludes obsolete captures and ended-cycle fixture blockers, pr
     `);
     const query = async (sql, values) => {
       if (sql.includes('AS readiness')) return {rows:[{readiness:{ready:true}}]};
-      if ((sql.includes('FROM capture_preparation_jobs j') && values[0]==='foreground') ||
+      if (sql.includes('FROM capture_preparation_jobs j') ||
           sql.includes("c.fixture_readiness='blocked'")) return db.query(sql, values);
       return {rows:[{queued:0,active:0,blocked:0,oldest:null,retry_at:null}]};
     };
@@ -43,7 +43,8 @@ test('live queue excludes obsolete captures and ended-cycle fixture blockers, pr
     const oldGap=(await db.query(`INSERT INTO parser_gap_clusters(fixture_readiness,eligibility_json) VALUES('blocked','{"blockedReason":"fixture_evidence_missing"}') RETURNING id`)).rows[0].id;
     await db.query('INSERT INTO parser_gap_evidence VALUES($1,$2,NULL)', [oldGap,pageOld]);
     let jobs=await pendingHeavyWork({query});
-    assert.equal(jobs['rockingest-ingestion'].foreground.queued,3);
+    assert.equal(jobs['rockingest-preparation'].foreground.queued,1);
+    assert.equal(jobs['rockingest-ingestion'].foreground.queued,0);
     assert.equal(jobs['rockingest-automation'].background.blocked,0);
     await db.query('INSERT INTO parser_gap_evidence VALUES($1,$2,NULL)', [oldGap,pageNew]);
     jobs=await pendingHeavyWork({query});

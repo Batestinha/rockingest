@@ -346,7 +346,8 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
                     'width': 0, 'height': 0, 'regions': []}
                 continue
             cached = scratch / f'regions-{number}.json'
-            if cached.exists():
+            reused = cached.exists()
+            if reused:
                 region_set = json.loads(cached.read_text())
                 cached_engine = region_set.get('engine')
                 if stack is None and isinstance(cached_engine, dict) and cached_engine:
@@ -372,7 +373,8 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
                     region_set['regions'][index] = admit_cleanup_lines(region)
                 cached.write_text(json.dumps(region_set))
             supported[str(number)] = region_set
-            checkpoint('cleaning_existing_ocr', {'completedPages': number, 'totalPages': len(before['pages']), 'regionSet': region_set})
+            checkpoint('cleaning_existing_ocr', {'completedPages': number, 'totalPages': len(before['pages']),
+                                                'regionSet': region_set, 'reused': reused})
         # Bare cached sets exist only in deterministic tests. Production
         # checkpoints from v2 always carry the complete stack identity.
         if stack is None:

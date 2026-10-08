@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from climbing_ingest_worker.ocr_regions import (
     admit_region, apply_action, classify_regions, extract_region_set,
     parser_gap_for_action, validate_action, native_aligned_text_rows, run_recipe,
@@ -8,6 +8,19 @@ from climbing_ingest_worker.ocr_regions import (
 
 
 class OcrRegionsTest(unittest.TestCase):
+    def test_tight_text_layout_recovers_full_glyphs_without_changing_source(self):
+        image=Image.new('RGB',(1200,1600),'white')
+        draw=ImageDraw.Draw(image)
+        font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',32)
+        draw.text((100,200),'Moonlit Arete 6a',font=font,fill='black')
+        before=image.tobytes()
+        # The detector's top edge clips several source pixels from each glyph.
+        box={'x':100/1200,'y':210/1600,'width':300/1200,'height':24/1600}
+        result=extract_region_set(image,{'regions':[{'role':'text','boundingBox':box}]},manifest={})['regions'][0]
+        self.assertTrue(any(item['text']=='Moonlit Arete 6a' for item in result['hypotheses']))
+        self.assertEqual(result['layoutBoundingBox'],box)
+        self.assertEqual(image.tobytes(),before)
+
     def test_table_rule_removal_requires_both_axes_and_preserves_source_bytes(self):
         from climbing_ingest_worker.ocr_regions import _prepare_image, RECIPES
         image=Image.new("L",(400,300),"white")
