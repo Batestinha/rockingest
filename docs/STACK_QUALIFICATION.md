@@ -67,7 +67,13 @@ remove only the task's builder/cache after the run.
 Stage a credential-free Rockingest source snapshot and the matching Platform
 source (`SOURCE/platform`, or `--platform-source`). Source staging must be
 readable by the native service UID. The host requires root, systemd and Docker;
-the scheduler uses private queue, status, lock and transient unit names. Then run:
+the scheduler uses private queue, status, lock and transient unit names.
+On an SELinux-enforcing host, label the task's dedicated source, output and
+private fixture staging directories with `chcon -R -t container_file_t -l s0`.
+The shared `s0` level allows successive isolated containers to read those files;
+copied private MCS labels can otherwise make existing files appear unavailable.
+Apply this only to the disposable staging trees, with enforcement still enabled.
+Then run:
 
 ```sh
 sudo python3 scripts/qualification/run-stack-e2e.py \
