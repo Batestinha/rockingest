@@ -131,13 +131,13 @@ with a finite expiry; durable-progress stalls are never allowlisted.
             if capture['state'] != 'complete':
                 value = tuple(sorted(prep.get(source['sourceId'], []))) if source['sourceKind'] == 'file' else capture['pages']
                 counters.append(('Preparation' if source['sourceKind'] == 'file' else 'Capture', value,
-                                 'guide-processing' if source['sourceKind'] == 'file' else 'web-captures'))
+                                 'guide-processing' if source['sourceKind'] == 'file' else 'web-captures', 'completed'))
             elif progress['extraction']['total'] is None or extracted < progress['extraction']['total']:
-                counters.append(('Extraction', extracted, 'guide-processing'))
+                counters.append(('Extraction', extracted, 'guide-processing', 'completed'))
             if verified < extracted:
-                counters.append(('Fact checks', verified, 'content-review'))
+                counters.append(('Fact checks', verified, 'content-review', 'completed'))
             if progress['presentation']['completed'] < verified:
-                counters.append(('Evidence presentation', progress['presentation']['completed'], 'guide-processing'))
+                counters.append(('Evidence presentation', progress['presentation']['completed'], 'guide-processing', 'completed'))
             if (capture['state'] == 'complete' and extracted == progress['extraction']['total'] and
                     verified == extracted and progress['presentation']['completed'] == verified):
                 children = [s for s in observation['sources'] if s.get('parentSourceId') == source['sourceId']]
@@ -146,16 +146,18 @@ with a finite expiry; durable-progress stalls are never allowlisted.
                 # Linked files are a completion barrier, not work on the parent.
                 # Each visible child has its own durable stage watchdog. Missing
                 # children remain an unexplained obligation and cannot be waived.
-                counters += [(row['stage'], -row['count'], 'content-review') for row in progress['remaining']
+                counters += [(row['stage'], -row['count'], 'content-review', 'remaining') for row in progress['remaining']
                              if row['stage'] != 'Linked files' or not observed_children]
-            for stage, value, activity in counters:
+            for stage, value, activity, metric in counters:
                 if self.scope is not None and stage not in self.scope:
                     continue
-                key = (source['sourceId'], stage)
+                # Page completions and remaining jobs can share a display
+                # label. Their units and deadlines must never be conflated.
+                key = (source['sourceId'], stage, metric)
                 seen.add(key)
                 old = self.stages.get(key)
                 if old is not None:
-                    regressed = (stage in {'Capture','Extraction','Fact checks','Evidence presentation'} and
+                    regressed = (metric == 'completed' and stage in {'Capture','Extraction','Fact checks','Evidence presentation'} and
                         isinstance(value, (int, float)) and isinstance(old['value'], (int, float)) and
                         value < old['value'])
                     if stage == 'Preparation':

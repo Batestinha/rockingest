@@ -142,7 +142,9 @@ because it uses a different activity from extraction.
 The shared per-source oracle tracks durable preparation checkpoints and page
 counts across wait phases. Heartbeats, another source's progress and another
 stage's progress cannot reset its 15-minute eligible stall deadline. Lost page
-counts/checkpoints fail immediately. Unexpected product defect reports fail
+counts/checkpoints fail immediately. Page completions and remaining review jobs
+have separate counter identities and deadlines even when they share a displayed
+stage name. Unexpected product defect reports fail
 before even a true completion predicate can pass. Injected provider and old
 validator errors have exact source/stage/code expectations with finite expiry;
 `durable_progress_stalled` can never be allowlisted. The retained-PDF case scopes

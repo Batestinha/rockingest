@@ -171,6 +171,33 @@ class ProgressOracleTests(unittest.TestCase):
             oracle.observe(observation(1001,extracted=26))
         self.assertEqual(failed.exception.classification,'durable_progress_regressed')
 
+    def test_completed_page_checks_transition_to_pending_fact_jobs_without_lost_progress(self):
+        # The native provider replay reached 1/2, then 2/2 verified pages with
+        # two fact-review jobs still pending. Those are different counters,
+        # even though both have the source-progress stage label "Fact checks".
+        oracle=ProgressOracle(stall_seconds=30)
+        def checking(now, verified):
+            o=observation(now,extracted=121,verified=verified)
+            o['sources'][0]['progress'].update(
+                presentation={'completed':121,'total':121},
+                remaining=[{'stage':'Fact checks','count':2}])
+            return o
+        oracle.observe(checking(1000,120))
+        oracle.observe(checking(1001,121))
+        # Pending jobs retain their own deadline after page checks finish.
+        with self.assertRaises(ScenarioFailure) as failed:
+            oracle.observe(checking(1031,121))
+        self.assertEqual(failed.exception.classification,'durable_progress_stalled')
+        self.assertEqual(failed.exception.evidence['stage'],'Fact checks')
+
+    def test_decreased_verified_pages_still_fail(self):
+        oracle=ProgressOracle()
+        oracle.observe(observation(1000,extracted=121,verified=120))
+        with self.assertRaises(ScenarioFailure) as failed:
+            oracle.observe(observation(1001,extracted=121,verified=119))
+        self.assertEqual(failed.exception.classification,'durable_progress_regressed')
+        self.assertEqual(failed.exception.evidence['stage'],'Fact checks')
+
     def test_preparation_only_case_does_not_claim_to_qualify_disabled_extraction(self):
         oracle=ProgressOracle(scope={'Preparation'})
         o=observation()
