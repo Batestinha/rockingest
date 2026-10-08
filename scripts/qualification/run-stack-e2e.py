@@ -408,7 +408,7 @@ class Stack:
         platform = Path(self.args.platform_source or (source/'platform')).resolve()
         if not (platform/'ops/host-portability/work-scheduler.mjs').is_file():
             raise ValueError('Platform scheduler source is required for stack qualification')
-        files=['work-fairness', 'work-scheduler', 'work-history', 'worker-outcomes', 'heavy-work-dispatch', 'host-resources',
+        files=['contract', 'work-fairness', 'work-scheduler', 'work-history', 'worker-outcomes', 'heavy-work-dispatch', 'host-resources',
                'bootstrap-shell', 'tool-source', 'compose-matrix', 'release-manager']
         self.run('platform-contracts', self.args.tests_image,
             ['node', '--test', '--test-concurrency=1',

@@ -152,6 +152,8 @@ class ScheduledStack:
         value['observedAt'] = time.time()
         summary = self.root / 'summary/status.json'
         value['scheduler'] = json.loads(summary.read_text()) if summary.exists() else None
+        admission = self.root / 'summary/scheduler-intensive.json'
+        value['schedulerAdmission'] = json.loads(admission.read_text()) if admission.exists() else None
         self.observations.append(value)
         with (self.stack.root / 'scheduled-observations.jsonl').open('a') as output:
             output.write(json.dumps(value) + '\n')
