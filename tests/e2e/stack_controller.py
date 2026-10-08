@@ -42,7 +42,7 @@ def provider_recovery():
     schema={'type':'object','properties':{'digit':{'type':'integer','enum':[7]}},
             'required':['digit'],'additionalProperties':False}
     with psycopg.connect(URL) as conn:
-        assert conn.execute("SELECT count(*) FROM agent_connection_tests WHERE state='succeeded'").fetchone()[0]==5
+        assert conn.execute("SELECT count(*) FROM agent_connection_tests WHERE state='succeeded' AND needs_vision").fetchone()[0]==5
     with tempfile.TemporaryDirectory(prefix='qualification-provider-') as directory:
         for fault in ['rate_limit','unavailable','malformed','authentication']:
             request=urllib.request.Request('http://rockingest-local-model:8000/__control',
@@ -69,9 +69,11 @@ def provider_recovery():
 
 def advance():
     from climbing_ingest_worker import codex_review, topo_record_jobs
+    from climbing_ingest_worker.agent_broker import run_connection_check
     from climbing_ingest_worker.main import run_loop
     os.environ.update(TOPOMARE_WORK_CLASS='background', TOPOMARE_WORK_JOB='rockingest-evidence',
                       CODEX_CANDIDATE_AUTOMATION_RUN_ONCE='true')
+    print(json.dumps({'connectionCheck': run_connection_check()}), flush=True)
     codex_review.auto_review_once(URL, timeout_seconds=120)
     topo_record_jobs.run_once(URL)
     run_loop()
@@ -81,8 +83,18 @@ def advance():
         'Host': 'rockingest.topomare.de', 'Cookie': '__Host-topomare-session=rockingest-e2e-session'})
     with urllib.request.urlopen(request, timeout=30) as response:
         overview = json.load(response)
-    completed = bool(overview['items']) and all(row['progress']['automatedComplete'] for row in overview['items'])
+    probe = subprocess.run(['node', '--input-type=module', '-e',
+        "import pg from 'pg';import {pendingHeavyWork} from './ops/production/pending-heavy-work.mjs';"
+        "const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();"
+        "console.log(JSON.stringify(await pendingHeavyWork(db)));await db.end();"],
+        check=True, capture_output=True, text=True, timeout=30)
+    pending = {name: sum(job[service_class][state]
+               for service_class in ('foreground', 'background') for state in ('queued', 'active', 'blocked'))
+               for name, job in json.loads(probe.stdout).items()}
+    completed = (bool(overview['items']) and all(row['progress']['automatedComplete'] for row in overview['items'])
+                 and not any(pending.values()))
     print(json.dumps({'automatedComplete': completed,
+        'pendingJobs': {name: count for name, count in pending.items() if count},
         'sources': [{'id': row['sourceId'], 'remaining': row['progress']['remaining'], 'issues': row['progress']['issues']}
                     for row in overview['items']]}), flush=True)
 
