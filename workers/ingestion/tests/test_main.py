@@ -53,6 +53,31 @@ class _CheckpointDatabase:
 
 
 class SourceEvidenceTest(unittest.TestCase):
+    def test_completed_pdf_page_gives_a_waiting_source_a_turn_within_the_same_allocation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'guide.pdf'
+            source.write_bytes(b'immutable guide')
+            job = IngestionJob('run', 'document', str(source), 'application/pdf', source.name)
+            db = _CheckpointDatabase()
+            db.next_queued_job_id = lambda *_args: 'another-source'
+            parsed = []
+            def pages(*args, **kwargs):
+                for number in (1, 2):
+                    parsed.append(number)
+                    yield PageArtifact(number, None, None, None, '', {})
+            with (patch('climbing_ingest_worker.main.get_config', return_value=SimpleNamespace(
+                      storage_dir=Path(tmp), work_quantum_seconds=120, poll_interval_seconds=1)),
+                  patch('climbing_ingest_worker.main.native_pdf_page_count', return_value=2),
+                  patch('climbing_ingest_worker.main.iter_document_pages', side_effect=pages),
+                  patch('climbing_ingest_worker.main.extract_candidates', return_value=[]),
+                  patch('climbing_ingest_worker.main.triage_page_for_runtime_review', return_value=None),
+                  patch('climbing_ingest_worker.main.time.monotonic', return_value=1)):
+                self.assertFalse(process_job(db, job, quantum_started_at=0, rotate_sources=True))
+            self.assertEqual(parsed, [1])
+            self.assertEqual(db.checkpoints, [(2, 2)])
+            self.assertTrue(db.yielded)
+            self.assertFalse(db.completed)
+
     def test_partial_page_images_checkpoint_same_page_without_review_or_completion(self):
         from climbing_ingest_worker.parsers import WEB_SNAPSHOT_MEDIA_TYPE
         with tempfile.TemporaryDirectory() as tmp:

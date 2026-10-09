@@ -68,9 +68,10 @@ def wait_for_rendered_table_capacity(runtime_settings: object, poll_interval_sec
     return reason
 
 
-def process_job(db: Database, job: IngestionJob) -> bool:
+def process_job(db: Database, job: IngestionJob, *, quantum_started_at: float | None = None,
+                rotate_sources: bool = False) -> bool:
     try:
-        return _process_job(db, job)
+        return _process_job(db, job, quantum_started_at=quantum_started_at, rotate_sources=rotate_sources)
     except WorkQuantumYield as progress:
         db.yield_job(job)
         db.write_campaign_event(job=job, event_type='ingestion_checkpoint', phase=progress.stage,
@@ -79,8 +80,9 @@ def process_job(db: Database, job: IngestionJob) -> bool:
         return False
 
 
-def _process_job(db: Database, job: IngestionJob) -> bool:
-    started_at = time.monotonic()
+def _process_job(db: Database, job: IngestionJob, *, quantum_started_at: float | None = None,
+                 rotate_sources: bool = False) -> bool:
+    started_at = time.monotonic() if quantum_started_at is None else quantum_started_at
     source_path = Path(job.storage_path)
     if not source_path.exists():
         raise FileNotFoundError(f"Source file does not exist: {source_path}")
@@ -327,7 +329,9 @@ def _process_job(db: Database, job: IngestionJob) -> bool:
         )
         has_more_pages = (artifact.page_number < total_page_count if is_pdf or is_web
                           else artifact_index + 1 < len(remaining_artifacts))
-        if has_more_pages and time.monotonic() >= quantum_deadline - 30:
+        peer_waiting = (has_more_pages and is_pdf and rotate_sources and
+                        db.next_queued_job_id(job.service_class, 'file') is not None)
+        if has_more_pages and (time.monotonic() >= quantum_deadline - 30 or peer_waiting):
             db.yield_job(job)
             db.write_campaign_event(
                 job=job,
@@ -338,7 +342,7 @@ def _process_job(db: Database, job: IngestionJob) -> bool:
                 payload={
                     "nextPageNumber": artifact.page_number + 1,
                     "pageCount": total_page_count,
-                    "reason": "work_quantum_complete",
+                    "reason": "another_source_waiting" if peer_waiting else "work_quantum_complete",
                 },
             )
             logger.info("Checkpointed ingestion run %s after page %s", job.run_id, artifact.page_number)
@@ -413,9 +417,19 @@ def run_loop() -> None:
     last_pause_reason: str | None = None
     quantum_started = time.monotonic()
     presented_pages = 0
+    prepared_items = 0
+    extracted_items = 0
+    batch_pdf = config.run_once and config.work_job == 'rockingest-ingestion'
 
     while True:
         job: IngestionJob | None = None
+        # The saved-stage deadline reserves 30 seconds; starting another stage
+        # also needs its existing 20-second minimum. Never restart that budget
+        # when the database gives this allocation another source.
+        if batch_pdf and extracted_items and (extracted_items >= 32 or
+                time.monotonic() >= quantum_started + config.work_quantum_seconds - 50):
+            emit_result('progressed', 'extraction_checkpoint')
+            return
         try:
             runtime_settings = db.read_worker_runtime_settings()
             pause_reason = automation_pause_reason(
@@ -454,9 +468,29 @@ def run_loop() -> None:
             if preparation_id is not None:
                 with heavy_job_lease(config.database_url, workload="ingestion", run_id=preparation_id) as acquired:
                     if acquired:
+                        preparation_seconds = config.work_quantum_seconds
+                        if config.run_once and config.work_job == 'rockingest-preparation':
+                            elapsed = time.monotonic() - quantum_started
+                            timeout = int(os.environ.get('TOPOMARE_WORK_TIMEOUT_SECONDS', str(config.work_quantum_seconds)))
+                            claim_window = min(config.work_quantum_seconds - 30, timeout - 270)
+                            if prepared_items and elapsed >= claim_window:
+                                emit_result('progressed', 'preparation_quantum')
+                                return
+                            preparation_seconds = max(1, int(config.work_quantum_seconds - elapsed))
                         result = process_preparation(db, preparation_id, config.storage_dir,
-                                                     quantum_seconds=config.work_quantum_seconds)
+                                                     quantum_seconds=preparation_seconds)
+                        logger.info('Prepared capture job %s: %s', preparation_id, result or 'idle')
                 if config.run_once:
+                    if acquired and result in {'completed', 'progressed'} and config.work_job == 'rockingest-preparation':
+                        prepared_items += 1
+                        # Every capture uses a new offline child, releasing OCR
+                        # models before assembly. Only claim another while a
+                        # full 240-second atomic phase and shutdown margin fit
+                        # inside this allocation's original native timeout.
+                        timeout = int(os.environ.get('TOPOMARE_WORK_TIMEOUT_SECONDS', str(config.work_quantum_seconds)))
+                        claim_window = min(config.work_quantum_seconds - 30, timeout - 270)
+                        if prepared_items < 32 and time.monotonic() - quantum_started < claim_window:
+                            continue
                     emit_result(result or 'idle' if acquired else 'deferred',
                                 'preparation_quantum' if acquired else 'lease_busy')
                     return
@@ -507,7 +541,9 @@ def run_loop() -> None:
                         continue
                 if config.run_once:
                     logger.info("No queued ingestion jobs.")
-                    emit_result('completed' if presented_pages else 'idle',
+                    emit_result('completed' if presented_pages or prepared_items or extracted_items else 'idle',
+                                'preparation_queue_drained' if prepared_items else
+                                'extraction_complete' if extracted_items else
                                 'evidence_presentation' if presented_pages else 'no_runnable_stage_work')
                     return
                 time.sleep(config.poll_interval_seconds)
@@ -518,8 +554,11 @@ def run_loop() -> None:
                     job = db.claim_next_job(config.work_class, config.work_quantum_seconds + 180, source_kind)
                     if job is not None:
                         logger.info("Claimed ingestion run %s for %s", job.run_id, job.original_filename)
-                        completed = process_job(db, job)
-                        if config.run_once:
+                        completed = (process_job(db, job, quantum_started_at=quantum_started, rotate_sources=True)
+                                     if batch_pdf else process_job(db, job))
+                        if batch_pdf:
+                            extracted_items += 1
+                        elif config.run_once:
                             emit_result('completed' if completed else 'progressed',
                                         'extraction_complete' if completed else 'extraction_checkpoint')
             if not acquired or job is None:
@@ -527,6 +566,8 @@ def run_loop() -> None:
                     emit_result('deferred' if not acquired else 'idle','lease_busy' if not acquired else 'claim_lost')
                     return
                 time.sleep(config.poll_interval_seconds)
+                continue
+            if batch_pdf:
                 continue
         except KeyboardInterrupt:
             if job is not None:

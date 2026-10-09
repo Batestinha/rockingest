@@ -28,7 +28,7 @@ REQUIRED_STACK_CHECKS = {'browser-intake', 'preparation-checkpoint', 'capture-re
     'provider-unavailable', 'native-canary', 'browser-review', 'zero-automated-work',
     'interruption-recovery', 'provider-recovery', 'approved-delivery', 'backup-restore'}
 REQUIRED_SOAK_SCENARIOS = {'native-discovery-under-pressure', 'native-preparation-interrupted',
-    'native-api-restart', 'native-pressure-recovery', 'native-scheduled-completion',
+    'native-api-restart', 'native-pressure-recovery', 'native-scheduled-completion', 'native-allocation-sharing',
     'retained-pdf-repair-replay', 'large-pdf-preparation-fairness', 'scheduler-starvation-negative-control',
     'stalled-at-27-negative-control', 'native-scheduler-restart', 'native-executor-recovery',
     'visible-progress-and-blockers', 'native-compose'}
@@ -778,6 +778,28 @@ class Stack:
                 assert any(row['job']=='rockdev-detector' and row['status']=='succeeded' for row in receipts)
                 for job in ['rockingest-preparation','rockingest-ingestion','rockingest-web-extraction']:
                     assert any(row['job']==job and row['status']=='succeeded' for row in receipts),job
+                shared = {}
+                for job, pattern in [('rockingest-preparation', r'Prepared capture job ([0-9a-f-]{36}):'),
+                                     ('rockingest-ingestion', r'Claimed ingestion run ([0-9a-f-]{36}) for')]:
+                    shared[job] = [row['requestId'] for row in receipts if row['job']==job and
+                        row['status']=='succeeded' and len(set(re.findall(pattern,row.get('stderr') or ''))) > 1]
+                def completed_review_units(row):
+                    count = 0
+                    for line in (row.get('stdout') or '').splitlines():
+                        try:
+                            value = json.loads(line)
+                        except ValueError:
+                            # Native receipts bound stdout; a cut line is not
+                            # evidence of a completed unit.
+                            continue
+                        count += isinstance(value,dict) and value.get('action') in ('reviewed_pages','review_unit_completed')
+                    return count
+                shared['rockingest-runtime-review'] = [row['requestId'] for row in receipts
+                    if row['job']=='rockingest-runtime-review' and row['status']=='succeeded' and
+                    completed_review_units(row) > 1]
+                assert all(shared.values()), 'Native allocations did not share ready work: '+str(shared)
+                self.passed('native-allocation-sharing', requests=shared,
+                    execution='Native claims and original shared deadlines; no manual worker advancement')
                 self.passed('native-scheduled-completion',executions=len(receipts),competingRockdev=True,
                     sources=len(final['sources']),capturedPages=sum(s['progress']['capture']['pages'] or 0 for s in final['sources']))
                 self.passed('interruption-recovery',classification='working_properly',

@@ -18,7 +18,7 @@ REQUIRED = {
         'native-canary', 'provider-recovery', 'zero-automated-work'},
     'scheduler': {'browser-intake', 'native-discovery-under-pressure', 'native-preparation-interrupted',
         'native-api-restart', 'native-pressure-recovery', 'native-scheduler-restart',
-        'native-discovery-resumption', 'native-scheduled-completion', 'interruption-recovery',
+        'native-discovery-resumption', 'native-scheduled-completion', 'native-allocation-sharing', 'interruption-recovery',
         'native-canary', 'capture-relevance', 'preparation-checkpoint', 'zero-automated-work'},
     'retained-pdfs': {'retained-pdf-intake', 'large-pdf-preparation-fairness',
         'native-executor-recovery', 'retained-pdf-repair-replay','retained-pdf-extraction',

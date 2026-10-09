@@ -54,6 +54,17 @@ land a live worker on one exact page. Live suppression/resumption is a separate
 scheduler assertion; no worker is launched manually. Retained real PDFs qualify
 preparation, not AI extraction quality or full ingestion of those real documents.
 
+The full replay also exposed a coastal PDF waiting fifteen minutes for its
+final preparation step while other files progressed. Short preparation steps
+now share an allocation only while another complete atomic assembly and its
+shutdown margin fit the original timeout. Every file still uses a fresh
+offline process. PDF extraction rotates after a completed page when another
+source is queued, and all source turns share the original allocation deadline.
+Fast review units can share an admission, bounded by 32 units and a 120-second
+soft window; one slow unit retains its native provider deadline and then
+returns the slot. These changes do not relax the per-source watchdog, overall
+scenario deadlines, memory limits, or competing RockDev work.
+
 Platform, RockDB and the external model HTTP transport use strict deterministic
 fixtures. Rockingest's gateway, API, private broker, controllers, parsers and
 database policies remain native. A passing run establishes workflow correctness;

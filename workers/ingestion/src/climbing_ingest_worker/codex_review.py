@@ -1552,8 +1552,9 @@ def auto_review_once(
     timeout_seconds: int,
     mode: ReviewMode = "all_pages",
     source_document_id: str | None = None,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
-    deadline = _native_review_deadline()
+    deadline = _native_review_deadline() if deadline is None else deadline
     # Provider-specific preflight belongs to the selected adapter. Native API
     # connections do not require the OpenAI subscription executable/sandbox.
     pending_id = next_job_id(database_url, "runtime_review", source_document_id=source_document_id)
@@ -1841,21 +1842,38 @@ def auto_review_loop(
     mode: ReviewMode,
     source_document_id: str | None = None,
 ) -> None:
+    from .worker_result import emit_result
+    deadline = _native_review_deadline() if run_once else None
+    batch_started = time.monotonic()
+    completed_items = 0
     while True:
+        if deadline is not None and completed_items and (completed_items >= 32 or
+                time.monotonic() - batch_started >= 120 or deadline - time.monotonic() < 60):
+            emit_result('progressed', 'review_quantum_checkpoint', None)
+            return
         requeue_interrupted_jobs(database_url, "runtime_review")
         try:
             from .fact_corrections import run_once as verify_correction_once
             if verify_correction_once(database_url):
                 print(json.dumps({"action":"correction_processed"}),flush=True)
-                if run_once:return
+                if run_once:
+                    emit_result('completed', 'correction_processed', None)
+                    return
                 continue
             result = auto_review_once(database_url, timeout_seconds=timeout_seconds, mode=mode,
-                                      source_document_id=source_document_id)
+                                      source_document_id=source_document_id, deadline=deadline)
             print(json.dumps(_jsonable(result), sort_keys=True), flush=True)
-            from .worker_result import emit_result
             action=result['action']
+            # Fast units share one admission; a slow unit retains its original
+            # provider budget and then gives the slot back. Never reset the
+            # hard deadline, sleep with the slot held, or hide a later failure.
+            if deadline is not None and action in {'review_unit_completed', 'reviewed_pages'}:
+                completed_items += 1
+                continue
             outcome='progressed' if action=='review_unit_completed' else 'completed' if action=='reviewed_pages' else 'idle' if action=='idle' else 'failed' if action=='failed' else 'deferred'
-            emit_result(outcome,result.get('errorCode') or action,result.get('nextRetryAt'))
+            emit_result('completed' if action=='idle' and completed_items else outcome,
+                'review_queue_drained' if action=='idle' and completed_items else result.get('errorCode') or action,
+                result.get('nextRetryAt'))
         except Exception as error:
             print(json.dumps({"action": "error", "errorCode": sanitized_error_code(error)}), file=sys.stderr, flush=True)
             from .worker_result import emit_result

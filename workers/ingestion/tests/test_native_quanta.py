@@ -1,0 +1,135 @@
+"""Fast stages and source rotation must share one admitted execution window."""
+from contextlib import ExitStack, nullcontext
+import os
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+
+from climbing_ingest_worker import main, codex_review
+
+
+class NativeQuantaTests(unittest.TestCase):
+    def worker(self, stage, *, preparation=None, extraction=None, seconds=120):
+        self.now = 1000.0
+        self.db = MagicMock()
+        self.db.requeue_interrupted_jobs.return_value = []
+        self.db.automation_allowed.return_value = True
+        self.db.next_queued_job_id.return_value = None
+        config = SimpleNamespace(database_url='postgres://isolated/test', storage_dir=Path('/tmp'),
+            run_once=True, work_job=stage, work_class='foreground', work_quantum_seconds=seconds,
+            poll_interval_seconds=1)
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        for target, options in [
+            ('main.get_config', {'return_value': config}),
+            ('main.Database', {'return_value': self.db}),
+            ('main.wait_for_schema', {}), ('main.requeue_interrupted_computations', {}),
+            ('main.automation_pause_reason', {'return_value': None}),
+            ('main.heavy_job_lease', {'side_effect': lambda *a, **k: nullcontext(True)}),
+            ('main.time.monotonic', {'side_effect': lambda: self.now}),
+            ('capture_preparation.next_preparation', {'side_effect': preparation or (lambda db: None)}),
+        ]:
+            stack.enter_context(patch('climbing_ingest_worker.' + target, **options))
+        stack.enter_context(patch.dict(os.environ, {'TOPOMARE_WORK_TIMEOUT_SECONDS': '300'}))
+        if extraction:
+            stack.enter_context(patch.object(main, 'process_job', side_effect=extraction))
+        return stack.enter_context(patch.object(main, 'emit_result'))
+
+    def test_seven_fast_preparations_finish_in_one_admission(self):
+        pending = [f'capture-{i}' for i in range(7)]
+        emit = self.worker('rockingest-preparation', preparation=lambda db: pending[0] if pending else None)
+        def prepare(*args, **kwargs):
+            pending.pop(0)
+            self.now += 4
+            return 'completed'
+        with patch('climbing_ingest_worker.capture_preparation.process_preparation', side_effect=prepare) as call:
+            main.run_loop()
+        self.assertEqual(call.call_count, 7)
+        self.assertEqual([row.kwargs['quantum_seconds'] for row in call.call_args_list],
+                         [120, 116, 112, 108, 104, 100, 96])
+        emit.assert_called_once_with('completed', 'preparation_queue_drained')
+
+    def test_slow_preparation_leaves_a_full_atomic_assembly_budget_before_another_claim(self):
+        emit = self.worker('rockingest-preparation', preparation=lambda db: 'capture')
+        def prepare(*args, **kwargs):
+            self.now += 239
+            return 'completed'
+        with patch('climbing_ingest_worker.capture_preparation.process_preparation', side_effect=prepare) as call:
+            main.run_loop()
+        self.assertEqual(call.call_count, 1)
+        emit.assert_called_once_with('completed', 'preparation_quantum')
+
+    def test_later_preparation_failure_stays_visible(self):
+        emit = self.worker('rockingest-preparation', preparation=lambda db: 'capture')
+        with patch('climbing_ingest_worker.capture_preparation.process_preparation', side_effect=['completed', 'failed']):
+            main.run_loop()
+        emit.assert_called_once_with('failed', 'preparation_quantum')
+
+    def test_pdf_source_turns_use_one_absolute_allocation_deadline(self):
+        seen = []
+        def process(db, job, **kwargs):
+            seen.append((job.run_id, kwargs))
+            self.now += 25
+            return False
+        emit = self.worker('rockingest-ingestion', extraction=process)
+        self.db.next_queued_job_id.return_value = 'queued'
+        self.db.claim_next_job.side_effect = [SimpleNamespace(run_id=str(i), original_filename=f'{i}.pdf') for i in range(7)]
+        main.run_loop()
+        self.assertEqual([row[0] for row in seen], ['0', '1', '2'])
+        self.assertTrue(all(row[1] == {'quantum_started_at': 1000.0, 'rotate_sources': True} for row in seen))
+        emit.assert_called_once_with('progressed', 'extraction_checkpoint')
+
+    def reviews(self, action):
+        self.now = 1000.0
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, {'TOPOMARE_WORK_QUANTUM_SECONDS': '780'}))
+        stack.enter_context(patch.object(codex_review.time, 'monotonic', side_effect=lambda: self.now))
+        stack.enter_context(patch.object(codex_review, 'requeue_interrupted_jobs'))
+        stack.enter_context(patch('climbing_ingest_worker.fact_corrections.run_once', return_value=False))
+        call = stack.enter_context(patch.object(codex_review, 'auto_review_once', side_effect=action))
+        emit = stack.enter_context(patch('climbing_ingest_worker.worker_result.emit_result'))
+        return call, emit
+
+    def run_reviews(self):
+        codex_review.auto_review_loop('postgres://isolated/test', poll_interval_seconds=1,
+            timeout_seconds=600, run_once=True, mode='all_pages')
+
+    def test_fast_reviews_share_an_allocation_without_resetting_the_native_deadline(self):
+        count = [0]
+        def action(*args, **kwargs):
+            count[0] += 1
+            self.now += 2
+            return {'action': 'reviewed_pages' if count[0] <= 10 else 'idle'}
+        call, emit = self.reviews(action)
+        self.run_reviews()
+        self.assertEqual(call.call_count, 11)
+        self.assertEqual({c.kwargs['deadline'] for c in call.call_args_list}, {1690.0})
+        emit.assert_called_once_with('completed', 'review_queue_drained', None)
+
+    def test_slow_review_returns_the_slot_before_starting_another_unit(self):
+        def action(*args, **kwargs):
+            self.now += 600
+            return {'action': 'review_unit_completed'}
+        call, emit = self.reviews(action)
+        self.run_reviews()
+        self.assertEqual(call.call_count, 1)
+        emit.assert_called_once_with('progressed', 'review_quantum_checkpoint', None)
+
+    def test_fast_review_queue_has_an_item_bound(self):
+        call, emit = self.reviews(lambda *a, **k: {'action': 'review_unit_completed'})
+        self.run_reviews()
+        self.assertEqual(call.call_count, 32)
+        emit.assert_called_once_with('progressed', 'review_quantum_checkpoint', None)
+
+    def test_later_review_failure_is_not_hidden_by_earlier_progress(self):
+        actions = iter([{'action': 'reviewed_pages'}, {'action': 'failed', 'errorCode': 'agent_invalid_response'}])
+        call, emit = self.reviews(lambda *a, **k: next(actions))
+        self.run_reviews()
+        self.assertEqual(call.call_count, 2)
+        emit.assert_called_once_with('failed', 'agent_invalid_response', None)
+
+
+if __name__ == '__main__':
+    unittest.main()
