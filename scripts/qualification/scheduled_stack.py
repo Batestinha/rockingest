@@ -141,8 +141,12 @@ class ScheduledStack:
 
     def start(self):
         (self.root / 'stop').unlink(missing_ok=True)
+        # The retained corpus has separately bounded preparation, extraction
+        # and presentation waits. Keep its orchestrator alive for that total;
+        # worker deadlines and progress/starvation limits remain unchanged.
+        runtime = 32400 if self.stack.args.scenario == 'retained-pdfs' else 10800
         subprocess.run(['systemd-run', '--quiet', '--collect', '--unit=' + self.units[0],
-                        '--property=RuntimeMaxSec=10800', '--property=TimeoutStopSec=30',
+                        '--property=RuntimeMaxSec=' + str(runtime), '--property=TimeoutStopSec=30',
                         '/usr/bin/node', str(self.driver), str(self.config_file), 'loop'], check=True)
 
     def stop(self):

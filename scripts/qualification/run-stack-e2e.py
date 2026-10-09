@@ -921,6 +921,8 @@ class Stack:
 
     def backup_restore(self,evidence):
         """Restore real source/fact state and bytes to a second empty server."""
+        if self.sql('SELECT count(*) FROM runtime_review_unit_receipts') == '0':
+            raise RuntimeError('Restore qualification requires real completed review-unit receipts')
         dump=self.scratch/'qualification.dump'
         with dump.open('wb') as output:
             self.docker('exec',self.db,'pg_dump','-U','climbing','-Fc','climbing_guide_ingest',stdout=output)
@@ -952,6 +954,7 @@ class Stack:
                             input=verification,text=True,capture_output=True)
         (self.root/'backup-restore.log').write_text(checked.stdout+checked.stderr)
         tables=['source_documents','source_pages','source_assets','web_snapshots','web_snapshot_pages',
+                'processing_checkpoints','runtime_review_unit_receipts',
                 'fact_decisions','approved_delivery_outbox','source_copy_receipts','schema_migrations']
         for table in tables:
             sql=f'SELECT row_to_json(t)::text FROM {table} t ORDER BY row_to_json(t)::text'
