@@ -137,6 +137,8 @@ export const SourceProgressSchema=z.object({
     pages:z.number().int().nonnegative().nullable(),totalPages:z.number().int().nonnegative().nullable(),
     discoveredPages:z.number().int().nonnegative().nullable(),bytesReceived:z.number().nonnegative().nullable()}).strict(),
   extraction:PageCountSchema,verification:PageCountSchema,presentation:PageCountSchema,
+  sourceImages:z.object({saved:z.number().int().nonnegative(),currentPage:z.number().int().positive().nullable(),
+    savedOnCurrentPage:z.number().int().nonnegative(),lastSavedAt:z.string().datetime({offset:true}).nullable()}).strict().optional(),
   facts:z.object({ready:z.number().int().nonnegative(),awaitingVerification:z.number().int().nonnegative(),
     reviewed:z.number().int().nonnegative()}).strict(),
   automatedComplete:z.boolean(),activity:z.string(),lastProgressAt:z.string().datetime({offset:true}).nullable(),

@@ -101,6 +101,8 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
   return SourceProgressSchema.parse({capture:{state:captureState,pages:captured,totalPages:captureDone?captured:null,
     discoveredPages:kind==='web'?captured===null?null:captured+count(row.queued_pages):null,bytesReceived:total(row.size_bytes)},
     extraction:{completed:count(row.extracted_pages),total:expected},
+    sourceImages:{saved:count(row.saved_images),currentPage:total(row.current_page),
+      savedOnCurrentPage:count(row.current_page_images),lastSavedAt:timestamp(row.image_progress_at)},
     verification:{completed:count(row.verified_pages),total:expected},
     presentation:{completed:count(row.presented_pages),total:expected},facts,automatedComplete:complete,activity,
     lastProgressAt:timestamp(row.last_progress_at),remaining,issues:[...grouped.values()]});
@@ -114,7 +116,10 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     (SELECT jsonb_array_length(page_mapping) FROM source_cleanup_receipts WHERE source_document_id=$2 ORDER BY created_at DESC LIMIT 1) AS prepared_pages,
     w.monitoring_status,s.id AS snapshot_id,s.status AS snapshot_status,s.page_count AS snapshot_pages,k.status AS check_status,
     jsonb_array_length(cp.checkpoint_json->'pages') AS captured_pages,jsonb_array_length(cp.checkpoint_json->'queue') AS queued_pages,
-    (SELECT count(*)::int FROM source_pages WHERE ingestion_run_id=$3) AS extracted_pages,
+    (SELECT count(*)::int FROM source_pages WHERE ingestion_run_id=$3
+      AND (r.status='completed' OR page_number<r.next_page_number)) AS extracted_pages,
+    images.saved AS saved_images,images.progress_at AS image_progress_at,
+    current_page.page_number AS current_page,images.current_page_saved AS current_page_images,
     (SELECT count(*)::int FROM source_pages WHERE ingestion_run_id=$3 AND rockingest_page_review_complete(id)) AS verified_pages,
     (SELECT count(*)::int FROM source_pages p WHERE p.ingestion_run_id=$3 AND EXISTS(
       SELECT 1 FROM source_page_presentation_jobs j WHERE j.source_page_id=p.id AND j.state='succeeded'
@@ -131,13 +136,13 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     t.created_at AS topo_eligible_at,(SELECT max(created_at) FROM topo_model_passes WHERE job_id=t.id) AS topo_progress_at,
     greatest((SELECT max(created_at) FROM source_automation_events WHERE event_kind='continued'),
       (SELECT max(created_at) FROM source_cycle_events WHERE cycle_id=$3 AND event_kind='continued')) AS resumed_at,
-    (SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3) AS extraction_progress_at,
+    greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),images.progress_at) AS extraction_progress_at,
     (SELECT min(created_at) FROM source_pages WHERE ingestion_run_id=$3) AS verification_eligible_at,
     (SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p
       ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3) AS verification_progress_at,
     (SELECT max(j.completed_at) FROM source_page_presentation_jobs j JOIN source_pages p
       ON p.id=j.source_page_id WHERE p.ingestion_run_id=$3 AND j.state='succeeded') AS presentation_progress_at,
-    greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),
+    greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),images.progress_at,
       (SELECT max(created_at) FROM extraction_artifacts WHERE ingestion_run_id=$3 AND artifact_type='captured-html-print-locations-v1'),
       (SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3),
       (SELECT max(p.created_at) FROM topo_model_passes p WHERE p.job_id=t.id),
@@ -148,6 +153,13 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
       (cp.checkpoint_json->>'lastPageCompletedAt')::timestamptz,s.captured_at,c.created_at,d.created_at) AS last_progress_at
     FROM (SELECT 1) seed LEFT JOIN source_documents d ON d.id=$2
     LEFT JOIN ingestion_runs r ON r.id=$3 LEFT JOIN source_cycles cycle ON cycle.id=r.id
+    LEFT JOIN source_pages current_page ON current_page.ingestion_run_id=r.id
+      AND current_page.page_number=r.next_page_number AND r.status IN('queued','processing')
+    LEFT JOIN LATERAL(SELECT count(*)::int AS saved,max(e.created_at) AS progress_at,
+      count(*) FILTER(WHERE e.source_page_id=current_page.id)::int AS current_page_saved
+      FROM source_asset_evidence e JOIN source_assets a ON a.id=e.source_asset_id
+        AND a.source_document_id=e.source_document_id AND a.source_page_id=e.source_page_id
+      WHERE e.ingestion_run_id=r.id AND e.source_document_id=d.id)images ON true
     LEFT JOIN LATERAL(SELECT * FROM source_captures WHERE id=$1 OR source_document_id=$2 ORDER BY created_at DESC LIMIT 1)c ON true
     LEFT JOIN LATERAL(SELECT * FROM capture_preparation_jobs WHERE capture_id=c.id ORDER BY attempt DESC LIMIT 1)j ON true
     LEFT JOIN web_sources w ON w.id=$1

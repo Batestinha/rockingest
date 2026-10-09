@@ -15,7 +15,8 @@ const progress={capture:{state:'complete',pages:121,totalPages:121,discoveredPag
 const base={documentId:null,sourceKind:'web',sourceUrl:'https://cabodaroca.pt',parentSourceId:null,originPageUrl:null,
   status:'ready_for_review',activity:'Queued for processing',pendingFacts:2727,processing:true,nextCheckAt:'2026-11-06T16:11:31Z',lastApprovedAt:null,progress};
 const data=SourceOverviewV2Schema.parse({schemaVersion:2,observedAt:now,host:{state:'paused',observedAt:now},total:2,pollAfterMs:15000,items:[
-  {...base,sourceId:id(1),displayName:'Cabo da Roca',progress:{...progress,linkedSources:{total:2,complete:0}}},
+  {...base,sourceId:id(1),displayName:'Cabo da Roca',progress:{...progress,linkedSources:{total:2,complete:0},
+    sourceImages:{saved:112,currentPage:28,savedOnCurrentPage:9,lastSavedAt:now}}},
   {...base,sourceId:id(2),sourceKind:'file',displayName:'Baia do Mexilhoeiro 2020.pdf',sourceUrl:null,nextCheckAt:null,status:'processing',
     progress:{...progress,capture:{...progress.capture,pages:20,totalPages:20,bytesReceived:5000000},extraction:{completed:0,total:20},facts:{ready:0,awaitingVerification:0,reviewed:0}}},
   {...base,sourceId:id(3),sourceKind:'file',displayName:'d3d205_ae244c6dbe2d418199167422b57d0e10.pdf',parentSourceId:id(1),nextCheckAt:null,status:'processing',

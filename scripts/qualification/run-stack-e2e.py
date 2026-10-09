@@ -334,6 +334,7 @@ class Stack:
             'AI_EXTRACTION_REVIEW_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_ai_review_test',
             'UNATTENDED_FACTS_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_unattended_final',
             'SOURCE_HIERARCHY_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_soak_test',
+            'SOURCE_PROGRESS_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_soak_test',
             'STORAGE_DIR': '/tmp/evidence',
             'ROCKINGEST_UPLOAD_DB_TEST_REQUIRED': '1', 'ROCKINGEST_DOCUMENT_DB_TEST_REQUIRED': '1'})
         files = sorted(str(p.relative_to(self.args.source)) for p in Path(self.args.source).glob('apps/api/src/**/*.integration.test.ts')

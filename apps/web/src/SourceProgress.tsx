@@ -24,6 +24,12 @@ export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress
         {c.totalPages===null&&c.discoveredPages!==null?<Text className="source-progress-line" type="secondary">{t('{0} discovered pages still to capture',Math.max(0,c.discoveredPages-(c.pages??0)))}</Text>:null}</>}
     </div>
     <PageStage label="Extracted" stage={p.extraction}/>
+    {p.sourceImages&&(p.sourceImages.saved>0||p.sourceImages.currentPage!==null)?<div>
+      <Text>{t('Source image regions saved: {0}',p.sourceImages.saved)}</Text>
+      {p.sourceImages.currentPage!==null?<Text className="source-progress-line" type="secondary">
+        {t('Page {0} in progress · {1} image regions saved',p.sourceImages.currentPage,p.sourceImages.savedOnCurrentPage)}
+      </Text>:null}
+    </div>:null}
     <PageStage label="Page checks complete" stage={p.verification}/>
     <PageStage label="Evidence display ready" stage={p.presentation}/>
   </div>;

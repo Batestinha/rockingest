@@ -18,6 +18,8 @@ try{
     assert.ok(await root.getByText('pdf_unsupported_text_layer',{exact:true}).isVisible());
     const text=(await root.allInnerTexts()).join('\n');
     assert.match(text,/Extracted:\s*27\s*\/\s*121\s*pages/u);
+    assert.match(text,/Source image regions saved: 112/u);
+    assert.match(text,/Page 28 in progress · 9 image regions saved/u);
     assert.match(text,/Page checks complete:\s*5\s*\/\s*121\s*pages/u);
     assert.match(text,/Next website recheck/u);
     assert.match(text,/Last progress/u);

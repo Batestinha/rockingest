@@ -517,6 +517,8 @@
   "Preparation failed": "Falha na preparação",
   "Captured": "Capturado",
   "Extracted": "Extraído",
+  "Source image regions saved: {0}": "Regiões de imagem da fonte guardadas: {0}",
+  "Page {0} in progress · {1} image regions saved": "Página {0} em processamento · {1} regiões de imagem guardadas",
   "pages": "páginas",
   "total not known yet": "total ainda desconhecido",
   "scope still being discovered": "âmbito ainda em descoberta",
