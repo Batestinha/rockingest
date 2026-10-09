@@ -74,6 +74,17 @@ test('durable image checkpoints advance progress without completing the current 
     assert.deepEqual(newWork.presentation,{completed:1,total:3});
     assert.equal(newWork.issues.some(issue=>issue.stage==='Evidence presentation'),false,
       'A new unpresented page must not inherit the old timestamp of a previously drained presentation queue');
+    const imagesJustFinished=await fixture(fresh);
+    await db.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,payload,created_at)
+      VALUES($1,$2,'source_asset_set_v1','lossless-source-crop','{}',$3)`,[imagesJustFinished.run,imagesJustFinished.pages[0],fresh]);
+    const newlyReviewable=await sourceProgress(db,imagesJustFinished.workspace,'file');
+    assert.equal(newlyReviewable.issues.some(issue=>issue.stage==='Fact checks'),false,
+      'A page saved across several extraction quanta becomes reviewable after its complete asset set is retained');
+    await db.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,payload,created_at)
+      VALUES($1,$2,'source_asset_set_v1','lossless-source-crop','{}',$3),($1,$2,'source_asset_set_v1','lossless-source-crop','{}',$4)`,
+    [stalledSource.run,stalledSource.pages[0],old,fresh]);
+    assert.ok((await sourceProgress(db,stalledSource.workspace,'file')).issues.some(issue=>issue.stage==='Fact checks'),
+      'Replaying a completed asset set cannot reset an already-eligible review clock');
   }finally{await db.query('ROLLBACK');await db.end();}
 });
 

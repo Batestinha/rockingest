@@ -185,6 +185,9 @@ coverage replays the native evidence stall at 902 wall seconds but only 693
 eligible seconds, and still rejects a true 15-minute eligible stall. Newly
 available verification or presentation work starts its clock when it becomes
 eligible, without inheriting the age of a previously drained queue.
+For pages whose images span extraction quanta, the first complete asset-set
+receipt establishes review eligibility. Replaying that receipt cannot reset
+the clock; presentation remains independently eligible from the saved page.
 
 OCR retry coverage replays the exact pixel geometry of Praia da Ursa page 5.
 Retries use the saved integer crop, then verify its original digest and

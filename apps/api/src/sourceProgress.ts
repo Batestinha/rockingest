@@ -166,9 +166,11 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
       (SELECT max(created_at) FROM source_cycle_events WHERE cycle_id=$3 AND event_kind='continued')) AS resumed_at,
     greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),images.progress_at,
       (SELECT max(created_at) FROM processing_checkpoints WHERE resource_type='ingestion' AND resource_id=$3 AND state='verified')) AS extraction_progress_at,
-    (SELECT min(created_at) FROM source_pages WHERE ingestion_run_id=$3
-      AND (r.status='completed' OR page_number<r.next_page_number)
-      AND NOT rockingest_page_review_complete(id)) AS verification_eligible_at,
+    (SELECT min(greatest(p.created_at,(SELECT min(a.created_at) FROM extraction_artifacts a
+        WHERE a.source_page_id=p.id AND a.ingestion_run_id=$3 AND a.artifact_type='source_asset_set_v1')))
+      FROM source_pages p WHERE p.ingestion_run_id=$3
+      AND (r.status='completed' OR p.page_number<r.next_page_number)
+      AND NOT rockingest_page_review_complete(p.id)) AS verification_eligible_at,
     (SELECT min(p.created_at) FROM source_pages p WHERE p.ingestion_run_id=$3
       AND (r.status='completed' OR p.page_number<r.next_page_number) AND NOT EXISTS(
         SELECT 1 FROM source_page_presentation_jobs j WHERE j.source_page_id=p.id AND j.state='succeeded'
