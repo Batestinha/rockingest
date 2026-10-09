@@ -35,7 +35,8 @@ test('unknown crawl scope never becomes an invented percentage',()=>{
 test('host worker failure stays visible during executor backoff before another request is queued',()=>{
   const retryAt='2026-10-09T11:37:50Z';
   const p=projectSourceProgress(workspace,'web',{admission:[{stage:'Provider connection check',
-    job:'rockingest-connection-check',reason:'retry_backoff',retryAt,starved:false}]},state,[]);
+    job:'rockingest-connection-check',reason:'retry_backoff',retryAt,starved:false,
+    queuedAt:'2026-10-09T11:31:36Z',capacity:null}]},state,[]);
   assert.equal(p.issues[0]?.kind,'defect');
   assert.equal(p.issues[0]?.code,'worker_execution_failed');
   assert.equal(p.issues[0]?.retryAt,retryAt);
