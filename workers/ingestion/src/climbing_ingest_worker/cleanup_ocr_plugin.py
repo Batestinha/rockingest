@@ -18,8 +18,37 @@ from typing import Any, Mapping
 
 from ocrmypdf import hookimpl
 from ocrmypdf.builtin_plugins.tesseract_ocr import TesseractOcrEngine
+from ocrmypdf.hocrtransform.hocr_parser import HocrParser
 
 from .ocr_regions import normalize_ocr_text
+
+TEXT_LAYER_ASSEMBLY_VERSION = "accepted-positioned-hocr-exact-unicode-v2"
+HOCR_SYSTEM = "rockingest admitted-positioned-words-v1"
+
+
+class AdmittedHocrParser(HocrParser):
+    def __init__(self, hocr_file):
+        super().__init__(hocr_file)
+        self._preserve_admitted_text = any(
+            marker.get('name') == 'ocr-system' and marker.get('content') == HOCR_SYSTEM
+            for marker in self._tree.findall('.//{*}meta'))
+
+    def _normalize_text(self, text: str) -> str:
+        # OCRmyPDF 17.12.1 normalizes hOCR with NFKC, which changes admitted
+        # characters such as 3º to 3o, ½ to 1⁄2, and ² to 2. Bypass only that
+        # normalization, only for this plugin's immutable positioned output.
+        if self._preserve_admitted_text:
+            return text.strip()
+        return super()._normalize_text(text)
+
+
+@hookimpl
+def initialize(plugin_manager):
+    # The pinned renderer has no text-normalization option or hook. Install
+    # this narrow parser adapter inside its offline plugin process; retain
+    # native DPI handling, font fallback, placement, and PDF grafting.
+    from ocrmypdf.hocrtransform import hocr_parser
+    hocr_parser.HocrParser = AdmittedHocrParser
 
 
 def _letters(value: str) -> str:
@@ -150,7 +179,7 @@ def positioned_hocr(regions: list[dict[str, Any]], width: int, height: int,
     body = " ".join(lines)
     resolution = f'; scan_res {dpi[0]} {dpi[1]}' if dpi else ''
     return (f'<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
-            f'<meta name="ocr-system" content="rockingest admitted-positioned-words-v1"/></head><body>'
+            f'<meta name="ocr-system" content="{HOCR_SYSTEM}"/></head><body>'
             f'<div class="ocr_page" id="page_1" title="bbox 0 0 {width} {height}{resolution}"><p class="ocr_par">'
             f'{body}</p></div></body></html>', excluded)
 

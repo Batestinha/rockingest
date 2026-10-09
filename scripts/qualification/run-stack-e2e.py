@@ -427,6 +427,9 @@ class Stack:
             env={'DATABASE_URL': 'postgresql://invalid@127.0.0.1:1/unused',
                  'TOPOMARE_WORK_CLASS': 'background', 'TOPOMARE_WORK_QUANTUM_SECONDS': '780'},
             user='0:0', network='none', memory='1536m', timeout=600)
+        self.run('prepared-text-fidelity', self.args.worker_image,
+            ['python', '-m', 'unittest', '-v', 'workers/ingestion/tests/test_prepared_text_fidelity.py'],
+            user='0:0', network='none', memory='512m', timeout=120, require_no_skips=True)
         self.run('durable-progress', self.args.worker_image,
             ['python', '-m', 'unittest', 'discover', '-s', '/app/scripts/qualification', '-p', 'test_*.py'], network='none')
         self.run('stalled-at-27-negative-control', self.args.worker_image,

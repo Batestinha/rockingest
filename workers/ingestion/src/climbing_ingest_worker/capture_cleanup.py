@@ -62,12 +62,13 @@ def offline_failure(scratch: Path, returncode: int) -> PreparationError:
 def ocr_stack_manifest(engine: dict) -> dict:
     """Bind recognition behavior, not just the marketing parser version."""
     from .parser_version import DETERMINISTIC_PARSER_VERSION
+    from .cleanup_ocr_plugin import TEXT_LAYER_ASSEMBLY_VERSION
     root = Path(__file__).parent
     components = {}
     for name in ('ocr_regions.py', 'rendered_tables.py', 'cleanup_ocr_plugin.py', 'capture_cleanup.py'):
         components[name] = file_sha256(root / name)
     value = {'schemaVersion': 'rockingest-ocr-stack.v1', 'parserVersion': DETERMINISTIC_PARSER_VERSION,
-        'engine': engine, 'components': components, 'assembly': 'accepted-positioned-hocr-v1',
+        'engine': engine, 'components': components, 'assembly': TEXT_LAYER_ASSEMBLY_VERSION,
         'visiblePagePolicy': 'preserve-exact-render-v1'}
     value['sha256'] = hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
         ensure_ascii=False).encode('utf-8')).hexdigest()
@@ -224,7 +225,7 @@ def inspect_page(page) -> dict:
     render_hash = hashlib.sha256(image.tobytes()).hexdigest()
     image.close()
     bitmap.close()
-    from .pdf_objects import page_transform, transform
+    from .pdf_objects import IDENTITY, compose, page_transform, transform
     matrix = page_transform(page.get_bbox(), page.get_rotation())
     visible, hidden = [], []
     with closing(page.get_textpage()) as textpage:
@@ -233,7 +234,19 @@ def inspect_page(page) -> dict:
                 continue
             text = _object_text(obj, textpage)
             box = list(obj.get_bounds())
-            corners = [transform(matrix, [x,y]) for x in (box[0],box[2]) for y in (box[1],box[3])]
+            # PDFium reports bounds relative to the containing Form XObject.
+            # Include every parent transform before applying page rotation;
+            # otherwise a correctly grafted rotated layer appears misplaced.
+            parent_matrix = IDENTITY
+            container = obj.container
+            while container is not None:
+                parent = container.get_matrix()
+                parent_matrix = compose([parent.a, parent.c, parent.e, parent.b, parent.d, parent.f], parent_matrix)
+                container = container.container
+            page_corners = [transform(parent_matrix, [x,y]) for x in (box[0],box[2]) for y in (box[1],box[3])]
+            box = [min(p[0] for p in page_corners), min(p[1] for p in page_corners),
+                   max(p[0] for p in page_corners), max(p[1] for p in page_corners)]
+            corners = [transform(matrix, point) for point in page_corners]
             xs, ys = [p[0] for p in corners], [p[1] for p in corners]
             item = {'text': text, 'box': box, 'boundingBox': {'x': min(xs), 'y': min(ys),
                     'width': max(xs)-min(xs), 'height': max(ys)-min(ys)}}
@@ -279,7 +292,7 @@ def _compact_ocr_text(value: str) -> str:
 
 
 def _expected_rebuilt_text(region_set: dict) -> str:
-    """Recreate the exact ordered text supplied to the hOCR renderer."""
+    """Recreate the exact ordered text supplied to the PDF renderer."""
     from .cleanup_ocr_plugin import positioned_words
     if not region_set['regions']:
         return ''
@@ -414,7 +427,7 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
             manifest.write_text(json.dumps(supported))
             output = scratch / 'cleaned.pdf'
             run_offline([sys.executable, '-m', 'ocrmypdf', '--redo-ocr', '--output-type', 'pdf', '--optimize', '0',
-                '--jobs', '1', '--oversample', '300', '--pdf-renderer', 'hocr', '--rasterizer', 'pypdfium', '--tesseract-timeout', '90',
+                '--jobs', '1', '--oversample', '300', '--pdf-renderer', 'fpdf2', '--rasterizer', 'pypdfium', '--tesseract-timeout', '90',
                 '--plugin', 'climbing_ingest_worker.cleanup_ocr_plugin', '--language', 'por+eng', str(source), str(output)],
                 scratch=scratch, extra_env={'ROCKINGEST_CLEANUP_REGIONS': str(manifest)})
     checkpoint('validation', {})
@@ -442,7 +455,9 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
     final_extraction = {'freshOcr': False, 'pages': final_text}
     final_extraction['sha256'] = hashlib.sha256(json.dumps(final_extraction, sort_keys=True, separators=(',', ':'),
         ensure_ascii=False).encode('utf-8')).hexdigest()
+    from .cleanup_ocr_plugin import TEXT_LAYER_ASSEMBLY_VERSION
     return output, {'validation': validation, 'toolVersions': versions, 'ocrStack': stack,
+        'textLayerAssembly': TEXT_LAYER_ASSEMBLY_VERSION if output != source else 'original-preserved',
         'finalExtraction': final_extraction,
         'pageMapping': [{'input': i, 'output': i} for i in range(1, len(before['pages'])+1)], 'issues': issues}
 
