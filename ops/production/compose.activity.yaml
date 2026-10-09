@@ -1,0 +1,19 @@
+# Private telemetry listener; no published ports and no public gateway route.
+services:
+  api:
+    environment:
+      TOPOMARE_ACTIVITY_PROVIDER_CONFIG_FILE: /run/topomare-activity/provider.json
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_ACTIVITY_PROVIDER_DIRECTORY:?set private application activity directory}
+        target: /run/topomare-activity
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      activity:
+        aliases: [activity-rockingest]
+networks:
+  activity:
+    external: true
+    name: ${TOPOMARE_ACTIVITY_NETWORK:?set private activity network}

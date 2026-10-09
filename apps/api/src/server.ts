@@ -1,3 +1,5 @@
+import { startActivityProvider } from "./activity-provider-runtime.js";
+import { readRockingestActivity } from "./activity-provider.js";
 import {adoptLegacyFactFeedbackOnce} from './adoptFactFeedback.js';
 import multipart from "@fastify/multipart";
 import Fastify, { LogController } from "fastify";
@@ -300,6 +302,8 @@ process.on("SIGTERM", () => {
 
 await catalogProviderApp?.listen({ host: config.API_HOST, port: CATALOG_PROVIDER_TLS_PORT });
 await monitoringApp.listen({ host: config.MONITORING_HOST, port: config.MONITORING_PORT });
+const activityProvider = await startActivityProvider(query => readRockingestActivity(pool, query));
+app.addHook("onClose", async () => { await activityProvider?.close(); });
 await app.listen({
   host: config.API_HOST,
   port: config.API_PORT
