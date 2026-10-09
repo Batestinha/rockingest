@@ -51,7 +51,7 @@ class PresentationTest(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('PRESENTATION_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
 class PresentationJobTest(unittest.TestCase):
-    def test_bounded_background_job_recovers_and_preserves_original_evidence(self):
+    def test_checkpointed_extraction_presentation_recovers_and_preserves_original_evidence(self):
         from PIL import Image
         from climbing_ingest_worker.db import Database
         from climbing_ingest_worker.evidence import file_sha256
@@ -71,7 +71,9 @@ class PresentationJobTest(unittest.TestCase):
             source_hash=file_sha256(source);image_hash=file_sha256(image)
             with admin.connect() as conn:
                 conn.execute("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,status) VALUES(%s,'Presentation fixture.pdf','application/pdf',%s,%s,'processed')",[document,source_hash,str(source)])
-                conn.execute("INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number) VALUES(%s,%s,'completed',1,2)",[run,document])
+                # A native extraction quantum saved page 1 and yielded. Evidence
+                # preparation must continue while the next extraction turn waits.
+                conn.execute("INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number) VALUES(%s,%s,'queued',3,2)",[run,document])
                 conn.execute("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,image_storage_path,text_content,width,height) VALUES(%s,%s,%s,1,%s,'Immutable source text',1200,1200)",[page,document,run,str(image)])
                 before=conn.execute('SELECT rockingest_review_input_sha256(%s) AS hash',[page]).fetchone()['hash']
             job=next_presentation(runtime)

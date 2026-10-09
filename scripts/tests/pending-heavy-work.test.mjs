@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import { pendingHeavyWork } from "../../ops/production/pending-heavy-work.mjs";
 
 const emptyRow = () => ({ queued: 0, active: 0, blocked: 0, oldest: null, retry_at: null });
@@ -68,6 +69,39 @@ test("migrated SQL counts due and delayed reviews and keeps missing fixtures blo
       ? Promise.resolve({ rows: [{ readiness: { ready: true } }] }) : database.query(sql, values) });
     assert.equal(readyJobs['rockingest-runtime-review'].background.queued, 22);
     assert.equal(readyJobs['rockingest-runtime-review'].background.blocked, 3);
+  } finally {
+    await database.query('ROLLBACK');
+    await database.end();
+  }
+});
+
+test("saved pages remain schedulable for presentation between extraction quanta", {
+  skip: !process.env.PENDING_WORK_TEST_DATABASE_URL,
+}, async () => {
+  const url = process.env.PENDING_WORK_TEST_DATABASE_URL;
+  assert.equal(new URL(url).hostname, 'rockingest-heavy-lane-role-db');
+  const { default: pg } = await import('pg');
+  const database = new pg.Client({ connectionString: url });
+  await database.connect();
+  try {
+    await database.query('BEGIN');
+    const document = randomUUID(), run = randomUUID(), page = randomUUID();
+    await database.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,status)
+      VALUES($1,'Checkpointed guide.pdf','application/pdf',$2,'/evidence/guide.pdf','processing')`,
+      [document, randomUUID().replaceAll('-', '').repeat(2)]);
+    await database.query(`INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number)
+      VALUES($1,$2,'processing',3,2)`, [run, document]);
+    await database.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,image_storage_path,width,height)
+      VALUES($1,$2,$3,1,'/evidence/page.png',600,600)`, [page, document, run]);
+    const query = (sql, values) => sql.includes('AS readiness')
+      ? Promise.resolve({ rows: [{ readiness: { ready: true } }] }) : database.query(sql, values);
+    const before = await pendingHeavyWork({ query });
+    assert.equal(before['rockingest-evidence'].background.queued, 1);
+    await database.query("UPDATE ingestion_runs SET status='queued' WHERE id=$1", [run]);
+    const yielded = await pendingHeavyWork({ query });
+    assert.equal(yielded['rockingest-evidence'].background.queued, 1);
+    assert.equal(yielded['rockingest-evidence'].background.blocked, 0);
+    assert.equal((await database.query('SELECT next_page_number FROM ingestion_runs WHERE id=$1', [run])).rows[0].next_page_number, 2);
   } finally {
     await database.query('ROLLBACK');
     await database.end();

@@ -123,7 +123,7 @@ def next_presentation(db: Any) -> str | None:
             SELECT p.id,d.sha256,%s FROM source_pages p JOIN ingestion_runs r ON r.id=p.ingestion_run_id
             JOIN source_documents d ON d.id=p.source_document_id
             WHERE p.image_storage_path IS NOT NULL AND p.width>0 AND p.height>0
-              AND r.status IN('completed','processing') AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id)
+              AND r.status IN('queued','completed','processing') AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id)
               AND NOT EXISTS(SELECT 1 FROM source_page_presentation_jobs j WHERE j.source_page_id=p.id AND j.source_sha256=d.sha256 AND j.recipe_version=%s)
             ORDER BY r.created_at DESC,p.page_number LIMIT 8 ON CONFLICT DO NOTHING""",[VERSION,VERSION])
         conn.execute("""UPDATE source_page_presentation_jobs SET state=CASE WHEN attempt_count>=3 THEN 'failed' ELSE 'queued' END,
