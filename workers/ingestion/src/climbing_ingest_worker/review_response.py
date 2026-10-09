@@ -14,6 +14,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 class ReviewResponseError(ValueError):
     error_code = "codex_invalid_output"
 
+    def __init__(self, message: str, *, rule: str = "review_contract", field_path: str | None = None):
+        super().__init__(message)
+        self.rule = rule
+        self.field_path = field_path
+
 
 class Closed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
@@ -245,7 +250,9 @@ def validate_response(payload: object, context: dict) -> dict:
     except ValidationError as error:
         # Only field locations, never model text or credentials, enter diagnostics.
         location = ".".join(str(part) for part in error.errors()[0]["loc"])
-        raise ReviewResponseError(f"Invalid review response field: {location}") from error
+        raise ReviewResponseError(f"Invalid review response field: {location}",
+                                  rule=error.errors(include_input=False)[0]["type"],
+                                  field_path=location) from error
     result = _without_nulls(response.model_dump())
     if not result["summary"]["overallAssessment"].strip():
         raise ReviewResponseError("summary.overallAssessment is empty")

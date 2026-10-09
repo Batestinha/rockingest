@@ -13,6 +13,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .evidence import canonical_json, file_sha256, pixel_box
 from .io_budget import EvidenceIoBudget, PacedEvidenceWriter
+from .work_receipts import WorkReceipts
+from .source_verification import source_file_identity, assert_source_file_identity
 
 MAX_ASSET_PIXELS = 25_000_000
 MAX_ASSET_BYTES = 64 * 1024 * 1024
@@ -186,13 +188,14 @@ def _reused_captured_crop(db: Any, *, job: Any, page_id: str, original_sha256: s
 
 def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                         io_budget: EvidenceIoBudget | None = None,
-                        deadline: float | None = None) -> list[dict[str, Any]]:
+                        deadline: float | None = None,
+                        receipts: WorkReceipts | None = None) -> list[dict[str, Any]]:
     from PIL import Image
 
     if not page.source_page_id:
         return []
     results = promote_captured_assets(db, job=job, page=page, storage_dir=storage_dir,
-                                     io_budget=io_budget, deadline=deadline)
+                                     io_budget=io_budget, deadline=deadline, receipts=receipts)
     if not page.image_storage_path:
         return results
     source_path = Path(page.image_storage_path)
@@ -254,7 +257,8 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
 
 def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                            io_budget: EvidenceIoBudget | None = None,
-                           deadline: float | None = None) -> list[dict[str, Any]]:
+                           deadline: float | None = None,
+                           receipts: WorkReceipts | None = None) -> list[dict[str, Any]]:
     """Promote verified captured image bytes without refetching a live URL."""
     from PIL import Image
     from .parsers import WEB_SNAPSHOT_MEDIA_TYPE, _safe_zip_entry_name
@@ -270,6 +274,7 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
     archive_path = Path(job.storage_path)
     if archive_path.is_symlink() or not archive_path.resolve().is_relative_to(storage_dir.resolve()):
         raise ValueError("Captured source archive is outside immutable storage")
+    archive_identity = source_file_identity(archive_path)
     results, seen = [], set()
     with zipfile.ZipFile(archive_path) as archive:
         for region in regions:
@@ -288,6 +293,26 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                 continue
             if info.file_size > MAX_ASSET_BYTES:
                 raise ValueError("Captured raster exceeds bounded decoding bytes; retain original and select a crop")
+            receipt_key = {'page': page.source_page_id, 'region': region, 'source': page.artifact.get('source', {})}
+            saved = receipts.read('captured_asset_promoted', receipt_key) if receipts is not None else None
+            if saved and saved.get('archiveIdentity') == archive_identity:
+                assert_source_file_identity(archive_path, archive_identity)
+                assets = saved.get('assets', [])
+                identities = saved.get('fileIdentities', [])
+                if assets and len(assets) == len(identities) and saved.get('complete') is True:
+                    unchanged = True
+                    for asset, identity in zip(assets, identities):
+                        target = Path(asset['storagePath'])
+                        expected = storage_dir / 'source-assets' / asset['sha256'][:2] / (asset['sha256'] + '.png')
+                        if (target != expected or target.resolve() != target.absolute()
+                                or not target.resolve().is_relative_to(storage_dir.resolve())):
+                            raise ValueError('Immutable captured promotion path changed')
+                        if source_file_identity(target) != identity or identity['mode'] & 0o222:
+                            unchanged = False
+                            break
+                    if unchanged:
+                        results.extend(assets)
+                        continue
             # Never extract a caller-selected path. Only verified bytes are
             # decoded; the captured original remains intact in the archive.
             if io_budget:
@@ -305,6 +330,7 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                 if getattr(image, "n_frames", 1) != 1:
                     raise ValueError("Captured animated image requires a reviewed single-frame asset")
                 boxes = captured_pixel_boxes(image.width, image.height)
+                region_results = []
                 for tile_index, pixels in enumerate(boxes):
                     locator = {**page.artifact.get("source", {}), "documentId":job.source_document_id,
                         "sourcePageId":page.source_page_id, "pageNumber":page.page_number, "pixelSource":"captured_asset",
@@ -320,13 +346,28 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                         storage_dir=storage_dir, io_budget=io_budget)
                     if retained is not None:
                         results.append(retained)
+                        region_results.append(retained)
                         continue
                     crop = _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir, io_budget=io_budget)
-                    results.append(persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
-                        original_sha256=digest, source_locator=locator, asset_type="captured_image"))
+                    promoted = persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
+                        original_sha256=digest, source_locator=locator, asset_type="captured_image")
+                    results.append(promoted)
+                    region_results.append(promoted)
+                    if receipts is not None:
+                        assert_source_file_identity(archive_path, archive_identity)
+                        receipts.write('captured_asset_promoted', receipt_key, {
+                            'archiveIdentity': archive_identity, 'complete': len(region_results) == len(boxes),
+                            'assets': region_results,
+                            'fileIdentities': [source_file_identity(Path(asset['storagePath'])) for asset in region_results]})
                     # Yield only after newly persisted evidence. Reused assets
                     # still receive their exact byte/identity checks, but must
                     # not consume every retry without reaching new work.
                     if deadline is not None and time.monotonic() >= deadline:
                         raise AssetPromotionYield(len(results))
+                # Upgrade older byte-verified promotions to a durable receipt.
+                if receipts is not None:
+                    assert_source_file_identity(archive_path, archive_identity)
+                    receipts.write('captured_asset_promoted', receipt_key, {
+                        'archiveIdentity': archive_identity, 'complete': True, 'assets': region_results,
+                        'fileIdentities': [source_file_identity(Path(asset['storagePath'])) for asset in region_results]})
     return results

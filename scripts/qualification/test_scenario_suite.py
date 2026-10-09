@@ -1,7 +1,7 @@
 from copy import deepcopy
 import unittest
 
-from scenario_suite import REQUIRED, SCENARIOS, run_cases
+from scenario_suite import REQUIRED, SCENARIOS, run_cases, qualify_live_completion
 
 
 def good_receipt(name):
@@ -12,11 +12,12 @@ def good_receipt(name):
 
 
 class ScenarioSuiteTests(unittest.TestCase):
-    def test_complete_same_revision_suite_qualifies_only_after_last_case(self):
+    def test_complete_same_revision_suite_qualifies_for_live_verification_only(self):
         records=[]
         report=run_cases(SCENARIOS,good_receipt,lambda r:records.append(deepcopy(r)))
-        self.assertTrue(report['qualifiedForSoak'])
-        self.assertTrue(all(not r['qualifiedForSoak'] for r in records[:-1]))
+        self.assertTrue(report['qualifiedForLiveVerification'])
+        self.assertTrue(all(not r['qualifiedForSoak'] for r in records))
+        self.assertTrue(report['realProviderCompletionRequired'])
 
     def test_failed_scheduler_does_not_skip_retained_pdf_or_other_cases(self):
         visited=[]
@@ -57,7 +58,32 @@ class ScenarioSuiteTests(unittest.TestCase):
                 row=good_receipt(name)
                 if name=='journey':row[field]=value
                 return row
-            self.assertFalse(run_cases(SCENARIOS,execute,lambda r:None)['qualifiedForSoak'],field)
+            self.assertFalse(run_cases(SCENARIOS,execute,lambda r:None)['qualifiedForLiveVerification'],field)
+
+    def test_soak_requires_real_provider_completion_without_resource_or_source_substitution(self):
+        from datetime import datetime,timezone
+        now=datetime(2026,10,9,tzinfo=timezone.utc)
+        suite=run_cases(SCENARIOS,good_receipt,lambda r:None)
+        progress={'automatedComplete':True,'remaining':[],'issues':[], 'capture':{'state':'complete'},
+            'extraction':{'completed':20,'total':20},'verification':{'completed':20,'total':20},
+            'presentation':{'completed':20,'total':20},'facts':{'awaitingVerification':0}}
+        live={'observedAt':now.isoformat(),'sourceSha256':'source-v1','memoryTotalMiB':7219,
+            'hostReserveMiB':1536,'pdfMemoryMiB':1536,'evidenceMemoryMiB':768,
+            'rockdevEnabled':True,'successfulRealProviderCalls':20,'fixtureProviderCalls':0,
+            'rootInputs':['https://cabodaroca.pt','e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c'],
+            'sources':[{'progress':deepcopy(progress)} for _ in range(2)],
+            'jobs':{'review':{cls:{state:0 for state in ['queued','active','blocked']} for cls in ['foreground','background']}}}
+        self.assertTrue(qualify_live_completion(deepcopy(suite),live,now=now)['qualifiedForSoak'])
+        for field,value in [('sourceSha256','different'),('memoryTotalMiB',16384),('hostReserveMiB',1024),
+            ('pdfMemoryMiB',3072),('evidenceMemoryMiB',2048),
+            ('rockdevEnabled',False),('successfulRealProviderCalls',0),('fixtureProviderCalls',1),
+            ('rootInputs',[]),('observedAt','2026-10-08T00:00:00Z')]:
+            changed={**live,field:value}
+            self.assertFalse(qualify_live_completion(deepcopy(suite),changed,now=now)['qualifiedForSoak'],field)
+        changed=deepcopy(live);changed['sources'][0]['progress']['verification']['completed']=19
+        self.assertFalse(qualify_live_completion(deepcopy(suite),changed,now=now)['qualifiedForSoak'])
+        changed=deepcopy(live);changed['jobs']['review']['background']['blocked']=1
+        self.assertFalse(qualify_live_completion(deepcopy(suite),changed,now=now)['qualifiedForSoak'])
 
     def test_duplicate_cases_rejected(self):
         with self.assertRaises(ValueError):run_cases(['journey','journey'],good_receipt,lambda r:None)

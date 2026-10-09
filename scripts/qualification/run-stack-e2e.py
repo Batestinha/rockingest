@@ -62,7 +62,7 @@ class Stack:
         self.finished = False
         self.waits = []
         self.source_unchanged = False
-        self.oracle = ProgressOracle(scope={'Preparation'} if args.scenario=='retained-pdfs' else None)
+        self.oracle = ProgressOracle(scope={'Preparation','Extraction','Evidence presentation'} if args.scenario=='retained-pdfs' else None)
         self.source_sha256 = source_digest(args.source,args.platform_source)
         images = [getattr(args, key) for key in ('tests_image', 'worker_image', 'capture_image', 'automation_image')]
         images += [DB_IMAGE]+([args.gateway_image] if args.gateway_image else [])
@@ -837,11 +837,12 @@ class Stack:
             assert hashlib.sha256((fixtures/name).read_bytes()).hexdigest()==expected['sha256'],name
         # This independent, empty stack cannot inherit a synthetic cohort's
         # failures or successful processing receipts.
-        # Restrict the isolated executor to preparation: no scripted model may
-        # pretend to verify these real documents' climbing content.
+        # Run every deterministic stage on the exact original corpus. Provider
+        # semantics are qualified separately against the live native sources;
+        # a scripted model must not certify these real documents' content.
         scheduler.profile['resources']['heavyWork']['jobs']={
             key:value for key,value in scheduler.profile['resources']['heavyWork']['jobs'].items()
-            if key=='rockingest-preparation'}
+            if key in {'rockingest-preparation','rockingest-ingestion','rockingest-evidence'}}
         scheduler.write('profile.json',scheduler.profile)
         self.run('retained-pdf-intake',self.args.tests_image,
             ['node','/app/tests/e2e/stack_browser.mjs','retained-intake'],
@@ -899,6 +900,23 @@ class Stack:
         (self.root/'retained-pdf-preparation.json').write_text(json.dumps(receipts,indent=2)+'\n')
         passed('retained-pdf-repair-replay',inputHashes={name:value['sha256'] for name,value in inputs.items()},
             preparedPages=sum(value['pages'] for value in inputs.values()),manualJobRetries=0)
+        def all_pages(stage):
+            def complete(observation):
+                sources={row['displayName']:row for row in observation['sources']}
+                return all(name in sources and sources[name]['progress'][stage]['completed']==expected['pages']
+                           for name,expected in inputs.items())
+            return complete
+        wait_for('all 98 retained PDF pages finish native extraction',all_pages('extraction'),14400)
+        passed('retained-pdf-extraction',pages=98,nativeWorkers=True,manualJobRetries=0,
+            workerMemoryMiB=scheduler.profile['resources']['heavyWork']['jobs']['rockingest-ingestion']['memoryMiB'])
+        wait_for('all retained PDF pages have source-bound evidence presentation',all_pages('presentation'),3600)
+        passed('retained-pdf-presentation',pages=98,nativeWorkers=True,
+            workerMemoryMiB=scheduler.profile['resources']['heavyWork']['jobs']['rockingest-evidence']['memoryMiB'])
+        # Missing providers must remain visible, never a manufactured full pass.
+        observation=scheduler.probe()
+        assert all(not row['progress']['automatedComplete'] for row in observation['sources'])
+        passed('retained-corpus-provider-gate',automatedComplete=False,
+            requiredFollowUp='Native real-provider completion on the preserved live corpus')
         scheduler.stop()
 
     def backup_restore(self,evidence):
@@ -1099,7 +1117,7 @@ def main():
             return execute_case(case)
         report=run_cases(names,execute,record)
         print('Suite receipt: '+str(directory/'receipt.json'),flush=True)
-        raise SystemExit(0 if report['passed'] and (args.phase!='all' or report['qualifiedForSoak']) else 1)
+        raise SystemExit(0 if report['passed'] and (args.phase!='all' or report['qualifiedForLiveVerification']) else 1)
     if args.phase in ('unit','database'):
         args.scenario='contracts' if args.phase=='unit' else 'database'
     if args.scenario!='scheduler':

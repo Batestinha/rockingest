@@ -47,6 +47,32 @@ test('native queue helpers share page reviews across sources and retain interrup
     assert.equal((await claimCodexJob(pool,'runtime_review'))?.id,large[2]);
     assert.equal(Number((await pool.query('SELECT sum(attempt_count) AS attempts FROM codex_jobs WHERE id=ANY($1)',
       [[...paused,...delayed]])).rows[0].attempts),0);
+    await pool.query("UPDATE source_cycles SET state='ended',ended_at=now() WHERE id=ANY($1)",[runs]);
+    const document=randomUUID(),run=randomUUID();runs.push(run);
+    await pool.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
+      VALUES($1,'Retry fairness source','application/pdf',$2,'/isolated/retries.pdf')`,
+    [document,document.replaceAll('-','').repeat(2)]);
+    await pool.query("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES($1,$2,'completed')",[run,document]);
+    await pool.query('INSERT INTO source_cycles(id,source_document_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[run,document]);
+    const pages=[randomUUID(),randomUUID(),randomUUID()],fresh:string[]=[randomUUID(),randomUUID()];
+    for(const [index,page] of pages.entries())await pool.query(
+      'INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number) VALUES($1,$2,$3,$4)',
+      [page,document,run,index+1]);
+    const failed=randomUUID(),retry=randomUUID(),nextRetry=randomUUID();
+    await pool.query(`INSERT INTO codex_jobs(id,workload,resource_type,resource_id,state,created_at,finished_at)
+      VALUES($1,'runtime_review','source_page',$2,'failed',now()-interval '1 hour',now())`,[failed,pages[0]]);
+    for(const [index,job] of fresh.entries())await pool.query(`INSERT INTO codex_jobs(id,workload,resource_type,resource_id,created_at)
+      VALUES($1,'runtime_review','source_page',$2,now()-interval '10 minutes')`,[job,pages[index+1]]);
+    const enqueueRetry=(job:string,previous:string)=>pool.query(`INSERT INTO codex_jobs(id,workload,resource_type,resource_id,input_json)
+      VALUES($1,'runtime_review','source_page',$2,$3)`,[job,pages[0],{retryOfJobId:previous}]);
+    await enqueueRetry(retry,failed);
+    assert.equal((await claimCodexJob(pool,'runtime_review'))?.id,retry,'Recovery retains the page original arrival');
+    await pool.query("UPDATE codex_jobs SET state='failed',finished_at=now() WHERE id=$1",[retry]);
+    await enqueueRetry(nextRetry,retry);
+    const firstFresh=(await claimCodexJob(pool,'runtime_review'))?.id;
+    assert.ok(fresh.includes(firstFresh!),'Repeated failures cannot monopolize source review');
+    assert.equal((await claimCodexJob(pool,'runtime_review'))?.id,nextRetry,'Fresh pages cannot indefinitely postpone recovery');
+    assert.equal((await claimCodexJob(pool,'runtime_review'))?.id,fresh.find(id=>id!==firstFresh));
     await pool.query('UPDATE agent_connections SET enabled=false WHERE id=$1',[account]);
     assert.equal(await nextCodexJobId(pool,'runtime_review'),null);
     assert.equal(await claimCodexJob(pool,'runtime_review'),null);

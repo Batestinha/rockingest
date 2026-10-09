@@ -56,7 +56,8 @@ class RunnerTests(unittest.TestCase):
                     with self.assertRaises(SystemExit) as exited:runner.main()
                 self.assertEqual(exited.exception.code,0)
                 report=json.loads(next(Path(temp).glob('rockingest-suite-*/receipt.json')).read_text())
-                self.assertEqual(report['qualifiedForSoak'],qualified)
+                self.assertEqual(report['qualifiedForLiveVerification'],qualified)
+                self.assertFalse(report['qualifiedForSoak'])
 
     def test_multi_case_debug_holds_rejected_before_resources_are_created(self):
         with tempfile.TemporaryDirectory() as temp:

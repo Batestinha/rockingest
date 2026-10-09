@@ -18,6 +18,8 @@ services:
   evidence-worker:
     profiles: [heavy]
     restart: "no"
+    mem_limit: 768m
+    memswap_limit: 768m
     environment:
       WORKER_RUN_ONCE: "true"
       TOPOMARE_WORK_JOB: rockingest-evidence
@@ -25,6 +27,8 @@ services:
   ingestion-worker:
     profiles: [heavy]
     restart: "no"
+    mem_limit: 1536m
+    memswap_limit: 1536m
     environment:
       WORKER_RUN_ONCE: "true"
 

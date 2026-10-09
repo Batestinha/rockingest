@@ -139,7 +139,7 @@ class SourceEvidenceTest(unittest.TestCase):
             parsed_pages: list[int] = []
             selected_ranges: list[tuple[int, int]] = []
 
-            def selected_pages(*_args: object, page_range: tuple[int, int]):
+            def selected_pages(*_args: object, page_range: tuple[int, int], receipts=None):
                 selected_ranges.append(page_range)
                 for artifact in artifacts:
                     if page_range[0] <= artifact.page_number <= page_range[1]:
@@ -208,7 +208,7 @@ class SourceEvidenceTest(unittest.TestCase):
             )
             selected_ranges: list[tuple[int, int]] = []
 
-            def selected_pages(*_args: object, page_range: tuple[int, int]):
+            def selected_pages(*_args: object, page_range: tuple[int, int], receipts=None):
                 selected_ranges.append(page_range)
                 for number in range(page_range[0], page_range[1] + 1):
                     yield PageArtifact(page_number=number, width=None, height=None,
@@ -238,7 +238,7 @@ class SourceEvidenceTest(unittest.TestCase):
             config = SimpleNamespace(storage_dir=Path(tmp), work_quantum_seconds=780, poll_interval_seconds=5)
             visited: list[int] = []
 
-            def pages(*_args, page_range, io_budget):
+            def pages(*_args, page_range, io_budget, receipts=None):
                 for number in range(page_range[0], page_range[1] + 1):
                     visited.append(number)
                     yield PageArtifact(number, None, None, None, '', {})

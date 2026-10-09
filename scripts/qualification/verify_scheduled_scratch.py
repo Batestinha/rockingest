@@ -32,6 +32,8 @@ class ScheduledScratchTest(unittest.TestCase):
                     self.assertEqual(fixture[name].get('tmpfs'), PRODUCTION['services'][name]['tmpfs'])
                     self.assertTrue(fixture[name].get('tmpfs'), 'Production scratch must not become a writable layer')
             self.assertEqual(fixture['source-preparation-worker']['mem_limit'], '2048m')
+            self.assertEqual(fixture['ingestion-worker']['mem_limit'], '1536m')
+            self.assertEqual(fixture['evidence-worker']['mem_limit'], '768m')
 
 
 if __name__ == '__main__':

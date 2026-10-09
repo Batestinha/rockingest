@@ -46,6 +46,15 @@ test('durable image checkpoints advance progress without completing the current 
     const stale=await sourceProgress(db,stalledSource.workspace,'file');
     assert.equal(stale.lastProgressAt,old,'A recent checkpoint heartbeat and another source\'s saved images do not advance this source');
     assert.ok(stale.issues.some(issue=>issue.stage==='Extraction'&&issue.code==='durable_progress_stalled'));
+    await db.query(`INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence,created_at)
+      VALUES('ingestion',$1,'pdf_layout:test','verified',$2,$3)`,[stalledSource.run,
+      JSON.stringify({schemaVersion:'rockingest.work-receipt.v1',stage:'pdf_layout',result:{pageNumber:2}}),fresh]);
+    const savedStage=await sourceProgress(db,stalledSource.workspace,'file');
+    assert.deepEqual(savedStage.extraction,{completed:1,total:3});
+    assert.deepEqual(savedStage.stageProgress,[{stage:'PDF processing stages',pageNumber:2,completedUnits:1,totalUnits:3,updatedAt:fresh}]);
+    assert.equal(savedStage.issues.some(issue=>issue.stage==='Extraction'),false,
+      'a durable model stage is progress even before a full page is extracted');
+    assert.equal(savedStage.automatedComplete,false);
     await db.query('UPDATE ingestion_runs SET next_page_number=3 WHERE id=$1',[freshSource.run]);
     const advanced=await sourceProgress(db,freshSource.workspace,'file');
     assert.deepEqual(advanced.extraction,{completed:2,total:3});

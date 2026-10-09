@@ -27,6 +27,10 @@ test('capture, preparation, source verification, transfer and dependent jobs exp
   assert.deepEqual(stalledStages({preparation_eligible_at:at,capture_eligible_at:at,
     topo_eligible_at:at,topo_state:'finalizing'},false,[],now).map(row=>row.stage),
     ['Preparation','Capture','Source verification','Finalization']);
-  assert.deepEqual(stalledStages({copy_required:true,extraction_eligible_at:at},false,[],now,
+  assert.deepEqual(stalledStages({copy_required:true,copy_eligible_at:at},false,[],now,
     [{stage:'Linked evidence',created_at:at}]).map(row=>row.stage),['Prepared source transfer','Linked evidence']);
+});
+test('source transfer waiting for extraction is not an eligible stalled stage',()=>{
+  const at='2026-01-01T00:00:00Z',now=Date.parse(at)+3600000;
+  assert.deepEqual(stalledStages({copy_required:true,extraction_eligible_at:at,copy_eligible_at:null},false,[],now),[]);
 });

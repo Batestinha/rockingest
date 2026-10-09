@@ -41,3 +41,18 @@ SELECT DISTINCT storage_path FROM (
     CROSS JOIN LATERAL jsonb_array_elements(page->'relevant_assets') asset
 ) referenced(storage_path) WHERE storage_path IS NOT NULL ORDER BY storage_path;
 \endif
+
+-- A yielded PDF can have durable model output before source_pages is written.
+-- Retain both the stage JSON and its rendered page across backup and restore.
+SELECT to_regclass('public.processing_checkpoints') IS NOT NULL AS stages_table_present \gset
+\if :stages_table_present
+SELECT DISTINCT path FROM processing_checkpoints checkpoint
+  JOIN ingestion_runs run ON run.id=checkpoint.resource_id
+  CROSS JOIN LATERAL (VALUES(checkpoint.evidence#>>'{result,storagePath}'),
+    (checkpoint.evidence#>>'{result,imageStoragePath}')) referenced(path)
+  WHERE checkpoint.resource_type='ingestion' AND checkpoint.state='verified'
+    AND checkpoint.evidence->>'stage' IN('pdf_layout','pdf_tables','pdf_ocr')
+    AND path IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_purge_receipts receipt
+      WHERE receipt.source_document_id=run.source_document_id)
+  ORDER BY path;
+\endif

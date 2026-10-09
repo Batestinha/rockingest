@@ -174,6 +174,14 @@ BEGIN
     END IF;
   END IF;
 
+  IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='074_runtime_review_units.sql') THEN
+    IF to_regclass('public.runtime_review_unit_receipts') IS NULL
+      OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='immutable_runtime_review_unit_receipts' AND tgenabled='O' AND NOT tgisinternal)
+      OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='validate_runtime_review_unit_receipts' AND tgenabled='O' AND NOT tgisinternal) THEN
+      RAISE EXCEPTION 'restored review unit receipt boundary is incomplete';
+    END IF;
+  END IF;
+
   IF unattended_applied THEN
     FOREACH relation_name IN ARRAY ARRAY[
       'agent_connections','processing_settings','agent_calls','agent_connection_tests',
@@ -534,8 +542,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 72
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72)
+  AND count(*) <= 74
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -567,6 +575,8 @@ SELECT count(*) >= 26
   AND (count(*) < 70 OR bool_or(filename='070_bounded_review_readiness.sql'))
   AND (count(*) < 71 OR bool_or(filename='071_review_receipt_readiness_gate.sql'))
   AND (count(*) < 72 OR bool_or(filename='072_fair_stage_dispatch.sql'))
+  AND (count(*) < 73 OR bool_or(filename='073_processing_stage_receipts.sql'))
+  AND (count(*) < 74 OR bool_or(filename='074_runtime_review_units.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

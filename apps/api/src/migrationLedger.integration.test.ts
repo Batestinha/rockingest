@@ -142,7 +142,7 @@ databaseTest("runs every current migration from a fresh database and verifies ev
   await withDisposableDatabase(async (pool) => {
     const directory = await findMigrationDirectory();
     const files = await loadMigrationFiles(directory);
-    assert.equal(files.at(-1)?.filename, '072_fair_stage_dispatch.sql');
+    assert.equal(files.at(-1)?.filename, '074_runtime_review_units.sql');
     const lockClient = await pool.connect();
     const client = await pool.connect();
     try {

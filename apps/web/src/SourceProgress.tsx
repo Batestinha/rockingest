@@ -43,9 +43,22 @@ export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
 }
 const issueLabels={defect:'Processing failure',external:'External blocker',wait:'Expected wait',paused:'Paused'} as const;
 const issueColors={defect:'red',external:'orange',wait:'blue',paused:'gold'} as const;
+const admissionReasons:Record<string,string>={memory_capacity:'Waiting for memory capacity',cpu_capacity:'Waiting for CPU capacity',
+  io_pressure:'Waiting for storage pressure to recover',combined_reservation_limit:'Waiting for reserved worker memory',lane_busy:'Waiting for a processing slot'};
 export function SourceActivityProgress({progress:p,nextCheckAt}:{progress:SourceProgress;nextCheckAt:string|null}){
   return <div className="source-progress-stack">
     <Text strong>{t(p.activity)}</Text>
+    {p.stageProgress?.map((stage,index)=><div key={`stage-${index}`}>
+      <Text>{t(stage.stage)}{stage.pageNumber!==null?` · ${t('Page {0}',stage.pageNumber)}`:''}: <strong>{stage.completedUnits}</strong>
+        {stage.totalUnits!==null?` / ${stage.totalUnits}`:''}</Text>
+      <Text className="source-progress-line" type="secondary">{t('Saved work; page completion is reported separately')}</Text>
+    </div>)}
+    {p.admission?.map((wait,index)=><div key={`admission-${index}`}>
+      <Text>{t(wait.stage)}: {t(admissionReasons[wait.reason]??'Waiting for automatic scheduling')}</Text>
+      <Text className="source-progress-line" type="secondary">{t('Waiting since {0}',date(wait.queuedAt))}</Text>
+      {wait.capacity?<Text className="source-progress-line">{t('{0} MiB available · {1} MiB required, including the host reserve',
+        Math.floor(wait.capacity.availableMiB),Math.ceil(wait.capacity.requiredMiB))}</Text>:null}
+    </div>)}
     {p.linkedSources.total>0?<Text>{t('Linked files fully ingested: {0} / {1}',p.linkedSources.complete,p.linkedSources.total)}</Text>:null}
     {p.automatedComplete?<Tag color="green">{t('100% ingested · 0 automated work left')}</Tag>:null}
     {p.issues.map((issue,index)=><div key={index} className={`source-progress-issue source-progress-issue-${issue.kind}`}>

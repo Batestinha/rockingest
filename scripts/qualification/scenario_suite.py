@@ -1,5 +1,6 @@
 """Independent qualification cases and fail-closed aggregate receipts."""
 from datetime import datetime, timezone
+from scenario_policy import zero_automated_work
 
 SCENARIOS = ('contracts', 'database', 'journey', 'providers', 'scheduler', 'retained-pdfs')
 STACK_SCENARIOS = SCENARIOS[2:]
@@ -19,7 +20,8 @@ REQUIRED = {
         'native-discovery-resumption', 'native-scheduled-completion', 'interruption-recovery',
         'native-canary', 'capture-relevance', 'preparation-checkpoint', 'zero-automated-work'},
     'retained-pdfs': {'retained-pdf-intake', 'large-pdf-preparation-fairness',
-        'native-executor-recovery', 'retained-pdf-repair-replay'},
+        'native-executor-recovery', 'retained-pdf-repair-replay','retained-pdf-extraction',
+        'retained-pdf-presentation','retained-corpus-provider-gate'},
 }
 
 
@@ -63,12 +65,50 @@ different source/image versions, overrides or diagnostic controllers cannot.
     same_images = bool(receipts) and bool(receipts[0].get('imageIds')) and all(
         r.get('imageIds') == receipts[0]['imageIds'] for r in receipts)
     clean_resources = all(r.get('resources') is not None and all(x['removed'] for x in r['resources']) for r in receipts)
-    report['qualifiedForSoak'] = bool(report['passed'] and set(names) == set(SCENARIOS) and
+    report['qualifiedForLiveVerification'] = bool(report['passed'] and set(names) == set(SCENARIOS) and
         same_source and same_images and clean_resources and all(
             r.get('hostPolicyOverride') is None and r.get('legacyController') is False and
             r.get('sourceUnchanged') is True and r.get('fixtureScale') == ('soak' if r.get('scenario') == 'scheduler' else 'smoke')
             for r in receipts))
+    # A transport fixture can qualify execution and recovery, not semantic AI
+    # completion on the real documents. Keep that release gate explicit.
+    report['qualifiedForSoak'] = False
+    report['realProviderCompletionRequired'] = True
     report['qualificationConditions'] = {'sameSource': same_source, 'sameImages': same_images,
                                         'resourcesRemoved': clean_resources}
     record(report)
+    return report
+
+
+def qualify_live_completion(report, evidence, *, now=None):
+    """Close the soak gate with a fresh native observation of the exact release.
+
+    The privileged observer supplies source identity, native queue counts and
+    successful real-provider calls. Neither this gate nor the suite changes
+    application state, issues completion receipts or approves facts.
+    """
+    now = now or datetime.now(timezone.utc)
+    try:
+        age=(now-datetime.fromisoformat(evidence['observedAt'].replace('Z','+00:00'))).total_seconds()
+        source=report['scenarios'][0]['receipt']['sourceSha256']
+        checks={
+            'completeNativeSuite':report.get('qualifiedForLiveVerification') is True,
+            'sameSource':evidence['sourceSha256']==source,
+            'freshObservation':0<=age<=300,
+            'currentHost':evidence['memoryTotalMiB']<=8192 and evidence['hostReserveMiB']==1536,
+            'qualifiedWorkerBudgets':evidence['pdfMemoryMiB']==1536 and evidence['evidenceMemoryMiB']==768,
+            'rockdevRemainsEnabled':evidence['rockdevEnabled'] is True,
+            'realProvider':evidence['successfulRealProviderCalls']>0 and evidence['fixtureProviderCalls']==0,
+            'originalSources':set(evidence['rootInputs'])=={
+                'https://cabodaroca.pt',
+                'e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c'},
+            'zeroAutomatedWork':zero_automated_work(evidence),
+        }
+    except (KeyError,TypeError,ValueError,IndexError):
+        checks={'nativeEvidenceComplete':False}
+    report['liveCompletionChecks']=checks
+    report['qualifiedForSoak']=bool(checks) and all(checks.values())
+    report['realProviderCompletionRequired']=not report['qualifiedForSoak']
+    if report['qualifiedForSoak']:
+        report['liveCompletionEvidence']=evidence
     return report

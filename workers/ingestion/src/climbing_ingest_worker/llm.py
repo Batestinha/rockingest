@@ -84,21 +84,21 @@ def _compact_cells_text(cells: Any) -> str:
     )
 
 
-def _compact_table_rows(rows: Any) -> list[dict[str, Any]]:
+def _compact_table_rows(rows: Any, *, full_coverage: bool = False) -> list[dict[str, Any]]:
     if not isinstance(rows, list):
         return []
     compacted: list[dict[str, Any]] = []
-    for row in rows[:MAX_RUNTIME_REVIEW_TABLE_ROWS]:
+    for row in rows if full_coverage else rows[:MAX_RUNTIME_REVIEW_TABLE_ROWS]:
         if not isinstance(row, dict):
             continue
         text = row.get("text") if isinstance(row.get("text"), str) else _compact_cells_text(row.get("cells"))
         compacted.append(
             {
                 "rowIndex": row.get("rowIndex"),
-                "text": _truncate_text(text, MAX_RUNTIME_REVIEW_ROW_TEXT_CHARS),
+                "text": text if full_coverage else _truncate_text(text, MAX_RUNTIME_REVIEW_ROW_TEXT_CHARS),
                 "cells": [
-                    {"columnIndex": cell.get("columnIndex"), "text": _truncate_text(cell.get("text"), 500)}
-                    for cell in row.get("cells", [])[:32] if isinstance(cell, dict)
+                    {"columnIndex": cell.get("columnIndex"), "text": cell.get("text") if full_coverage else _truncate_text(cell.get("text"), 500)}
+                    for cell in (row.get("cells", []) if full_coverage else row.get("cells", [])[:32]) if isinstance(cell, dict)
                 ] if isinstance(row.get("cells"), list) else [],
                 "boundingBox": row.get("boundingBox") if isinstance(row.get("boundingBox"), dict) else None,
                 "domPath": row.get("domPath") if isinstance(row.get("domPath"), str) else None,
@@ -240,7 +240,7 @@ def pdf_route_label_audit(artifact: Any, candidates: list[dict[str, Any]]) -> di
     return {"candidatesMissingSourceLabel": missing[:25], "truncated": len(missing) > 25}
 
 
-def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
+def compact_runtime_review_artifact(artifact: Any, *, full_coverage: bool = False) -> dict[str, Any]:
     if not isinstance(artifact, dict):
         return {}
     compacted: dict[str, Any] = {
@@ -305,9 +305,9 @@ def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
                 "domPath": table.get("domPath") if isinstance(table.get("domPath"), str) else None,
                 "boundingBox": table.get("boundingBox") if isinstance(table.get("boundingBox"), dict) else None,
                 "warnings": table.get("warnings") if isinstance(table.get("warnings"), list) else [],
-                "rows": _compact_table_rows(table.get("rows")),
+                "rows": _compact_table_rows(table.get("rows"), full_coverage=full_coverage),
             }
-            for table in tables[:MAX_RUNTIME_REVIEW_TABLES]
+            for table in (tables if full_coverage else tables[:MAX_RUNTIME_REVIEW_TABLES])
             if isinstance(table, dict)
         ]
     return compacted
@@ -393,6 +393,7 @@ def build_runtime_review_request(
     deterministic_candidates: list[dict[str, Any]],
     reasons: tuple[str, ...],
     include_image: bool,
+    full_coverage: bool = False,
 ) -> dict[str, Any]:
     request: dict[str, Any] = {
         "schemaVersion": "runtime-review-v1",
@@ -401,7 +402,7 @@ def build_runtime_review_request(
         "sourcePageId": page_id,
         "pageNumber": page.page_number,
         "text": _truncate_text(page.text_content or "", MAX_RUNTIME_REVIEW_TEXT_CHARS),
-        "pageArtifact": compact_runtime_review_artifact(page.artifact),
+        "pageArtifact": compact_runtime_review_artifact(page.artifact, full_coverage=full_coverage),
         "deterministicCandidates": [
             {
                 "id": candidate.get("id"),

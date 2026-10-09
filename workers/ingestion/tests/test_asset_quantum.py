@@ -15,6 +15,7 @@ from climbing_ingest_worker.db import Database, IngestionJob
 from climbing_ingest_worker.evidence import file_sha256
 from climbing_ingest_worker.parsers import PageArtifact, WEB_SNAPSHOT_MEDIA_TYPE
 from climbing_ingest_worker.source_asset_storage import AssetPromotionYield, promote_captured_assets
+from climbing_ingest_worker.work_receipts import WorkReceipts
 
 
 @unittest.skipUnless(os.environ.get('ASSET_QUANTUM_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
@@ -54,20 +55,29 @@ class AssetQuantumDatabaseTest(unittest.TestCase):
                 conn.execute("INSERT INTO ingestion_runs(id,source_document_id,status,page_count) VALUES(%s,%s,'processing',1)", [run, document])
                 conn.execute("INSERT INTO source_pages(id,ingestion_run_id,source_document_id,page_number) VALUES(%s,%s,%s,1)", [page_id, run, document])
             first_identity = None
+            original_open = zipfile.ZipFile.open
+            reads = []
+            def counted_open(archive, entry, *args, **kwargs):
+                reads.append(entry.filename if isinstance(entry, zipfile.ZipInfo) else entry)
+                return original_open(archive, entry, *args, **kwargs)
             for expected in range(1, 61):
                 # An expired allocation must still retain one new atomic image
                 # after checking earlier immutable evidence, never restart it.
-                with self.assertRaises(AssetPromotionYield) as yielded:
-                    promote_captured_assets(RuntimeDatabase(url), job=job, page=page, storage_dir=root, deadline=0)
+                database = RuntimeDatabase(url)
+                with self.assertRaises(AssetPromotionYield) as yielded, patch.object(zipfile.ZipFile, 'open', counted_open):
+                    promote_captured_assets(database, job=job, page=page, storage_dir=root, deadline=0,
+                        receipts=WorkReceipts(database, job))
                 self.assertEqual(yielded.exception.completed_assets, expected)
+                self.assertEqual(len(reads), expected, 'completed prefix must not consume the next quantum')
                 with admin.connect() as conn:
                     rows = conn.execute("SELECT source_asset_id,sha256 FROM source_asset_evidence WHERE source_page_id=%s ORDER BY created_at,id", [page_id]).fetchall()
                 self.assertEqual(len(rows), expected)
                 if first_identity is None:
                     first_identity = rows[0]
                 self.assertEqual(rows[0], first_identity)
-            with patch('climbing_ingest_worker.source_asset_storage._store_lossless_pixel_crop', side_effect=AssertionError('saved images must not be re-encoded')):
-                result = promote_captured_assets(RuntimeDatabase(url), job=job, page=page, storage_dir=root, deadline=0)
+            with patch.object(zipfile.ZipFile, 'open', side_effect=AssertionError('saved images must not be reread')):
+                result = promote_captured_assets(database, job=job, page=page, storage_dir=root, deadline=0,
+                    receipts=WorkReceipts(database, job))
             self.assertEqual(len(result), 60)
             self.assertEqual(len({row['assetId'] for row in result}), 60)
             self.assertEqual(file_sha256(archive), digest)
@@ -76,4 +86,5 @@ class AssetQuantumDatabaseTest(unittest.TestCase):
             retained.write_bytes(b'x' * retained.stat().st_size)
             retained.chmod(0o400)
             with self.assertRaisesRegex(ValueError, 'hash mismatch'):
-                promote_captured_assets(RuntimeDatabase(url), job=job, page=page, storage_dir=root, deadline=0)
+                promote_captured_assets(database, job=job, page=page, storage_dir=root, deadline=0,
+                    receipts=WorkReceipts(database, job))

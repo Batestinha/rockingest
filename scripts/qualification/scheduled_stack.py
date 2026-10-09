@@ -112,12 +112,12 @@ class ScheduledStack:
                               'mem_limit': f'{memory}m', 'memswap_limit': f'{memory}m',
                               'command': [command]}
         prefix = 'export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"; exec '
-        add('ingestion-worker', s.args.worker_image, prefix + 'rockingest-worker', 2048, '62005:62005')
+        add('ingestion-worker', s.args.worker_image, prefix + 'rockingest-worker', 1536, '62005:62005')
         # Compose resolves same-file extends before merging the native heavy
         # overlay, so provide the base services just as production does.
         for name in ['source-preparation-worker','web-extraction-worker','evidence-worker']:
             add(name,s.args.worker_image,prefix+'rockingest-worker',
-                768 if name=='web-extraction-worker' else 2048,'62005:62005')
+                2048 if name=='source-preparation-worker' else 768,'62005:62005')
         add('web-capture', s.args.capture_image, prefix + 'rockingest-web-capture-worker', 768, '62005:62005')
         services['web-capture']['networks'] = ['capture']
         services['web-capture']['environment'] = {**base['environment'],

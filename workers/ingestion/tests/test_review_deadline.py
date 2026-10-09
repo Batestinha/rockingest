@@ -19,13 +19,14 @@ from test_review_response import response
 
 
 class ReviewDeadlineTests(unittest.TestCase):
-    def controller(self, *, retry=0, prepare_seconds=0, first_seconds=0, malformed=False):
+    def controller(self, *, retry=0, prepare_seconds=0, first_seconds=0, malformed=False,
+                   candidate_count=1, unit_store=None, unit_load_error=None):
         """Exercise the controller's two-call path with a deterministic slow provider."""
         clock = [100.0]
         calls = []
         page = {"ingestionRunId": "run", "sourceDocumentId": "document", "sourcePageId": "page",
-            "pageNumber": 1, "deterministicCandidateCount": 1,
-            "deterministicCandidates": [{"id": "candidate"}], "text": "1 ? 6a"}
+            "pageNumber": 1, "deterministicCandidateCount": candidate_count,
+            "deterministicCandidates": [{"id": "candidate"+str(i)} for i in range(candidate_count)], "text": "1 ? 6a"}
         queue_job = SimpleNamespace(id="job", resource_id="page",
             input_payload={"automaticTimeoutRetry": retry})
         with TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -41,13 +42,17 @@ class ReviewDeadlineTests(unittest.TestCase):
                 clock[0] += prepare_seconds
                 return {"contexts": [dict(page)]}
 
-            def provider(*_, timeout_seconds, **__):
+            def provider(prompt, *_, timeout_seconds, **__):
                 calls.append(timeout_seconds)
                 if len(calls) == 1:
                     clock[0] += first_seconds
                     if malformed:
                         return "invalid json"
-                return json.dumps(response())
+                selected, _ = json.JSONDecoder().raw_decode(prompt.split('\nContext JSON:\n', 1)[1])
+                count = selected['contexts'][0]['deterministicCandidateCount']
+                result = response()
+                result['candidateAudit'].update(reviewedCandidateCount=count,acceptedCandidateCount=count)
+                return json.dumps(result)
 
             namespace = "climbing_ingest_worker.codex_review."
             values = {
@@ -62,7 +67,7 @@ class ReviewDeadlineTests(unittest.TestCase):
                 "_write_runtime_review_campaign_event": MagicMock(),
                 "disposable_codex_directory": workspace,
                 "_stage_runtime_review_images": lambda value, _: {**value, "contexts": [
-                    {**page, "codexImagePath": str(evidence), "imageReadableByCodex": True}]},
+                    {**item, "codexImagePath": str(evidence), "imageReadableByCodex": True} for item in value['contexts']]},
                 "prepare_codex_workspace": MagicMock(),
                 "codex_child_process_config": MagicMock(),
                 "_run_codex_exec_locked": provider,
@@ -75,6 +80,14 @@ class ReviewDeadlineTests(unittest.TestCase):
             }
             for name, value in values.items():
                 stack.enter_context(patch(namespace + name, value))
+            if unit_store is not None:
+                unit_namespace = 'climbing_ingest_worker.review_units.'
+                def save(*_, unit_id, record, context_sha256, **__):
+                    unit_store[unit_id] = {'result_json':record, 'context_sha256':context_sha256}
+                for name, value in {'select_unit':MagicMock(), 'yield_job':MagicMock(),
+                    'save_receipt':save, 'load_receipts':MagicMock(side_effect=unit_load_error) if unit_load_error
+                    else lambda *_: dict(unit_store)}.items():
+                    stack.enter_context(patch(unit_namespace+name, value))
             stack.enter_context(patch(namespace + "time.monotonic", side_effect=lambda: clock[0]))
             stack.enter_context(patch.dict(os.environ, {"TOPOMARE_WORK_QUANTUM_SECONDS": "780"}))
             result = auto_review_once("postgres://isolated", timeout_seconds=900)
@@ -87,6 +100,29 @@ class ReviewDeadlineTests(unittest.TestCase):
                 self.assertEqual(calls, [650])
                 self.assertEqual(result["action"], "reviewed_pages")
                 mocks["succeed_job"].assert_called_once()
+
+    def test_units_resume_after_process_loss_and_cannot_finish_a_partial_page(self):
+        saved = {}
+        first, calls, mocks = self.controller(candidate_count=40, unit_store=saved)
+        self.assertEqual(first['action'], 'review_unit_completed')
+        self.assertEqual((first['completedUnits'],first['totalUnits']), (1,2))
+        mocks['import_reviews'].assert_not_called()
+        mocks['succeed_job'].assert_not_called()
+        second, calls, mocks = self.controller(candidate_count=40, unit_store=saved)
+        self.assertEqual(second['action'], 'reviewed_pages')
+        self.assertEqual(len(calls), 1, 'completed unit must not call the provider again')
+        payload = mocks['import_reviews'].call_args.args[1]
+        self.assertEqual(payload['reviews'][0]['result']['candidateAudit']['reviewedCandidateCount'], 40)
+        third, calls, mocks = self.controller(candidate_count=40, unit_store=saved)
+        self.assertEqual(third['action'], 'reviewed_pages')
+        self.assertEqual(calls, [], 'a lost final import must reuse every completed unit')
+
+    def test_unit_storage_failure_records_a_defect_without_abandoning_the_claim(self):
+        result, calls, mocks = self.controller(candidate_count=40,unit_store={},unit_load_error=RuntimeError('storage unavailable'))
+        self.assertEqual(result['action'],'failed')
+        self.assertEqual(result['diagnostic']['stage'],'select_review_unit')
+        self.assertEqual(calls,[])
+        mocks['fail_job'].assert_called_once()
 
     def test_schema_correction_uses_the_remaining_time_not_a_second_full_deadline(self):
         result, calls, mocks = self.controller(prepare_seconds=40, first_seconds=500, malformed=True)
@@ -103,6 +139,10 @@ class ReviewDeadlineTests(unittest.TestCase):
         mocks["succeed_job"].assert_not_called()
         mocks["import_reviews"].assert_not_called()
         mocks["start_review_model_call"].assert_called_once()
+        diagnostic = mocks["fail_job"].call_args.kwargs['details']['diagnostic']
+        self.assertEqual(diagnostic['stage'], 'codex_exec')
+        self.assertEqual(diagnostic['inputSha256'], 'a' * 64)
+        self.assertEqual(diagnostic['remainingSeconds'], 0)
 
     def test_slow_context_preparation_cannot_start_a_provider_after_expiry(self):
         result, calls, mocks = self.controller(prepare_seconds=700)

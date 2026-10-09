@@ -59,7 +59,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       GRANT USAGE ON SCHEMA public TO climbing_runtime,climbing_backup,climbing_api`);
     const migrator = await connect("climbing_migrator"); const lock = await connect("climbing_migrator");
     const api = await connect("climbing_api"); const runtime = await connect("climbing_runtime"); const backup = await connect("climbing_backup");
-    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"], [63,"evidence_review"], [64,"evidence_review"], [65,"evidence_review"]] as const) {
+    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"], [63,"evidence_review"], [64,"evidence_review"], [65,"evidence_review"], [74,"evidence_review"]] as const) {
       const ceiling = files.find((filename) => Number(filename.slice(0, 3)) === version); assert.ok(ceiling);
       await runMigrationLedger(lock, migrator, migrationDirectory, { maximumFilename: ceiling });
       await migrator.query("SELECT set_config('rockingest.cutover_phase',$1,false)", [phase]);
@@ -78,11 +78,13 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
         const allowed = (await migrator.query(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
           WHERE n.nspname='public' AND p.proowner=(SELECT oid FROM pg_roles WHERE rolname='climbing_migrator')
           AND has_function_privilege('climbing_runtime',p.oid,'EXECUTE') ORDER BY p.proname`)).rows.map((row) => row.proname);
-        assert.deepEqual(allowed, version >= 53 ? ["rockingest_automation_allowed","rockingest_cycle_allowed",
+        assert.deepEqual(allowed, version >= 53 ? [...(version >= 66 ? ["rockingest_account_ready"] : []),
+          "rockingest_automation_allowed","rockingest_cycle_allowed",
           "rockingest_document_prerequisites","rockingest_page_adjudications_complete","rockingest_page_review_complete",
           "rockingest_review_completion","rockingest_review_input_sha256",
           ...(version >= 54 ? ["rockingest_review_recovery_burst_candidates"] : []),
-          "rockingest_review_recovery_candidates"] :
+          "rockingest_review_recovery_candidates",
+          ...(version >= 66 ? ["rockingest_task_accounts","rockingest_task_readiness"] : [])] :
           version >= 32 ? ["rockingest_page_adjudications_complete"] : []);
         if(version>=53) {
           await denied(api,"INSERT INTO runtime_review_completion_receipts(job_id) SELECT gen_random_uuid() WHERE false");
@@ -94,6 +96,13 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
           await denied(runtime,"UPDATE source_page_presentation_jobs SET source_sha256=repeat('b',64) WHERE false");
           await runtime.query('SELECT * FROM source_page_presentation_jobs LIMIT 0');
           await backup.query('SELECT * FROM source_page_presentation_jobs LIMIT 0');
+        }
+        if(version>=74) {
+          for(const actor of [runtime,api,backup])await actor.query('SELECT * FROM runtime_review_unit_receipts LIMIT 0');
+          await runtime.query('INSERT INTO runtime_review_unit_receipts(source_page_id) SELECT id FROM source_pages WHERE false');
+          await denied(api,'INSERT INTO runtime_review_unit_receipts(source_page_id) SELECT id FROM source_pages WHERE false');
+          await denied(runtime,"UPDATE runtime_review_unit_receipts SET context_sha256=repeat('0',64) WHERE false");
+          await denied(runtime,'DELETE FROM runtime_review_unit_receipts WHERE false');
         }
         if(version>=54) {
           await runtime.query("SELECT * FROM rockingest_review_recovery_candidates() LIMIT 1");
@@ -296,7 +305,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
     });
     report.status = checkFailed ? "failed" : "passed";
     report.migrations = (await backup.query("SELECT filename,sha256 FROM schema_migrations ORDER BY filename")).rows;
-    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through065 used separate actual database principals`);
+    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through074 used separate actual database principals`);
   } catch (error) { report.status = "failed"; report.error = error instanceof Error ? error.message : String(error); throw error; }
   finally {
     await Promise.allSettled(pools.map((pool) => pool.end())); await Promise.allSettled(clients.map((client) => client.end()));

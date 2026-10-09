@@ -67,7 +67,11 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 072.
+The recovery verifier accepts exact supported migration prefixes through 074.
+Migrations 073–074 retain PDF processing checkpoints and immutable review units.
+Deploy their backup reference/restore checks in the database recovery image
+together with the API, web, ingestion and automation changes. Apply the host's
+1536/768 MiB PDF/evidence reservations only after the phased worker is active.
 Migration 062 adds versioned task policies and immutable, independently attributed
 task assessments. Releases containing it update the database recovery image as
 well as the API, web, ingestion and automation roles.

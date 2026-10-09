@@ -28,6 +28,10 @@ async function currentPaths(documentId: string): Promise<string[]> {
     UNION ALL SELECT storage_path FROM source_assets WHERE source_document_id=$1
     UNION ALL SELECT a.storage_path FROM extraction_artifacts a JOIN ingestion_runs r ON r.id=a.ingestion_run_id
       WHERE r.source_document_id=$1
+    UNION ALL SELECT path FROM processing_checkpoints c JOIN ingestion_runs r ON r.id=c.resource_id
+      CROSS JOIN LATERAL (VALUES(c.evidence#>>'{result,storagePath}'),(c.evidence#>>'{result,imageStoragePath}')) saved(path)
+      WHERE r.source_document_id=$1 AND c.resource_type='ingestion' AND c.state='verified'
+        AND c.evidence->>'stage' IN('pdf_layout','pdf_tables','pdf_ocr')
     UNION ALL SELECT manifest_storage_path FROM web_snapshots WHERE source_document_id=$1
     UNION ALL SELECT archive_storage_path FROM web_snapshots WHERE source_document_id=$1
     UNION ALL SELECT v.content_storage_path FROM web_page_versions v JOIN web_snapshot_pages p ON p.web_page_version_id=v.id
@@ -47,6 +51,9 @@ async function hasOtherLiveReference(path: string, documentId: string): Promise<
     UNION ALL SELECT a.source_document_id FROM source_assets a WHERE a.storage_path=$1
     UNION ALL SELECT r.source_document_id FROM extraction_artifacts a JOIN ingestion_runs r ON r.id=a.ingestion_run_id
       WHERE a.storage_path=$1
+    UNION ALL SELECT r.source_document_id FROM processing_checkpoints c JOIN ingestion_runs r ON r.id=c.resource_id
+      WHERE c.resource_type='ingestion' AND c.state='verified' AND c.evidence->>'stage' IN('pdf_layout','pdf_tables','pdf_ocr')
+        AND (c.evidence#>>'{result,storagePath}'=$1 OR c.evidence#>>'{result,imageStoragePath}'=$1)
     UNION ALL SELECT COALESCE(s.source_document_id,discarded.source_document_id) FROM web_snapshots s
       LEFT JOIN source_snapshot_maintenance_discards discarded ON discarded.snapshot_id=s.id
       WHERE s.manifest_storage_path=$1 OR s.archive_storage_path=$1

@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, Protocol
 from urllib.parse import urlsplit
 from .io_budget import EvidenceIoBudget
+from .work_receipts import WorkReceipts, VerifiedWebEntries
 
 MAX_SOURCE_PDF_BYTES = 10_000_000_000
 
@@ -1029,6 +1030,7 @@ class WebSnapshotParser:
         self, media_type: str, path: Path, storage_dir: Path, source_document_id: str,
         ingestion_run_id: str | None = None, *, page_range: tuple[int, int] | None = None,
         io_budget: EvidenceIoBudget | None = None,
+        receipts: WorkReceipts | None = None,
     ) -> Iterator[PageArtifact]:
         with zipfile.ZipFile(path, "r") as archive:
             infos = archive.infolist()
@@ -1084,7 +1086,7 @@ class WebSnapshotParser:
                 raise ValueError("Web snapshot manifest must contain at least one page.")
             _web_snapshot_reference_inventory(manifest, archive_entries)
 
-            verified: dict[str, tuple[str, int]] = {}
+            verified = VerifiedWebEntries(receipts, path) if receipts is not None else {}
             discovery_artifacts = manifest.get("discoveryArtifacts", [])
             if not isinstance(discovery_artifacts, list):
                 raise ValueError("Web snapshot discoveryArtifacts must be an array.")
@@ -1394,7 +1396,8 @@ class DoclingParser:
             or path.suffix.lower() in self.supported_suffixes
         )
 
-    def _converter(self) -> Any:
+    def _converter(self, *, pipeline_cls: Any = None, table_structure: bool = True,
+                   page_images: bool = True) -> Any:
         try:
             from docling.datamodel.base_models import InputFormat
             from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
@@ -1412,9 +1415,9 @@ class DoclingParser:
             # OCR belongs to the recorded, region-specific pipeline. Docling
             # provides layout/native text only; no hidden engine fallback.
             pipeline_options.do_ocr = False
-            pipeline_options.do_table_structure = True
-            pipeline_options.generate_page_images = True
-            pipeline_options.generate_picture_images = True
+            pipeline_options.do_table_structure = table_structure
+            pipeline_options.generate_page_images = page_images
+            pipeline_options.generate_picture_images = page_images
             pipeline_options.images_scale = 2.0
             if hasattr(pipeline_options, "table_structure_options"):
                 pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE
@@ -1431,7 +1434,8 @@ class DoclingParser:
                 # The threaded docling-parse backend loads the complete source
                 # into native memory even for a one-page range. PDFium keeps
                 # the immutable original file open and reads selected pages.
-                format_options[pdf_format] = PdfFormatOption(pipeline_options=pipeline_options, backend=PyPdfiumDocumentBackend)
+                format_options[pdf_format] = PdfFormatOption(pipeline_options=pipeline_options,
+                    backend=PyPdfiumDocumentBackend, **({'pipeline_cls': pipeline_cls} if pipeline_cls else {}))
             if image_format is not None:
                 allowed_formats.append(image_format)
                 format_options[image_format] = ImageFormatOption(pipeline_options=pipeline_options)
@@ -1695,76 +1699,87 @@ class DoclingParser:
     def iter_parse(
         self, media_type: str, path: Path, storage_dir: Path,
         source_document_id: str, ingestion_run_id: str | None = None,
-        *, page_range: tuple[int, int] | None = None,
+        *, page_range: tuple[int, int] | None = None, receipts: WorkReceipts | None = None,
     ) -> Iterator[PageArtifact]:
-        from PIL import Image
-        from .ocr_regions import engine_manifest, extract_region_set, admitted_region_tables, classify_regions, uncovered_text_regions, native_aligned_text_rows
-
         is_pdf = media_type == "application/pdf" or path.suffix.casefold() == ".pdf"
         if is_pdf and path.stat().st_size > MAX_SOURCE_PDF_BYTES:
             raise ValueError("Source PDF exceeds the 10 GB upload bound")
-        manifest = engine_manifest()
-        converter = self._converter()
         count = native_pdf_page_count(path) if is_pdf else 1
         first, last = page_range or (1, count)
         if (any(isinstance(value, bool) or not isinstance(value, int) for value in (first, last))
                 or not 1 <= first <= last <= count or (page_range is not None and last - first >= 256)):
             raise ValueError("Selected source page range is invalid or exceeds 256 pages")
+        if is_pdf and receipts is not None:
+            from .pdf_stages import staged_pdf_page
+            for page_number in range(first, last + 1):
+                yield staged_pdf_page(path, storage_dir, source_document_id, ingestion_run_id,
+                                      page_number, receipts)
+            return
+        from .ocr_regions import engine_manifest
+        manifest = engine_manifest()
+        converter = self._converter()
         for page_number in range(first, last + 1):
-            native = native_pdf_text(path, page_number) if is_pdf else []
-            native_layout_text = native_pdf_layout_text(path, page_number) if is_pdf else ""
             # One Docling result and one rendered page live at a time. The
             # converter/model is reused; document-level markdown is never OCR.
             pages = self._layout_pages(media_type, path, storage_dir, source_document_id, ingestion_run_id,
                 converter=converter, page_range=(page_number, page_number) if is_pdf else None)
             if len(pages) != 1 or pages[0].page_number != page_number:
                 raise RuntimeError("Bounded Docling conversion returned unexpected page identity")
-            page = pages[0]
-            if not page.image_storage_path:
-                raise RuntimeError("Region OCR requires rendered source evidence")
-            with Image.open(page.image_storage_path) as image:
-                from .evidence import MAX_IMAGE_PIXELS
-                if image.width * image.height > MAX_IMAGE_PIXELS:
-                    raise ValueError("Rendered page exceeds bounded pixel count")
-                image.load()
-                layout_regions = classify_regions(page.artifact)
-                native_rows = native_aligned_text_rows(native,layout_regions)
-                if native_rows:
-                    def inside_native_row(region: dict[str, Any]) -> bool:
-                        if region["role"] not in {"text","unknown"}:
-                            return False
-                        box=region["boundingBox"]
-                        cx,cy=box["x"]+box["width"]/2,box["y"]+box["height"]/2
-                        return any(row["boundingBox"]["x"]<=cx<=row["boundingBox"]["x"]+row["boundingBox"]["width"] and
-                            row["boundingBox"]["y"]<=cy<=row["boundingBox"]["y"]+row["boundingBox"]["height"] for row in native_rows)
-                    layout_regions = [region for region in layout_regions if not inside_native_row(region)] + native_rows
-                added_regions = uncovered_text_regions(image, layout_regions,
-                    [picture["boundingBox"] for picture in page.artifact.get("imageRegions",[]) if picture.get("kind")=="docling_picture"]
-                    + [region["boundingBox"] for region in layout_regions if region["role"]=="picture"])
-                layout_artifact = {**page.artifact,"regions":[*layout_regions,*added_regions]}
-                regions = extract_region_set(image, layout_artifact, manifest=manifest, native_blocks=native)
-                width, height = image.size
-            regions.update({"sourceDocumentId": source_document_id, "pageNumber": page_number})
-            from .pdf_objects import native_pdf_vectors
-            vectors = native_pdf_vectors(path, page_number, width, height) if is_pdf else None
-            artifact = {**page.artifact, "mode": "region_grounded_v2", "ocrRegionSet": regions,
-                        "nativeTextBlocks": native, "engineManifest": manifest}
-            if native_layout_text:
-                # Source-native text is review evidence, not an admitted OCR
-                # transcript. The reviewer must compare it with page pixels.
-                artifact["nativeLayoutText"] = native_layout_text
-            if vectors is not None:
-                artifact["nativePdfObjects"] = vectors
-            artifact["textBlocks"] = [
-                {"kind": "admitted_region_text", "text": r["admittedText"], "boundingBox": r["boundingBox"],
-                 "regionId": r["regionId"], "admissionBasis": r["admissionBasis"]}
-                for r in regions["regions"] if r["ordinaryProse"] and r["role"] == "text"
-            ]
-            # Table rows survive only a qualified table-structure admission.
-            artifact["tables"] = admitted_region_tables(regions["regions"])
-            yield replace(page, width=width, height=height,
-                text_content="\n".join(r["admittedText"] for r in regions["regions"] if r["ordinaryProse"]) or None,
-                artifact=artifact)
+            yield self._ocr_page(pages[0], path, source_document_id, is_pdf=is_pdf, manifest=manifest)
+
+    def _ocr_page(self, page: PageArtifact, path: Path, source_document_id: str, *,
+                  is_pdf: bool, manifest: dict[str, Any] | None = None) -> PageArtifact:
+        from PIL import Image
+        from .ocr_regions import engine_manifest, extract_region_set, admitted_region_tables, classify_regions, uncovered_text_regions, native_aligned_text_rows
+        manifest = manifest if manifest is not None else engine_manifest()
+        page_number = page.page_number
+        native = native_pdf_text(path, page_number) if is_pdf else []
+        native_layout_text = native_pdf_layout_text(path, page_number) if is_pdf else ""
+        if not page.image_storage_path:
+            raise RuntimeError("Region OCR requires rendered source evidence")
+        with Image.open(page.image_storage_path) as image:
+            from .evidence import MAX_IMAGE_PIXELS
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise ValueError("Rendered page exceeds bounded pixel count")
+            image.load()
+            layout_regions = classify_regions(page.artifact)
+            native_rows = native_aligned_text_rows(native,layout_regions)
+            if native_rows:
+                def inside_native_row(region: dict[str, Any]) -> bool:
+                    if region["role"] not in {"text","unknown"}:
+                        return False
+                    box=region["boundingBox"]
+                    cx,cy=box["x"]+box["width"]/2,box["y"]+box["height"]/2
+                    return any(row["boundingBox"]["x"]<=cx<=row["boundingBox"]["x"]+row["boundingBox"]["width"] and
+                        row["boundingBox"]["y"]<=cy<=row["boundingBox"]["y"]+row["boundingBox"]["height"] for row in native_rows)
+                layout_regions = [region for region in layout_regions if not inside_native_row(region)] + native_rows
+            added_regions = uncovered_text_regions(image, layout_regions,
+                [picture["boundingBox"] for picture in page.artifact.get("imageRegions",[]) if picture.get("kind")=="docling_picture"]
+                + [region["boundingBox"] for region in layout_regions if region["role"]=="picture"])
+            layout_artifact = {**page.artifact,"regions":[*layout_regions,*added_regions]}
+            regions = extract_region_set(image, layout_artifact, manifest=manifest, native_blocks=native)
+            width, height = image.size
+        regions.update({"sourceDocumentId": source_document_id, "pageNumber": page_number})
+        from .pdf_objects import native_pdf_vectors
+        vectors = native_pdf_vectors(path, page_number, width, height) if is_pdf else None
+        artifact = {**page.artifact, "mode": "region_grounded_v2", "ocrRegionSet": regions,
+                    "nativeTextBlocks": native, "engineManifest": manifest}
+        if native_layout_text:
+            # Source-native text is review evidence, not an admitted OCR
+            # transcript. The reviewer must compare it with page pixels.
+            artifact["nativeLayoutText"] = native_layout_text
+        if vectors is not None:
+            artifact["nativePdfObjects"] = vectors
+        artifact["textBlocks"] = [
+            {"kind": "admitted_region_text", "text": r["admittedText"], "boundingBox": r["boundingBox"],
+             "regionId": r["regionId"], "admissionBasis": r["admissionBasis"]}
+            for r in regions["regions"] if r["ordinaryProse"] and r["role"] == "text"
+        ]
+        # Table rows survive only a qualified table-structure admission.
+        artifact["tables"] = admitted_region_tables(regions["regions"])
+        return replace(page, width=width, height=height,
+            text_content="\n".join(r["admittedText"] for r in regions["regions"] if r["ordinaryProse"]) or None,
+            artifact=artifact)
 
     def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str,
               ingestion_run_id: str | None = None) -> list[PageArtifact]:
@@ -1835,15 +1850,16 @@ def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
 def iter_document_pages(media_type: str, path: Path, storage_dir: Path, source_document_id: str,
                         ingestion_run_id: str | None = None, *,
                         page_range: tuple[int, int] | None = None,
-                        io_budget: EvidenceIoBudget | None = None) -> Iterator[PageArtifact]:
+                        io_budget: EvidenceIoBudget | None = None,
+                        receipts: WorkReceipts | None = None) -> Iterator[PageArtifact]:
     for parser in default_parsers():
         if parser.can_parse(media_type, path):
             if isinstance(parser, DoclingParser):
                 yield from parser.iter_parse(media_type, path, storage_dir, source_document_id,
-                                             ingestion_run_id, page_range=page_range)
+                                             ingestion_run_id, page_range=page_range, receipts=receipts)
             elif isinstance(parser, WebSnapshotParser):
                 yield from parser.iter_parse(media_type, path, storage_dir, source_document_id,
-                    ingestion_run_id, page_range=page_range, io_budget=io_budget)
+                    ingestion_run_id, page_range=page_range, io_budget=io_budget, receipts=receipts)
             else:
                 if page_range is not None:
                     raise ValueError("Selected source page range requires the Docling parser")

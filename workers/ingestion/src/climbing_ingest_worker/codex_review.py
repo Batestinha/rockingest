@@ -242,7 +242,7 @@ def _assert_review_fact_bindings(result: Mapping[str, Any], source_page_id: str,
 def _assert_review_fact_consistency(result: Mapping[str, Any],
                                     review_context: Mapping[str, Any]) -> None:
     """Do not import missing rows that already exist or unverified diagram claims."""
-    candidates = review_context.get("deterministicCandidates")
+    candidates = review_context.get("pageCandidates", review_context.get("deterministicCandidates"))
     if not isinstance(candidates, list):
         candidates = []
     normalize = lambda value: " ".join(unicodedata.normalize("NFC", str(value or "")).casefold().split())
@@ -411,6 +411,7 @@ def export_review_contexts(
                 deterministic_candidates=candidates,
                 reasons=decision.reasons,
                 include_image=decision.include_image,
+                full_coverage=True,
             )
             contexts.append(
                 {
@@ -1106,6 +1107,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "You are the source reviewer for a climbing guide ingestion campaign.",
             "The deterministic parser is untrusted. Parser confidence values are non-authoritative and must not be used as truth.",
             "Review every context against the source page text, page artifact, rendered table evidence, staged image path when present, and deterministic candidates.",
+            "When reviewUnit is present, inspect exactly its selected source evidence and deterministicCandidates. The full page image, headings, pageCandidates and pageOverview hints supply shared context. Do not report another unit's existing candidate as missing. candidateAudit and mustReviewCandidateIds cover only this unit's deterministicCandidates; OCR actions cover only its selected ocrRegionSet regions. The controller requires every unit before this page can complete.",
             "When postAdjudicationReview is true, this is a read-only audit after OCR candidate extraction. Check every final candidate and every source route row. Return required ocrActions for schema coverage, but they will not be applied; report parser defects as source-grounded findings.",
             "When nativeLayoutText is present, compare every apparent route row, grade, description, first ascent and hazard wording with the staged page image. Native PDF text is evidence to verify visually, not an admitted transcript. Report omitted or altered source facts as findings and deterministicFeedback with exact source wording and page citation. Never recommend pass while a visible route row or safety warning is absent from candidates.",
             "For sourceRouteTableAudit, independently check each route row, grade, route kind, and complete columns against the candidates. Treat its issues as hints, not as agent findings. A source Type of Single with a roped Style is sport_route, not boulder_problem; Multipitch is multipitch_route. If a row, grade, kind, or source column is absent or altered, report a source-grounded finding and deterministicFeedback for the parser. Do not recommend pass while an issue remains. If issuesTruncated is true, use fail and state that this page needs a split review.",
@@ -1456,7 +1458,7 @@ def _coerce_auto_review_records(
         if len(actions) > 256 or len(actions) != len(regions):
             raise ReviewResponseError("Every source region requires one explicit OCR action")
         action_ids: set[str] = set()
-        for action in actions:
+        for action_index, action in enumerate(actions):
             try:
                 validate_action(action)
                 region = regions[action["regionId"]]
@@ -1471,18 +1473,22 @@ def _coerce_auto_review_records(
                 apply_action(region, action, runtime_review_id="source-binding-preflight",
                              previous_retry_count=int(region.get("retryCount", 0)))
             except (KeyError, TypeError, ValueError) as error:
-                raise ReviewResponseError("Invalid OCR action or source region binding") from error
+                detail = str(error).splitlines()[0][:180] if isinstance(error, ValueError) else 'Unknown or malformed source region'
+                raise ReviewResponseError('Invalid OCR action or source region binding: '+detail,
+                    rule='ocr_source_binding',field_path=f'ocrActions[{action_index}]') from error
         readings = result.get("visualReadings", [])
         if len(readings) > 250:
             raise ReviewResponseError("Visual reading count exceeds the source feature bound")
-        for reading in readings:
+        for reading_index, reading in enumerate(readings):
             try:
                 validate_visual_reading(reading)
                 validate_visual_reading_binding(reading, region_set)
                 if any(action["regionId"] == reading["regionId"] and action["action"] == "retry_with_recipe" for action in actions):
                     raise ValueError("Visual reading requires a final immutable crop")
             except (KeyError, TypeError, ValueError) as error:
-                raise ReviewResponseError("Invalid visual reading or immutable crop binding") from error
+                detail = str(error).splitlines()[0][:180] if isinstance(error, ValueError) else 'Unknown or malformed source region'
+                raise ReviewResponseError('Invalid visual reading or immutable crop binding: '+detail,
+                    rule='visual_source_binding',field_path=f'visualReadings[{reading_index}]') from error
         # Manual imports retain their compatibility adapter. Automatic imports
         # reach it only after all model-owned fields have passed strict checks.
         record["result"] = normalize_review_result(record)
@@ -1582,9 +1588,17 @@ def auto_review_once(
             if review_input_sha256(database_url, queue_job.resource_id) != input_sha256:
                 raise RuntimeError("Review runtime evidence changed during context preparation")
         except Exception as error:
-            defer_job_for_runtime(database_url, queue_job, "codex_runtime_unavailable")
-            return {"action": "runtime_unavailable", "jobId": queue_job.id,
-                    "errorCode": "codex_runtime_unavailable"}
+            code = sanitized_error_code(error)
+            diagnostic = {"stage": "prepare_context", "exceptionType": type(error).__name__}
+            if isinstance(getattr(error, "sqlstate", None), str):
+                diagnostic["sqlstate"] = error.sqlstate
+            if code in {"codex_runtime_unavailable", "host_pressure"} or is_waiting_error(error):
+                defer_job_for_runtime(database_url, queue_job, code)
+                action = "runtime_unavailable"
+            else:
+                fail_job(database_url, queue_job, error, details={"diagnostic": diagnostic})
+                action = "failed"
+            return {"action": action, "jobId": queue_job.id, "errorCode": code, "diagnostic": diagnostic}
         context.pop("instructions", None)
         context["postAdjudicationReview"] = bool(queue_job.input_payload.get("postAdjudicationReview"))
         context["contexts"] = [
@@ -1615,63 +1629,98 @@ def auto_review_once(
                     "automaticTimeoutRetry": retry_number, "timeoutSeconds": review_timeout_seconds},
             )
 
-        stage = "stage_context"
+        stage = "select_review_unit"
         response_length = 0
+        unit_manifest = None
+        selected_unit = None
         try:
-            _remaining_review_timeout(review_timeout_seconds, deadline)
-            with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
-                staged_context = _stage_runtime_review_images(context, workspace)
-                if any(not item.get("imageReadableByCodex") for item in staged_context["contexts"]):
-                    raise ReviewResponseError("The immutable source page image could not be staged")
-                schema_path = workspace / "review-response.schema.json"
-                schema_path.write_text(json.dumps(response_schema()), encoding="utf-8")
-                schema_path.chmod(0o444)
-                image_digests = []
-                for item in staged_context["contexts"]:
-                    with Path(item["codexImagePath"]).open("rb") as image_file:
-                        image_digests.append(hashlib.file_digest(image_file, "sha256").hexdigest())
-                context_sha256 = hashlib.sha256(json.dumps({"context": context, "images": image_digests},
-                    sort_keys=True, default=_jsonable).encode()).hexdigest()
-                prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
-                images = tuple(Path(item["codexImagePath"]) for item in staged_context["contexts"])
-                prompt = _runtime_review_prompt(staged_context)
-                if queue_job.input_payload.get('fixtureEvidenceRefresh'):
-                    prompt += "\nRepair evidence refresh: missing-candidate feedback needs a structured expectedFact with entityType, displayName, sourcePageId, exact sourceText and extractionVersion. Inspect the source; do not infer facts from previous feedback prose or invent an expectation."
-                for attempt in range(2):
-                    try:
-                        stage = "codex_exec"
-                        call_timeout_seconds = _remaining_review_timeout(review_timeout_seconds, deadline)
-                        start_review_model_call(database_url, queue_job.id)
-                        response_text = _run_codex_exec_locked(prompt,
-                            timeout_seconds=call_timeout_seconds, cwd=workspace, run_id=queue_job.id,
-                            output_schema=schema_path, images=images)
-                        finish_review_model_call(database_url, queue_job.id)
-                        response_length = len(response_text)
-                        stage = "parse_response"
-                        payload = json.loads(response_text)
-                        stage = "validate_review"
-                        review_records = _normalize_auto_review_records(payload, review_contexts)
-                        review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
-                        break
-                    except (json.JSONDecodeError, ReviewResponseError, InvalidReviewFactError) as error:
-                        if attempt:
-                            if isinstance(error, UnboundReviewFactError):
-                                review_records, discarded = _manual_review_fallback_for_unbound_findings(
-                                    payload, review_contexts[0]
-                                )
-                                review_records, record_stats = _coerce_auto_review_records(
-                                    review_records, review_contexts
-                                )
-                                record_stats["discardedUnboundFindingCount"] = discarded
-                                break
-                            if isinstance(error, json.JSONDecodeError):
-                                raise ReviewResponseError("The reviewer returned malformed JSON twice") from error
-                            raise
-                        # One focused correction per job, including both schema
-                        # and source-fact errors. Never three calls in one job.
-                        correction = "Malformed JSON" if isinstance(error, json.JSONDecodeError) else str(error)
-                        prompt = _runtime_review_prompt(staged_context) + "\nCorrection required: " + correction
-                        prompt += "\nReinspect the same source. Return the complete object required by the output schema."
+            from . import review_units
+            full_page_context = context["contexts"][0]
+            units = review_units.partition(full_page_context,
+                post_adjudication=bool(queue_job.input_payload.get("postAdjudicationReview")))
+            unit_receipts = {}
+            if len(units) > 1:
+                unit_manifest = review_units.manifest_digest(units, input_sha256)
+                unit_receipts = review_units.load_receipts(database_url, queue_job.resource_id, input_sha256, unit_manifest)
+                selected_unit = next((unit for unit in units if unit['reviewUnit']['id'] not in unit_receipts), None)
+                if selected_unit is not None:
+                    review_units.select_unit(database_url, queue_job.id, selected_unit['reviewUnit'], unit_manifest, len(unit_receipts))
+                    context = {**context, 'contexts': [selected_unit]}
+            review_contexts = _review_contexts_for_events(context)
+            stage = "stage_context"
+            if unit_manifest and selected_unit is None:
+                review_records, context_sha256 = review_units.aggregate(units, unit_receipts, full_page_context)
+                record_stats = {}
+            else:
+                _remaining_review_timeout(review_timeout_seconds, deadline)
+                with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
+                    staged_context = _stage_runtime_review_images(context, workspace)
+                    if any(not item.get("imageReadableByCodex") for item in staged_context["contexts"]):
+                        raise ReviewResponseError("The immutable source page image could not be staged")
+                    schema_path = workspace / "review-response.schema.json"
+                    schema_path.write_text(json.dumps(response_schema()), encoding="utf-8")
+                    schema_path.chmod(0o444)
+                    image_digests = []
+                    for item in staged_context["contexts"]:
+                        with Path(item["codexImagePath"]).open("rb") as image_file:
+                            image_digests.append(hashlib.file_digest(image_file, "sha256").hexdigest())
+                    context_sha256 = hashlib.sha256(json.dumps({"context": context, "images": image_digests},
+                        sort_keys=True, default=_jsonable).encode()).hexdigest()
+                    prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
+                    images = tuple(Path(item["codexImagePath"]) for item in staged_context["contexts"])
+                    prompt = _runtime_review_prompt(staged_context)
+                    if queue_job.input_payload.get('fixtureEvidenceRefresh'):
+                        prompt += "\nRepair evidence refresh: missing-candidate feedback needs a structured expectedFact with entityType, displayName, sourcePageId, exact sourceText and extractionVersion. Inspect the source; do not infer facts from previous feedback prose or invent an expectation."
+                    for attempt in range(2):
+                        try:
+                            stage = "codex_exec"
+                            call_timeout_seconds = _remaining_review_timeout(review_timeout_seconds, deadline)
+                            start_review_model_call(database_url, queue_job.id)
+                            response_text = _run_codex_exec_locked(prompt,
+                                timeout_seconds=call_timeout_seconds, cwd=workspace, run_id=queue_job.id,
+                                output_schema=schema_path, images=images)
+                            finish_review_model_call(database_url, queue_job.id)
+                            response_length = len(response_text)
+                            stage = "parse_response"
+                            payload = json.loads(response_text)
+                            stage = "validate_review"
+                            review_records = _normalize_auto_review_records(payload, review_contexts)
+                            review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+                            break
+                        except (json.JSONDecodeError, ReviewResponseError, InvalidReviewFactError) as error:
+                            if attempt:
+                                if isinstance(error, UnboundReviewFactError):
+                                    review_records, discarded = _manual_review_fallback_for_unbound_findings(
+                                        payload, review_contexts[0]
+                                    )
+                                    review_records, record_stats = _coerce_auto_review_records(
+                                        review_records, review_contexts
+                                    )
+                                    record_stats["discardedUnboundFindingCount"] = discarded
+                                    break
+                                if isinstance(error, json.JSONDecodeError):
+                                    raise ReviewResponseError("The reviewer returned malformed JSON twice") from error
+                                raise
+                            # One focused correction per job, including both schema
+                            # and source-fact errors. Never three calls in one job.
+                            correction = "Malformed JSON" if isinstance(error, json.JSONDecodeError) else str(error)
+                            prompt = _runtime_review_prompt(staged_context) + "\nCorrection required: " + correction
+                            prompt += "\nReinspect the same source. Return the complete object required by the output schema."
+                if unit_manifest:
+                    review_units.save_receipt(database_url, queue_job, input_sha256=input_sha256,
+                        manifest=unit_manifest, unit_id=selected_unit['reviewUnit']['id'],
+                        record=review_records[0], context_sha256=context_sha256)
+                    unit_receipts = review_units.load_receipts(database_url, queue_job.resource_id, input_sha256, unit_manifest)
+                    if len(unit_receipts) < len(units):
+                        review_units.yield_job(database_url, queue_job, completed=len(unit_receipts), total=len(units))
+                        return {'action':'review_unit_completed','jobId':queue_job.id,
+                                'completedUnits':len(unit_receipts),'totalUnits':len(units)}
+                    review_records, context_sha256 = review_units.aggregate(units, unit_receipts, full_page_context)
+            if unit_manifest:
+                review_contexts = [full_page_context]
+                review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+            if review_input_sha256(database_url, queue_job.resource_id) != input_sha256:
+                raise ReviewResponseError('Review evidence changed before page completion')
             stage = "import_review"
             review_ids = import_reviews(database_url, {"reviews": review_records},
                 review_only=bool(queue_job.input_payload.get("postAdjudicationReview")))
@@ -1686,7 +1735,20 @@ def auto_review_once(
             diagnostic: dict[str, Any] = {
                 "stage": stage,
                 "exceptionType": type(error).__name__,
+                "inputSha256": input_sha256,
+                "attempt": retry_number,
+                "remainingSeconds": max(0, int(deadline - time.monotonic())) if deadline is not None else None,
             }
+            if unit_manifest:
+                diagnostic["unitManifest"] = unit_manifest
+            if selected_unit:
+                diagnostic["unitId"] = selected_unit["reviewUnit"]["id"]
+                diagnostic["unitOrdinal"] = selected_unit["reviewUnit"]["ordinal"]
+                diagnostic["totalUnits"] = selected_unit["reviewUnit"]["total"]
+            if isinstance(error, (ReviewResponseError, InvalidReviewFactError)):
+                diagnostic["rule"] = getattr(error, "rule", "source_fact_contract")
+                diagnostic["fieldPath"] = getattr(error, "field_path", None)
+                diagnostic["detail"] = str(error).splitlines()[0][:300]
             if stage in {"codex_exec", "retry_malformed_response"}:
                 diagnostic["startupFlags"] = _codex_exec_failure_flags(error)
             if response_length:
@@ -1712,7 +1774,7 @@ def auto_review_once(
                 record_readiness(database_url, ready=False, error_code=code)
                 action = "auth_degraded"
             else:
-                fail_job(database_url, queue_job, error)
+                fail_job(database_url, queue_job, error, details={"diagnostic": diagnostic})
                 retry_at = None
                 action = "failed"
             for review_context in review_contexts:
@@ -1792,7 +1854,7 @@ def auto_review_loop(
             print(json.dumps(_jsonable(result), sort_keys=True), flush=True)
             from .worker_result import emit_result
             action=result['action']
-            outcome='completed' if action=='reviewed_pages' else 'idle' if action=='idle' else 'failed' if action=='failed' else 'deferred'
+            outcome='progressed' if action=='review_unit_completed' else 'completed' if action=='reviewed_pages' else 'idle' if action=='idle' else 'failed' if action=='failed' else 'deferred'
             emit_result(outcome,result.get('errorCode') or action,result.get('nextRetryAt'))
         except Exception as error:
             print(json.dumps({"action": "error", "errorCode": sanitized_error_code(error)}), file=sys.stderr, flush=True)

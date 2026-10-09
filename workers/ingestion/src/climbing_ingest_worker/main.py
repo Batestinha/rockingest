@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -17,6 +18,7 @@ from .parsers import WEB_SNAPSHOT_MEDIA_TYPE, iter_document_pages, native_pdf_pa
 from .io_budget import EvidenceIoBudget
 from .source_verification import assert_source_file_identity, verify_ingestion_source
 from .source_asset_storage import AssetPromotionYield, promote_page_assets
+from .work_receipts import WorkReceipts, WorkQuantumYield
 from .evidence_computation import next_computation, process_computation, requeue_interrupted_computations
 from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
 from .worker_result import emit_result
@@ -67,6 +69,17 @@ def wait_for_rendered_table_capacity(runtime_settings: object, poll_interval_sec
 
 
 def process_job(db: Database, job: IngestionJob) -> bool:
+    try:
+        return _process_job(db, job)
+    except WorkQuantumYield as progress:
+        db.yield_job(job)
+        db.write_campaign_event(job=job, event_type='ingestion_checkpoint', phase=progress.stage,
+            status='queued', message='Saved processing progress; the next allocation resumes unfinished work.',
+            payload={'reason': 'work_quantum_complete', 'stage': progress.stage})
+        return False
+
+
+def _process_job(db: Database, job: IngestionJob) -> bool:
     started_at = time.monotonic()
     source_path = Path(job.storage_path)
     if not source_path.exists():
@@ -76,6 +89,11 @@ def process_job(db: Database, job: IngestionJob) -> bool:
 
     config = get_config()
     quantum_deadline = started_at + config.work_quantum_seconds
+    execution_timeout = int(os.environ.get('TOPOMARE_WORK_TIMEOUT_SECONDS', str(config.work_quantum_seconds)))
+    if not config.work_quantum_seconds <= execution_timeout <= 3600:
+        raise ValueError('Invalid native ingestion execution timeout')
+    receipts = WorkReceipts(db, job, deadline=quantum_deadline - 30,
+        hard_deadline=started_at + execution_timeout - 30)
     runtime_settings = db.read_worker_runtime_settings()
     db.write_campaign_event(
         job=job,
@@ -114,6 +132,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
                 yield from iter_document_pages(
                     job.media_type, source_path, config.storage_dir,
                     job.source_document_id, job.run_id, page_range=(first, last),
+                    receipts=receipts,
                 )
 
         remaining_artifacts = remaining_pdf_pages()
@@ -124,6 +143,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
         remaining_artifacts = iter_document_pages(
             job.media_type, source_path, config.storage_dir, job.source_document_id, job.run_id,
             page_range=(job.next_page_number, total_page_count), io_budget=io_budget,
+            receipts=receipts,
         )
     else:
         remaining_artifacts = [
@@ -198,7 +218,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
                 payload={**artifact.artifact["ocrRegionSet"], "sourcePageId": page_id})
         try:
             assets = promote_page_assets(db, job=job, page=artifact, storage_dir=config.storage_dir,
-                                         io_budget=io_budget, deadline=quantum_deadline - 30)
+                                         io_budget=io_budget, deadline=quantum_deadline - 30, receipts=receipts)
         except AssetPromotionYield as progress:
             assert_source_file_identity(source_path, source_identity)
             # The page is not complete until every source image, candidate and

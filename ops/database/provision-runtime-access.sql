@@ -533,6 +533,11 @@ DO $$ BEGIN
       GRANT EXECUTE ON FUNCTION rockingest_review_recovery_burst_candidates() TO climbing_runtime,climbing_api;
     END IF;
   END IF;
+  IF to_regclass('public.runtime_review_unit_receipts') IS NOT NULL THEN
+    REVOKE ALL ON public.runtime_review_unit_receipts FROM climbing_runtime,climbing_api;
+    GRANT SELECT,INSERT ON public.runtime_review_unit_receipts TO climbing_runtime;
+    GRANT SELECT ON public.runtime_review_unit_receipts TO climbing_api;
+  END IF;
 END $$;
 
 -- This read-only predicate is shared by every page review/candidate claimer.

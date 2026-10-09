@@ -11,17 +11,28 @@ CodexWorkload = Literal["runtime_review", "candidate_review", "targeted_repair",
 # hundreds of page jobs must not consume every review slot before a later PDF.
 # Start receipts survive interruption recovery, which clears job.started_at.
 REVIEW_DISPATCH_CTE_SQL = """WITH review_dispatch AS MATERIALIZED (
-  SELECT p.ingestion_run_id,max(e.occurred_at) AS last_started
+  SELECT DISTINCT ON (p.ingestion_run_id) p.ingestion_run_id,e.occurred_at AS last_started,
+    COALESCE((e.details_json->>'recovery')::boolean,served.input_json ? 'retryOfJobId') AS last_recovery
   FROM codex_runtime_events e JOIN codex_jobs served ON served.id=e.job_id
   JOIN source_pages p ON p.id=served.resource_id
   WHERE e.workload='runtime_review' AND e.event_type='start'
     AND served.workload='runtime_review' AND served.resource_type='source_page'
-  GROUP BY p.ingestion_run_id
+  ORDER BY p.ingestion_run_id,e.occurred_at DESC,e.id DESC
+), review_arrivals AS MATERIALIZED (
+  SELECT resource_id,min(LEAST(created_at,available_at)) AS first_queued_at FROM codex_jobs
+  WHERE workload='runtime_review' AND resource_type='source_page' GROUP BY resource_id
 )"""
 REVIEW_DISPATCH_ORDER_SQL = """CASE WHEN workload='runtime_review' AND resource_type='source_page' THEN
   (SELECT last_started FROM review_dispatch WHERE ingestion_run_id=(
     SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id))
-  END ASC NULLS FIRST, available_at ASC, created_at ASC, id ASC"""
+  END ASC NULLS FIRST,
+  CASE WHEN workload='runtime_review' AND resource_type='source_page' THEN
+    CASE WHEN ((attempt_count>0 OR input_json ? 'retryOfJobId') AND input_json->>'reviewContinuation' IS DISTINCT FROM 'true') = NOT COALESCE(
+      (SELECT last_recovery FROM review_dispatch WHERE ingestion_run_id=(
+        SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id)),false)
+      THEN 0 ELSE 1 END ELSE 0 END,
+  COALESCE((SELECT first_queued_at FROM review_arrivals WHERE resource_id=codex_jobs.resource_id),available_at),
+  available_at ASC,created_at ASC,id ASC"""
 ADJUDICATION_GATE_SQL = """(
   rockingest_automation_allowed()
   AND (workload NOT IN('runtime_review','candidate_review','targeted_repair','parser_patch') OR
@@ -343,6 +354,7 @@ def claim_job(database_url: str, workload: CodexWorkload, *, source_document_id:
                 """
                 UPDATE codex_jobs
                 SET state = 'running',
+                    input_json=input_json-'reviewContinuation',
                     attempt_count = attempt_count + 1,
                     started_at = now(),
                     finished_at = NULL,
@@ -360,7 +372,9 @@ def claim_job(database_url: str, workload: CodexWorkload, *, source_document_id:
                 run_id=str(row["resource_id"]),
                 event_type="start",
                 status="running",
-                details={"resourceType": str(row["resource_type"])},
+                details={"resourceType": str(row["resource_type"]),
+                         "recovery": (int(row['attempt_count']) > 0 or 'retryOfJobId' in (row['input_json'] or {}))
+                         and (row['input_json'] or {}).get('reviewContinuation') is not True},
             )
             payload = row["input_json"] if isinstance(row["input_json"], dict) else {}
             return CodexJob(
@@ -419,7 +433,8 @@ def succeed_job(database_url: str, job: CodexJob, *, details: Mapping[str, Any] 
             )
 
 
-def fail_job(database_url: str, job: CodexJob, error: BaseException) -> str:
+def fail_job(database_url: str, job: CodexJob, error: BaseException, *,
+             details: Mapping[str, Any] | None = None) -> str:
     import psycopg
 
     code = sanitized_error_code(error)
@@ -442,6 +457,7 @@ def fail_job(database_url: str, job: CodexJob, error: BaseException) -> str:
                 event_type="auth_failure" if code == "codex_auth_unavailable" else "failure",
                 status="failed" if code != "codex_auth_unavailable" else "degraded",
                 error_code=code,
+                details=details,
             )
     return code
 

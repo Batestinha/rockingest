@@ -16,17 +16,28 @@ type Queryable = Pick<Pool | PoolClient, "query">;
 // Keep the Python page-review consumer and native queue helpers fair between
 // sources. Immutable start receipts retain dispatch history after interruption.
 const REVIEW_DISPATCH_CTE_SQL = `WITH review_dispatch AS MATERIALIZED (
-  SELECT p.ingestion_run_id,max(e.occurred_at) AS last_started
+  SELECT DISTINCT ON (p.ingestion_run_id) p.ingestion_run_id,e.occurred_at AS last_started,
+    COALESCE((e.details_json->>'recovery')::boolean,served.input_json ? 'retryOfJobId') AS last_recovery
   FROM codex_runtime_events e JOIN codex_jobs served ON served.id=e.job_id
   JOIN source_pages p ON p.id=served.resource_id
   WHERE e.workload='runtime_review' AND e.event_type='start'
     AND served.workload='runtime_review' AND served.resource_type='source_page'
-  GROUP BY p.ingestion_run_id
+  ORDER BY p.ingestion_run_id,e.occurred_at DESC,e.id DESC
+), review_arrivals AS MATERIALIZED (
+  SELECT resource_id,min(LEAST(created_at,available_at)) AS first_queued_at FROM codex_jobs
+  WHERE workload='runtime_review' AND resource_type='source_page' GROUP BY resource_id
 )`;
 const REVIEW_DISPATCH_ORDER_SQL = `CASE WHEN workload='runtime_review' AND resource_type='source_page' THEN
   (SELECT last_started FROM review_dispatch WHERE ingestion_run_id=(
     SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id))
-  END ASC NULLS FIRST, available_at ASC, created_at ASC, id ASC`;
+  END ASC NULLS FIRST,
+  CASE WHEN workload='runtime_review' AND resource_type='source_page' THEN
+    CASE WHEN ((attempt_count>0 OR input_json ? 'retryOfJobId') AND input_json->>'reviewContinuation' IS DISTINCT FROM 'true') = NOT COALESCE(
+      (SELECT last_recovery FROM review_dispatch WHERE ingestion_run_id=(
+        SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id)),false)
+      THEN 0 ELSE 1 END ELSE 0 END,
+  COALESCE((SELECT first_queued_at FROM review_arrivals WHERE resource_id=codex_jobs.resource_id),available_at),
+  available_at ASC,created_at ASC,id ASC`;
 
 // Both claim and peek use the database authority so a failed review or pending
 // targeted re-OCR cannot release candidate work prematurely.
@@ -223,7 +234,7 @@ export async function claimCodexJob(database: Pool, workload: CodexWorkload): Pr
     await client.query(
       `
         UPDATE codex_jobs
-        SET state = 'running', attempt_count = attempt_count + 1, started_at = now(),
+        SET state = 'running',input_json=input_json-'reviewContinuation', attempt_count = attempt_count + 1, started_at = now(),
             finished_at = NULL, next_retry_at = NULL, last_error_code = NULL, updated_at = now()
         WHERE id = $1
       `,
@@ -236,7 +247,9 @@ export async function claimCodexJob(database: Pool, workload: CodexWorkload): Pr
       runId: row.resourceId,
       eventType: "start",
       status: "running",
-      details: { resourceType: row.resourceType }
+      details: { resourceType: row.resourceType, recovery: (Number(row.attemptCount)>0 ||
+        Boolean(row.input && typeof row.input==='object' && 'retryOfJobId' in row.input)) &&
+        !(row.input && typeof row.input==='object' && 'reviewContinuation' in row.input && row.input.reviewContinuation===true) }
     });
     await client.query("COMMIT");
     return {

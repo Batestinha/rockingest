@@ -5,8 +5,8 @@ export function projectSourceHostStatus(value:unknown,now=Date.now()):{state:'id
   const at=typeof row?.observedAt==='string'?Date.parse(row.observedAt):NaN;
   if(row?.schemaVersion!=='topomare.workload-summary.v1'||row.availability!=='current'||!Number.isFinite(at)||now-at>120000||at>now+30000)
     return {state:'unknown',observedAt:null};
-  const state=row.state==='idle'||row.state==='quiet'?'idle':row.state==='busy'||row.state==='working'?'busy':
-    row.state==='paused'||row.state==='waiting_for_capacity'?'paused':'unknown';
+  const state=row.state==='idle'||row.state==='quiet'?'idle':row.state==='busy'||row.state==='working'||row.state==='waiting_for_capacity'?'busy':
+    row.state==='paused'?'paused':'unknown';
   return {state,observedAt:new Date(at).toISOString()};
 }
 export async function sourceHostStatus(){

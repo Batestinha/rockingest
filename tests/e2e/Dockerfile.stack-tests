@@ -6,7 +6,7 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/development-mobile/package.json apps/development-mobile/package.json
 RUN npm ci --include-workspace-root --workspace @topomare/rockingest-core --workspace @topomare/rockingest-api --workspace @topomare/rockingest-web
-RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates jq git openssh-client \
+RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates jq git openssh-client systemd \
   && rm -rf /var/lib/apt/lists/*
 COPY packages/core packages/core
 COPY apps/api apps/api

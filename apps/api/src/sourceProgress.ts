@@ -1,6 +1,7 @@
 import {SourceProgressSchema,type SourceProgress,type FactWorkspace} from '@topomare/rockingest-core';
 import {evidenceDate,type EvidenceClient} from './evidenceReviewStore.js';
 import {factActivityState,type FactActivityState} from './factActivity.js';
+import {sourceAdmission} from './sourceAdmission.js';
 
 type Row=Record<string,any>;
 const count=(value:unknown)=>Math.max(0,Number(value)||0);
@@ -17,7 +18,7 @@ export function stalledStages(row:Row,paused:boolean,issues:SourceProgress['issu
     ['Capture',row.snapshot_status==='completed'?1:0,row.capture_eligible_at?1:0,row.capture_progress_at??row.capture_eligible_at],
     ['Source verification',row.topo_state==='succeeded'&&row.topo_verified?1:0,row.topo_eligible_at?1:0,row.topo_progress_at??row.topo_eligible_at],
     ['Finalization',0,['passes_complete','finalizing'].includes(row.topo_state)?1:0,row.topo_progress_at??row.topo_eligible_at],
-    ['Prepared source transfer',row.copy_ready?1:0,row.copy_required?1:0,row.extraction_eligible_at],
+    ['Prepared source transfer',row.copy_ready?1:0,row.copy_required?1:0,row.copy_eligible_at],
     ...jobs.map(job=>[String(job.stage),0,1,job.created_at] as [string,number,number,unknown]),
   ];
   return stages.flatMap(([stage,completed,required,progress])=>{
@@ -75,6 +76,10 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
   for(const job of jobs.filter(job=>job.state==='failed'))
     issues.push(progressIssue(String(job.error_code??'processing_failed'),String(job.stage),timestamp(job.retry_at)));
   issues.push(...stalledStages(row,issues.some(issue=>issue.kind==='paused'),issues,Date.now(),jobs));
+  for(const wait of row.admission??[]){
+    if(wait.starved)issues.push({kind:'defect',stage:wait.stage,code:'capacity_starvation',
+      message:'Required processing has exceeded the resource waiting budget',count:1,retryAt:null});
+  }
   const grouped=new Map<string,SourceProgress['issues'][number]>();
   for(const issue of issues){const key=[issue.kind,issue.stage,issue.code,issue.retryAt].join(':');
     const previous=grouped.get(key);if(previous)previous.count++;else grouped.set(key,{...issue});}
@@ -105,11 +110,12 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
       savedOnCurrentPage:count(row.current_page_images),lastSavedAt:timestamp(row.image_progress_at)},
     verification:{completed:count(row.verified_pages),total:expected},
     presentation:{completed:count(row.presented_pages),total:expected},facts,automatedComplete:complete,activity,
+    stageProgress:row.stage_progress??[],admission:row.admission??[],
     lastProgressAt:timestamp(row.last_progress_at),remaining,issues:[...grouped.values()]});
 }
 
 export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspace,kind:'file'|'web'){
-  const row=(await client.query(`SELECT r.status AS run_status,r.page_count AS expected_pages,cycle.state AS cycle_state,
+  const row:Row=(await client.query(`SELECT r.status AS run_status,r.page_count AS expected_pages,cycle.state AS cycle_state,
     c.state AS capture_state,c.size_bytes,j.state AS preparation_state,j.error_code AS preparation_error,
     j.state='running' AND j.lease_expires_at>now() AS preparation_active,
     j.checkpoint->>'totalPages' AS preparation_total,
@@ -129,6 +135,7 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
       WHERE copy.source_document_id=d.id AND copy.prepared_sha256=d.sha256) AS copy_ready,
     g.error_code AS pipeline_error,g.next_retry_at AS pipeline_retry,
     d.created_at AS extraction_eligible_at,
+    CASE WHEN d.status='processed' THEN r.completed_at END AS copy_eligible_at,
     c.created_at AS preparation_eligible_at,k.created_at AS capture_eligible_at,
     (cp.checkpoint_json->>'lastPageCompletedAt')::timestamptz AS capture_progress_at,
     (SELECT max(created_at) FROM processing_checkpoints WHERE resource_type='capture' AND resource_id=c.id
@@ -136,13 +143,19 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     t.created_at AS topo_eligible_at,(SELECT max(created_at) FROM topo_model_passes WHERE job_id=t.id) AS topo_progress_at,
     greatest((SELECT max(created_at) FROM source_automation_events WHERE event_kind='continued'),
       (SELECT max(created_at) FROM source_cycle_events WHERE cycle_id=$3 AND event_kind='continued')) AS resumed_at,
-    greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),images.progress_at) AS extraction_progress_at,
-    (SELECT min(created_at) FROM source_pages WHERE ingestion_run_id=$3) AS verification_eligible_at,
-    (SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p
-      ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3) AS verification_progress_at,
+    greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),images.progress_at,
+      (SELECT max(created_at) FROM processing_checkpoints WHERE resource_type='ingestion' AND resource_id=$3 AND state='verified')) AS extraction_progress_at,
+    (SELECT min(created_at) FROM source_pages WHERE ingestion_run_id=$3
+      AND (r.status='completed' OR page_number<r.next_page_number)) AS verification_eligible_at,
+    greatest((SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p
+      ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3),
+      (SELECT max(u.created_at) FROM runtime_review_unit_receipts u JOIN source_pages p ON p.id=u.source_page_id
+        WHERE p.ingestion_run_id=$3)) AS verification_progress_at,
     (SELECT max(j.completed_at) FROM source_page_presentation_jobs j JOIN source_pages p
       ON p.id=j.source_page_id WHERE p.ingestion_run_id=$3 AND j.state='succeeded') AS presentation_progress_at,
     greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),images.progress_at,
+      (SELECT max(created_at) FROM processing_checkpoints WHERE resource_type='ingestion' AND resource_id=$3 AND state='verified'),
+      (SELECT max(u.created_at) FROM runtime_review_unit_receipts u JOIN source_pages p ON p.id=u.source_page_id WHERE p.ingestion_run_id=$3),
       (SELECT max(created_at) FROM extraction_artifacts WHERE ingestion_run_id=$3 AND artifact_type='captured-html-print-locations-v1'),
       (SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3),
       (SELECT max(p.created_at) FROM topo_model_passes p WHERE p.job_id=t.id),
@@ -172,6 +185,35 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     Boolean(process.env.ROCKDB_SOURCE_COPY_ORIGIN&&process.env.ROCKDB_SOURCE_COPY_TOKEN_FILE)])).rows[0]??{};
   const state=workspace.runId?await factActivityState(client,workspace.runId):{
     jobs:[],paused:(await client.query("SELECT state='suspended' AS paused FROM source_automation_controls WHERE singleton")).rows[0]?.paused===true};
+  row.stage_progress=[];
+  if(workspace.runId){
+    const phases=(await client.query(`SELECT evidence,created_at FROM processing_checkpoints
+      WHERE resource_type='ingestion' AND resource_id=$1 AND state='verified'
+        AND evidence->>'stage' IN('pdf_layout','pdf_tables','pdf_ocr')
+      ORDER BY created_at DESC,id DESC LIMIT 1`,[workspace.runId])).rows;
+    const latest:Row|undefined=phases[0];
+    if(latest&&['queued','processing'].includes(row.run_status))row.stage_progress.push({stage:'PDF processing stages',
+      pageNumber:Number(latest.evidence.result.pageNumber),completedUnits:({pdf_layout:1,pdf_tables:2,pdf_ocr:3} as Record<string,number>)[latest.evidence.stage],
+      totalUnits:3,updatedAt:timestamp(latest.created_at)});
+    const units:Row|undefined=(await client.query(`SELECT p.page_number,j.input_json,
+        (SELECT count(*) FROM runtime_review_unit_receipts u WHERE u.source_page_id=p.id
+          AND u.input_sha256=j.input_json->>'reviewInputSha256'
+          AND u.manifest_sha256=j.input_json->>'reviewUnitManifest') AS completed_units,
+        (SELECT max(u.created_at) FROM runtime_review_unit_receipts u WHERE u.source_page_id=p.id
+          AND u.input_sha256=j.input_json->>'reviewInputSha256'
+          AND u.manifest_sha256=j.input_json->>'reviewUnitManifest') AS progress_at
+      FROM codex_jobs j JOIN source_pages p ON p.id=j.resource_id WHERE p.ingestion_run_id=$1
+        AND j.workload='runtime_review' AND j.resource_type='source_page' AND j.state IN('queued','running','failed','rate_limited')
+        AND j.input_json ? 'reviewUnitsTotal' ORDER BY j.updated_at DESC LIMIT 1`,[workspace.runId])).rows[0];
+    if(units)row.stage_progress.push({stage:'Page review units',pageNumber:Number(units.page_number),
+      completedUnits:count(units.completed_units),totalUnits:count(units.input_json.reviewUnitsTotal),updatedAt:timestamp(units.progress_at)});
+  }
+  const admissionJobs:Record<string,string>={};
+  if(!workspace.documentId)admissionJobs['rockingest-preparation']='Preparation';
+  if(['queued','processing'].includes(row.run_status))admissionJobs[kind==='web'?'rockingest-web-extraction':'rockingest-ingestion']='Extraction';
+  if(count(row.presented_pages)<count(row.extracted_pages))admissionJobs['rockingest-evidence']='Evidence presentation';
+  if(state.jobs.some(job=>job.kind==='review'))admissionJobs['rockingest-runtime-review']='Fact checks';
+  row.admission=await sourceAdmission(admissionJobs);
   const jobs=workspace.runId?(await client.query(`SELECT 'Evidence presentation' AS stage,j.state,j.error_code,j.available_at AS retry_at,j.created_at
       FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id WHERE p.ingestion_run_id=$1 AND j.state<>'succeeded'
     UNION ALL SELECT 'Text recovery',j.state,j.error_code,NULL::timestamptz,j.created_at FROM ocr_retry_jobs j JOIN ocr_adjudications a ON a.id=j.adjudication_id

@@ -244,11 +244,12 @@ services:
     tmpfs:
       - "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=62005,gid=62005,mode=0700"
     pids_limit: 128
-    mem_limit: 2048m
+    mem_limit: 1536m
     cpus: 2.0
 
   source-preparation-worker:
     <<: *ingestion-worker
+    mem_limit: 2048m
     # PDF assembly briefly retains input, grafted and metadata-fixed copies.
     # A retained 98 MB guide exhausted 512 MiB during the final save. This is
     # scratch capacity within the unchanged 2 GiB container memory limit.
@@ -257,9 +258,11 @@ services:
 
   web-extraction-worker:
     <<: *ingestion-worker
+    mem_limit: 768m
 
   evidence-worker:
     <<: *ingestion-worker
+    mem_limit: 768m
 
   web-capture:
     <<: *hardened

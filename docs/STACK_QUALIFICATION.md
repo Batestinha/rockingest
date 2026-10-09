@@ -11,7 +11,7 @@ pages, a 20-page initial topo and six linked PDFs (57, 13, 8, 7, 16 and 2 pages)
 irrelevant botanical download and duplicate topo link exercise admission and
 deduplication. Printed routes and grades have independent expected values.
 The four exact retained PDFs listed in `tests/e2e/soak-inputs.json` separately
-exercise real preparation/OCR and repair. Their hashes are mandatory; binary
+exercise real preparation, all 98 pages of extraction, evidence presentation and repair. Their hashes are mandatory; binary
 inputs stay outside Git and the live application is never used for test intake.
 
 ## Coverage
@@ -105,7 +105,7 @@ cleanup.
 | `journey` | Small native climbing cohort through zero work, PDF/web highlighting, browser approval, delivery and restore |
 | `providers` | Separate small cohort; visible missing accounts, canaries, then 429/503/malformed/authentication faults before source completion and recovery to zero work |
 | `scheduler` | 244-page workload with competing RockDev work, closed admission, SIGTERM, API/scheduler restarts, pressure pulses, discovery suppression/resumption and zero work |
-| `retained-pdfs` | The four exact retained inputs, historical validator failures, preparation fairness and executor loss; qualifies preparation only |
+| `retained-pdfs` | Four exact retained inputs, historical validator failures, preparation fairness, executor loss, all 98 pages extracted and presented; missing providers stay visible |
 
 To diagnose one case, add `--phase stack --scenario providers` (or `journey`,
 `scheduler`, `retained-pdfs`). `--phase unit` and `--phase database` run the first
@@ -121,6 +121,26 @@ checks, identical source digests and image IDs, unchanged source snapshots,
 normal host policy, native controllers, and completed resource cleanup. A
 successful process exit, a union of old partial receipts, a held failed stack or
 a missing check cannot qualify. Intermediate receipts never claim success.
+
+A complete fixture suite sets `qualifiedForLiveVerification`, not
+`qualifiedForSoak`. The final gate also requires a fresh native observation of
+the same source revision on the current host (at most 8 GiB, unchanged 1536 MiB
+reserve, RockDev enabled), successful real-provider calls, both original root
+inputs and zero automated work across the roots and their children. Run
+`sudo python3 scripts/qualification/qualify-live.py --suite RECEIPT --since DEPLOYMENT_UTC --output LIVE_RECEIPT`
+on the live host. It checks the deployed image revisions and installed scheduler,
+collects a read-only native observation inside the API container, and applies
+`scenario_suite.qualify_live_completion`. Credentials never leave their normal
+consumer. A failed completion gate retains its observation and exits nonzero.
+A provider fixture cannot certify real document semantics.
+
+PDF model phases have immutable, source-bound checkpoints. The 1536 MiB PDF
+worker runs layout, accurate tables and OCR in separate processes; completed
+phases survive a work quantum or process loss. Evidence presentation uses
+768 MiB. Qualify these limits against the retained corpus before changing the
+live host profile. `tests/e2e/pdf_stage_qualification.py` checks all 98 pages
+under the PDF limit, verifies warm checkpoint reuse and records output hashes
+for comparison with the original pipeline.
 
 Every native wait records wall seconds, eligible seconds, capacity-wait seconds,
 capacity reasons, limits and failure classification. Only a fresh scheduler
@@ -148,8 +168,9 @@ stage name. Unexpected product defect reports fail
 before even a true completion predicate can pass. Injected provider and old
 validator errors have exact source/stage/code expectations with finite expiry;
 `durable_progress_stalled` can never be allowlisted. The retained-PDF case scopes
-this oracle to preparation because it intentionally has no extraction/review
-consumers. The other native cases cover all stages and require zero queued,
+this oracle to preparation, extraction and evidence presentation; real-provider
+review completion is required by the subsequent live qualification gate.
+The other native cases cover all stages and require zero queued,
 active or blocked technical jobs, complete counters and no outstanding issues.
 The parent's linked-file count is a completion dependency: each observed child
 is watched for durable progress in its own stages. Missing children or a parent
