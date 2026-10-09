@@ -43,6 +43,10 @@ test('source hierarchy survives search, family pagination and capture promotion'
       assert.equal(progress.items[1]!.progress.extraction.completed,0);
       assert.equal(progress.items[1]!.progress.extraction.total,null);
       assert.equal(progress.items[1]!.progress.automatedComplete,false);
+      assert.equal(progress.items[1]!.progress.sourceImages,undefined,'Strict clients keep the original V2 response shape');
+      const detailed=await sourceOverview(client,{q:'Unique child',limit:1,offset:0},true,true);
+      assert.deepEqual(detailed.items[1]!.progress.sourceImages,
+        {saved:0,currentPage:null,savedOnCurrentPage:0,lastSavedAt:null},'New clients can request image progress explicitly');
     }
   }finally{await client.query('ROLLBACK');await client.end();}
 });
