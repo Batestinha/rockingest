@@ -68,14 +68,14 @@ class ScenarioSuiteTests(unittest.TestCase):
             'extraction':{'completed':20,'total':20},'verification':{'completed':20,'total':20},
             'presentation':{'completed':20,'total':20},'facts':{'awaitingVerification':0}}
         live={'observedAt':now.isoformat(),'sourceSha256':'source-v1','memoryTotalMiB':7219,
-            'hostReserveMiB':1536,'pdfMemoryMiB':1536,'evidenceMemoryMiB':768,
+            'hostReserveMiB':1536,'pdfMemoryMiB':1536,'preparationMemoryMiB':1536,'evidenceMemoryMiB':768,
             'rockdevEnabled':True,'successfulRealProviderCalls':20,'fixtureProviderCalls':0,
             'rootInputs':['https://cabodaroca.pt','e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c'],
             'sources':[{'progress':deepcopy(progress)} for _ in range(2)],
             'jobs':{'review':{cls:{state:0 for state in ['queued','active','blocked']} for cls in ['foreground','background']}}}
         self.assertTrue(qualify_live_completion(deepcopy(suite),live,now=now)['qualifiedForSoak'])
         for field,value in [('sourceSha256','different'),('memoryTotalMiB',16384),('hostReserveMiB',1024),
-            ('pdfMemoryMiB',3072),('evidenceMemoryMiB',2048),
+            ('pdfMemoryMiB',3072),('preparationMemoryMiB',2048),('evidenceMemoryMiB',2048),
             ('rockdevEnabled',False),('successfulRealProviderCalls',0),('fixtureProviderCalls',1),
             ('rootInputs',[]),('observedAt','2026-10-08T00:00:00Z')]:
             changed={**live,field:value}

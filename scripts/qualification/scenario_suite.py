@@ -97,7 +97,8 @@ def qualify_live_completion(report, evidence, *, now=None):
             'sameSource':evidence['sourceSha256']==source,
             'freshObservation':0<=age<=300,
             'currentHost':evidence['memoryTotalMiB']<=8192 and evidence['hostReserveMiB']==1536,
-            'qualifiedWorkerBudgets':evidence['pdfMemoryMiB']==1536 and evidence['evidenceMemoryMiB']==768,
+            'qualifiedWorkerBudgets':evidence['pdfMemoryMiB']==1536 and
+                evidence['preparationMemoryMiB']==1536 and evidence['evidenceMemoryMiB']==768,
             'rockdevRemainsEnabled':evidence['rockdevEnabled'] is True,
             'realProvider':evidence['successfulRealProviderCalls']>0 and evidence['fixtureProviderCalls']==0,
             'originalSources':set(evidence['rootInputs'])=={

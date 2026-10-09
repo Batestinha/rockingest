@@ -117,7 +117,7 @@ class ScheduledStack:
         # overlay, so provide the base services just as production does.
         for name in ['source-preparation-worker','web-extraction-worker','evidence-worker']:
             add(name,s.args.worker_image,prefix+'rockingest-worker',
-                2048 if name=='source-preparation-worker' else 768,'62005:62005')
+                1536 if name=='source-preparation-worker' else 768,'62005:62005')
         add('web-capture', s.args.capture_image, prefix + 'rockingest-web-capture-worker', 768, '62005:62005')
         services['web-capture']['networks'] = ['capture']
         services['web-capture']['environment'] = {**base['environment'],

@@ -58,6 +58,7 @@ def main():
         rockdevEnabled=profile['services']['rockdev']['enabled'] and 0<=status_age<=120
             and status.get('rockdevScanningPaused') is False,
         pdfMemoryMiB=profile['resources']['heavyWork']['jobs']['rockingest-ingestion']['memoryMiB'],
+        preparationMemoryMiB=profile['resources']['heavyWork']['jobs']['rockingest-preparation']['memoryMiB'],
         evidenceMemoryMiB=profile['resources']['heavyWork']['jobs']['rockingest-evidence']['memoryMiB'])
     qualify_live_completion(report,evidence,now=datetime.now(timezone.utc))
     report['lastLiveObservation']=evidence

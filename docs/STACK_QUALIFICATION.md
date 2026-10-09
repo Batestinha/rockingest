@@ -136,8 +136,9 @@ A provider fixture cannot certify real document semantics.
 
 PDF model phases have immutable, source-bound checkpoints. The 1536 MiB PDF
 worker runs layout, accurate tables and OCR in separate processes; completed
-phases survive a work quantum or process loss. Evidence presentation uses
-768 MiB. Qualify these limits against the retained corpus before changing the
+phases survive a work quantum or process loss. Preparation also uses 1536 MiB,
+with its 1 GiB tmpfs charged to that cap; evidence presentation uses 768 MiB.
+Qualify preparation, assembly and extraction against the retained corpus before changing the
 live host profile. `tests/e2e/pdf_stage_qualification.py` checks all 98 pages
 under the PDF limit, verifies warm checkpoint reuse and records output hashes
 for comparison with the original pipeline.

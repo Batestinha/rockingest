@@ -2,6 +2,8 @@ services:
   source-preparation-worker:
     profiles: [heavy]
     restart: "no"
+    mem_limit: 1536m
+    memswap_limit: 1536m
     environment:
       WORKER_RUN_ONCE: "true"
       TOPOMARE_WORK_JOB: rockingest-preparation

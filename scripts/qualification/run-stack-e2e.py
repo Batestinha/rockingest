@@ -883,7 +883,7 @@ class Stack:
                   AND (p.evidence->>'completedPages')::int>0 AND p.created_at<j.completed_at""")!='0'
         wait_for('small real PDFs progress while the 57-page scan yields',small_finished_while_large_pending,2700)
         passed('large-pdf-preparation-fairness',largePages=57,largeBytes=97868435,
-            policy='native 2048 MiB reservation; smaller sources progress between durable quanta')
+            policy='native 1536 MiB reservation; smaller sources progress between durable quanta')
         wait_for('large PDF has a live claim before executor loss',lambda o:any(
             row['filename']=='large-topo.pdf' and row['state']=='preparing' for row in o['captures']) and
             self.sql("SELECT count(*) FROM capture_preparation_jobs j JOIN source_captures c ON c.id=j.capture_id WHERE c.filename='large-topo.pdf' AND j.state='running'")=='1',900)
