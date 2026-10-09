@@ -86,6 +86,41 @@ class BudgetTests(unittest.TestCase):
 
 
 class ProgressOracleTests(unittest.TestCase):
+    def test_source_verification_counts_saved_passes_before_the_job_finishes(self):
+        oracle=ProgressOracle(stall_seconds=30)
+        def checking(now,passes,at):
+            sample=observation(now,extracted=121,verified=121)
+            sample['sources'][0]['progress'].update(
+                remaining=[{'stage':'Source verification','count':1}],
+                stageProgress=[{'stage':'Source verification passes','completedUnits':passes,
+                    'totalUnits':242,'updatedAt':at}],lastProgressAt=str(now))
+            return sample
+        oracle.observe(checking(1000,0,None))
+        oracle.observe(checking(1025,1,'2026-10-09T10:00:00Z'))
+        oracle.observe(checking(1050,2,'2026-10-09T10:01:00Z'))
+        self.assertFalse(zero_automated_work(checking(1050,2,'2026-10-09T10:01:00Z')))
+        # Repeated receipts or newer heartbeat timestamps cannot extend the
+        # deadline without another saved pass on this exact source.
+        oracle.observe(checking(1079,2,'2026-10-09T10:02:00Z'))
+        with self.assertRaises(ScenarioFailure) as failure:
+            oracle.observe(checking(1080,2,'2026-10-09T10:03:00Z'))
+        self.assertEqual(failure.exception.evidence['stage'],'Source verification')
+
+    def test_another_sources_model_pass_cannot_hide_a_verification_stall(self):
+        oracle=ProgressOracle(stall_seconds=30)
+        for now in [1000,1029,1030]:
+            sample=observation(now,extracted=121,verified=121)
+            first=sample['sources'][0]
+            first['progress']['remaining']=[{'stage':'Source verification','count':1}]
+            second=copy.deepcopy(first);second['sourceId']='baia'
+            second['progress']['stageProgress']=[{'stage':'Source verification passes',
+                'completedUnits':now-1000,'updatedAt':str(now)}]
+            sample['sources'].append(second)
+            if now<1030:oracle.observe(sample)
+            else:
+                with self.assertRaises(ScenarioFailure) as failure:oracle.observe(sample)
+                self.assertEqual(failure.exception.evidence['source'],'Cabo')
+
     def test_saved_phases_and_assets_advance_only_their_own_durable_stage(self):
         oracle=ProgressOracle(stall_seconds=30,scope={'Extraction'})
         def checkpoint(now,at,saved=0):

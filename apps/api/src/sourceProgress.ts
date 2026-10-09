@@ -151,7 +151,10 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     (SELECT count(*)::int FROM source_pages p WHERE p.ingestion_run_id=$3 AND EXISTS(
       SELECT 1 FROM source_page_presentation_jobs j WHERE j.source_page_id=p.id AND j.state='succeeded'
         AND j.source_sha256=d.sha256 AND j.artifact_id IS NOT NULL)) AS presented_pages,
-    t.state AS topo_state,v.verification_receipt->>'ready'='true' AS topo_verified,
+    t.state AS topo_state,t.id AS topo_job_id,t.total_pages AS topo_total_pages,
+    t.discrepancy_retry_count AS topo_retry_count,
+    (SELECT count(*)::int FROM topo_model_passes WHERE job_id=t.id) AS topo_saved_passes,
+    v.verification_receipt->>'ready'='true' AS topo_verified,
     $4::boolean AS copy_required,EXISTS(SELECT 1 FROM source_copy_receipts copy
       WHERE copy.source_document_id=d.id AND copy.prepared_sha256=d.sha256) AS copy_ready,
     g.error_code AS pipeline_error,g.next_retry_at AS pipeline_retry,
@@ -214,6 +217,9 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
   const state=workspace.runId?await factActivityState(client,workspace.runId):{
     jobs:[],paused:(await client.query("SELECT state='suspended' AS paused FROM source_automation_controls WHERE singleton")).rows[0]?.paused===true};
   row.stage_progress=[];
+  if(row.topo_job_id)row.stage_progress.push({stage:'Source verification passes',pageNumber:null,
+    completedUnits:count(row.topo_saved_passes),totalUnits:row.topo_retry_count?null:count(row.topo_total_pages)*2,
+    updatedAt:timestamp(row.topo_progress_at)});
   if(workspace.runId){
     const phases=(await client.query(`SELECT evidence,created_at FROM processing_checkpoints
       WHERE resource_type='ingestion' AND resource_id=$1 AND state='verified'

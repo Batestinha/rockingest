@@ -225,7 +225,11 @@ counts across wait phases. Heartbeats, another source's progress and another
 stage's progress cannot reset its 15-minute eligible stall deadline. Lost page
 counts/checkpoints fail immediately. Page completions and remaining review jobs
 have separate counter identities and deadlines even when they share a displayed
-stage name. Unexpected product defect reports fail
+stage name. Source verification exposes the current job's immutable model-pass
+count in the UI and oracle; a saved pass advances that stage even while one
+verification job remains. Heartbeats and replayed passes do not extend its
+deadline, and partial passes never count as full ingestion.
+Unexpected product defect reports fail
 before even a true completion predicate can pass. Injected provider and old
 validator errors have exact source/stage/code expectations with finite expiry;
 `durable_progress_stalled` can never be allowlisted. The retained-PDF case scopes

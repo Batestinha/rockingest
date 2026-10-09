@@ -173,12 +173,16 @@ with a finite expiry; durable-progress stalls are never allowlisted.
                 checkpoint=max((row.get('updatedAt') or '' for row in progress.get('stageProgress',[])
                     if row['stage']==checkpoint_stage),default='')
                 saved_images=(progress.get('sourceImages') or {}).get('saved',0) if stage=='Extraction' else 0
-                changed=old is None or old['value']!=value or checkpoint>old.get('checkpoint','') or saved_images>old.get('savedImages',0)
+                saved_passes=max((row.get('completedUnits',0) for row in progress.get('stageProgress',[])
+                    if row['stage']=='Source verification passes'),default=0) if stage=='Source verification' else 0
+                changed=old is None or old['value']!=value or checkpoint>old.get('checkpoint','') or \
+                    saved_images>old.get('savedImages',0) or saved_passes>old.get('savedPasses',0)
                 stalled = 0 if changed else old['seconds'] + (
                     elapsed if not waiting and not old['waiting'] else 0)
                 self.stages[key] = {'value': value, 'seconds': stalled, 'waiting': waiting,
                     'checkpoint':max(checkpoint,(old or {}).get('checkpoint','')),
-                    'savedImages':max(saved_images,(old or {}).get('savedImages',0))}
+                    'savedImages':max(saved_images,(old or {}).get('savedImages',0)),
+                    'savedPasses':max(saved_passes,(old or {}).get('savedPasses',0))}
                 if stalled >= self.stall_seconds:
                     raise ScenarioFailure('durable_progress_stalled', 'Source stage made no durable progress',
                         source=source['displayName'], stage=stage, eligibleSeconds=stalled, completed=value)

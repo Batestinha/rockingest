@@ -53,7 +53,7 @@ export function SourceActivityProgress({progress:p,nextCheckAt}:{progress:Source
     {p.stageProgress?.map((stage,index)=><div key={`stage-${index}`}>
       <Text>{t(stage.stage)}{stage.pageNumber!==null?` · ${t('Page {0}',stage.pageNumber)}`:''}: <strong>{stage.completedUnits}</strong>
         {stage.totalUnits!==null?` / ${stage.totalUnits}`:''}</Text>
-      <Text className="source-progress-line" type="secondary">{t('Saved work; page completion is reported separately')}</Text>
+      <Text className="source-progress-line" type="secondary">{t('Saved work; full ingestion is reported separately')}</Text>
     </div>)}
     {p.admission?.map((wait,index)=><div key={`admission-${index}`}>
       <Text>{t(wait.stage)}: {t(admissionReasons[wait.reason]??'Waiting for automatic scheduling')}</Text>

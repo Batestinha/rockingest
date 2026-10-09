@@ -128,3 +128,61 @@ test('a failed OCR retry stays visible until a later final adjudication resolves
     await adjudicate(5,'retry_with_recipe');assert.equal(await remains(),true,'A later retry reopens the obligation');
   }finally{await db.query('ROLLBACK');await db.end();}
 });
+
+test('source verification exposes immutable passes from the current job without claiming completion', {skip:!url},async()=>{
+  assert.equal(new URL(url!).pathname,'/rockingest_soak_test');
+  assert.equal(process.env.TOPO_QA_DISPOSABLE,'1');
+  const db=new pg.Client({connectionString:url});await db.connect();await db.query('BEGIN');
+  try{
+    const old=new Date(Date.now()-3600000).toISOString(),fresh=new Date().toISOString();
+    const connection=randomUUID();
+    await db.query(`INSERT INTO agent_connections(id,name,provider,access_type)
+      VALUES($1,'Disposable source progress provider','openai','api')`,[connection]);
+    async function fixture(){
+      const document=randomUUID(),run=randomUUID(),page=randomUUID();
+      const hash=document.replaceAll('-','').repeat(2);
+      await db.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
+        VALUES($1,'Verification progress.pdf','application/pdf',$2,$3)`,[document,hash,'/isolated/'+document]);
+      await db.query(`INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number)
+        VALUES($1,$2,'completed',2,3)`,[run,document]);
+      await db.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number)
+        VALUES($1,$2,$3,1)`,[page,document,run]);
+      const job=(await db.query(`INSERT INTO topo_record_jobs(source_document_id,ingestion_run_id,
+        source_sha256,source_evidence_sha256,run_sha256,inventory_sha256,input_json,total_pages,created_at)
+        VALUES($1,$2,$3,$3,$3,$3,'{}',2,$4) RETURNING id`,[document,run,hash,old])).rows[0].id;
+      const workspace={sourceId:document,documentId:document,runId:run,processing:true,
+        activity:'Verifying source',subjects:[]} as unknown as FactWorkspace;
+      return {page,job,workspace,hash};
+    }
+    const current=await fixture(),other=await fixture();
+    async function pass(source:typeof current,kind:string,at:string){
+      const call=randomUUID();
+      await db.query(`INSERT INTO agent_calls(id,connection_id,model,task,job_id,settings_revision,
+        state,input_sha256,finished_at,lease_expires_at)
+        VALUES($1,$2,'gpt-5.6-sol',$3,$4,1,'succeeded',$5,now(),now()+interval '15 minutes')`,
+      [call,connection,kind==='extraction'?'topo_extraction':'topo_verification',source.job,source.hash]);
+      await db.query('INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES($1,$2)',[call,source.hash]);
+      await db.query(`INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,source_evidence_sha256,
+        source_sha256,run_sha256,inventory_sha256,image_sha256,model,reasoning_effort,prompt_sha256,
+        output_json,output_sha256,created_at,agent_call_id,agent_output_sha256)
+        VALUES($1,$2,$3,$4,$4,$4,$4,$4,'gpt-5.6-sol','high',$4,'{}',$4,$5,$6,$4)`,
+      [source.job,source.page,kind,source.hash,at,call]);
+    }
+    const read=()=>sourceProgress(db,current.workspace,'file');
+    assert.deepEqual((await read()).stageProgress,[{stage:'Source verification passes',pageNumber:null,
+      completedUnits:0,totalUnits:4,updatedAt:null}]);
+    await pass(current,'extraction',old);
+    await db.query('UPDATE topo_record_jobs SET updated_at=now(),attempt_count=1 WHERE id=$1',[current.job]);
+    await pass(other,'extraction',fresh);
+    const partial=await read();
+    assert.deepEqual(partial.stageProgress,[{stage:'Source verification passes',pageNumber:null,
+      completedUnits:1,totalUnits:4,updatedAt:old}],'Heartbeats and another source do not advance these passes');
+    assert.equal(partial.automatedComplete,false);
+    assert.ok(partial.remaining.some(row=>row.stage==='Source verification'));
+    await pass(current,'source_census',fresh);
+    assert.deepEqual((await read()).stageProgress,[{stage:'Source verification passes',pageNumber:null,
+      completedUnits:2,totalUnits:4,updatedAt:fresh}]);
+    await db.query('UPDATE topo_record_jobs SET discrepancy_retry_count=1 WHERE id=$1',[current.job]);
+    assert.equal((await read()).stageProgress?.[0]?.totalUnits,null,'Additional discrepancy passes have a variable count');
+  }finally{await db.query('ROLLBACK');await db.end();}
+});

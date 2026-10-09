@@ -8,7 +8,8 @@ afterEach(()=>publishPreferences({language:'pt'}));
 it('shows durable work, the physical admission reason and required memory without claiming a finished page',()=>{
   publishPreferences({language:'en'});
   const progress={activity:'Queued for processing',automatedComplete:false,
-    stageProgress:[{stage:'PDF processing stages',pageNumber:4,completedUnits:2,totalUnits:3,updatedAt:'2026-10-09T10:00:00Z'}],
+    stageProgress:[{stage:'PDF processing stages',pageNumber:4,completedUnits:2,totalUnits:3,updatedAt:'2026-10-09T10:00:00Z'},
+      {stage:'Source verification passes',pageNumber:null,completedUnits:1,totalUnits:4,updatedAt:'2026-10-09T10:00:00Z'}],
     admission:[{stage:'Extraction',job:'rockingest-ingestion',reason:'memory_capacity',
       queuedAt:'2026-10-09T09:00:00Z',starved:true,capacity:{availableMiB:3000,requiredMiB:3072,
         workerMiB:1536,hostReserveMiB:1536,unusedActiveReservationMiB:0}}],
@@ -17,7 +18,8 @@ it('shows durable work, the physical admission reason and required memory withou
     remaining:[{stage:'Extraction',count:17}],lastProgressAt:'2026-10-09T10:00:00Z'} as SourceProgress;
   const render=()=>renderToStaticMarkup(<SourceActivityProgress progress={progress} nextCheckAt={null}/>).replace(/<[^>]+>/g,'');
   const text=render();
-  for(const label of ['PDF processing stages · Page 4: 2 / 3','Saved work; page completion is reported separately',
+  for(const label of ['PDF processing stages · Page 4: 2 / 3','Source verification passes: 1 / 4',
+    'Saved work; full ingestion is reported separately',
     'Waiting for memory capacity','3000 MiB available · 3072 MiB required, including the host reserve',
     'Processing failure','capacity_starvation','Work remaining'])expect(text).toContain(label);
   expect(text).not.toContain('100% ingested');
