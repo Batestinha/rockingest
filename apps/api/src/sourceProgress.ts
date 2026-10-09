@@ -77,6 +77,10 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
     issues.push(progressIssue(String(job.error_code??'processing_failed'),String(job.stage),timestamp(job.retry_at)));
   issues.push(...stalledStages(row,issues.some(issue=>issue.kind==='paused'),issues,Date.now(),jobs));
   for(const wait of row.admission??[]){
+    if(['runtime_image_unavailable','runtime_configuration_unavailable'].includes(wait.reason))
+      issues.push({kind:'defect',stage:wait.stage,code:wait.reason,
+        message:wait.reason==='runtime_image_unavailable'?'Required processing worker image is unavailable':'Processing worker configuration is unavailable',
+        count:1,retryAt:wait.retryAt??null});
     if(wait.starved)issues.push({kind:'defect',stage:wait.stage,code:'capacity_starvation',
       message:'Required processing has exceeded the resource waiting budget',count:1,retryAt:null});
   }

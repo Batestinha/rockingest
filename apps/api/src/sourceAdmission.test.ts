@@ -8,6 +8,7 @@ test('capacity starvation preserves the actual memory requirement and waiting ag
     retryAt:null,starved:true,capacity:{availableMiB:3000,requiredMiB:3072,workerMiB:1536,hostReserveMiB:1536,unusedActiveReservationMiB:0}}]};
   const value=projectSourceAdmission(sample,{'rockingest-ingestion':'Extraction'},now);
   assert.equal(value[0]?.reason,'memory_capacity');assert.equal(value[0]?.starved,true);
+  assert.equal(value[0]?.retryAt,null);
   assert.equal(value[0]?.capacity?.requiredMiB,3072);
   assert.deepEqual(projectSourceAdmission(sample,{'rockingest-runtime-review':'Fact checks'},now),[]);
   assert.deepEqual(projectSourceAdmission(sample,{'rockingest-ingestion':'Extraction'},now+120001),[]);

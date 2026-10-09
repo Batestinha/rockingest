@@ -44,7 +44,9 @@ export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
 const issueLabels={defect:'Processing failure',external:'External blocker',wait:'Expected wait',paused:'Paused'} as const;
 const issueColors={defect:'red',external:'orange',wait:'blue',paused:'gold'} as const;
 const admissionReasons:Record<string,string>={memory_capacity:'Waiting for memory capacity',cpu_capacity:'Waiting for CPU capacity',
-  io_pressure:'Waiting for storage pressure to recover',combined_reservation_limit:'Waiting for reserved worker memory',lane_busy:'Waiting for a processing slot'};
+  io_pressure:'Waiting for storage pressure to recover',combined_reservation_limit:'Waiting for reserved worker memory',lane_busy:'Waiting for a processing slot',
+  retry_backoff:'Waiting for the scheduled worker retry',admission_paused:'Worker launches paused by the host',
+  runtime_image_unavailable:'Required processing worker image is unavailable',runtime_configuration_unavailable:'Processing worker configuration is unavailable'};
 export function SourceActivityProgress({progress:p,nextCheckAt}:{progress:SourceProgress;nextCheckAt:string|null}){
   return <div className="source-progress-stack">
     <Text strong>{t(p.activity)}</Text>
@@ -56,6 +58,7 @@ export function SourceActivityProgress({progress:p,nextCheckAt}:{progress:Source
     {p.admission?.map((wait,index)=><div key={`admission-${index}`}>
       <Text>{t(wait.stage)}: {t(admissionReasons[wait.reason]??'Waiting for automatic scheduling')}</Text>
       <Text className="source-progress-line" type="secondary">{t('Waiting since {0}',date(wait.queuedAt))}</Text>
+      {wait.retryAt?<Text className="source-progress-line">{t('Automatic retry: {0}',date(wait.retryAt))}</Text>:null}
       {wait.capacity?<Text className="source-progress-line">{t('{0} MiB available · {1} MiB required, including the host reserve',
         Math.floor(wait.capacity.availableMiB),Math.ceil(wait.capacity.requiredMiB))}</Text>:null}
     </div>)}

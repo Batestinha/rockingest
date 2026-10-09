@@ -11,7 +11,7 @@ export function projectSourceAdmission(value:unknown,jobs:Record<string,string>,
   const result=Snapshot.safeParse(value);
   if(!result.success||now-Date.parse(result.data.observedAt)>120000||Date.parse(result.data.observedAt)>now+30000)return [];
   return result.data.jobs.filter(row=>Object.hasOwn(jobs,row.job)).map(row=>({stage:jobs[row.job]!,job:row.job,
-    reason:row.code,queuedAt:row.queuedAt,starved:row.starved??false,capacity:row.capacity??null}));
+    reason:row.code,queuedAt:row.queuedAt,retryAt:row.retryAt,starved:row.starved??false,capacity:row.capacity??null}));
 }
 export async function sourceAdmission(jobs:Record<string,string>){
   try{

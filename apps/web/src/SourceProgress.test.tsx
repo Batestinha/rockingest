@@ -21,6 +21,12 @@ it('shows durable work, the physical admission reason and required memory withou
     'Waiting for memory capacity','3000 MiB available · 3072 MiB required, including the host reserve',
     'Processing failure','capacity_starvation','Work remaining'])expect(text).toContain(label);
   expect(text).not.toContain('100% ingested');
+  progress.admission![0]!.reason='retry_backoff';
+  progress.admission![0]!.retryAt='2026-10-09T11:00:00Z';
+  expect(render()).toContain('Waiting for the scheduled worker retry');
+  expect(render()).toContain('Automatic retry:');
+  progress.admission![0]!.reason='runtime_image_unavailable';
+  expect(render()).toContain('Required processing worker image is unavailable');
   delete progress.stageProgress;delete progress.admission;
   expect(render()).toContain('Work remaining');
 });

@@ -601,5 +601,9 @@
   "Waiting for automatic scheduling": "À espera de agendamento automático",
   "Waiting since {0}": "À espera desde {0}",
   "{0} MiB available · {1} MiB required, including the host reserve": "{0} MiB disponíveis · {1} MiB necessários, incluindo a reserva do servidor",
-  "Required processing has exceeded the resource waiting budget": "O processamento necessário excedeu o limite de espera por recursos"
+  "Required processing has exceeded the resource waiting budget": "O processamento necessário excedeu o limite de espera por recursos",
+  "Waiting for the scheduled worker retry": "À espera da repetição agendada do processamento",
+  "Worker launches paused by the host": "O servidor suspendeu o início de novos processamentos",
+  "Required processing worker image is unavailable": "A imagem necessária ao processamento está indisponível",
+  "Processing worker configuration is unavailable": "A configuração do processamento está indisponível"
 }
