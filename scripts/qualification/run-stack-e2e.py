@@ -291,7 +291,8 @@ class Stack:
             timeout=240, require_no_skips=True)
         self.bootstrap_native()
         for database in ['rockingest_unattended_final', 'rockingest_ai_review_test',
-                         'rockingest_topo_job_test', 'rockingest_soak_test', 'source_verification_test', 'stage_dispatch_test']:
+                         'rockingest_topo_job_test', 'rockingest_soak_test', 'source_verification_test',
+                         'stage_dispatch_test', 'activity_rockingest']:
             self.docker('exec', self.db, 'createdb', '-U', 'climbing', '-T', 'climbing_guide_ingest', database)
         for database in ['stale_queue_test', 'readiness_cost_test', 'legacy_readiness_test']:
             self.docker('exec', self.db, 'createdb', '-U', 'climbing', database)
@@ -335,6 +336,7 @@ class Stack:
             'SUBJECT_PUBLICATION_TEST_DATABASE_URL', 'PROPOSAL_STAMP_TEST_DATABASE_URL',
             'SNAPSHOT_MAINTENANCE_TEST_DATABASE_URL', 'SOURCE_HIERARCHY_TEST_DATABASE_URL', 'WEB_SOURCES_TEST_DATABASE_URL']}
         node_env.update({'ADAPTIVE_ROUTING_TEST_DATABASE_URL': 'postgresql://climbing@rockingest-native-db-vnhoul/climbing_guide_ingest',
+            'ACTIVITY_TEST_DATABASE_URL': 'postgresql://climbing@db/activity_rockingest',
             'AI_EXTRACTION_REVIEW_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_ai_review_test',
             'UNATTENDED_FACTS_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_unattended_final',
             'SOURCE_HIERARCHY_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_soak_test',
