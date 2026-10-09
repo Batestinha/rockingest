@@ -249,6 +249,11 @@ services:
 
   source-preparation-worker:
     <<: *ingestion-worker
+    # PDF assembly briefly retains input, grafted and metadata-fixed copies.
+    # A retained 98 MB guide exhausted 512 MiB during the final save. This is
+    # scratch capacity within the unchanged 2 GiB container memory limit.
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=1g,uid=62005,gid=62005,mode=0700"
 
   web-extraction-worker:
     <<: *ingestion-worker

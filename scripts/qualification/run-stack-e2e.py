@@ -386,6 +386,12 @@ class Stack:
         self.results.append({'name':'native-compose','status':status,'seconds':round(time.monotonic()-start,3)})
         self.record()
         print('native-compose: passed',flush=True)
+        native_config = self.root / 'native-compose.json'
+        native_config.write_text(json.dumps(json.loads(result.stdout)) + '\n')
+        self.run('native-scratch-constraints', self.args.worker_image,
+            ['python', '/app/scripts/qualification/verify_scheduled_scratch.py', '/native-compose.json'],
+            mounts=[f'type=bind,src={native_config},dst=/native-compose.json,readonly'],
+            network='none', memory='128m', user='0:0', require_no_skips=True)
         self.run('compiled-assets-match',self.args.tests_image,['node','/verify-assets.mjs'],
             mounts=[f'type=bind,src={source.resolve()},dst=/qualified-source,readonly',
                     f'type=bind,src={source.resolve()}/tests/e2e/asset_manifest.mjs,dst=/verify-assets.mjs,readonly'],

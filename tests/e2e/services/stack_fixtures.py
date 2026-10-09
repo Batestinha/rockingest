@@ -10,8 +10,6 @@ import json
 import os
 import threading
 import sys
-from reportlab.pdfgen.canvas import Canvas
-from reportlab.lib.utils import ImageReader
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path('/fixtures')
@@ -27,6 +25,9 @@ lock = threading.Lock()
 
 
 def generate():
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.lib.utils import ImageReader
+
     ROOT.mkdir(exist_ok=True)
     (ROOT / 'expected-pages.json').write_text(json.dumps({'website': WEB_PAGES, 'pdfs': dict(PDFS)}))
     for filename, pages in PDFS:

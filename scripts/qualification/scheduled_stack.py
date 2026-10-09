@@ -82,6 +82,14 @@ class ScheduledStack:
 
     def make_compose(self):
         s = self.stack
+        # Use the actual scratch limits: a writable container layer hid the
+        # live PDF assembler's tmpfs exhaustion in retained-PDF qualification.
+        command = ['docker', 'compose', '--project-name', s.name + '-config',
+                   '--env-file', str(self.source / 'ops/production/.env.example')]
+        for filename in ['compose.yaml', 'compose.heavy.yaml', 'compose.agent-sandbox.yaml']:
+            command += ['--file', str(self.source / 'ops/production' / filename)]
+        production = json.loads(subprocess.check_output(
+            [*command, '--profile', 'heavy', 'config', '--format', 'json'], text=True, timeout=60))['services']
         mounts = [f'{self.source / relative}:/app/{relative}:ro' for relative in
                   ['workers/ingestion', 'workers/web_capture', 'ops', 'scripts', 'tests/e2e', 'apps/api/src']]
         mounts += [f'{s.scratch / "evidence"}:/evidence', f'{s.scratch / "broker"}:/run/agent-broker',
@@ -122,6 +130,11 @@ class ScheduledStack:
             prefix + 'node apps/api/dist/run-codex-candidate-automation.js')
         add('terrain-detector-worker', s.args.tests_image,
             'exec node /app/tests/e2e/competing_work.mjs', 1024)
+        for name in ['ingestion-worker', 'source-preparation-worker', 'web-extraction-worker', 'evidence-worker']:
+            scratch = production[name].get('tmpfs')
+            if not scratch:
+                raise ValueError('Native worker scratch constraints are missing: ' + name)
+            services[name]['tmpfs'] = scratch
         self.write('compose.json', {'services': services, 'networks': {
             'stack': {'external': True, 'name': s.name},
             'capture': {'external': True, 'name': s.name + '-capture-net'}}})
