@@ -59,7 +59,7 @@ from .llm import build_runtime_review_request, triage_page_for_runtime_review, v
 from .heavy_job import heavy_job_lease
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .parsers import PageArtifact
-from .agent_runtime import AgentRequest, execute_agent, last_attempt_metadata, is_waiting_error
+from .agent_runtime import AgentError, AgentRequest, execute_agent, last_attempt_metadata, is_waiting_error
 
 CODEX_REVIEW_PROVIDER = "codex-local"
 CODEX_REVIEW_PROMPT_VERSION = "source-runtime-review-v3"
@@ -75,6 +75,29 @@ def automatic_review_timeout_seconds(base_seconds: int, retry: Any) -> int:
     count = retry if type(retry) is int and 0 <= retry <= 3 else 0
     return min(base_seconds + count * min(300, max(30, base_seconds // 2)),
                max(base_seconds, 1800))
+
+
+def _native_review_deadline() -> float | None:
+    """Share one host quantum across staging, the review and its correction."""
+    value = os.environ.get("TOPOMARE_WORK_QUANTUM_SECONDS")
+    if value is None:
+        return None
+    try:
+        quantum = int(value)
+    except ValueError as error:
+        raise ValueError("Invalid review work quantum") from error
+    if not 120 <= quantum <= 3600:
+        raise ValueError("Review work quantum is outside the supported host range")
+    # Preserve time to import a complete response or record the failure and
+    # reap the provider process before the host executor's outer deadline.
+    return time.monotonic() + quantum - 90
+
+
+def _remaining_review_timeout(requested: int, deadline: float | None) -> int:
+    remaining = requested if deadline is None else min(requested, int(deadline - time.monotonic()))
+    if remaining < 1:
+        raise AgentError("agent_timeout", retryable=True)
+    return remaining
 
 
 def _codex_exec_failure_flags(error: Exception) -> dict[str, bool]:
@@ -1524,6 +1547,7 @@ def auto_review_once(
     mode: ReviewMode = "all_pages",
     source_document_id: str | None = None,
 ) -> dict[str, Any]:
+    deadline = _native_review_deadline()
     # Provider-specific preflight belongs to the selected adapter. Native API
     # connections do not require the OpenAI subscription executable/sandbox.
     pending_id = next_job_id(database_url, "runtime_review", source_document_id=source_document_id)
@@ -1575,6 +1599,8 @@ def auto_review_once(
         db = Database(database_url)
         ingestion_job = _runtime_review_document_job(document)
         review_contexts = _review_contexts_for_events(context)
+        if deadline is not None:
+            review_timeout_seconds = min(review_timeout_seconds, max(0, int(deadline - time.monotonic())))
         for review_context in review_contexts:
             page_number = _context_page_number(review_context)
             page_label = f"page {page_number}" if page_number else "page"
@@ -1592,6 +1618,7 @@ def auto_review_once(
         stage = "stage_context"
         response_length = 0
         try:
+            _remaining_review_timeout(review_timeout_seconds, deadline)
             with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
                 staged_context = _stage_runtime_review_images(context, workspace)
                 if any(not item.get("imageReadableByCodex") for item in staged_context["contexts"]):
@@ -1613,9 +1640,10 @@ def auto_review_once(
                 for attempt in range(2):
                     try:
                         stage = "codex_exec"
+                        call_timeout_seconds = _remaining_review_timeout(review_timeout_seconds, deadline)
                         start_review_model_call(database_url, queue_job.id)
                         response_text = _run_codex_exec_locked(prompt,
-                            timeout_seconds=review_timeout_seconds, cwd=workspace, run_id=queue_job.id,
+                            timeout_seconds=call_timeout_seconds, cwd=workspace, run_id=queue_job.id,
                             output_schema=schema_path, images=images)
                         finish_review_model_call(database_url, queue_job.id)
                         response_length = len(response_text)

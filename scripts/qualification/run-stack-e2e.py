@@ -435,6 +435,10 @@ class Stack:
         self.run('prepared-text-fidelity', self.args.worker_image,
             ['python', '-m', 'unittest', '-v', 'workers/ingestion/tests/test_prepared_text_fidelity.py'],
             user='0:0', network='none', memory='512m', timeout=120, require_no_skips=True)
+        self.run('review-execution-budget', self.args.worker_image,
+            ['python', '-m', 'unittest', 'discover', '-s', '/app/workers/ingestion/tests',
+             '-p', 'test_review_deadline.py'],
+            user='0:0', network='none', memory='512m', timeout=60, require_no_skips=True)
         self.run('durable-progress', self.args.worker_image,
             ['python', '-m', 'unittest', 'discover', '-s', '/app/scripts/qualification', '-p', 'test_*.py'], network='none')
         self.run('stalled-at-27-negative-control', self.args.worker_image,

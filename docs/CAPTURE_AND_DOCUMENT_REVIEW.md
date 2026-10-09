@@ -88,6 +88,14 @@ An interrupted job loses its lease; the next worker resumes it. Failed technical
 bursts become eligible after a bounded cooldown without a reviewer retry.
 Intentional cancellation retains received bytes and immutable provenance.
 
+Native page reviews share one host work quantum across context preparation,
+the first model call and any schema correction. They reserve 90 seconds for
+recording results and cleaning up the provider process. Timeout retries cannot
+extend that quantum, and a correction receives only the remaining time. A
+timeout records failure; it cannot supply a completed page-review receipt.
+The required `review-execution-budget` qualification covers slow preparation,
+retry limits, schema correction and a hung subprocess.
+
 Only replaced PDF input copies become eligible for deletion, after source
 promotion commits and the stored source hash is verified. Deletion is resumable
 and records its receipt on the capture. It never sets the source document's
