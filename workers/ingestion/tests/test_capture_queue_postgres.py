@@ -10,6 +10,7 @@ from psycopg.rows import dict_row
 from climbing_ingest_worker.capture_preparation import next_preparation, process_preparation
 from climbing_ingest_worker.capture_cleanup import (PDF_SYNTAX_REPAIR_VERSION,
     PDF_TEXT_LAYER_VALIDATION_VERSION)
+from climbing_ingest_worker.cleanup_ocr_plugin import TEXT_LAYER_ASSEMBLY_VERSION
 
 URL = os.environ.get('STALE_QUEUE_TEST_DATABASE_URL')
 
@@ -95,17 +96,22 @@ class CaptureQueueTest(unittest.TestCase):
 
     def test_new_text_validation_retries_recent_layer_failure_only_once(self):
         _, job = self.capture()
-        with self.db.connect() as conn:
-            conn.execute("UPDATE capture_preparation_jobs SET completed_at=now(),error_code='pdf_unsupported_text_layer' WHERE id=%s", [job])
-        self.assertEqual(next_preparation(self.db), str(job))
-        with self.db.connect() as conn:
-            conn.execute("""UPDATE capture_preparation_jobs SET checkpoint=jsonb_build_object(
-                'textLayerValidationVersion',%s::text) WHERE id=%s""",
-                [PDF_TEXT_LAYER_VALIDATION_VERSION,job])
-        self.assertIsNone(next_preparation(self.db))
-        process_preparation(self.db, str(job), Path('/unused'))
-        with self.db.connect() as conn:
-            self.assertIsNone(conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()['lease_token'])
+        for code in ['pdf_unsupported_text_layer', 'pdf_adopted_text_missing']:
+            with self.subTest(code=code):
+                with self.db.connect() as conn:
+                    conn.execute("""UPDATE capture_preparation_jobs SET completed_at=now(),error_code=%s,
+                        checkpoint=jsonb_build_object('textLayerValidationVersion',%s::text,
+                          'textLayerAssemblyVersion','previous-assembly') WHERE id=%s""",
+                        [code, PDF_TEXT_LAYER_VALIDATION_VERSION, job])
+                self.assertEqual(next_preparation(self.db), str(job))
+                with self.db.connect() as conn:
+                    conn.execute("""UPDATE capture_preparation_jobs SET checkpoint=jsonb_build_object(
+                        'textLayerValidationVersion',%s::text,'textLayerAssemblyVersion',%s::text) WHERE id=%s""",
+                        [PDF_TEXT_LAYER_VALIDATION_VERSION,TEXT_LAYER_ASSEMBLY_VERSION,job])
+                self.assertIsNone(next_preparation(self.db))
+                process_preparation(self.db, str(job), Path('/unused'))
+                with self.db.connect() as conn:
+                    self.assertIsNone(conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()['lease_token'])
 
     def test_terminal_capture_is_neither_selected_nor_claimed(self):
         for state in ['promoted','expanded','cancelled']:

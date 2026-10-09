@@ -33,7 +33,7 @@ class PreparedTextFidelityTests(unittest.TestCase):
     def test_native_conversion_preserves_ordinals_fractions_and_superscripts(self):
         # Actual failing guide spellings plus other characters changed by NFKC.
         texts = ['3º reunião da Kamikáze', '1º reunião da Normal',
-                 'um Camalot Nº2', '1ª via ½ metro ² São João 6b+ ?']
+                 'um Camalot Nº2', '1ª via ½ metro ² São João 6b+ ?', '|']
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'topo.pdf'
@@ -51,6 +51,9 @@ class PreparedTextFidelityTests(unittest.TestCase):
                         b'BT /F1 14 Tf 3 Tr 25 200 Td (UNSUPPORTED OLD OCR) Tj ET\n')
                 pdf.save(source)
             allowed = {str(i): region_set(text) for i, text in enumerate(texts, 1)}
+            # Retained topo page 15 contains an admitted one-pixel-wide bar.
+            # OCRmyPDF's generic aspect-ratio heuristic silently removed it.
+            allowed['5']['regions'][0]['hypotheses'][0]['words'][0]['pixelBox'] = [360, 20, 1, 27]
             for number, regions in allowed.items():
                 (root / f'regions-{number}.json').write_text(json.dumps(regions))
             original_hash = file_sha256(source)
@@ -101,6 +104,26 @@ class PreparedTextFidelityTests(unittest.TestCase):
             self.assertEqual(json.loads((root / 'ocr-exclusions-2.json').read_text()), [])
             output.write_text(output.read_text().replace(HOCR_SYSTEM, 'another OCR producer'))
             self.assertEqual(AdmittedHocrParser(output).parse().words[0].text, '3o')
+
+    def test_generic_hocr_and_visible_rendering_retain_native_aspect_ratio_guard(self):
+        from ocrmypdf.font import MultiFontManager
+        from climbing_ingest_worker.cleanup_ocr_plugin import (
+            AdmittedHocrParser, AdmittedPdfRenderer, HOCR_SYSTEM, positioned_hocr)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            regions = region_set('|')['regions']
+            regions[0]['hypotheses'][0]['words'][0]['pixelBox'] = [360, 20, 1, 27]
+            hocr, _ = positioned_hocr(regions, 800, 1000, (144, 144))
+            for admitted, invisible in [(True, True), (False, True), (True, False)]:
+                with self.subTest(admitted=admitted, invisible=invisible):
+                    path = root / 'word.hocr'
+                    path.write_text(hocr if admitted else hocr.replace(HOCR_SYSTEM, 'another OCR producer'))
+                    output = root / 'word.pdf'
+                    AdmittedPdfRenderer(AdmittedHocrParser(path).parse(), 144, MultiFontManager(),
+                                        invisible_text=invisible).render(output)
+                    page = pdf_snapshot(output)['pages'][0]
+                    text = ''.join(span['text'] for span in page['hiddenText'] + page['visibleText'])
+                    self.assertEqual(text, '|' if admitted and invisible else '')
 
     def test_inspection_resolves_nested_forms_before_validating_text_positions(self):
         with tempfile.TemporaryDirectory() as directory:

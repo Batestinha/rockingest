@@ -140,6 +140,10 @@ phases survive a work quantum or process loss. Preparation also uses 1536 MiB,
 with its 1 GiB tmpfs charged to that cap; evidence presentation uses 768 MiB.
 After its last new OCR page, preparation yields and replays saved page receipts
 in a fresh process, so PDF assembly does not retain the OCR models in memory.
+Assembly preserves already-admitted narrow glyphs that the renderer's generic
+OCR heuristic would otherwise drop. Native conversion tests require exact
+characters and unchanged page pixels; other OCR inputs retain the heuristic.
+Failed text layers become eligible once after an assembly-version change.
 Qualify preparation, assembly and extraction against the retained corpus before changing the
 live host profile. `tests/e2e/pdf_stage_qualification.py` checks all 98 pages
 under the PDF limit, verifies warm checkpoint reuse and records output hashes

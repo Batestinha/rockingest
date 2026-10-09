@@ -19,11 +19,17 @@ from typing import Any, Mapping
 from ocrmypdf import hookimpl
 from ocrmypdf.builtin_plugins.tesseract_ocr import TesseractOcrEngine
 from ocrmypdf.hocrtransform.hocr_parser import HocrParser
+from ocrmypdf.fpdf_renderer.renderer import Fpdf2PdfRenderer
+from ocrmypdf.models.ocr_element import OcrElement
 
 from .ocr_regions import normalize_ocr_text
+from .capture_cleanup import TEXT_LAYER_ASSEMBLY_VERSION
 
-TEXT_LAYER_ASSEMBLY_VERSION = "accepted-positioned-hocr-exact-unicode-v2"
 HOCR_SYSTEM = "rockingest admitted-positioned-words-v1"
+
+
+class AdmittedOcrPage(OcrElement):
+    """A page parsed from this engine's already-admitted positioned words."""
 
 
 class AdmittedHocrParser(HocrParser):
@@ -42,13 +48,34 @@ class AdmittedHocrParser(HocrParser):
         return super()._normalize_text(text)
 
 
+    def parse(self):
+        page = super().parse()
+        return AdmittedOcrPage(**vars(page)) if self._preserve_admitted_text else page
+
+
+class AdmittedPdfRenderer(Fpdf2PdfRenderer):
+    def _check_aspect_ratio_plausible(self, pdf, words, *args, **kwargs):
+        # The native heuristic rejects a real one-pixel-wide "|" in the
+        # retained topo. Recognition and admission have already happened;
+        # assembly must preserve every accepted character at its recorded
+        # position. Do not enlarge boxes or silently discard accepted text.
+        # Other OCR producers and visible rendering retain the native check.
+        if isinstance(self.page, AdmittedOcrPage) and self.invisible_text and len(words) == 1:
+            return True
+        return super()._check_aspect_ratio_plausible(pdf, words, *args, **kwargs)
+
+
 @hookimpl
 def initialize(plugin_manager):
     # The pinned renderer has no text-normalization option or hook. Install
-    # this narrow parser adapter inside its offline plugin process; retain
+    # these narrow adapters inside its offline plugin process; retain
     # native DPI handling, font fallback, placement, and PDF grafting.
     from ocrmypdf.hocrtransform import hocr_parser
+    from ocrmypdf import fpdf_renderer
+    from ocrmypdf.fpdf_renderer import renderer
     hocr_parser.HocrParser = AdmittedHocrParser
+    renderer.Fpdf2PdfRenderer = AdmittedPdfRenderer
+    fpdf_renderer.Fpdf2PdfRenderer = AdmittedPdfRenderer
 
 
 def _letters(value: str) -> str:

@@ -26,6 +26,7 @@ RENDERER_VERSION = '5.13.0'
 PDF_LIBRARY_VERSION = '10.13.0.post1'
 PDF_SYNTAX_REPAIR_VERSION = 'pikepdf-visible-equivalence-v1'
 PDF_TEXT_LAYER_VALIDATION_VERSION = 'admitted-positioned-sequence-v1'
+TEXT_LAYER_ASSEMBLY_VERSION = 'accepted-positioned-hocr-exact-unicode-v3'
 OFFLINE_FAILURE_DIAGNOSTICS_VERSION = 'bounded-offline-failure-v1'
 
 
@@ -62,7 +63,6 @@ def offline_failure(scratch: Path, returncode: int) -> PreparationError:
 def ocr_stack_manifest(engine: dict) -> dict:
     """Bind recognition behavior, not just the marketing parser version."""
     from .parser_version import DETERMINISTIC_PARSER_VERSION
-    from .cleanup_ocr_plugin import TEXT_LAYER_ASSEMBLY_VERSION
     root = Path(__file__).parent
     components = {}
     for name in ('ocr_regions.py', 'rendered_tables.py', 'cleanup_ocr_plugin.py', 'capture_cleanup.py'):
