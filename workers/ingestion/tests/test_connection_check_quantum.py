@@ -10,8 +10,8 @@ def result(outcome, reason='connection_verified', retry=None):
 
 
 class ConnectionCheckQuantumTest(unittest.TestCase):
-    def run_quantum(self, check, clock=lambda:1000):
-        with patch.dict(os.environ,{'TOPOMARE_WORK_QUANTUM_SECONDS':'180'}), \
+    def run_quantum(self, check, clock=lambda:1000, *, quantum=180):
+        with patch.dict(os.environ,{'TOPOMARE_WORK_QUANTUM_SECONDS':str(quantum)}), \
                 patch.object(agent_broker,'run_connection_check',side_effect=check), \
                 patch.object(agent_broker.time,'monotonic',side_effect=clock):
             return agent_broker.run_connection_checks()
@@ -37,6 +37,19 @@ class ConnectionCheckQuantumTest(unittest.TestCase):
             return result('completed')
         self.assertEqual(self.run_quantum(check,lambda:now[0])['outcome'],'progressed')
         self.assertEqual(calls,[170])
+
+    def test_minimum_quantum_claims_work_despite_startup_time(self):
+        now=[1000]
+        calls=[]
+        def clock():
+            now[0]+=0.01
+            return now[0]
+        def check(*,timeout_seconds):
+            calls.append(timeout_seconds)
+            now[0]+=40
+            return result('completed')
+        self.assertEqual(self.run_quantum(check,clock,quantum=60)['outcome'],'progressed')
+        self.assertEqual(calls,[49])
 
     def test_empty_or_unavailable_queue_exits_without_polling(self):
         calls=[]

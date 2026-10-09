@@ -413,13 +413,14 @@ def run_connection_checks() -> dict[str,Any]:
     if not 60<=quantum<=180:
         raise ValueError('Invalid connection-check quantum')
     deadline=time.monotonic()+quantum
+    minimum_call_seconds=min(60,quantum//2)
     attempted=0
     blocked=None
     drained=False
     # A finite item bound also protects against a continuously growing queue.
     for _ in range(32):
         remaining=int(deadline-time.monotonic())-10
-        if remaining<min(60,quantum-10):
+        if remaining<minimum_call_seconds:
             break
         result=run_connection_check(timeout_seconds=min(180,remaining))
         if result['outcome']=='idle':
