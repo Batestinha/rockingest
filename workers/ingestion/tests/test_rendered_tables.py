@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from copy import deepcopy
 
 from climbing_ingest_worker.parsers import PageArtifact
 from climbing_ingest_worker.rendered_tables import (
@@ -65,6 +66,23 @@ class RenderedTableExtractionTest(unittest.TestCase):
                 sparse_text_line_threshold=24,
             )
         )
+
+    def test_generated_html_print_does_not_repeat_table_ocr_but_preserves_source_assets(self):
+        page = self.page("Nome Grau\n" + "History of routes graded 6a 6b 6c 7a\n" * 131)
+        page.artifact.update({"mode": "http_ssr_dom", "textBlocks": [{"text": page.text_content}],
+            "imageRegions": [{"archiveStoragePath": "blobs/sha256/aa/" + "a" * 64, "sha256": "a" * 64}],
+            "webSnapshot": {"visualEvidenceKind": "source_derived",
+                            "visualEvidence": {"renderer": "captured-html-print-v1"}}})
+        before = deepcopy(page.artifact)
+        self.assertFalse(should_extract_rendered_tables(page, [], sparse_text_line_threshold=24))
+        self.assertEqual(page.artifact, before)
+        # Independent screenshots and scanned PDFs still need their pixel-based
+        # table extraction, even when the accompanying text looks like HTML.
+        page.artifact["webSnapshot"]["visualEvidenceKind"] = "captured_screenshot"
+        self.assertTrue(should_extract_rendered_tables(page, [], sparse_text_line_threshold=24))
+        page.artifact["webSnapshot"]["visualEvidenceKind"] = "source_derived"
+        page.artifact["mode"] = "pdf"
+        self.assertTrue(should_extract_rendered_tables(page, [], sparse_text_line_threshold=24))
 
     def test_adds_tables_and_summary_to_page_artifact(self) -> None:
         page = with_rendered_tables(

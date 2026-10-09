@@ -66,6 +66,17 @@ def should_extract_rendered_tables(
     if not page.image_storage_path:
         return False
 
+    web = page.artifact.get("webSnapshot", {})
+    if (page.artifact.get("mode") == "http_ssr_dom"
+            and web.get("visualEvidenceKind") == "source_derived"
+            and (web.get("visualEvidence") or {}).get("renderer") == "captured-html-print-v1"):
+        # This image is our print of the captured semantic HTML. Its text and
+        # tables have already been parsed from that exact HTML. Re-OCRing the
+        # entire print (including all four rotations of long articles) adds
+        # no independent evidence and can exceed a worker's time allocation.
+        # Captured original images retain their separate asset/visual workflow.
+        return False
+
     text = page.text_content or ""
     route_candidate_count = sum(
         1
