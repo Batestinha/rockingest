@@ -186,6 +186,12 @@ eligible seconds, and still rejects a true 15-minute eligible stall. Newly
 available verification or presentation work starts its clock when it becomes
 eligible, without inheriting the age of a previously drained queue.
 
+OCR retry coverage replays the exact pixel geometry of Praia da Ursa page 5.
+Retries use the saved integer crop, then verify its original digest and
+transform; normalized-coordinate roundoff cannot enlarge the crop. A failed
+retry remains an outstanding defect until the latest adjudication resolves
+that same region and digest. The historical failure record remains immutable.
+
 Connection-check workers drain ready configurations within the existing
 180-second quantum, with at most 32 sequential checks and a shrinking timeout
 for each provider call. They stop on an empty queue or insufficient remaining

@@ -6,7 +6,7 @@ import io
 from pathlib import Path
 from typing import Any
 
-from .evidence import file_sha256, pixel_box, validate_artifact_size
+from .evidence import file_sha256, pixel_box, validate_artifact_size, validate_bbox
 from .georeference import fit_affine, geographic_geometry
 from .ocr_regions import admit_region, run_recipe
 from .parser_version import DETERMINISTIC_PARSER_VERSION
@@ -89,6 +89,34 @@ def _insert_result(conn: Any, *, run_id: str, page_id: str | None, kind: str, pa
     return str(row["id"])
 
 
+def retry_crop(image: Any, region: dict[str, Any], expected_sha256: str) -> Any:
+    # Normalized coordinates can round an integer edge outward on replay. The
+    # original integer crop and transform are the immutable pixel identity.
+    pixels = region.get('sourcePixelBox')
+    if pixels is None:
+        pixels = pixel_box(region['boundingBox'], image.width, image.height)
+    if (not isinstance(pixels, (list, tuple)) or len(pixels) != 4
+            or any(type(value) is not int for value in pixels)
+            or not 0 <= pixels[0] < pixels[2] <= image.width
+            or not 0 <= pixels[1] < pixels[3] <= image.height):
+        raise ValueError('OCR retry requires bounded integer source pixels')
+    box = validate_bbox(region['boundingBox'])
+    coordinates = [box['x'] * image.width, box['y'] * image.height,
+                   (box['x'] + box['width']) * image.width, (box['y'] + box['height']) * image.height]
+    padding = [coordinates[0] - pixels[0], coordinates[1] - pixels[1],
+               pixels[2] - coordinates[2], pixels[3] - coordinates[3]]
+    if any(not -1e-6 <= value <= 1 + 1e-6 for value in padding):
+        raise ValueError('OCR retry locator differs from its exact source crop')
+    if region.get('sourceToCrop', [1, 0, -pixels[0], 0, 1, -pixels[1]]) != [1, 0, -pixels[0], 0, 1, -pixels[1]]:
+        raise ValueError('OCR retry transform differs from its exact source crop')
+    crop = image.crop(pixels)
+    buffer = io.BytesIO()
+    crop.save(buffer, format='PNG')
+    if hashlib.sha256(buffer.getvalue()).hexdigest() != expected_sha256:
+        raise ValueError('OCR retry source crop digest changed')
+    return crop
+
+
 def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, Any]:
     from PIL import Image
     from psycopg.types.json import Jsonb
@@ -124,11 +152,7 @@ def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, 
             or row["receipt_effective_recipe"] != effective["effectiveRecipe"]):
         raise ValueError("stale_or_changed_improvement_receipt")
     with Image.open(path) as image:
-        crop = image.crop(pixel_box(region["boundingBox"], image.width, image.height))
-        buffer = io.BytesIO()
-        crop.save(buffer, format="PNG")
-        if hashlib.sha256(buffer.getvalue()).hexdigest() != row["crop_sha256"]:
-            raise ValueError("OCR retry source crop digest changed")
+        crop = retry_crop(image, region, row['crop_sha256'])
         hypothesis = run_recipe(crop, region["adjudication"]["recipe"])
         region["hypotheses"] = [*region["hypotheses"], hypothesis]
         if region.get("role") == "table":

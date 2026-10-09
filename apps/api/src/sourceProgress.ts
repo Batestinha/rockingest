@@ -252,6 +252,13 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
       FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id WHERE p.ingestion_run_id=$1 AND j.state<>'succeeded'
     UNION ALL SELECT 'Text recovery',j.state,j.error_code,NULL::timestamptz,j.created_at FROM ocr_retry_jobs j JOIN ocr_adjudications a ON a.id=j.adjudication_id
       WHERE a.ingestion_run_id=$1 AND j.state<>'succeeded'
+        AND NOT(j.state='failed' AND EXISTS(SELECT 1 FROM ocr_adjudications resolved
+          WHERE resolved.ingestion_run_id=a.ingestion_run_id AND resolved.source_page_id=a.source_page_id
+            AND resolved.region_id=a.region_id AND resolved.crop_sha256=a.crop_sha256
+            AND resolved.sequence>a.sequence AND resolved.action<>'retry_with_recipe'
+            AND resolved.sequence=(SELECT max(latest.sequence) FROM ocr_adjudications latest
+              WHERE latest.ingestion_run_id=a.ingestion_run_id AND latest.source_page_id=a.source_page_id
+                AND latest.region_id=a.region_id)))
     UNION ALL SELECT 'Fact corrections',j.state,j.error_code,j.next_retry_at,j.created_at FROM fact_correction_jobs j JOIN fact_decisions d ON d.id=j.decision_id
       WHERE d.ingestion_run_id=$1 AND j.state NOT IN('succeeded','cancelled')
     UNION ALL SELECT 'Linked evidence',state,error_code,available_at,created_at FROM qr_capture_requests WHERE ingestion_run_id=$1 AND state<>'succeeded'

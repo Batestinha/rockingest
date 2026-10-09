@@ -321,7 +321,7 @@ class Stack:
                     'rockingest_qualification_template', 'rockingest_unattended_final')
         self.run('evidence-recovery-database', self.args.worker_image,
             ['python', '-m', 'unittest', '-v', 'workers/ingestion/tests/test_page_presentation.py',
-             'workers/ingestion/tests/test_asset_quantum.py'],
+             'workers/ingestion/tests/test_asset_quantum.py', 'workers/ingestion/tests/test_ocr_retry_crop.py'],
             env={'PRESENTATION_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_unattended_final',
                  'ASSET_QUANTUM_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_unattended_final',
                  'TOPO_QA_DISPOSABLE': '1'}, memory='512m', timeout=240, require_no_skips=True)

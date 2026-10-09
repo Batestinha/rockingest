@@ -76,3 +76,44 @@ test('durable image checkpoints advance progress without completing the current 
       'A new unpresented page must not inherit the old timestamp of a previously drained presentation queue');
   }finally{await db.query('ROLLBACK');await db.end();}
 });
+
+test('a failed OCR retry stays visible until a later final adjudication resolves the exact crop', {skip:!url},async()=>{
+  assert.equal(new URL(url!).pathname,'/rockingest_soak_test');
+  assert.equal(process.env.TOPO_QA_DISPOSABLE,'1');
+  const db=new pg.Client({connectionString:url});await db.connect();await db.query('BEGIN');
+  try{
+    const document=randomUUID(),run=randomUUID(),page=randomUUID(),workspaceId=randomUUID(),crop='e'.repeat(64);
+    await db.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
+      VALUES($1,'OCR retry regression.png','image/png',$2,$3)`,[document,document.replaceAll('-','').repeat(2),'/isolated/'+document]);
+    await db.query(`INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number)
+      VALUES($1,$2,'completed',1,2)`,[run,document]);
+    await db.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number)
+      VALUES($1,$2,$3,1)`,[page,document,run]);
+    await db.query('INSERT INTO workspace_documents(id) VALUES($1)',[workspaceId]);
+    const generation=(await db.query(`INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_source_document_id)
+      VALUES($1,1,'provisional',$2) RETURNING id`,[workspaceId,document])).rows[0].id;
+    const attempt=(await db.query(`INSERT INTO quality_attempts(generation_id,source_page_id,region_id,ordinal,effective_fingerprint,effective_input,state)
+      VALUES($1,$2,'retained-region',1,$3,'{}','testing') RETURNING id`,[generation,page,crop])).rows[0].id;
+    async function adjudicate(sequence:number,action:string,digest=crop){
+      const review=(await db.query(`INSERT INTO llm_runtime_reviews(ingestion_run_id,source_document_id,source_page_id,provider,prompt_version,status)
+        VALUES($1,$2,$3,'codex','fixture','reviewed') RETURNING id`,[run,document,page])).rows[0].id;
+      return (await db.query(`INSERT INTO ocr_adjudications(ingestion_run_id,source_document_id,source_page_id,region_id,runtime_review_id,sequence,action,crop_sha256,payload)
+        VALUES($1,$2,$3,'retained-region',$4,$5,$6,$7,'{}') RETURNING id`,[run,document,page,review,sequence,action,digest])).rows[0].id;
+    }
+    const initial=await adjudicate(1,'retry_with_recipe');
+    const failed=(await db.query(`INSERT INTO ocr_retry_jobs(adjudication_id,quality_attempt_id,state,error_code,completed_at)
+      VALUES($1,$2,'failed','evidence_computation_invalid',now()) RETURNING id`,[initial,attempt])).rows[0].id;
+    const workspace={sourceId:document,documentId:document,runId:run,processing:true,activity:'Reviewing source',subjects:[]} as unknown as FactWorkspace;
+    const remains=async()=> (await sourceProgress(db,workspace,'file')).remaining.some(row=>row.stage==='Text recovery');
+    assert.equal(await remains(),true);
+    await adjudicate(2,'retry_with_recipe');assert.equal(await remains(),true,'Another attempt is still work');
+    await adjudicate(3,'retain','f'.repeat(64));assert.equal(await remains(),true,'A different crop cannot resolve the failure');
+    await adjudicate(4,'retain');assert.equal(await remains(),false);
+    const progress=await sourceProgress(db,workspace,'file');
+    assert.equal(progress.issues.some(issue=>issue.stage==='Text recovery'),false);
+    assert.equal(progress.automatedComplete,false,'Resolving OCR does not waive other automated obligations');
+    assert.equal((await db.query('SELECT state FROM ocr_retry_jobs WHERE id=$1',[failed])).rows[0].state,'failed',
+      'The historical failure remains immutable');
+    await adjudicate(5,'retry_with_recipe');assert.equal(await remains(),true,'A later retry reopens the obligation');
+  }finally{await db.query('ROLLBACK');await db.end();}
+});
