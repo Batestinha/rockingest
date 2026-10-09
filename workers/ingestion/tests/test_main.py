@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from climbing_ingest_worker.db import IngestionJob
 from climbing_ingest_worker.main import process_job, run_loop, source_file_sha256
 from climbing_ingest_worker.parsers import PageArtifact
+from climbing_ingest_worker.source_asset_storage import AssetPromotionYield
 
 
 class _CheckpointDatabase:
@@ -52,6 +53,28 @@ class _CheckpointDatabase:
 
 
 class SourceEvidenceTest(unittest.TestCase):
+    def test_partial_page_images_checkpoint_same_page_without_review_or_completion(self):
+        from climbing_ingest_worker.parsers import WEB_SNAPSHOT_MEDIA_TYPE
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'source.web-snapshot.zip'
+            source.write_bytes(b'immutable source')
+            job = IngestionJob('run', 'document', str(source), WEB_SNAPSHOT_MEDIA_TYPE, source.name)
+            page = PageArtifact(75, 1200, 10200, None, '', {})
+            job = IngestionJob(**{**job.__dict__, 'next_page_number': 75})
+            config = SimpleNamespace(storage_dir=Path(tmp), work_quantum_seconds=120, poll_interval_seconds=1)
+            db = _CheckpointDatabase()
+            with (patch('climbing_ingest_worker.main.get_config', return_value=config),
+                  patch('climbing_ingest_worker.main.web_snapshot_page_count', return_value=121),
+                  patch('climbing_ingest_worker.main.iter_document_pages', return_value=iter([page])),
+                  patch('climbing_ingest_worker.main.extract_candidates', return_value=[]),
+                  patch('climbing_ingest_worker.main.promote_page_assets', side_effect=AssetPromotionYield(12)),
+                  patch('climbing_ingest_worker.main.triage_page_for_runtime_review') as review):
+                self.assertFalse(process_job(db, job))
+            self.assertEqual(db.checkpoints, [(75, 121)])
+            self.assertTrue(db.yielded)
+            self.assertFalse(db.completed)
+            review.assert_not_called()
+
     def test_run_once_reports_failure_to_scheduler_after_recording_failed_extraction(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "guide.pdf"

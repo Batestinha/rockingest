@@ -16,7 +16,7 @@ from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .parsers import WEB_SNAPSHOT_MEDIA_TYPE, iter_document_pages, native_pdf_page_count, web_snapshot_page_count
 from .io_budget import EvidenceIoBudget
 from .source_verification import assert_source_file_identity, verify_ingestion_source
-from .source_asset_storage import promote_page_assets
+from .source_asset_storage import AssetPromotionYield, promote_page_assets
 from .evidence_computation import next_computation, process_computation, requeue_interrupted_computations
 from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
 from .worker_result import emit_result
@@ -196,7 +196,24 @@ def process_job(db: Database, job: IngestionJob) -> bool:
                 artifact_type="ocr_region_set_v2", extractor_name="region-grounded-ocr",
                 extractor_version=DETERMINISTIC_PARSER_VERSION,
                 payload={**artifact.artifact["ocrRegionSet"], "sourcePageId": page_id})
-        assets = promote_page_assets(db, job=job, page=artifact, storage_dir=config.storage_dir, io_budget=io_budget)
+        try:
+            assets = promote_page_assets(db, job=job, page=artifact, storage_dir=config.storage_dir,
+                                         io_budget=io_budget, deadline=quantum_deadline - 30)
+        except AssetPromotionYield as progress:
+            assert_source_file_identity(source_path, source_identity)
+            # The page is not complete until every source image, candidate and
+            # review job is retained. Resume this same immutable page.
+            db.checkpoint_job(job, next_page_number=artifact.page_number, page_count=total_page_count)
+            db.yield_job(job)
+            db.write_campaign_event(job=job, source_page_id=page_id,
+                event_type="ingestion_run_checkpointed", phase="parser", status="queued",
+                message=f"Retained source images while processing page {artifact.page_number}.",
+                payload={"nextPageNumber": artifact.page_number, "pageCount": total_page_count,
+                         "retainedAssetCount": progress.completed_assets,
+                         "reason": "source_asset_quantum_complete"})
+            logger.info("Checkpointed ingestion run %s within page %s after %s source images",
+                        job.run_id, artifact.page_number, progress.completed_assets)
+            return False
         if assets:
             db.write_extraction_artifact(job=job, source_page_id=page_id,
                 artifact_type="source_asset_set_v1", extractor_name="lossless-source-crop",

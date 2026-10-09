@@ -5,6 +5,7 @@ import os
 import hashlib
 import io
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Mapping
@@ -17,6 +18,14 @@ MAX_ASSET_PIXELS = 25_000_000
 MAX_ASSET_BYTES = 64 * 1024 * 1024
 MAX_CAPTURED_RASTER_PIXELS = 40_000_000
 CAPTURED_TILE_EDGE = 3584
+
+
+class AssetPromotionYield(Exception):
+    """A durable image boundary allows this page to resume in another quantum."""
+
+    def __init__(self, completed_assets: int) -> None:
+        super().__init__("Source image promotion reached its work quantum")
+        self.completed_assets = completed_assets
 
 
 def captured_pixel_boxes(width: int, height: int) -> list[tuple[int, int, int, int]]:
@@ -176,12 +185,14 @@ def _reused_captured_crop(db: Any, *, job: Any, page_id: str, original_sha256: s
 
 
 def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
-                        io_budget: EvidenceIoBudget | None = None) -> list[dict[str, Any]]:
+                        io_budget: EvidenceIoBudget | None = None,
+                        deadline: float | None = None) -> list[dict[str, Any]]:
     from PIL import Image
 
     if not page.source_page_id:
         return []
-    results = promote_captured_assets(db, job=job, page=page, storage_dir=storage_dir, io_budget=io_budget)
+    results = promote_captured_assets(db, job=job, page=page, storage_dir=storage_dir,
+                                     io_budget=io_budget, deadline=deadline)
     if not page.image_storage_path:
         return results
     source_path = Path(page.image_storage_path)
@@ -242,7 +253,8 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
 
 
 def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
-                           io_budget: EvidenceIoBudget | None = None) -> list[dict[str, Any]]:
+                           io_budget: EvidenceIoBudget | None = None,
+                           deadline: float | None = None) -> list[dict[str, Any]]:
     """Promote verified captured image bytes without refetching a live URL."""
     from PIL import Image
     from .parsers import WEB_SNAPSHOT_MEDIA_TYPE, _safe_zip_entry_name
@@ -312,4 +324,9 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                     crop = _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir, io_budget=io_budget)
                     results.append(persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
                         original_sha256=digest, source_locator=locator, asset_type="captured_image"))
+                    # Yield only after newly persisted evidence. Reused assets
+                    # still receive their exact byte/identity checks, but must
+                    # not consume every retry without reaching new work.
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise AssetPromotionYield(len(results))
     return results

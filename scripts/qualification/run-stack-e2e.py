@@ -310,6 +310,15 @@ class Stack:
         self.run('worker-database', self.args.worker_image,
             ['python', '-m', 'unittest', 'discover', '-s', '/app/workers/ingestion/tests', '-p', '*postgres.py'],
             env=aliases, network=f'container:{self.db}', memory='1536m', timeout=600, require_no_skips=True)
+        self.docker('exec', self.db, 'dropdb', '-U', 'climbing', '--force', 'rockingest_unattended_final')
+        self.docker('exec', self.db, 'createdb', '-U', 'climbing', '-T',
+                    'rockingest_qualification_template', 'rockingest_unattended_final')
+        self.run('evidence-recovery-database', self.args.worker_image,
+            ['python', '-m', 'unittest', '-v', 'workers/ingestion/tests/test_page_presentation.py',
+             'workers/ingestion/tests/test_asset_quantum.py'],
+            env={'PRESENTATION_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_unattended_final',
+                 'ASSET_QUANTUM_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_unattended_final',
+                 'TOPO_QA_DISPOSABLE': '1'}, memory='512m', timeout=240, require_no_skips=True)
         self.reset_native()
         self.docker('exec',self.db,'createdb','-U','climbing','rockingest_activity_test')
         self.run('capture-database',self.args.capture_image,
