@@ -13,6 +13,21 @@ export interface CodexJob {
 
 type Queryable = Pick<Pool | PoolClient, "query">;
 
+// Keep the Python page-review consumer and native queue helpers fair between
+// sources. Immutable start receipts retain dispatch history after interruption.
+const REVIEW_DISPATCH_CTE_SQL = `WITH review_dispatch AS MATERIALIZED (
+  SELECT p.ingestion_run_id,max(e.occurred_at) AS last_started
+  FROM codex_runtime_events e JOIN codex_jobs served ON served.id=e.job_id
+  JOIN source_pages p ON p.id=served.resource_id
+  WHERE e.workload='runtime_review' AND e.event_type='start'
+    AND served.workload='runtime_review' AND served.resource_type='source_page'
+  GROUP BY p.ingestion_run_id
+)`;
+const REVIEW_DISPATCH_ORDER_SQL = `CASE WHEN workload='runtime_review' AND resource_type='source_page' THEN
+  (SELECT last_started FROM review_dispatch WHERE ingestion_run_id=(
+    SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id))
+  END ASC NULLS FIRST, available_at ASC, created_at ASC, id ASC`;
+
 // Both claim and peek use the database authority so a failed review or pending
 // targeted re-OCR cannot release candidate work prematurely.
 export const CODEX_ADJUDICATION_GATE_SQL = `(
@@ -162,11 +177,12 @@ export async function nextCodexJobId(database: Queryable, workload: CodexWorkloa
   );
   const result = await database.query<{ id: string }>(
     `
+      ${REVIEW_DISPATCH_CTE_SQL}
       SELECT id::text
       FROM codex_jobs
       WHERE workload = $1 AND state = 'queued' AND available_at <= now()
         AND ${CODEX_ADJUDICATION_GATE_SQL}
-      ORDER BY available_at ASC, created_at ASC, id ASC
+      ORDER BY ${REVIEW_DISPATCH_ORDER_SQL}
       LIMIT 1
     `,
     [workload]
@@ -187,12 +203,13 @@ export async function claimCodexJob(database: Pool, workload: CodexWorkload): Pr
       input: unknown;
     }>(
       `
+        ${REVIEW_DISPATCH_CTE_SQL}
         SELECT id::text, workload, resource_type AS "resourceType", resource_id::text AS "resourceId",
                attempt_count AS "attemptCount", input_json AS input
         FROM codex_jobs
         WHERE workload = $1 AND state = 'queued' AND available_at <= now()
           AND ${CODEX_ADJUDICATION_GATE_SQL}
-        ORDER BY available_at ASC, created_at ASC, id ASC
+        ORDER BY ${REVIEW_DISPATCH_ORDER_SQL}
         FOR UPDATE SKIP LOCKED
         LIMIT 1
       `,

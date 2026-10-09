@@ -7,6 +7,21 @@ from typing import Any, Literal, Mapping
 from uuid import UUID
 
 CodexWorkload = Literal["runtime_review", "candidate_review", "targeted_repair", "parser_patch"]
+# Arrival order within a source remains stable. Across sources, a website's
+# hundreds of page jobs must not consume every review slot before a later PDF.
+# Start receipts survive interruption recovery, which clears job.started_at.
+REVIEW_DISPATCH_CTE_SQL = """WITH review_dispatch AS MATERIALIZED (
+  SELECT p.ingestion_run_id,max(e.occurred_at) AS last_started
+  FROM codex_runtime_events e JOIN codex_jobs served ON served.id=e.job_id
+  JOIN source_pages p ON p.id=served.resource_id
+  WHERE e.workload='runtime_review' AND e.event_type='start'
+    AND served.workload='runtime_review' AND served.resource_type='source_page'
+  GROUP BY p.ingestion_run_id
+)"""
+REVIEW_DISPATCH_ORDER_SQL = """CASE WHEN workload='runtime_review' AND resource_type='source_page' THEN
+  (SELECT last_started FROM review_dispatch WHERE ingestion_run_id=(
+    SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id))
+  END ASC NULLS FIRST, available_at ASC, created_at ASC, id ASC"""
 ADJUDICATION_GATE_SQL = """(
   rockingest_automation_allowed()
   AND (workload NOT IN('runtime_review','candidate_review','targeted_repair','parser_patch') OR
@@ -190,6 +205,7 @@ def next_job_id(database_url: str, workload: CodexWorkload, *, source_document_i
             )
             row = conn.execute(
                 f"""
+                {REVIEW_DISPATCH_CTE_SQL}
                 SELECT id::text
                 FROM codex_jobs
                 WHERE workload = %s
@@ -197,7 +213,7 @@ def next_job_id(database_url: str, workload: CodexWorkload, *, source_document_i
                   AND available_at <= now()
                   AND {ADJUDICATION_GATE_SQL}
                   {scope_sql}
-                ORDER BY available_at ASC, created_at ASC, id ASC
+                ORDER BY {REVIEW_DISPATCH_ORDER_SQL}
                 LIMIT 1
                 """,
                 [workload, *scope_values],
@@ -307,6 +323,7 @@ def claim_job(database_url: str, workload: CodexWorkload, *, source_document_id:
         with conn.transaction():
             row = conn.execute(
                 f"""
+                {REVIEW_DISPATCH_CTE_SQL}
                 SELECT id, workload, resource_type, resource_id, attempt_count, input_json
                 FROM codex_jobs
                 WHERE workload = %s
@@ -314,7 +331,7 @@ def claim_job(database_url: str, workload: CodexWorkload, *, source_document_id:
                   AND available_at <= now()
                   AND {ADJUDICATION_GATE_SQL}
                   {scope_sql}
-                ORDER BY available_at ASC, created_at ASC, id ASC
+                ORDER BY {REVIEW_DISPATCH_ORDER_SQL}
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
                 """,

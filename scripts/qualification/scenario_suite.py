@@ -9,7 +9,7 @@ REQUIRED = {
         'capture-contracts', 'platform-contracts', 'scheduler-starvation-negative-control',
         'stalled-at-27-negative-control'},
     'database': {'runtime-roles', 'migration-ledger', 'migrate-current', 'reconcile-runtime-access',
-        'worker-database', 'evidence-recovery-database', 'capture-database', 'api-database', 'operational-database', 'export-boundary'},
+        'worker-database', 'review-source-fairness', 'evidence-recovery-database', 'capture-database', 'api-database', 'operational-database', 'export-boundary'},
     'journey': {'browser-intake', 'capture-relevance', 'preparation-checkpoint', 'native-canary',
         'zero-automated-work', 'browser-review', 'approved-delivery', 'backup-restore'},
     'providers': {'browser-intake', 'provider-unavailable', 'visible-progress-and-blockers',
