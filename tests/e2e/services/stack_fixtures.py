@@ -14,6 +14,14 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path('/fixtures')
 ROUTES = [('1', 'Moonlit Arete', '6a'), ('2', 'Sunlit Slab', '6b')]
+# One dense climbing page crosses the production eight-evidence-item review
+# boundary. All other pages retain the small fixture for bounded soak cost.
+DENSE_WEB_ROUTES = ROUTES + [
+    ('3', 'Granite Gate', '6c'), ('4', 'Ocean Traverse', '7a'),
+    ('5', 'West Ridge', '5c'), ('6', 'Salt Corner', '6a+'),
+    ('7', 'Tidal Crack', '6b+'), ('8', 'Wind Wall', '7b'),
+    ('9', 'Harbour Steps', '5b'), ('10', 'Evening Pillar', '6c+'),
+]
 HEADERS = ['No.', 'Name', 'Grade', 'Style', 'Type', 'Sub Sector']
 SOAK = os.environ.get('QUALIFICATION_SOAK_REPLAY') == '1'
 WEB_PAGES = 121 if SOAK else 2
@@ -74,7 +82,8 @@ def document(path):
     if path not in ['/guide', '/sector'] + [f'/sector-{n:03d}' for n in range(3, WEB_PAGES+1)]:
         return None
     rows = ''.join('<tr>' + ''.join(f'<td>{cell}</td>' for cell in
-        [label, name, grade, 'Sport', 'Single', 'TEST CRAG']) + '</tr>' for label, name, grade in ROUTES)
+        [label, name, grade, 'Sport', 'Single', 'TEST CRAG']) + '</tr>'
+        for label, name, grade in (DENSE_WEB_ROUTES if path == '/guide' else ROUTES))
     table = '<table><thead><tr>' + ''.join(f'<th>{h}</th>' for h in HEADERS) + '</tr></thead><tbody>' + rows + '</tbody></table>'
     downloads = ''.join(f'<a href="/{name}">Download the climbing topo and route list: {name}</a>' for name, _ in PDFS[1:])
     html = f'''<!doctype html><html lang="en"><head><title>Qualification climbing guide</title></head>
@@ -113,7 +122,7 @@ def provider(payload):
         if 'candidates' in context:
             decisions = []
             for candidate in context['candidates']:
-                expected={name for _,name,_ in ROUTES}|{f'TEST CRAG {number}' for number in range(1,58)}
+                expected={name for _,name,_ in DENSE_WEB_ROUTES}|{f'TEST CRAG {number}' for number in range(1,58)}
                 assert candidate['displayName'] in expected,repr(candidate['displayName'])
                 assert any(candidate['displayName'] in (cite.get('sourceText') or '') for cite in candidate['sourceCitations']),repr(candidate['sourceCitations'])
                 decisions.append({'candidateId': candidate['id'], 'decision': 'approved',
@@ -158,8 +167,9 @@ def provider(payload):
                for region in context['imageRegions']]
     semantics = [{'sourceUnitKey': unit['key'], 'contextKind': 'none', 'notes': []} for unit in context.get('textUnits', [])]
     web = bool(context.get('sourceUrl'))
+    page_routes = DENSE_WEB_ROUTES if web and context['pageNumber'] == 1 else ROUTES
     def fields(index):
-        label, name, grade = ROUTES[index]
+        label, name, grade = page_routes[index]
         if web:
             return {'areaName': 'TEST CRAG', 'sectorName': 'TEST CRAG', 'sourceScope': '',
                 'sourceColumns': [{'columnIndex': i, 'header': h, 'rawValue': v} for i, (h, v) in enumerate(zip(
@@ -170,13 +180,13 @@ def provider(payload):
             'sectorName': f'TEST CRAG {context["pageNumber"]}', 'safetyWarnings': []}
     if context.get('units') is None:
         result = {'rows': [{'ordinal': i, 'fields': {'routeKind': 'sport_route' if web else 'boulder_problem', **fields(i)}}
-            for i in range(2)], 'headings': ['TEST CRAG','Climbing routes','Climbing topos','Botanical publications'] if web else [f'SECTOR {context["pageNumber"]}: TEST CRAG {context["pageNumber"]}'],
+            for i in range(len(page_routes))], 'headings': ['TEST CRAG','Climbing routes','Climbing topos','Botanical publications'] if web else [f'SECTOR {context["pageNumber"]}: TEST CRAG {context["pageNumber"]}'],
             'notes': [], 'imageRegions': regions}
     else:
         observations = []
         for unit in context['units']:
             if unit['kind'] == 'route_row':
-                index = next(i for i, (_, name, _) in enumerate(ROUTES) if name in unit['rawText'])
+                index = next(i for i, (_, name, _) in enumerate(page_routes) if name in unit['rawText'])
                 observations.append({'sourceUnitKey': unit['key'], 'kind': 'sport_route' if web else 'boulder_problem',
                                      'fields': fields(index)})
             elif unit['kind'] == 'place_heading' and unit.get('fieldHints', {}).get('placeKind'):

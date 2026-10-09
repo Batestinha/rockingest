@@ -410,6 +410,14 @@ class Stack:
             mounts=[f'type=bind,src={source.resolve()},dst=/qualified-source,readonly',
                     f'type=bind,src={source.resolve()}/tests/e2e/asset_manifest.mjs,dst=/verify-assets.mjs,readonly'],
             source_code=False,network='none',memory='192m')
+        registry_sha = hashlib.sha256((source/'packages/core/src/providerRegistry.json').read_bytes()).hexdigest()
+        for role, image, python in [('worker', self.args.worker_image, 'python'),
+                                   ('automation', self.args.automation_image, '/app/.venv/bin/python')]:
+            self.run(role+'-runtime-inputs', image, [python, '-c',
+                'from pathlib import Path; import hashlib; '
+                'from climbing_ingest_worker.native_reasoning import registry; '
+                f'assert hashlib.sha256(Path("/app/providerRegistry.json").read_bytes()).hexdigest()=="{registry_sha}"; '
+                'assert registry()["profiles"]'], network='none', memory='192m', timeout=30)
         self.run('typecheck',self.args.tests_image,
             ['node','--max-old-space-size=1024','node_modules/typescript/bin/tsc','--project','apps/api/tsconfig.json','--noEmit','--incremental','false'],
             network='none',memory='1536m',timeout=120)
@@ -921,8 +929,10 @@ class Stack:
 
     def backup_restore(self,evidence):
         """Restore real source/fact state and bytes to a second empty server."""
-        if self.sql('SELECT count(*) FROM runtime_review_unit_receipts') == '0':
-            raise RuntimeError('Restore qualification requires real completed review-unit receipts')
+        if self.sql('''SELECT count(*) FROM (SELECT source_page_id,input_sha256,manifest_sha256
+                FROM runtime_review_unit_receipts GROUP BY source_page_id,input_sha256,manifest_sha256
+                HAVING count(*)>1) completed_units''') == '0':
+            raise RuntimeError('Restore qualification requires a completed review with multiple saved units')
         dump=self.scratch/'qualification.dump'
         with dump.open('wb') as output:
             self.docker('exec',self.db,'pg_dump','-U','climbing','-Fc','climbing_guide_ingest',stdout=output)

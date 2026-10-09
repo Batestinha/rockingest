@@ -81,8 +81,10 @@ try{
       assert.equal(Object.values(jobs).reduce((sum,job)=>sum+job.foreground.queued+job.foreground.active+
         job.foreground.blocked+job.background.queued+job.background.active+job.background.blocked,0),0,
         '100% requires no technical jobs, including blocked work');
-      const revisions=(await db.query(`SELECT DISTINCT ON(source_document_id) source_document_id,records,source_units
-        FROM topo_record_revisions ORDER BY source_document_id,created_at DESC,id DESC`)).rows;
+      const revisions=(await db.query(`SELECT DISTINCT ON(r.source_document_id) r.source_document_id,r.records,r.source_units,d.media_type
+        FROM topo_record_revisions r JOIN source_documents d ON d.id=r.source_document_id
+        ORDER BY r.source_document_id,r.created_at DESC,r.id DESC`)).rows;
+      const pageNumbers=new Map((await db.query('SELECT id,page_number FROM source_pages')).rows.map(row=>[row.id,row.page_number]));
       assert.equal(revisions.length,1+Object.keys(expected.pdfs).length,'both roots and all relevant linked topos');
       let routes=0;
       for(const revision of revisions){
@@ -94,10 +96,16 @@ try{
           byPage.get(page).push([record.fields.name,record.fields.grade]);routes++;
         }
         assert.ok(byPage.size>0,'completion cannot be obtained by dropping all climbing facts');
-        for(const actual of byPage.values())assert.deepEqual(actual.sort(),[['Moonlit Arete','6a'],['Sunlit Slab','6b']],
-          'every printed route and grade agrees with the independent fixture gold');
+        for(const [page,actual] of byPage){
+          const gold=[['Moonlit Arete','6a'],['Sunlit Slab','6b']];
+          if(revision.media_type!=='application/pdf'&&pageNumbers.get(page)===1)gold.push(
+            ['Granite Gate','6c'],['Ocean Traverse','7a'],['West Ridge','5c'],['Salt Corner','6a+'],
+            ['Tidal Crack','6b+'],['Wind Wall','7b'],['Harbour Steps','5b'],['Evening Pillar','6c+']);
+          assert.deepEqual(actual.sort(),gold.sort(),
+            'every printed route and grade agrees with the independent fixture gold');
+        }
       }
-      assert.equal(routes,2*(expected.website+Object.values(expected.pdfs).reduce((a,b)=>a+b,0)),
+      assert.equal(routes,8+2*(expected.website+Object.values(expected.pdfs).reduce((a,b)=>a+b,0)),
         'every expected source page retains both printed routes');
       break;
     }

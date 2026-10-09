@@ -5,7 +5,8 @@ from scenario_policy import zero_automated_work
 SCENARIOS = ('contracts', 'database', 'journey', 'providers', 'scheduler', 'retained-pdfs')
 STACK_SCENARIOS = SCENARIOS[2:]
 REQUIRED = {
-    'contracts': {'native-compose', 'native-scratch-constraints', 'compiled-assets-match', 'typecheck', 'web-typecheck',
+    'contracts': {'native-compose', 'native-scratch-constraints', 'compiled-assets-match',
+        'worker-runtime-inputs', 'automation-runtime-inputs', 'typecheck', 'web-typecheck',
         'core-contracts', 'web-contracts', 'api-contracts', 'worker-contracts', 'prepared-text-fidelity', 'review-execution-budget', 'durable-progress',
         'capture-contracts', 'platform-contracts', 'scheduler-starvation-negative-control',
         'stalled-at-27-negative-control'},
