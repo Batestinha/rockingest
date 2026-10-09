@@ -136,7 +136,7 @@ with a finite expiry; durable-progress stalls are never allowlisted.
                 counters.append(('Extraction', extracted, 'guide-processing', 'completed'))
             if verified < extracted:
                 counters.append(('Fact checks', verified, 'content-review', 'completed'))
-            if progress['presentation']['completed'] < verified:
+            if progress['presentation']['completed'] < extracted:
                 counters.append(('Evidence presentation', progress['presentation']['completed'], 'guide-processing', 'completed'))
             if (capture['state'] == 'complete' and extracted == progress['extraction']['total'] and
                     verified == extracted and progress['presentation']['completed'] == verified):
@@ -169,9 +169,16 @@ with a finite expiry; durable-progress stalls are never allowlisted.
                 state, _ = admission(observation, {activity})
                 external = any(i['stage'] == stage and i['kind'] == 'external' for i in issues)
                 waiting = state == 'capacity' or external
-                stalled = 0 if old is None or old['value'] != value else old['seconds'] + (
+                checkpoint_stage={'Extraction':'PDF processing stages','Fact checks':'Page review units'}.get(stage)
+                checkpoint=max((row.get('updatedAt') or '' for row in progress.get('stageProgress',[])
+                    if row['stage']==checkpoint_stage),default='')
+                saved_images=(progress.get('sourceImages') or {}).get('saved',0) if stage=='Extraction' else 0
+                changed=old is None or old['value']!=value or checkpoint>old.get('checkpoint','') or saved_images>old.get('savedImages',0)
+                stalled = 0 if changed else old['seconds'] + (
                     elapsed if not waiting and not old['waiting'] else 0)
-                self.stages[key] = {'value': value, 'seconds': stalled, 'waiting': waiting}
+                self.stages[key] = {'value': value, 'seconds': stalled, 'waiting': waiting,
+                    'checkpoint':max(checkpoint,(old or {}).get('checkpoint','')),
+                    'savedImages':max(saved_images,(old or {}).get('savedImages',0))}
                 if stalled >= self.stall_seconds:
                     raise ScenarioFailure('durable_progress_stalled', 'Source stage made no durable progress',
                         source=source['displayName'], stage=stage, eligibleSeconds=stalled, completed=value)

@@ -86,6 +86,28 @@ class BudgetTests(unittest.TestCase):
 
 
 class ProgressOracleTests(unittest.TestCase):
+    def test_saved_phases_and_assets_advance_only_their_own_durable_stage(self):
+        oracle=ProgressOracle(stall_seconds=30,scope={'Extraction'})
+        def checkpoint(now,at,saved=0):
+            sample=observation(now)
+            sample['sources'][0]['progress'].update(stageProgress=[{'stage':'PDF processing stages',
+                'updatedAt':at}],sourceImages={'saved':saved},lastProgressAt=str(now))
+            return sample
+        oracle.observe(checkpoint(1000,'2026-10-09T10:00:00Z'))
+        oracle.observe(checkpoint(1025,'2026-10-09T10:01:00Z'))
+        oracle.observe(checkpoint(1050,'2026-10-09T10:00:00Z',1))
+        oracle.observe(checkpoint(1075,'2026-10-09T10:01:00Z',1))
+        with self.assertRaises(ScenarioFailure) as failure:
+            oracle.observe(checkpoint(1080,'2026-10-09T10:01:00Z',1))
+        self.assertEqual(failure.exception.classification,'durable_progress_stalled')
+
+    def test_missing_provider_does_not_hide_eligible_evidence_presentation(self):
+        oracle=ProgressOracle(stall_seconds=30,scope={'Evidence presentation'})
+        oracle.observe(observation(1000,extracted=1,verified=0))
+        with self.assertRaises(ScenarioFailure) as failure:
+            oracle.observe(observation(1030,extracted=1,verified=0))
+        self.assertEqual(failure.exception.evidence['stage'],'Evidence presentation')
+
     def test_recorded_27_shape_cannot_be_hidden_by_review_progress(self):
         oracle = ProgressOracle(stall_seconds=30)
         oracle.observe(observation(1000))
