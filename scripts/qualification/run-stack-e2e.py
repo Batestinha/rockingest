@@ -290,6 +290,7 @@ class Stack:
             env={'MIGRATION_LEDGER_TEST_DATABASE_URL': self.base_env['DATABASE_URL'], 'MIGRATION_LEDGER_TEST_REQUIRED': '1'},
             timeout=240, require_no_skips=True)
         self.bootstrap_native()
+        self.candidate_worker_startup()
         for database in ['rockingest_unattended_final', 'rockingest_ai_review_test',
                          'rockingest_topo_job_test', 'rockingest_soak_test', 'source_verification_test',
                          'stage_dispatch_test', 'activity_rockingest']:
@@ -370,6 +371,28 @@ class Stack:
                 'TOPO_QA_PDF_FIXTURE': '/fixtures/qualification-topo.pdf', 'TOPO_QA_IMAGE_FIXTURE': '/fixtures/qualification-page.png'},
             mounts=[mount], require_no_skips=True)
         self.reset_native()
+
+    def candidate_worker_startup(self):
+        # The shared fixture environment previously concealed API-only settings
+        # accidentally imported by this production worker. Start its real CLI
+        # with only worker configuration and the restricted database role.
+        self.run('candidate-worker-startup-process', self.args.automation_image,
+            ['/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin',
+             'DATABASE_URL=postgresql://climbing_runtime@db/climbing_guide_ingest',
+             'STORAGE_DIR=/tmp/evidence', 'CODEX_CANDIDATE_AUTOMATION_RUN_ONCE=true',
+             'node', 'apps/api/dist/run-codex-candidate-automation.js'],
+            user='0:0', memory='512m', timeout=90)
+        results=[]
+        for line in (self.root/'candidate-worker-startup-process.log').read_text().splitlines():
+            try:
+                row=json.loads(line)
+                if isinstance(row,dict) and row.get('schemaVersion')=='topomare.worker-result.v1':
+                    results.append(row)
+            except ValueError:
+                pass
+        assert len(results)==1 and results[0]['outcome']=='idle', results
+        self.passed('candidate-worker-startup', nativeEntryPoint=True, workerOutcome='idle',
+            databaseRole='climbing_runtime', apiCredentialsProvided=False)
 
     def unit_checks(self):
         source = Path(self.args.source)

@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
-import {config} from './config.js';
+import {storageConfig} from './storageConfig.js';
 import {openStorageFileInsideRoot} from './routes/documents.js';
 import {evidenceHash,type EvidenceClient} from './evidenceReviewStore.js';
 import {buildWebSourceContext,capturedContentLinks,WEB_REVIEW_RECIPE,type WebSourceContext} from './webSourceContext.js';
@@ -18,7 +18,7 @@ export async function webSourceContext(client:EvidenceClient,runId:string,source
     if(!ref||!p.sourceUrl||!/^blobs\/sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u.test(ref.storagePath??''))continue;
     let handle:Awaited<ReturnType<typeof openStorageFileInsideRoot>>|undefined;
     try{
-      handle=await openStorageFileInsideRoot(config.STORAGE_DIR,join(config.STORAGE_DIR,'web-capture',ref.storagePath));
+      handle=await openStorageFileInsideRoot(storageConfig.STORAGE_DIR,join(storageConfig.STORAGE_DIR,'web-capture',ref.storagePath));
       const stat=await handle.stat();if(!stat.isFile()||stat.size>8*1024*1024)continue;
       const bytes=await handle.readFile();if(createHash('sha256').update(bytes).digest('hex')!==ref.sha256)continue;
       links[p.id]=capturedContentLinks(bytes.toString('utf8'),p.sourceUrl);

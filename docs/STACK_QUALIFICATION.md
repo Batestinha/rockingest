@@ -115,6 +115,11 @@ the scheduler workload and also prevents full qualification. Small cohorts in
 the journey/provider cases are intentional: workload size is qualified by the
 separate scheduler case. Missing private PDF inputs fail their own case.
 
+The database case also starts the compiled candidate-review worker with only
+its own settings and restricted database credential. It must return a native
+idle result on an empty queue without API origins or mutation credentials.
+Shared fixture settings cannot conceal a production worker startup failure.
+
 The suite's `receipt.json` records every case, its receipt path, required checks
 and result. Qualification requires all six cases and their exact required
 checks, identical source digests and image IDs, unchanged source snapshots,

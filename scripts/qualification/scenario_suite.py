@@ -10,7 +10,7 @@ REQUIRED = {
         'core-contracts', 'web-contracts', 'api-contracts', 'worker-contracts', 'prepared-text-fidelity', 'review-execution-budget', 'durable-progress',
         'capture-contracts', 'platform-contracts', 'scheduler-starvation-negative-control',
         'stalled-at-27-negative-control'},
-    'database': {'runtime-roles', 'migration-ledger', 'migrate-current', 'reconcile-runtime-access',
+    'database': {'runtime-roles', 'migration-ledger', 'migrate-current', 'reconcile-runtime-access', 'candidate-worker-startup',
         'worker-database', 'review-source-fairness', 'evidence-recovery-database', 'capture-database', 'api-database', 'operational-database', 'export-boundary'},
     'journey': {'browser-intake', 'capture-relevance', 'preparation-checkpoint', 'native-canary',
         'zero-automated-work', 'browser-review', 'approved-delivery', 'backup-restore'},

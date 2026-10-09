@@ -7,7 +7,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { receiveCapture } from "../captureService.js";
 import { workspaceActorForRequest } from "../workspaceFacade.js";
-import { config } from "../config.js";
+import { storageConfig } from "../storageConfig.js";
 import { pool } from "../db.js";
 import { documentOriginalAvailable } from "../documentDeletion.js";
 import {
@@ -404,7 +404,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
 
     let stagedUpload;
     try {
-      stagedUpload = await stageDocumentUpload(config.STORAGE_DIR, upload);
+      stagedUpload = await stageDocumentUpload(storageConfig.STORAGE_DIR, upload);
     } catch (error) {
       if (error instanceof DocumentUploadError) {
         return reply.code(error.statusCode).send({ error: error.message, code: error.code });
@@ -416,7 +416,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
     try {
       await client.query("BEGIN");
       const actor = workspaceActorForRequest(request);
-      const receipt = await receiveCapture(client, config.STORAGE_DIR, stagedUpload,
+      const receipt = await receiveCapture(client, storageConfig.STORAGE_DIR, stagedUpload,
         actor ? { ownerId: actor.topomareUserId } : {});
       await client.query("COMMIT");
       return reply.code(202).send(receipt);
@@ -622,6 +622,6 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
   app.get("/api/source-pages/:id/image", async (request, reply) => {
     const ParamsSchema = z.object({ id: z.string().uuid() });
     const params = ParamsSchema.parse(request.params);
-    return sendSourcePageImage(pool, config.STORAGE_DIR, params.id, reply);
+    return sendSourcePageImage(pool, storageConfig.STORAGE_DIR, params.id, reply);
   });
 }

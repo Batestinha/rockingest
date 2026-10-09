@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import {aiExtractionReviewReadiness} from './aiExtractionReview.js';
 import { documentSource } from './documentReview.js';
 import { openStorageFileInsideRoot } from './routes/documents.js';
-import { config } from './config.js';
+import { storageConfig } from './storageConfig.js';
 import { TopoExportArtifactSchema } from '@topomare/rockingest-core';
 import { enumerateTopoUnits, extractTopoRecords, independentlyVerifiedPageHashes, pageRecordsSha256, topoPdfLayout, verifyTopoRecords, type TopoIssue, type TopoPage } from './topoRecords.js';
 import {citedImageLabelLinked,citedPrintedRouteLabelLinked,compareTopoPasses,planTopoDiscrepancyRetry,
@@ -18,7 +18,7 @@ type Row = Record<string, any>;
 
 async function readable(path: unknown): Promise<boolean> {
   if(typeof path!=='string'||!path)return false;
-  try {const handle=await openStorageFileInsideRoot(config.STORAGE_DIR,path);await handle.close();return true;}
+  try {const handle=await openStorageFileInsideRoot(storageConfig.STORAGE_DIR,path);await handle.close();return true;}
   catch {return false;}
 }
 async function readableHash(path:unknown,expectedSha256:unknown):Promise<boolean> {
@@ -27,7 +27,7 @@ async function readableHash(path:unknown,expectedSha256:unknown):Promise<boolean
 }
 export async function storageSha256(path:unknown):Promise<string|null> {
   if(typeof path!=='string'||!path)return null;
-  try {const handle=await openStorageFileInsideRoot(config.STORAGE_DIR,path);
+  try {const handle=await openStorageFileInsideRoot(storageConfig.STORAGE_DIR,path);
     const hash=createHash('sha256');
     for await(const chunk of handle.createReadStream({autoClose:true}))hash.update(chunk);
     return hash.digest('hex');
@@ -37,7 +37,7 @@ async function readableImageHash(path:unknown,expectedSha256:unknown):Promise<bo
   if(typeof path!=='string'||typeof expectedSha256!=='string')return false;
   let handle:Awaited<ReturnType<typeof openStorageFileInsideRoot>>|undefined;
   try {
-    handle=await openStorageFileInsideRoot(config.STORAGE_DIR,path);
+    handle=await openStorageFileInsideRoot(storageConfig.STORAGE_DIR,path);
     const stat=await handle.stat();
     if(!stat.isFile()||stat.size<16||stat.size>64*1024*1024)return false;
     const bytes=await handle.readFile();
@@ -95,7 +95,7 @@ export async function currentTopoSource(client: EvidenceClient,id:string,
       if(!page.rawStoragePath)continue;
       let handle:Awaited<ReturnType<typeof openStorageFileInsideRoot>>|undefined;
       try {
-        handle=await openStorageFileInsideRoot(config.STORAGE_DIR,page.rawStoragePath);
+        handle=await openStorageFileInsideRoot(storageConfig.STORAGE_DIR,page.rawStoragePath);
         const stat=await handle.stat();
         if(!stat.isFile()||stat.size>8*1024*1024)continue;
         const bytes=await handle.readFile();
