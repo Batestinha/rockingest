@@ -98,3 +98,28 @@ class AgentReadinessPostgresTest(AgentRuntimePostgresTest):
                 self.assertEqual(call.call_count,1)
             finally:release.set()
             self.assertEqual(first.result(timeout=10)['outcome'],'completed')
+
+    def test_admitted_quantum_drains_ready_checks_but_preserves_future_retries(self):
+        with psycopg.connect(URL) as conn:
+            conn.execute('UPDATE agent_connections SET enabled=false WHERE id=%s',[self.fallback])
+            ids=[]
+            for model,delay in [('claude-opus-4-5',0),('claude-sonnet-4-5',0),('future-check',3600)]:
+                ids.append(conn.execute("""INSERT INTO agent_connection_tests(connection_id,model,reasoning_settings,
+                    registry_version,needs_vision,connection_revision,next_retry_at)
+                    VALUES(%s,%s,'{}','2026-10-06.1',true,1,now()+(%s * interval '1 second')) RETURNING id""",
+                    [self.primary,model,delay]).fetchone()[0])
+        checked=[]
+        def canary(account,model,run_id,settings,vision,revision,timeout):
+            self.assertEqual(account,self.primary)
+            self.assertGreaterEqual(timeout,60)
+            self.assertLessEqual(timeout,170)
+            checked.append(run_id)
+            with psycopg.connect(EXECUTION_URL) as conn:
+                conn.execute("UPDATE agent_connection_tests SET state='succeeded',lease_expires_at=NULL WHERE id=%s",[run_id])
+        with patch.dict(os.environ,{'DATABASE_URL':EXECUTION_URL,'TOPOMARE_WORK_QUANTUM_SECONDS':'180'}), \
+                patch.object(agent_broker,'test_connection',side_effect=canary):
+            outcome=agent_broker.run_connection_checks()
+        self.assertEqual(outcome['outcome'],'completed')
+        self.assertEqual(set(checked),{str(i) for i in ids[:2]})
+        with psycopg.connect(URL) as conn:
+            self.assertEqual(conn.execute('SELECT state FROM agent_connection_tests WHERE id=%s',[ids[2]]).fetchone()[0],'queued')

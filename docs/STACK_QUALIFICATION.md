@@ -159,6 +159,14 @@ per application, so RockDev cannot consume Rockingest's background turn.
 Recently serviced old queues must not report capacity starvation merely because
 their original source timestamps are old.
 
+Connection-check workers drain ready configurations within the existing
+180-second quantum, with at most 32 sequential checks and a shrinking timeout
+for each provider call. They stop on an empty queue or insufficient remaining
+time. Account leases, credential revisions and retry deadlines still govern
+each claim, and failures remain visible even when another account succeeds.
+The stress case must drain its ten canaries within the original deadline;
+one successful check does not satisfy that gate.
+
 Every native wait records wall seconds, eligible seconds, capacity-wait seconds,
 capacity reasons, limits and failure classification. Only a fresh scheduler
 observation proving that all relevant work is capacity-gated receives the

@@ -82,4 +82,4 @@ services:
     command:
       - |
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.agent_broker check-once
+        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.agent_broker check-quantum

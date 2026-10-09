@@ -124,7 +124,7 @@ class ScheduledStack:
             'PYTHONPATH': '/app/workers/web_capture/src:/app/workers/ingestion/src'}
         for name, module in [('codex-runtime-review', 'codex_review auto --run-once'),
                              ('codex-topo-records', 'topo_record_jobs once'),
-                             ('agent-connection-check', 'agent_broker check-once'), ('auto-patch', 'auto_patch')]:
+                             ('agent-connection-check', 'agent_broker check-quantum'), ('auto-patch', 'auto_patch')]:
             add(name, s.args.automation_image, prefix + '/app/.venv/bin/python -m climbing_ingest_worker.' + module)
         add('codex-candidate-review', s.args.automation_image,
             prefix + 'node apps/api/dist/run-codex-candidate-automation.js')

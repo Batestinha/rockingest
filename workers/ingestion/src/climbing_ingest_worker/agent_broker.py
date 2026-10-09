@@ -321,7 +321,7 @@ def _record_connection_test_failure(connection_id: str, model: str, run_id: str,
             WHERE id=%s AND state='running'""",[state,delay,code,state,run_id])
 
 
-def test_connection(connection_id: str, model: str, run_id: str, reasoning_settings:dict[str,Any], needs_vision:bool=True, connection_revision:int|None=None) -> None:
+def test_connection(connection_id: str, model: str, run_id: str, reasoning_settings:dict[str,Any], needs_vision:bool=True, connection_revision:int|None=None, timeout_seconds:int=180) -> None:
     try:
         from PIL import Image,ImageDraw,ImageFont
         with CLIENT_LOCK,heavy_job_lease(os.environ['DATABASE_URL'],workload='runtime_review',run_id=run_id) as acquired:
@@ -336,7 +336,7 @@ def test_connection(connection_id: str, model: str, run_id: str, reasoning_setti
                 prepare_codex_workspace(workspace,codex_child_process_config(),writable=False)
                 result=execute_agent(os.environ['DATABASE_URL'],AgentRequest(task='connection_test',job_id=run_id,
                     cwd=workspace,prompt='Inspect the attached original image. Return its printed digit as JSON.' if needs_vision else 'Return the integer seven in the digit field as JSON.',
-                    timeout_seconds=180,images=(path,) if needs_vision else (),max_output_tokens=16384,reasoning_settings=reasoning_settings,
+                    timeout_seconds=timeout_seconds,images=(path,) if needs_vision else (),max_output_tokens=16384,reasoning_settings=reasoning_settings,
                     output_schema={'type':'object','properties':{'digit':{'type':'integer'}},
                                    'required':['digit'],'additionalProperties':False}),
                     assignment_override={'connectionId':connection_id,'model':model,'reasoningSettings':reasoning_settings,
@@ -366,7 +366,7 @@ def test_connection(connection_id: str, model: str, run_id: str, reasoning_setti
         _record_connection_test_failure(connection_id,model,run_id,error)
 
 
-def run_connection_check() -> dict[str,Any]:
+def run_connection_check(*, timeout_seconds:int=180) -> dict[str,Any]:
     """One scheduler-admitted canary; the broker never runs a polling loop."""
     with connect() as conn:
         conn.execute("UPDATE agent_connection_tests SET state='queued',lease_expires_at=NULL WHERE state='running' AND lease_expires_at<now()")
@@ -391,7 +391,7 @@ def run_connection_check() -> dict[str,Any]:
         if not row:return {'outcome':'idle','reason':'no_runnable_connection_check','retryAt':None}
         conn.execute("UPDATE agent_connection_tests SET state='running',lease_expires_at=now()+interval '4 minutes' WHERE id=%s",[row['id']])
     test_connection(str(row['connection_id']),row['model'],str(row['id']),row['reasoning_settings'],
-        row.get('needs_vision',True),row['connection_revision'])
+        row.get('needs_vision',True),row['connection_revision'],timeout_seconds)
     with connect() as conn:
         result=conn.execute('''SELECT t.state,t.error_code,
             CASE WHEN c.auth_blocked_revision=c.configuration_revision THEN NULL
@@ -400,6 +400,45 @@ def run_connection_check() -> dict[str,Any]:
     return {'outcome':'completed' if result['state']=='succeeded' else 'deferred' if result['state']=='queued' else 'failed',
         'reason':result['error_code'] or 'connection_verified',
         'retryAt':result['next_retry_at'].isoformat() if result['state']=='queued' and result['next_retry_at'] else None}
+
+
+def run_connection_checks() -> dict[str,Any]:
+    """Drain ready canaries within one admitted quantum; never poll or sleep.
+
+    Each claim still checks the account lease, revision and retry deadline.
+    Fast checks share an admission instead of paying several foreground turns
+    for every configured model. The broker service itself runs no work loop.
+    """
+    quantum=int(os.environ.get('TOPOMARE_WORK_QUANTUM_SECONDS','180'))
+    if not 60<=quantum<=180:
+        raise ValueError('Invalid connection-check quantum')
+    deadline=time.monotonic()+quantum
+    attempted=0
+    blocked=None
+    drained=False
+    # A finite item bound also protects against a continuously growing queue.
+    for _ in range(32):
+        remaining=int(deadline-time.monotonic())-10
+        if remaining<min(60,quantum-10):
+            break
+        result=run_connection_check(timeout_seconds=min(180,remaining))
+        if result['outcome']=='idle':
+            drained=True
+            break
+        attempted+=1
+        if result['outcome'] in {'failed','deferred'}:
+            if blocked is None or result['outcome']=='failed' and blocked['outcome']!='failed':
+                blocked=result
+            elif result['outcome']==blocked['outcome']=='deferred':
+                retry_dates=[value for value in (blocked['retryAt'],result['retryAt']) if value]
+                blocked={**blocked,'retryAt':min(retry_dates) if retry_dates else None}
+    # Keep failed checks and cooldowns visible even when another account passed.
+    if blocked is not None:
+        return blocked
+    if not attempted:
+        return {'outcome':'idle','reason':'no_runnable_connection_check','retryAt':None}
+    return {'outcome':'completed' if drained else 'progressed',
+        'reason':'connection_checks_drained' if drained else 'connection_check_quantum_yield','retryAt':None}
 
 
 def queue_connection_test(connection_id:str,model:str,reasoning_settings:dict[str,Any],*,request_id:str|None=None,needs_vision:bool=True,retest:bool=False)->dict[str,Any]:
@@ -623,9 +662,9 @@ def main() -> None:
 
 if __name__=='__main__':
     import sys
-    if sys.argv[1:]==['check-once']:
+    if sys.argv[1:] in (['check-once'],['check-quantum']):
         from .worker_result import emit_result
-        try:emit_result(**run_connection_check())
+        try:emit_result(**(run_connection_checks() if sys.argv[1]=='check-quantum' else run_connection_check()))
         except Exception:
             emit_result('failed','connection_check_failed')
             raise SystemExit(1)
