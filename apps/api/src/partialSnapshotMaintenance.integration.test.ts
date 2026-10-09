@@ -143,6 +143,8 @@ databaseTest('partial cleanup preserves retained evidence, rejects approvals and
     throw error;
   } finally{
     await app.close();await nativePool?.end();await db.end();
-    await admin.query(`DROP DATABASE ${name} WITH(FORCE)`);await admin.end();
+    // Pool.end() can resolve before PostgreSQL observes the socket close.
+    // A normal drop waits for those exits and still rejects leaked connections.
+    try{await admin.query(`DROP DATABASE ${name}`);}finally{await admin.end();}
   }
 });

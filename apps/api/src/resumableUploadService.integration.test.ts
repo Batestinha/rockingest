@@ -83,8 +83,11 @@ test("resumable upload transactions preserve identity, retry receipts and source
     assert.equal((await stat(document.storage_path)).size, bytes.length);
   } finally {
     await database.end();
-    await admin.query(`DROP DATABASE ${databaseName} WITH (FORCE)`);
-    await admin.end();
-    await rm(root, { recursive: true, force: true });
+    // Do not terminate pooled connections that are still closing after end().
+    try { await admin.query(`DROP DATABASE ${databaseName}`); }
+    finally {
+      await admin.end();
+      await rm(root, { recursive: true, force: true });
+    }
   }
 });
