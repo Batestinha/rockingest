@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {projectSourceAdmission} from './sourceAdmission.js';
+import {projectSourceAdmission,projectSourceCapacityWindows} from './sourceAdmission.js';
 test('capacity starvation preserves the actual memory requirement and waiting age',()=>{
   const now=Date.parse('2026-10-09T10:00:00Z');
   const sample={schemaVersion:'topomare.work-admission.v1',observedAt:new Date(now).toISOString(),jobs:[{
@@ -13,4 +13,18 @@ test('capacity starvation preserves the actual memory requirement and waiting ag
   assert.deepEqual(projectSourceAdmission(sample,{'rockingest-runtime-review':'Fact checks'},now),[]);
   assert.deepEqual(projectSourceAdmission(sample,{'rockingest-ingestion':'Extraction'},now+120001),[]);
   assert.deepEqual(projectSourceAdmission({...sample,unexpected:'credential'}, {'rockingest-ingestion':'Extraction'},now),[]);
+});
+
+test('capacity clock needs fresh history for every relevant worker and retains past pauses after resumption',()=>{
+  const now=1_800_000;
+  const jobs={'rockingest-runtime-review':'Fact checks','rockingest-candidate-review':'Fact checks'};
+  const sample={schemaVersion:'topomare.work-admission.v1',observedAt:new Date(now).toISOString(),
+    activeJobs:['rockingest-runtime-review','rockingest-candidate-review'],jobs:[],
+    capacityWindows:{'rockingest-runtime-review':[[100,200],[180,300]],'rockingest-candidate-review':[[150,250]]}};
+  assert.deepEqual(projectSourceCapacityWindows(sample,jobs,now),{'Fact checks':[[150,250]]});
+  assert.deepEqual(projectSourceCapacityWindows({...sample,capacityWindows:{'rockingest-runtime-review':[[100,300]]}},jobs,now),
+    {'Fact checks':[]},'One worker with no measured pause prevents whole-stage credit');
+  assert.deepEqual(projectSourceCapacityWindows(sample,jobs,now+120001),{});
+  assert.deepEqual(projectSourceCapacityWindows({...sample,activeJobs:undefined},jobs,now),{});
+  assert.deepEqual(projectSourceCapacityWindows({...sample,capacityWindows:{'rockingest-runtime-review':[[100,now+1]]}},jobs,now),{'Fact checks':[]});
 });

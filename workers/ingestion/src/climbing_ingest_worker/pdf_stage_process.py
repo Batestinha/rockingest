@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import gc
 import json
 import math
+import os
 from pathlib import Path
 import sys
 
@@ -101,6 +103,13 @@ def run(request: dict) -> dict:
     else:
         raise ValueError('Unknown PDF processing stage')
     return publish_stage(payload, root, document, run_id)
+
+
+def isolated_entrypoint(request_path: str) -> None:
+    os.setsid()
+    gc.enable()
+    request = json.loads(Path(request_path).read_text())
+    Path(request['outputPath']).write_text(json.dumps(run(request)))
 
 
 if __name__ == '__main__':

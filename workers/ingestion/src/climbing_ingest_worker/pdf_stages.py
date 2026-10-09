@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -17,23 +17,46 @@ from .work_receipts import WorkReceipts, WorkQuantumYield
 
 PIPELINE_VERSION = 'docling-2.126.0-pdfium-accurate-scale2-stages-v1'
 MAX_STAGE_BYTES = 32 * 1024 * 1024
+_STAGE_CONTEXT = None
+
+
+def _stage_context():
+    global _STAGE_CONTEXT
+    if _STAGE_CONTEXT is None:
+        # The fork server imports libraries only, before processing source data
+        # or creating model instances. Each phase still gets a fresh process;
+        # model allocations disappear before the next model can start.
+        multiprocessing.set_forkserver_preload(['climbing_ingest_worker.pdf_stage_preload'])
+        _STAGE_CONTEXT = multiprocessing.get_context('forkserver')
+    return _STAGE_CONTEXT
 
 
 def run_stage_process(request_path: Path, timeout: int) -> None:
+    from .pdf_stage_process import isolated_entrypoint
     # Each phase may create OCR children. Reap the whole process group before
     # returning the native slot, including when the phase deadline expires.
-    process = subprocess.Popen([sys.executable, '-m',
-        'climbing_ingest_worker.pdf_stage_process', str(request_path)], start_new_session=True)
+    # Include cold fork-server startup in the original phase deadline.
+    deadline = time.monotonic() + timeout
+    process = _stage_context().Process(target=isolated_entrypoint, args=(str(request_path),))
     try:
-        code = process.wait(timeout=timeout)
-        if code:
-            raise RuntimeError(f'PDF stage subprocess failed (exit {code})')
+        process.start()
+        process.join(max(0, deadline - time.monotonic()))
+        if process.exitcode is None:
+            raise subprocess.TimeoutExpired('isolated PDF phase', timeout)
+        if process.exitcode:
+            raise RuntimeError(f'PDF stage subprocess failed (exit {process.exitcode})')
     finally:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait(timeout=10)
+        if process.pid is not None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            # A timeout can precede the child's setsid call. Kill that exact
+            # child too; never signal the worker's own process group.
+            if process.is_alive():
+                process.kill()
+            process.join(10)
+        process.close()
 
 
 def read_stage(receipt: dict, root: Path) -> dict:

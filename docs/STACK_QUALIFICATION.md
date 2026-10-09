@@ -152,7 +152,10 @@ A provider fixture cannot certify real document semantics.
 
 PDF model phases have immutable, source-bound checkpoints. The 1536 MiB PDF
 worker runs layout, accurate tables and OCR in separate processes; completed
-phases survive a work quantum or process loss. Preparation also uses 1536 MiB,
+phases survive a work quantum or process loss. A model-free fork server imports
+the common libraries once; every model still runs in a fresh child. Cold server
+startup consumes the original phase deadline, and each child's process group
+is reaped on success, failure or timeout. Preparation also uses 1536 MiB,
 with its 1 GiB tmpfs charged to that cap; evidence presentation uses 768 MiB.
 After its last new OCR page, preparation yields and replays saved page receipts
 in a fresh process, so PDF assembly does not retain the OCR models in memory.
@@ -174,6 +177,14 @@ requiring multiple provider canaries to run. The foreground burst is counted
 per application, so RockDev cannot consume Rockingest's background turn.
 Recently serviced old queues must not report capacity starvation merely because
 their original source timestamps are old.
+
+The admission snapshot carries bounded, durable capacity intervals for each
+worker. Source stall clocks deduct only fresh, measured intervals shared by
+every relevant worker; stale or missing observations earn no credit. Regression
+coverage replays the native evidence stall at 902 wall seconds but only 693
+eligible seconds, and still rejects a true 15-minute eligible stall. Newly
+available verification or presentation work starts its clock when it becomes
+eligible, without inheriting the age of a previously drained queue.
 
 Connection-check workers drain ready configurations within the existing
 180-second quantum, with at most 32 sequential checks and a shrinking timeout

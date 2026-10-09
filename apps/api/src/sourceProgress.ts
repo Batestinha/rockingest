@@ -7,13 +7,25 @@ type Row=Record<string,any>;
 const count=(value:unknown)=>Math.max(0,Number(value)||0);
 const timestamp=(value:unknown)=>value?evidenceDate(value):null;
 const total=(value:unknown)=>value===null||value===undefined?null:count(value);
+const later=(...values:unknown[])=>values.map(timestamp).filter((value):value is string=>Boolean(value)).sort().at(-1)??null;
+
+function capacityWaitMs(windows:[number,number][],since:number,now:number):number{
+  const merged:[number,number][]=[];
+  for(const [start,end] of windows.map(([a,b])=>[Math.max(a,since),Math.min(b,now)] as [number,number])
+    .filter(([a,b])=>Number.isFinite(a)&&Number.isFinite(b)&&b>a).sort((a,b)=>a[0]-b[0])){
+    const last=merged.at(-1);
+    if(last&&start<=last[1])last[1]=Math.max(last[1],end);else merged.push([start,end]);
+  }
+  return merged.reduce((sum,[a,b])=>sum+b-a,0);
+}
 
 export function stalledStages(row:Row,paused:boolean,issues:SourceProgress['issues'],now=Date.now(),jobs:Row[]=[]):SourceProgress['issues']{
   if(paused)return [];
   const stages:[string,number,number|null,unknown][]=[
     ['Extraction',count(row.extracted_pages),total(row.expected_pages??row.prepared_pages??row.snapshot_pages),row.extraction_progress_at??row.extraction_eligible_at],
-    ['Fact checks',count(row.verified_pages),total(row.extracted_pages),row.verification_progress_at??row.verification_eligible_at],
-    ['Evidence presentation',count(row.presented_pages),total(row.extracted_pages),row.presentation_progress_at??row.verification_eligible_at],
+    ['Fact checks',count(row.verified_pages),total(row.extracted_pages),later(row.verification_progress_at,row.verification_eligible_at)],
+    ['Evidence presentation',count(row.presented_pages),total(row.extracted_pages),later(row.presentation_progress_at,
+      row.presentation_eligible_at??row.verification_eligible_at)],
     ['Preparation',row.extraction_eligible_at?1:0,row.preparation_eligible_at?1:0,row.preparation_progress_at??row.preparation_eligible_at],
     ['Capture',row.snapshot_status==='completed'?1:0,row.capture_eligible_at?1:0,row.capture_progress_at??row.capture_eligible_at],
     ['Source verification',row.topo_state==='succeeded'&&row.topo_verified?1:0,row.topo_eligible_at?1:0,row.topo_progress_at??row.topo_eligible_at],
@@ -28,10 +40,12 @@ export function stalledStages(row:Row,paused:boolean,issues:SourceProgress['issu
     if(required===null||completed>=required||!at||
       issues.some(issue=>issue.stage===stage&&['external','paused'].includes(issue.kind)))return [];
     const resumed=timestamp(row.resumed_at);
-    const elapsed=Math.max(0,now-Math.max(Date.parse(at),resumed?Date.parse(resumed):0,...retryTimes));
+    const since=Math.max(Date.parse(at),resumed?Date.parse(resumed):0,...retryTimes);
+    const excluded=capacityWaitMs(row.capacity_windows?.[stage]??[],since,now);
+    const elapsed=Math.max(0,now-since-excluded);
     if(elapsed<15*60*1000)return [];
     return [{kind:'defect' as const,stage:stage!,code:'durable_progress_stalled',count:1,retryAt:null,
-      message:`No completed work in this stage for ${Math.floor(elapsed/60000)} minutes; automatic recovery is overdue`}];
+      message:`No completed work in this stage for ${Math.floor(elapsed/60000)} minutes${excluded?' excluding measured resource waits':''}; automatic recovery is overdue`}];
   });
 }
 
@@ -153,7 +167,12 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),images.progress_at,
       (SELECT max(created_at) FROM processing_checkpoints WHERE resource_type='ingestion' AND resource_id=$3 AND state='verified')) AS extraction_progress_at,
     (SELECT min(created_at) FROM source_pages WHERE ingestion_run_id=$3
-      AND (r.status='completed' OR page_number<r.next_page_number)) AS verification_eligible_at,
+      AND (r.status='completed' OR page_number<r.next_page_number)
+      AND NOT rockingest_page_review_complete(id)) AS verification_eligible_at,
+    (SELECT min(p.created_at) FROM source_pages p WHERE p.ingestion_run_id=$3
+      AND (r.status='completed' OR p.page_number<r.next_page_number) AND NOT EXISTS(
+        SELECT 1 FROM source_page_presentation_jobs j WHERE j.source_page_id=p.id AND j.state='succeeded'
+          AND j.source_sha256=d.sha256 AND j.artifact_id IS NOT NULL)) AS presentation_eligible_at,
     greatest((SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p
       ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3),
       (SELECT max(u.created_at) FROM runtime_review_unit_receipts u JOIN source_pages p ON p.id=u.source_page_id
@@ -226,7 +245,9 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
   if(state.jobs.some(job=>job.kind==='topo'))admissionJobs['rockingest-topo-records']='Source verification';
   if(state.jobs.some(job=>job.reason==='connection_check_required'))
     admissionJobs['rockingest-connection-check']='Provider connection check';
-  row.admission=await sourceAdmission(admissionJobs);
+  const admission=await sourceAdmission(admissionJobs);
+  row.admission=admission.waits;
+  row.capacity_windows=admission.capacityWindows;
   const jobs=workspace.runId?(await client.query(`SELECT 'Evidence presentation' AS stage,j.state,j.error_code,j.available_at AS retry_at,j.created_at
       FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id WHERE p.ingestion_run_id=$1 AND j.state<>'succeeded'
     UNION ALL SELECT 'Text recovery',j.state,j.error_code,NULL::timestamptz,j.created_at FROM ocr_retry_jobs j JOIN ocr_adjudications a ON a.id=j.adjudication_id

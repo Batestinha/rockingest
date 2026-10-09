@@ -1,17 +1,36 @@
 import dataclasses
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from climbing_ingest_worker.parsers import PageArtifact
 from climbing_ingest_worker.pdf_stages import PIPELINE_VERSION, publish_stage, run_stage_process, staged_pdf_page
 from test_work_receipts import MemoryReceipts
+
+
+def hanging_phase(marker):
+    os.setsid()
+    child = os.fork()
+    if child == 0:
+        time.sleep(60)
+        os._exit(0)
+    Path(marker).write_text(str(child))
+    time.sleep(60)
+
+
+def completed_phase_with_descendant(marker):
+    os.setsid()
+    child = os.fork()
+    if child == 0:
+        time.sleep(60)
+        os._exit(0)
+    Path(marker).write_text(str(child))
 
 
 class PdfStageRecoveryTests(unittest.TestCase):
@@ -56,16 +75,38 @@ class PdfStageRecoveryTests(unittest.TestCase):
     def test_timeout_reaps_the_phase_and_its_ocr_descendants(self):
         with tempfile.TemporaryDirectory() as directory:
             marker=Path(directory)/'descendant.pid'
-            script="import pathlib,subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']); pathlib.Path(sys.argv[1]).write_text(str(p.pid)); time.sleep(60)"
-            original=subprocess.Popen
-            def spawn(*args, **kwargs):
-                return original([sys.executable,'-c',script,str(marker)],**kwargs)
-            with patch('climbing_ingest_worker.pdf_stages.subprocess.Popen',side_effect=spawn):
-                with self.assertRaises(subprocess.TimeoutExpired):run_stage_process(Path('request.json'),1)
-            pid=int(marker.read_text())
-            deadline=time.monotonic()+3
-            while time.monotonic()<deadline:
-                status=Path(f'/proc/{pid}/status')
-                if not status.exists() or 'State:\tZ' in status.read_text():break
-                time.sleep(.02)
-            else:self.fail('OCR descendant survived the PDF phase deadline')
+            # Exercise real process-group cleanup without loading model
+            # libraries for this deliberately hung synthetic child. Native
+            # qualification separately kills the actual fork-server worker.
+            with patch('climbing_ingest_worker.pdf_stages._stage_context',return_value=multiprocessing.get_context('fork')), \
+                 patch('climbing_ingest_worker.pdf_stage_process.isolated_entrypoint',hanging_phase):
+                with self.assertRaises(subprocess.TimeoutExpired):run_stage_process(marker,1)
+            self.assert_descendant_stopped(marker)
+
+    def test_completed_phase_cannot_leave_an_ocr_descendant_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker=Path(directory)/'descendant.pid'
+            with patch('climbing_ingest_worker.pdf_stages._stage_context',return_value=multiprocessing.get_context('fork')), \
+                 patch('climbing_ingest_worker.pdf_stage_process.isolated_entrypoint',completed_phase_with_descendant):
+                run_stage_process(marker,5)
+            self.assert_descendant_stopped(marker)
+
+    def test_cold_start_consumes_the_same_phase_deadline(self):
+        process=Mock(pid=12345,exitcode=0)
+        process.is_alive.return_value=False
+        context=Mock();context.Process.return_value=process
+        with patch('climbing_ingest_worker.pdf_stages._stage_context',return_value=context), \
+             patch('climbing_ingest_worker.pdf_stages.time.monotonic',side_effect=[10,17]), \
+             patch('climbing_ingest_worker.pdf_stages.os.killpg'):
+            run_stage_process(Path('request.json'),10)
+        self.assertEqual(process.join.call_args_list[0].args,(3,))
+        process.close.assert_called_once()
+
+    def assert_descendant_stopped(self,marker):
+        pid=int(marker.read_text())
+        deadline=time.monotonic()+3
+        while time.monotonic()<deadline:
+            status=Path(f'/proc/{pid}/status')
+            if not status.exists() or 'State:\tZ' in status.read_text():return
+            time.sleep(.02)
+        self.fail('OCR descendant survived the PDF phase boundary')

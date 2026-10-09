@@ -13,7 +13,7 @@ test('durable image checkpoints advance progress without completing the current 
   const db=new pg.Client({connectionString:url});await db.connect();await db.query('BEGIN');
   try{
     const old=new Date(Date.now()-3600000).toISOString(),fresh=new Date().toISOString();
-    async function fixture(assetTime:string){
+    async function fixture(assetTime:string,pageTimes=[old,old]){
       const document=randomUUID(),run=randomUUID(),pages=[randomUUID(),randomUUID()];
       await db.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,created_at)
         VALUES($1,'Checkpointed source.zip','application/zip',$2,$3,$4)`,
@@ -22,7 +22,7 @@ test('durable image checkpoints advance progress without completing the current 
         VALUES($1,$2,'queued',3,2,now(),$3)`,[run,document,old]);
       for(const [index,page] of pages.entries()){
         await db.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,created_at)
-          VALUES($1,$2,$3,$4,$5)`,[page,document,run,index+1,old]);
+          VALUES($1,$2,$3,$4,$5)`,[page,document,run,index+1,pageTimes[index]]);
         const asset=randomUUID();
         await db.query(`INSERT INTO source_assets(id,source_document_id,source_page_id,asset_type,media_type,storage_path)
           VALUES($1,$2,$3,'captured_image','image/png',$4)`,[asset,document,page,'/isolated/'+asset]);
@@ -33,7 +33,7 @@ test('durable image checkpoints advance progress without completing the current 
       }
       const workspace={sourceId:document,documentId:document,runId:run,processing:true,activity:'Queued for processing',
         subjects:[]} as unknown as FactWorkspace;
-      return {run,workspace};
+      return {document,run,pages,workspace};
     }
     const freshSource=await fixture(fresh),stalledSource=await fixture(old);
     const current=await sourceProgress(db,freshSource.workspace,'file');
@@ -61,5 +61,18 @@ test('durable image checkpoints advance progress without completing the current 
     assert.equal(advanced.sourceImages?.currentPage,null);
     assert.equal(advanced.sourceImages?.savedOnCurrentPage,0);
     assert.equal(advanced.lastProgressAt,fresh,'Advancing a cursor alone does not manufacture newer durable work');
+    const newlyPending=await fixture(fresh,[old,fresh]);
+    const sha=newlyPending.document.replaceAll('-','').repeat(2);
+    const job=(await db.query(`INSERT INTO source_page_presentation_jobs(source_page_id,source_sha256,recipe_version,created_at)
+      VALUES($1,$2,'review-page-presentation-v1',$3) RETURNING id`,[newlyPending.pages[0],sha,old])).rows[0].id;
+    const artifact=(await db.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,payload,created_at)
+      VALUES($1,$2,'review-page-presentation-v1','page-presentation',$3,$4) RETURNING id`,[newlyPending.run,newlyPending.pages[0],
+      JSON.stringify({sourceSha256:sha,jobId:job}),old])).rows[0].id;
+    await db.query(`UPDATE source_page_presentation_jobs SET state='succeeded',artifact_id=$2,completed_at=$3 WHERE id=$1`,[job,artifact,old]);
+    await db.query('UPDATE ingestion_runs SET next_page_number=3 WHERE id=$1',[newlyPending.run]);
+    const newWork=await sourceProgress(db,newlyPending.workspace,'file');
+    assert.deepEqual(newWork.presentation,{completed:1,total:3});
+    assert.equal(newWork.issues.some(issue=>issue.stage==='Evidence presentation'),false,
+      'A new unpresented page must not inherit the old timestamp of a previously drained presentation queue');
   }finally{await db.query('ROLLBACK');await db.end();}
 });
