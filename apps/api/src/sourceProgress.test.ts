@@ -32,6 +32,15 @@ test('unknown crawl scope never becomes an invented percentage',()=>{
   assert.equal(p.capture.pages,12);assert.equal(p.capture.totalPages,null);assert.equal(p.capture.discoveredPages,30);
   assert.equal(p.automatedComplete,false);
 });
+test('host worker failure stays visible during executor backoff before another request is queued',()=>{
+  const retryAt='2026-10-09T11:37:50Z';
+  const p=projectSourceProgress(workspace,'web',{admission:[{stage:'Provider connection check',
+    job:'rockingest-connection-check',reason:'retry_backoff',retryAt,starved:false}]},state,[]);
+  assert.equal(p.issues[0]?.kind,'defect');
+  assert.equal(p.issues[0]?.code,'worker_execution_failed');
+  assert.equal(p.issues[0]?.retryAt,retryAt);
+  assert.equal(p.automatedComplete,false);
+});
 test('current provider blockers remain visible beside running or queued tasks, with cooldown retry time',()=>{
   const retryAt='2026-10-07T22:00:00.000Z';
   const p=projectSourceProgress(workspace,'file',{}, {paused:false,jobs:[{kind:'review',state:'running',reason:null},

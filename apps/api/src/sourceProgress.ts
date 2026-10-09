@@ -77,6 +77,9 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
     issues.push(progressIssue(String(job.error_code??'processing_failed'),String(job.stage),timestamp(job.retry_at)));
   issues.push(...stalledStages(row,issues.some(issue=>issue.kind==='paused'),issues,Date.now(),jobs));
   for(const wait of row.admission??[]){
+    if(wait.reason==='retry_backoff')
+      issues.push({kind:'defect',stage:wait.stage,code:'worker_execution_failed',
+        message:'Processing worker failed; an automatic retry is scheduled',count:1,retryAt:wait.retryAt??null});
     if(['runtime_image_unavailable','runtime_configuration_unavailable'].includes(wait.reason))
       issues.push({kind:'defect',stage:wait.stage,code:wait.reason,
         message:wait.reason==='runtime_image_unavailable'?'Required processing worker image is unavailable':'Processing worker configuration is unavailable',
@@ -216,7 +219,13 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
   if(!workspace.documentId)admissionJobs['rockingest-preparation']='Preparation';
   if(['queued','processing'].includes(row.run_status))admissionJobs[kind==='web'?'rockingest-web-extraction':'rockingest-ingestion']='Extraction';
   if(count(row.presented_pages)<count(row.extracted_pages))admissionJobs['rockingest-evidence']='Evidence presentation';
-  if(state.jobs.some(job=>job.kind==='review'))admissionJobs['rockingest-runtime-review']='Fact checks';
+  if(state.jobs.some(job=>job.kind==='review')){
+    admissionJobs['rockingest-runtime-review']='Fact checks';
+    admissionJobs['rockingest-candidate-review']='Fact checks';
+  }
+  if(state.jobs.some(job=>job.kind==='topo'))admissionJobs['rockingest-topo-records']='Source verification';
+  if(state.jobs.some(job=>job.reason==='connection_check_required'))
+    admissionJobs['rockingest-connection-check']='Provider connection check';
   row.admission=await sourceAdmission(admissionJobs);
   const jobs=workspace.runId?(await client.query(`SELECT 'Evidence presentation' AS stage,j.state,j.error_code,j.available_at AS retry_at,j.created_at
       FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id WHERE p.ingestion_run_id=$1 AND j.state<>'succeeded'
