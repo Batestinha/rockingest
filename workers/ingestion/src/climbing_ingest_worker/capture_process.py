@@ -34,10 +34,15 @@ def main():
             handle.write(json.dumps({'phase': phase, 'data': data}) + '\n')
             handle.flush()
             os.fsync(handle.fileno())
-        if (phase == 'cleaning_existing_ocr' and not data.get('reused')
-                and data.get('completedPages', 0) < data.get('totalPages', 0)
-                and time.monotonic() >= deadline):
-            raise PreparationYield
+        if phase == 'cleaning_existing_ocr' and not data.get('reused'):
+            # Assembly can retain several large PDF copies. Release the OCR
+            # models in this process before starting it in a fresh quantum.
+            # All page receipts are already fsynced and replayed by the parent.
+            ocr_complete = (data.get('totalOcrPages', 0) > 0 and
+                data.get('completedOcrPages') == data['totalOcrPages'])
+            if ocr_complete or (data.get('completedPages', 0) < data.get('totalPages', 0)
+                                and time.monotonic() >= deadline):
+                raise PreparationYield
 
     try:
         if media == 'application/zip':

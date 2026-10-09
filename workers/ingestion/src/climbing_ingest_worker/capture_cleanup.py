@@ -379,6 +379,7 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
         from .ocr_regions import extract_region_set, engine_manifest, admit_region
         parser = DoclingParser()
         converter = None
+        completed_ocr_pages = 0
         for number in range(1, len(before['pages'])+1):
             if number not in preparation_pages:
                 supported[str(number)] = {'schemaVersion': 'ocr_region_set_v2', 'engine': {},
@@ -412,7 +413,10 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
                     region_set['regions'][index] = admit_cleanup_lines(region)
                 cached.write_text(json.dumps(region_set))
             supported[str(number)] = region_set
+            completed_ocr_pages += 1
             checkpoint('cleaning_existing_ocr', {'completedPages': number, 'totalPages': len(before['pages']),
+                                                'completedOcrPages': completed_ocr_pages,
+                                                'totalOcrPages': len(preparation_pages),
                                                 'regionSet': region_set, 'reused': reused})
         # Bare cached sets exist only in deterministic tests. Production
         # checkpoints from v2 always carry the complete stack identity.
