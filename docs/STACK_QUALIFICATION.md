@@ -149,6 +149,11 @@ live host profile. `tests/e2e/pdf_stage_qualification.py` checks all 98 pages
 under the PDF limit, verifies warm checkpoint reuse and records output hashes
 for comparison with the original pipeline.
 
+The scheduler replay includes a continuously ready older preparation backlog
+and a later website queue. It requires web extraction to advance beyond 27
+pages while preparation and RockDev keep receiving service; aggregate activity
+in another stage cannot satisfy that check.
+
 Every native wait records wall seconds, eligible seconds, capacity-wait seconds,
 capacity reasons, limits and failure classification. Only a fresh scheduler
 observation proving that all relevant work is capacity-gated receives the

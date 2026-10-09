@@ -40,7 +40,7 @@ def main():
             raise ValueError('A changed runtime role is not at the qualified revision: '+role)
         images[role]=current['Id']
     installed=Path('/usr/local/libexec/topomare-host-portability')
-    for name in ['work-scheduler.mjs','heavy-work-runner.mjs','heavy-work-dispatch.mjs','release-manager.mjs']:
+    for name in ['work-scheduler.mjs','work-fairness.mjs','heavy-work-runner.mjs','heavy-work-dispatch.mjs','release-manager.mjs']:
         if (installed/name).read_bytes()!=(args.platform_source/'ops/host-portability'/name).read_bytes():
             raise ValueError('Installed scheduler differs from the qualified source: '+name)
     observer=(source/'scripts/qualification/live_observation.mjs').read_text()
