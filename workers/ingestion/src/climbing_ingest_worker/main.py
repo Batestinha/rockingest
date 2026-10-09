@@ -374,6 +374,8 @@ def run_loop() -> None:
             payload={"reason": "worker started while ingestion run was still processing"},
         )
     last_pause_reason: str | None = None
+    quantum_started = time.monotonic()
+    presented_pages = 0
 
     while True:
         job: IngestionJob | None = None
@@ -451,6 +453,15 @@ def run_loop() -> None:
                             if acquired:
                                 result = process_presentation(db, presentation_id, storage_dir=config.storage_dir)
                         if config.run_once:
+                            if acquired and result == 'completed' and config.work_job == 'rockingest-evidence':
+                                presented_pages += 1
+                                # A native worker invocation owns a bounded work
+                                # quantum. Recheck automation and host pressure
+                                # between pages without discarding the rest of it.
+                                if time.monotonic() - quantum_started < config.work_quantum_seconds:
+                                    continue
+                                emit_result('progressed', 'evidence_presentation_checkpoint')
+                                return
                             emit_result(result or 'idle' if acquired else 'deferred',
                                         'evidence_presentation' if acquired else 'lease_busy')
                             return
@@ -459,7 +470,8 @@ def run_loop() -> None:
                         continue
                 if config.run_once:
                     logger.info("No queued ingestion jobs.")
-                    emit_result('idle','no_runnable_stage_work')
+                    emit_result('completed' if presented_pages else 'idle',
+                                'evidence_presentation' if presented_pages else 'no_runnable_stage_work')
                     return
                 time.sleep(config.poll_interval_seconds)
                 continue

@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from climbing_ingest_worker.page_presentation import native_samples,summarize,dominant_rotation
 
 
@@ -51,6 +53,66 @@ class PresentationTest(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('PRESENTATION_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
 class PresentationJobTest(unittest.TestCase):
+    def _exercise_native_worker_quantum(self, *, expire=False, pause=False):
+        from PIL import Image
+        from climbing_ingest_worker.db import Database
+        from climbing_ingest_worker.evidence import file_sha256
+        from climbing_ingest_worker.main import run_loop
+        url=os.environ['PRESENTATION_TEST_DATABASE_URL']
+        self.assertEqual(urlsplit(url).path,'/rockingest_unattended_final')
+        self.assertEqual(os.environ.get('TOPO_QA_DISPOSABLE'),'1')
+        class RuntimeDatabase(Database):
+            def connect(self):
+                conn=super().connect();conn.execute('SET ROLE climbing_runtime');return conn
+        admin=Database(url);runtime=RuntimeDatabase(url)
+        with tempfile.TemporaryDirectory() as directory:
+            storage=Path(directory);pages=[]
+            for number in range(3):
+                source=storage/f'source-{number}.pdf';image=storage/f'page-{number}.png'
+                source.write_bytes(pdf_bytes('1 0 0 1 60 100')+b'\n% fixture '+str(uuid4()).encode())
+                Image.new('RGB',(1200,1200),'white').save(image)
+                document,run,page=[str(uuid4()) for _ in range(3)];pages.append(page)
+                with admin.connect() as conn:
+                    conn.execute("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,status) VALUES(%s,'Presentation quantum fixture.pdf','application/pdf',%s,%s,'processing')",[document,file_sha256(source),str(source)])
+                    conn.execute("INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number) VALUES(%s,%s,'queued',2,2)",[run,document])
+                    conn.execute("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,image_storage_path,text_content,width,height) VALUES(%s,%s,%s,1,%s,'Immutable source text',1200,1200)",[page,document,run,str(image)])
+            config=SimpleNamespace(database_url=url,run_once=True,work_class='background',
+                work_job='rockingest-evidence',work_quantum_seconds=120,poll_interval_seconds=.1,storage_dir=storage)
+            def completed():
+                with admin.connect() as conn:
+                    return conn.execute("SELECT count(*) AS n FROM source_page_presentation_jobs WHERE source_page_id=ANY(%s::uuid[]) AND state='succeeded'",[pages]).fetchone()['n']
+            with (patch('climbing_ingest_worker.main.get_config',return_value=config),
+                  patch('climbing_ingest_worker.main.Database',return_value=runtime),
+                  patch('climbing_ingest_worker.main.automation_pause_reason',side_effect=[None,'host_pressure'] if pause else None,return_value=None),
+                  patch('climbing_ingest_worker.main.emit_result') as emitted):
+                if expire:
+                    with patch('climbing_ingest_worker.main.time') as clock:
+                        clock.monotonic.side_effect=[0,121]
+                        run_loop()
+                else:
+                    run_loop()
+                self.assertEqual(completed(),1 if expire or pause else 3)
+                emitted.assert_called_once_with(*(('progressed','evidence_presentation_checkpoint') if expire else
+                    ('deferred','host_pressure') if pause else ('completed','evidence_presentation')))
+            if expire or pause:
+                with (patch('climbing_ingest_worker.main.get_config',return_value=config),
+                      patch('climbing_ingest_worker.main.Database',return_value=runtime),
+                      patch('climbing_ingest_worker.main.automation_pause_reason',return_value=None)):
+                    run_loop()
+                self.assertEqual(completed(),3)
+            with admin.connect() as conn:
+                rows=conn.execute("SELECT attempt_count FROM source_page_presentation_jobs WHERE source_page_id=ANY(%s::uuid[])",[pages]).fetchall()
+                self.assertEqual([row['attempt_count'] for row in rows],[1,1,1])
+
+    def test_native_worker_uses_remaining_quantum_for_saved_pages(self):
+        self._exercise_native_worker_quantum()
+
+    def test_native_worker_yields_at_quantum_and_resumes_without_duplicate_results(self):
+        self._exercise_native_worker_quantum(expire=True)
+
+    def test_native_worker_rechecks_pressure_between_presented_pages(self):
+        self._exercise_native_worker_quantum(pause=True)
+
     def test_checkpointed_extraction_presentation_recovers_and_preserves_original_evidence(self):
         from PIL import Image
         from climbing_ingest_worker.db import Database
