@@ -212,12 +212,28 @@ def read_env():
     return result
 
 
+def activity_compose_arguments():
+    # Optional private telemetry; inputs remain owned by runtime configuration.
+    values = {}
+    for filename in (RUNTIME_ENV, ENV_STORE):
+        if filename.exists():
+            for line in filename.read_text().splitlines():
+                key, separator, value = line.partition("=")
+                if separator and key in ("TOPOMARE_ACTIVITY_PROVIDER_DIRECTORY", "TOPOMARE_ACTIVITY_NETWORK"):
+                    values[key] = value
+    if not values:
+        return []
+    if len(values) != 2 or not Path(values["TOPOMARE_ACTIVITY_PROVIDER_DIRECTORY"]).is_absolute() or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}", values["TOPOMARE_ACTIVITY_NETWORK"]):
+        raise RuntimeError("activity_configuration_invalid")
+    return ["--file", str(CURRENT / "ops/production/compose.activity.yaml")]
+
+
 def compose(*args):
     return run("docker", "compose", "--project-name", "rockingest",
                "--env-file", str(RUNTIME_ENV), "--env-file", str(ENV_STORE),
                "--file", str(CURRENT / "ops/production/compose.yaml"),
                "--file", str(SECURITY_COMPOSE),
-               "--file", str(AGENT_SANDBOX_COMPOSE), *args)
+               "--file", str(AGENT_SANDBOX_COMPOSE), *activity_compose_arguments(), *args)
 
 
 def active_direct_source():
@@ -238,6 +254,8 @@ def active_direct_source():
 
 def install_dropin(source):
     expected = (source / "ops/direct-release/direct.conf").read_text()
+    if activity_compose_arguments():
+        expected = expected.replace(" --profile core", " --file ops/production/compose.activity.yaml --profile core")
     if not DROPIN.exists() or DROPIN.read_text() != expected:
         atomic_text(DROPIN, expected, 0o644)
         run("systemctl", "daemon-reload")
@@ -306,6 +324,7 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
     attempt = STATE / commit
     attempt.mkdir(parents=True, exist_ok=True)
     previous_source = active_direct_source()
+    previous_dropin = DROPIN.read_text() if DROPIN.exists() else None
     install_dropin(source)
     previous_env = ENV_STORE.read_text()
     previous_bundle = BUNDLE_LINK.resolve() if BUNDLE_LINK.exists() else None
@@ -353,6 +372,11 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
         atomic_link(CURRENT, previous_source)
         if previous_bundle is not None:
             atomic_link(BUNDLE_LINK, previous_bundle)
+        if previous_dropin is None:
+            DROPIN.unlink(missing_ok=True)
+        else:
+            atomic_text(DROPIN, previous_dropin, 0o644)
+        run("systemctl", "daemon-reload")
         try:
             run("systemctl", "reload", "topomare-rockingest.service")
         except Exception as error:

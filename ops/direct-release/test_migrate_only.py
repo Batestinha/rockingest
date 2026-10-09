@@ -58,6 +58,29 @@ class MigrationOnlyTest(unittest.TestCase):
                 backup.assert_not_called()
                 compose.assert_not_called()
 
+    def test_activity_overlay_is_selected_only_with_complete_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory) / 'runtime.env'
+            release = Path(directory) / 'release.env'
+            with patch.object(deploy, 'RUNTIME_ENV', runtime), patch.object(deploy, 'ENV_STORE', release):
+                self.assertEqual(deploy.activity_compose_arguments(), [])
+                runtime.write_text('TOPOMARE_ACTIVITY_NETWORK=activity-test\n')
+                with self.assertRaisesRegex(RuntimeError, 'activity_configuration_invalid'):
+                    deploy.activity_compose_arguments()
+                runtime.write_text('TOPOMARE_ACTIVITY_NETWORK=activity-test\nTOPOMARE_ACTIVITY_PROVIDER_DIRECTORY=/run/activity-test\n')
+                self.assertEqual(deploy.activity_compose_arguments(), ['--file', str(deploy.CURRENT / 'ops/production/compose.activity.yaml')])
+
+    def test_service_restart_retains_the_same_activity_overlay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'ops/direct-release').mkdir(parents=True)
+            (root / 'ops/direct-release/direct.conf').write_text('[Service]\nExecStart=docker compose --profile core up\nExecReload=docker compose --profile core up\n')
+            with patch.object(deploy, 'DROPIN', root / 'installed.conf'), \
+                    patch.object(deploy, 'activity_compose_arguments', return_value=['--file', 'activity.yaml']), \
+                    patch.object(deploy, 'run'):
+                deploy.install_dropin(root)
+                self.assertEqual((root / 'installed.conf').read_text().count('--file ops/production/compose.activity.yaml'), 2)
+
 
 if __name__ == '__main__':
     unittest.main()
