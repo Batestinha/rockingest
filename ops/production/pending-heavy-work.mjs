@@ -64,7 +64,9 @@ export async function pendingHeavyWork(database) {
             (completed_at<now()-interval '24 hours' OR (error_code='pdf_invalid' AND
               checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM 'pikepdf-visible-equivalence-v1') OR
               (error_code='pdf_unsupported_text_layer' AND checkpoint->>'textLayerValidationVersion'
-                IS DISTINCT FROM 'admitted-positioned-sequence-v1'))))
+                IS DISTINCT FROM 'admitted-positioned-sequence-v1') OR
+              (error_code='preparation_tool_failed' AND checkpoint->>'failureDiagnosticsVersion'
+                IS DISTINCT FROM 'bounded-offline-failure-v1'))))
             AND EXISTS(SELECT 1 FROM source_captures c WHERE c.id=j.capture_id AND c.state IN('queued','preparing','failed'))
             AND NOT EXISTS(SELECT 1 FROM capture_preparation_jobs newer WHERE newer.capture_id=j.capture_id
               AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))`);

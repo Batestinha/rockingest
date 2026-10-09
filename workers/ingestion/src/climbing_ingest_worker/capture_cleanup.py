@@ -26,6 +26,37 @@ RENDERER_VERSION = '5.13.0'
 PDF_LIBRARY_VERSION = '10.13.0.post1'
 PDF_SYNTAX_REPAIR_VERSION = 'pikepdf-visible-equivalence-v1'
 PDF_TEXT_LAYER_VALIDATION_VERSION = 'admitted-positioned-sequence-v1'
+OFFLINE_FAILURE_DIAGNOSTICS_VERSION = 'bounded-offline-failure-v1'
+
+
+def offline_failure(scratch: Path, returncode: int) -> PreparationError:
+    """Keep the offline tool's bounded error before ephemeral scratch is removed."""
+    logs = {}
+    for name in ('preparation.log', 'converter.log'):
+        path = scratch / name
+        if path.is_file():
+            with path.open('rb') as stream:
+                stream.seek(max(0, path.stat().st_size - 4096))
+                logs[name] = stream.read(4096).decode('utf-8', errors='replace')
+    diagnostics = {'version': OFFLINE_FAILURE_DIAGNOSTICS_VERSION,
+                   'exitCode': returncode, 'logs': logs}
+    code = 'preparation_tool_failed'
+    error_file = scratch / 'error.json'
+    if error_file.is_file() and error_file.stat().st_size <= 32768:
+        try:
+            recorded = json.loads(error_file.read_text())
+            candidate = recorded.get('code', '')
+            if isinstance(candidate, str) and len(candidate) <= 80 and candidate.replace('_', '').isalnum():
+                code = candidate
+            nested = recorded.get('diagnostics')
+            if (isinstance(nested, dict) and nested.get('version') == OFFLINE_FAILURE_DIAGNOSTICS_VERSION
+                    and type(nested.get('exitCode')) is int and isinstance(nested.get('logs'), dict)
+                    and all(name in ('preparation.log', 'converter.log') and isinstance(value, str)
+                            and len(value) <= 4096 for name, value in nested['logs'].items())):
+                diagnostics = nested
+        except (ValueError, AttributeError, UnicodeError):
+            pass
+    return PreparationError(code, diagnostics=diagnostics)
 
 
 def ocr_stack_manifest(engine: dict) -> dict:
@@ -111,12 +142,7 @@ def run_offline(command: list[str], *, scratch: Path, extra_env: dict | None = N
                 if progress:
                     progress()
                 if child.returncode:
-                    error_file = scratch / 'error.json'
-                    if error_file.is_file() and error_file.stat().st_size < 1024:
-                        code = json.loads(error_file.read_text()).get('code', '')
-                        if isinstance(code, str) and code.replace('_', '').isalnum():
-                            raise PreparationError(code)
-                    raise PreparationError('preparation_tool_failed')
+                    raise offline_failure(scratch, child.returncode)
             finally:
                 # Kill the entire preparation group, including converter/OCR children,
                 # on timeouts, lost leases, cancellation and normal parent exit.

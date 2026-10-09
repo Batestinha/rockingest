@@ -69,7 +69,8 @@ def main():
         code = error.code if isinstance(error, PreparationError) else (
             'preparation_storage_full' if isinstance(error, OSError) and error.errno == errno.ENOSPC
             else 'preparation_invalid_document')
-        (scratch / 'error.json').write_text(json.dumps({'code': code}))
+        (scratch / 'error.json').write_text(json.dumps({'code': code,
+            'diagnostics': error.diagnostics if isinstance(error, PreparationError) else None}))
         raise
 
 

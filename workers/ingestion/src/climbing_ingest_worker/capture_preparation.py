@@ -12,7 +12,7 @@ import tempfile
 import uuid
 
 from .capture_cleanup import (RECIPE, PDF_SYNTAX_REPAIR_VERSION,
-                              PDF_TEXT_LAYER_VALIDATION_VERSION, run_offline)
+                              PDF_TEXT_LAYER_VALIDATION_VERSION, OFFLINE_FAILURE_DIAGNOSTICS_VERSION, run_offline)
 from .capture_formats import DOCX, PreparationError, extract_archive, signature
 from .evidence import file_sha256
 
@@ -30,7 +30,9 @@ PREPARATION_RUNNABLE_SQL = f"""(state='queued' OR (state='running' AND lease_exp
     (state='failed' AND (completed_at<=now()-interval '24 hours' OR
       (error_code='pdf_invalid' AND checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM '{PDF_SYNTAX_REPAIR_VERSION}') OR
       (error_code='pdf_unsupported_text_layer' AND checkpoint->>'textLayerValidationVersion'
-        IS DISTINCT FROM '{PDF_TEXT_LAYER_VALIDATION_VERSION}'))))"""
+        IS DISTINCT FROM '{PDF_TEXT_LAYER_VALIDATION_VERSION}') OR
+      (error_code='preparation_tool_failed' AND checkpoint->>'failureDiagnosticsVersion'
+        IS DISTINCT FROM '{OFFLINE_FAILURE_DIAGNOSTICS_VERSION}'))))"""
 
 
 def publish(source: Path, target: Path, digest: str):
@@ -138,7 +140,8 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
     with db.connect() as conn, conn.transaction():
         job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,last_dispatched_at=now(),
             checkpoint=checkpoint||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}',
-              'textLayerValidationVersion','{PDF_TEXT_LAYER_VALIDATION_VERSION}'),
+              'textLayerValidationVersion','{PDF_TEXT_LAYER_VALIDATION_VERSION}',
+              'failureDiagnosticsVersion','{OFFLINE_FAILURE_DIAGNOSTICS_VERSION}'),
             lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND
             rockingest_automation_allowed() AND {PREPARATION_CURRENT_SQL} AND
             {PREPARATION_RUNNABLE_SQL} RETURNING *""", [token, lease_seconds, job_id]).fetchone()
@@ -152,7 +155,8 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
                 lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND state='running' AND lease_token=%s""",
                 [phase, Jsonb({**{k: v for k, v in data.items() if k != 'regionSet'},
                     'syntaxRepairVersion': PDF_SYNTAX_REPAIR_VERSION,
-                    'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION}), lease_seconds, job_id, token])
+                    'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION,
+                    'failureDiagnosticsVersion': OFFLINE_FAILURE_DIAGNOSTICS_VERSION}), lease_seconds, job_id, token])
             if result.rowcount != 1:
                 raise PreparationError('capture_lease_lost')
             if durable and not data.get('reused'):
@@ -359,6 +363,11 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
                 WHERE id=%s AND lease_token=%s AND state='running' RETURNING capture_id""",[code,job_id,token]).fetchone()
             if updated:
                 conn.execute("UPDATE source_captures SET state='failed',updated_at=now() WHERE id=%s",[capture['id']])
+                if isinstance(error, PreparationError) and error.diagnostics:
+                    conn.execute("""INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
+                        VALUES('capture',%s,'preparation_failure','failed',%s)""", [capture['id'], Jsonb({
+                        'jobId': job_id, 'inputSha256': capture['input_sha256'], 'recipeVersion': RECIPE,
+                        'errorCode': code, 'diagnostics': error.diagnostics})])
         raise
 
 

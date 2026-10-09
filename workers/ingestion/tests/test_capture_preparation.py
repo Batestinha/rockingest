@@ -289,6 +289,32 @@ class PdfCleanupTests(unittest.TestCase):
             root=Path(directory)
             run_offline([sys.executable,'-c','import socket\ntry: socket.socket(socket.AF_INET)\nexcept PermissionError: pass\nelse: raise RuntimeError("network available")'],scratch=root)
 
+    def test_failed_offline_tool_retains_bounded_diagnostics_after_scratch_cleanup(self):
+        import sys
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            with self.assertRaises(PreparationError) as raised:
+                run_offline([sys.executable,'-c',
+                    'import sys;sys.stderr.write("x"*10000+"\\nfinal converter failure\\n");sys.exit(7)'],scratch=root)
+            error=raised.exception
+        self.assertEqual(error.code,'preparation_tool_failed')
+        self.assertEqual(error.diagnostics['exitCode'],7)
+        log=error.diagnostics['logs']['preparation.log']
+        self.assertLessEqual(len(log.encode()),4096)
+        self.assertTrue(log.endswith('final converter failure\n'))
+
+    def test_nested_offline_failure_keeps_root_exit_and_converter_log(self):
+        import sys
+        from climbing_ingest_worker.capture_cleanup import OFFLINE_FAILURE_DIAGNOSTICS_VERSION
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            diagnostic={'version':OFFLINE_FAILURE_DIAGNOSTICS_VERSION,'exitCode':6,
+                        'logs':{'converter.log':'No space left on device'}}
+            (root/'error.json').write_text(json.dumps({'code':'preparation_tool_failed','diagnostics':diagnostic}))
+            with self.assertRaises(PreparationError) as raised:
+                run_offline([sys.executable,'-c','raise SystemExit(1)'],scratch=root)
+            self.assertEqual(raised.exception.diagnostics,diagnostic)
+
     def test_timeout_kills_children_and_retains_input(self):
         import sys
         import time
@@ -418,6 +444,28 @@ class CaptureDatabaseTests(unittest.TestCase):
         with self.assertRaises(PreparationError):process_preparation(self.db,job,self.root)
         with self.db.connect() as conn:row=conn.execute('SELECT * FROM source_captures WHERE id=%s',[capture]).fetchone()
         self.assertEqual(row['state'],'failed');self.assertIsNone(row['source_document_id'])
+        self.assertTrue(received.is_file())
+
+    def test_legacy_tool_failure_gets_one_diagnostic_retry_with_durable_error_evidence(self):
+        from climbing_ingest_worker.capture_preparation import next_preparation
+        from climbing_ingest_worker.capture_cleanup import OFFLINE_FAILURE_DIAGNOSTICS_VERSION
+        source=self.pdf(self.root);capture,job,received=self.capture(source)
+        with self.db.connect() as conn:
+            conn.execute("UPDATE source_captures SET state='failed' WHERE id=%s",[capture])
+            conn.execute("UPDATE capture_preparation_jobs SET state='failed',error_code='preparation_tool_failed',completed_at=now() WHERE id=%s",[job])
+        self.assertEqual(next_preparation(self.db),job)
+        diagnostic={'version':OFFLINE_FAILURE_DIAGNOSTICS_VERSION,'exitCode':6,
+                    'logs':{'converter.log':'final converter failure'}}
+        with patch('climbing_ingest_worker.capture_preparation.run_offline',
+                   side_effect=PreparationError('preparation_tool_failed',diagnostics=diagnostic)):
+            with self.assertRaises(PreparationError):process_preparation(self.db,job,self.root)
+        with self.db.connect() as conn:
+            evidence=conn.execute("SELECT evidence FROM processing_checkpoints WHERE resource_id=%s AND phase='preparation_failure' AND state='failed'",[capture]).fetchone()['evidence']
+            self.assertEqual(evidence['diagnostics'],diagnostic)
+            self.assertEqual(evidence['jobId'],job)
+            self.assertEqual(evidence['inputSha256'],file_sha256(received))
+            self.assertEqual(conn.execute('SELECT state FROM source_captures WHERE id=%s',[capture]).fetchone()['state'],'failed')
+        self.assertIsNone(next_preparation(self.db))
         self.assertTrue(received.is_file())
 
     def test_cancellation_before_promotion_keeps_input_and_cannot_enqueue_parsing(self):

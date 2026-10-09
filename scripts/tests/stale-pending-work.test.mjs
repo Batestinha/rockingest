@@ -53,6 +53,16 @@ test('live queue excludes obsolete captures and ended-cycle fixture blockers, pr
     assert.equal(jobs['rockingest-automation'].background.retryAt,null);
     assert.equal((await db.query("SELECT count(*)::int AS n FROM capture_preparation_jobs WHERE state='failed'")).rows[0].n,2);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM parser_gap_evidence')).rows[0].n,2);
+    const diagnostic=randomUUID();
+    await db.query("INSERT INTO source_captures(id,state) VALUES($1,'failed')",[diagnostic]);
+    await db.query(`INSERT INTO capture_preparation_jobs(capture_id,attempt,state,error_code,completed_at)
+      VALUES($1,1,'failed','preparation_tool_failed',now())`,[diagnostic]);
+    jobs=await pendingHeavyWork({query});
+    assert.equal(jobs['rockingest-preparation'].foreground.queued,2);
+    await db.query(`UPDATE capture_preparation_jobs SET checkpoint='{"failureDiagnosticsVersion":"bounded-offline-failure-v1"}'
+      WHERE capture_id=$1`,[diagnostic]);
+    jobs=await pendingHeavyWork({query});
+    assert.equal(jobs['rockingest-preparation'].foreground.queued,1);
   } finally {
     await db.query('ROLLBACK');
     await db.end();

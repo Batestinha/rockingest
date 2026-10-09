@@ -19,8 +19,9 @@ EXTENSIONS = {".pdf": "application/pdf", ".docx": DOCX, ".png": "image/png", ".j
 
 
 class PreparationError(ValueError):
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, diagnostics: dict | None = None):
         self.code = code
+        self.diagnostics = diagnostics
         super().__init__(code)
 
 
