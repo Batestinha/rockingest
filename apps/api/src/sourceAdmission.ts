@@ -9,6 +9,7 @@ const Job=z.object({job:z.string(),serviceClass:z.enum(['foreground','background
 const Window=z.tuple([z.number().finite().nonnegative(),z.number().finite().nonnegative()]).refine(([a,b])=>b>a);
 const Snapshot=z.object({schemaVersion:z.literal('topomare.work-admission.v1'),observedAt:z.string().datetime({offset:true}),jobs:z.array(Job).max(100),
   activeJobs:z.array(z.string()).max(100).optional(),
+  capacityBlockedJobs:z.array(z.string()).max(100).optional(),
   capacityWindows:z.record(z.string(),z.array(Window).max(2048)).refine(value=>Object.keys(value).length<=100).optional()}).strict();
 type CapacityWindow=[number,number];
 function mergedWindows(rows:CapacityWindow[],until:number):CapacityWindow[]{
@@ -43,7 +44,7 @@ export function projectSourceCapacityWindows(value:unknown,jobs:Record<string,st
   const result=snapshot(value,now);
   if(!result?.capacityWindows||!result.activeJobs)return {};
   const observed=Date.parse(result.observedAt);
-  const present=new Set([...result.jobs.map(row=>row.job),...result.activeJobs]);
+  const present=new Set([...result.jobs.map(row=>row.job),...result.activeJobs,...result.capacityBlockedJobs??[]]);
   const stages=new Map<string,string[]>();
   for(const [job,stage] of Object.entries(jobs))if(present.has(job))stages.set(stage,[...(stages.get(stage)??[]),job]);
   const output:Record<string,CapacityWindow[]>={};

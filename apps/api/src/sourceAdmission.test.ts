@@ -28,3 +28,16 @@ test('capacity clock needs fresh history for every relevant worker and retains p
   assert.deepEqual(projectSourceCapacityWindows({...sample,activeJobs:undefined},jobs,now),{});
   assert.deepEqual(projectSourceCapacityWindows({...sample,capacityWindows:{'rockingest-runtime-review':[[100,now+1]]}},jobs,now),{'Fact checks':[]});
 });
+
+test('a global discovery gate preserves measured waits without inventing a queued source job',()=>{
+  const now=1_800_000,jobs={'rockingest-preparation':'Preparation'};
+  const sample={schemaVersion:'topomare.work-admission.v1',observedAt:new Date(now).toISOString(),
+    jobs:[],activeJobs:[],capacityBlockedJobs:['rockingest-preparation'],
+    capacityWindows:{'rockingest-preparation':[[now-120_000,now]]}};
+  assert.deepEqual(projectSourceAdmission(sample,jobs,now),[]);
+  assert.deepEqual(projectSourceCapacityWindows(sample,jobs,now),{Preparation:[[now-120_000,now]]});
+  assert.deepEqual(projectSourceCapacityWindows({...sample,capacityWindows:{}},jobs,now),{Preparation:[]},
+    'A blocked role alone supplies no measured time');
+  assert.deepEqual(projectSourceCapacityWindows(sample,jobs,now+120001),{});
+  assert.deepEqual(projectSourceCapacityWindows({...sample,capacityBlockedJobs:[]},jobs,now),{});
+});
