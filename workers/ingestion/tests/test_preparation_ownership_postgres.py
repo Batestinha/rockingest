@@ -3,7 +3,6 @@ import multiprocessing
 import os
 from pathlib import Path
 import signal
-import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -13,6 +12,7 @@ from climbing_ingest_worker.capture_preparation import next_preparation, process
 from climbing_ingest_worker.capture_formats import PreparationError
 
 
+@unittest.skipUnless(capture_queue.URL, 'requires isolated stale queue database')
 class PreparationOwnershipTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
