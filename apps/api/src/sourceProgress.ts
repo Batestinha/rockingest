@@ -8,6 +8,8 @@ const count=(value:unknown)=>Math.max(0,Number(value)||0);
 const timestamp=(value:unknown)=>value?evidenceDate(value):null;
 const total=(value:unknown)=>value===null||value===undefined?null:count(value);
 const later=(...values:unknown[])=>values.map(timestamp).filter((value):value is string=>Boolean(value)).sort().at(-1)??null;
+const webCaptureComplete=(row:Row)=>Boolean(row.snapshot_id)&&row.snapshot_status==='completed'&&
+  !['queued','processing','failed'].includes(row.check_status);
 
 function capacityWaitMs(windows:[number,number][],since:number,now:number):number{
   const merged:[number,number][]=[];
@@ -69,8 +71,7 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
     reviewed:workspace.subjects.flatMap(subject=>subject.facts).filter(fact=>['approved','rejected'].includes(fact.decision)).length};
   const expected=total(row.expected_pages??row.prepared_pages??(kind==='web'?row.snapshot_pages:row.preparation_total));
   const captured=kind==='web'?total(row.captured_pages??row.snapshot_pages):expected;
-  const captureDone=kind==='web'?Boolean(row.snapshot_id)&&row.snapshot_status==='completed'&&
-    !['queued','processing','failed'].includes(row.check_status):Boolean(workspace.documentId);
+  const captureDone=kind==='web'?webCaptureComplete(row):Boolean(workspace.documentId);
   const captureState=kind==='web'?(row.check_status==='failed'?'failed':captureDone?'complete':
     row.check_status==='processing'?'capturing':'queued'):
     captureDone?'complete':row.preparation_state==='failed'||row.capture_state==='failed'?'failed':'preparing';
@@ -134,6 +135,22 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
     presentation:{completed:count(row.presented_pages),total:expected},facts,automatedComplete:complete,activity,
     stageProgress:row.stage_progress??[],admission:row.admission??[],
     lastProgressAt:timestamp(row.last_progress_at),remaining,issues:[...grouped.values()]});
+}
+
+export function sourceAdmissionJobs(workspace:FactWorkspace,kind:'file'|'web',row:Row,state:FactActivityState){
+  const jobs:Record<string,string>={};
+  if(kind==='web'&&!webCaptureComplete(row))jobs['rockingest-capture']='Capture';
+  if(kind==='file'&&!workspace.documentId)jobs['rockingest-preparation']='Preparation';
+  if(['queued','processing'].includes(row.run_status))jobs[kind==='web'?'rockingest-web-extraction':'rockingest-ingestion']='Extraction';
+  if(count(row.presented_pages)<count(row.extracted_pages))jobs['rockingest-evidence']='Evidence presentation';
+  if(state.jobs.some(job=>job.kind==='review')){
+    jobs['rockingest-runtime-review']='Fact checks';
+    jobs['rockingest-candidate-review']='Fact checks';
+  }
+  if(state.jobs.some(job=>job.kind==='topo'))jobs['rockingest-topo-records']='Source verification';
+  if(state.jobs.some(job=>job.reason==='connection_check_required'))
+    jobs['rockingest-connection-check']='Provider connection check';
+  return jobs;
 }
 
 export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspace,kind:'file'|'web'){
@@ -270,18 +287,7 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     if(units)row.stage_progress.push({stage:'Page review units',pageNumber:Number(units.page_number),
       completedUnits:count(units.completed_units),totalUnits:count(units.input_json.reviewUnitsTotal),updatedAt:timestamp(units.progress_at)});
   }
-  const admissionJobs:Record<string,string>={};
-  if(!workspace.documentId)admissionJobs['rockingest-preparation']='Preparation';
-  if(['queued','processing'].includes(row.run_status))admissionJobs[kind==='web'?'rockingest-web-extraction':'rockingest-ingestion']='Extraction';
-  if(count(row.presented_pages)<count(row.extracted_pages))admissionJobs['rockingest-evidence']='Evidence presentation';
-  if(state.jobs.some(job=>job.kind==='review')){
-    admissionJobs['rockingest-runtime-review']='Fact checks';
-    admissionJobs['rockingest-candidate-review']='Fact checks';
-  }
-  if(state.jobs.some(job=>job.kind==='topo'))admissionJobs['rockingest-topo-records']='Source verification';
-  if(state.jobs.some(job=>job.reason==='connection_check_required'))
-    admissionJobs['rockingest-connection-check']='Provider connection check';
-  const admission=await sourceAdmission(admissionJobs);
+  const admission=await sourceAdmission(sourceAdmissionJobs(workspace,kind,row,state));
   row.admission=admission.waits;
   row.capacity_windows=admission.capacityWindows;
   const jobs=workspace.runId?(await client.query(`SELECT 'Evidence presentation' AS stage,j.state,j.error_code,j.available_at AS retry_at,j.created_at

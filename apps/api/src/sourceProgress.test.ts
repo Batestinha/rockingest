@@ -1,13 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {FactWorkspace} from '@topomare/rockingest-core';
-import {projectSourceProgress,progressIssue} from './sourceProgress.js';
+import {projectSourceProgress,progressIssue,sourceAdmissionJobs} from './sourceProgress.js';
+import {projectSourceCapacityWindows} from './sourceAdmission.js';
 import {projectSourceHostStatus} from './sourceHostStatus.js';
 
 const workspace={documentId:'document',processing:true,activity:'Queued for processing',subjects:[{facts:[
   {decision:'pending',ready:true},{decision:'pending',ready:false},{decision:'corrected',ready:false},{decision:'approved',ready:true}
 ]}]} as FactWorkspace;
 const state={paused:false,jobs:[]};
+test('website intake and recapture follow capture admission; PDF intake follows preparation',()=>{
+  const intake={...workspace,documentId:null};
+  assert.deepEqual(sourceAdmissionJobs(intake,'web',{check_status:'queued'},state),{'rockingest-capture':'Capture'});
+  assert.deepEqual(sourceAdmissionJobs(intake,'file',{},state),{'rockingest-preparation':'Preparation'});
+  const snapshot={snapshot_id:'snapshot',snapshot_status:'completed',check_status:'completed'};
+  assert.deepEqual(sourceAdmissionJobs(workspace,'web',snapshot,state),{});
+  assert.deepEqual(sourceAdmissionJobs(workspace,'web',{...snapshot,check_status:'processing'},state),
+    {'rockingest-capture':'Capture'});
+});
+test('measured website capture waits reach the stage clock without completing capture or hiding unmeasured stalls',()=>{
+  const now=Date.now(),queued=now-920_000,intake={...workspace,documentId:null};
+  const row={check_status:'queued',capture_eligible_at:new Date(queued).toISOString()};
+  const jobs=sourceAdmissionJobs(intake,'web',row,state);
+  const admission={schemaVersion:'topomare.work-admission.v1',observedAt:new Date(now).toISOString(),activeJobs:[],
+    jobs:[{job:'rockingest-capture',serviceClass:'background',queuedAt:row.capture_eligible_at,code:'memory_capacity',retryAt:null}],
+    capacityWindows:{'rockingest-capture':[[queued+10_000,now-30_000]]}};
+  const capacity_windows=projectSourceCapacityWindows(admission,jobs,now);
+  const measured=projectSourceProgress(intake,'web',{...row,capacity_windows},state,[]);
+  assert.equal(measured.issues.some(issue=>issue.stage==='Capture'&&issue.code==='durable_progress_stalled'),false);
+  assert.equal(measured.automatedComplete,false);
+  const unmeasured=projectSourceProgress(intake,'web',row,state,[]);
+  assert.ok(unmeasured.issues.some(issue=>issue.stage==='Capture'&&issue.code==='durable_progress_stalled'));
+});
 test('partial capture, extraction, page checks and human readiness have separate denominators',()=>{
   const p=projectSourceProgress(workspace,'web',{snapshot_id:'s',snapshot_status:'completed',snapshot_pages:121,
     check_status:'completed',run_status:'queued',expected_pages:121,extracted_pages:27,verified_pages:5,presented_pages:0},state,[]);
