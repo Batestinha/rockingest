@@ -217,13 +217,15 @@ export async function nextCandidateAutomationJob(database:Queryable):Promise<{
   return null;
 }
 
-/** Staging used the allocation, but no provider attempt was made. */
-export async function requeueUnattemptedCodexJob(database:Queryable,job:CodexJob):Promise<void> {
+/** Continue after staging exhausts the allocation, retaining any earlier calls. */
+export async function checkpointCandidateReviewJob(database:Queryable,job:CodexJob):Promise<void> {
   const result=await database.query(`UPDATE codex_jobs SET state='queued',started_at=NULL,
-    attempt_count=GREATEST(0,attempt_count-1),available_at=now(),updated_at=now()
-    WHERE id=$1 AND state='running' AND NOT EXISTS(SELECT 1 FROM agent_calls c
-      WHERE c.job_id=codex_jobs.id AND c.created_at>=codex_jobs.started_at) RETURNING id`,[job.id]);
-  if(result.rows.length!==1)throw new Error('Cannot requeue an attempted candidate review as unattempted');
+    attempt_count=CASE WHEN EXISTS(SELECT 1 FROM agent_calls c
+      WHERE c.job_id=codex_jobs.id AND c.created_at>=codex_jobs.started_at)
+      THEN attempt_count ELSE GREATEST(0,attempt_count-1) END,
+    input_json=input_json||'{"reviewContinuation":true}'::jsonb,available_at=now(),updated_at=now()
+    WHERE id=$1 AND state='running' AND workload IN('candidate_review','targeted_repair') RETURNING id`,[job.id]);
+  if(result.rows.length!==1)throw new Error('Candidate-review checkpoint lost its running-state claim');
 }
 
 export async function claimCodexJob(database: Pool, workload: CodexWorkload): Promise<CodexJob | null> {

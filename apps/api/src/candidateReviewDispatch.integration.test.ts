@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
 import type {FactWorkspace} from '@topomare/rockingest-core';
-import {claimCodexJob,nextCandidateAutomationJob,requeueUnattemptedCodexJob,succeedCodexJob} from './codexJobQueue.js';
+import {claimCodexJob,nextCandidateAutomationJob,checkpointCandidateReviewJob,succeedCodexJob} from './codexJobQueue.js';
 import {sourceProgress} from './sourceProgress.js';
 
 const url=process.env.AI_EXTRACTION_REVIEW_TEST_DATABASE_URL;
@@ -79,9 +79,20 @@ test('native final-review dispatch, eligibility and visible overdue jobs',{skip:
       const a=await source();const id=await enqueue(a.run,'candidate_review');
       const next=await nextCandidateAutomationJob(db);assert.equal(next?.id,id);
       const job=await claimCodexJob(db,'candidate_review');assert.ok(job);
-      await requeueUnattemptedCodexJob(db,job);
+      await checkpointCandidateReviewJob(db,job);
       assert.deepEqual((await db.query('SELECT state,attempt_count FROM codex_jobs WHERE id=$1',[id])).rows[0],
         {state:'queued',attempt_count:0});
+      const attempted=await claimCodexJob(db,'candidate_review');assert.ok(attempted);
+      const call=randomUUID();
+      await db.query(`INSERT INTO agent_calls(id,connection_id,model,task,job_id,settings_revision,
+        state,input_sha256,finished_at,lease_expires_at)
+        VALUES($1,$2,'fixture-review','candidate_review',$3,1,'succeeded',$4,now(),now()+interval '1 minute')`,
+      [call,account,id,'b'.repeat(64)]);
+      await checkpointCandidateReviewJob(db,attempted);
+      assert.deepEqual((await db.query(`SELECT state,attempt_count,input_json->>'reviewContinuation' AS continuation
+        FROM codex_jobs WHERE id=$1`,[id])).rows[0],{state:'queued',attempt_count:1,continuation:'true'},
+      'A multi-call repair keeps the earlier provider attempt when later staging exhausts its deadline');
+      assert.equal((await db.query('SELECT state FROM agent_calls WHERE id=$1',[call])).rows[0].state,'succeeded');
       await db.query('UPDATE agent_connections SET enabled=false WHERE id=$1',[account]);
       assert.equal(await nextCandidateAutomationJob(db),null);
       await db.query('UPDATE agent_connections SET enabled=true WHERE id=$1',[account]);

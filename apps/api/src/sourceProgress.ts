@@ -234,7 +234,9 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
         (SELECT max(first_at) FROM (SELECT min(created_at) AS first_at FROM runtime_review_completion_receipts
           WHERE ingestion_run_id=$1::uuid GROUP BY source_page_id,input_sha256) first_receipts),
         (SELECT max(created_at) FROM ocr_adjudications WHERE ingestion_run_id=$1::uuid AND action<>'retry_with_recipe')) END AS ready_at
-    ) SELECT 'Fact checks' AS stage,j.state,greatest(j.created_at,e.ready_at) AS created_at
+    ) SELECT 'Fact checks' AS stage,j.state,greatest(j.created_at,e.ready_at,
+        CASE WHEN j.resource_type='fact_feedback' THEN (SELECT max(created_at) FROM fact_repair_revisions
+          WHERE batch_id=j.resource_id) END) AS created_at
       FROM latest j CROSS JOIN evidence e WHERE j.state IN('queued','running','rate_limited','failed')
         AND e.ready_at IS NOT NULL`,[workspace.runId])).rows;
   }

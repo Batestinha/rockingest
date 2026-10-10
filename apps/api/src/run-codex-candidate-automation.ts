@@ -43,7 +43,7 @@ import {
   deferCodexJobForAuth,
   failCodexJob,
   nextCandidateAutomationJob,
-  requeueUnattemptedCodexJob,
+  checkpointCandidateReviewJob,
   rateLimitCodexJob,
   recordCodexHostPressurePause,
   recordCodexReadiness,
@@ -615,7 +615,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     };
   } catch (error) {
     if(error instanceof Error&&error.message==='candidate_quantum_exhausted'&&queueJob){
-      await requeueUnattemptedCodexJob(pool,queueJob);
+      await checkpointCandidateReviewJob(pool,queueJob);
       await heavyLease.release('completed');
       return {action:'review_quantum_checkpoint',jobId:queueJob.id,more:true};
     }
