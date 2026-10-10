@@ -38,7 +38,8 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
           AND evidence->>'recipeVersion'=preparation.recipe_version
           AND evidence->>'totalPages' IS NOT NULL
         ORDER BY created_at DESC,id DESC LIMIT 1))::integer AS preparation_total,
-      COALESCE(jsonb_array_length(checkpoint.checkpoint_json->'pages'),snapshot.page_count) AS captured,
+      CASE WHEN snapshot.status='completed' THEN snapshot.page_count END AS captured_total,
+      COALESCE(snapshot.page_count,jsonb_array_length(checkpoint.checkpoint_json->'pages')) AS captured,
       jsonb_array_length(checkpoint.checkpoint_json->'queue') AS frontier,
       (SELECT count(*)::int FROM source_asset_evidence evidence WHERE evidence.ingestion_run_id=r.id) AS images,
       CASE WHEN EXISTS(SELECT 1 FROM source_pages current WHERE current.ingestion_run_id=r.id
@@ -93,7 +94,10 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
   if(!root.discovery_closed_at)remaining.set('Discovery still open',1);
   const capturedTask=tasks.find(task=>task.run_id===root.run_id&&['capture.web','capture.prepare'].includes(task.kind));
   const capturedDone=capturedTask?.state==='completed'||(!capturedTask&&Boolean(row.ingestion_run_id));
-  const expected=row.page_count==null?(row.preparation_total==null?null:n(row.preparation_total)):n(row.page_count);
+  // The immutable completed snapshot already fixes the extraction workload,
+  // even while its first worker is waiting. An open crawl only gives a lower bound.
+  const expectedTotal=row.page_count??row.preparation_total??(kind==='web'&&capturedDone?row.captured_total:null);
+  const expected=expectedTotal==null?null:n(expectedTotal);
   if(expected!==null&&n(row.extracted)<expected)remaining.set('Pages to extract',expected-n(row.extracted));
   const captured=kind==='web'?(row.captured==null?null:n(row.captured)):expected;
   const activity=complete?'Automated work complete':issues.some(issue=>issue.kind==='defect')?'Processing needs automatic recovery':
@@ -118,7 +122,7 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
     'codex.runtime_review':'Page review units','topo.passes':'Source verification passes'};
   return SourceProgressSchema.parse({
     capture:{state:capturedDone?'complete':capturedTask?.state==='defective'?'failed':kind==='file'?'preparing':capturedTask?.state==='running'?'capturing':'queued',
-      pages:captured,totalPages:capturedDone?captured:null,discoveredPages:kind==='web'?n(captured)+n(row.frontier):null,
+      pages:captured,totalPages:capturedDone?captured:null,discoveredPages:kind==='web'?n(captured)+(capturedDone?0:n(row.frontier)):null,
       bytesReceived:row.size_bytes==null?null:n(row.size_bytes)},
     extraction:{completed:n(row.extracted),total:expected},verification:{completed:n(row.verified),total:expected},
     presentation:{completed:n(row.presented),total:expected},facts,automatedComplete:complete,activity,

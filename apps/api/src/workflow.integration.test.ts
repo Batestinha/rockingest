@@ -123,6 +123,43 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
         executor:'rockingest-coordinator',serviceClass:'background',input:{}}),/unsupported workflow task executor/u);
       await suspend(run.workflow_run_id);
     });
+    await t.test('a completed crawl exposes its known workload before extraction starts',async()=>{
+      const web=randomUUID();
+      await pool.query("INSERT INTO web_sources(id,display_name,start_url,normalized_url) VALUES($1,'Captured climbing website',$2,$2)",
+        [web,'https://example.test/'+web]);
+      const check=(await pool.query("INSERT INTO web_source_checks(web_source_id,trigger_kind) VALUES($1,'initial') RETURNING *",[web])).rows[0];
+      ownedRuns.push(check.workflow_run_id);
+      const workspace={sourceId:web,documentId:null,runId:null,subjects:[]} as unknown as FactWorkspace;
+      await pool.query(`INSERT INTO web_capture_checkpoints(check_id,settings_sha256,checkpoint_json)
+        VALUES($1,$2,$3)`,[check.id,web.replaceAll('-','').repeat(2),
+        {pages:Array.from({length:27},(_,index)=>({url:`https://example.test/page-${index}`})),
+          queue:Array.from({length:94},(_,index)=>`https://example.test/next-${index}`)}]);
+      const partial=await workflowSourceProgress(pool,workspace,'web');assert.ok(partial);
+      assert.equal(partial.capture.pages,27);
+      assert.equal(partial.capture.discoveredPages,121);
+      assert.equal(partial.capture.totalPages,null,'an unfinished crawl is only a lower bound');
+      for(const stage of ['extraction','verification','presentation'] as const)
+        assert.deepEqual(partial[stage],{completed:0,total:null});
+      assert.equal(partial.automatedComplete,false);
+      const capture=await WorkflowClaim.acquire(pool,'rockingest-capture','foreground','capture.web',check.workflow_task_id);
+      assert.ok(capture);
+      try{await workflowOutput(pool,capture,async client=>{
+        await client.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,status,manifest_sha256,
+          manifest_storage_path,page_count,captured_at) VALUES($1,$2,'completed',$3,'/qa/snapshot.json',121,now())`,
+          [web,check.id,web.replaceAll('-','').repeat(2)]);
+        await capture.finish(client,{fixture:'completed crawl before extraction'});
+      });}finally{await capture.release();}
+      // Retain the old checkpoint deliberately: the immutable result wins.
+      const captured=await workflowSourceProgress(pool,workspace,'web');assert.ok(captured);
+      assert.equal(captured.capture.pages,121);
+      assert.equal(captured.capture.totalPages,121);
+      assert.equal(captured.capture.discoveredPages,121);
+      for(const stage of ['extraction','verification','presentation'] as const)
+        assert.deepEqual(captured[stage],{completed:0,total:121});
+      assert.equal(captured.remaining.find(item=>item.stage==='Pages to extract')?.count,121);
+      assert.equal(captured.automatedComplete,false);
+      await suspend(check.workflow_run_id);
+    });
     await t.test('a linked PDF cannot conceal stalled progress in its parent website',async()=>{
       const web=randomUUID();
       await pool.query("INSERT INTO web_sources(id,display_name,start_url,normalized_url) VALUES($1,'Isolated hierarchy fixture',$2,$2)",
