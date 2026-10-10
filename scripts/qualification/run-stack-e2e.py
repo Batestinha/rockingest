@@ -776,6 +776,8 @@ class Stack:
             if scenario == 'scheduler':
                 receipts=scheduler.receipts()
                 assert any(row['job']=='rockdev-detector' and row['status']=='succeeded' for row in receipts)
+                self.passed('native-provider-discovery-recovery',failedApplication='rockdev',
+                    nativeWorkerCompletedAfterDiscoveryRecovery=True,manualWorkerLaunches=0)
                 for job in ['rockingest-preparation','rockingest-ingestion','rockingest-web-extraction']:
                     assert any(row['job']==job and row['status']=='succeeded' for row in receipts),job
                 shared = {}
@@ -832,7 +834,22 @@ class Stack:
             lambda o: o['scheduler'] and bool(list((scheduler.root/'queue').glob('*.json'))), 120)
         assert not scheduler.receipts(), 'closed capacity must not launch workers'
         passed('native-discovery-under-pressure', queuedRequests=len(list((scheduler.root/'queue').glob('*.json'))))
-        scheduler.fault(memoryAvailableKiB=None)
+        blocked_requests={json.loads(file.read_text())['requestId'] for file in
+            (scheduler.root/'queue').glob('*.json') if json.loads(file.read_text())['job']=='rockdev-detector'}
+        assert blocked_requests,'The failing application must already have durable queued work'
+        fault_at=time.time()
+        scheduler.fault(memoryAvailableKiB=None,providerDiscoveryFailure='rockdev')
+        isolated=wait_for('healthy Rockingest runs while RockDev discovery fails',lambda o:
+            (o.get('schedulerAdmission') or {}).get('availability')=='partial' and
+            datetime.fromisoformat(o['schedulerAdmission']['observedAt'].replace('Z','+00:00')).timestamp()>fault_at and
+            any(row['applicationKey']=='climbing-ingest' for row in o['schedulerAdmission']['running']),180)
+        launches=[json.loads(line) for line in (scheduler.root/'scheduler.jsonl').read_text().splitlines()]
+        assert not any(row.get('requestId') in blocked_requests for row in launches if row['event']=='launch')
+        assert all((scheduler.root/'queue'/(request+'.json')).exists() for request in blocked_requests)
+        passed('native-provider-discovery-isolation',healthyApplication='climbing-ingest',
+            failedApplication='rockdev',failedRequestsPreserved=len(blocked_requests),
+            observedAt=isolated['schedulerAdmission']['observedAt'],resourceGatesPreserved=True)
+        scheduler.fault(providerDiscoveryFailure=None)
         wait_for('a natively claimed preparation to interrupt',
             lambda o: any(row['state']=='preparing' for row in o['captures']), 900)
         container = self.name+'-heavy-job'

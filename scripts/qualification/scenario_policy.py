@@ -29,13 +29,22 @@ def admission(observation, activities=None):
         age = observation['observedAt'] - datetime.fromisoformat(observed.replace('Z', '+00:00')).timestamp()
     except (TypeError, ValueError, AttributeError):
         age = float('inf')
-    if summary.get('availability') != 'current' or not -5 <= age <= SCHEDULER_SNAPSHOT_FRESHNESS_SECONDS:
+    if summary.get('availability') not in {'current', 'partial'} or not -5 <= age <= SCHEDULER_SNAPSHOT_FRESHNESS_SECONDS:
         return 'unknown', set()
     relevant = lambda row: row.get('applicationKey') == 'climbing-ingest' and (
         activities is None or row.get('activityKey') in activities)
+    # Native running work is positive eligibility evidence even if a different
+    # application's discovery failed. Incomplete idle discovery remains unknown.
     if any(relevant(row) for row in summary.get('running', [])):
         return 'eligible', set()
     queues = [row for row in summary.get('queue', []) if relevant(row)]
+    if summary.get('availability') != 'current' and (not queues or any(
+            not row.get('waitReasons') or any(reason['code'] == 'provider_discovery_incomplete'
+                for reason in row['waitReasons']) for row in queues)):
+        return 'unknown', set()
+    # A fresh native decision for every target queue remains observable when
+    # another app failed discovery. Failed or unobserved target queues above
+    # cannot acquire resource credit from that partial snapshot.
     reasons = {r['code'] for row in queues for r in row.get('waitReasons', [])}
     # An empty or mixed reason set is not proof that all target work is gated.
     if queues and all(row.get('waitReasons') for row in queues) and reasons and reasons <= CAPACITY_CODES:

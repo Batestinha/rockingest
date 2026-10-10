@@ -17,6 +17,7 @@ REQUIRED = {
     'providers': {'browser-intake', 'native-scheduler-timer', 'provider-unavailable', 'visible-progress-and-blockers',
         'native-canary', 'provider-recovery', 'zero-automated-work'},
     'scheduler': {'browser-intake', 'native-scheduler-timer', 'native-discovery-under-pressure', 'native-preparation-interrupted',
+        'native-provider-discovery-isolation','native-provider-discovery-recovery',
         'native-lane-accounting-heavy', 'native-lane-accounting-light',
         'native-api-restart', 'native-pressure-recovery', 'native-scheduler-restart',
         'native-discovery-resumption', 'native-scheduled-completion', 'native-allocation-sharing', 'interruption-recovery',

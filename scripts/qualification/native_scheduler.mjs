@@ -118,6 +118,7 @@ function readPending({app}){
     return jobs;
   }
   assert.equal(app,'rockdev');
+  if(state().providerDiscoveryFailure==='rockdev')throw new Error('Injected RockDev pending-work probe failure');
   const jobs=Object.fromEntries(['acquisition','source-refresh','detector','export','map-pack'].map(name=>[
     'rockdev-'+name,{foreground:{queued:0,active:0,oldestQueuedAt:null},
       background:{queued:name==='detector'&&state().competingWork?1:0,active:0,oldestQueuedAt:null},lastCompletedAt:null}]));

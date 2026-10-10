@@ -79,7 +79,9 @@ def next_preparation(db):
         row = conn.execute(f"""SELECT j.id FROM capture_preparation_jobs j WHERE rockingest_automation_allowed()
             AND {PREPARATION_CURRENT_SQL}
             AND {PREPARATION_RUNNABLE_SQL}
-            ORDER BY (state='running') DESC,last_dispatched_at ASC NULLS FIRST,created_at,id LIMIT 1""").fetchone()
+            ORDER BY (state='running' OR (state='queued' AND
+                checkpoint @> '{{"resumeAfterInterruption":true}}'::jsonb)) DESC,
+                last_dispatched_at ASC NULLS FIRST,created_at,id LIMIT 1""").fetchone()
         return str(row['id']) if row else None
 
 
@@ -157,7 +159,7 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
     lease_seconds = quantum_seconds + 180
     with db.connect() as conn, conn.transaction():
         job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,last_dispatched_at=now(),
-            checkpoint=checkpoint||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}',
+            checkpoint=(checkpoint-'resumeAfterInterruption')||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}',
               'textLayerValidationVersion','{PDF_TEXT_LAYER_VALIDATION_VERSION}',
               'textLayerAssemblyVersion','{TEXT_LAYER_ASSEMBLY_VERSION}',
               'failureDiagnosticsVersion','{OFFLINE_FAILURE_DIAGNOSTICS_VERSION}',
@@ -374,10 +376,13 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
         return 'completed'
     except KeyboardInterrupt:
         # SIGTERM from the pressure guard is resumable. Completed OCR pages
-        # have already committed; release this lease immediately.
+        # have already committed; release this lease immediately and preserve
+        # the next preparation turn. A new claim consumes this priority so a
+        # normal checkpoint yield still rotates fairly among captures.
         with db.connect() as conn, conn.transaction():
             conn.execute("""UPDATE capture_preparation_jobs SET state='queued',lease_token=NULL,
-                lease_expires_at=NULL WHERE id=%s AND lease_token=%s AND state='running'""", [job_id,token])
+                lease_expires_at=NULL,checkpoint=checkpoint||'{"resumeAfterInterruption":true}'::jsonb
+                WHERE id=%s AND lease_token=%s AND state='running'""", [job_id,token])
         raise
     except Exception as error:
         code = error.code if isinstance(error, PreparationError) else 'preparation_storage_full' if isinstance(error,OSError) and error.errno==errno.ENOSPC else 'preparation_failed'

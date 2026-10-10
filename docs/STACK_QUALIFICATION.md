@@ -36,6 +36,7 @@ inputs stay outside Git and the live application is never used for test intake.
 | False PDF text-layer failures | Seed the historical failed validation version for the exact Ursa and Espinhaço inputs; current native scheduling must repair them without a manual retry or fabricated success |
 | Pressure pauses and process/deployment interruptions | Three admission pressure pulses with no new launches while closed, steady 3% I/O below the normal 10% admission ceiling, SIGTERM during preparation, API and scheduler restarts, and hard executor loss; require durable continuation and final zero work, preserving the separate emergency recovery gate |
 | Native launch/completion failures | Resolve the actual production Compose overlays, race scheduler/executor archival of the same request, and invoke topo matching with the native candidate controller's job identity |
+| One application's pending-work probe fails | Keep its durable requests closed while healthy Rockingest runs through normal admission; clear the fault and require native RockDev completion. Both proofs are mandatory |
 | Provider failures hidden by an already-finished source | Missing-account blocker before commissioning; native vision canaries; 429, 503, malformed and authentication failures while sources remain incomplete; require subsequent automatic completion |
 | Missing highlights and opaque progress | Real browser checks PDF/web selection highlights, captured/extracted/verified/presentation/review counters, external blockers and indented children on desktop and mobile |
 | Heartbeats hid stalls; timing and interruption accounting | Restart-safe per-source watchdog and accounting replays; other-stage activity cannot reset extraction age, downtime is deduplicated, and only human review can remain at completion |
@@ -209,6 +210,20 @@ Qualify preparation, assembly and extraction against the retained corpus before 
 live host profile. `tests/e2e/pdf_stage_qualification.py` checks all 98 pages
 under the PDF limit, verifies warm checkpoint reuse and records output hashes
 for comparison with the original pipeline.
+
+Preparation interrupted during a claimed allocation retains its next source
+turn after returning to the queue. The next claim consumes that recovery marker;
+a normal completed checkpoint rotates behind other waiting sources. Database
+tests send real SIGTERM and SIGKILL signals and preserve live-owner exclusion.
+The scheduler charges interrupted execution time, but a failed, deferred or idle
+allocation does not count as completed stage service. The retained-PDF case
+requires recovery within the existing deadline after native executor loss.
+
+A failed application probe leaves the shared admission snapshot partial.
+Fresh running Rockingest work, or explicit decisions for all its target queues,
+remain observable. Missing or failed target discovery stays unknown; it never
+receives capacity credit. The scheduler scenario requires both isolated healthy
+application progress and the failed application's recovery before qualification.
 
 The scheduler replay includes a continuously ready older preparation backlog
 and a later website queue. It requires web extraction to advance beyond 27
