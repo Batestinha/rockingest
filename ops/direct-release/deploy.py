@@ -323,7 +323,14 @@ def native_routing_snapshot(source_dir, attempt):
 def activate(source, commit, tree, source_dir, bundle, images, migrate):
     attempt = STATE / commit
     attempt.mkdir(parents=True, exist_ok=True)
+    runtime_barrier = attempt / 'runtime-migration.started'
+    if runtime_barrier.exists() and not migrate and not (attempt / 'migration.done').exists():
+        raise RuntimeError('Resume this release with --migrate before activating its workers')
     previous_source = active_direct_source()
+    workflow_migration = ((source_dir / 'db/migrations/076_durable_workflows.sql').exists()
+                          and not (previous_source / 'db/migrations/076_durable_workflows.sql').exists())
+    if workflow_migration and not migrate:
+        raise RuntimeError('The durable workflow cutover requires a coordinated deployment with --migrate')
     previous_dropin = DROPIN.read_text() if DROPIN.exists() else None
     install_dropin(source)
     previous_env = ENV_STORE.read_text()
@@ -351,6 +358,14 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
             if not (attempt / "migration.done").exists():
                 extra = ['--volume', f'{snapshot}:/run/native-routing-snapshot.json:ro,z',
                          '--env', 'ROCKINGEST_ROUTING_SNAPSHOT_FILE=/run/native-routing-snapshot.json'] if snapshot else []
+                # Migrations commit one file at a time. A failed command or lost
+                # acknowledgement can leave the runtime boundary committed.
+                # Record the attempt before invoking it, not just on success.
+                if snapshot is not None or workflow_migration:
+                    atomic_text(runtime_barrier, json.dumps({'commit': commit,
+                        'workflowCutover': workflow_migration,
+                        'nativeRouting': snapshot is not None,
+                        'recovery': 'Resume this exact release; restoring older code requires its database backup'}) + '\n')
                 compose("--profile", "migration", "run", "--rm", "--volume",
                         f"{source_dir / 'db/migrations'}:/app/db/migrations:ro,z", *extra, "migration")
                 native_migration = snapshot is not None
@@ -364,8 +379,8 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
                     "images": images}) + "\n")
         print(f"active: {commit}", flush=True)
     except Exception:
-        if native_migration or (attempt / 'native-migration.done').exists():
-            print('Native routing migration committed; retaining the new release configuration. Resume this exact release to finish activation. The previous database backup and routing snapshot are retained.', file=sys.stderr)
+        if runtime_barrier.exists() or native_migration or (attempt / 'native-migration.done').exists():
+            print('Runtime-coupled migrations may have committed; retaining the new release configuration. Resume this exact release with --migrate to finish activation. Restoring older code requires the retained database backup.', file=sys.stderr)
             raise
         print("activation failed; restoring prior configuration and running images", file=sys.stderr)
         atomic_text(ENV_STORE, previous_env)
@@ -395,6 +410,9 @@ def migrate_only(source_dir, commit):
     migrations = sorted((source_dir / "db/migrations").glob("*.sql"))
     if not migrations:
         raise RuntimeError("source has no migrations")
+    if ((source_dir / 'db/migrations/076_durable_workflows.sql').exists()
+            and not (active_direct_source() / 'db/migrations/076_durable_workflows.sql').exists()):
+        raise RuntimeError('The durable workflow cutover requires deploy --migrate with its worker and API images')
     backup_database(commit, attempt)
     if not (attempt / "migration.done").exists():
         compose("--profile", "migration", "run", "--rm", "--volume",

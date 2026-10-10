@@ -1,4 +1,5 @@
 import importlib.util
+from contextlib import contextmanager, ExitStack
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,6 +81,93 @@ class MigrationOnlyTest(unittest.TestCase):
                     patch.object(deploy, 'run'):
                 deploy.install_dropin(root)
                 self.assertEqual((root / 'installed.conf').read_text().count('--file ops/production/compose.activity.yaml'), 2)
+
+
+class RuntimeMigrationRecoveryTest(unittest.TestCase):
+    @contextmanager
+    def release(self, workflow=True):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root=Path(directory);source=root/'new';previous=root/'old'
+            (source/'db/migrations').mkdir(parents=True);previous.mkdir()
+            migration='076_durable_workflows.sql' if workflow else '052_partial_snapshot_maintenance.sql'
+            (source/'db/migrations'/migration).write_text('-- isolated migration\n')
+            (root/'current').symlink_to(previous)
+            (root/'old.bundle').write_text('old');(root/'new.bundle').write_text('new')
+            (root/'bundle').symlink_to(root/'old.bundle')
+            (root/'release.env').write_text('ROCKINGEST_API_IMAGE=old\n')
+            for name,value in {'STATE':root/'state','CURRENT':root/'current','BUNDLE_LINK':root/'bundle',
+                               'ENV_STORE':root/'release.env','DROPIN':root/'dropin'}.items():
+                stack.enter_context(patch.object(deploy,name,value))
+            for name in ['install_dropin','backup_database','image_identity']:
+                stack.enter_context(patch.object(deploy,name))
+            stack.enter_context(patch.object(deploy,'native_routing_snapshot',return_value=None))
+            compose=stack.enter_context(patch.object(deploy,'compose'))
+            command=stack.enter_context(patch.object(deploy,'run'))
+            def activate(migrate=True):
+                deploy.activate(source,'a'*40,'c'*40,source,root/'new.bundle',{'api':'new'},migrate)
+            yield root,source,previous,compose,command,activate
+
+    def test_cutover_without_migration_cannot_activate_new_workers(self):
+        with self.release() as (root,source,previous,compose,command,activate):
+            with self.assertRaisesRegex(RuntimeError,'coordinated deployment with --migrate'):
+                activate(migrate=False)
+            self.assertEqual((root/'current').resolve(),previous)
+            self.assertEqual((root/'release.env').read_text(),'ROCKINGEST_API_IMAGE=old\n')
+            compose.assert_not_called();command.assert_not_called()
+
+    def test_cutover_cannot_be_applied_as_additive_maintenance(self):
+        with self.release() as (root,source,previous,compose,command,activate):
+            with patch.object(deploy,'backup_database') as backup:
+                with self.assertRaisesRegex(RuntimeError,'deploy --migrate'):
+                    deploy.migrate_only(source,'a'*40)
+                backup.assert_not_called()
+            self.assertEqual((root/'current').resolve(),previous)
+            compose.assert_not_called();command.assert_not_called()
+
+    def test_partial_workflow_migration_retains_new_runtime_and_resumes(self):
+        with self.release() as (root,source,previous,compose,command,activate):
+            def fail(*args):
+                if args[-1]=='migration':
+                    self.assertTrue((root/'state'/('a'*40)/'runtime-migration.started').exists())
+                    raise RuntimeError('injected partial migration or lost acknowledgement')
+            compose.side_effect=fail
+            with self.assertRaisesRegex(RuntimeError,'injected partial'):activate()
+            self.assertEqual((root/'current').resolve(),source)
+            self.assertIn('ROCKINGEST_API_IMAGE=new\n',(root/'release.env').read_text())
+            command.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError,'--migrate'):activate(migrate=False)
+            compose.reset_mock();compose.side_effect=None
+            activate()
+            self.assertEqual(sum(call.args[-1]=='migration' for call in compose.call_args_list),1)
+            self.assertTrue((root/'state'/('a'*40)/'migration.done').exists())
+            self.assertEqual((root/'current').resolve(),source)
+
+    def test_activation_failure_reuses_completed_migration_without_old_worker_rollback(self):
+        with self.release() as (root,source,previous,compose,command,activate):
+            command.side_effect=RuntimeError('injected activation failure')
+            with self.assertRaisesRegex(RuntimeError,'injected activation'):activate()
+            self.assertEqual((root/'current').resolve(),source)
+            self.assertTrue((root/'state'/('a'*40)/'migration.done').exists())
+            command.assert_called_once_with('systemctl','reload','topomare-rockingest.service')
+            compose.reset_mock();command.side_effect=None
+            activate()
+            self.assertFalse(any(call.args[-1]=='migration' for call in compose.call_args_list))
+            self.assertTrue((root/'state'/('a'*40)/'active.json').exists())
+
+    def test_configuration_failure_before_migration_can_restore_the_prior_runtime(self):
+        with self.release() as (root,source,previous,compose,command,activate):
+            compose.side_effect=RuntimeError('injected invalid configuration')
+            with self.assertRaisesRegex(RuntimeError,'injected invalid'):activate()
+            self.assertEqual((root/'current').resolve(),previous)
+            self.assertEqual((root/'release.env').read_text(),'ROCKINGEST_API_IMAGE=old\n')
+            self.assertFalse((root/'state'/('a'*40)/'runtime-migration.started').exists())
+
+    def test_additive_migration_keeps_existing_rollback_behavior(self):
+        with self.release(workflow=False) as (root,source,previous,compose,command,activate):
+            compose.side_effect=lambda *args: (_ for _ in ()).throw(RuntimeError('injected additive failure')) if args[-1]=='migration' else None
+            with self.assertRaisesRegex(RuntimeError,'injected additive'):activate()
+            self.assertEqual((root/'current').resolve(),previous)
+            self.assertFalse((root/'state'/('a'*40)/'runtime-migration.started').exists())
 
 
 if __name__ == '__main__':

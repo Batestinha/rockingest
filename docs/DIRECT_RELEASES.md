@@ -95,6 +95,12 @@ rows. The observation creates no route fact and carries no approval authority.
 Deploy the schema, restricted access policy and changed worker/API/UI images
 together after the full native qualification suite passes. Include the database
 recovery image because its supported migration and restore checks changed.
+Before attempting the runtime-coupled migration, the deployer records a durable
+recovery barrier. A partial migration or activation failure retains the new
+release configuration. Resume that exact release with `--migrate`; reverting to
+older workers requires restoring the retained pre-migration database backup.
+The first workflow migration requires `deploy --migrate`; migration-only
+maintenance and activation without migration are rejected for that transition.
 Keep the configured memory reservations, host reserve and other applications'
 scheduler participation throughout qualification.
 
