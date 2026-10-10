@@ -28,6 +28,11 @@ const stateFile = path.join(cfg.root, 'faults.json');
 const state = () => existsSync(stateFile) ? JSON.parse(readFileSync(stateFile)) : {};
 const record = value => appendFileSync(path.join(cfg.root, 'scheduler.jsonl'), JSON.stringify({at:new Date().toISOString(), ...value})+'\n');
 const unit = lane => `${cfg.name}-${lane}-executor`;
+const slice = lane => {
+  const name=cfg.slices?.[lane];
+  assert.equal(name,cfg.name.replaceAll('-','')+lane+'.slice','unbound lane slice');
+  return name;
+};
 const container = lane => `${cfg.name}-${lane}-job`;
 const checked = (binary,args,options={}) => {
   const result=spawnSync(binary,args,{encoding:'utf8',timeout:30000,...options});
@@ -51,11 +56,12 @@ function execute(binary, original, options={}) {
       arg.startsWith('--unit=')?`--unit=${unit(lane)}`:
       arg==='--property=PrivateTmp=yes'?'--property=PrivateTmp=no':
       arg.startsWith('--property=ReadWritePaths=')?`--property=ReadWritePaths=${cfg.root}`:arg),
+      `--slice=${slice(lane)}`,
       process.execPath,fileURLToPath(import.meta.url),configFile,'execute',...args.slice(boundary+1)];
     record({event:'launch',lane,requestId:args[args.indexOf('--request-id')+1]});
   }else if(binary==='/usr/bin/systemctl'){
     args=args.map(arg=>arg.replace(/^topomare-work-(heavy|light)-job\.service$/,(_,lane)=>unit(lane)+'.service')
-      .replace(/^topomare-work-(heavy|light)\.slice$/,(_,lane)=>unit(lane)+'.service'));
+      .replace(/^topomare-work-(heavy|light)\.slice$/,(_,lane)=>slice(lane)));
   }else if(binary==='/usr/bin/flock'){
     assert.equal(args[0],'--shared');
     assert.equal(args[1],'/run/lock/rockingest-direct-release.lock');

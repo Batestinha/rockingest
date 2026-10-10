@@ -17,10 +17,12 @@ REQUIRED = {
     'providers': {'browser-intake', 'provider-unavailable', 'visible-progress-and-blockers',
         'native-canary', 'provider-recovery', 'zero-automated-work'},
     'scheduler': {'browser-intake', 'native-discovery-under-pressure', 'native-preparation-interrupted',
+        'native-lane-accounting-heavy', 'native-lane-accounting-light',
         'native-api-restart', 'native-pressure-recovery', 'native-scheduler-restart',
         'native-discovery-resumption', 'native-scheduled-completion', 'native-allocation-sharing', 'interruption-recovery',
         'native-canary', 'capture-relevance', 'preparation-checkpoint', 'zero-automated-work'},
     'retained-pdfs': {'retained-pdf-intake', 'large-pdf-preparation-fairness',
+        'native-lane-accounting-heavy',
         'native-executor-recovery', 'retained-pdf-repair-replay','retained-pdf-extraction',
         'retained-pdf-presentation','retained-corpus-provider-gate'},
 }

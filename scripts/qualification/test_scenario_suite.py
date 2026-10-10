@@ -49,6 +49,20 @@ class ScenarioSuiteTests(unittest.TestCase):
         self.assertEqual(row['missingChecks'],['provider-recovery'])
         self.assertFalse(report['passed'])
 
+    def test_native_memory_accounting_proof_is_required(self):
+        for scenario, check in [('scheduler', 'native-lane-accounting-heavy'),
+                                ('scheduler', 'native-lane-accounting-light'),
+                                ('retained-pdfs', 'native-lane-accounting-heavy')]:
+            def execute(name):
+                row = good_receipt(name)
+                if name == scenario:
+                    row['checks'] = [item for item in row['checks'] if item['name'] != check]
+                return row
+            report = run_cases(SCENARIOS, execute, lambda r: None)
+            self.assertFalse(report['qualifiedForLiveVerification'], (scenario, check))
+            self.assertIn(check, next(row for row in report['scenarios']
+                                     if row['name'] == scenario)['missingChecks'])
+
     def test_partial_mixed_revision_override_diagnostics_and_leaks_never_qualify(self):
         self.assertFalse(run_cases(['journey'],good_receipt,lambda r:None)['qualifiedForSoak'])
         for field,value in [('sourceSha256','other'),('imageIds',{'worker':'sha256:other'}),

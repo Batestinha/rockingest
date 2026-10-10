@@ -14,6 +14,10 @@ class ScheduledStack:
         self.root.mkdir(exist_ok=True)
         self.source = Path(stack.args.source).resolve()
         self.platform = Path(stack.args.platform_source or self.source / 'platform').resolve()
+        # Flat, exact run-owned slice names avoid creating shared slice parents.
+        self.slices = {lane: stack.own('systemd', stack.name.replace('-', '') + lane + '.slice')
+                       for lane in ['heavy', 'light']}
+        self.accounted_lanes = {}
         self.driver = self.source / 'scripts/qualification/native_scheduler.mjs'
         self.config_file = self.root / 'config.json'
         for name in ['queue', 'processing', 'results', 'completed']:
@@ -60,6 +64,7 @@ class ScheduledStack:
             'compose': str(self.root / 'compose.json'), 'environment': str(self.root / 'runtime.env'),
             'emptyCompose': str(self.root / 'empty-compose.json'),
             'heavyCompose': str(self.source / 'ops/production/compose.heavy.yaml'),
+            'slices': self.slices,
         })
         self.units = [stack.own('systemd', stack.name + suffix) for suffix in
                       ['-scheduler.service', '-heavy-executor.service', '-light-executor.service']]
@@ -107,9 +112,11 @@ class ScheduledStack:
                 'environment': {**s.base_env, 'TOPOMARE_WORK_CLASS': 'background',
                     'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'}}
         services = {}
+        lanes = {job['service']: job['lane'] for job in self.profile['resources']['heavyWork']['jobs'].values()}
         def add(name, image, command, memory=1536, user='0:0'):
             services[name] = {**base, 'image': image, 'user': user,
                               'mem_limit': f'{memory}m', 'memswap_limit': f'{memory}m',
+                              'cgroup_parent': self.slices[lanes[name]],
                               'command': [command]}
         prefix = 'export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"; exec '
         add('ingestion-worker', s.args.worker_image, prefix + 'rockingest-worker', 1536, '62005:62005')
@@ -161,6 +168,7 @@ class ScheduledStack:
         failed = self.root / 'scheduler-failed.json'
         if failed.exists():
             raise RuntimeError(failed.read_text())
+        self.observe_lane_accounting()
         try:
             result = self.stack.docker('exec', self.stack.name + '-api',
                 'node', '/app/tests/e2e/scheduled_observation.mjs',
@@ -178,6 +186,34 @@ class ScheduledStack:
         with (self.stack.root / 'scheduled-observations.jsonl').open('a') as output:
             output.write(json.dumps(value) + '\n')
         return value
+
+    def observe_lane_accounting(self):
+        for lane, unit in self.slices.items():
+            if lane in self.accounted_lanes:
+                continue
+            name = f'{self.stack.name}-{lane}-job'
+            result = subprocess.run(['docker', 'inspect', name], capture_output=True, text=True, timeout=15)
+            if result.returncode:
+                continue
+            container = json.loads(result.stdout)[0]
+            if not container['State']['Running'] or not container['State']['Pid']:
+                continue
+            assert container['Config']['Labels'].get('rockingest.qualification') == self.stack.name
+            assert container['HostConfig']['CgroupParent'] == unit, 'Worker is outside the measured lane slice'
+            try:
+                membership = Path(f"/proc/{container['State']['Pid']}/cgroup").read_text()
+            except FileNotFoundError:
+                continue  # The bounded worker finished between observations.
+            assert f'/{unit}/' in membership, 'Kernel worker cgroup disagrees with the lane accounting'
+            memory = subprocess.check_output(['systemctl', 'show', '--property=MemoryCurrent',
+                                              '--value', unit], text=True, timeout=15).strip()
+            if not memory.isdigit() or int(memory) == 0:
+                continue
+            self.accounted_lanes[lane] = {'slice': unit, 'container': name,
+                'containerId': container['Id'], 'memoryCurrentBytes': int(memory), 'observedAt': time.time()}
+            (self.stack.root / 'native-lane-accounting.json').write_text(
+                json.dumps(self.accounted_lanes, indent=2) + '\n')
+            self.stack.passed('native-lane-accounting-' + lane, **self.accounted_lanes[lane])
 
     def receipts(self):
         return [json.loads(file.read_text()) for file in sorted((self.root / 'results').glob('*.json'))]
