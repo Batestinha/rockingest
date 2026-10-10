@@ -1,9 +1,11 @@
+import {WorkflowClaim,peekWorkflow,withWorkflowClaim,workflowOutput,outsideWorkflow} from './workflow.js';
+import {executeTopoWorkflow} from './topoWorkflow.js';
 import {repairFactFeedback} from './factFeedbackRepair.js';
 import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CandidateEntityTypeSchema } from "@topomare/rockingest-core";
 import { recordCampaignEvent } from "./campaignEvents.js";
@@ -409,6 +411,10 @@ async function runCriteriaOnce(
 
   const response = await runCodexExec(config, buildCriteriaPrompt(context),{jobId,task:"acceptance_criteria"});
   const payload = JSON.parse(extractJsonObjectText(response)) as unknown;
+  return {action:"criteria_computed",campaign,payload};
+}
+
+async function publishCriteria(campaign:NonNullable<Awaited<ReturnType<typeof activeCriteriaCampaign>>>,payload:unknown){
   const result = await applyCodexAcceptanceCriteriaImport(pool, payload);
   await recordCampaignEvent(pool, {
     campaignId: campaign.campaignId,
@@ -427,7 +433,7 @@ async function runCriteriaOnce(
   };
 }
 
-async function runBoundedTopoMatching(ingestionRunId: string, afterArtifactId: unknown): Promise<{
+async function runBoundedTopoMatching(ingestionRunId: string, afterArtifactId: unknown, claim:WorkflowClaim): Promise<{
   artifactIds: string[]; more: boolean; afterArtifactId: string | null;
 }> {
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu;
@@ -440,9 +446,10 @@ async function runBoundedTopoMatching(ingestionRunId: string, afterArtifactId: u
     ...(typeof afterArtifactId === "string" ? ["--after-artifact-id", afterArtifactId] : [])];
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn("/app/.venv/bin/python", args, {
-      stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, killSignal: "SIGKILL",
+      stdio: ["pipe", "pipe", "pipe"], timeout: 120_000, killSignal: "SIGKILL",
       env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", OMP_NUM_THREADS: "1", OPENBLAS_NUM_THREADS: "1" }
     });
+    child.stdin.end(JSON.stringify({taskId:claim.task.id,token:claim.token}));
     let stdout = "", stderr = "", outputBytes = 0;
     const read = (bytes: Buffer, error: boolean) => {
       outputBytes += bytes.length;
@@ -465,8 +472,24 @@ async function runBoundedTopoMatching(ingestionRunId: string, afterArtifactId: u
 }
 
 async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<string, unknown>> {
-  await enqueueEligibleCriteriaJob();
-  await enqueueEligibleCandidateReviewJobs(pool, config.limit);
+  const next=await peekWorkflow(pool,'rockingest-candidate-review');
+  if(next?.kind==='source.topo_plan'||next?.kind==='topo.finalize'){
+    const lease=await acquireHeavyJobLease({database:pool,workload:'candidate_review',runId:next.id});
+    if(!lease)return {action:'lease_busy'};
+    let claim:WorkflowClaim|null=null;
+    try{
+      claim=await WorkflowClaim.acquire(pool,'rockingest-candidate-review','background',next.kind,next.id);
+      if(!claim){await lease.release('completed');return {action:'idle'};}
+      await executeTopoWorkflow(pool,claim);
+      await lease.release('completed');
+      return {action:'topo_workflow_completed',jobId:next.id};
+    }catch(error){
+      const code=error instanceof Error&&'code' in error&&typeof error.code==='string'?error.code:'topo_workflow_failed';
+      if(claim)await workflowOutput(pool,claim,client=>claim!.defer(client,code,'defective','defective',60));
+      await lease.release('failed',code);
+      return {action:'failed',jobId:next.id,errorCode:code};
+    }finally{await claim?.release();}
+  }
   const pending=await nextCandidateAutomationJob(pool);
   if(!pending)return {action:'idle'};
   const {workload,id:pendingId}=pending;
@@ -487,32 +510,35 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     await recordCodexHostPressurePause(pool, workload);
     return { action: "lease_busy" };
   }
-  let queueJob: CodexJob | null = null;
-  let stage = "claim_job";
+  let queueJob:CodexJob|null;
+  try{queueJob=await claimCodexJob(pool,workload);}catch(error){await heavyLease.release('failed',codexErrorCode(error));throw error;}
+  if(!queueJob){await heavyLease.release('completed');return {action:'idle'};}
+  const releaseHeavy=(...args:Parameters<typeof heavyLease.release>)=>outsideWorkflow(()=>heavyLease.release(...args));
+  return withWorkflowClaim(queueJob.workflow!,async()=>{
+  let stage = 'claim_job';
   let responseLength = 0;
   try {
-    queueJob = await claimCodexJob(pool, workload);
-    if (!queueJob) {
-      await heavyLease.release("completed");
-      return { action: "idle" };
-    }
     const repairTask = codexRepairTask(queueJob);
 
     if (queueJob.resourceType === "training_campaign") {
       const campaign = await activeCriteriaCampaign(queueJob.resourceId);
       if (!campaign) {
         await succeedCodexJob(pool, queueJob, { result: "no_longer_eligible" });
-        await heavyLease.release("completed");
+        await releaseHeavy("completed");
         return { action: "no_longer_eligible", jobId: queueJob.id };
       }
-      const criteria = await runCriteriaOnce(config, campaign,queueJob.id);
-      await succeedCodexJob(pool, queueJob, { reviewKind: "acceptance_criteria" });
-      await heavyLease.release("completed");
+      const computed = await runCriteriaOnce(config,campaign,queueJob.id);
+      if(!('payload' in computed))throw new Error('criteria_output_missing');
+      const criteria=await workflowOutput(pool,queueJob.workflow!,async()=>{
+        const result=await publishCriteria(campaign,computed.payload);
+        await succeedCodexJob(pool,queueJob,{reviewKind:'acceptance_criteria'});return result;
+      });
+      await releaseHeavy("completed");
       return { ...criteria, jobId: queueJob.id };
     }
 
     if(repairTask==='repair_fact_feedback'){
-      const jobId=queueJob.id;
+      const jobId=queueJob.id;let publishedCompletion=false;
       const result=await repairFactFeedback(pool,queueJob.resourceId,async input=>{
         const response=await runCodexExec(config,async workspace=>{
           for(const page of input.pages){
@@ -525,26 +551,26 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
         const attempt=config.lastAttempt as {callId?:string}|undefined;
         if(!attempt?.callId)throw new Error('agent_feedback_receipt_missing');
         return {text:extractJsonObjectText(response),callId:attempt.callId};
-      });
-      await succeedCodexJob(pool,queueJob,result);await heavyLease.release('completed');
+      },{publish:operation=>workflowOutput(pool,queueJob.workflow!,operation),checkpoint:async(client,keys,complete)=>{
+        await queueJob.workflow!.checkpoint(client,'feedback:'+createHash('sha256').update(JSON.stringify(keys)).digest('hex'),
+          {batchId:queueJob.resourceId,keys});
+        if(complete){await succeedCodexJob(pool,queueJob,{batchId:queueJob.resourceId});publishedCompletion=true;}
+      }});
+      if(!publishedCompletion)await succeedCodexJob(pool,queueJob,result);
+      await releaseHeavy('completed');
       return {action:'repaired_fact_feedback',jobId,...result};
     }
     if(repairTask==='diagnose_refusal'){
       const adopted=(await pool.query('SELECT id FROM fact_feedback_batches WHERE legacy_decision_id=$1',[queueJob.resourceId])).rows[0];
       if(!adopted)throw new Error('agent_legacy_feedback_adoption_pending');
-      await succeedCodexJob(pool,queueJob,{state:'superseded',feedbackId:adopted.id});await heavyLease.release('completed');
+      await succeedCodexJob(pool,queueJob,{state:'superseded',feedbackId:adopted.id});await releaseHeavy('completed');
       return {action:'adopted_fact_feedback',jobId:queueJob.id};
     }
     const document = await candidateDocumentForJob(queueJob);
     if (!document) throw new Error("Queued candidate-review resource is unavailable.");
     if (repairTask === "match_topo_labels") {
-      const result = await runBoundedTopoMatching(document.ingestionRunId, queueJob.input.afterArtifactId);
-      await succeedCodexJob(pool, queueJob, { task: repairTask, artifactCount: result.artifactIds.length },
-        result.more ? { ...queueJob.input, task: repairTask, afterArtifactId: result.afterArtifactId } : null);
-      await recordCandidateAutomationEvent(document, { eventType: "topo_matches_proposed", status: "completed",
-        message: "Source-local topo matching proposals are available for human review.",
-        payload: { codexJobId: queueJob.id, ...result } });
-      await heavyLease.release("completed");
+      const result=await runBoundedTopoMatching(document.ingestionRunId,queueJob.input.afterArtifactId,queueJob.workflow!);
+      await releaseHeavy("completed");
       return { action: "matched_topo_labels", jobId: queueJob.id, ...result };
     }
     stage = "export_context";
@@ -557,7 +583,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     });
     if (!context.candidates.length) {
       await succeedCodexJob(pool, queueJob, { result: "no_eligible_candidates" });
-      await heavyLease.release("completed");
+      await releaseHeavy("completed");
       return { action: "no_eligible_candidates", jobId: queueJob.id };
     }
     await recordCandidateAutomationEvent(document, {
@@ -598,15 +624,19 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     stage = "check_coverage";
     assertExactCandidateDecisionCoverage(payload.decisions, context.candidates);
     stage = "stage_import";
-    const result = await stageCodexCandidateDecisionImport(pool, payload);
+    const result = await workflowOutput(pool,queueJob.workflow!,async()=>{
+      const imported=await stageCodexCandidateDecisionImport(pool,payload);
+      if(imported.results.some(item=>item.status==='failed'))throw new Error('candidate_import_incomplete');
     await recordCandidateAutomationEvent(document, {
       eventType: "codex_decisions_imported",
       status: "completed",
       message: "Codex candidate recommendations staged for human Final Stamp.",
-      payload: { codexJobId: queueJob.id, candidateCount: context.candidates.length, attempt:config.lastAttempt, result }
+      payload: { codexJobId: queueJob.id, candidateCount: context.candidates.length, attempt:config.lastAttempt, result:imported }
     });
     await succeedCodexJob(pool, queueJob, { candidateCount: context.candidates.length,attempt:config.lastAttempt, ...(repairTask ? { task: repairTask } : {}) });
-    await heavyLease.release("completed");
+      return imported;
+    });
+    await releaseHeavy("completed");
     return {
       action: queueJob.workload === "targeted_repair" ? "repaired_candidate" : "reviewed_candidates",
       jobId: queueJob.id,
@@ -616,7 +646,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
   } catch (error) {
     if(error instanceof Error&&error.message==='candidate_quantum_exhausted'&&queueJob){
       await checkpointCandidateReviewJob(pool,queueJob);
-      await heavyLease.release('completed');
+      await releaseHeavy('completed');
       return {action:'review_quantum_checkpoint',jobId:queueJob.id,more:true};
     }
     const code = codexErrorCode(error);
@@ -634,12 +664,12 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
         nextRetryAt = (await rateLimitCodexJob(pool, queueJob, error)).toISOString();
       } else if (code === "codex_auth_unavailable" || ["agent_auth_invalid","agent_auth_refresh_reused","agent_auth_expired","agent_auth_revoked","agent_account_busy","agent_account_cooldown","agent_auth_unavailable","agent_provider_unavailable","agent_subscription_unavailable","agent_connection_disabled","agent_assignment_unavailable","agent_workspace_paused"].includes(code)) {
         nextRetryAt = (await deferCodexJobForAuth(pool, queueJob, error)).toISOString();
-        await recordCodexReadiness(pool, false, code);
+        await outsideWorkflow(()=>recordCodexReadiness(pool,false,code));
       } else {
         await failCodexJob(pool, queueJob, error);
       }
     }
-    await heavyLease.release("failed", code);
+    await releaseHeavy("failed", code);
     return {
       action: code === "subscription_rate_limited"
         ? "rate_limited"
@@ -652,6 +682,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
       nextRetryAt
     };
   }
+  });
 }
 
 async function main(): Promise<void> {

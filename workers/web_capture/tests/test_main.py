@@ -10,7 +10,7 @@ from climbing_web_capture.main import CheckLeaseHeartbeat, process_one
 
 class MainLoopTests(unittest.TestCase):
     def test_unchanged_check_retains_snapshot_without_changed_ingestion(self) -> None:
-        job = SimpleNamespace(check_id="check", source_id="source", trigger_kind="manual", start_url="https://example.com")
+        job = SimpleNamespace(check_id="check", source_id="source", trigger_kind="manual", start_url="https://example.com", fresh_processing_run=False)
         result = SimpleNamespace(
             changed=False,
             pages=[],
@@ -35,7 +35,7 @@ class MainLoopTests(unittest.TestCase):
         database.heartbeat_check.assert_called()
 
     def test_changed_check_finalizes_once(self) -> None:
-        job = SimpleNamespace(check_id="check", source_id="source", trigger_kind="scheduled", start_url="https://example.com")
+        job = SimpleNamespace(check_id="check", source_id="source", trigger_kind="scheduled", start_url="https://example.com", fresh_processing_run=False)
         result = SimpleNamespace(
             changed=True,
             pages=[object()],
@@ -58,7 +58,7 @@ class MainLoopTests(unittest.TestCase):
         database.complete_unchanged.assert_not_called()
 
     def test_lost_lease_prevents_capture_and_uses_token_guarded_failure_path(self) -> None:
-        job = SimpleNamespace(check_id="check", source_id="source", trigger_kind="manual", start_url="https://example.com")
+        job = SimpleNamespace(check_id="check", source_id="source", trigger_kind="manual", start_url="https://example.com", fresh_processing_run=False)
         database = Mock()
         database.claim_next_check.return_value = job
         database.heartbeat_check.return_value = False

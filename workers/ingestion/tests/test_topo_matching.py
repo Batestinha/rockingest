@@ -3,7 +3,7 @@ import io
 import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from climbing_ingest_worker.topo_extraction import match_topo_labels
 from climbing_ingest_worker.topo_matching import _page_hierarchy, main, source_identity
@@ -14,15 +14,25 @@ class TopoMatchingTest(unittest.TestCase):
         run_id = '11111111-1111-4111-8111-111111111111'
         output = io.StringIO()
         expected = {'artifactIds': [], 'more': False, 'afterArtifactId': None}
+        task_id='22222222-2222-4222-8222-222222222222'
+        token='33333333-3333-4333-8333-333333333333'
+        conn=MagicMock()
+        conn.execute.return_value.fetchone.return_value={'task':{'id':task_id,'claim_token':token,
+            'kind':'codex.targeted_repair','input':{'resourceId':run_id},'progress_units':0}}
         with patch.dict(os.environ, {'DATABASE_URL': 'postgresql://runtime@db/disposable',
                 'TOPOMARE_WORK_JOB': 'rockingest-candidate-review'}, clear=True), \
                 patch('sys.argv', ['topo_matching', '--ingestion-run-id', run_id]), \
                 patch('climbing_ingest_worker.topo_matching.match_run_topos', return_value=expected) as match, \
+                patch('climbing_ingest_worker.db.Database.connect',return_value=contextlib.nullcontext(conn)), \
+                patch('climbing_ingest_worker.workflow.Claim.require') as require, \
+                patch('sys.stdin',io.StringIO(json.dumps({'taskId':task_id,'token':token}))), \
                 contextlib.redirect_stdout(output):
             main()
         self.assertEqual(match.call_args.args[0].database_url, 'postgresql://runtime@db/disposable')
         self.assertEqual(match.call_args.args[1], run_id)
         self.assertEqual(json.loads(output.getvalue()), expected)
+        require.assert_called_once_with(conn)
+        self.assertEqual(match.call_args.kwargs['owned'].token,token)
 
     def candidate(self, identifier, name, index):
         return {"id":identifier,"sourceDocumentId":"document","sourcePageId":"page","entityType":"boulder_problem","name":name,

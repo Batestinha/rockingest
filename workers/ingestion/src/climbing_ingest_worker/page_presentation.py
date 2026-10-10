@@ -117,37 +117,35 @@ def compute(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def next_presentation(db: Any) -> str | None:
-    with db.connect() as conn:
-        # Backfill eight pages at a time; normal ingestion has scheduling priority.
-        conn.execute("""INSERT INTO source_page_presentation_jobs(source_page_id,source_sha256,recipe_version)
-            SELECT p.id,d.sha256,%s FROM source_pages p JOIN ingestion_runs r ON r.id=p.ingestion_run_id
-            JOIN source_documents d ON d.id=p.source_document_id
-            WHERE p.image_storage_path IS NOT NULL AND p.width>0 AND p.height>0
-              AND r.status IN('queued','completed','processing') AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id)
-              AND NOT EXISTS(SELECT 1 FROM source_page_presentation_jobs j WHERE j.source_page_id=p.id AND j.source_sha256=d.sha256 AND j.recipe_version=%s)
-            ORDER BY r.created_at DESC,p.page_number LIMIT 8 ON CONFLICT DO NOTHING""",[VERSION,VERSION])
-        conn.execute("""UPDATE source_page_presentation_jobs SET state=CASE WHEN attempt_count>=3 THEN 'failed' ELSE 'queued' END,
-            error_code='presentation_interrupted',lease_expires_at=NULL,available_at=now()+interval '1 minute',
-            completed_at=CASE WHEN attempt_count>=3 THEN now() ELSE NULL END
-            WHERE state='running' AND lease_expires_at<now()""")
-        row=conn.execute("""SELECT j.id FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id
-            WHERE j.state='queued' AND j.available_at<=now() AND rockingest_automation_allowed() AND rockingest_cycle_allowed(p.ingestion_run_id)
-            ORDER BY j.created_at,j.id LIMIT 1""").fetchone()
-        return str(row['id']) if row else None
+    from .workflow import peek
+    task = peek(db, 'rockingest-evidence', 'background', kind='page.present')
+    return task['input']['jobId'] if task else None
 
 
 def process_presentation(db: Any, job_id: str, *, storage_dir: Path) -> str | None:
+    from .workflow import claim as workflow_claim
+    with db.connect() as conn:
+        binding=conn.execute('SELECT workflow_task_id FROM source_page_presentation_jobs WHERE id=%s',[job_id]).fetchone()
+    if not binding or not binding['workflow_task_id']:
+        return None
+    with workflow_claim(db,'rockingest-evidence','background',task_id=str(binding['workflow_task_id'])) as claim:
+        return _process_presentation(db,job_id,storage_dir=storage_dir,claim=claim) if claim else None
+
+
+def _process_presentation(db: Any, job_id: str, *, storage_dir: Path, claim) -> str | None:
     from psycopg.types.json import Jsonb
     from .evidence import file_sha256,validate_artifact_size
     with db.connect() as conn:
         with conn.transaction():
+            claim.require(conn)
             job=conn.execute("""SELECT j.*,p.image_storage_path,p.page_number,p.width,p.height,p.artifact,p.ingestion_run_id,
                 d.storage_path,d.media_type,d.sha256 FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id
-                JOIN source_documents d ON d.id=p.source_document_id WHERE j.id=%s AND j.state='queued' AND j.available_at<=now()
+                JOIN source_documents d ON d.id=p.source_document_id WHERE j.id=%s AND j.state NOT IN ('succeeded','failed')
                   AND rockingest_automation_allowed() AND rockingest_cycle_allowed(p.ingestion_run_id) FOR UPDATE OF j SKIP LOCKED""",[job_id]).fetchone()
             if not job:
-                return
-            conn.execute("UPDATE source_page_presentation_jobs SET state='running',attempt_count=attempt_count+1,lease_expires_at=now()+interval '90 seconds' WHERE id=%s",[job_id])
+                claim.defer(conn,'presentation_input_unavailable',state='defective',classification='defective',retry_seconds=300)
+                return 'deferred'
+            conn.execute("UPDATE source_page_presentation_jobs SET state='running',attempt_count=attempt_count+1,lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s",[claim.lease_seconds,job_id])
     try:
         for name in ('storage_path','image_storage_path'):
             path=Path(job[name])
@@ -169,19 +167,29 @@ def process_presentation(db: Any, job_id: str, *, storage_dir: Path) -> str | No
         validate_artifact_size(payload)
         with db.connect() as conn:
             with conn.transaction():
-                live=conn.execute("SELECT id FROM source_page_presentation_jobs WHERE id=%s AND state='running' AND lease_expires_at>now() FOR UPDATE",[job_id]).fetchone()
+                claim.require(conn)
+                live=conn.execute("SELECT id FROM source_page_presentation_jobs WHERE id=%s AND state='running' FOR UPDATE",[job_id]).fetchone()
                 if not live:
                     return
                 artifact=conn.execute("""INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
                     VALUES(%s,%s,%s,'page-presentation',%s,%s) RETURNING id""",[job['ingestion_run_id'],job['source_page_id'],VERSION,VERSION,Jsonb(payload)]).fetchone()
-            conn.execute("UPDATE source_page_presentation_jobs SET state='succeeded',artifact_id=%s,completed_at=now(),lease_expires_at=NULL,error_code=NULL WHERE id=%s",[artifact['id'],job_id])
+                conn.execute("UPDATE source_page_presentation_jobs SET state='succeeded',artifact_id=%s,completed_at=now(),lease_expires_at=NULL,error_code=NULL WHERE id=%s",[artifact['id'],job_id])
+                claim.finish(conn,{'artifactId':str(artifact['id']),'sourcePageId':str(job['source_page_id']),
+                    'sourceSha256':job['source_sha256'],'pageImageSha256':image_hash})
         return 'completed'
+    except KeyboardInterrupt:
+        with db.connect() as conn:
+            claim.require(conn)
+            conn.execute("UPDATE source_page_presentation_jobs SET state='queued',lease_expires_at=NULL WHERE id=%s",[job_id])
+            claim.defer(conn,'worker_interrupted')
+        raise
     except Exception:
         with db.connect() as conn:
-            conn.execute("""UPDATE source_page_presentation_jobs SET state=CASE WHEN attempt_count>=3 THEN 'failed' ELSE 'queued' END,
-                available_at=now()+interval '5 minutes',lease_expires_at=NULL,error_code='presentation_unavailable',
-                completed_at=CASE WHEN attempt_count>=3 THEN now() ELSE NULL END WHERE id=%s AND state='running'""",[job_id])
-        return 'failed'
+            claim.require(conn)
+            conn.execute("""UPDATE source_page_presentation_jobs SET state='queued',
+                error_code='page_presentation_failed',lease_expires_at=NULL WHERE id=%s""",[job_id])
+            claim.defer(conn,'page_presentation_failed',state='defective',classification='defective',retry_seconds=300)
+        raise
 
 
 def main() -> None:

@@ -557,6 +557,26 @@ DO $$ BEGIN
   IF to_regprocedure('public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz) TO climbing_runtime, climbing_api;
   END IF;
+  IF to_regprocedure('public.rockingest_register_due_web_work()') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION rockingest_register_due_web_work() TO climbing_api,climbing_runtime;
+  END IF;
+  IF to_regprocedure('public.rockingest_workflow(text,jsonb)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.rockingest_workflow(text,jsonb),
+      public.rockingest_workflow_claim_live(uuid,timestamptz) TO climbing_runtime, climbing_api;
+    REVOKE UPDATE,DELETE ON workflow_attempts,workflow_results,workflow_events,
+      workflow_dependencies,workflow_children FROM climbing_runtime, climbing_api;
+    REVOKE DELETE ON workflow_runs,workflow_tasks FROM climbing_runtime, climbing_api;
+    IF to_regclass('public.workflow_task_types') IS NOT NULL THEN
+      REVOKE INSERT,UPDATE,DELETE ON workflow_task_types FROM climbing_runtime,climbing_api;
+    END IF;
+    IF to_regclass('public.topo_workflow_phases') IS NOT NULL THEN
+      REVOKE UPDATE,DELETE ON topo_workflow_phases FROM climbing_runtime,climbing_api;
+      -- Admitted native finalization writes machine evidence only. Human
+      -- corrections, visual approvals and export approvals stay API-only.
+      GRANT INSERT,UPDATE(discrepancy_retry_count,input_json) ON topo_record_jobs TO climbing_runtime;
+      GRANT INSERT ON topo_record_revisions,topo_source_checks,topo_image_assessments TO climbing_runtime;
+    END IF;
+  END IF;
 END; $$;
 
 COMMIT;
@@ -756,6 +776,9 @@ BEGIN
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_cycle_allowed(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_automation_allowed()')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_register_due_web_work()')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_workflow(text,jsonb)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_workflow_claim_live(uuid,timestamptz)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_account_ready(agent_connections)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_accounts(text)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_readiness(text)')

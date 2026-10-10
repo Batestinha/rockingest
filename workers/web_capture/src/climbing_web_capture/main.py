@@ -93,6 +93,8 @@ def process_one(
     try:
         with CheckLeaseHeartbeat(database, job, heartbeat_interval_seconds) as heartbeat:
             previous_snapshot_id, previous_pages = database.previous_snapshot_pages(job.source_id)
+            if job.fresh_processing_run:
+                previous_pages = []
             result = engine.capture(job, previous_pages)
             heartbeat.ensure_owned()
             if result.changed:
@@ -111,8 +113,8 @@ def process_one(
                     finalized["snapshotId"],
                 )
         return True
-    except CaptureYield:
-        database.defer_continuation(job)
+    except CaptureYield as progress:
+        database.defer_continuation(job,reason=str(progress),retry_seconds=progress.retry_seconds,classification=progress.classification)
         logger.info('Capture checkpoint saved; check %s will continue automatically.',job.check_id)
         return True
     except Exception as error:
@@ -122,6 +124,8 @@ def process_one(
         except Exception:
             logger.exception("Could not mark web source check %s failed.", job.check_id)
         return True
+    finally:
+        database.release_workflow_claim()
 
 
 def main() -> None:
@@ -149,39 +153,31 @@ def main() -> None:
     signal.signal(signal.SIGINT, request_shutdown)
 
     while not shutdown.requested:
-        database.enqueue_due_checks()
-        next_check_id = database.next_runnable_check_id(config.work_class)
-        next_qr_id = qr_capture.next_runnable() if config.work_class == "background" else None
-        next_location_id = visual_locations.next_runnable() if config.work_class == "background" else None
-        processed = False
-        if next_qr_id is not None:
-            with heavy_job_lease(config.database_url,run_id=next_qr_id) as acquired:
-                if acquired:
+        from climbing_ingest_worker.workflow import peek
+        from climbing_ingest_worker.worker_result import emit_result
+        task=peek(database,'rockingest-capture',config.work_class)
+        processed=False
+        database.last_outcome='idle'
+        if task:
+            with heavy_job_lease(config.database_url,run_id=task['id']) as admitted:
+                if not admitted:
+                    database.last_outcome='deferred'
+                else:
                     try:
-                        processed=qr_capture.process(next_qr_id)
+                        if task['kind']=='page.qr_capture':
+                            processed=qr_capture.process(task['id'])
+                        elif task['kind']=='page.visual_locations':
+                            processed=visual_locations.process(task['id'])
+                        elif task['kind']=='capture.web':
+                            processed=process_one(database=database,engine=engine,
+                                heartbeat_interval_seconds=config.heartbeat_interval_seconds,work_class=config.work_class)
+                        else:
+                            raise RuntimeError('Unknown capture workflow task')
                     except Exception:
-                        logger.exception("Bounded QR capture failed; its finite lease recovery remains visible.")
-        elif next_location_id is not None:
-            with heavy_job_lease(config.database_url,run_id=next_location_id) as acquired:
-                if acquired:
-                    started = time.monotonic()
-                    for _ in range(8):
-                        processed = visual_locations.process(next_location_id) or processed
-                        if shutdown.requested or time.monotonic()-started>=min(180,config.work_quantum_seconds):
-                            break
-                        next_location_id = visual_locations.next_runnable()
-                        if next_location_id is None:
-                            break
-        elif next_check_id is not None:
-            with heavy_job_lease(config.database_url, run_id=next_check_id) as acquired:
-                if acquired:
-                    processed = process_one(
-                        database=database,
-                        engine=engine,
-                        heartbeat_interval_seconds=config.heartbeat_interval_seconds,
-                        work_class=config.work_class,
-                    )
+                        database.last_outcome='failed'
+                        logger.exception('Capture workflow failed; its durable obligation remains visible.')
         if config.run_once:
+            emit_result(database.last_outcome,'capture_workflow_'+database.last_outcome)
             return
         if not processed:
             time.sleep(config.poll_interval_seconds)

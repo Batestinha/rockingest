@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from climbing_web_capture.db import WebCaptureDatabase
 from climbing_web_capture.models import CaptureResult, CapturedPage, CapturedAsset, CheckJob
@@ -73,6 +73,10 @@ class _RecordingConnection:
     def execute(self, sql: str, params: list[Any] | None = None) -> _Cursor:
         normalized = " ".join(sql.split())
         self.statements.append((normalized, params))
+        if 'SELECT rockingest_workflow(' in normalized:
+            return _Cursor({'result':{}})
+        if 'SELECT c.workflow_run_id FROM web_snapshots' in normalized:
+            return _Cursor({'workflow_run_id':'completed-previous-workflow'})
         if normalized.startswith("SELECT source.monitoring_status"):
             return _Cursor({"monitoring_status": self.monitoring_status})
         if "FROM web_page_versions existing" in normalized:
@@ -167,6 +171,7 @@ def _result(*, changed: bool, archive: bool) -> CaptureResult:
 class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.database = WebCaptureDatabase("postgresql://unused", max_check_attempts=3)
+        self.database._workflow_claim = Mock(task={"run_id":"workflow-1"})
 
     def test_unchanged_observation_persists_manifest_and_page_links_without_archive_or_ingestion(self) -> None:
         connection = _RecordingConnection()
@@ -212,7 +217,7 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
                     if "INSERT INTO ingestion_runs" in statement
                 )
                 assert ingestion_params is not None
-                self.assertEqual(ingestion_params[-1], expected_class)
+                self.assertEqual(ingestion_params[-2], expected_class)
                 self.assertTrue(any('INSERT INTO workspace_documents' in sql for sql,_ in connection.statements))
                 lineage=next(params for sql,params in connection.statements if 'INSERT INTO source_versions' in sql)
                 self.assertEqual(lineage[0],_job().source_id)
@@ -267,9 +272,11 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
             connection=_RecordingConnection();execute=connection.execute
             def existing(sql,params=None):
                 cursor=execute(sql,params)
-                return _Cursor({'id':'existing-child'}) if 'SELECT id FROM source_captures' in sql else cursor
+                return _Cursor({'id':'existing-child','workflow_run_id':'child-workflow'}) if 'SELECT c.id,c.workflow_run_id FROM source_captures' in sql else cursor
             with patch.object(connection,'execute',side_effect=existing),patch('climbing_web_capture.db._jsonb',side_effect=lambda value:value):
-                WebCaptureDatabase('postgresql://unused',storage_dir=root)._queue_pdf_attachments(connection,_job(),result,'snapshot-2')
+                database=WebCaptureDatabase('postgresql://unused',storage_dir=root)
+                database._workflow_claim=Mock(task={'run_id':'workflow-1'})
+                database._queue_pdf_attachments(connection,_job(),result,'snapshot-2')
             self.assertFalse((root/'captures').exists())
             self.assertFalse(any('INSERT INTO source_captures' in sql for sql,_ in connection.statements))
             receipt=next(params[-1] for sql,params in connection.statements if 'INSERT INTO processing_checkpoints' in sql)
@@ -303,24 +310,6 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
                 )
 
         self._assert_archived_check_cancelled_without_inserts(connection)
-
-    def test_retirement_includes_queued_archived_and_queued_paused_nonmanual_checks(self) -> None:
-        connection = _RecordingConnection()
-
-        self.database._retire_unrecoverable_checks(connection)
-
-        statement, params = connection.statements[0]
-        self.assertEqual(params, [3])
-        self.assertIn("check_row.status = 'queued'", statement)
-        self.assertIn("source.monitoring_status = 'archived'", statement)
-        self.assertIn(
-            "source.monitoring_status = 'paused' AND check_row.trigger_kind <> 'manual'",
-            statement,
-        )
-        self.assertIn("lease_token = NULL", statement)
-        self.assertIn("lease_expires_at = NULL", statement)
-        self.assertIn("heartbeat_at = NULL", statement)
-        self.assertIn("ELSE NULL END", statement)
 
     def test_previous_snapshot_query_prefers_completed_baseline_over_newer_partial(self) -> None:
         connection = _RecordingConnection()

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -107,12 +109,19 @@ def _runtime_review_status(result: dict[str, Any]) -> str:
 class Database:
     def __init__(self, database_url: str):
         self.database_url = database_url
+        self._workflow_claim = None
+        self._workflow_context = None
 
-    def connect(self) -> psycopg.Connection[dict[str, Any]]:
+    @contextmanager
+    def connect(self):
         import psycopg
         from psycopg.rows import dict_row
 
-        return psycopg.connect(self.database_url, row_factory=dict_row)
+        from .workflow import connection
+        with connection(self.database_url,row_factory=dict_row) as conn:
+            if getattr(self,'_workflow_claim',None) is not None:
+                self._workflow_claim.heartbeat(conn)
+            yield conn
 
     def cycle_allowed(self, run_id: str) -> bool:
         with self.connect() as conn:
@@ -124,152 +133,69 @@ class Database:
             row = conn.execute("SELECT rockingest_automation_allowed() AS allowed").fetchone()
             return bool(row and row["allowed"])
 
+    def _next_extraction_task(self, service_class: str, source_kind: str):
+        from .workflow import peek
+        executors = ('rockingest-web-extraction',) if source_kind == 'web' else (
+            ('rockingest-ingestion',) if source_kind == 'file' else ('rockingest-ingestion', 'rockingest-web-extraction'))
+        for executor in executors:
+            task = peek(self, executor, service_class, kind='source.extract')
+            if task:
+                return task
+        return None
+
     def next_queued_job_id(self, service_class: str, source_kind: str = "all") -> str | None:
-        with self.connect() as conn:
-            row = conn.execute(
-                """
-                SELECT r.id::text AS run_id
-                  FROM ingestion_runs r JOIN source_documents d ON d.id=r.source_document_id
-                 WHERE r.status = 'queued'
-                   AND rockingest_cycle_allowed(r.id)
-                   AND r.service_class = %s
-                   AND (%s='all' OR (d.source_kind='web_snapshot')=(%s='web'))
-                 ORDER BY r.last_dispatched_at ASC NULLS FIRST,r.created_at,r.id
-                 LIMIT 1
-                """,
-                [service_class, source_kind, source_kind],
-            ).fetchone()
-            return str(row["run_id"]) if row else None
+        task = self._next_extraction_task(service_class, source_kind)
+        return task['input']['ingestionRunId'] if task else None
+
+    def _release_workflow_claim(self) -> None:
+        context = getattr(self, '_workflow_context', None)
+        self._workflow_claim = None
+        self._workflow_context = None
+        if context:
+            context.__exit__(None, None, None)
 
     def claim_next_job(self, service_class: str, lease_seconds: int, source_kind: str = "all") -> IngestionJob | None:
-        with self.connect() as conn:
-            with conn.transaction():
-                row = conn.execute(
-                    """
-                    SELECT
-                      r.id AS run_id,
-                      d.id AS source_document_id,
-                      d.storage_path,
-                      d.media_type,
-                      d.original_filename,
-                      d.sha256 AS source_sha256,
-                      r.service_class,
-                      r.next_page_number
-                    FROM ingestion_runs r
-                    JOIN source_documents d ON d.id = r.source_document_id
-                    WHERE r.status = 'queued'
-                      AND rockingest_cycle_allowed(r.id)
-                      AND r.service_class = %s
-                      AND (%s='all' OR (d.source_kind='web_snapshot')=(%s='web'))
-                    ORDER BY r.last_dispatched_at ASC NULLS FIRST,r.created_at,r.id
-                    FOR UPDATE OF r SKIP LOCKED
-                    LIMIT 1
-                    """,
-                    [service_class, source_kind, source_kind],
-                ).fetchone()
-
-                if row is None:
-                    return None
-
-                conn.execute(
-                    """
-                    UPDATE ingestion_runs
-                    SET status = 'processing',
-                        last_dispatched_at = now(),
-                        started_at = COALESCE(started_at, now()),
-                        lease_expires_at = now() + make_interval(secs => %s)
-                    WHERE id = %s
-                    """,
-                    [lease_seconds, row["run_id"]],
-                )
-                conn.execute(
-                    """
-                    UPDATE source_documents
-                    SET status = 'processing', updated_at = now()
-                    WHERE id = %s
-                    """,
-                    [row["source_document_id"]],
-                )
-
-                return IngestionJob(
-                    run_id=str(row["run_id"]),
-                    source_document_id=str(row["source_document_id"]),
-                    storage_path=str(row["storage_path"]),
-                    media_type=str(row["media_type"]),
-                    original_filename=str(row["original_filename"]),
-                    source_sha256=str(row["source_sha256"]),
-                    service_class=str(row["service_class"]),
-                    next_page_number=int(row["next_page_number"]),
-                )
+        from .workflow import claim
+        if getattr(self, '_workflow_claim', None):
+            raise RuntimeError('Previous ingestion claim must finish or yield before another claim')
+        task = self._next_extraction_task(service_class, source_kind)
+        if not task:
+            return None
+        context = claim(self, task['executor'], service_class, task_id=task['id'], lease_seconds=min(900, lease_seconds))
+        owned = context.__enter__()
+        if owned is None:
+            context.__exit__(None, None, None)
+            return None
+        self._workflow_context, self._workflow_claim = context, owned
+        try:
+            with self.connect() as conn:
+                row = conn.execute("""SELECT r.id AS run_id,d.id AS source_document_id,d.storage_path,d.media_type,
+                    d.original_filename,d.sha256 AS source_sha256,r.service_class,r.next_page_number
+                    FROM ingestion_runs r JOIN source_documents d ON d.id=r.source_document_id
+                    WHERE r.id=%s AND r.workflow_task_id=%s AND rockingest_cycle_allowed(r.id) FOR UPDATE OF r""",
+                    [task['input']['ingestionRunId'], task['id']]).fetchone()
+                if not row:
+                    owned.defer(conn, 'source_cycle_unavailable', state='external', classification='working', retry_seconds=60)
+                else:
+                    conn.execute("""UPDATE ingestion_runs SET status='processing',last_dispatched_at=now(),
+                        started_at=COALESCE(started_at,now()),completed_at=NULL,error_message=NULL,
+                        lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s""", [owned.lease_seconds,row['run_id']])
+                    conn.execute("UPDATE source_documents SET status='processing',updated_at=now() WHERE id=%s", [row['source_document_id']])
+            if not row:
+                self._release_workflow_claim()
+                return None
+            return IngestionJob(run_id=str(row['run_id']),source_document_id=str(row['source_document_id']),
+                storage_path=row['storage_path'],media_type=row['media_type'],original_filename=row['original_filename'],
+                source_sha256=row['source_sha256'],service_class=row['service_class'],next_page_number=row['next_page_number'])
+        except BaseException:
+            self._release_workflow_claim()
+            raise
 
     def requeue_interrupted_jobs(self) -> list[IngestionJob]:
+        from .workflow import transition
         with self.connect() as conn:
-            with conn.transaction():
-                rows = conn.execute(
-                    """
-                    SELECT
-                      r.id AS run_id,
-                      d.id AS source_document_id,
-                      d.storage_path,
-                      d.media_type,
-                      d.original_filename,
-                      d.sha256 AS source_sha256,
-                      r.service_class,
-                      r.next_page_number
-                    FROM ingestion_runs r
-                    JOIN source_documents d ON d.id = r.source_document_id
-                    WHERE ((r.status = 'processing' AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= now()))
-                      OR (r.status='failed' AND r.completed_at<=now()-interval '24 hours'))
-                      AND rockingest_cycle_allowed(r.id)
-                      AND NOT EXISTS(SELECT 1 FROM ingestion_runs newer WHERE newer.source_document_id=r.source_document_id
-                        AND (newer.created_at,newer.id)>(r.created_at,r.id))
-                    ORDER BY r.started_at ASC NULLS FIRST, r.created_at ASC
-                    FOR UPDATE OF r
-                    """
-                ).fetchall()
-
-                jobs = [
-                    IngestionJob(
-                        run_id=str(row["run_id"]),
-                        source_document_id=str(row["source_document_id"]),
-                        storage_path=str(row["storage_path"]),
-                        media_type=str(row["media_type"]),
-                        original_filename=str(row["original_filename"]),
-                        source_sha256=str(row["source_sha256"]),
-                        service_class=str(row["service_class"]),
-                        next_page_number=int(row["next_page_number"]),
-                    )
-                    for row in rows
-                ]
-                for job in jobs:
-                    conn.execute(
-                        """
-                        UPDATE ingestion_runs
-                        SET status = 'queued',
-                            completed_at = NULL,
-                            error_message = NULL,
-                            lease_expires_at = NULL
-                        WHERE id = %s
-                        """,
-                        [job.run_id],
-                    )
-                    conn.execute(
-                        """
-                        UPDATE source_documents
-                        SET status = 'queued', updated_at = now()
-                        WHERE id = %s
-                        """,
-                        [job.source_document_id],
-                    )
-                    conn.execute(
-                        """
-                        UPDATE training_campaign_documents
-                        SET status = 'queued', updated_at = now()
-                        WHERE latest_ingestion_run_id = %s
-                        """,
-                        [job.run_id],
-                    )
-                return jobs
+            transition(conn, 'reconcile')
+        return []
 
     def read_source_verification(self, job: IngestionJob) -> dict[str, Any] | None:
         with self.connect() as conn:
@@ -291,7 +217,10 @@ class Database:
             if result.rowcount != 1:
                 raise RuntimeError("Ingestion source verification lost its active source binding")
 
-    def checkpoint_job(self, job: IngestionJob, *, next_page_number: int, page_count: int) -> None:
+    def checkpoint_job(self, job: IngestionJob, *, next_page_number: int, page_count: int,
+                       review_input: dict | None = None) -> None:
+        if not self._workflow_claim or self._workflow_claim.task['input'].get('ingestionRunId') != job.run_id:
+            raise RuntimeError('extraction_workflow_claim_missing')
         with self.connect() as conn:
             with conn.transaction():
                 conn.execute(
@@ -304,8 +233,23 @@ class Database:
                     """,
                     [next_page_number, page_count, job.run_id],
                 )
+                if self._workflow_claim:
+                    page = conn.execute('SELECT id FROM source_pages WHERE ingestion_run_id=%s AND page_number=%s',
+                        [job.run_id, next_page_number - 1]).fetchone()
+                    if not page:
+                        raise RuntimeError('Cannot checkpoint extraction without the immutable page')
+                    self._workflow_claim.checkpoint(conn, f'page:{next_page_number - 1}', {
+                        'sourcePageId': str(page['id']), 'sourceSha256': job.source_sha256,
+                        'pageNumber': next_page_number - 1, 'totalPages': page_count})
+                    conn.execute("""INSERT INTO source_page_presentation_jobs(source_page_id,source_sha256,recipe_version)
+                        VALUES(%s,%s,'review-page-presentation-v1') ON CONFLICT DO NOTHING""", [page['id'],job.source_sha256])
+                    self.enqueue_codex_job(workload='runtime_review',resource_type='source_page',resource_id=str(page['id']),
+                        input_payload=review_input or {'ingestionRunId':job.run_id,'sourceDocumentId':job.source_document_id,'includeImage':True},
+                        connection=conn)
 
     def yield_job(self, job: IngestionJob) -> None:
+        if self._workflow_claim is None or self._workflow_claim.task['input'].get('ingestionRunId')!=job.run_id:
+            raise RuntimeError('Extraction control requires its workflow owner')
         with self.connect() as conn:
             with conn.transaction():
                 conn.execute(
@@ -320,6 +264,9 @@ class Database:
                     """UPDATE source_documents SET status = 'queued', updated_at = now() WHERE id = %s""",
                     [job.source_document_id],
                 )
+                if self._workflow_claim:
+                    self._workflow_claim.defer(conn, 'quantum_complete')
+        self._release_workflow_claim()
 
     def clear_pending_candidates(self, job: IngestionJob) -> None:
         with self.connect() as conn:
@@ -350,23 +297,20 @@ class Database:
         resource_type: str,
         resource_id: str,
         input_payload: dict[str, Any] | None = None,
+        connection: Any = None,
     ) -> str | None:
         from psycopg.types.json import Jsonb
 
-        with self.connect() as conn:
-            with conn.transaction():
-                row = conn.execute(
-                    """
-                    INSERT INTO codex_jobs (workload, resource_type, resource_id, input_json)
-                    VALUES (%s, %s, %s, %s)
-                    ON CONFLICT (workload, resource_type, resource_id)
-                      WHERE state IN ('queued', 'running', 'rate_limited')
-                    DO NOTHING
-                    RETURNING id
-                    """,
-                    [workload, resource_type, resource_id, Jsonb(input_payload or {})],
-                ).fetchone()
-                return str(row["id"]) if row else None
+        if connection is None:
+            with self.connect() as conn:
+                return self.enqueue_codex_job(workload=workload, resource_type=resource_type, resource_id=resource_id,
+                    input_payload=input_payload, connection=conn)
+
+        row = connection.execute("""INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
+            VALUES(%s,%s,%s,%s) ON CONFLICT(workload,resource_type,resource_id)
+            WHERE state IN ('queued','running','rate_limited') DO NOTHING RETURNING id""",
+            [workload,resource_type,resource_id,Jsonb(input_payload or {})]).fetchone()
+        return str(row['id']) if row else None
 
     def write_campaign_event(
         self,
@@ -974,8 +918,27 @@ class Database:
                 return str(candidate["id"])
 
     def complete_job(self, job: IngestionJob) -> None:
+        if self._workflow_claim is None or self._workflow_claim.task['input'].get('ingestionRunId')!=job.run_id:
+            raise RuntimeError('Extraction control requires its workflow owner')
         with self.connect() as conn:
             with conn.transaction():
+                counts = conn.execute("""SELECT r.page_count,r.next_page_number,
+                    (SELECT count(*) FROM source_pages p WHERE p.ingestion_run_id=r.id) AS stored_pages
+                    FROM ingestion_runs r WHERE r.id=%s""", [job.run_id]).fetchone()
+                if not counts or counts['page_count'] is None or counts['stored_pages'] != counts['page_count'] or counts['next_page_number'] != counts['page_count'] + 1:
+                    raise RuntimeError('Cannot complete extraction before every expected page is durable')
+                # These successors and completion must survive or roll back
+                # together. Previously targeted repair was queued after commit.
+                self.enqueue_codex_job(workload='candidate_review', resource_type='ingestion_run', resource_id=job.run_id,
+                    input_payload={'sourceDocumentId': job.source_document_id}, connection=conn)
+                self.enqueue_codex_job(workload='targeted_repair', resource_type='ingestion_run', resource_id=job.run_id,
+                    input_payload={'task': 'match_topo_labels', 'sourceDocumentId': job.source_document_id}, connection=conn)
+                from .workflow import transition
+                dependencies=[str(row['id']) for row in conn.execute("""SELECT id FROM workflow_tasks
+                    WHERE run_id=%s AND kind IN ('source.extract','page.finalize')""",[self._workflow_claim.task['run_id']])]
+                transition(conn,'enqueue',runId=self._workflow_claim.task['run_id'],key='topo-plan:'+job.run_id,
+                    kind='source.topo_plan',executor='rockingest-candidate-review',serviceClass='background',
+                    input={'ingestionRunId':job.run_id,'sourceDocumentId':job.source_document_id},dependencies=dependencies)
                 conn.execute(
                     """
                     UPDATE ingestion_runs
@@ -992,8 +955,14 @@ class Database:
                     """,
                     [job.source_document_id],
                 )
+                if self._workflow_claim:
+                    self._workflow_claim.finish(conn, {'ingestionRunId': job.run_id, 'sourceSha256': job.source_sha256,
+                        'pages': counts['page_count']})
+        self._release_workflow_claim()
 
     def fail_job(self, job: IngestionJob, message: str) -> None:
+        if self._workflow_claim is None or self._workflow_claim.task['input'].get('ingestionRunId')!=job.run_id:
+            raise RuntimeError('Extraction control requires its workflow owner')
         with self.connect() as conn:
             with conn.transaction():
                 conn.execute(
@@ -1013,3 +982,7 @@ class Database:
                     """,
                     [job.source_document_id],
                 )
+                if self._workflow_claim:
+                    self._workflow_claim.defer(conn, 'deterministic_ingestion_failed', state='defective',
+                        classification='defective', retry_seconds=300)
+        self._release_workflow_claim()

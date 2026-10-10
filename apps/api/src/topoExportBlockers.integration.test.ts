@@ -105,9 +105,14 @@ test('native HTTP exports reject every unresolved source, model, citation, image
     const exact=(await pool.query(`UPDATE topo_record_jobs SET
       created_at=date_trunc('second',now()+interval '1 day')+interval '123456 microseconds'
       WHERE id=$1 RETURNING *`,[queued.id])).rows[0]!;
-    await assert.doesNotReject(materializeTopoJob(pool,exact));
-    const uncheckedRevision=(await pool.query('SELECT verification_receipt FROM topo_record_revisions WHERE topo_job_id=$1',[queued.id])).rows[0]!;
-    assert.equal(uncheckedRevision.verification_receipt.ready,false,'missing independent passes remain blocking');
+    assert.equal(await materializeTopoJob(pool,exact),null,'Missing independent passes register automatic recovery');
+    assert.equal((await pool.query('SELECT id FROM topo_record_revisions WHERE topo_job_id=$1',[queued.id])).rowCount,0,
+      'Incomplete automatic verification cannot publish a final revision');
+    const recovery=(await pool.query('SELECT state,input_json,workflow_task_id FROM topo_record_jobs WHERE id=$1',[queued.id])).rows[0]!;
+    assert.equal(recovery.state,'queued');assert.ok(recovery.input_json.retryPlan.length>0);
+    assert.ok(recovery.input_json.verificationIssues.length>0);
+    assert.notEqual((await pool.query('SELECT state FROM workflow_tasks WHERE id=$1',[recovery.workflow_task_id])).rows[0].state,'completed');
+    await blocked('missing_independent_passes_recovery','Topo extraction is queued');
     await pool.query(`INSERT INTO topo_record_jobs(source_document_id,ingestion_run_id,source_sha256,
       source_evidence_sha256,run_sha256,inventory_sha256,input_json,total_pages,created_at)
       SELECT source_document_id,ingestion_run_id,source_sha256,source_evidence_sha256,run_sha256,

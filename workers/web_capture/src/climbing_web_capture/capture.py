@@ -140,11 +140,19 @@ class CaptureLimits:
 
 
 class CaptureFailure(RuntimeError):
-    pass
+    def __init__(self,message,*,reason='web_capture_failed',classification='defective'):
+        super().__init__(message)
+        self.reason=reason
+        self.classification=classification
 
 
 class CaptureYield(RuntimeError):
     """A saved capture will resume in the next bounded work quantum."""
+
+    def __init__(self, reason: str, *, retry_seconds: int = 0, classification: str = 'working'):
+        super().__init__(reason)
+        self.retry_seconds = retry_seconds
+        self.classification = classification
 
 
 class WebCaptureEngine:
@@ -289,6 +297,7 @@ class WebCaptureEngine:
         if not robots.can_fetch(start_url):
             raise CaptureFailure(f"robots.txt disallows the configured start URL {start_url}.")
 
+        discovery_blocks: list[tuple[str,str]]=[]
         page_urls: list[str] = [start_url]
         if limits.discovery_mode == "sitemap":
             discovered, sitemap_results, discovery_warnings = discover_sitemaps(
@@ -298,6 +307,7 @@ class WebCaptureEngine:
                 max_sitemaps=limits.max_sitemaps,
                 max_depth=limits.max_sitemap_depth,
                 robots_for_url=page_robots_for_url,
+                on_incomplete=lambda reason,classification:discovery_blocks.append((reason,classification)),
             )
             page_urls.extend(discovered)
             warnings.extend(discovery_warnings)
@@ -340,12 +350,17 @@ class WebCaptureEngine:
                 # never accept substituted bytes or rewrite a prior snapshot.
                 pass
             else:
-                pages=recovered;queue=recovered_queue;visited=recovered_visited
+                pages=recovered;visited=recovered_visited
+                queue=list(dict.fromkeys(recovered_queue+[url for url in page_urls if url not in visited]))
                 total_bytes=recovered_bytes;total_asset_bytes=recovered_assets
-                scope_complete=bool(checkpoint['scopeComplete']);warnings.extend(checkpoint['warnings'])
+                # Re-evaluate discovery on every allocation. A prior temporary
+                # discovery error must not permanently mark good captured pages partial.
+                warnings.extend(checkpoint['warnings'])
                 retrieved_at=recovered_at
                 captured_assets_by_url={asset.url:asset for page in recovered for asset in page.relevant_assets}
         saved_page_count=len(pages)
+        retry_urls: set[str] = set()
+        retry_classification = 'working'
         last_page_completed_at=(checkpoint or {}).get('lastPageCompletedAt')
         def save_progress():
             nonlocal saved_page_count,last_page_completed_at
@@ -353,7 +368,7 @@ class WebCaptureEngine:
                 last_page_completed_at=datetime.now(timezone.utc).isoformat()
                 saved_page_count=len(pages)
             if self.checkpoint_save:self.checkpoint_save(job,{'pages':[pack_page(page) for page in pages],
-                'queue':queue,'visited':sorted(visited),'totalBytes':total_bytes,'totalAssetBytes':total_asset_bytes,
+                'queue':list(dict.fromkeys(queue+sorted(retry_urls))),'visited':sorted(visited-retry_urls),'totalBytes':total_bytes,'totalAssetBytes':total_asset_bytes,
                 'scopeComplete':scope_complete,'warnings':warnings,'retrievedAt':retrieved_at.isoformat(),
                 'lastPageCompletedAt':last_page_completed_at})
         while queue and len(visited) < limits.max_pages:
@@ -375,7 +390,9 @@ class WebCaptureEngine:
                 page_robots = page_robots_for_url(normalized_url)
             except (FetchError, UnsafeUrlError, ValueError) as error:
                 warnings.append(f"Could not establish robots policy for page {normalized_url}: {error}")
-                scope_complete = False
+                retry_urls.add(normalized_url)
+                if not isinstance(error,FetchError):retry_classification='defective'
+                save_progress()
                 continue
             if not page_robots.can_fetch(normalized_url):
                 warnings.append(f"Skipped robots-disallowed page {normalized_url}.")
@@ -417,7 +434,8 @@ class WebCaptureEngine:
                     continue
                 elif not 200 <= result.status_code < 300:
                     warnings.append(f"Page {normalized_url} returned HTTP {result.status_code}.")
-                    scope_complete = False
+                    retry_urls.add(normalized_url)
+                    save_progress()
                     continue
                 elif result.media_type not in HTML_MEDIA_TYPES:
                     warnings.append(
@@ -429,7 +447,7 @@ class WebCaptureEngine:
                     total_bytes += len(result.content)
 
                 if limits.capture_assets and limits.max_assets_per_page:
-                    assets, asset_bytes, discovery_bytes, asset_warnings = self._capture_assets(
+                    assets, asset_bytes, discovery_bytes, asset_warnings, asset_blocks = self._capture_assets(
                         page,
                         asset_fetcher,
                         robots_by_origin,
@@ -453,7 +471,7 @@ class WebCaptureEngine:
                     page.warnings.extend(asset_warnings)
                     captured_urls = {asset.url for asset in assets}
                     required_images = {_image_resource_key(link["url"]) for link in page.asset_links
-                                       if link["kind"] == "image"}
+                                       if link["kind"] == "image" and urlsplit(link['url']).hostname in asset_hosts}
                     captured_images = {_image_resource_key(asset.url) for asset in assets
                                        if asset.kind == "image"}
                     required_docs = {link["url"] for link in page.asset_links if
@@ -463,7 +481,11 @@ class WebCaptureEngine:
                                        item.get('inspection')=='excluded_before_download'
                                        for item in page.attachment_assessments)}
                     if required_images - captured_images or required_docs - captured_urls:
-                        scope_complete = False
+                        warnings.extend(f'{normalized_url}: {message}' for message in asset_warnings)
+                        classification=('defective' if 'defective' in asset_blocks else
+                                        'external' if 'external' in asset_blocks else 'working')
+                        raise CaptureFailure('Required page assets are not yet captured',
+                            reason='web_asset_capture_pending',classification=classification)
                 from .visual_evidence import render as render_visual_evidence
                 render_visual_evidence(page,self.store)
                 total_bytes += page.visual_size_bytes
@@ -474,7 +496,10 @@ class WebCaptureEngine:
                             queue.append(next_url)
             except (FetchError, CaptureFailure, OSError, ValueError) as error:
                 warnings.append(f"Could not capture {normalized_url}: {error}")
-                scope_complete = False
+                retry_urls.add(normalized_url)
+                classification=getattr(error,'classification','working' if isinstance(error,FetchError) else 'defective')
+                if retry_classification!='defective' and classification!='working':
+                    retry_classification=classification
 
             save_progress()
             if queue and self.monotonic() >= deadline - 60:
@@ -492,6 +517,17 @@ class WebCaptureEngine:
         if queue and len(visited) >= limits.max_pages:
             warnings.append(f"Page count limit ({limits.max_pages}) reached while following pagination.")
             scope_complete = False
+        if discovery_blocks and self.checkpoint_save:
+            save_progress()
+            reason,classification=max(discovery_blocks,key=lambda item:{'working':0,'external':1,'defective':2}[item[1]])
+            raise CaptureYield(reason,retry_seconds=60,classification=classification)
+        if discovery_blocks:
+            scope_complete=False
+        if retry_urls and self.checkpoint_save:
+            save_progress()
+            raise CaptureYield('capture_retry_pending',retry_seconds=60,classification=retry_classification)
+        if retry_urls:
+            scope_complete=False
         if not pages:
             raise CaptureFailure("Capture produced no reviewable HTML pages.")
 
@@ -653,12 +689,13 @@ class WebCaptureEngine:
         captured_assets_by_url: dict[str, CapturedAsset],
         *,
         remaining_total_bytes: int,
-    ) -> tuple[list[CapturedAsset], int, int, list[str]]:
+    ) -> tuple[list[CapturedAsset], int, int, list[str], list[str]]:
         from .html_extract import _wix_fit_dimensions
         assets: list[CapturedAsset] = []
         warnings: list[str] = []
         used_bytes = 0
         discovery_bytes = 0
+        blocks: list[str] = []
         # Keep every discovered URL in evidence. Fetch the largest equivalent
         # whole-image fit first; skip smaller variants only after success.
         # Displayed src URLs, crops, effects and other formats stay independent.
@@ -730,6 +767,7 @@ class WebCaptureEngine:
                 continue
             if requests >= limits.max_assets_per_page or len(assets)>=limits.max_assets_per_page:
                 warnings.append(f"Referenced assets exceed the per-page capture limit ({limits.max_assets_per_page}).")
+                blocks.append('defective')
                 break
             asset_host = urlsplit(asset_url).hostname
             if asset_host not in allowed_asset_hosts:
@@ -739,12 +777,15 @@ class WebCaptureEngine:
                 asset_robots = asset_robots_for_url(asset_url)
             except (FetchError, UnsafeUrlError, ValueError) as error:
                 warnings.append(f"Could not establish robots policy for asset {asset_url}: {error}")
+                blocks.append('working' if isinstance(error,FetchError) else 'defective')
                 continue
             if not asset_robots.can_fetch(asset_url):
                 warnings.append(f"Referenced asset is robots-disallowed: {asset_url}")
+                blocks.append('external')
                 continue
             if used_bytes >= remaining_total_bytes:
                 warnings.append("Asset capture stopped at the total capture byte limit.")
+                blocks.append('defective')
                 break
             try:
                 requests+=1
@@ -773,6 +814,7 @@ class WebCaptureEngine:
                     )
                 if not 200 <= result.status_code < 300:
                     warnings.append(f"Asset {asset_url} returned HTTP {result.status_code}.")
+                    blocks.append('working' if result.status_code>=500 or result.status_code==429 else 'external')
                     continue
                 if not (
                     result.media_type.startswith("image/")
@@ -780,6 +822,7 @@ class WebCaptureEngine:
                     in {"application/pdf", "application/vnd.google-earth.kml+xml", "application/vnd.google-earth.kmz"}
                 ):
                     warnings.append(f"Asset {asset_url} has unsupported media type {result.media_type}.")
+                    blocks.append('external')
                     continue
                 stored = self.store.put_blob(result.content)
                 used_bytes += len(result.content)
@@ -805,7 +848,8 @@ class WebCaptureEngine:
                     )
             except (FetchError, UnsafeUrlError, ValueError) as error:
                 warnings.append(f"Could not capture asset {asset_url}: {error}")
-        return assets, used_bytes, discovery_bytes, warnings
+                blocks.append('working' if isinstance(error,FetchError) else 'defective')
+        return assets, used_bytes, discovery_bytes, warnings, blocks
 
     @staticmethod
     def _configured_hosts(value: Any) -> list[str]:

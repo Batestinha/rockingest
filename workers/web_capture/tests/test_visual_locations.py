@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from climbing_web_capture.visual_evidence import render_bytes
 from climbing_web_capture.visual_locations import VisualLocationWorker
+import workflow_fixture
 
 
 class VisualLocationTests(unittest.TestCase):
@@ -36,54 +37,38 @@ class VisualLocationTests(unittest.TestCase):
                     worker.derive({'normalizedHtml':{'sha256':'a'*64},'visualEvidence':{'sha256':'b'*64}})
 
 
-@unittest.skipUnless(os.getenv('VISUAL_LOCATION_TEST_DATABASE_URL'), 'isolated PostgreSQL not requested')
-class VisualLocationQueueTests(unittest.TestCase):
+@unittest.skipUnless(workflow_fixture.URL, 'isolated migrated PostgreSQL not requested')
+class VisualLocationQueueTests(workflow_fixture.SourceWorkflowFixture):
     def setUp(self):
-        import psycopg
-        from psycopg.rows import dict_row
-        from psycopg.types.json import Jsonb
-        url=os.environ['VISUAL_LOCATION_TEST_DATABASE_URL']
-        self.assertTrue(url.endswith('/rockingest_activity_test'))
-        self.connect=lambda:psycopg.connect(url, row_factory=dict_row, options='-c search_path=visual_location_test,public')
-        with self.connect() as conn:
-            conn.execute('CREATE SCHEMA visual_location_test')
-            conn.execute('CREATE TABLE source_pages(id uuid,ingestion_run_id uuid,artifact jsonb,created_at timestamptz DEFAULT now())')
-            conn.execute('CREATE TABLE extraction_artifacts(ingestion_run_id uuid,source_page_id uuid,artifact_type text,extractor_name text,extractor_version text,payload jsonb,created_at timestamptz DEFAULT now())')
-            conn.execute('CREATE FUNCTION rockingest_automation_allowed() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$')
-            conn.execute('CREATE FUNCTION rockingest_cycle_allowed(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$')
-            self.page=str(uuid.uuid4())
-            self.web={'normalizedHtml':{'sha256':'a'*64},'visualEvidence':{'renderer':'captured-html-print-v1','sha256':'b'*64}}
-            conn.execute('INSERT INTO source_pages(id,ingestion_run_id,artifact) VALUES(%s,%s,%s)',[self.page,str(uuid.uuid4()),Jsonb({'webSnapshot':self.web})])
-        self.worker=VisualLocationWorker(SimpleNamespace(connect=self.connect),None)
-
-    def tearDown(self):
-        with self.connect() as conn: conn.execute('DROP SCHEMA visual_location_test CASCADE')
+        super().setUp()
+        self.worker=VisualLocationWorker(self.db,None)
 
     def test_success_is_idempotent_and_original_page_is_unchanged(self):
-        self.assertEqual(self.worker.next_runnable(),self.page)
+        self.assertEqual(self.worker.next_runnable(),self.visual_task)
         with patch.object(self.worker,'derive',return_value={'segments':[]}) as render:
-            self.assertTrue(self.worker.process(self.page))
-            self.assertFalse(self.worker.process(self.page))
+            self.assertTrue(self.worker.process(self.visual_task))
+            self.assertFalse(self.worker.process(self.visual_task))
             render.assert_called_once()
         self.assertIsNone(self.worker.next_runnable())
         with self.connect() as conn:
-            self.assertEqual(conn.execute('SELECT artifact FROM source_pages').fetchone()['artifact'],{'webSnapshot':self.web})
-            self.assertEqual(conn.execute('SELECT count(*) n FROM extraction_artifacts').fetchone()['n'],1)
+            self.assertEqual(conn.execute('SELECT artifact FROM source_pages WHERE id=%s',[self.page]).fetchone()['artifact'],{'webSnapshot':self.web})
+            self.assertEqual(conn.execute('SELECT count(*) n FROM extraction_artifacts WHERE source_page_id=%s',[self.page]).fetchone()['n'],1)
 
     def test_failure_is_durable_and_backoff_prevents_a_busy_retry_loop(self):
         with patch.object(self.worker,'derive',side_effect=ValueError('retained_render_hash_mismatch')):
-            with self.assertRaisesRegex(RuntimeError,'retained_render_hash_mismatch'):self.worker.process(self.page)
+            with self.assertRaisesRegex(RuntimeError,'retained_render_hash_mismatch'):self.worker.process(self.visual_task)
         self.assertIsNone(self.worker.next_runnable())
         with self.connect() as conn:
-            row=conn.execute('SELECT artifact_type,payload FROM extraction_artifacts').fetchone()
+            row=conn.execute('SELECT artifact_type,payload FROM extraction_artifacts WHERE source_page_id=%s',[self.page]).fetchone()
             self.assertEqual(row['payload']['attempt'],1)
             self.assertEqual(row['artifact_type'],'captured-html-print-locations-v1-failure')
 
     def test_pause_is_respected_before_selection_and_execution(self):
-        with self.connect() as conn:
-            conn.execute('CREATE OR REPLACE FUNCTION rockingest_automation_allowed() RETURNS boolean LANGUAGE sql AS $$ SELECT false $$')
+        import psycopg
+        with psycopg.connect(workflow_fixture.URL) as conn:
+            conn.execute("UPDATE source_automation_controls SET state='suspended' WHERE singleton")
         self.assertIsNone(self.worker.next_runnable())
-        self.assertFalse(self.worker.process(self.page))
+        self.assertFalse(self.worker.process(self.visual_task))
 
 
 if __name__=='__main__': unittest.main()

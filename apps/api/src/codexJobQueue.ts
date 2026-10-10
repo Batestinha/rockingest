@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import {WorkflowClaim,peekWorkflow,workflowOutput,transition} from "./workflow.js";
 
 export type CodexWorkload = "runtime_review" | "candidate_review" | "targeted_repair" | "parser_patch";
 
@@ -9,66 +10,17 @@ export interface CodexJob {
   resourceId: string;
   attemptCount: number;
   input: Record<string, unknown>;
+  workflow?: WorkflowClaim;
 }
 
 type Queryable = Pick<Pool | PoolClient, "query">;
 
-// Keep the Python page-review consumer and native queue helpers fair between
-// sources. Immutable start receipts retain dispatch history after interruption.
-const REVIEW_DISPATCH_CTE_SQL = `WITH review_dispatch AS MATERIALIZED (
-  SELECT DISTINCT ON (p.ingestion_run_id) p.ingestion_run_id,e.occurred_at AS last_started,
-    COALESCE((e.details_json->>'recovery')::boolean,served.input_json ? 'retryOfJobId') AS last_recovery
-  FROM codex_runtime_events e JOIN codex_jobs served ON served.id=e.job_id
-  JOIN source_pages p ON p.id=served.resource_id
-  WHERE e.workload='runtime_review' AND e.event_type='start'
-    AND served.workload='runtime_review' AND served.resource_type='source_page'
-  ORDER BY p.ingestion_run_id,e.occurred_at DESC,e.id DESC
-), review_arrivals AS MATERIALIZED (
-  SELECT resource_id,min(LEAST(created_at,available_at)) AS first_queued_at FROM codex_jobs
-  WHERE workload='runtime_review' AND resource_type='source_page' GROUP BY resource_id
-)`;
-const REVIEW_DISPATCH_ORDER_SQL = `CASE WHEN workload='runtime_review' AND resource_type='source_page' THEN
-  (SELECT last_started FROM review_dispatch WHERE ingestion_run_id=(
-    SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id))
-  END ASC NULLS FIRST,
-  CASE WHEN workload='runtime_review' AND resource_type='source_page' THEN
-    CASE WHEN ((attempt_count>0 OR input_json ? 'retryOfJobId') AND input_json->>'reviewContinuation' IS DISTINCT FROM 'true') = NOT COALESCE(
-      (SELECT last_recovery FROM review_dispatch WHERE ingestion_run_id=(
-        SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id)),false)
-      THEN 0 ELSE 1 END ELSE 0 END,
-  COALESCE((SELECT first_queued_at FROM review_arrivals WHERE resource_id=codex_jobs.resource_id),available_at),
-  available_at ASC,created_at ASC,id ASC`;
-
-// Both claim and peek use the database authority so a failed review or pending
-// targeted re-OCR cannot release candidate work prematurely.
-export const CODEX_ADJUDICATION_GATE_SQL = `(
-  rockingest_automation_allowed()
-  AND (workload NOT IN('runtime_review','candidate_review','targeted_repair','parser_patch') OR
-    (rockingest_task_readiness(CASE WHEN workload='parser_patch' THEN 'parser_repair' ELSE workload END)->>'ready')::boolean)
-  AND (workload<>'parser_patch' OR EXISTS(SELECT 1 FROM parser_gap_clusters c
-    WHERE c.id=codex_jobs.resource_id AND c.fixture_readiness='ready'))
-  AND (resource_type NOT IN ('ingestion_run','candidate','source_page','source_page_decision','fact_feedback')
-    OR rockingest_cycle_allowed(CASE
-      WHEN resource_type='ingestion_run' THEN resource_id
-      WHEN resource_type='candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
-      WHEN resource_type='source_page' THEN (SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id)
-      WHEN resource_type='fact_feedback' THEN (SELECT ingestion_run_id FROM fact_feedback_batches WHERE id=codex_jobs.resource_id)
-      WHEN resource_type='source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
-      ELSE NULL END))
-  AND (
-  workload NOT IN ('candidate_review','targeted_repair')
-  OR (resource_type = 'training_campaign'
-    AND EXISTS (SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id)
-    AND NOT EXISTS (SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id
-      AND NOT rockingest_page_adjudications_complete(td.latest_ingestion_run_id)))
-  OR rockingest_page_adjudications_complete(CASE
-    WHEN resource_type = 'ingestion_run' THEN resource_id
-    WHEN resource_type = 'candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
-    WHEN resource_type = 'fact_feedback' THEN (SELECT ingestion_run_id FROM fact_feedback_batches WHERE id=codex_jobs.resource_id)
-    WHEN resource_type = 'source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
-    ELSE NULL END)
-)
-)`;
+const EXECUTORS:Record<CodexWorkload,string>={runtime_review:'rockingest-runtime-review',
+  candidate_review:'rockingest-candidate-review',targeted_repair:'rockingest-candidate-review',parser_patch:'rockingest-automation'};
+function owned(job:CodexJob):WorkflowClaim {
+  if(!job.workflow)throw new Error('Native job requires a durable workflow claim');
+  return job.workflow;
+}
 
 const REPAIR_TASKS = new Set([
   "classify_page_regions", "extract_route_candidates", "extract_access_and_hazards",
@@ -172,126 +124,46 @@ export async function recordCodexHostPressurePause(database: Queryable, workload
   await event({ database, workload, eventType: "host_pressure_pause", status: "paused", errorCode: "host_pressure" });
 }
 
-export async function nextCodexJobId(database: Queryable, workload: CodexWorkload): Promise<string | null> {
-  await database.query(`UPDATE codex_jobs j SET state='queued',attempt_count=0,available_at=now(),next_retry_at=NULL,updated_at=now()
-    WHERE workload=$1 AND workload IN('candidate_review','targeted_repair','acceptance_criteria') AND state='failed'
-      AND finished_at<=now()-interval '24 hours' AND rockingest_automation_allowed()
-      AND NOT EXISTS(SELECT 1 FROM codex_jobs active WHERE active.workload=j.workload
-        AND active.resource_type=j.resource_type AND active.resource_id=j.resource_id AND active.id<>j.id
-        AND (active.state IN('queued','running','rate_limited') OR (active.created_at,active.id)>(j.created_at,j.id)))`,[workload]);
-  await database.query(
-    `
-      UPDATE codex_jobs SET state = 'queued', next_retry_at = NULL, updated_at = now()
-      WHERE workload = $1 AND state = 'rate_limited' AND next_retry_at <= now()
-    `,
-    [workload]
-  );
-  const result = await database.query<{ id: string }>(
-    `
-      ${REVIEW_DISPATCH_CTE_SQL}
-      SELECT id::text
-      FROM codex_jobs
-      WHERE workload = $1 AND state = 'queued' AND available_at <= now()
-        AND ${CODEX_ADJUDICATION_GATE_SQL}
-      ORDER BY ${REVIEW_DISPATCH_ORDER_SQL}
-      LIMIT 1
-    `,
-    [workload]
-  );
-  return result.rows[0]?.id ?? null;
+export async function nextCodexJobId(database:Queryable,workload:CodexWorkload):Promise<string|null>{
+  const task=await peekWorkflow(database,EXECUTORS[workload],'background','codex.'+workload);
+  return typeof task?.input.jobId==='string'?task.input.jobId:null;
 }
 
-/** Both queues must receive service even while candidate reviews keep arriving. */
-export async function nextCandidateAutomationJob(database:Queryable):Promise<{
-  id:string;workload:'candidate_review'|'targeted_repair'
-}|null> {
-  const last=(await database.query<{workload:CodexWorkload}>(`SELECT workload FROM codex_runtime_events
-    WHERE workload IN('candidate_review','targeted_repair') AND event_type='start'
-    ORDER BY occurred_at DESC,id DESC LIMIT 1`)).rows[0]?.workload;
-  const order:('candidate_review'|'targeted_repair')[]=last==='candidate_review'
-    ?['targeted_repair','candidate_review']:['candidate_review','targeted_repair'];
-  for(const workload of order){
-    const id=await nextCodexJobId(database,workload);
-    if(id)return {id,workload};
-  }
-  return null;
+export async function nextCandidateAutomationJob(database:Queryable):Promise<{id:string;workload:'candidate_review'|'targeted_repair'}|null>{
+  const task=await peekWorkflow(database,'rockingest-candidate-review');
+  if(!task)return null;
+  const workload=task.kind.slice('codex.'.length);
+  if(workload!=='candidate_review'&&workload!=='targeted_repair')return null;
+  return {id:String(task.input.jobId),workload};
 }
 
-/** Continue after staging exhausts the allocation, retaining any earlier calls. */
-export async function checkpointCandidateReviewJob(database:Queryable,job:CodexJob):Promise<void> {
-  const result=await database.query(`UPDATE codex_jobs SET state='queued',started_at=NULL,
-    attempt_count=CASE WHEN EXISTS(SELECT 1 FROM agent_calls c
-      WHERE c.job_id=codex_jobs.id AND c.created_at>=codex_jobs.started_at)
-      THEN attempt_count ELSE GREATEST(0,attempt_count-1) END,
-    input_json=input_json||'{"reviewContinuation":true}'::jsonb,available_at=now(),updated_at=now()
-    WHERE id=$1 AND state='running' AND workload IN('candidate_review','targeted_repair') RETURNING id`,[job.id]);
-  if(result.rows.length!==1)throw new Error('Candidate-review checkpoint lost its running-state claim');
+export async function checkpointCandidateReviewJob(database:Pool,job:CodexJob):Promise<void>{
+  await workflowOutput(database,owned(job),async client=>{
+    const result=await client.query(`UPDATE codex_jobs SET state='queued',started_at=NULL,
+      input_json=input_json||'{"reviewContinuation":true}'::jsonb,available_at=now(),updated_at=now()
+      WHERE id=$1 AND state='running' RETURNING id`,[job.id]);
+    if(result.rows.length!==1)throw new Error('Candidate continuation lost its domain binding');
+    await owned(job).defer(client,'quantum_complete');
+  });
 }
 
-export async function claimCodexJob(database: Pool, workload: CodexWorkload): Promise<CodexJob | null> {
-  const client = await database.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await client.query<{
-      id: string;
-      workload: CodexWorkload;
-      resourceType: string;
-      resourceId: string;
-      attemptCount: number;
-      input: unknown;
-    }>(
-      `
-        ${REVIEW_DISPATCH_CTE_SQL}
-        SELECT id::text, workload, resource_type AS "resourceType", resource_id::text AS "resourceId",
-               attempt_count AS "attemptCount", input_json AS input
-        FROM codex_jobs
-        WHERE workload = $1 AND state = 'queued' AND available_at <= now()
-          AND ${CODEX_ADJUDICATION_GATE_SQL}
-        ORDER BY ${REVIEW_DISPATCH_ORDER_SQL}
-        FOR UPDATE SKIP LOCKED
-        LIMIT 1
-      `,
-      [workload]
-    );
-    const row = result.rows[0];
-    if (!row) {
-      await client.query("COMMIT");
-      return null;
-    }
-    await client.query(
-      `
-        UPDATE codex_jobs
-        SET state = 'running',input_json=input_json-'reviewContinuation', attempt_count = attempt_count + 1, started_at = now(),
-            finished_at = NULL, next_retry_at = NULL, last_error_code = NULL, updated_at = now()
-        WHERE id = $1
-      `,
-      [row.id]
-    );
-    await event({
-      database: client,
-      workload,
-      jobId: row.id,
-      runId: row.resourceId,
-      eventType: "start",
-      status: "running",
-      details: { resourceType: row.resourceType, recovery: (Number(row.attemptCount)>0 ||
-        Boolean(row.input && typeof row.input==='object' && 'retryOfJobId' in row.input)) &&
-        !(row.input && typeof row.input==='object' && 'reviewContinuation' in row.input && row.input.reviewContinuation===true) }
+export async function claimCodexJob(database:Pool,workload:CodexWorkload):Promise<CodexJob|null>{
+  await peekWorkflow(database,EXECUTORS[workload],'background','codex.'+workload);
+  const claim=await WorkflowClaim.acquire(database,EXECUTORS[workload],'background','codex.'+workload);
+  if(!claim)return null;
+  try{
+    return await workflowOutput(database,claim,async client=>{
+      const row=(await client.query<{id:string;workload:CodexWorkload;resourceType:string;resourceId:string;attemptCount:number;input:Record<string,unknown>}>(`
+        UPDATE codex_jobs SET state='running',input_json=input_json-'reviewContinuation',attempt_count=attempt_count+1,
+          started_at=now(),finished_at=NULL,next_retry_at=NULL,last_error_code=NULL,updated_at=now()
+        WHERE id=$1 AND workflow_task_id=$2 RETURNING id::text,workload,resource_type AS "resourceType",
+          resource_id::text AS "resourceId",attempt_count AS "attemptCount",input_json AS input`,[claim.task.input.jobId,claim.task.id])).rows[0];
+      if(!row)throw new Error('Review task lost its domain binding');
+      await event({database:client,workload,jobId:row.id,runId:row.resourceId,eventType:'start',status:'running',
+        details:{resourceType:row.resourceType,workflowTaskId:claim.task.id}});
+      return {...row,workflow:claim};
     });
-    await client.query("COMMIT");
-    return {
-      ...row,
-      attemptCount: Number(row.attemptCount) + 1,
-      input: row.input && typeof row.input === "object" && !Array.isArray(row.input)
-        ? row.input as Record<string, unknown>
-        : {}
-    };
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  }catch(error){await claim.release();throw error;}
 }
 
 export async function succeedCodexJob(
@@ -300,9 +172,7 @@ export async function succeedCodexJob(
   details: Record<string, unknown> = {},
   continuation: Record<string, unknown> | null = null
 ): Promise<void> {
-  const client = await database.connect();
-  await client.query("BEGIN");
-  try {
+  await workflowOutput(database,owned(job),async client=>{
     const result = await client.query(
       `UPDATE codex_jobs SET state = 'succeeded', finished_at = now(), updated_at = now()
        WHERE id = $1 AND state = 'running'`,
@@ -325,22 +195,16 @@ export async function succeedCodexJob(
         [job.resourceType, job.resourceId, continuation]
       );
     }
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+    await owned(job).finish(client,{jobId:job.id,details,continuation});
+  });
 }
 
 export async function failCodexJob(database: Pool, job: CodexJob, error: unknown): Promise<string> {
   const errorCode = codexErrorCode(error);
-  const client = await database.connect();
-  await client.query("BEGIN");
-  try {
+  await workflowOutput(database,owned(job),async client=>{
     await client.query(
-      `UPDATE codex_jobs SET state = 'failed', finished_at = now(), last_error_code = $2, updated_at = now()
+      `UPDATE codex_jobs SET state = 'queued', started_at = NULL, finished_at = NULL,
+         next_retry_at = NULL, last_error_code = $2, updated_at = now()
        WHERE id = $1 AND state = 'running'`,
       [job.id, errorCode]
     );
@@ -349,21 +213,14 @@ export async function failCodexJob(database: Pool, job: CodexJob, error: unknown
       eventType: errorCode === "codex_auth_unavailable" ? "auth_failure" : "failure",
       status: errorCode === "codex_auth_unavailable" ? "degraded" : "failed", errorCode
     });
-    await client.query("COMMIT");
-  } catch (transactionError) {
-    await client.query("ROLLBACK");
-    throw transactionError;
-  } finally {
-    client.release();
-  }
+    await owned(job).defer(client,errorCode,'defective','defective',300);
+  });
   return errorCode;
 }
 
 export async function rateLimitCodexJob(database: Pool, job: CodexJob, error: unknown): Promise<Date> {
   const retryAt = new Date(Date.now() + codexRetryDelaySeconds(error, job.attemptCount) * 1000);
-  const client = await database.connect();
-  await client.query("BEGIN");
-  try {
+  await workflowOutput(database,owned(job),async client=>{
     await client.query(
       `
         UPDATE codex_jobs
@@ -383,13 +240,8 @@ export async function rateLimitCodexJob(database: Pool, job: CodexJob, error: un
       database: client, workload: job.workload, jobId: job.id, runId: job.resourceId,
       eventType: "next_retry", status: "waiting", nextRetryAt: retryAt
     });
-    await client.query("COMMIT");
-  } catch (transactionError) {
-    await client.query("ROLLBACK");
-    throw transactionError;
-  } finally {
-    client.release();
-  }
+    await owned(job).defer(client,'subscription_rate_limited','retrying','working',codexRetryDelaySeconds(error,job.attemptCount));
+  });
   return retryAt;
 }
 
@@ -399,9 +251,7 @@ export async function deferCodexJobForAuth(
   error: unknown
 ): Promise<Date> {
   const retryAt = new Date(Date.now() + codexRetryDelaySeconds(error, job.attemptCount) * 1000);
-  const client = await database.connect();
-  await client.query("BEGIN");
-  try {
+  await workflowOutput(database,owned(job),async client=>{
     const result = await client.query(
       `
         UPDATE codex_jobs
@@ -421,42 +271,11 @@ export async function deferCodexJobForAuth(
       database: client, workload: job.workload, jobId: job.id, runId: job.resourceId,
       eventType: "next_retry", status: "waiting", nextRetryAt: retryAt
     });
-    await client.query("COMMIT");
-  } catch (transactionError) {
-    await client.query("ROLLBACK");
-    throw transactionError;
-  } finally {
-    client.release();
-  }
+    await owned(job).defer(client,'codex_auth_unavailable','external','external',codexRetryDelaySeconds(error,job.attemptCount));
+  });
   return retryAt;
 }
 
-export async function requeueInterruptedCodexJobs(database: Pool, workload: CodexWorkload): Promise<number> {
-  const client = await database.connect();
-  await client.query("BEGIN");
-  try {
-  const result = await client.query<{ id: string; resourceId: string }>(
-    `
-      UPDATE codex_jobs
-      SET state = 'queued', available_at = now(), started_at = NULL, finished_at = NULL,
-          next_retry_at = NULL, last_error_code = 'controller_restarted', updated_at = now()
-      WHERE workload = $1 AND state = 'running'
-      RETURNING id::text, resource_id::text AS "resourceId"
-    `,
-    [workload]
-  );
-  for (const row of result.rows) {
-    await event({
-      database: client, workload, jobId: row.id, runId: row.resourceId,
-      eventType: "failure", status: "failed", errorCode: "controller_restarted"
-    });
-  }
-  await client.query("COMMIT");
-  return result.rowCount ?? 0;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+export async function requeueInterruptedCodexJobs(database:Pool,_workload:CodexWorkload):Promise<number>{
+  return (await transition<{released:number}>(database,'reconcile')).released;
 }

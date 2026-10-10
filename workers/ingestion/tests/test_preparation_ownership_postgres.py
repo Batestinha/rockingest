@@ -14,20 +14,13 @@ from climbing_ingest_worker.capture_formats import PreparationError
 
 @unittest.skipUnless(capture_queue.URL, 'requires isolated stale queue database')
 class PreparationOwnershipTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        capture_queue.CaptureQueueTest.setUpClass.__func__(cls)
-
-    @classmethod
-    def tearDownClass(cls):
-        capture_queue.CaptureQueueTest.tearDownClass.__func__(cls)
-
-    setUp = capture_queue.CaptureQueueTest.setUp
-    capture = capture_queue.CaptureQueueTest.capture
+    setUp=capture_queue.CaptureQueueTest.setUp
+    tearDown=capture_queue.CaptureQueueTest.tearDown
+    capture=capture_queue.CaptureQueueTest.capture
 
     def start_claim(self, job=None):
         if job is None:
-            _, job = self.capture(state='queued', job_state='queued')
+            _, row, _ = self.capture();job=row['id']
         context = multiprocessing.get_context('fork')
         reader, writer = context.Pipe(duplex=False)
 
@@ -60,7 +53,6 @@ class PreparationOwnershipTest(unittest.TestCase):
         os.kill(child.pid, signal.SIGKILL)
         child.join(5)
         self.assertEqual(child.exitcode, -signal.SIGKILL)
-        self.capture(state='queued', job_state='queued')
         # Connection close detection is asynchronous; no lease timestamps are changed.
         until = time.monotonic() + 3
         selected = next_preparation(self.db)
@@ -70,7 +62,7 @@ class PreparationOwnershipTest(unittest.TestCase):
         with self.db.connect() as conn:
             row = conn.execute('SELECT extract(epoch FROM lease_expires_at-now()) AS seconds FROM capture_preparation_jobs WHERE id=%s', [job]).fetchone()
         self.assertGreater(row['seconds'], 240, 'The proof must precede the old lease timeout')
-        self.assertEqual(selected, str(job), 'A confirmed dead owner must resume before another newly queued source')
+        self.assertEqual(selected, str(job), 'A confirmed dead owner becomes eligible before the lease deadline')
 
     def test_a_living_owner_remains_exclusive(self):
         job, child = self.start_claim()
@@ -80,18 +72,21 @@ class PreparationOwnershipTest(unittest.TestCase):
             process_preparation(self.db, str(job), Path('/unused'), quantum_seconds=120)
         self.assertTrue(child.is_alive())
 
-    def test_legacy_future_lease_without_owner_evidence_is_preserved(self):
-        _, job = self.capture(state='preparing', job_state='running')
+    def test_native_lease_projection_cannot_hide_an_eligible_workflow(self):
+        _,row,_=self.capture();job=row['id']
         with self.db.connect() as conn:
-            conn.execute("UPDATE capture_preparation_jobs SET lease_expires_at=now()+interval '5 minutes' WHERE id=%s", [job])
-        self.assertIsNone(next_preparation(self.db))
+            conn.execute("UPDATE capture_preparation_jobs SET state='running',lease_expires_at=now()+interval '5 minutes' WHERE id=%s",[job])
+        self.assertEqual(next_preparation(self.db),str(job))
 
-
-    def test_live_guard_survives_timestamp_expiry_without_allowing_a_second_owner(self):
-        job, child = self.start_claim()
+    def test_expired_live_owner_is_fenced_and_a_replacement_can_recover(self):
+        import psycopg
+        job,child=self.start_claim()
+        with psycopg.connect(capture_queue.URL) as admin:
+            admin.execute("UPDATE workflow_tasks SET lease_expires_at=now()-interval '1 second' WHERE id=(SELECT workflow_task_id FROM capture_preparation_jobs WHERE id=%s)",[job])
+        self.assertEqual(next_preparation(self.db),str(job))
         with self.db.connect() as conn:
-            conn.execute("UPDATE capture_preparation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=%s", [job])
-        self.assertIsNone(next_preparation(self.db))
+            token=conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()['lease_token']
+            with self.assertRaisesRegex(psycopg.Error,'claim lost'):require_lease(conn,str(job),str(token))
         self.assertTrue(child.is_alive())
 
     def test_replacement_token_fences_the_abandoned_owner(self):
@@ -100,13 +95,19 @@ class PreparationOwnershipTest(unittest.TestCase):
             old = conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s', [job]).fetchone()['lease_token']
         previous.kill()
         previous.join(5)
+        until = time.monotonic() + 3
+        selected = next_preparation(self.db)
+        while selected is None and time.monotonic() < until:
+            time.sleep(.05)
+            selected = next_preparation(self.db)
+        self.assertEqual(selected,str(job))
         _, replacement = self.start_claim(job)
         with self.db.connect() as conn:
             token = conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s', [job]).fetchone()['lease_token']
             self.assertNotEqual(token, old)
-            with self.assertRaisesRegex(PreparationError, 'capture_lease_lost'):
+            with self.assertRaisesRegex(Exception,'claim lost'):
                 require_lease(conn, str(job), str(old))
-            require_lease(conn, str(job), str(token))
+        with self.db.connect() as conn:require_lease(conn,str(job),str(token))
         self.assertTrue(replacement.is_alive())
 
 if __name__ == '__main__':

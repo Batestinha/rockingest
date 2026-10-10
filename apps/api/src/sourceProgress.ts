@@ -2,6 +2,7 @@ import {SourceProgressSchema,type SourceProgress,type FactWorkspace} from '@topo
 import {evidenceDate,type EvidenceClient} from './evidenceReviewStore.js';
 import {factActivityState,type FactActivityState} from './factActivity.js';
 import {sourceAdmission} from './sourceAdmission.js';
+import {workflowSourceProgress} from './workflowSourceProgress.js';
 
 type Row=Record<string,any>;
 const count=(value:unknown)=>Math.max(0,Number(value)||0);
@@ -165,6 +166,8 @@ export function sourceCapacityJobs(workspace:FactWorkspace,kind:'file'|'web',row
 }
 
 export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspace,kind:'file'|'web'){
+  const workflow=await workflowSourceProgress(client,workspace,kind);
+  if(workflow)return workflow;
   const row:Row=(await client.query(`SELECT r.status AS run_status,r.page_count AS expected_pages,cycle.state AS cycle_state,
     c.state AS capture_state,c.size_bytes,j.state AS preparation_state,j.error_code AS preparation_error,
     j.state='running' AND rockingest_preparation_claim_live(j.lease_token,j.checkpoint,j.lease_expires_at) AS preparation_active,

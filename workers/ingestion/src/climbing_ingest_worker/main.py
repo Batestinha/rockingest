@@ -307,25 +307,18 @@ def _process_job(db: Database, job: IngestionJob, *, quantum_started_at: float |
             min_candidate_confidence=runtime_settings.codex_review_min_candidate_confidence,
             include_images=runtime_settings.codex_review_include_images,
         )
-        if review is not None:
-            if db.enqueue_codex_job(
-                workload="runtime_review",
-                resource_type="source_page",
-                resource_id=page_id,
-                input_payload={
-                    "ingestionRunId": job.run_id,
-                    "sourceDocumentId": job.source_document_id,
-                    "reasons": list(review.reasons),
-                    "includeImage": review.include_image,
-                },
-            ):
-                queued_runtime_reviews += 1
+        review_input = {
+            'ingestionRunId':job.run_id,'sourceDocumentId':job.source_document_id,
+            'reasons':list(review.reasons) if review else [],'includeImage':review.include_image if review else True,
+        }
+        queued_runtime_reviews += 1
 
         assert_source_file_identity(source_path, source_identity)
         db.checkpoint_job(
             job,
             next_page_number=artifact.page_number + 1,
             page_count=total_page_count,
+            review_input=review_input,
         )
         has_more_pages = (artifact.page_number < total_page_count if is_pdf or is_web
                           else artifact_index + 1 < len(remaining_artifacts))
@@ -354,17 +347,7 @@ def _process_job(db: Database, job: IngestionJob, *, quantum_started_at: float |
     if not db.cycle_allowed(job.run_id):
         db.yield_job(job)
         return False
-    db.enqueue_codex_job(
-        workload="candidate_review",
-        resource_type="ingestion_run",
-        resource_id=job.run_id,
-        input_payload={"sourceDocumentId": job.source_document_id},
-    )
     db.complete_job(job)
-    db.enqueue_codex_job(
-        workload="targeted_repair", resource_type="ingestion_run", resource_id=job.run_id,
-        input_payload={"task": "match_topo_labels", "sourceDocumentId": job.source_document_id},
-    )
     db.write_campaign_event(
         job=job,
         event_type="ingestion_run_completed",

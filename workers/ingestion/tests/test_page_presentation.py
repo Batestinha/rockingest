@@ -8,6 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from climbing_ingest_worker.page_presentation import native_samples,summarize,dominant_rotation
+from climbing_ingest_worker import workflow
 
 
 def pdf_bytes(matrix: str, font_size: float = 12) -> bytes:
@@ -53,18 +54,33 @@ class PresentationTest(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('PRESENTATION_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
 class PresentationJobTest(unittest.TestCase):
+    def register(self,admin,runtime,run,number):
+        with admin.connect() as conn:
+            binding=conn.execute('SELECT workflow_run_id,workflow_task_id FROM ingestion_runs WHERE id=%s',[run]).fetchone()
+        def retire():
+            with admin.connect() as conn:
+                state=conn.execute('SELECT state FROM workflow_runs WHERE id=%s',[binding['workflow_run_id']]).fetchone()['state']
+                if state in ('active','suspended'):
+                    workflow.transition(conn,'supersede',runId=str(binding['workflow_run_id']),reason='isolated_fixture_finished')
+        self.addCleanup(retire)
+        with workflow.claim(runtime,'rockingest-ingestion','foreground',task_id=str(binding['workflow_task_id'])) as owned:
+            self.assertIsNotNone(owned)
+            with runtime.connect() as conn:
+                page=conn.execute('SELECT p.id,d.sha256 FROM source_pages p JOIN source_documents d ON d.id=p.source_document_id WHERE p.ingestion_run_id=%s AND p.page_number=%s',[run,number]).fetchone()
+                owned.checkpoint(conn,'page:'+str(number),{'fixture':'upstream page receipt','sourcePageId':str(page['id'])})
+                conn.execute("INSERT INTO source_page_presentation_jobs(source_page_id,source_sha256,recipe_version) VALUES(%s,%s,'review-page-presentation-v1')",[page['id'],page['sha256']])
+                owned.defer(conn,'fixture_next_page')
+
     def _exercise_native_worker_quantum(self, *, expire=False, pause=False):
         from PIL import Image
         from climbing_ingest_worker.db import Database
         from climbing_ingest_worker.evidence import file_sha256
         from climbing_ingest_worker.main import run_loop
+        from climbing_ingest_worker.heavy_job import HostPressure
         url=os.environ['PRESENTATION_TEST_DATABASE_URL']
         self.assertEqual(urlsplit(url).path,'/rockingest_unattended_final')
         self.assertEqual(os.environ.get('TOPO_QA_DISPOSABLE'),'1')
-        class RuntimeDatabase(Database):
-            def connect(self):
-                conn=super().connect();conn.execute('SET ROLE climbing_runtime');return conn
-        admin=Database(url);runtime=RuntimeDatabase(url)
+        admin=Database(url);runtime=Database(url.replace('climbing@','climbing_runtime@'))
         with tempfile.TemporaryDirectory() as directory:
             storage=Path(directory);pages=[]
             for number in range(3):
@@ -76,6 +92,7 @@ class PresentationJobTest(unittest.TestCase):
                     conn.execute("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,status) VALUES(%s,'Presentation quantum fixture.pdf','application/pdf',%s,%s,'processing')",[document,file_sha256(source),str(source)])
                     conn.execute("INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number) VALUES(%s,%s,'queued',2,2)",[run,document])
                     conn.execute("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,image_storage_path,text_content,width,height) VALUES(%s,%s,%s,1,%s,'Immutable source text',1200,1200)",[page,document,run,str(image)])
+                self.register(admin,runtime,run,1)
             config=SimpleNamespace(database_url=url,run_once=True,work_class='background',
                 work_job='rockingest-evidence',work_quantum_seconds=120,poll_interval_seconds=.1,storage_dir=storage)
             def completed():
@@ -83,6 +100,10 @@ class PresentationJobTest(unittest.TestCase):
                     return conn.execute("SELECT count(*) AS n FROM source_page_presentation_jobs WHERE source_page_id=ANY(%s::uuid[]) AND state='succeeded'",[pages]).fetchone()['n']
             with (patch('climbing_ingest_worker.main.get_config',return_value=config),
                   patch('climbing_ingest_worker.main.Database',return_value=runtime),
+                  # This is an isolated transaction/quantum test. Native host
+                  # admission and real pressure are exercised by the scheduler
+                  # case; unrelated host load must not choose this fixture's path.
+                  patch('climbing_ingest_worker.heavy_job.read_host_pressure',return_value=HostPressure(0,8192)),
                   patch('climbing_ingest_worker.main.automation_pause_reason',side_effect=[None,'host_pressure'] if pause else None,return_value=None),
                   patch('climbing_ingest_worker.main.emit_result') as emitted):
                 if expire:
@@ -97,6 +118,7 @@ class PresentationJobTest(unittest.TestCase):
             if expire or pause:
                 with (patch('climbing_ingest_worker.main.get_config',return_value=config),
                       patch('climbing_ingest_worker.main.Database',return_value=runtime),
+                      patch('climbing_ingest_worker.heavy_job.read_host_pressure',return_value=HostPressure(0,8192)),
                       patch('climbing_ingest_worker.main.automation_pause_reason',return_value=None)):
                     run_loop()
                 self.assertEqual(completed(),3)
@@ -121,10 +143,7 @@ class PresentationJobTest(unittest.TestCase):
         url=os.environ['PRESENTATION_TEST_DATABASE_URL']
         self.assertEqual(urlsplit(url).path,'/rockingest_unattended_final')
         self.assertEqual(os.environ.get('TOPO_QA_DISPOSABLE'),'1')
-        class RuntimeDatabase(Database):
-            def connect(self):
-                conn=super().connect();conn.execute('SET ROLE climbing_runtime');return conn
-        admin=Database(url);runtime=RuntimeDatabase(url)
+        admin=Database(url);runtime=Database(url.replace('climbing@','climbing_runtime@'))
         with tempfile.TemporaryDirectory() as directory:
             storage=Path(directory);source=storage/'source.pdf';image=storage/'page.png'
             source.write_bytes(pdf_bytes('0 1 -1 0 300 50')+b'\n% fixture '+str(uuid4()).encode())
@@ -138,16 +157,14 @@ class PresentationJobTest(unittest.TestCase):
                 conn.execute("INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number) VALUES(%s,%s,'queued',3,2)",[run,document])
                 conn.execute("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,image_storage_path,text_content,width,height) VALUES(%s,%s,%s,1,%s,'Immutable source text',1200,1200)",[page,document,run,str(image)])
                 before=conn.execute('SELECT rockingest_review_input_sha256(%s) AS hash',[page]).fetchone()['hash']
+            self.register(admin,runtime,run,1)
             job=next_presentation(runtime)
             self.assertIsNotNone(job);self.assertEqual(next_presentation(runtime),job)
-            with runtime.connect() as conn:
-                self.assertEqual(conn.execute('SELECT count(*) AS n FROM source_page_presentation_jobs WHERE source_page_id=%s',[page]).fetchone()['n'],1)
-                conn.execute("UPDATE source_page_presentation_jobs SET state='running',attempt_count=1,lease_expires_at=now()-interval '1 second' WHERE id=%s",[job])
-            next_presentation(runtime)
-            with runtime.connect() as conn:
-                recovered=conn.execute('SELECT state,error_code,attempt_count FROM source_page_presentation_jobs WHERE id=%s',[job]).fetchone()
-                self.assertEqual(recovered,{'state':'queued','error_code':'presentation_interrupted','attempt_count':1})
-                conn.execute('UPDATE source_page_presentation_jobs SET available_at=now() WHERE id=%s',[job])
+            with patch.object(workflow.Claim,'finish',side_effect=SystemExit(137)):
+                with self.assertRaises(SystemExit):process_presentation(runtime,job,storage_dir=storage)
+            with admin.connect() as conn:
+                self.assertEqual(conn.execute('SELECT count(*) AS n FROM extraction_artifacts WHERE source_page_id=%s',[page]).fetchone()['n'],0)
+            self.assertEqual(next_presentation(runtime),job)
             process_presentation(runtime,job,storage_dir=storage)
             process_presentation(runtime,job,storage_dir=storage)
             with runtime.connect() as conn:
@@ -166,13 +183,17 @@ class PresentationJobTest(unittest.TestCase):
             # An unsafe/missing image stays bounded and never becomes a result.
             with admin.connect() as conn:
                 conn.execute("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,image_storage_path,width,height) VALUES(%s,%s,%s,2,'/outside-storage/page.png',1200,1200)",[bad_page,document,run])
+            self.register(admin,runtime,run,2)
             bad_job=next_presentation(runtime)
-            for attempt in range(3):
-                with runtime.connect() as conn:conn.execute('UPDATE source_page_presentation_jobs SET available_at=now() WHERE id=%s',[bad_job])
-                process_presentation(runtime,bad_job,storage_dir=storage)
-            with runtime.connect() as conn:
-                failed=conn.execute('SELECT state,attempt_count,artifact_id FROM source_page_presentation_jobs WHERE id=%s',[bad_job]).fetchone()
-                self.assertEqual(failed,{'state':'failed','attempt_count':3,'artifact_id':None})
+            for attempt in range(4):
+                with admin.connect() as conn:
+                    conn.execute('UPDATE workflow_tasks SET available_at=now() WHERE id=(SELECT workflow_task_id FROM source_page_presentation_jobs WHERE id=%s)',[bad_job])
+                self.assertEqual(next_presentation(runtime),bad_job)
+                with self.assertRaisesRegex(ValueError,'presentation_storage_boundary'):
+                    process_presentation(runtime,bad_job,storage_dir=storage)
+            with admin.connect() as conn:
+                failed=conn.execute('SELECT j.state,j.attempt_count,j.artifact_id,t.interruption_class FROM source_page_presentation_jobs j JOIN workflow_tasks t ON t.id=j.workflow_task_id WHERE j.id=%s',[bad_job]).fetchone()
+                self.assertEqual(failed,{'state':'queued','attempt_count':4,'artifact_id':None,'interruption_class':'defective'})
                 self.assertEqual(conn.execute('SELECT text_content FROM source_pages WHERE id=%s',[page]).fetchone()['text_content'],'Immutable source text')
             self.assertIsNone(next_presentation(runtime))
 

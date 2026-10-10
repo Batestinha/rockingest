@@ -129,25 +129,28 @@ function issue(code:string,pageId:string,message:string,sourceUnitKey?:string,fi
   return {code,pageId,message,...(sourceUnitKey?{sourceUnitKey}:{}),...(field?{field}:{})};
 }
 
-/** One retry cycle may rerun each affected pass kind once on a source page. */
+/** Each bounded retry phase rechecks only the affected page and pass kinds. */
 export function planTopoDiscrepancyRetry(issues:readonly TopoIssue[],units:readonly SourceUnit[]) {
   const extractionCodes=new Set(['model_field_mismatch','model_source_columns','model_route_count',
     'model_route_kind','model_record_count','model_image_region_mismatch',
     'unsupported_model_kind','unsupported_model_unit']);
   const byPage=new Map<string,{extraction:TopoIssue[];source_census:TopoIssue[]}>();
-  for(const issue of issues) {
-    if(!issue.pageId)continue;
-    if(issue.code==='source_census_semantics'){
-      const page=byPage.get(issue.pageId)??{extraction:[],source_census:[]};
-      page.extraction.push(issue);page.source_census.push(issue);byPage.set(issue.pageId,page);continue;
+  for(let issue of issues) {
+    const pageId=issue.pageId??units.find(unit=>unit.key===issue.sourceUnitKey)?.pageId;
+    if(!pageId)continue;
+    issue={...issue,pageId};
+    if(['source_census_semantics','model_pass_missing','stale_model_pass','malformed_model_pass',
+      'image_labels_unexamined','visual_verification_required'].includes(issue.code)){
+      const page=byPage.get(pageId)??{extraction:[],source_census:[]};
+      page.extraction.push(issue);page.source_census.push(issue);byPage.set(pageId,page);continue;
     }
     const kind=extractionCodes.has(issue.code)?'extraction':
       issue.code.startsWith('source_census_')||['census_record_difference','duplicate_census_row'].includes(issue.code)
         ?'source_census':null;
     if(!kind)continue;
-    const page=byPage.get(issue.pageId)??{extraction:[],source_census:[]};
+    const page=byPage.get(pageId)??{extraction:[],source_census:[]};
     page[kind].push(issue);
-    byPage.set(issue.pageId,page);
+    byPage.set(pageId,page);
   }
   return [...byPage].flatMap(([pageId,page])=>(['extraction','source_census'] as const)
     .filter(kind=>page[kind].length).map(kind=>({pageId,kind,issues:page[kind].map(issue=>{
@@ -180,14 +183,14 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
     const pagePasses=input.passes.filter(pass=>pass.source_page_id===page.id);
     const parsed:Record<string,{id:string;result:z.infer<typeof Extraction>|z.infer<typeof Census>}>={};
     for(const kind of ['extraction','source_census'] as const) {
-      const retry=pagePasses.find(pass=>pass.pass_kind==='discrepancy_retry'&&
-        pass.pass_number===(kind==='extraction'?1:2))??
-        pagePasses.find(pass=>pass.pass_kind==='discrepancy_retry'&&pass.pass_number===1);
-      const retryEnvelope=retry?Envelope.safeParse(retry.output_json):null;
-      const retryResult=retryEnvelope?.success?retryEnvelope.data.result:null;
-      const retryMatches=kind==='extraction'?Extraction.safeParse(retryResult).success:
-        Census.safeParse(retryResult).success;
-      const selectedKind=retry&&retryMatches?'discrepancy_retry':kind;
+      // Retain every previous attempt, selecting the latest pass of this kind.
+      // Inspect the envelope to preserve older census retries numbered one.
+      const retry=pagePasses.filter(pass=>{
+        if(pass.pass_kind!=='discrepancy_retry')return false;
+        const envelope=Envelope.safeParse(pass.output_json);
+        return envelope.success&&(kind==='extraction'?Extraction:Census).safeParse(envelope.data.result).success;
+      }).sort((a,b)=>b.pass_number-a.pass_number)[0];
+      const selectedKind=retry?'discrepancy_retry':kind;
       const candidates=pagePasses.filter(pass=>pass.pass_kind===selectedKind&&
         pass.pass_number===(selectedKind==='discrepancy_retry'?retry!.pass_number:1));
       if(candidates.length!==1) {issues.push(issue('model_pass_missing',page.id,`Page ${page.pageNumber} needs one ${kind} pass`));continue;}

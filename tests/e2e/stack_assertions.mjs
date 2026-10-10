@@ -14,7 +14,7 @@ async function overview(){
   // Node fetch normalizes Host to its connection URL. Exercise the actual
   // forwarded browser host explicitly, just as the native gateway does.
   const response=await new Promise((resolve,reject)=>{
-    http.get('http://api:4100/api/workspace/v1/sources-overview/v2',{headers},reply=>{
+    http.get('http://api:4100/api/workspace/v1/sources-overview/v2?workflowProgress=1',{headers},reply=>{
       const parts=[];reply.on('data',part=>parts.push(part));reply.on('end',()=>resolve(
         new Response(Buffer.concat(parts),{status:reply.statusCode})));
     }).on('error',reject);
@@ -71,6 +71,9 @@ try{
       assert.ok(data.items.length>=2);
       for(const row of data.items){
         assert.equal(row.progress.automatedComplete,true,JSON.stringify(row.progress));
+        assert.equal(row.progress.workflow?.state,'completed','completion requires the shared workflow authority');
+        assert.equal(row.progress.workflow.remainingTasks,0);
+        assert.equal(row.progress.workflow.discoveryClosed,true);
         assert.deepEqual(row.progress.remaining,[]);assert.deepEqual(row.progress.issues,[]);
         assert.equal(row.progress.facts.awaitingVerification,0);
         assert.equal(row.progress.extraction.completed,row.progress.extraction.total);

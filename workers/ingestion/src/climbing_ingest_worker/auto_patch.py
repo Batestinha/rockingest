@@ -41,12 +41,15 @@ from .codex_jobs import (
     requeue_interrupted_jobs,
     sanitized_error_code,
     succeed_job,
+    release_job,
 )
 from .config import WorkerConfig
 from .host_pressure import automation_pause_reason
 from .heavy_job import heavy_job_lease
 from .agent_runtime import is_waiting_error, AgentError
 from .worker_result import emit_result
+from . import workflow
+from contextlib import nullcontext
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .local_promotion import export_candidate, resolve_local_base, retain_trigger_fixtures
 
@@ -301,7 +304,7 @@ def connect(database_url: str):
     import psycopg
     from psycopg.rows import dict_row
 
-    return psycopg.connect(database_url, row_factory=dict_row)
+    return workflow.connection(database_url,row_factory=dict_row)
 
 
 def is_requeueable_interrupted_run(
@@ -1034,8 +1037,9 @@ def claim_parser_patch_run(config: AutoPatchConfig, queue_job: CodexJob) -> Patc
                 JOIN parser_gap_clusters c ON c.id = r.cluster_id
                 WHERE r.id = %s
                   AND r.cluster_id = %s
-                  AND r.status = 'queued' AND c.fixture_readiness='ready'
-                FOR UPDATE OF r SKIP LOCKED
+                  AND r.status IN('queued','claimed','fixtures_generated','verifying','patch_required','patched','failed')
+                  AND c.fixture_readiness='ready'
+                FOR UPDATE OF r
                 """,
                 [run_id, queue_job.resource_id],
             ).fetchone()
@@ -3527,7 +3531,7 @@ def patch_checkpoint(config, run_id, phase, state, evidence=None):
           VALUES('parser_patch',%s,%s,%s,%s)""",[run_id,phase,state,Jsonb(evidence or {})])
 
 
-def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun) -> None:
+def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun, queue_job: CodexJob | None = None) -> None:
     worktree: Path | None = None
     retain_worktree_for_receipt = False
     phase = "fixture_preparation"
@@ -3636,7 +3640,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
                 from .task_routing import record_assessment
                 call_id=last_attempt_metadata().get('callId')
                 if call_id:
-                    with psycopg.connect(config.database_url) as assessment_conn:
+                    with workflow.connection(config.database_url) as assessment_conn:
                         record_assessment(assessment_conn,call_id,f'parser-regression:{run.id}:{attempt}',bool(verification['ok']),
                             'Protected trigger and held-out parser regression checks.')
             patched_eval_report = read_eval_report(config, worktree)
@@ -3678,24 +3682,27 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         patch_checkpoint(config,run.id,phase,"started")
         commit_sha = commit_verified_changes(config, run, worktree, changed_files(worktree))
         promotion = export_candidate(worktree, config.work_dir, run.id, commit_sha)
-        complete_run(
-            config, run.id, "promotion_queued", commitSha=commit_sha,
-            candidateTree=promotion["candidateTree"], promotionBundleSha256=promotion["bundleSha256"],
-            parserVersionAfter=parser_version_after,
-            localEligibility={"status": "pending", "riskLevel": run.risk_level,
-                              "reason": "Candidate ready for agent review and direct deployment."},
-            localReleaseReport={"promotion": promotion,
-                                "sourceAgentRunId": replay.run_id if successful_replay and replay else None,
-                                "sourceAgentArtifactSha256": replay.sha256 if successful_replay and replay else None},
-            errorMessage=None,
-        )
-        patch_checkpoint(config,run.id,phase,"completed",{"candidateCommit":commit_sha})
-        retain_worktree_for_receipt = True
-        write_auto_patch_campaign_event(
-            config, run.id, event_type="auto_patch_local_promotion_queued", status="queued",
-            message="Parser candidate exported for agent review and direct deployment.",
-            payload={"candidateCommit": commit_sha, "candidateTree": promotion["candidateTree"]},
-        )
+        with workflow.output_transaction(config.database_url,queue_job.workflow_claim) if queue_job else nullcontext():
+            complete_run(
+                config, run.id, "promotion_queued", commitSha=commit_sha,
+                candidateTree=promotion["candidateTree"], promotionBundleSha256=promotion["bundleSha256"],
+                parserVersionAfter=parser_version_after,
+                localEligibility={"status": "pending", "riskLevel": run.risk_level,
+                                  "reason": "Candidate ready for agent review and direct deployment."},
+                localReleaseReport={"promotion": promotion,
+                                    "sourceAgentRunId": replay.run_id if successful_replay and replay else None,
+                                    "sourceAgentArtifactSha256": replay.sha256 if successful_replay and replay else None},
+                errorMessage=None,
+            )
+            patch_checkpoint(config,run.id,phase,"completed",{"candidateCommit":commit_sha})
+            write_auto_patch_campaign_event(
+                config, run.id, event_type="auto_patch_local_promotion_queued", status="queued",
+                message="Parser candidate exported for agent review and direct deployment.",
+                payload={"candidateCommit": commit_sha, "candidateTree": promotion["candidateTree"]},
+            )
+            if queue_job:
+                succeed_job(config.database_url,queue_job,details={'autoPatchRunId':run.id,'candidateCommit':commit_sha})
+        retain_worktree_for_receipt=True
     except Exception as error:
         error_code = sanitized_error_code(error)
         if os.environ.get("AUTO_PATCH_DEBUG_ERRORS") == "1":
@@ -3840,7 +3847,7 @@ def run_loop(config: AutoPatchConfig) -> None:
                         emit_result('failed','repair_intent_unavailable')
                     else:
                         try:
-                            process_run(config, settings, run)
+                            process_run(config, settings, run,queue_job)
                         except Exception as error:
                             code = sanitized_error_code(error)
                             if code == "subscription_rate_limited":
@@ -3884,8 +3891,9 @@ def run_loop(config: AutoPatchConfig) -> None:
                                 fail_job(config.database_url, queue_job, error)
                                 emit_result('failed',code)
                         else:
-                            succeed_job(config.database_url,queue_job,details={"autoPatchRunId":run.id})
                             emit_result('progressed','parser_candidate_prepared')
+                        finally:
+                            release_job(queue_job)
         if config.run_once:
             if not acquired:emit_result('deferred','lease_busy')
             return

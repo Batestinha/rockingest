@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { pool } from '../db.js';
-import { CLEANUP_RECIPE } from '../captureService.js';
+import {transition} from '../workflow.js';
 import { workspaceActorForRequest } from '../workspaceFacade.js';
 import { authorizeWorkspaceRequest, type WorkspacePlatformAuthorization } from '../workspaceAuthorization.js';
 
@@ -84,8 +84,10 @@ export async function registerCaptureRoutes(app: FastifyInstance, platform: Work
       if (found.rows[0].state !== 'failed' || found.rows[0].deletion_state !== 'retained') {
         await client.query('ROLLBACK'); return reply.code(409).send({ code: 'capture_retry_unavailable' });
       }
-      const result = await client.query(`INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version)
-        SELECT $1,COALESCE(max(attempt),0)+1,$2 FROM capture_preparation_jobs WHERE capture_id=$1 RETURNING id,state,attempt`, [id, CLEANUP_RECIPE]);
+      const existing=(await client.query('SELECT id,workflow_task_id,attempt FROM capture_preparation_jobs WHERE capture_id=$1 ORDER BY created_at DESC LIMIT 1',[id])).rows[0];
+      if(!existing?.workflow_task_id){await client.query('ROLLBACK');return reply.code(409).send({code:'capture_requires_workflow_cutover'});}
+      await transition(client,'retry',{taskId:existing.workflow_task_id});
+      const result=await client.query("UPDATE capture_preparation_jobs SET state='queued',completed_at=NULL,error_code=NULL WHERE id=$1 RETURNING id,state,attempt",[existing.id]);
       await client.query("UPDATE source_captures SET state='queued',updated_at=now() WHERE id=$1", [id]);
       await client.query('COMMIT');
       return reply.code(202).send(result.rows[0]);

@@ -59,7 +59,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       GRANT USAGE ON SCHEMA public TO climbing_runtime,climbing_backup,climbing_api`);
     const migrator = await connect("climbing_migrator"); const lock = await connect("climbing_migrator");
     const api = await connect("climbing_api"); const runtime = await connect("climbing_runtime"); const backup = await connect("climbing_backup");
-    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"], [63,"evidence_review"], [64,"evidence_review"], [65,"evidence_review"], [74,"evidence_review"], [75,"evidence_review"]] as const) {
+    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"], [63,"evidence_review"], [64,"evidence_review"], [65,"evidence_review"], [74,"evidence_review"], [75,"evidence_review"], [76,"evidence_review"], [77,"evidence_review"], [78,"evidence_review"], [79,"evidence_review"], [80,"evidence_review"], [81,"evidence_review"], [82,"evidence_review"], [83,"evidence_review"], [84,"evidence_review"], [85,"evidence_review"], [86,"evidence_review"]] as const) {
       const ceiling = files.find((filename) => Number(filename.slice(0, 3)) === version); assert.ok(ceiling);
       await runMigrationLedger(lock, migrator, migrationDirectory, { maximumFilename: ceiling });
       await migrator.query("SELECT set_config('rockingest.cutover_phase',$1,false)", [phase]);
@@ -82,14 +82,29 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
           "rockingest_automation_allowed","rockingest_cycle_allowed",
           "rockingest_document_prerequisites","rockingest_page_adjudications_complete","rockingest_page_review_complete",
           ...(version >= 75 ? ["rockingest_preparation_claim_live"] : []),
+          ...(version >= 86 ? ["rockingest_register_due_web_work"] : []),
           "rockingest_review_completion","rockingest_review_input_sha256",
           ...(version >= 54 ? ["rockingest_review_recovery_burst_candidates"] : []),
           "rockingest_review_recovery_candidates",
-          ...(version >= 66 ? ["rockingest_task_accounts","rockingest_task_readiness"] : [])] :
+          ...(version >= 66 ? ["rockingest_task_accounts","rockingest_task_readiness"] : []),
+          ...(version >= 76 ? ["rockingest_workflow","rockingest_workflow_claim_live"] : [])] :
           version >= 32 ? ["rockingest_page_adjudications_complete"] : []);
         if(version>=53) {
           await denied(api,"INSERT INTO runtime_review_completion_receipts(job_id) SELECT gen_random_uuid() WHERE false");
           await denied(runtime,"UPDATE runtime_review_completion_receipts SET validator_version='bad' WHERE false");
+        }
+        if(version>=76) {
+          for (const relation of ["workflow_attempts","workflow_results","workflow_events","workflow_dependencies","workflow_children"]) {
+            for (const actor of [runtime,api]) await denied(actor,`DELETE FROM ${relation} WHERE false`);
+            await backup.query(`SELECT * FROM ${relation} LIMIT 0`);
+          }
+          await denied(backup,"SELECT rockingest_workflow('reconcile','{}')");
+          await denied(runtime,"SELECT protect_workflow_evidence()");
+          const runId=randomUUID(), subjectId=randomUUID();
+          await api.query("SELECT rockingest_workflow('start',$1)", [{id:runId,subjectKind:"capture",subjectId,inputKey:"role-test",acceptedAt:new Date().toISOString()}]);
+          await runtime.query("SELECT rockingest_workflow('enqueue',$1)", [{runId,key:"prepare",kind:"capture.prepare",executor:"rockingest-preparation",serviceClass:"foreground",input:{captureId:subjectId,jobId:subjectId}}]);
+          assert.equal((await api.query("SELECT remaining_tasks FROM workflow_progress WHERE run_id=$1",[runId])).rows[0].remaining_tasks,version>=82?2:1);
+          await api.query("SELECT rockingest_workflow('supersede',$1)", [{runId,reason:"isolated_role_fixture_finished"}]);
         }
         if(version>=65) {
           await denied(api,"INSERT INTO source_page_presentation_jobs DEFAULT VALUES");
@@ -209,7 +224,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       const readiness = (await sourceReviewReadiness(apiPool, [documentId]))[0]!;
       assert.equal(readiness.currentApproved, 1); assert.equal(readiness.complete, true);
       await denied(runtime, "INSERT INTO review_subject_stamps(subject_id,revision,dependencies_sha256,reviewer_topomare_user_id,decision) VALUES($1,1,$2,$3,'approve')", [asset.subjectId, asset.dependencySha256, reviewer.topomareUserId]);
-      const job = (await api.query("INSERT INTO evidence_computation_jobs(kind,subject_id,expected_revision,request_json,requested_by_user_id) VALUES('affine_georeference',$1,1,'{}',$2) RETURNING id", [asset.subjectId, reviewer.topomareUserId])).rows[0].id;
+      const job = (await api.query("INSERT INTO evidence_computation_jobs(kind,subject_id,expected_revision,request_json,requested_by_user_id) VALUES('affine_georeference',$1,1,jsonb_build_object('assetId',$3::text),$2) RETURNING id", [asset.subjectId, reviewer.topomareUserId,assetId])).rows[0].id;
       await runtime.query("UPDATE evidence_computation_jobs SET state='running',attempt_count=1,started_at=clock_timestamp() WHERE id=$1", [job]);
       await denied(runtime, "UPDATE evidence_computation_jobs SET requested_by_user_id=$2 WHERE id=$1", [job, randomUUID()]);
       await denied(api, "UPDATE evidence_computation_jobs SET state='succeeded' WHERE id=$1", [job]);
@@ -306,7 +321,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
     });
     report.status = checkFailed ? "failed" : "passed";
     report.migrations = (await backup.query("SELECT filename,sha256 FROM schema_migrations ORDER BY filename")).rows;
-    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through075 used separate actual database principals`);
+    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through086 used separate actual database principals`);
   } catch (error) { report.status = "failed"; report.error = error instanceof Error ? error.message : String(error); throw error; }
   finally {
     await Promise.allSettled(pools.map((pool) => pool.end())); await Promise.allSettled(clients.map((client) => client.end()));

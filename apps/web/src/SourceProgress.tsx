@@ -5,6 +5,7 @@ import {getPreferences} from './workspace-preferences.js';
 
 const {Text}=Typography;
 const date=(value:string)=>new Date(value).toLocaleString(getPreferences().language==='pt'?'pt-PT':'en-GB');
+const duration=(seconds:number)=>t('{0} h {1} min',Math.floor(seconds/3600),Math.floor(seconds/60)%60);
 export function progressAge(value:string|null,now=Date.now()){
   if(!value)return t('No progress recorded yet');
   const minutes=Math.max(0,Math.floor((now-new Date(value).getTime())/60000));
@@ -50,6 +51,19 @@ const admissionReasons:Record<string,string>={memory_capacity:'Waiting for memor
 export function SourceActivityProgress({progress:p,nextCheckAt}:{progress:SourceProgress;nextCheckAt:string|null}){
   return <div className="source-progress-stack">
     <Text strong>{t(p.activity)}</Text>
+    {p.workflow?<>
+      <Text>{t('Automated work remaining: {0}',p.workflow.remainingTasks)}</Text>
+      <Text>{t('{0} ready to run · {1} running',p.workflow.readyTasks,p.workflow.runningTasks)}</Text>
+      <Text>{t(p.workflow.discoveryClosed?'Source discovery closed':'Discovering source scope')}</Text>
+      <Text className="source-progress-line" type="secondary">{t('This processing run started: {0}',date(p.workflow.startedAt))}</Text>
+      {p.workflow.timing?<>
+        <Text>{t('Since original upload: {0}',duration(p.workflow.timing.originalRealSeconds))}</Text>
+        <Text>{t('This run: {0} elapsed · {1} active',duration(p.workflow.timing.runRealSeconds),duration(p.workflow.timing.runActiveSeconds))}</Text>
+        <Text type="secondary">{t('Recorded pauses and downtime excluded: {0}',duration(p.workflow.timing.excludedSeconds))}</Text>
+      </>:null}
+      <Text className="source-progress-line">{t('Interruptions: {0} expected · {1} defective · {2} external',
+        p.workflow.interruptions.working,p.workflow.interruptions.defective,p.workflow.interruptions.external)}</Text>
+    </>:null}
     {p.stageProgress?.map((stage,index)=><div key={`stage-${index}`}>
       <Text>{t(stage.stage)}{stage.pageNumber!==null?` · ${t('Page {0}',stage.pageNumber)}`:''}: <strong>{stage.completedUnits}</strong>
         {stage.totalUnits!==null?` / ${stage.totalUnits}`:''}</Text>

@@ -25,7 +25,11 @@ databaseTest('partial cleanup preserves retained evidence, rejects approvals and
   const root=`/tmp/${name}`;
   try{
     const migrations=new URL('../../../db/migrations/',import.meta.url);
-    for(const file of (await readdir(migrations)).filter(f=>/^\d{3}_.*\.sql$/.test(f)).sort())
+    const files=(await readdir(migrations)).filter(f=>/^\d{3}_.*\.sql$/.test(f)).sort();
+    // This maintenance boundary concerns retained pre-workflow snapshots. Seed
+    // their real historical schema, then prove the additive migration preserves
+    // their evidence and cleanup restrictions without inventing completed tasks.
+    for(const file of files.filter(file=>file<'076_'))
       await db.query(await readFile(new URL(file,migrations),'utf8'));
     await mkdir(root);
     for(const file of ['partial.zip','retained.zip','partial.json','retained.json','shared.png','partial.png'])
@@ -63,6 +67,8 @@ databaseTest('partial cleanup preserves retained evidence, rejects approvals and
     await db.query('INSERT INTO workspace_documents(id) VALUES($1)',[source]);
     await db.query(`INSERT INTO source_versions(workspace_document_id,source_document_id,created_at)
       VALUES($1,$2,now()-interval '2 days'),($1,$3,now()-interval '1 day')`,[source,keep,target]);
+    for(const file of files.filter(file=>file>='076_'))
+      await db.query(await readFile(new URL(file,migrations),'utf8'));
     const before=(await db.query('SELECT to_jsonb(s) AS value FROM web_snapshots s WHERE id=$1',[retained])).rows[0].value;
     const operationSql=await readFile(new URL('../../../ops/topo-qualification/discard-partial-cabo.sql',import.meta.url),'utf8');
     // No receipt, no unlink; captured evidence remains immutable.

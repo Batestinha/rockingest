@@ -20,6 +20,10 @@ export interface TopoRecord {
   extraction: 'deterministic' | 'codex' | 'human';
 }
 export interface TopoIssue { code: string; pageId?: string; sourceUnitKey?: string; recordKey?: string; field?: string; message: string }
+/** Human decisions remain explicit; technical verification cannot be waived. */
+export function automaticTopoIssues(receipt:{issues:readonly TopoIssue[]}):TopoIssue[]{
+  return receipt.issues.filter(issue=>!['no_route_rows','page_needs_correction'].includes(issue.code));
+}
 export interface TopoReceipt { schemaVersion: 1; inventorySha256: string; recordsSha256: string; checkedAt: string; counts: { units: number; routeRows: number; records: number; verifiedRoutes: number }; issues: TopoIssue[]; ready: boolean }
 
 export function pageRecordsSha256(units: readonly SourceUnit[],records: readonly TopoRecord[],pageId:string):string {

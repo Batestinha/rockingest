@@ -2,7 +2,7 @@
 import pg from 'pg';
 import http from 'node:http';
 import {pendingHeavyWork} from '/app/ops/production/pending-heavy-work.mjs';
-const overview=await new Promise((resolve,reject)=>http.get('http://api:4100/api/workspace/v1/sources-overview/v2?stageProgress=1',{
+const overview=await new Promise((resolve,reject)=>http.get('http://api:4100/api/workspace/v1/sources-overview/v2?stageProgress=1&workflowProgress=1',{
   headers:{host:'rockingest.topomare.de',cookie:'__Host-topomare-session=rockingest-e2e-session'}},response=>{
     const parts=[];response.on('data',part=>parts.push(part));response.on('end',()=>{
       if(response.statusCode!==200)return reject(new Error('Source overview failed: '+response.statusCode));

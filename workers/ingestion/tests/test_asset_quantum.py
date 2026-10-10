@@ -25,12 +25,6 @@ class AssetQuantumDatabaseTest(unittest.TestCase):
         self.assertEqual(urlsplit(url).path, '/rockingest_unattended_final')
         self.assertEqual(os.environ.get('TOPO_QA_DISPOSABLE'), '1')
 
-        class RuntimeDatabase(Database):
-            def connect(self):
-                conn = super().connect()
-                conn.execute('SET ROLE climbing_runtime')
-                return conn
-
         admin = Database(url)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -54,6 +48,17 @@ class AssetQuantumDatabaseTest(unittest.TestCase):
                     [document, archive.name, job.media_type, digest, str(archive)])
                 conn.execute("INSERT INTO ingestion_runs(id,source_document_id,status,page_count) VALUES(%s,%s,'processing',1)", [run, document])
                 conn.execute("INSERT INTO source_pages(id,ingestion_run_id,source_document_id,page_number) VALUES(%s,%s,%s,1)", [page_id, run, document])
+            database=Database(url.replace('climbing@','climbing_runtime@'))
+            claimed=database.claim_next_job('foreground',300,'all')
+            self.assertIsNotNone(claimed);self.assertEqual(claimed.run_id,run)
+            self.addCleanup(database._release_workflow_claim)
+            from climbing_ingest_worker import workflow
+            def retire():
+                database._release_workflow_claim()
+                with admin.connect() as conn:
+                    binding=conn.execute('SELECT workflow_run_id FROM ingestion_runs WHERE id=%s',[run]).fetchone()
+                    workflow.transition(conn,'supersede',runId=str(binding['workflow_run_id']),reason='isolated_fixture_finished')
+            self.addCleanup(retire)
             first_identity = None
             original_open = zipfile.ZipFile.open
             reads = []
@@ -63,7 +68,6 @@ class AssetQuantumDatabaseTest(unittest.TestCase):
             for expected in range(1, 61):
                 # An expired allocation must still retain one new atomic image
                 # after checking earlier immutable evidence, never restart it.
-                database = RuntimeDatabase(url)
                 with self.assertRaises(AssetPromotionYield) as yielded, patch.object(zipfile.ZipFile, 'open', counted_open):
                     promote_captured_assets(database, job=job, page=page, storage_dir=root, deadline=0,
                         receipts=WorkReceipts(database, job))

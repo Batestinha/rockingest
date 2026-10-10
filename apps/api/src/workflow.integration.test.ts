@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import test from 'node:test';
+import pg from 'pg';
+import {claimCodexJob,rateLimitCodexJob,succeedCodexJob,deferCodexJobForAuth} from './codexJobQueue.js';
+import {WorkflowClaim,outsideWorkflow,transition,withWorkflowClaim,workflowOutput,workflowPool,peekWorkflow} from './workflow.js';
+import {advanceWorkflowOnce} from './workflowCoordinator.js';
+import {workflowSourceProgress} from './workflowSourceProgress.js';
+import type {FactWorkspace} from '@topomare/rockingest-core';
+
+const url=process.env.WORKFLOW_CAPTURE_TEST_DATABASE_URL;
+test('TypeScript workers use the shared claim, retry and atomic output authority', {skip:!url},async t=>{
+  assert.equal(url,'postgresql://climbing@127.0.0.1/rockingest_workflow_test');
+  const admin=new pg.Pool({connectionString:url});
+  const pool=workflowPool(new pg.Pool({connectionString:url!.replace('climbing@','climbing_runtime@')}));
+  const ownedRuns:string[]=[];
+  async function fixture(){
+    const id=randomUUID();
+    await pool.query("INSERT INTO training_campaigns(id,name) VALUES($1,'Isolated workflow contract fixture')",[id]);
+    const job=(await pool.query<{id:string;workflow_run_id:string;workflow_task_id:string}>(`
+      INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
+        VALUES('candidate_review','training_campaign',$1,'{}') RETURNING id,workflow_run_id,workflow_task_id`,[id])).rows[0]!;
+    ownedRuns.push(job.workflow_run_id);return {...job,campaignId:id};
+  }
+  async function suspend(id:string){await transition(pool,'supersede',{runId:id,reason:'isolated_fixture_finished'});}
+  try{
+    await t.test('output and completion roll back together through nested domain helpers',async()=>{
+      const item=await fixture();const job=await claimCodexJob(pool,'candidate_review');assert.ok(job?.workflow);
+      assert.equal(await advanceWorkflowOnce(pool),0,'an active native task prevents source completion');
+      await withWorkflowClaim(job.workflow,async()=>{
+        await assert.rejects(workflowOutput(pool,job.workflow!,async()=>{
+          const helper=await pool.connect();
+          try{
+            await helper.query('BEGIN');
+            await helper.query("UPDATE training_campaigns SET name='uncommitted output' WHERE id=$1",[item.campaignId]);
+            await helper.query('COMMIT');
+          }finally{helper.release();}
+          await succeedCodexJob(pool,job,{fixture:true});
+          throw new Error('injected failure after completion');
+        }),/injected failure/u);
+        const row=(await pool.query('SELECT name FROM training_campaigns WHERE id=$1',[item.campaignId])).rows[0];
+        assert.equal(row.name,'Isolated workflow contract fixture');
+        assert.equal((await pool.query('SELECT state FROM workflow_tasks WHERE id=$1',[item.workflow_task_id])).rows[0].state,'running');
+        await workflowOutput(pool,job.workflow!,async()=>{
+          await pool.query("UPDATE training_campaigns SET name='committed output' WHERE id=$1",[item.campaignId]);
+          await succeedCodexJob(pool,job,{fixture:true});
+        });
+      });
+      assert.equal((await pool.query('SELECT name FROM training_campaigns WHERE id=$1',[item.campaignId])).rows[0].name,'committed output');
+      assert.equal(await advanceWorkflowOnce(pool),1);
+      assert.equal((await pool.query('SELECT state,remaining_tasks FROM workflow_progress WHERE run_id=$1',[item.workflow_run_id])).rows[0].state,'completed');
+    });
+    await t.test('a stale allocation cannot write through a separately borrowed client',async()=>{
+      const item=await fixture();const job=await claimCodexJob(pool,'candidate_review');assert.ok(job?.workflow);
+      await withWorkflowClaim(job.workflow,async()=>{
+        await outsideWorkflow(()=>admin.query("UPDATE workflow_tasks SET lease_expires_at=now()-interval '1 second' WHERE id=$1",[item.workflow_task_id]));
+        const client=await pool.connect();
+        try{await assert.rejects(client.query("UPDATE training_campaigns SET name='stale output' WHERE id=$1",[item.campaignId]),/claim lost/u);}
+        finally{client.release();}
+      });
+      assert.equal((await pool.query('SELECT name FROM training_campaigns WHERE id=$1',[item.campaignId])).rows[0].name,'Isolated workflow contract fixture');
+      await suspend(item.workflow_run_id);
+    });
+    await t.test('concurrent claims cannot share work and a provider delay retains the task',async()=>{
+      for(let round=0;round<12;round++){
+        const item=await fixture();
+        const attempts=await Promise.allSettled(Array.from({length:4},()=>claimCodexJob(pool,'candidate_review')));
+        const jobs=attempts.flatMap(result=>result.status==='fulfilled'&&result.value?[result.value]:[]);
+        try{
+          assert.equal(attempts.filter(result=>result.status==='rejected').length,0,'a concurrent claimant must lose cleanly');
+          assert.equal(jobs.length,1);const job=jobs[0]!;
+          await withWorkflowClaim(job.workflow!,()=>rateLimitCodexJob(pool,job,new Error('429 retry-after: 60')));
+          assert.equal(await claimCodexJob(pool,'candidate_review'),null);
+          const state=(await pool.query('SELECT state,interruption_class FROM workflow_tasks WHERE id=$1',[item.workflow_task_id])).rows[0];
+          assert.deepEqual(state,{state:'retrying',interruption_class:'working'});
+          assert.equal((await pool.query('SELECT count(*)::integer AS n FROM codex_jobs WHERE resource_id=$1',[item.campaignId])).rows[0].n,1);
+        }finally{
+          for(const job of jobs)await job.workflow!.release();
+          await suspend(item.workflow_run_id);
+        }
+      }
+    });
+    await t.test('provider availability is shared by dispatch and claims without launching a worker',async()=>{
+      const item=await fixture();
+      try{
+        await admin.query("UPDATE agent_connections SET enabled=false WHERE name='Isolated workflow provider fixture'");
+        assert.equal(await peekWorkflow(pool,'rockingest-candidate-review'),null);
+        const pending=(await pool.query("SELECT queued,blocked,blocked_reason FROM workflow_pending WHERE executor='rockingest-candidate-review'")).rows[0];
+        assert.equal(pending.queued,0);assert.ok(pending.blocked>0);
+        assert.equal(pending.blocked_reason,'agent_assignment_unavailable');
+        await admin.query("UPDATE agent_connections SET enabled=true WHERE name='Isolated workflow provider fixture'");
+        assert.equal((await peekWorkflow(pool,'rockingest-candidate-review'))?.id,item.workflow_task_id);
+      }finally{
+        await admin.query("UPDATE agent_connections SET enabled=true WHERE name='Isolated workflow provider fixture'");
+        await suspend(item.workflow_run_id);
+      }
+    });
+    await t.test('global pause fences the current owner even after automation resumes',async()=>{
+      const item=await fixture();const job=await claimCodexJob(pool,'candidate_review');assert.ok(job?.workflow);
+      try{
+        await admin.query("UPDATE source_automation_controls SET state='suspended' WHERE singleton");
+        await admin.query("UPDATE source_automation_controls SET state='active' WHERE singleton");
+        await assert.rejects(workflowOutput(pool,job.workflow,client=>client.query("UPDATE training_campaigns SET name='stale' WHERE id=$1",[item.campaignId])),/claim lost/u);
+      }finally{
+        await job.workflow.release();
+        await admin.query("UPDATE source_automation_controls SET state='active' WHERE singleton");
+        await suspend(item.workflow_run_id);
+      }
+    });
+    await t.test('source progress reports the same unfinished obligations and rejects unknown work',async()=>{
+      const document=randomUUID();
+      await pool.query("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'Climbing workflow fixture.pdf','application/pdf',$2,'/qa/fixture.pdf')",
+        [document,document.replaceAll('-','').repeat(2)]);
+      const run=(await pool.query('INSERT INTO ingestion_runs(source_document_id,page_count) VALUES($1,2) RETURNING id,workflow_run_id',[document])).rows[0];
+      ownedRuns.push(run.workflow_run_id);
+      const workspace={sourceId:document,documentId:document,runId:run.id,subjects:[]} as unknown as FactWorkspace;
+      const progress=await workflowSourceProgress(pool,workspace,'file');assert.ok(progress?.workflow);
+      assert.equal(progress.automatedComplete,false);
+      assert.equal(progress.extraction.completed,0);assert.equal(progress.extraction.total,2);
+      assert.equal(progress.workflow.remainingTasks,2);
+      assert.equal(progress.workflow.readyTasks,1);
+      await assert.rejects(transition(pool,'enqueue',{runId:run.workflow_run_id,key:'unknown',kind:'missing.executor',
+        executor:'rockingest-coordinator',serviceClass:'background',input:{}}),/unsupported workflow task executor/u);
+      await suspend(run.workflow_run_id);
+    });
+    await t.test('a linked PDF cannot conceal stalled progress in its parent website',async()=>{
+      const web=randomUUID();
+      await pool.query("INSERT INTO web_sources(id,display_name,start_url,normalized_url) VALUES($1,'Isolated hierarchy fixture',$2,$2)",
+        [web,'https://example.test/'+web]);
+      const run=(await pool.query("INSERT INTO web_source_checks(web_source_id,trigger_kind) VALUES($1,'initial') RETURNING *",[web])).rows[0];
+      ownedRuns.push(run.workflow_run_id);
+      const workspace={sourceId:web,documentId:null,runId:null,subjects:[]} as unknown as FactWorkspace;
+      const before=await workflowSourceProgress(pool,workspace,'web');assert.ok(before);
+      const childDocument=randomUUID();
+      await pool.query("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'Linked climbing fixture.pdf','application/pdf',$2,'/qa/child.pdf')",
+        [childDocument,childDocument.replaceAll('-','').repeat(2)]);
+      const child=(await pool.query('INSERT INTO ingestion_runs(source_document_id,page_count) VALUES($1,1) RETURNING *',[childDocument])).rows[0];
+      ownedRuns.push(child.workflow_run_id);
+      await transition(pool,'child',{runId:run.workflow_run_id,childId:child.workflow_run_id});
+      const childClaim=await WorkflowClaim.acquire(pool,'rockingest-ingestion','foreground','source.extract',child.workflow_task_id);
+      assert.ok(childClaim);
+      try{await childClaim.checkpoint(pool,'page:1',{fixture:'linked source extraction checkpoint'});}
+      finally{await childClaim.release();}
+      const parentProgress=await workflowSourceProgress(pool,workspace,'web');assert.ok(parentProgress?.workflow);
+      assert.equal(parentProgress.extraction.completed,0,'a linked PDF must not advance its parent website extraction');
+      assert.equal(parentProgress.lastProgressAt,before.lastProgressAt,'a linked PDF must not refresh its parent progress clock');
+      assert.ok(parentProgress.stageProgress);
+      assert.equal(parentProgress.stageProgress.some(stage=>stage.stage==='Extraction checkpoints'),false,
+        'child checkpoints must not conceal a stalled parent stage');
+      assert.equal(parentProgress.linkedSources.total,1);
+      assert.equal(parentProgress.workflow.remainingTasks,4,'child work still contributes to the completion barrier');
+      await suspend(run.workflow_run_id);
+    });
+    await t.test('review work accepted while its source is paused cannot escape into a runnable repair workflow',async()=>{
+      const document=randomUUID();
+      await pool.query("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'Paused climbing fixture.pdf','application/pdf',$2,'/qa/fixture.pdf')",[document,document.replaceAll('-','').repeat(2)]);
+      const run=(await pool.query('INSERT INTO ingestion_runs(source_document_id) VALUES($1) RETURNING *',[document])).rows[0];ownedRuns.push(run.workflow_run_id);
+      await pool.query("UPDATE source_cycles SET state='suspended' WHERE id=$1",[run.id]);
+      const review=(await pool.query("INSERT INTO codex_jobs(workload,resource_type,resource_id) VALUES('candidate_review','ingestion_run',$1) RETURNING workflow_run_id,workflow_task_id",[run.id])).rows[0];
+      assert.equal(review.workflow_run_id,run.workflow_run_id);
+      assert.equal((await pool.query('SELECT runnable,blocked_reason FROM workflow_task_progress WHERE id=$1',[review.workflow_task_id])).rows[0].runnable,false);
+      assert.equal((await pool.query('SELECT state FROM workflow_runs WHERE id=$1',[review.workflow_run_id])).rows[0].state,'suspended');
+      await suspend(run.workflow_run_id);
+    });
+    await t.test('topo cursor and completion commit together, including rollback after successor registration',async()=>{
+      const document=randomUUID();
+      await pool.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,status)
+        VALUES($1,'Isolated continuation fixture.pdf','application/pdf',$2,'/fixture.pdf','processed')`,[document,document.replaceAll('-','').repeat(2)]);
+      const run=(await pool.query(`INSERT INTO ingestion_runs(source_document_id,status,page_count)
+        VALUES($1,'queued',1) RETURNING *`,[document])).rows[0];ownedRuns.push(run.workflow_run_id);
+      const upstream=await WorkflowClaim.acquire(pool,'rockingest-ingestion','foreground','source.extract',run.workflow_task_id);
+      assert.ok(upstream);
+      try{await workflowOutput(pool,upstream,async client=>{
+        await client.query("UPDATE ingestion_runs SET status='completed' WHERE id=$1",[run.id]);
+        await upstream.finish(client,{fixture:'upstream extraction boundary'});
+      });}finally{await upstream.release();}
+      await pool.query(`INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
+        VALUES('targeted_repair','ingestion_run',$1,'{"task":"match_topo_labels"}')`,[run.id]);
+      const job=await claimCodexJob(pool,'targeted_repair');assert.ok(job?.workflow);
+      const continuation={task:'match_topo_labels',afterArtifactId:randomUUID()};
+      try{
+        await assert.rejects(succeedCodexJob(pool,job,{}, {...continuation,afterArtifactId:'invalid cursor'}),/Invalid bounded/u);
+        const originalFinish=job.workflow.finish;
+        job.workflow.finish=async()=>{throw new Error('injected failure after successor insert');};
+        try{await assert.rejects(succeedCodexJob(pool,job,{artifactCount:25},continuation),/injected failure/u);}
+        finally{job.workflow.finish=originalFinish;}
+        assert.equal((await pool.query('SELECT count(*)::int AS n FROM codex_jobs WHERE resource_id=$1',[run.id])).rows[0].n,1);
+        assert.equal((await pool.query('SELECT state FROM codex_jobs WHERE id=$1',[job.id])).rows[0].state,'running');
+        await succeedCodexJob(pool,job,{artifactCount:25},continuation);
+        const successor=(await pool.query('SELECT * FROM codex_jobs WHERE resource_id=$1 AND id<>$2',[run.id,job.id])).rows[0];
+        assert.equal(successor.workflow_run_id,run.workflow_run_id);assert.deepEqual(successor.input_json,continuation);
+        assert.equal((await pool.query('SELECT state FROM workflow_tasks WHERE id=$1',[job.workflow.task.id])).rows[0].state,'completed');
+      }finally{await job.workflow.release();await suspend(run.workflow_run_id);}
+    });
+    await t.test('auth failure defers the same task and retains a classified external blocker',async()=>{
+      const item=await fixture(),job=await claimCodexJob(pool,'candidate_review');assert.ok(job?.workflow);
+      try{
+        await deferCodexJobForAuth(pool,job,new Error('login required'));
+        const state=(await pool.query('SELECT state,reason,interruption_class FROM workflow_tasks WHERE id=$1',[job.workflow.task.id])).rows[0];
+        assert.deepEqual(state,{state:'external',reason:'codex_auth_unavailable',interruption_class:'external'});
+        assert.equal((await pool.query('SELECT count(*)::int AS n FROM codex_jobs WHERE resource_id=$1',[item.campaignId])).rows[0].n,1);
+        assert.equal(await peekWorkflow(pool,'rockingest-candidate-review','background'),null);
+      }finally{await job.workflow.release();await suspend(item.workflow_run_id);}
+    });
+    await t.test('empty or missing processing evidence remains an explicit defect',async()=>{
+      const id=randomUUID();ownedRuns.push(id);
+      await transition(pool,'start',{id,subjectKind:'repair',subjectId:randomUUID(),inputKey:'missing-input',acceptedAt:new Date().toISOString()});
+      assert.equal((await pool.query('SELECT remaining_tasks FROM workflow_progress WHERE run_id=$1',[id])).rows[0].remaining_tasks,1);
+      assert.equal(await advanceWorkflowOnce(pool),0,'open discovery cannot be finalized');
+      await transition(pool,'seal',{runId:id});
+      assert.equal(await advanceWorkflowOnce(pool),0);
+      const progress=(await pool.query('SELECT state,remaining_tasks,defects FROM workflow_progress WHERE run_id=$1',[id])).rows[0];
+      assert.deepEqual(progress,{state:'active',remaining_tasks:1,defects:1});
+      await suspend(id);
+    });
+  }finally{
+    for(const id of ownedRuns){
+      const state=(await pool.query('SELECT state FROM workflow_runs WHERE id=$1',[id])).rows[0].state;
+      if(state==='active'||state==='suspended')await suspend(id);
+    }
+    await pool.end();await admin.end();
+  }
+});

@@ -181,10 +181,18 @@ with a finite expiry; durable-progress stalls are never allowlisted.
                                               source=source['displayName'], stage=stage)
                 state, _ = admission(observation, {activity})
                 external = any(i['stage'] == stage and i['kind'] == 'external' for i in issues)
-                waiting = state == 'capacity' or external
-                checkpoint_stage={'Extraction':'PDF processing stages','Fact checks':'Page review units'}.get(stage)
+                remaining_count=next((row['count'] for row in progress['remaining'] if row['stage']==stage),None)
+                prerequisite_count=sum(i.get('count',0) for i in issues if i['stage']==stage and
+                    i['kind']=='wait' and i.get('code')=='prerequisites_pending')
+                # Waiting finalizers cannot make progress while their upstream
+                # tasks or accepted children run. Those tasks have their own
+                # watchdogs, and unexpected defects still fail above.
+                prerequisites=remaining_count is not None and prerequisite_count>=remaining_count
+                waiting = state == 'capacity' or external or prerequisites
+                checkpoint_stages={'Extraction':{'PDF processing stages','Extraction checkpoints'},
+                    'Fact checks':{'Page review units'}}.get(stage,set())
                 checkpoint=max((row.get('updatedAt') or '' for row in progress.get('stageProgress',[])
-                    if row['stage']==checkpoint_stage),default='')
+                    if row['stage'] in checkpoint_stages),default='')
                 saved_images=(progress.get('sourceImages') or {}).get('saved',0) if stage=='Extraction' else 0
                 saved_passes=max((row.get('completedUnits',0) for row in progress.get('stageProgress',[])
                     if row['stage']=='Source verification passes'),default=0) if stage=='Source verification' else 0

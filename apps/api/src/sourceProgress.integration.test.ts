@@ -1,11 +1,33 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
 import type {FactWorkspace} from '@topomare/rockingest-core';
 import {sourceProgress} from './sourceProgress.js';
+import {transition} from './workflow.js';
+import {completeResolvedOcrRetry} from './workflowCoordinator.js';
 
 const url=process.env.SOURCE_PROGRESS_TEST_DATABASE_URL;
+async function receiptTime(db:pg.Client,taskId:string,key:string){
+  const result=(await db.query('SELECT created_at FROM workflow_results WHERE task_id=$1 AND result_key=$2',[taskId,key])).rows[0];
+  return result.created_at.toISOString() as string;
+}
+async function own(db:pg.Client,taskId:string){
+  const task=(await db.query('SELECT executor,service_class FROM workflow_tasks WHERE id=$1',[taskId])).rows[0];
+  const token=randomUUID();
+  await db.query("SELECT pg_advisory_xact_lock(hashtext('rockingest-workflow-claim'),hashtext($1))",[token]);
+  await transition(db,'reconcile');
+  assert.ok(await transition(db,'claim',{executor:task.executor,serviceClass:task.service_class,taskId,token,leaseSeconds:60}));
+  const record=async(action:string,evidence:Record<string,unknown>,key?:string)=>{
+    const saved=await transition(db,action,{taskId,token,key,evidence,
+      sha256:createHash('sha256').update(JSON.stringify(evidence)).digest('hex'),successors:[]});
+    return new Date((saved as unknown as {last_progress_at:string}).last_progress_at).toISOString();
+  };
+  return {token,checkpoint:(key:string,evidence:Record<string,unknown>)=>record('checkpoint',evidence,key),
+    finish:(evidence:Record<string,unknown>)=>record('finish',evidence)};
+}
+
 test('PDF validation retains the page total from the same immutable preparation receipt', {skip:!url},async()=>{
   assert.equal(new URL(url!).pathname,'/rockingest_soak_test');
   assert.equal(process.env.TOPO_QA_DISPOSABLE,'1');
@@ -41,85 +63,62 @@ test('PDF validation retains the page total from the same immutable preparation 
   }finally{await db.query('ROLLBACK');await db.end();}
 });
 
-test('durable image checkpoints advance progress without completing the current page; heartbeats and other runs do not',
+test('durable page and image work advances only its own source; native cursors and heartbeats cannot manufacture completion',
   {skip:!url},async()=>{
   assert.equal(new URL(url!).pathname,'/rockingest_soak_test');
-  assert.equal(process.env.TOPO_QA_DISPOSABLE,'1');
   const db=new pg.Client({connectionString:url});await db.connect();await db.query('BEGIN');
   try{
-    const old=new Date(Date.now()-3600000).toISOString(),fresh=new Date().toISOString();
-    async function fixture(assetTime:string,pageTimes=[old,old]){
-      const document=randomUUID(),run=randomUUID(),pages=[randomUUID(),randomUUID()];
-      await db.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,created_at)
-        VALUES($1,'Checkpointed source.zip','application/zip',$2,$3,$4)`,
-      [document,document.replaceAll('-','').repeat(2),'/isolated/'+document,old]);
-      await db.query(`INSERT INTO ingestion_runs(id,source_document_id,status,page_count,next_page_number,checkpoint_at,created_at)
-        VALUES($1,$2,'queued',3,2,now(),$3)`,[run,document,old]);
-      for(const [index,page] of pages.entries()){
-        await db.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,created_at)
-          VALUES($1,$2,$3,$4,$5)`,[page,document,run,index+1,pageTimes[index]]);
-        const asset=randomUUID();
-        await db.query(`INSERT INTO source_assets(id,source_document_id,source_page_id,asset_type,media_type,storage_path)
-          VALUES($1,$2,$3,'captured_image','image/png',$4)`,[asset,document,page,'/isolated/'+asset]);
-        await db.query(`INSERT INTO source_asset_evidence(source_asset_id,ingestion_run_id,source_document_id,source_page_id,
-          sha256,original_sha256,byte_size,width,height,orientation_degrees,source_to_crop,source_locator,created_at)
-          VALUES($1,$2,$3,$4,$5,$5,100,10,10,0,'[1,0,0,1,0,0]','{}',$6)`,
-        [asset,run,document,page,asset.replaceAll('-','').repeat(2),index===0?old:assetTime]);
-      }
-      const workspace={sourceId:document,documentId:document,runId:run,processing:true,activity:'Queued for processing',
-        subjects:[]} as unknown as FactWorkspace;
-      return {document,run,pages,workspace};
+    async function fixture(){
+      const document=randomUUID();
+      await db.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
+        VALUES($1,'Checkpointed climbing source.pdf','application/pdf',$2,$3)`,
+        [document,document.replaceAll('-','').repeat(2),'/isolated/'+document]);
+      const run=(await db.query(`INSERT INTO ingestion_runs(source_document_id,page_count,next_page_number)
+        VALUES($1,3,2) RETURNING *`,[document])).rows[0];
+      const pages=[];
+      for(let number=1;number<=2;number++)pages.push((await db.query(`INSERT INTO source_pages(source_document_id,ingestion_run_id,page_number)
+        VALUES($1,$2,$3) RETURNING id`,[document,run.id,number])).rows[0].id);
+      const claim=await own(db,run.workflow_task_id);
+      const savedAt=await claim.checkpoint('page:1',{pageId:pages[0],fixture:'complete first page'});
+      const workspace={sourceId:document,documentId:document,runId:run.id,subjects:[]} as unknown as FactWorkspace;
+      return {document,run,pages,claim,savedAt,workspace};
     }
-    const freshSource=await fixture(fresh),stalledSource=await fixture(old);
-    const current=await sourceProgress(db,freshSource.workspace,'file');
-    assert.deepEqual(current.extraction,{completed:1,total:3},'The saved but unfinished second page is not extracted');
-    assert.deepEqual(current.sourceImages,{saved:2,currentPage:2,savedOnCurrentPage:1,lastSavedAt:fresh});
-    assert.equal(current.lastProgressAt,fresh);
-    assert.equal(current.issues.some(issue=>issue.stage==='Extraction'),false);
-    assert.equal(current.remaining.find(row=>row.stage==='Pages to extract')?.count,2);
-    assert.equal(current.automatedComplete,false);
-    const stale=await sourceProgress(db,stalledSource.workspace,'file');
-    assert.equal(stale.lastProgressAt,old,'A recent checkpoint heartbeat and another source\'s saved images do not advance this source');
-    assert.ok(stale.issues.some(issue=>issue.stage==='Extraction'&&issue.code==='durable_progress_stalled'));
-    await db.query(`INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence,created_at)
-      VALUES('ingestion',$1,'pdf_layout:test','verified',$2,$3)`,[stalledSource.run,
-      JSON.stringify({schemaVersion:'rockingest.work-receipt.v1',stage:'pdf_layout',result:{pageNumber:2}}),fresh]);
-    const savedStage=await sourceProgress(db,stalledSource.workspace,'file');
-    assert.deepEqual(savedStage.extraction,{completed:1,total:3});
-    assert.deepEqual(savedStage.stageProgress,[{stage:'PDF processing stages',pageNumber:2,completedUnits:1,totalUnits:3,updatedAt:fresh}]);
-    assert.equal(savedStage.issues.some(issue=>issue.stage==='Extraction'),false,
-      'a durable model stage is progress even before a full page is extracted');
-    assert.equal(savedStage.automatedComplete,false);
-    await db.query('UPDATE ingestion_runs SET next_page_number=3 WHERE id=$1',[freshSource.run]);
-    const advanced=await sourceProgress(db,freshSource.workspace,'file');
+    const current=await fixture(),other=await fixture();
+    const read=()=>sourceProgress(db,current.workspace,'file');
+    const before=await read();
+    assert.deepEqual(before.extraction,{completed:1,total:3});
+    assert.equal(before.lastProgressAt,current.savedAt,'another source cannot refresh this source');
+    await db.query('UPDATE ingestion_runs SET checkpoint_at=now(),next_page_number=3 WHERE id=$1',[current.run.id]);
+    await transition(db,'heartbeat',{taskId:current.run.workflow_task_id,token:current.claim.token,leaseSeconds:60});
+    assert.deepEqual((await read()).extraction,{completed:1,total:3},'a native cursor is not a completed page receipt');
+    assert.equal((await read()).lastProgressAt,current.savedAt,'a heartbeat is not progress');
+    await db.query('UPDATE ingestion_runs SET next_page_number=2 WHERE id=$1',[current.run.id]);
+    const asset=randomUUID();
+    await db.query(`INSERT INTO source_assets(id,source_document_id,source_page_id,asset_type,media_type,storage_path)
+      VALUES($1,$2,$3,'captured_image','image/png',$4)`,[asset,current.document,current.pages[1],'/isolated/'+asset]);
+    const evidence=(await db.query(`INSERT INTO source_asset_evidence(source_asset_id,ingestion_run_id,source_document_id,source_page_id,
+      sha256,original_sha256,byte_size,width,height,orientation_degrees,source_to_crop,source_locator,created_at)
+      VALUES($1,$2,$3,$4,$5,$5,100,10,10,0,'[1,0,0,1,0,0]','{}',clock_timestamp()) RETURNING created_at`,
+      [asset,current.run.id,current.document,current.pages[1],asset.replaceAll('-','').repeat(2)])).rows[0];
+    const partial=await read();
+    assert.deepEqual(partial.extraction,{completed:1,total:3});
+    assert.deepEqual(partial.sourceImages,{saved:1,currentPage:2,savedOnCurrentPage:1,lastSavedAt:evidence.created_at.toISOString()});
+    assert.equal(partial.lastProgressAt,evidence.created_at.toISOString());
+    const stageAt=await current.claim.checkpoint('work:pdf_layout:page2',{pageId:current.pages[1],stage:'pdf_layout'});
+    const staged=await read();
+    assert.deepEqual(staged.extraction,{completed:1,total:3},'a saved model stage is not a finished page');
+    assert.deepEqual(staged.stageProgress?.find(stage=>stage.stage==='Extraction checkpoints'),
+      {stage:'Extraction checkpoints',pageNumber:null,completedUnits:2,totalUnits:null,
+        updatedAt:await receiptTime(db,current.run.workflow_task_id,'work:pdf_layout:page2')});
+    await other.claim.checkpoint('unrelated-progress',{retained:true});
+    assert.equal((await read()).lastProgressAt,stageAt);
+    await current.claim.checkpoint('page:2',{pageId:current.pages[1],fixture:'complete second page'});
+    await db.query('UPDATE ingestion_runs SET next_page_number=3 WHERE id=$1',[current.run.id]);
+    const advanced=await read();
     assert.deepEqual(advanced.extraction,{completed:2,total:3});
     assert.equal(advanced.sourceImages?.currentPage,null);
-    assert.equal(advanced.sourceImages?.savedOnCurrentPage,0);
-    assert.equal(advanced.lastProgressAt,fresh,'Advancing a cursor alone does not manufacture newer durable work');
-    const newlyPending=await fixture(fresh,[old,fresh]);
-    const sha=newlyPending.document.replaceAll('-','').repeat(2);
-    const job=(await db.query(`INSERT INTO source_page_presentation_jobs(source_page_id,source_sha256,recipe_version,created_at)
-      VALUES($1,$2,'review-page-presentation-v1',$3) RETURNING id`,[newlyPending.pages[0],sha,old])).rows[0].id;
-    const artifact=(await db.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,payload,created_at)
-      VALUES($1,$2,'review-page-presentation-v1','page-presentation',$3,$4) RETURNING id`,[newlyPending.run,newlyPending.pages[0],
-      JSON.stringify({sourceSha256:sha,jobId:job}),old])).rows[0].id;
-    await db.query(`UPDATE source_page_presentation_jobs SET state='succeeded',artifact_id=$2,completed_at=$3 WHERE id=$1`,[job,artifact,old]);
-    await db.query('UPDATE ingestion_runs SET next_page_number=3 WHERE id=$1',[newlyPending.run]);
-    const newWork=await sourceProgress(db,newlyPending.workspace,'file');
-    assert.deepEqual(newWork.presentation,{completed:1,total:3});
-    assert.equal(newWork.issues.some(issue=>issue.stage==='Evidence presentation'),false,
-      'A new unpresented page must not inherit the old timestamp of a previously drained presentation queue');
-    const imagesJustFinished=await fixture(fresh);
-    await db.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,payload,created_at)
-      VALUES($1,$2,'source_asset_set_v1','lossless-source-crop','{}',$3)`,[imagesJustFinished.run,imagesJustFinished.pages[0],fresh]);
-    const newlyReviewable=await sourceProgress(db,imagesJustFinished.workspace,'file');
-    assert.equal(newlyReviewable.issues.some(issue=>issue.stage==='Fact checks'),false,
-      'A page saved across several extraction quanta becomes reviewable after its complete asset set is retained');
-    await db.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,payload,created_at)
-      VALUES($1,$2,'source_asset_set_v1','lossless-source-crop','{}',$3),($1,$2,'source_asset_set_v1','lossless-source-crop','{}',$4)`,
-    [stalledSource.run,stalledSource.pages[0],old,fresh]);
-    assert.ok((await sourceProgress(db,stalledSource.workspace,'file')).issues.some(issue=>issue.stage==='Fact checks'),
-      'Replaying a completed asset set cannot reset an already-eligible review clock');
+    assert.equal(advanced.remaining.find(stage=>stage.stage==='Pages to extract')?.count,1);
+    assert.equal(advanced.automatedComplete,false);
   }finally{await db.query('ROLLBACK');await db.end();}
 });
 
@@ -135,6 +134,8 @@ test('a failed OCR retry stays visible until a later final adjudication resolves
       VALUES($1,$2,'completed',1,2)`,[run,document]);
     await db.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number)
       VALUES($1,$2,$3,1)`,[page,document,run]);
+    const extraction=(await db.query('SELECT workflow_task_id FROM ingestion_runs WHERE id=$1',[run])).rows[0];
+    await (await own(db,extraction.workflow_task_id)).checkpoint('page:1',{pageId:page,fixture:'retained source page'});
     await db.query('INSERT INTO workspace_documents(id) VALUES($1)',[workspaceId]);
     const generation=(await db.query(`INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_source_document_id)
       VALUES($1,1,'provisional',$2) RETURNING id`,[workspaceId,document])).rows[0].id;
@@ -148,19 +149,33 @@ test('a failed OCR retry stays visible until a later final adjudication resolves
     }
     const initial=await adjudicate(1,'retry_with_recipe');
     const failed=(await db.query(`INSERT INTO ocr_retry_jobs(adjudication_id,quality_attempt_id,state,error_code,completed_at)
-      VALUES($1,$2,'failed','evidence_computation_invalid',now()) RETURNING id`,[initial,attempt])).rows[0].id;
+      VALUES($1,$2,'failed','evidence_computation_invalid',now()) RETURNING id,workflow_task_id`,[initial,attempt])).rows[0];
     const workspace={sourceId:document,documentId:document,runId:run,processing:true,activity:'Reviewing source',subjects:[]} as unknown as FactWorkspace;
     const remains=async()=> (await sourceProgress(db,workspace,'file')).remaining.some(row=>row.stage==='Text recovery');
     assert.equal(await remains(),true);
     await adjudicate(2,'retry_with_recipe');assert.equal(await remains(),true,'Another attempt is still work');
     await adjudicate(3,'retain','f'.repeat(64));assert.equal(await remains(),true,'A different crop cannot resolve the failure');
-    await adjudicate(4,'retain');assert.equal(await remains(),false);
+    assert.equal((await db.query('SELECT 1 FROM workflow_resolved_ocr_retries WHERE job_id=$1',[failed.id])).rowCount,0);
+    const resolution=await adjudicate(4,'retain');
+    assert.equal(await remains(),true,'The obligation remains visible until the fenced completion commits');
+    const claim=await own(db,failed.workflow_task_id);
+    assert.equal(await completeResolvedOcrRetry(db,{task:{id:failed.workflow_task_id},
+      finish:async(_client,evidence)=>{await claim.finish(evidence);},
+      defer:async()=>{throw new Error('The exact final crop should resolve this request');}}),true);
+    assert.equal(await remains(),false);
+    assert.equal((await db.query("SELECT evidence->>'resolvedByAdjudication' AS id FROM workflow_results WHERE task_id=$1 AND result_key='$complete'",[failed.workflow_task_id])).rows[0].id,resolution);
     const progress=await sourceProgress(db,workspace,'file');
     assert.equal(progress.issues.some(issue=>issue.stage==='Text recovery'),false);
     assert.equal(progress.automatedComplete,false,'Resolving OCR does not waive other automated obligations');
-    assert.equal((await db.query('SELECT state FROM ocr_retry_jobs WHERE id=$1',[failed])).rows[0].state,'failed',
+    assert.equal((await db.query('SELECT state FROM ocr_retry_jobs WHERE id=$1',[failed.id])).rows[0].state,'failed',
       'The historical failure remains immutable');
-    await adjudicate(5,'retry_with_recipe');assert.equal(await remains(),true,'A later retry reopens the obligation');
+    assert.equal((await db.query('SELECT state FROM quality_attempts WHERE id=$1',[attempt])).rows[0].state,'cancelled',
+      'The superseded quality attempt must not remain in progress');
+    const later=await adjudicate(5,'retry_with_recipe');
+    const nextAttempt=(await db.query(`INSERT INTO quality_attempts(generation_id,source_page_id,region_id,ordinal,effective_fingerprint,effective_input,state)
+      VALUES($1,$2,'retained-region',2,$3,'{}','testing') RETURNING id`,[generation,page,'d'.repeat(64)])).rows[0].id;
+    await db.query('INSERT INTO ocr_retry_jobs(adjudication_id,quality_attempt_id) VALUES($1,$2)',[later,nextAttempt]);
+    assert.equal(await remains(),true,'A later retry registers a fresh obligation');
   }finally{await db.query('ROLLBACK');await db.end();}
 });
 
@@ -170,6 +185,7 @@ test('source verification exposes immutable passes from the current job without 
   const db=new pg.Client({connectionString:url});await db.connect();await db.query('BEGIN');
   try{
     const old=new Date(Date.now()-3600000).toISOString(),fresh=new Date().toISOString();
+    await db.query(await readFile(new URL('../../../tests/e2e/workflow-provider.sql',import.meta.url),'utf8'));
     const connection=randomUUID();
     await db.query(`INSERT INTO agent_connections(id,name,provider,access_type)
       VALUES($1,'Disposable source progress provider','openai','api')`,[connection]);
@@ -182,12 +198,15 @@ test('source verification exposes immutable passes from the current job without 
         VALUES($1,$2,'completed',2,3)`,[run,document]);
       await db.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number)
         VALUES($1,$2,$3,1)`,[page,document,run]);
+      const extraction=(await db.query('SELECT workflow_task_id FROM ingestion_runs WHERE id=$1',[run])).rows[0];
+      await (await own(db,extraction.workflow_task_id)).finish({fixture:'isolated upstream evidence boundary'});
       const job=(await db.query(`INSERT INTO topo_record_jobs(source_document_id,ingestion_run_id,
         source_sha256,source_evidence_sha256,run_sha256,inventory_sha256,input_json,total_pages,created_at)
-        VALUES($1,$2,$3,$3,$3,$3,'{}',2,$4) RETURNING id`,[document,run,hash,old])).rows[0].id;
+        VALUES($1,$2,$3,$3,$3,$3,'{}',2,$4) RETURNING id,workflow_task_id`,[document,run,hash,old])).rows[0];
+      const claim=await own(db,job.workflow_task_id);
       const workspace={sourceId:document,documentId:document,runId:run,processing:true,
         activity:'Verifying source',subjects:[]} as unknown as FactWorkspace;
-      return {page,job,workspace,hash};
+      return {page,job:job.id,taskId:job.workflow_task_id,claim,workspace,hash};
     }
     const current=await fixture(),other=await fixture();
     async function pass(source:typeof current,kind:string,at:string){
@@ -197,27 +216,30 @@ test('source verification exposes immutable passes from the current job without 
         VALUES($1,$2,'gpt-5.6-sol',$3,$4,1,'succeeded',$5,now(),now()+interval '15 minutes')`,
       [call,connection,kind==='extraction'?'topo_extraction':'topo_verification',source.job,source.hash]);
       await db.query('INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES($1,$2)',[call,source.hash]);
-      await db.query(`INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,source_evidence_sha256,
+      const saved=(await db.query(`INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,source_evidence_sha256,
         source_sha256,run_sha256,inventory_sha256,image_sha256,model,reasoning_effort,prompt_sha256,
         output_json,output_sha256,created_at,agent_call_id,agent_output_sha256)
-        VALUES($1,$2,$3,$4,$4,$4,$4,$4,'gpt-5.6-sol','high',$4,'{}',$4,$5,$6,$4)`,
-      [source.job,source.page,kind,source.hash,at,call]);
+        VALUES($1,$2,$3,$4,$4,$4,$4,$4,'gpt-5.6-sol','high',$4,'{}',$4,$5,$6,$4) RETURNING id`,
+      [source.job,source.page,kind,source.hash,at,call])).rows[0];
+      await source.claim.checkpoint('pass:'+saved.id,{passId:saved.id,kind});
+      return receiptTime(db,source.taskId,'pass:'+saved.id);
     }
     const read=()=>sourceProgress(db,current.workspace,'file');
-    assert.deepEqual((await read()).stageProgress,[{stage:'Source verification passes',pageNumber:null,
-      completedUnits:0,totalUnits:4,updatedAt:null}]);
-    await pass(current,'extraction',old);
+    const stage=async()=> (await read()).stageProgress?.find(value=>value.stage==='Source verification passes');
+    assert.equal((await stage())?.completedUnits??0,0);
+    const savedAt=await pass(current,'extraction',old);
     await db.query('UPDATE topo_record_jobs SET updated_at=now(),attempt_count=1 WHERE id=$1',[current.job]);
     await pass(other,'extraction',fresh);
     const partial=await read();
-    assert.deepEqual(partial.stageProgress,[{stage:'Source verification passes',pageNumber:null,
-      completedUnits:1,totalUnits:4,updatedAt:old}],'Heartbeats and another source do not advance these passes');
+    assert.deepEqual(await stage(),{stage:'Source verification passes',pageNumber:null,
+      completedUnits:1,totalUnits:null,updatedAt:savedAt},'Heartbeats and another source do not advance these passes');
     assert.equal(partial.automatedComplete,false);
     assert.ok(partial.remaining.some(row=>row.stage==='Source verification'));
-    await pass(current,'source_census',fresh);
-    assert.deepEqual((await read()).stageProgress,[{stage:'Source verification passes',pageNumber:null,
-      completedUnits:2,totalUnits:4,updatedAt:fresh}]);
+    const censusAt=await pass(current,'source_census',fresh);
+    assert.deepEqual(await stage(),{stage:'Source verification passes',pageNumber:null,
+      completedUnits:2,totalUnits:null,updatedAt:censusAt});
     await db.query('UPDATE topo_record_jobs SET discrepancy_retry_count=1 WHERE id=$1',[current.job]);
-    assert.equal((await read()).stageProgress?.[0]?.totalUnits,null,'Additional discrepancy passes have a variable count');
+    assert.equal((await stage())?.completedUnits,2,'Updating an operational counter cannot add or erase an immutable pass');
+    assert.equal((await stage())?.totalUnits,null,'Additional discrepancy passes have a variable count');
   }finally{await db.query('ROLLBACK');await db.end();}
 });

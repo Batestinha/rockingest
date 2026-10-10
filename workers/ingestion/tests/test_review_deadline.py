@@ -28,7 +28,7 @@ class ReviewDeadlineTests(unittest.TestCase):
             "pageNumber": 1, "deterministicCandidateCount": candidate_count,
             "deterministicCandidates": [{"id": "candidate"+str(i)} for i in range(candidate_count)], "text": "1 ? 6a"}
         queue_job = SimpleNamespace(id="job", resource_id="page",
-            input_payload={"automaticTimeoutRetry": retry})
+            input_payload={"automaticTimeoutRetry": retry},workflow_claim=MagicMock(),workflow_binding=None,workflow_context=None)
         with TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
             evidence = root / "evidence"
@@ -80,6 +80,9 @@ class ReviewDeadlineTests(unittest.TestCase):
             }
             for name, value in values.items():
                 stack.enter_context(patch(namespace + name, value))
+            # These are provider deadline tests. The native output transaction
+            # and its process-loss cases run in test_review_workflow_postgres.
+            stack.enter_context(patch(namespace+'workflow.output_transaction',return_value=nullcontext()))
             if unit_store is not None:
                 unit_namespace = 'climbing_ingest_worker.review_units.'
                 def save(*_, unit_id, record, context_sha256, **__):

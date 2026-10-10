@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from . import workflow
+
 import argparse
 import hashlib
 import shutil
@@ -349,7 +351,7 @@ def export_review_contexts(
         raise ValueError("Provide exactly one of campaign_id, ingestion_run_id, or source_document_id.")
 
     contexts: list[dict[str, Any]] = []
-    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+    with workflow.connection(database_url, row_factory=dict_row) as conn:
         page_rows = _load_page_rows(
             conn,
             campaign_id=campaign_id,
@@ -450,7 +452,7 @@ def import_reviews(database_url: str, payload: Any, *, review_only: bool = False
     db = Database(database_url)
     review_ids: list[str] = []
 
-    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+    with workflow.connection(database_url, row_factory=dict_row) as conn:
         for record in records:
             job = _load_job_for_review(conn, record)
             source_page_id = str(record["sourcePageId"])
@@ -491,14 +493,8 @@ def import_reviews(database_url: str, payload: Any, *, review_only: bool = False
                 raise
             if not review_only and "ocrActions" in result and not adjudication["retryCount"]:
                 from .visual_pipeline import extract_visual_artifacts
-                try:
-                    extract_visual_artifacts(db, job=job, source_page_id=source_page_id,
-                        storage_dir=Path(os.environ["STORAGE_DIR"]))
-                except Exception as error:
-                    print(
-                        f"Runtime review {review_id} committed, but derived visual extraction failed: {type(error).__name__}",
-                        file=sys.stderr,
-                    )
+                extract_visual_artifacts(db, job=job, source_page_id=source_page_id,
+                    storage_dir=Path(os.environ['STORAGE_DIR']))
             review_ids.append(review_id)
 
     return review_ids
@@ -1043,7 +1039,7 @@ def _runtime_review_document_for_job(database_url: str, job: CodexJob) -> dict[s
     import psycopg
     from psycopg.rows import dict_row
 
-    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+    with workflow.connection(database_url, row_factory=dict_row) as conn:
         row = conn.execute(
             """
             SELECT
@@ -1068,7 +1064,7 @@ def enqueue_post_adjudication_review(database_url: str, job: CodexJob, document:
     import psycopg
     from psycopg.types.json import Jsonb
 
-    with psycopg.connect(database_url) as conn:
+    with workflow.connection(database_url) as conn:
         with conn.transaction():
             inserted = conn.execute(
                 """INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json,available_at)
@@ -1567,270 +1563,275 @@ def auto_review_once(
         queue_job = claim_job(database_url, "runtime_review", source_document_id=source_document_id)
         if queue_job is None:
             return {"action": "idle"}
-        automatic_retry = queue_job.input_payload.get("automaticTimeoutRetry")
-        retry_number = automatic_retry if type(automatic_retry) is int and 0 <= automatic_retry <= 3 else 0
-        review_timeout_seconds = automatic_review_timeout_seconds(timeout_seconds, automatic_retry)
-        document = _runtime_review_document_for_job(database_url, queue_job)
-        if not document:
-            error = RuntimeError("queued runtime-review source page is unavailable")
-            fail_job(database_url, queue_job, error)
-            return {"action": "failed", "jobId": queue_job.id, "errorCode": sanitized_error_code(error)}
-
         try:
-            input_sha256 = review_input_sha256(database_url, queue_job.resource_id, job_id=queue_job.id)
-            context = export_review_contexts(
-                database_url,
-                ingestion_run_id=document["ingestion_run_id"],
-                source_page_id=queue_job.resource_id,
-                limit=1,
-                mode=mode,
-                include_reviewed=True,
-            )
-            if review_input_sha256(database_url, queue_job.resource_id) != input_sha256:
-                raise RuntimeError("Review runtime evidence changed during context preparation")
-        except Exception as error:
-            code = sanitized_error_code(error)
-            diagnostic = {"stage": "prepare_context", "exceptionType": type(error).__name__}
-            if isinstance(getattr(error, "sqlstate", None), str):
-                diagnostic["sqlstate"] = error.sqlstate
-            if code in {"codex_runtime_unavailable", "host_pressure"} or is_waiting_error(error):
-                defer_job_for_runtime(database_url, queue_job, code)
-                action = "runtime_unavailable"
-            else:
-                fail_job(database_url, queue_job, error, details={"diagnostic": diagnostic})
-                action = "failed"
-            return {"action": action, "jobId": queue_job.id, "errorCode": code, "diagnostic": diagnostic}
-        context.pop("instructions", None)
-        context["postAdjudicationReview"] = bool(queue_job.input_payload.get("postAdjudicationReview"))
-        context["contexts"] = [
-            item for item in context["contexts"]
-            if isinstance(item, Mapping) and str(item.get("sourcePageId")) == queue_job.resource_id
-        ]
-        if not context["contexts"]:
-            error = ReviewResponseError("The selected source page context is unavailable")
-            fail_job(database_url, queue_job, error)
-            return {"action": "failed", "jobId": queue_job.id, "errorCode": sanitized_error_code(error)}
+            automatic_retry = queue_job.input_payload.get("automaticTimeoutRetry")
+            retry_number = automatic_retry if type(automatic_retry) is int and 0 <= automatic_retry <= 3 else 0
+            review_timeout_seconds = automatic_review_timeout_seconds(timeout_seconds, automatic_retry)
+            document = _runtime_review_document_for_job(database_url, queue_job)
+            if not document:
+                error = RuntimeError("queued runtime-review source page is unavailable")
+                fail_job(database_url, queue_job, error)
+                return {"action": "failed", "jobId": queue_job.id, "errorCode": sanitized_error_code(error)}
 
-        db = Database(database_url)
-        ingestion_job = _runtime_review_document_job(document)
-        review_contexts = _review_contexts_for_events(context)
-        if deadline is not None:
-            review_timeout_seconds = min(review_timeout_seconds, max(0, int(deadline - time.monotonic())))
-        for review_context in review_contexts:
-            page_number = _context_page_number(review_context)
-            page_label = f"page {page_number}" if page_number else "page"
-            _write_runtime_review_campaign_event(
-                db,
-                job=ingestion_job,
-                review_context=review_context,
-                event_type="runtime_review_started",
-                status="processing",
-                message=f"Source verification started for {page_label}.",
-                payload={"mode": mode, "codexJobId": queue_job.id,
-                    "automaticTimeoutRetry": retry_number, "timeoutSeconds": review_timeout_seconds},
-            )
+            try:
+                input_sha256 = review_input_sha256(database_url, queue_job.resource_id, job_id=queue_job.id)
+                context = export_review_contexts(
+                    database_url,
+                    ingestion_run_id=document["ingestion_run_id"],
+                    source_page_id=queue_job.resource_id,
+                    limit=1,
+                    mode=mode,
+                    include_reviewed=True,
+                )
+                if review_input_sha256(database_url, queue_job.resource_id) != input_sha256:
+                    raise RuntimeError("Review runtime evidence changed during context preparation")
+            except Exception as error:
+                code = sanitized_error_code(error)
+                diagnostic = {"stage": "prepare_context", "exceptionType": type(error).__name__}
+                if isinstance(getattr(error, "sqlstate", None), str):
+                    diagnostic["sqlstate"] = error.sqlstate
+                if code in {"codex_runtime_unavailable", "host_pressure"} or is_waiting_error(error):
+                    defer_job_for_runtime(database_url, queue_job, code)
+                    action = "runtime_unavailable"
+                else:
+                    fail_job(database_url, queue_job, error, details={"diagnostic": diagnostic})
+                    action = "failed"
+                return {"action": action, "jobId": queue_job.id, "errorCode": code, "diagnostic": diagnostic}
+            context.pop("instructions", None)
+            context["postAdjudicationReview"] = bool(queue_job.input_payload.get("postAdjudicationReview"))
+            context["contexts"] = [
+                item for item in context["contexts"]
+                if isinstance(item, Mapping) and str(item.get("sourcePageId")) == queue_job.resource_id
+            ]
+            if not context["contexts"]:
+                error = ReviewResponseError("The selected source page context is unavailable")
+                fail_job(database_url, queue_job, error)
+                return {"action": "failed", "jobId": queue_job.id, "errorCode": sanitized_error_code(error)}
 
-        stage = "select_review_unit"
-        response_length = 0
-        unit_manifest = None
-        selected_unit = None
-        try:
-            from . import review_units
-            full_page_context = context["contexts"][0]
-            units = review_units.partition(full_page_context,
-                post_adjudication=bool(queue_job.input_payload.get("postAdjudicationReview")))
-            unit_receipts = {}
-            if len(units) > 1:
-                unit_manifest = review_units.manifest_digest(units, input_sha256)
-                unit_receipts = review_units.load_receipts(database_url, queue_job.resource_id, input_sha256, unit_manifest)
-                selected_unit = next((unit for unit in units if unit['reviewUnit']['id'] not in unit_receipts), None)
-                if selected_unit is not None:
-                    review_units.select_unit(database_url, queue_job.id, selected_unit['reviewUnit'], unit_manifest, len(unit_receipts))
-                    context = {**context, 'contexts': [selected_unit]}
+            db = Database(database_url)
+            ingestion_job = _runtime_review_document_job(document)
             review_contexts = _review_contexts_for_events(context)
-            stage = "stage_context"
-            if unit_manifest and selected_unit is None:
-                review_records, context_sha256 = review_units.aggregate(units, unit_receipts, full_page_context)
-                record_stats = {}
-            else:
-                _remaining_review_timeout(review_timeout_seconds, deadline)
-                with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
-                    staged_context = _stage_runtime_review_images(context, workspace)
-                    if any(not item.get("imageReadableByCodex") for item in staged_context["contexts"]):
-                        raise ReviewResponseError("The immutable source page image could not be staged")
-                    schema_path = workspace / "review-response.schema.json"
-                    schema_path.write_text(json.dumps(response_schema()), encoding="utf-8")
-                    schema_path.chmod(0o444)
-                    image_digests = []
-                    for item in staged_context["contexts"]:
-                        with Path(item["codexImagePath"]).open("rb") as image_file:
-                            image_digests.append(hashlib.file_digest(image_file, "sha256").hexdigest())
-                    context_sha256 = hashlib.sha256(json.dumps({"context": context, "images": image_digests},
-                        sort_keys=True, default=_jsonable).encode()).hexdigest()
-                    prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
-                    images = tuple(Path(item["codexImagePath"]) for item in staged_context["contexts"])
-                    prompt = _runtime_review_prompt(staged_context)
-                    if queue_job.input_payload.get('fixtureEvidenceRefresh'):
-                        prompt += "\nRepair evidence refresh: missing-candidate feedback needs a structured expectedFact with entityType, displayName, sourcePageId, exact sourceText and extractionVersion. Inspect the source; do not infer facts from previous feedback prose or invent an expectation."
-                    for attempt in range(2):
-                        try:
-                            stage = "codex_exec"
-                            call_timeout_seconds = _remaining_review_timeout(review_timeout_seconds, deadline)
-                            start_review_model_call(database_url, queue_job.id)
-                            response_text = _run_codex_exec_locked(prompt,
-                                timeout_seconds=call_timeout_seconds, cwd=workspace, run_id=queue_job.id,
-                                output_schema=schema_path, images=images)
-                            finish_review_model_call(database_url, queue_job.id)
-                            response_length = len(response_text)
-                            stage = "parse_response"
-                            payload = json.loads(response_text)
-                            stage = "validate_review"
-                            review_records = _normalize_auto_review_records(payload, review_contexts)
-                            review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
-                            break
-                        except (json.JSONDecodeError, ReviewResponseError, InvalidReviewFactError) as error:
-                            if attempt:
-                                if isinstance(error, UnboundReviewFactError):
-                                    review_records, discarded = _manual_review_fallback_for_unbound_findings(
-                                        payload, review_contexts[0]
-                                    )
-                                    review_records, record_stats = _coerce_auto_review_records(
-                                        review_records, review_contexts
-                                    )
-                                    record_stats["discardedUnboundFindingCount"] = discarded
-                                    break
-                                if isinstance(error, json.JSONDecodeError):
-                                    raise ReviewResponseError("The reviewer returned malformed JSON twice") from error
-                                raise
-                            # One focused correction per job, including both schema
-                            # and source-fact errors. Never three calls in one job.
-                            correction = "Malformed JSON" if isinstance(error, json.JSONDecodeError) else str(error)
-                            prompt = _runtime_review_prompt(staged_context) + "\nCorrection required: " + correction
-                            prompt += "\nReinspect the same source. Return the complete object required by the output schema."
-                if unit_manifest:
-                    review_units.save_receipt(database_url, queue_job, input_sha256=input_sha256,
-                        manifest=unit_manifest, unit_id=selected_unit['reviewUnit']['id'],
-                        record=review_records[0], context_sha256=context_sha256)
-                    unit_receipts = review_units.load_receipts(database_url, queue_job.resource_id, input_sha256, unit_manifest)
-                    if len(unit_receipts) < len(units):
-                        review_units.yield_job(database_url, queue_job, completed=len(unit_receipts), total=len(units))
-                        return {'action':'review_unit_completed','jobId':queue_job.id,
-                                'completedUnits':len(unit_receipts),'totalUnits':len(units)}
-                    review_records, context_sha256 = review_units.aggregate(units, unit_receipts, full_page_context)
-            if unit_manifest:
-                review_contexts = [full_page_context]
-                review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
-            if review_input_sha256(database_url, queue_job.resource_id) != input_sha256:
-                raise ReviewResponseError('Review evidence changed before page completion')
-            stage = "import_review"
-            review_ids = import_reviews(database_url, {"reviews": review_records},
-                review_only=bool(queue_job.input_payload.get("postAdjudicationReview")))
-            if len(review_ids) != 1:
-                raise ReviewResponseError("Native import did not return exactly one review")
-            stage = "record_completion"
-            succeed_job(database_url, queue_job, details={"reviewCount": len(review_ids)},
-                review_receipt={"reviewId": review_ids[0], "inputSha256": input_sha256,
-                    "contextSha256": context_sha256, "parserVersion": DETERMINISTIC_PARSER_VERSION})
-        except Exception as error:
-            code = sanitized_error_code(error)
-            diagnostic: dict[str, Any] = {
-                "stage": stage,
-                "exceptionType": type(error).__name__,
-                "inputSha256": input_sha256,
-                "attempt": retry_number,
-                "remainingSeconds": max(0, int(deadline - time.monotonic())) if deadline is not None else None,
-            }
-            if unit_manifest:
-                diagnostic["unitManifest"] = unit_manifest
-            if selected_unit:
-                diagnostic["unitId"] = selected_unit["reviewUnit"]["id"]
-                diagnostic["unitOrdinal"] = selected_unit["reviewUnit"]["ordinal"]
-                diagnostic["totalUnits"] = selected_unit["reviewUnit"]["total"]
-            if isinstance(error, (ReviewResponseError, InvalidReviewFactError)):
-                diagnostic["rule"] = getattr(error, "rule", "source_fact_contract")
-                diagnostic["fieldPath"] = getattr(error, "field_path", None)
-                diagnostic["detail"] = str(error).splitlines()[0][:300]
-            if stage in {"codex_exec", "retry_malformed_response"}:
-                diagnostic["startupFlags"] = _codex_exec_failure_flags(error)
-            if response_length:
-                diagnostic["responseLength"] = response_length
-            if isinstance(error, json.JSONDecodeError):
-                diagnostic["jsonLine"] = error.lineno
-                diagnostic["jsonColumn"] = error.colno
-            if isinstance(getattr(error, "sqlstate", None), str):
-                diagnostic["sqlstate"] = error.sqlstate
-            if stage == "import_review":
-                # Import errors concern bounded review data, not the Codex
-                # subprocess. Keep the first line so an invalid OCR action or
-                # database enum can be diagnosed without replaying the agent.
-                diagnostic["detail"] = str(error).splitlines()[0][:300]
-            if code == "subscription_rate_limited":
-                retry_at = rate_limit_job(database_url, queue_job, error)
-                action = "rate_limited"
-            elif code in {"codex_runtime_unavailable", "host_pressure"} or is_waiting_error(error):
-                retry_at = defer_job_for_runtime(database_url, queue_job, code, refund_model_call=stage=="codex_exec")
-                action = "runtime_unavailable"
-            elif code == "codex_auth_unavailable":
-                retry_at = defer_job_for_auth(database_url, queue_job, error)
-                record_readiness(database_url, ready=False, error_code=code)
-                action = "auth_degraded"
-            else:
-                fail_job(database_url, queue_job, error, details={"diagnostic": diagnostic})
-                retry_at = None
-                action = "failed"
+            if deadline is not None:
+                review_timeout_seconds = min(review_timeout_seconds, max(0, int(deadline - time.monotonic())))
             for review_context in review_contexts:
+                page_number = _context_page_number(review_context)
+                page_label = f"page {page_number}" if page_number else "page"
                 _write_runtime_review_campaign_event(
                     db,
                     job=ingestion_job,
                     review_context=review_context,
-                    event_type="runtime_review_failed",
-                    status=action,
-                    message="Source verification did not complete.",
-                    payload={"mode": mode, "errorCode": code, "codexJobId": queue_job.id, "diagnostic": diagnostic},
+                    event_type="runtime_review_started",
+                    status="processing",
+                    message=f"Source verification started for {page_label}.",
+                    payload={"mode": mode, "codexJobId": queue_job.id,
+                        "automaticTimeoutRetry": retry_number, "timeoutSeconds": review_timeout_seconds},
+                )
+
+            stage = "select_review_unit"
+            response_length = 0
+            unit_manifest = None
+            selected_unit = None
+            try:
+                from . import review_units
+                full_page_context = context["contexts"][0]
+                units = review_units.partition(full_page_context,
+                    post_adjudication=bool(queue_job.input_payload.get("postAdjudicationReview")))
+                unit_receipts = {}
+                if len(units) > 1:
+                    unit_manifest = review_units.manifest_digest(units, input_sha256)
+                    unit_receipts = review_units.load_receipts(database_url, queue_job.resource_id, input_sha256, unit_manifest)
+                    selected_unit = next((unit for unit in units if unit['reviewUnit']['id'] not in unit_receipts), None)
+                    if selected_unit is not None:
+                        review_units.select_unit(database_url, queue_job.id, selected_unit['reviewUnit'], unit_manifest, len(unit_receipts))
+                        context = {**context, 'contexts': [selected_unit]}
+                review_contexts = _review_contexts_for_events(context)
+                stage = "stage_context"
+                if unit_manifest and selected_unit is None:
+                    review_records, context_sha256 = review_units.aggregate(units, unit_receipts, full_page_context)
+                    record_stats = {}
+                else:
+                    _remaining_review_timeout(review_timeout_seconds, deadline)
+                    with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
+                        staged_context = _stage_runtime_review_images(context, workspace)
+                        if any(not item.get("imageReadableByCodex") for item in staged_context["contexts"]):
+                            raise ReviewResponseError("The immutable source page image could not be staged")
+                        schema_path = workspace / "review-response.schema.json"
+                        schema_path.write_text(json.dumps(response_schema()), encoding="utf-8")
+                        schema_path.chmod(0o444)
+                        image_digests = []
+                        for item in staged_context["contexts"]:
+                            with Path(item["codexImagePath"]).open("rb") as image_file:
+                                image_digests.append(hashlib.file_digest(image_file, "sha256").hexdigest())
+                        context_sha256 = hashlib.sha256(json.dumps({"context": context, "images": image_digests},
+                            sort_keys=True, default=_jsonable).encode()).hexdigest()
+                        prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
+                        images = tuple(Path(item["codexImagePath"]) for item in staged_context["contexts"])
+                        prompt = _runtime_review_prompt(staged_context)
+                        if queue_job.input_payload.get('fixtureEvidenceRefresh'):
+                            prompt += "\nRepair evidence refresh: missing-candidate feedback needs a structured expectedFact with entityType, displayName, sourcePageId, exact sourceText and extractionVersion. Inspect the source; do not infer facts from previous feedback prose or invent an expectation."
+                        for attempt in range(2):
+                            try:
+                                stage = "codex_exec"
+                                call_timeout_seconds = _remaining_review_timeout(review_timeout_seconds, deadline)
+                                start_review_model_call(database_url, queue_job.id)
+                                response_text = _run_codex_exec_locked(prompt,
+                                    timeout_seconds=call_timeout_seconds, cwd=workspace, run_id=queue_job.id,
+                                    output_schema=schema_path, images=images)
+                                finish_review_model_call(database_url, queue_job.id)
+                                response_length = len(response_text)
+                                stage = "parse_response"
+                                payload = json.loads(response_text)
+                                stage = "validate_review"
+                                review_records = _normalize_auto_review_records(payload, review_contexts)
+                                review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+                                break
+                            except (json.JSONDecodeError, ReviewResponseError, InvalidReviewFactError) as error:
+                                if attempt:
+                                    if isinstance(error, UnboundReviewFactError):
+                                        review_records, discarded = _manual_review_fallback_for_unbound_findings(
+                                            payload, review_contexts[0]
+                                        )
+                                        review_records, record_stats = _coerce_auto_review_records(
+                                            review_records, review_contexts
+                                        )
+                                        record_stats["discardedUnboundFindingCount"] = discarded
+                                        break
+                                    if isinstance(error, json.JSONDecodeError):
+                                        raise ReviewResponseError("The reviewer returned malformed JSON twice") from error
+                                    raise
+                                # One focused correction per job, including both schema
+                                # and source-fact errors. Never three calls in one job.
+                                correction = "Malformed JSON" if isinstance(error, json.JSONDecodeError) else str(error)
+                                prompt = _runtime_review_prompt(staged_context) + "\nCorrection required: " + correction
+                                prompt += "\nReinspect the same source. Return the complete object required by the output schema."
+                    if unit_manifest:
+                        review_units.save_receipt(database_url, queue_job, input_sha256=input_sha256,
+                            manifest=unit_manifest, unit_id=selected_unit['reviewUnit']['id'],
+                            record=review_records[0], context_sha256=context_sha256)
+                        unit_receipts = review_units.load_receipts(database_url, queue_job.resource_id, input_sha256, unit_manifest)
+                        if len(unit_receipts) < len(units):
+                            review_units.yield_job(database_url, queue_job, completed=len(unit_receipts), total=len(units))
+                            return {'action':'review_unit_completed','jobId':queue_job.id,
+                                    'completedUnits':len(unit_receipts),'totalUnits':len(units)}
+                        review_records, context_sha256 = review_units.aggregate(units, unit_receipts, full_page_context)
+                if unit_manifest:
+                    review_contexts = [full_page_context]
+                    review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+                if review_input_sha256(database_url, queue_job.resource_id) != input_sha256:
+                    raise ReviewResponseError('Review evidence changed before page completion')
+                with workflow.output_transaction(database_url,queue_job.workflow_claim):
+                    stage = "import_review"
+                    review_ids = import_reviews(database_url, {"reviews": review_records},
+                        review_only=bool(queue_job.input_payload.get("postAdjudicationReview")))
+                    if len(review_ids) != 1:
+                        raise ReviewResponseError("Native import did not return exactly one review")
+                    stage = "record_completion"
+                    succeed_job(database_url, queue_job, details={"reviewCount": len(review_ids)},
+                        review_receipt={"reviewId": review_ids[0], "inputSha256": input_sha256,
+                            "contextSha256": context_sha256, "parserVersion": DETERMINISTIC_PARSER_VERSION},
+                        successor=(lambda: enqueue_post_adjudication_review(database_url,queue_job,document))
+                            if not queue_job.input_payload.get("postAdjudicationReview") else None)
+            except Exception as error:
+                code = sanitized_error_code(error)
+                diagnostic: dict[str, Any] = {
+                    "stage": stage,
+                    "exceptionType": type(error).__name__,
+                    "inputSha256": input_sha256,
+                    "attempt": retry_number,
+                    "remainingSeconds": max(0, int(deadline - time.monotonic())) if deadline is not None else None,
+                }
+                if unit_manifest:
+                    diagnostic["unitManifest"] = unit_manifest
+                if selected_unit:
+                    diagnostic["unitId"] = selected_unit["reviewUnit"]["id"]
+                    diagnostic["unitOrdinal"] = selected_unit["reviewUnit"]["ordinal"]
+                    diagnostic["totalUnits"] = selected_unit["reviewUnit"]["total"]
+                if isinstance(error, (ReviewResponseError, InvalidReviewFactError)):
+                    diagnostic["rule"] = getattr(error, "rule", "source_fact_contract")
+                    diagnostic["fieldPath"] = getattr(error, "field_path", None)
+                    diagnostic["detail"] = str(error).splitlines()[0][:300]
+                if stage in {"codex_exec", "retry_malformed_response"}:
+                    diagnostic["startupFlags"] = _codex_exec_failure_flags(error)
+                if response_length:
+                    diagnostic["responseLength"] = response_length
+                if isinstance(error, json.JSONDecodeError):
+                    diagnostic["jsonLine"] = error.lineno
+                    diagnostic["jsonColumn"] = error.colno
+                if isinstance(getattr(error, "sqlstate", None), str):
+                    diagnostic["sqlstate"] = error.sqlstate
+                if stage == "import_review":
+                    # Import errors concern bounded review data, not the Codex
+                    # subprocess. Keep the first line so an invalid OCR action or
+                    # database enum can be diagnosed without replaying the agent.
+                    diagnostic["detail"] = str(error).splitlines()[0][:300]
+                if code == "subscription_rate_limited":
+                    retry_at = rate_limit_job(database_url, queue_job, error)
+                    action = "rate_limited"
+                elif code in {"codex_runtime_unavailable", "host_pressure"} or is_waiting_error(error):
+                    retry_at = defer_job_for_runtime(database_url, queue_job, code, refund_model_call=stage=="codex_exec")
+                    action = "runtime_unavailable"
+                elif code == "codex_auth_unavailable":
+                    retry_at = defer_job_for_auth(database_url, queue_job, error)
+                    record_readiness(database_url, ready=False, error_code=code)
+                    action = "auth_degraded"
+                else:
+                    fail_job(database_url, queue_job, error, details={"diagnostic": diagnostic})
+                    retry_at = None
+                    action = "failed"
+                for review_context in review_contexts:
+                    _write_runtime_review_campaign_event(
+                        db,
+                        job=ingestion_job,
+                        review_context=review_context,
+                        event_type="runtime_review_failed",
+                        status=action,
+                        message="Source verification did not complete.",
+                        payload={"mode": mode, "errorCode": code, "codexJobId": queue_job.id, "diagnostic": diagnostic},
+                    )
+                return {
+                    "action": action,
+                    "jobId": queue_job.id,
+                    "errorCode": code,
+                    "diagnostic": diagnostic,
+                    "nextRetryAt": retry_at.isoformat() if retry_at else None,
+                }
+
+            contexts_by_page_id = {
+                str(review_context["sourcePageId"]): review_context
+                for review_context in review_contexts
+                if isinstance(review_context.get("sourcePageId"), str)
+            }
+            for index, record in enumerate(review_records):
+                source_page_id = str(record["sourcePageId"])
+                review_context = contexts_by_page_id.get(source_page_id, record)
+                result = normalize_review_result(record)
+                _write_runtime_review_campaign_event(
+                    db,
+                    job=ingestion_job,
+                    review_context=review_context,
+                    event_type="runtime_review_waiting_for_ocr" if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "runtime_review_completed",
+                    status="awaiting_ocr" if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else str(result.get("passRecommendation", "completed")),
+                    message="Targeted OCR must complete before candidate review." if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "Source verification completed.",
+                    payload={
+                        "mode": mode,
+                        "codexJobId": queue_job.id,
+                        "reviewId": review_ids[index] if index < len(review_ids) else None,
+                        "findingCount": len(result.get("findings", [])) if isinstance(result.get("findings"), list) else 0,
+                        "feedbackCount": len(result.get("deterministicFeedback", [])) if isinstance(result.get("deterministicFeedback"), list) else 0,
+                        "confidence": result.get("confidence"),
+                    },
                 )
             return {
-                "action": action,
+                "action": "reviewed_pages",
                 "jobId": queue_job.id,
-                "errorCode": code,
-                "diagnostic": diagnostic,
-                "nextRetryAt": retry_at.isoformat() if retry_at else None,
+                "contextCount": len(context["contexts"]),
+                "importedReviewIds": review_ids,
+                **record_stats,
+                "count": len(review_ids),
             }
-
-        contexts_by_page_id = {
-            str(review_context["sourcePageId"]): review_context
-            for review_context in review_contexts
-            if isinstance(review_context.get("sourcePageId"), str)
-        }
-        for index, record in enumerate(review_records):
-            source_page_id = str(record["sourcePageId"])
-            review_context = contexts_by_page_id.get(source_page_id, record)
-            result = normalize_review_result(record)
-            _write_runtime_review_campaign_event(
-                db,
-                job=ingestion_job,
-                review_context=review_context,
-                event_type="runtime_review_waiting_for_ocr" if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "runtime_review_completed",
-                status="awaiting_ocr" if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else str(result.get("passRecommendation", "completed")),
-                message="Targeted OCR must complete before candidate review." if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "Source verification completed.",
-                payload={
-                    "mode": mode,
-                    "codexJobId": queue_job.id,
-                    "reviewId": review_ids[index] if index < len(review_ids) else None,
-                    "findingCount": len(result.get("findings", [])) if isinstance(result.get("findings"), list) else 0,
-                    "feedbackCount": len(result.get("deterministicFeedback", [])) if isinstance(result.get("deterministicFeedback"), list) else 0,
-                    "confidence": result.get("confidence"),
-                },
-            )
-        if not queue_job.input_payload.get("postAdjudicationReview"):
-            enqueue_post_adjudication_review(database_url, queue_job, document)
-        return {
-            "action": "reviewed_pages",
-            "jobId": queue_job.id,
-            "contextCount": len(context["contexts"]),
-            "importedReviewIds": review_ids,
-            **record_stats,
-            "count": len(review_ids),
-        }
+        finally:
+            from .codex_jobs import release_job
+            release_job(queue_job)
 
 
 def auto_review_loop(

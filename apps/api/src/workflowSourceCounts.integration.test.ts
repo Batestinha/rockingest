@@ -19,6 +19,13 @@ async function workflowSource() {
   assert.ok(sql, "The source must expose one literal workflowSql"); assert.ok(!sql.includes("${"), "Do not evaluate interpolated source text");
   return { sql, sourceSha256: sha256(source), sqlSha256: sha256(sql) };
 }
+// Version-list fixtures end processing explicitly; they do not manufacture a
+// successful automatic-ingestion receipt merely to create historical snapshots.
+async function endWebFixture(client:pg.PoolClient,sourceId:string){
+  await client.query(`SELECT rockingest_workflow('supersede',jsonb_build_object('runId',id,
+    'reason','isolated_version_fixture')) FROM workflow_runs
+    WHERE subject_kind='web_source' AND subject_id=$1 AND state IN('active','suspended')`,[sourceId]);
+}
 async function document(client: pg.PoolClient, kind = "file_upload") {
   const id = randomUUID();
   await client.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,source_kind,status)
@@ -112,6 +119,7 @@ databaseTest("a source journey returns one exact source and accurate pagination 
     const snapshots = [await document(client, "web_snapshot"), await document(client, "web_snapshot")];
     for (const [index, doc] of snapshots.entries()) {
       await run(client, doc, "2026-01-01T00:00:00Z", index + 1, index + 1);
+      await endWebFixture(client,webSourceId);
       const check = (await client.query("INSERT INTO web_source_checks(web_source_id,trigger_kind,status) VALUES($1,'manual','completed') RETURNING id", [webSourceId])).rows[0].id;
       await client.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,source_document_id,status,manifest_sha256,manifest_storage_path,captured_at)
         VALUES($1,$2,$3,'completed',$4,'/isolated/snapshot.json',$5)`, [webSourceId, check, doc, sha256(doc), `2026-01-0${index + 1}T00:00:00Z`]);
@@ -183,15 +191,18 @@ databaseTest("workflow SQL selects one latest web snapshot/check and excludes ar
     for (let index = 0; index < 2; index++) {
       const id = await document(client, "web_snapshot"); latestDocument = id;
       await run(client, id, "2026-01-01T00:00:00Z", index + 1, (index + 1) * 3);
+      await endWebFixture(client,webSourceId);
       const check = (await client.query("INSERT INTO web_source_checks(web_source_id,trigger_kind,status,requested_at) VALUES($1,'manual','completed',$2) RETURNING id",
         [webSourceId, `2026-01-0${index + 1}T00:00:00Z`])).rows[0].id;
       await client.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,source_document_id,status,manifest_sha256,manifest_storage_path,captured_at)
         VALUES($1,$2,$3,'completed',$4,'/isolated/manifest.json',$5)`, [webSourceId, check, id, sha256(id), `2026-01-0${index + 1}T00:00:00Z`]);
     }
+    await endWebFixture(client,webSourceId);
     await client.query("INSERT INTO web_source_checks(web_source_id,trigger_kind,status,requested_at) VALUES($1,'manual','failed','2026-01-03T00:00:00Z')", [webSourceId]);
     const result = await client.query(`${sql} WHERE source.source_id=$1::uuid`, [webSourceId]);
     assert.equal(result.rowCount, 1); assert.equal(result.rows[0].documentId, latestDocument); assert.equal(result.rows[0].checkStatus, "failed");
     assert.equal(result.rows[0].pageCount, 2); assert.equal(result.rows[0].candidateCount, 6);
+    await endWebFixture(client,webSourceId);
     const unchangedCheck = (await client.query("INSERT INTO web_source_checks(web_source_id,trigger_kind,status,requested_at) VALUES($1,'manual','completed','2026-01-04T00:00:00Z') RETURNING id", [webSourceId])).rows[0].id;
     await client.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,status,manifest_sha256,manifest_storage_path,captured_at)
       VALUES($1,$2,'completed',$3,'/isolated/unchanged.json','2026-01-04T00:00:00Z')`, [webSourceId, unchangedCheck, sha256(unchangedCheck)]);
@@ -217,6 +228,7 @@ databaseTest("a monitored source retains stamped proposal links across newer sna
     const [oldProposal] = await proposals(client, first.candidates, reviewerId, "applied");
     await proposals(client, other.candidates, reviewerId, "applied");
     for (const [index, doc] of [oldDocument, newDocument].entries()) {
+      await endWebFixture(client,sourceId);
       const check = (await client.query("INSERT INTO web_source_checks(web_source_id,trigger_kind,status) VALUES($1,'manual','completed') RETURNING id", [sourceId])).rows[0].id;
       await client.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,source_document_id,status,manifest_sha256,manifest_storage_path,captured_at)
         VALUES($1,$2,$3,'completed',$4,'/isolated/snapshot.json',$5)`, [sourceId, check, doc, sha256(doc), `2026-01-0${index + 1}T00:00:00Z`]);

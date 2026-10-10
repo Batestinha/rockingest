@@ -5,6 +5,7 @@ import pg from 'pg';
 import type {FactWorkspace} from '@topomare/rockingest-core';
 import {claimCodexJob,nextCandidateAutomationJob,checkpointCandidateReviewJob,succeedCodexJob} from './codexJobQueue.js';
 import {sourceProgress} from './sourceProgress.js';
+import {WorkflowClaim} from './workflow.js';
 
 const url=process.env.AI_EXTRACTION_REVIEW_TEST_DATABASE_URL;
 test('native final-review dispatch, eligibility and visible overdue jobs',{skip:!url},async t=>{
@@ -23,7 +24,7 @@ test('native final-review dispatch, eligibility and visible overdue jobs',{skip:
     const routing={version:3,preferredAccountId:null,tasks:Object.fromEntries(
       ['runtime_review','candidate_review','targeted_repair'].map(task=>[task,{primary,fallbacks:[]}]))};
     await db.query('UPDATE processing_settings SET routing=$1 WHERE singleton',[routing]);
-    async function source(receiptAt=old){
+    async function source(receiptAt=old,completeExtraction=true){
       const document=randomUUID(),run=randomUUID(),page=randomUUID(),job=randomUUID(),review=randomUUID();runs.push(run);
       await db.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,created_at)
         VALUES($1,'Final review regression.pdf','application/pdf',$2,'/isolated/final-review.pdf',$3)`,
@@ -33,6 +34,13 @@ test('native final-review dispatch, eligibility and visible overdue jobs',{skip:
       await db.query('INSERT INTO source_cycles(id,source_document_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[run,document]);
       await db.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content,created_at)
         VALUES($1,$2,$3,1,'1 Atlantic route 6a',$4)`,[page,document,run,old]);
+      const binding=(await db.query('SELECT workflow_task_id FROM ingestion_runs WHERE id=$1',[run])).rows[0];
+      const extraction=await WorkflowClaim.acquire(db,'rockingest-ingestion','foreground','source.extract',binding.workflow_task_id);assert.ok(extraction);
+      try{
+        await extraction.checkpoint(db,'page:1',{sourcePageId:page,fixture:'upstream extraction boundary'});
+        if(completeExtraction)await extraction.finish(db,{pages:1,fixture:'upstream extraction boundary'});
+        else await extraction.defer(db,'quantum_complete');
+      }finally{await extraction.release();}
       await db.query(`INSERT INTO codex_jobs(id,workload,resource_type,resource_id,state,input_json,started_at,created_at)
         VALUES($1,'runtime_review','source_page',$2,'running',jsonb_build_object('ingestionRunId',$3::text,
           'reviewInputSha256',rockingest_review_input_sha256($2)),$4,$4)`,[job,page,run,old]);
@@ -47,6 +55,9 @@ test('native final-review dispatch, eligibility and visible overdue jobs',{skip:
           encode(sha256(convert_to((payload->'result')::text,'UTF8')),'hex'),$7
         FROM extraction_artifacts WHERE payload->>'reviewId'=($2::uuid)::text`,[job,review,document,run,page,'b'.repeat(64),receiptAt]);
       await db.query("UPDATE codex_jobs SET state='succeeded',finished_at=$2 WHERE id=$1",[job,receiptAt]);
+      const reviewTask=(await db.query('SELECT workflow_task_id FROM codex_jobs WHERE id=$1',[job])).rows[0].workflow_task_id;
+      const reviewOwner=await WorkflowClaim.acquire(db,'rockingest-runtime-review','background','codex.runtime_review',reviewTask);assert.ok(reviewOwner);
+      try{await reviewOwner.finish(db,{jobId:job,fixture:'upstream native review boundary'});}finally{await reviewOwner.release();}
       assert.equal((await db.query('SELECT rockingest_page_adjudications_complete($1) AS ready',[run])).rows[0].ready,true);
       return {run,document,workspace:{sourceId:document,documentId:document,runId:run,
         processing:true,activity:'Queued for processing',subjects:[]} as unknown as FactWorkspace};
@@ -66,49 +77,54 @@ test('native final-review dispatch, eligibility and visible overdue jobs',{skip:
         const next=await nextCandidateAutomationJob(db);assert.ok(next);
         const claimed=await claimCodexJob(db,next.workload);assert.equal(claimed?.id,next.id);assert.ok(claimed);
         served.push(claimed.workload);if(claimed.workload==='targeted_repair')repairIds.push(claimed.id);
-        await succeedCodexJob(db,claimed);
+        try{await succeedCodexJob(db,claimed);}finally{await claimed.workflow!.release();}
         // A new process reads immutable dispatch receipts; no in-memory turn flag.
         await enqueue(claimed.resourceId,claimed.workload as 'candidate_review'|'targeted_repair',fresh);
       }
-      assert.deepEqual(served,['candidate_review','targeted_repair','candidate_review','targeted_repair',
-        'candidate_review','targeted_repair','candidate_review','targeted_repair']);
+      assert.equal(served.filter(kind=>kind==='candidate_review').length,4);
+      assert.equal(served.filter(kind=>kind==='targeted_repair').length,4);
+      assert.ok(repairs.every(id=>repairIds.slice(0,2).includes(id)),'Both sources receive a repair turn despite a continuing review backlog');
       assert.ok(repairs.every(id=>repairIds.includes(id)));
       await end();
     });
-    await t.test('unattempted deadline exhaustion requeues without spending an attempt; provider gates still apply',async()=>{
+    await t.test('bounded yields preserve immutable attempt history and provider and extraction gates still apply',async()=>{
       const a=await source();const id=await enqueue(a.run,'candidate_review');
       const next=await nextCandidateAutomationJob(db);assert.equal(next?.id,id);
       const job=await claimCodexJob(db,'candidate_review');assert.ok(job);
-      await checkpointCandidateReviewJob(db,job);
+      try{await checkpointCandidateReviewJob(db,job);}finally{await job.workflow!.release();}
       assert.deepEqual((await db.query('SELECT state,attempt_count FROM codex_jobs WHERE id=$1',[id])).rows[0],
-        {state:'queued',attempt_count:0});
+        {state:'queued',attempt_count:1});
       const attempted=await claimCodexJob(db,'candidate_review');assert.ok(attempted);
       const call=randomUUID();
       await db.query(`INSERT INTO agent_calls(id,connection_id,model,task,job_id,settings_revision,
         state,input_sha256,finished_at,lease_expires_at)
         VALUES($1,$2,'fixture-review','candidate_review',$3,1,'succeeded',$4,now(),now()+interval '1 minute')`,
       [call,account,id,'b'.repeat(64)]);
-      await checkpointCandidateReviewJob(db,attempted);
+      try{await checkpointCandidateReviewJob(db,attempted);}finally{await attempted.workflow!.release();}
       assert.deepEqual((await db.query(`SELECT state,attempt_count,input_json->>'reviewContinuation' AS continuation
-        FROM codex_jobs WHERE id=$1`,[id])).rows[0],{state:'queued',attempt_count:1,continuation:'true'},
+        FROM codex_jobs WHERE id=$1`,[id])).rows[0],{state:'queued',attempt_count:2,continuation:'true'},
       'A multi-call repair keeps the earlier provider attempt when later staging exhausts its deadline');
       assert.equal((await db.query('SELECT state FROM agent_calls WHERE id=$1',[call])).rows[0].state,'succeeded');
       await db.query('UPDATE agent_connections SET enabled=false WHERE id=$1',[account]);
       assert.equal(await nextCandidateAutomationJob(db),null);
       await db.query('UPDATE agent_connections SET enabled=true WHERE id=$1',[account]);
-      await db.query('UPDATE ingestion_runs SET page_count=2 WHERE id=$1',[a.run]);
-      assert.equal(await nextCandidateAutomationJob(db),null,'Missing page evidence cannot be bypassed by batching');
+      await end();
+      const unfinished=await source(old,false);await enqueue(unfinished.run,'candidate_review');
+      assert.equal(await nextCandidateAutomationJob(db),null,'An unfinished extraction cannot be bypassed by batching');
       await end();
     });
-    await t.test('current eligible final jobs remain visibly overdue after every page is checked',async()=>{
+    await t.test('the UI exposes all final obligations and never treats a native review receipt as complete page evidence',async()=>{
       const a=await source();await enqueue(a.run,'targeted_repair');await enqueue(a.run,'candidate_review',fresh);
       const p=await sourceProgress(db,a.workspace,'file');
-      assert.deepEqual(p.verification,{completed:1,total:1});
-      assert.ok(p.issues.some(i=>i.stage==='Fact checks'&&i.code==='durable_progress_stalled'));
-      assert.equal(p.remaining.find(r=>r.stage==='Fact checks')?.count,2);
-      const newlyReady=await source(fresh);await enqueue(newlyReady.run,'targeted_repair');
-      assert.equal((await sourceProgress(db,newlyReady.workspace,'file')).issues.some(i=>i.stage==='Fact checks'),false,
-        'Old arrival is not old eligibility while evidence was unavailable');
+      assert.equal(p.automatedComplete,false);assert.ok(p.workflow);
+      assert.equal(p.verification.completed,0,'Presentation and the page completion audit are still required');
+      assert.equal(p.remaining.find(r=>r.stage==='Fact checks')?.count,1);
+      assert.equal(p.remaining.find(r=>r.stage==='Source matching and repair')?.count,1);
+      assert.ok(p.workflow.remainingTasks>=3);
+      await db.query('UPDATE agent_connections SET enabled=false WHERE id=$1',[account]);
+      const blocked=await sourceProgress(db,a.workspace,'file');
+      assert.ok(blocked.issues.some(issue=>issue.stage==='Fact checks'&&issue.kind==='external'));
+      assert.equal(blocked.automatedComplete,false);
       await end();
     });
   }finally{

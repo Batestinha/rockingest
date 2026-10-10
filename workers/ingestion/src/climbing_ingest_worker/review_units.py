@@ -1,6 +1,8 @@
 """Deterministic review coverage and immutable receipts for completed units."""
 from __future__ import annotations
 
+from . import workflow
+
 import copy
 import hashlib
 from typing import Any
@@ -70,7 +72,7 @@ def manifest_digest(units: list[dict], input_sha256: str) -> str:
 def load_receipts(database_url: str, page_id: str, input_sha256: str, manifest: str) -> dict:
     import psycopg
     from psycopg.rows import dict_row
-    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+    with workflow.connection(database_url, row_factory=dict_row) as conn:
         rows = conn.execute("""SELECT unit_id,result_json,context_sha256 FROM runtime_review_unit_receipts
             WHERE source_page_id=%s AND input_sha256=%s AND manifest_sha256=%s""",
             [page_id, input_sha256, manifest]).fetchall()
@@ -79,7 +81,7 @@ def load_receipts(database_url: str, page_id: str, input_sha256: str, manifest: 
 
 def select_unit(database_url: str, job_id: str, unit: dict, manifest: str, completed: int) -> None:
     import psycopg
-    with psycopg.connect(database_url) as conn:
+    with workflow.connection(database_url) as conn:
         changed = conn.execute("""UPDATE codex_jobs SET input_json=input_json || jsonb_build_object(
             'reviewUnitId',%s::text,'reviewUnitManifest',%s::text,'reviewUnitsComplete',%s::int,'reviewUnitsTotal',%s::int,
             'reviewModelCalls',CASE WHEN input_json->>'reviewUnitId'=%s THEN
@@ -98,7 +100,7 @@ def save_receipt(database_url: str, job, *, input_sha256: str, manifest: str,
                   unit_id: str, record: dict, context_sha256: str) -> None:
     import psycopg
     from psycopg.types.json import Jsonb
-    with psycopg.connect(database_url) as conn, conn.transaction():
+    with workflow.connection(database_url) as conn, conn.transaction():
         current = conn.execute("""SELECT id FROM codex_jobs WHERE id=%s AND state='running'
             AND rockingest_review_input_sha256(resource_id)=%s FOR UPDATE""", [job.id,input_sha256]).fetchone()
         if current is None:
@@ -107,12 +109,15 @@ def save_receipt(database_url: str, job, *, input_sha256: str, manifest: str,
             manifest_sha256,unit_id,job_id,result_json,context_sha256) VALUES(%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT(source_page_id,input_sha256,manifest_sha256,unit_id) DO NOTHING""",
             [job.resource_id,input_sha256,manifest,unit_id,job.id,Jsonb(record),context_sha256])
+        job.workflow_claim.checkpoint(conn,'review-unit:'+manifest+':'+unit_id,{
+            'sourcePageId':job.resource_id,'inputSha256':input_sha256,'manifestSha256':manifest,
+            'unitId':unit_id,'recordSha256':digest(record),'contextSha256':context_sha256})
 
 
 def yield_job(database_url: str, job, *, completed: int, total: int) -> None:
     import psycopg
     from .codex_jobs import _insert_event
-    with psycopg.connect(database_url) as conn, conn.transaction():
+    with workflow.connection(database_url) as conn, conn.transaction():
         changed = conn.execute("""UPDATE codex_jobs SET state='queued',started_at=NULL,available_at=now(),
             input_json=(input_json-'reviewModelCallInFlight')||jsonb_build_object(
               'reviewUnitsComplete',%s::int,'reviewUnitsTotal',%s::int,'reviewContinuation',true),
@@ -122,6 +127,9 @@ def yield_job(database_url: str, job, *, completed: int, total: int) -> None:
         _insert_event(conn, workload=job.workload,job_id=job.id,run_id=job.resource_id,
             event_type='checkpoint',status='waiting',details={'stage':'review_units',
                 'completed':completed,'total':total,'policyVersion':POLICY})
+        job.workflow_claim.defer(conn,'quantum_complete')
+    from .codex_jobs import release_job
+    release_job(job)
 
 
 def aggregate(units: list[dict], receipts: dict, full_context: dict) -> tuple[list[dict], str]:

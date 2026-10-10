@@ -5,6 +5,8 @@ import { config } from "./config.js";
 import { pool } from "./db.js";
 import { readRuntimeToken } from "./runtimeSecret.js";
 import { openStorageFileInsideRoot } from "./routes/documents.js";
+import type {Pool} from 'pg';
+import {workflowOutput,type WorkflowClaim} from './workflow.js';
 
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Receipt=z.object({contract:z.literal("topomare.rockdb.source-copy.v1"),
@@ -18,7 +20,8 @@ async function jsonResponse<T>(response:Response,schema:z.ZodType<T,z.ZodTypeDef
   return schema.parse(await response.json());
 }
 
-async function transferOne(source:{id:string;sha256:string;storage_path:string},origin:string,token:string){
+async function transferOne(source:{id:string;sha256:string;storage_path:string},origin:string,token:string,
+  hooks?:{checkpoint:(offset:number)=>Promise<void>;receipt:(receipt:z.infer<typeof Receipt>)=>Promise<void>}){
   const handle=await openStorageFileInsideRoot(config.STORAGE_DIR,source.storage_path);
   try{
     const metadata=await handle.stat();
@@ -43,6 +46,9 @@ async function transferOne(source:{id:string;sha256:string;storage_path:string},
         body:bytes,signal:AbortSignal.timeout(30_000)}),Progress);
       if(next.offset!==progress.offset+length)throw new Error("RockDB source-copy offset did not advance");
       progress=next;
+      if(hooks&&!progress.complete&&progress.offset<metadata.size){
+        await hooks.checkpoint(progress.offset);return;
+      }
     }
     const receipt=progress.receipt??await jsonResponse(await fetch(`${endpoint}/complete`,{
       method:"POST",redirect:"error",headers,signal:AbortSignal.timeout(300_000)}),Receipt);
@@ -51,10 +57,36 @@ async function transferOne(source:{id:string;sha256:string;storage_path:string},
       receipt.sizeBytes!==metadata.size||receipt.objectKey!==`source-copies/objects/${source.sha256}`||
       receiptSha256!==createHash("sha256").update(canonicalJson(unsigned)).digest("hex"))
       throw new Error("RockDB returned an unbound source-copy receipt");
+    if(hooks){await hooks.receipt(receipt);return;}
     await pool.query(`INSERT INTO source_copy_receipts(source_document_id,prepared_sha256,size_bytes,rockdb_receipt)
       VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(source_document_id,prepared_sha256) DO NOTHING`,
       [source.id,source.sha256,metadata.size,JSON.stringify(receipt)]);
   }finally{await handle.close();}
+}
+
+/** One bounded, idempotent chunk; no network wait holds a database transaction. */
+export async function advanceSourceCopy(pool:Pool,claim:WorkflowClaim):Promise<void>{
+  if(!config.ROCKDB_SOURCE_COPY_ORIGIN||!config.ROCKDB_SOURCE_COPY_TOKEN_FILE)
+    throw new Error('source_copy_configuration_unavailable');
+  const source=await workflowOutput(pool,claim,async client=>{
+    const row=(await client.query<{id:string;sha256:string;storage_path:string}>(
+      'SELECT id,sha256,storage_path FROM source_documents WHERE id=$1',[claim.task.input.sourceDocumentId])).rows[0];
+    if(!row)throw new Error('source_copy_input_missing');
+    return row;
+  });
+  const token=await readRuntimeToken(config.ROCKDB_SOURCE_COPY_TOKEN_FILE);
+  await transferOne(source,config.ROCKDB_SOURCE_COPY_ORIGIN,token,{
+    checkpoint:offset=>workflowOutput(pool,claim,async client=>{
+      await claim.checkpoint(client,'copy:'+offset,{sourceDocumentId:source.id,sha256:source.sha256,offset});
+      await claim.defer(client,'source_copy_chunk_complete');
+    }),
+    receipt:receipt=>workflowOutput(pool,claim,async client=>{
+      await client.query(`INSERT INTO source_copy_receipts(source_document_id,prepared_sha256,size_bytes,rockdb_receipt)
+        VALUES($1,$2,$3,$4) ON CONFLICT(source_document_id,prepared_sha256) DO NOTHING`,
+        [source.id,source.sha256,receipt.sizeBytes,receipt]);
+      await claim.finish(client,{sourceDocumentId:source.id,sha256:source.sha256,receiptSha256:receipt.receiptSha256});
+    })
+  });
 }
 
 let running=false;
@@ -65,6 +97,8 @@ export async function transferPreparedSourcesOnce():Promise<void>{
   try{
     const source=(await pool.query(`SELECT d.id,d.sha256,d.storage_path FROM source_documents d
       WHERE d.status='processed' AND rockingest_automation_allowed()
+        AND NOT EXISTS(SELECT 1 FROM ingestion_runs r JOIN workflow_runs w ON w.id=r.workflow_run_id
+          WHERE r.source_document_id=d.id AND w.state IN('active','suspended'))
         AND (EXISTS(SELECT 1 FROM source_cycles c WHERE c.source_document_id=d.id AND c.state='active')
           OR EXISTS(SELECT 1 FROM approved_delivery_outbox o WHERE o.state IN('queued','waiting','delivering')
             AND (o.source_document_id=d.id OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.payload_json->'facts') fact

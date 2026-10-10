@@ -21,6 +21,7 @@ from .codex_environment import (codex_child_process_config, copy_storage_file_in
 from .codex_jobs import retry_delay_seconds, sanitized_error_code
 from .codex_review import _run_codex_exec_locked
 from .heavy_job import heavy_job_lease
+from . import workflow
 
 MAX_FILE_BYTES = 64 * 1024 * 1024
 LEASE_SECONDS = 900
@@ -595,27 +596,8 @@ def _retry_assignments(input_json: dict[str, Any], page_id: str) -> list[tuple[s
     return [(item["kind"], item["issues"]) for item in matching]
 
 
-def _claim(conn: psycopg.Connection) -> dict[str, Any] | None:
-    with conn.transaction():
-        conn.execute("""UPDATE topo_record_jobs SET state='queued',attempt_count=0,error_code=NULL
-            WHERE state='failed' AND next_retry_at<=now() AND rockingest_cycle_allowed(ingestion_run_id)
-              AND error_code NOT IN('stale_topo_job','stale_topo_inventory','superseded_topo_recipe')""")
-        row = conn.execute("""SELECT * FROM topo_record_jobs
-            WHERE (state='queued' AND next_retry_at<=now()) OR
-                  (state='running' AND lease_expires_at<now())
-            ORDER BY next_retry_at,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
-        if row is None:
-            return None
-        if row["attempt_count"] >= 4:
-            conn.execute("UPDATE topo_record_jobs SET state='failed',error_code='attempt_limit',next_retry_at=now()+interval '24 hours',updated_at=now() WHERE id=%s", [row["id"]])
-            return None
-        conn.execute("""UPDATE topo_record_jobs SET state='running',attempt_count=attempt_count+1,
-            lease_expires_at=now()+(%s * interval '1 second'),error_code=NULL,updated_at=now() WHERE id=%s""", [LEASE_SECONDS, row["id"]])
-        return row
-
-
 def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, Any], kind: str,
-               pass_number: int = 1, *, deadline: float | None = None) -> None:
+               pass_number: int = 1, *, owned: workflow.Claim, deadline: float | None = None) -> None:
     prior = conn.execute("""SELECT 1 FROM topo_model_passes WHERE job_id=%s AND source_page_id=%s
         AND pass_kind=%s AND pass_number=%s""", [job["id"], page["id"], kind, pass_number]).fetchone()
     if prior:
@@ -676,6 +658,7 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
         if page.get("recipe") == "web-semantic-review-v1":
             payload.update(schemaVersion=2, recipe=page["recipe"], contextSha256=page["contextSha256"])
         with conn.transaction():
+            owned.require(conn)
             conn.execute("""INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,pass_number,
                 source_evidence_sha256,source_sha256,run_sha256,inventory_sha256,image_sha256,
                 raw_sha256,model,reasoning_effort,
@@ -685,96 +668,103 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
                  job["run_sha256"],job["inventory_sha256"],
                  page["imageSha256"], page.get("rawSha256"), origin["model"], origin.get("reasoningEffort","model_default"), sha256(prompt.encode()),
                  Jsonb(payload), sha256(canonical(payload)),origin['callId'],sha256(text.encode())])
-            conn.execute("""UPDATE topo_record_jobs SET lease_expires_at=now()+(%s * interval '1 second'),
-                updated_at=now() WHERE id=%s AND state='running'""", [LEASE_SECONDS, job["id"]])
+            owned.checkpoint(conn, f"page:{page['id']}:{kind}:{pass_number}", {
+                'jobId':str(job['id']),'sourcePageId':str(page['id']),
+                'passKind':kind,'passNumber':pass_number,'outputSha256':sha256(canonical(payload))})
     except Exception as error:
         raise TopoPassStageError("persist", error) from error
 
 
 def _run_once(database_url: str, *, deadline: float | None = None) -> tuple[bool, str, str, str | None]:
-    with psycopg.connect(database_url, row_factory=dict_row, autocommit=True) as conn:
-        pending = conn.execute("""SELECT id FROM topo_record_jobs WHERE
-            (state='queued' AND next_retry_at<=now()) OR
-            (state='running' AND lease_expires_at<now())
-            ORDER BY next_retry_at,created_at,id LIMIT 1""").fetchone()
-        if pending is None:
-            return False, 'idle', 'no_runnable_topo_work', None
-        for task in ('topo_extraction','topo_verification'):
-            readiness=conn.execute('SELECT rockingest_task_readiness(%s) AS value',[task]).fetchone()['value']
-            if not readiness['ready']:
-                return False, 'deferred', readiness['reason'], readiness['retryAt']
-        with heavy_job_lease(database_url, workload="topo_records", run_id=str(pending["id"])) as acquired:
-            if not acquired:
-                return False, 'deferred', 'lease_busy', None
-            job = _claim(conn)
-            if job is None:
-                return False, 'idle', 'topo_claim_lost', None
-            active_page_id: str | None = None
-            active_kind: str | None = None
-            active_pass_number: int | None = None
-            try:
-                todo = []
-                for original_page in job["input_json"]["pages"]:
-                    if job["discrepancy_retry_count"]:
-                        assignments = _retry_assignments(job["input_json"], original_page["id"])
-                        assignments = sorted(assignments, key=lambda item: item[0] != "extraction")
-                        candidates = [("discrepancy_retry", 1 if len(assignments) == 1 or
-                                       retry_kind == "extraction" else 2,
-                                       {**original_page, "retryIssues": issues, "retryKind": retry_kind})
-                                      for retry_kind, issues in assignments]
-                    else:
-                        candidates = [(kind, 1, original_page) for kind in ("extraction", "source_census")]
-                    for kind, pass_number, page in candidates:
-                        if not conn.execute("""SELECT 1 FROM topo_model_passes
-                            WHERE job_id=%s AND source_page_id=%s AND pass_kind=%s AND pass_number=%s""",
-                            [job["id"], page["id"], kind, pass_number]).fetchone():
-                            todo.append((page, kind, pass_number))
-                if todo:
-                    page, kind, pass_number = todo[0]
-                    active_page_id = str(page["id"])
-                    active_kind = kind
-                    active_pass_number = pass_number
-                    _page_pass(conn, job, page, kind, pass_number, deadline=deadline)
+    db=workflow.Database(database_url)
+    pending=workflow.peek(db,'rockingest-topo-records','background',kind='topo.passes')
+    if pending is None:
+        return False,'idle','no_runnable_topo_work',None
+    with heavy_job_lease(database_url,workload='topo_records',run_id=pending['input']['jobId']) as admitted:
+        if not admitted:
+            return False,'deferred','lease_busy',None
+        with workflow.claim(db,'rockingest-topo-records','background',task_id=pending['id'],
+                            lease_seconds=LEASE_SECONDS) as owned:
+            if owned is None:
+                return False,'idle','topo_claim_lost',None
+            with psycopg.connect(database_url,row_factory=dict_row,autocommit=True) as conn:
                 with conn.transaction():
-                    conn.execute("""UPDATE topo_record_jobs SET completed_pages=(SELECT count(DISTINCT source_page_id)
-                        FROM topo_model_passes WHERE job_id=%s AND pass_kind='source_census'),updated_at=now()
-                        WHERE id=%s""", [job["id"], job["id"]])
-                remaining = len(todo) - (1 if todo else 0)
-                with conn.transaction():
-                    conn.execute("""UPDATE topo_record_jobs SET state=%s,attempt_count=0,
-                        lease_expires_at=NULL,next_retry_at=now(),updated_at=now()
-                        WHERE id=%s AND state='running'""",
-                        ["queued" if remaining else "passes_complete", job["id"]])
-            except TopoQuantumExhausted:
-                with conn.transaction():
-                    conn.execute("""UPDATE topo_record_jobs SET state='queued',
-                        attempt_count=greatest(0,attempt_count-1),lease_expires_at=NULL,
-                        next_retry_at=now(),updated_at=now() WHERE id=%s AND state='running'""", [job['id']])
-                return True, 'deferred', 'work_quantum_complete', None
-            except Exception as error:
-                root, _, _ = _topo_failure(error)
-                code, diagnostic = _topo_failure_diagnostic(error, str(job["id"]), active_page_id,
-                                                             active_kind, active_pass_number)
-                print(json.dumps(diagnostic,sort_keys=True,separators=(",",":")),file=sys.stderr,flush=True)
-                delay = retry_delay_seconds(root, int(job["attempt_count"]) + 1)
-                from .agent_runtime import is_waiting_error
-                if is_waiting_error(root):
+                    owned.require(conn)
+                    job=conn.execute("""UPDATE topo_record_jobs j SET state='running',
+                        attempt_count=attempt_count+1,lease_expires_at=now()+interval '15 minutes',
+                        error_code=NULL,updated_at=now() FROM topo_workflow_phases phase
+                        WHERE phase.job_id=j.id AND phase.pass_task_id=%s AND phase.phase=%s
+                          AND j.id=%s RETURNING j.*""",[owned.id,pending['input']['phase'],pending['input']['jobId']]).fetchone()
+                    if job is None:
+                        raise RuntimeError('topo_workflow_binding_missing')
+                active_page_id=None
+                active_kind=None
+                active_pass_number=None
+                try:
+                    todo = []
+                    for original_page in job["input_json"]["pages"]:
+                        if job["discrepancy_retry_count"]:
+                            assignments = _retry_assignments(job["input_json"], original_page["id"])
+                            assignments = sorted(assignments, key=lambda item: item[0] != "extraction")
+                            candidates = [("discrepancy_retry", (int(pending['input']['phase'])-1)*2 +
+                                           (1 if retry_kind == "extraction" else 2),
+                                           {**original_page, "retryIssues": issues, "retryKind": retry_kind})
+                                          for retry_kind, issues in assignments]
+                        else:
+                            candidates = [(kind, 1, original_page) for kind in ("extraction", "source_census")]
+                        for kind, pass_number, page in candidates:
+                            if not conn.execute("""SELECT 1 FROM topo_model_passes
+                                WHERE job_id=%s AND source_page_id=%s AND pass_kind=%s AND pass_number=%s""",
+                                [job["id"], page["id"], kind, pass_number]).fetchone():
+                                todo.append((page, kind, pass_number))
+                    if todo:
+                        page, kind, pass_number = todo[0]
+                        active_page_id = str(page["id"])
+                        active_kind = kind
+                        active_pass_number = pass_number
+                        _page_pass(conn, job, page, kind, pass_number, owned=owned, deadline=deadline)
+                    remaining=len(todo)-(1 if todo else 0)
                     with conn.transaction():
-                        retry = conn.execute("""UPDATE topo_record_jobs SET state='queued',
-                            next_retry_at=now()+(%s * interval '1 second'),lease_expires_at=NULL,error_code=%s,updated_at=now()
-                            WHERE id=%s AND state='running' RETURNING next_retry_at""",[max(60,delay),code,job["id"]]).fetchone()
-                    return True, 'deferred', code, retry['next_retry_at'].isoformat() if retry else None
-                with conn.transaction():
-                    conn.execute("""UPDATE topo_record_jobs SET state=CASE WHEN attempt_count>=4 THEN 'failed'
-                        ELSE 'queued' END,next_retry_at=now()+(CASE WHEN attempt_count>=4 THEN 86400 ELSE %s END * interval '1 second'),
-                        lease_expires_at=NULL,error_code=%s,updated_at=now() WHERE id=%s AND state='running'""",
-                        [delay, code, job["id"]])
-                return True, 'failed', code, None
-            if todo:
-                print(json.dumps({'action': 'topo_pass_recorded', 'jobId': str(job['id']),
-                    'sourcePageId': active_page_id, 'passKind': active_kind, 'passNumber': active_pass_number}), flush=True)
-            return True, 'progressed' if remaining else 'completed', \
-                'topo_pass_recorded' if remaining else 'topo_passes_complete', None
+                        owned.require(conn)
+                        conn.execute("""UPDATE topo_record_jobs SET completed_pages=(SELECT count(DISTINCT source_page_id)
+                            FROM topo_model_passes WHERE job_id=%s AND pass_kind='source_census'),state=%s,
+                            lease_expires_at=NULL,next_retry_at=now(),updated_at=now() WHERE id=%s""",
+                            [job['id'],'queued' if remaining else 'passes_complete',job['id']])
+                        if remaining:
+                            owned.defer(conn,'topo_pass_checkpoint')
+                        else:
+                            passes=conn.execute("""SELECT id,source_page_id,pass_kind,pass_number,output_sha256
+                                FROM topo_model_passes WHERE job_id=%s ORDER BY source_page_id,pass_kind,pass_number""",
+                                [job['id']]).fetchall()
+                            owned.finish(conn,{'jobId':str(job['id']),'phase':pending['input']['phase'],
+                                'passes':[{**row,'id':str(row['id']),'source_page_id':str(row['source_page_id'])} for row in passes]})
+                except TopoQuantumExhausted:
+                    with conn.transaction():
+                        owned.require(conn)
+                        conn.execute("""UPDATE topo_record_jobs SET state='queued',lease_expires_at=NULL,
+                            updated_at=now() WHERE id=%s""",[job['id']])
+                        owned.defer(conn,'work_quantum_complete')
+                    return True,'deferred','work_quantum_complete',None
+                except Exception as error:
+                    root,_,_=_topo_failure(error)
+                    code,diagnostic=_topo_failure_diagnostic(error,str(job['id']),active_page_id,active_kind,active_pass_number)
+                    print(json.dumps(diagnostic,sort_keys=True,separators=(',',':')),file=sys.stderr,flush=True)
+                    from .agent_runtime import is_waiting_error
+                    waiting=is_waiting_error(root)
+                    external=code in {'codex_auth_unavailable','agent_no_ready_account','agent_auth_unavailable'}
+                    delay=max(60,retry_delay_seconds(root,int(job['attempt_count']))) if waiting else 300
+                    with conn.transaction():
+                        owned.require(conn)
+                        conn.execute("""UPDATE topo_record_jobs SET state='queued',lease_expires_at=NULL,
+                            error_code=%s,updated_at=now() WHERE id=%s""",[code,job['id']])
+                        owned.defer(conn,code,state='external' if external else 'retrying' if waiting else 'defective',
+                            classification='external' if external else 'working' if waiting else 'defective',retry_seconds=delay)
+                    return True,'deferred' if waiting else 'failed',code,owned.task['available_at']
+                if todo:
+                    print(json.dumps({'action':'topo_pass_recorded','jobId':str(job['id']),
+                        'sourcePageId':active_page_id,'passKind':active_kind,'passNumber':active_pass_number}),flush=True)
+                return True,'progressed' if remaining else 'completed', \
+                    'topo_pass_recorded' if remaining else 'topo_passes_complete',None
 
 
 def run_once(database_url: str) -> bool:

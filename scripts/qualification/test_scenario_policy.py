@@ -94,6 +94,45 @@ class BudgetTests(unittest.TestCase):
 
 
 class ProgressOracleTests(unittest.TestCase):
+    def test_waiting_finalizers_do_not_stall_while_upstream_work_advances(self):
+        oracle=ProgressOracle(stall_seconds=30)
+        def sample(now,passes):
+            value=observation(now,extracted=121,verified=121)
+            value['sources'][0]['progress'].update(
+                remaining=[{'stage':'Source verification','count':1},{'stage':'Completion','count':1}],
+                issues=[{'stage':'Completion','kind':'wait','code':'prerequisites_pending','count':1}],
+                stageProgress=[{'stage':'Source verification passes','completedUnits':passes}])
+            return value
+        for now,passes in [(1000,0),(1020,1),(1040,2),(1060,3)]:
+            oracle.observe(sample(now,passes))
+        self.assertFalse(zero_automated_work(sample(1060,3)))
+        with self.assertRaises(ScenarioFailure) as failure:
+            oracle.observe(sample(1090,3))
+        self.assertEqual(failure.exception.evidence['stage'],'Source verification')
+
+    def test_one_waiting_task_cannot_excuse_another_runnable_task_in_the_same_stage(self):
+        oracle=ProgressOracle(stall_seconds=30)
+        def sample(now):
+            value=observation(now,extracted=121,verified=121)
+            value['sources'][0]['progress'].update(
+                remaining=[{'stage':'Source verification','count':2}],
+                issues=[{'stage':'Source verification','kind':'wait','code':'prerequisites_pending','count':1}])
+            return value
+        oracle.observe(sample(1000))
+        with self.assertRaises(ScenarioFailure) as failure:oracle.observe(sample(1030))
+        self.assertEqual(failure.exception.evidence['stage'],'Source verification')
+
+    def test_shared_extraction_receipts_advance_progress_without_completed_pages(self):
+        oracle=ProgressOracle(stall_seconds=30,scope={'Extraction'})
+        def sample(now,receipt):
+            value=observation(now)
+            value['sources'][0]['progress']['stageProgress']=[{'stage':'Extraction checkpoints',
+                'completedUnits':receipt,'updatedAt':f'2026-10-10T10:00:{receipt:02d}Z'}]
+            value['sources'][0]['progress']['lastProgressAt']=str(now)
+            return value
+        for now,receipt in [(1000,1),(1020,2),(1040,3)]:oracle.observe(sample(now,receipt))
+        with self.assertRaises(ScenarioFailure):oracle.observe(sample(1070,3))
+
     def test_source_verification_counts_saved_passes_before_the_job_finishes(self):
         oracle=ProgressOracle(stall_seconds=30)
         def checking(now,passes,at):

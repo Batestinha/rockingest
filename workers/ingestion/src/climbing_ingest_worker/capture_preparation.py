@@ -16,26 +16,7 @@ from .capture_cleanup import (RECIPE, PDF_SYNTAX_REPAIR_VERSION,
                               OFFLINE_FAILURE_DIAGNOSTICS_VERSION, run_offline)
 from .capture_formats import DOCX, PreparationError, extract_archive, signature
 from .evidence import file_sha256
-
-
-# A failed attempt is history once a newer attempt exists or its capture has
-# already been promoted, expanded or cancelled. Recheck this at claim time.
-PREPARATION_CURRENT_SQL = """EXISTS(
-    SELECT 1 FROM source_captures c WHERE c.id=j.capture_id
-      AND c.state IN('queued','preparing','failed'))
-    AND NOT EXISTS(SELECT 1 FROM capture_preparation_jobs newer
-      WHERE newer.capture_id=j.capture_id
-        AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))"""
-
-PREPARATION_RUNNABLE_SQL = f"""(state='queued' OR (state='running' AND
-    NOT rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at)) OR
-    (state='failed' AND (completed_at<=now()-interval '24 hours' OR
-      (error_code='pdf_invalid' AND checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM '{PDF_SYNTAX_REPAIR_VERSION}') OR
-      (error_code IN('pdf_unsupported_text_layer','pdf_adopted_text_missing') AND
-        (checkpoint->>'textLayerValidationVersion' IS DISTINCT FROM '{PDF_TEXT_LAYER_VALIDATION_VERSION}' OR
-         checkpoint->>'textLayerAssemblyVersion' IS DISTINCT FROM '{TEXT_LAYER_ASSEMBLY_VERSION}')) OR
-      (error_code='preparation_tool_failed' AND checkpoint->>'failureDiagnosticsVersion'
-        IS DISTINCT FROM '{OFFLINE_FAILURE_DIAGNOSTICS_VERSION}'))))"""
+from .workflow import claim as workflow_claim, peek as workflow_peek, transition
 
 
 def publish(source: Path, target: Path, digest: str):
@@ -75,14 +56,8 @@ def publish(source: Path, target: Path, digest: str):
 
 
 def next_preparation(db):
-    with db.connect() as conn:
-        row = conn.execute(f"""SELECT j.id FROM capture_preparation_jobs j WHERE rockingest_automation_allowed()
-            AND {PREPARATION_CURRENT_SQL}
-            AND {PREPARATION_RUNNABLE_SQL}
-            ORDER BY (state='running' OR (state='queued' AND
-                checkpoint @> '{{"resumeAfterInterruption":true}}'::jsonb)) DESC,
-                last_dispatched_at ASC NULLS FIRST,created_at,id LIMIT 1""").fetchone()
-        return str(row['id']) if row else None
+    task = workflow_peek(db, 'rockingest-preparation', 'foreground', kind='capture.prepare')
+    return task['input']['jobId'] if task else None
 
 
 def next_input_deletion(db):
@@ -136,58 +111,59 @@ def delete_replaced_inputs(db, storage_dir: Path):
 
 
 def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int = 780):
-    token = str(uuid.uuid4())
-    # This session owns only this attempt's token. A replacement can acquire its
-    # own guard without making the abandoned token appear live again.
-    with db.connect() as owner:
-        acquired = owner.execute("""SELECT pg_try_advisory_lock(
-            hashtext('rockingest-preparation-claim'),hashtext(%s::uuid::text)) AS acquired""", [token]).fetchone()['acquired']
-        owner.commit()
-        if not acquired:
-            return
-        try:
-            return _process_preparation(db, job_id, storage_dir, quantum_seconds=quantum_seconds, token=token)
-        finally:
-            owner.execute("""SELECT pg_advisory_unlock(
-                hashtext('rockingest-preparation-claim'),hashtext(%s::uuid::text))""", [token])
+    with db.connect() as conn:
+        binding = conn.execute('SELECT workflow_task_id FROM capture_preparation_jobs WHERE id=%s', [job_id]).fetchone()
+    if not binding or not binding['workflow_task_id']:
+        return None  # historical records are evidence, not another runnable queue
+    with workflow_claim(db, 'rockingest-preparation', 'foreground', task_id=str(binding['workflow_task_id']),
+                        lease_seconds=min(900, quantum_seconds + 180)) as claim:
+        if claim:
+            return _process_preparation(db, job_id, storage_dir, quantum_seconds=quantum_seconds, claim=claim)
 
 
-def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int, token: str):
+def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int, claim):
     from psycopg.types.json import Jsonb
-    # Retain the bounded heartbeat timestamp for diagnostics and compatibility;
-    # the session guard is the liveness authority for this new claim.
-    lease_seconds = quantum_seconds + 180
+    # Domain status is an output projection. The workflow owns selection,
+    # attempts, recovery timing and the fenced claim.
+    token, lease_seconds = claim.token, claim.lease_seconds
     with db.connect() as conn, conn.transaction():
+        claim.require(conn)
         job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,last_dispatched_at=now(),
             checkpoint=(checkpoint-'resumeAfterInterruption')||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}',
               'textLayerValidationVersion','{PDF_TEXT_LAYER_VALIDATION_VERSION}',
               'textLayerAssemblyVersion','{TEXT_LAYER_ASSEMBLY_VERSION}',
               'failureDiagnosticsVersion','{OFFLINE_FAILURE_DIAGNOSTICS_VERSION}',
-              'leaseProtocol','preparation-session-v1'),
-            lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND
-            rockingest_automation_allowed() AND {PREPARATION_CURRENT_SQL} AND
-            {PREPARATION_RUNNABLE_SQL} RETURNING *""", [token, lease_seconds, job_id]).fetchone()
+              'leaseProtocol','workflow-v1'),
+            lease_expires_at=now()+make_interval(secs=>%s),completed_at=NULL,error_code=NULL
+            WHERE id=%s AND state NOT IN ('succeeded','cancelled') RETURNING *""", [token, lease_seconds, job_id]).fetchone()
         if not job:
-            return
+            raise PreparationError('preparation_workflow_projection_conflict')
         capture = conn.execute("UPDATE source_captures SET state='preparing',updated_at=now() WHERE id=%s RETURNING *", [job['capture_id']]).fetchone()
     source = Path(capture['received_path'])
     def checkpoint(phase, data, *, durable=True):
         with db.connect() as conn, conn.transaction():
+            claim.heartbeat(conn)
             result = conn.execute("""UPDATE capture_preparation_jobs SET phase=%s,checkpoint=%s,
                 lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND state='running' AND lease_token=%s
-                  AND rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at)""",
+                  """,
                 [phase, Jsonb({**{k: v for k, v in data.items() if k != 'regionSet'},
                     'syntaxRepairVersion': PDF_SYNTAX_REPAIR_VERSION,
                     'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION,
                     'textLayerAssemblyVersion': TEXT_LAYER_ASSEMBLY_VERSION,
                     'failureDiagnosticsVersion': OFFLINE_FAILURE_DIAGNOSTICS_VERSION,
-                    'leaseProtocol': 'preparation-session-v1'}), lease_seconds, job_id, token])
+                    'leaseProtocol': 'workflow-v1'}), lease_seconds, job_id, token])
             if result.rowcount != 1:
                 raise PreparationError('capture_lease_lost')
             if durable and not data.get('reused'):
                 conn.execute("""INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
                     VALUES ('capture',%s,%s,'completed',%s)""", [capture['id'], phase, Jsonb({
                     'inputSha256': capture['input_sha256'], 'recipeVersion': RECIPE, **data})])
+                # A deterministic unit identity avoids crediting replayed OCR
+                # pages or periodic heartbeats as new work.
+                import hashlib
+                evidence = {'inputSha256': capture['input_sha256'], 'recipeVersion': RECIPE, 'phase': phase, **data}
+                key = phase + ':' + hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+                claim.checkpoint(conn, key, evidence)
 
     def prepare_offline(scratch):
         with db.connect() as conn:
@@ -244,6 +220,7 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
                     require_lease(conn, job_id, token)
                     conn.execute("""UPDATE capture_preparation_jobs SET state='queued',lease_token=NULL,
                         lease_expires_at=NULL,error_code=NULL WHERE id=%s AND lease_token=%s""", [job_id,token])
+                    claim.defer(conn, 'quantum_complete')
                 return 'progressed'
             media = capture['media_type']
             if media == 'application/zip':
@@ -279,6 +256,8 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
                     conn.execute("""UPDATE processing_generations SET state='superseded',blockers='["archive_expanded_into_child_generations"]'::jsonb
                         WHERE id=%s AND state='provisional'""",[capture['processing_generation_id']])
                     conn.execute("UPDATE capture_preparation_jobs SET state='succeeded',phase='archive_expanded',completed_at=now() WHERE id=%s",[job_id])
+                    transition(conn, 'seal', runId=claim.task['run_id'], evidence={'archiveCaptureId': str(capture['id'])})
+                    claim.finish(conn, {'captureId': str(capture['id']), 'archiveEntries': len(entries), 'inputSha256': capture['input_sha256']})
                 return 'completed'
             prepared = Path(result['prepared'])
             media, conversion, evidence = result['mediaType'], result['conversion'], result['evidence']
@@ -361,17 +340,26 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
                 final_state = 'needs_review' if evidence['issues'] else 'final'
                 conn.execute("""UPDATE processing_generations SET state=%s,final_source_document_id=%s,finalized_at=now()
                     WHERE id=%s""", [final_state,document_id,generation['id']])
-                deletion = 'pending' if capture['media_type']=='application/pdf' and digest!=capture['input_sha256'] else 'retained'
+                deletion = 'retained'
                 conn.execute("""UPDATE source_captures SET state='promoted',source_document_id=%s,workspace_document_id=%s,
                     deletion_state=%s,updated_at=now() WHERE id=%s""",[document_id,workspace_id,deletion,capture['id']])
                 conn.execute("UPDATE capture_preparation_jobs SET state='succeeded',phase='promoted',completed_at=now() WHERE id=%s",[job_id])
-                if created or document['status'] in ('failed', 'queued'):
-                    active = conn.execute("""SELECT 1 FROM ingestion_runs WHERE source_document_id=%s
-                        AND status IN ('queued','processing') LIMIT 1""", [document_id]).fetchone()
-                    if not active:
-                        conn.execute("UPDATE source_documents SET status='queued',updated_at=now() WHERE id=%s", [document_id])
-                        conn.execute("""INSERT INTO ingestion_runs(source_document_id,status,parser_plan,service_class)
-                            VALUES (%s,'queued',%s,'foreground')""",[document_id,Jsonb({'strategy':'deterministic_then_codex','cleanupReceiptId':str(receipt['id'])})])
+                active = conn.execute("""SELECT id,workflow_run_id FROM ingestion_runs WHERE source_document_id=%s
+                    AND status IN ('queued','processing') LIMIT 1""", [document_id]).fetchone()
+                if active:
+                    if not active['workflow_run_id']:
+                        raise PreparationError('historical_ingestion_requires_cutover')
+                    if str(active['workflow_run_id']) != claim.task['run_id']:
+                        transition(conn, 'child', runId=claim.task['run_id'], childId=str(active['workflow_run_id']))
+                else:
+                    # A new workflow must process even an existing original.
+                    # Old 'processed' flags are not a proof of this run's work.
+                    conn.execute("UPDATE source_documents SET status='queued',updated_at=now() WHERE id=%s", [document_id])
+                    conn.execute("""INSERT INTO ingestion_runs(source_document_id,status,parser_plan,service_class,workflow_run_id)
+                        VALUES (%s,'queued',%s,'foreground',%s)""",[document_id,
+                        Jsonb({'strategy':'deterministic_then_codex','cleanupReceiptId':str(receipt['id'])}),claim.task['run_id']])
+                transition(conn, 'seal', runId=claim.task['run_id'], evidence={'captureId': str(capture['id']), 'sourceDocumentId': document_id})
+                claim.finish(conn, {'cleanupReceiptId': str(receipt['id']), 'sourceDocumentId': document_id, 'outputSha256': digest})
         delete_replaced_inputs(db, storage_dir)
         return 'completed'
     except KeyboardInterrupt:
@@ -380,16 +368,18 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
         # the next preparation turn. A new claim consumes this priority so a
         # normal checkpoint yield still rotates fairly among captures.
         with db.connect() as conn, conn.transaction():
+            claim.require(conn)
             conn.execute("""UPDATE capture_preparation_jobs SET state='queued',lease_token=NULL,
                 lease_expires_at=NULL,checkpoint=checkpoint||'{"resumeAfterInterruption":true}'::jsonb
                 WHERE id=%s AND lease_token=%s AND state='running'""", [job_id,token])
+            claim.defer(conn, 'worker_interrupted')
         raise
     except Exception as error:
         code = error.code if isinstance(error, PreparationError) else 'preparation_storage_full' if isinstance(error,OSError) and error.errno==errno.ENOSPC else 'preparation_failed'
         with db.connect() as conn, conn.transaction():
+            claim.require(conn)
             updated = conn.execute("""UPDATE capture_preparation_jobs SET state='failed',error_code=%s,completed_at=now()
                 WHERE id=%s AND lease_token=%s AND state='running'
-                  AND rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at)
                 RETURNING capture_id""",[code,job_id,token]).fetchone()
             if updated:
                 conn.execute("UPDATE source_captures SET state='failed',updated_at=now() WHERE id=%s",[capture['id']])
@@ -398,10 +388,15 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
                         VALUES('capture',%s,'preparation_failure','failed',%s)""", [capture['id'], Jsonb({
                         'jobId': job_id, 'inputSha256': capture['input_sha256'], 'recipeVersion': RECIPE,
                         'errorCode': code, 'diagnostics': error.diagnostics})])
+                claim.defer(conn, code, state='defective', classification='defective', retry_seconds=300)
         raise
 
 
 def require_lease(conn, job_id, token):
-    if not conn.execute("""SELECT id FROM capture_preparation_jobs WHERE id=%s AND state='running' AND lease_token=%s
-        AND rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at) FOR UPDATE""",[job_id,token]).fetchone():
+    job = conn.execute('SELECT workflow_task_id FROM capture_preparation_jobs WHERE id=%s', [job_id]).fetchone()
+    if not job or not job['workflow_task_id']:
+        raise PreparationError('capture_lease_lost')
+    transition(conn, 'assert', taskId=str(job['workflow_task_id']), token=token)
+    if not conn.execute("""SELECT id FROM capture_preparation_jobs WHERE id=%s AND state='running'
+        AND lease_token=%s FOR UPDATE""",[job_id,token]).fetchone():
         raise PreparationError('capture_lease_lost')

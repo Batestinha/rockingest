@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 from typing import Any
 
+from . import workflow
 from .evidence import file_sha256, pixel_box, validate_artifact_size, validate_bbox
 from .georeference import fit_affine, geographic_geometry
 from .ocr_regions import admit_region, run_recipe
@@ -13,70 +14,52 @@ from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 
 def next_computation(db: Any, *, ocr_only: bool = False) -> tuple[str, str] | None:
-    with db.connect() as conn:
-        row = conn.execute("""SELECT id FROM ocr_retry_jobs WHERE state='queued'
-            AND rockingest_automation_allowed() ORDER BY created_at,id LIMIT 1""").fetchone()
-        if row:
-            return "ocr_retry", str(row["id"])
-        if ocr_only:
-            return None
-        row = conn.execute("""SELECT id FROM evidence_computation_jobs WHERE state='queued'
-            AND rockingest_automation_allowed() ORDER BY created_at,id LIMIT 1""").fetchone()
-        return ("affine_georeference", str(row["id"])) if row else None
+    kinds=('ocr_retry',) if ocr_only else ('ocr_retry','affine_georeference')
+    for kind in kinds:
+        task=workflow.peek(db,'rockingest-evidence','background',kind='page.'+kind)
+        if task:return kind,task['input']['jobId']
+    return None
 
 
 def requeue_interrupted_computations(db: Any) -> None:
     with db.connect() as conn:
-        with conn.transaction():
-            for table in ("ocr_retry_jobs", "evidence_computation_jobs"):
-                recovered = conn.execute(f"""UPDATE {table} SET state=CASE WHEN attempt_count>=3 THEN 'failed' ELSE 'queued' END,
-                    error_code='worker_restarted',started_at=NULL,
-                    completed_at=CASE WHEN attempt_count>=3 THEN now() ELSE NULL END WHERE state='running' RETURNING id,state""").fetchall()
-                if table == 'ocr_retry_jobs':
-                    for row in recovered:
-                        if row['state'] == 'failed':
-                            conn.execute("""UPDATE quality_attempts SET state='failed',completed_at=now() WHERE id=(
-                                SELECT quality_attempt_id FROM ocr_retry_jobs WHERE id=%s) AND state='testing'""", [row['id']])
-                            _enqueue_failed_ocr_review(conn, str(row['id']))
+        workflow.transition(conn,'reconcile')
 
 
 def process_computation(db: Any, kind: str, job_id: str, *, storage_dir: Path) -> dict[str, Any]:
-    table = {"ocr_retry": "ocr_retry_jobs", "affine_georeference": "evidence_computation_jobs"}.get(kind)
-    if not table:
-        raise ValueError("Unsupported bounded evidence computation")
+    table={'ocr_retry':'ocr_retry_jobs','affine_georeference':'evidence_computation_jobs'}.get(kind)
+    if not table:raise ValueError('Unsupported bounded evidence computation')
     with db.connect() as conn:
-        with conn.transaction():
-            job = conn.execute(f"SELECT * FROM {table} WHERE id=%s AND state='queued' AND rockingest_automation_allowed() FOR UPDATE SKIP LOCKED", [job_id]).fetchone()
-            if not job:
-                return {"state": "not_queued"}
-            conn.execute(f"UPDATE {table} SET state='running',attempt_count=attempt_count+1,started_at=now(),error_code=NULL WHERE id=%s", [job_id])
-    try:
-        result = _ocr_retry(db, dict(job), storage_dir=storage_dir) if kind == "ocr_retry" else _affine(db, dict(job))
-    except Exception as error:
-        code = "evidence_computation_invalid" if isinstance(error, ValueError) else "evidence_computation_failed"
-        with db.connect() as conn:
-            conn.execute(f"UPDATE {table} SET state='failed',error_code=%s,completed_at=now() WHERE id=%s AND state='running'", [code, job_id])
-            if kind == 'ocr_retry':
-                conn.execute("""UPDATE quality_attempts SET state='failed',completed_at=now() WHERE id=(
-                    SELECT quality_attempt_id FROM ocr_retry_jobs WHERE id=%s) AND state='testing'""", [job_id])
-                _enqueue_failed_ocr_review(conn, job_id)
-        raise
-    return result
-
-
-def _enqueue_failed_ocr_review(conn: Any, job_id: str) -> None:
-    # A failed bounded retry is evidence for follow-up review, never a permanent
-    # prerequisite wait. The adjudicator retains its two-retry region policy.
-    conn.execute("""INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
-      SELECT 'runtime_review','source_page',a.source_page_id,
-        jsonb_build_object('ingestionRunId',a.ingestion_run_id,'sourceDocumentId',a.source_document_id,
-          'ocrRetry',true,'includeImage',true,'failedOcrRetryId',j.id)
-      FROM ocr_retry_jobs j JOIN ocr_adjudications a ON a.id=j.adjudication_id WHERE j.id=%s
-      AND NOT EXISTS(SELECT 1 FROM ocr_retry_jobs pending JOIN ocr_adjudications pa ON pa.id=pending.adjudication_id
-        WHERE pa.source_page_id=a.source_page_id AND pending.state IN ('queued','running'))
-      AND NOT EXISTS(SELECT 1 FROM codex_jobs later WHERE later.workload='runtime_review'
-        AND later.resource_id=a.source_page_id AND later.created_at>=j.completed_at)
-      ON CONFLICT(workload,resource_type,resource_id) WHERE state IN ('queued','running','rate_limited') DO NOTHING""",[job_id])
+        task=conn.execute(f'SELECT workflow_task_id FROM {table} WHERE id=%s',[job_id]).fetchone()
+    if not task or task['workflow_task_id'] is None:return {'state':'not_queued'}
+    with workflow.claim(db,'rockingest-evidence','background',task_id=str(task['workflow_task_id']),lease_seconds=900) as owned:
+        if owned is None:return {'state':'not_queued'}
+        binding=workflow.bind_claim(owned)
+        try:
+            with db.connect() as conn:
+                owned.require(conn)
+                if kind=='ocr_retry':
+                    resolved=conn.execute('SELECT adjudication_id FROM workflow_resolved_ocr_retries WHERE job_id=%s',[job_id]).fetchone()
+                    if resolved:
+                        conn.execute("""UPDATE quality_attempts attempt SET state='cancelled',completed_at=now()
+                            FROM ocr_retry_jobs job WHERE job.id=%s AND attempt.id=job.quality_attempt_id
+                            AND attempt.state='testing'""",[job_id])
+                        owned.finish(conn,{'jobId':job_id,'resolvedByAdjudication':str(resolved['adjudication_id'])})
+                        return {'state':'succeeded','resolvedByAdjudication':str(resolved['adjudication_id'])}
+                job=conn.execute(f"""UPDATE {table} SET state='running',attempt_count=attempt_count+1,
+                    started_at=now(),error_code=NULL WHERE id=%s RETURNING *""",[job_id]).fetchone()
+            try:
+                return (_ocr_retry(db,dict(job),storage_dir=storage_dir,owned=owned) if kind=='ocr_retry'
+                        else _affine(db,dict(job),owned=owned))
+            except Exception as error:
+                code='evidence_computation_invalid' if isinstance(error,ValueError) else 'evidence_computation_failed'
+                with db.connect() as conn:
+                    owned.require(conn)
+                    conn.execute(f"UPDATE {table} SET state='queued',error_code=%s WHERE id=%s",[code,job_id])
+                    owned.defer(conn,code,state='defective',classification='defective',retry_seconds=300)
+                raise
+        finally:
+            workflow.unbind_claim(binding)
 
 
 def _insert_result(conn: Any, *, run_id: str, page_id: str | None, kind: str, payload: dict[str, Any]) -> str:
@@ -117,7 +100,7 @@ def retry_crop(image: Any, region: dict[str, Any], expected_sha256: str) -> Any:
     return crop
 
 
-def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, Any]:
+def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path, owned: workflow.Claim) -> dict[str, Any]:
     from PIL import Image
     from psycopg.types.json import Jsonb
 
@@ -163,6 +146,7 @@ def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, 
                "sourcePageId": str(row["source_page_id"]), "adjudicationId": str(row["id"]), "region": region}
     with db.connect() as conn:
         with conn.transaction():
+            owned.require(conn)
             artifact_id = _insert_result(conn, run_id=str(row["ingestion_run_id"]), page_id=str(row["source_page_id"]), kind="ocr_region_retry_v1", payload=payload)
             conn.execute("UPDATE ocr_retry_jobs SET state='succeeded',artifact_id=%s,completed_at=now() WHERE id=%s AND state='running'", [artifact_id, job["id"]])
             conn.execute("""UPDATE quality_attempts SET state=%s,completed_at=now() WHERE id=%s AND state='testing'""",
@@ -174,10 +158,11 @@ def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, 
                     VALUES ('runtime_review','source_page',%s,%s)
                     ON CONFLICT (workload,resource_type,resource_id) WHERE state IN ('queued','running','rate_limited') DO NOTHING""",
                     [row["source_page_id"], Jsonb({"ingestionRunId": str(row["ingestion_run_id"]), "sourceDocumentId": str(row["source_document_id"]), "ocrRetry": True, "includeImage": True})])
+            owned.finish(conn,{"jobId":str(job["id"]),"artifactId":artifact_id})
     return {"state": "succeeded", "artifactId": artifact_id}
 
 
-def _affine(db: Any, job: dict[str, Any]) -> dict[str, Any]:
+def _affine(db: Any, job: dict[str, Any], *, owned: workflow.Claim) -> dict[str, Any]:
     request = job["request_json"]
     with db.connect() as conn:
         enabled = conn.execute("SELECT value_json FROM runtime_settings WHERE key='extraction.georeferencingEnabled'").fetchone()
@@ -223,6 +208,8 @@ def _affine(db: Any, job: dict[str, Any]) -> dict[str, Any]:
         with conn.transaction():
             # A newer review revision during computation cannot be approved
             # using an otherwise numerically valid old result.
+            owned.require(conn)
             artifact_id = _insert_result(conn, run_id=str(asset["ingestion_run_id"]), page_id=str(asset["source_page_id"]) if asset["source_page_id"] else None, kind="affine_georeference_v1", payload=payload)
             conn.execute("UPDATE evidence_computation_jobs SET state='succeeded',artifact_id=%s,completed_at=now() WHERE id=%s AND state='running'", [artifact_id, job["id"]])
+            owned.finish(conn,{"jobId":str(job["id"]),"artifactId":artifact_id})
     return {"state": "succeeded", "artifactId": artifact_id, "georeferencing": alignment}

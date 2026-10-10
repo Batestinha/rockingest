@@ -196,6 +196,12 @@ test('native fact review, immutable approval and unattended recovery in isolated
       await client.query(`INSERT INTO web_sources(id,display_name,start_url,normalized_url,next_check_at)
         VALUES($1,'Isolated version fixture','https://versions.example.invalid','https://versions.example.invalid',now()+interval '30 days')`,[web]);
       const createVersion=async(fields:Record<string,unknown>,status='completed',confidence=.99)=>{
+        // End the prior processing scope explicitly. These fixtures exercise
+        // cross-version human approvals, not automatic ingestion completion.
+        // Supersession retains every original receipt and approval.
+        await client.query(`SELECT rockingest_workflow('supersede',jsonb_build_object('runId',id,
+          'reason','isolated_version_fixture')) FROM workflow_runs
+          WHERE subject_kind='web_source' AND subject_id=$1 AND state IN('active','suspended')`,[web]);
         const doc=randomUUID(),ingestion=randomUUID(),sourcePage=randomUUID(),entity=randomUUID(),check=randomUUID(),nativeJob=randomUUID(),nativeReview=randomUUID();
         const capturedAt=new Date(Date.UTC(2026,8,1,version++)).toISOString();
         await client.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,status,source_kind)

@@ -49,6 +49,7 @@ class CheckJob:
     check_interval_minutes: int
     lease_token: str = ""
     attempt_count: int = 0
+    fresh_processing_run: bool = False
 
 
 @dataclass(frozen=True)

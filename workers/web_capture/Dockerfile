@@ -16,7 +16,7 @@ COPY workers/web_capture/pyproject.toml ./
 COPY workers/web_capture/src ./src
 # Share the exact pure coordinate parser without installing OCR/model engines.
 # Native image dependencies in these modules are imported only by image calls.
-COPY workers/ingestion/src/climbing_ingest_worker/__init__.py workers/ingestion/src/climbing_ingest_worker/evidence.py workers/ingestion/src/climbing_ingest_worker/topo_extraction.py workers/ingestion/src/climbing_ingest_worker/map_extraction.py workers/ingestion/src/climbing_ingest_worker/resource_receipt.py /app/source-coordinate-parser/climbing_ingest_worker/
+COPY workers/ingestion/src/climbing_ingest_worker/__init__.py workers/ingestion/src/climbing_ingest_worker/evidence.py workers/ingestion/src/climbing_ingest_worker/topo_extraction.py workers/ingestion/src/climbing_ingest_worker/map_extraction.py workers/ingestion/src/climbing_ingest_worker/resource_receipt.py workers/ingestion/src/climbing_ingest_worker/workflow.py /app/source-coordinate-parser/climbing_ingest_worker/
 ENV PYTHONPATH=/app/source-coordinate-parser
 COPY ops/web_capture/storage_entrypoint.py /usr/local/bin/web-capture-storage-entrypoint.py
 

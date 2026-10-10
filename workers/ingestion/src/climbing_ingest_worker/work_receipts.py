@@ -48,6 +48,10 @@ class WorkReceipts:
                  self.job.source_document_id, self.job.source_sha256])
             if inserted.rowcount != 1:
                 raise RuntimeError('Processing checkpoint lost its active immutable source')
+            owned=getattr(self.db,'_workflow_claim',None)
+            if owned is None:
+                raise RuntimeError('Processing checkpoint requires its extraction workflow owner')
+            owned.checkpoint(conn,'work:'+self.phase(stage,key),evidence)
 
     def yield_if_due(self, stage: str) -> None:
         if self.deadline is not None and time.monotonic() >= self.deadline:

@@ -84,7 +84,7 @@ def _page_hierarchy(payload: dict[str, Any], candidates: list[dict[str, Any]], p
     return next(iter(contexts.values())) if len(contexts) == 1 else []
 
 
-def match_run_topos(db: Any, run_id: str, *, after_artifact_id: str | None = None) -> dict[str, Any]:
+def match_run_topos(db: Any, run_id: str, *, after_artifact_id: str | None = None, owned=None) -> dict[str, Any]:
     from psycopg.types.json import Jsonb
 
     UUID(run_id)
@@ -93,6 +93,8 @@ def match_run_topos(db: Any, run_id: str, *, after_artifact_id: str | None = Non
     with db.connect() as conn:
         with conn.transaction():
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            if owned is not None:
+                owned.require(conn)
             run = conn.execute("""SELECT source_document_id FROM ingestion_runs WHERE id=%s AND status='completed'
                 AND rockingest_page_adjudications_complete(id)""", [run_id]).fetchone()
             if run is None:
@@ -134,8 +136,22 @@ def match_run_topos(db: Any, run_id: str, *, after_artifact_id: str | None = Non
                     VALUES (%s,%s,'topo_match_hypothesis_v1','source-local-topo-matcher',%s,%s) RETURNING id""",
                     [run_id, page_id, DETERMINISTIC_PARSER_VERSION, Jsonb(result)]).fetchone()
                 written.append(str(inserted["id"]))
-    return {"artifactIds": written, "more": more,
-            "afterArtifactId": str(artifacts[MAX_TOPO_BATCH - 1]["id"]) if more else None}
+            result={"artifactIds":written,"more":more,
+                    "afterArtifactId":str(artifacts[MAX_TOPO_BATCH-1]["id"]) if more else None}
+            if owned is not None:
+                from psycopg.types.json import Jsonb
+                job_id=owned.task['input']['jobId']
+                if more:
+                    conn.execute("""UPDATE codex_jobs SET state='queued',input_json=input_json||%s,
+                        started_at=NULL,updated_at=now() WHERE id=%s AND workflow_task_id=%s""",
+                        [Jsonb({'afterArtifactId':result['afterArtifactId']}),job_id,owned.id])
+                    owned.checkpoint(conn,'topo:'+result['afterArtifactId'],result)
+                    owned.defer(conn,'topo_matching_checkpoint')
+                else:
+                    conn.execute("""UPDATE codex_jobs SET state='succeeded',finished_at=now(),updated_at=now()
+                        WHERE id=%s AND workflow_task_id=%s""",[job_id,owned.id])
+                    owned.finish(conn,{'jobId':job_id,**result})
+    return result
 
 
 def main() -> None:
@@ -149,7 +165,16 @@ def main() -> None:
     # deliberately outside the ingestion worker's stage allowlist. It needs
     # only the existing runtime database connection, not ingestion-loop config.
     database = Database(os.environ['DATABASE_URL'])
-    print(json.dumps(match_run_topos(database, args.ingestion_run_id, after_artifact_id=args.after_artifact_id)))
+    import sys
+    from .workflow import Claim
+    envelope=json.loads(sys.stdin.read(4096))
+    with database.connect() as conn:
+        task=conn.execute('SELECT to_jsonb(t) AS task FROM workflow_tasks t WHERE id=%s',[str(UUID(envelope['taskId']))]).fetchone()['task']
+        if task['claim_token']!=str(UUID(envelope['token'])) or task['kind']!='codex.targeted_repair' or task['input'].get('resourceId')!=args.ingestion_run_id:
+            raise RuntimeError('topo_matching_claim_binding_invalid')
+        owned=Claim(task,900)
+        owned.require(conn)
+    print(json.dumps(match_run_topos(database,args.ingestion_run_id,after_artifact_id=args.after_artifact_id,owned=owned)))
 
 
 if __name__ == "__main__":

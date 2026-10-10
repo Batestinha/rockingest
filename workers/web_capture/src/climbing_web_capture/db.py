@@ -65,225 +65,74 @@ class WebCaptureDatabase:
         self.storage_dir = storage_dir.resolve() if storage_dir else None
         self.lease_duration_seconds = max(30, int(lease_duration_seconds))
         self.max_check_attempts = max(1, int(max_check_attempts))
+        self._workflow_claim = None
+        self._workflow_context = None
+        self.last_outcome = 'idle'
 
     def connect(self) -> psycopg.Connection[dict[str, Any]]:
         import psycopg
         from psycopg.rows import dict_row
 
-        return psycopg.connect(self.database_url, row_factory=dict_row)
+        conn = psycopg.connect(self.database_url, row_factory=dict_row)
+        if self._workflow_claim is not None:
+            try:
+                self._workflow_claim.require(conn)
+            except BaseException:
+                conn.close()
+                raise
+        return conn
 
     def enqueue_due_checks(self) -> int:
-        with self.connect() as connection:
-            # Continue the exact failed observation after its bounded cooldown,
-            # preserving pinned settings and already captured checkpoint bytes.
-            recovered = connection.execute(
-                """
-                UPDATE web_source_checks check_row
-                SET status='queued', attempt_count=0, completed_at=NULL,
-                    error_message=NULL, updated_at=now()
-                FROM web_sources source
-                WHERE source.id=check_row.web_source_id
-                  AND source.monitoring_status='active'
-                  AND rockingest_automation_allowed()
-                  AND check_row.status='failed'
-                  AND check_row.completed_at<=now()-interval '24 hours'
-                  AND NOT EXISTS(SELECT 1 FROM web_source_checks newer
-                    WHERE newer.web_source_id=source.id
-                      AND ((newer.created_at,newer.id)>(check_row.created_at,check_row.id)
-                        OR newer.status IN('queued','processing')))
-                """
-            )
-            result = connection.execute(
-                """
-                INSERT INTO web_source_checks (
-                  web_source_id,
-                  trigger_kind,
-                  status,
-                  settings_snapshot_json
-                )
-                SELECT
-                  source.id,
-                  'scheduled',
-                  'queued',
-                  jsonb_build_object(
-                    'startUrl', source.start_url,
-                    'normalizedUrl', source.normalized_url,
-                    'crawlConfig', source.crawl_config_json,
-                    'sourceRights', source.source_rights
-                  )
-                FROM web_sources source
-                WHERE source.monitoring_status = 'active'
-                  AND rockingest_automation_allowed()
-                  AND source.next_check_at IS NOT NULL
-                  AND source.next_check_at <= now()
-                  AND NOT EXISTS (
-                    SELECT 1
-                    FROM web_source_checks existing
-                    WHERE existing.web_source_id = source.id
-                      AND existing.status IN ('queued', 'processing')
-                  )
-                ON CONFLICT DO NOTHING
-                """
-            )
-            return int(recovered.rowcount or 0) + int(result.rowcount or 0)
+        with self.connect() as conn:
+            return conn.execute('SELECT rockingest_register_due_web_work() AS n').fetchone()['n']
 
     def next_runnable_check_id(self, service_class: str = "background") -> str | None:
-        with self.connect() as connection:
-            row = connection.execute(
-                """
-                SELECT check_row.id::text AS check_id
-                  FROM web_source_checks check_row
-                  JOIN web_sources source ON source.id = check_row.web_source_id
-                 WHERE (
-                     check_row.status = 'queued'
-                     OR (
-                       check_row.status = 'processing'
-                       AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now())
-                       AND check_row.attempt_count < %s
-                     )
-                   )
-                   AND source.monitoring_status <> 'archived'
-                   AND rockingest_automation_allowed()
-                   AND (source.monitoring_status = 'active' OR check_row.trigger_kind = 'manual')
-                   AND ((%s = 'foreground' AND check_row.trigger_kind IN ('initial', 'manual'))
-                     OR (%s = 'background' AND check_row.trigger_kind = 'scheduled'))
-                 ORDER BY CASE WHEN check_row.status = 'processing' THEN 0 ELSE 1 END,
-                          check_row.requested_at ASC,
-                          check_row.created_at ASC
-                 LIMIT 1
-                """,
-                [self.max_check_attempts, service_class, service_class],
-            ).fetchone()
-            return str(row["check_id"]) if row else None
+        from climbing_ingest_worker.workflow import peek
+        task=peek(self,'rockingest-capture',service_class,kind='capture.web')
+        return task['input']['checkId'] if task else None
 
-    def _retire_unrecoverable_checks(self, connection: Any) -> None:
-        connection.execute(
-            """
-            WITH retired AS (
-              UPDATE web_source_checks check_row
-              SET status = CASE
-                    WHEN source.monitoring_status = 'archived'
-                      OR (source.monitoring_status = 'paused' AND check_row.trigger_kind <> 'manual')
-                      THEN 'cancelled'
-                    ELSE 'failed'
-                  END,
-                  error_message = CASE
-                    WHEN source.monitoring_status = 'archived'
-                      OR (source.monitoring_status = 'paused' AND check_row.trigger_kind <> 'manual')
-                      THEN 'Capture check was cancelled because monitoring is inactive.'
-                    ELSE 'Capture worker lease expired after the maximum attempt count.'
-                  END,
-                  result_summary_json = jsonb_build_object(
-                    'changed', false,
-                    'error', CASE
-                      WHEN source.monitoring_status = 'archived'
-                        OR (source.monitoring_status = 'paused' AND check_row.trigger_kind <> 'manual')
-                        THEN 'monitoring_inactive'
-                      ELSE 'attempt_limit_exhausted'
-                    END,
-                    'attemptCount', check_row.attempt_count
-                  ),
-                  completed_at = now(),
-                  lease_token = NULL,
-                  lease_expires_at = NULL,
-                  heartbeat_at = NULL,
-                  updated_at = now()
-              FROM web_sources source
-              WHERE source.id = check_row.web_source_id
-                AND (
-                  (
-                    check_row.status = 'queued'
-                    AND (
-                      source.monitoring_status = 'archived'
-                      OR (source.monitoring_status = 'paused' AND check_row.trigger_kind <> 'manual')
-                    )
-                  )
-                  OR (
-                    check_row.status = 'processing'
-                    AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now())
-                    AND (
-                      source.monitoring_status = 'archived'
-                      OR (source.monitoring_status = 'paused' AND check_row.trigger_kind <> 'manual')
-                      OR check_row.attempt_count >= %s
-                    )
-                  )
-                )
-              RETURNING check_row.web_source_id, check_row.status
-            )
-            UPDATE web_sources source
-            SET next_check_at = CASE
-                  WHEN retired.status = 'failed' AND source.monitoring_status = 'active'
-                    THEN now() + make_interval(mins => LEAST(source.check_interval_minutes,1440))
-                  ELSE NULL
-                END,
-                updated_at = now()
-            FROM retired
-            WHERE source.id = retired.web_source_id
-            """,
-            [self.max_check_attempts],
-        )
+    def release_workflow_claim(self):
+        context=self._workflow_context
+        self._workflow_claim=None
+        self._workflow_context=None
+        if context:
+            context.__exit__(None,None,None)
 
     def claim_next_check(self, service_class: str = "background") -> CheckJob | None:
-        with self.connect() as connection:
-            with connection.transaction():
-                self._retire_unrecoverable_checks(connection)
-                row = connection.execute(
-                    """
-                    WITH next_check AS (
-                      SELECT check_row.id
-                      FROM web_source_checks check_row
-                      JOIN web_sources source ON source.id = check_row.web_source_id
-                      WHERE (
-                          check_row.status = 'queued'
-                          OR (
-                            check_row.status = 'processing'
-                            AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now())
-                            AND check_row.attempt_count < %s
-                          )
-                        )
-                        AND source.monitoring_status <> 'archived'
-                        AND rockingest_automation_allowed()
-                        AND (source.monitoring_status = 'active' OR check_row.trigger_kind = 'manual')
-                        AND ((%s = 'foreground' AND check_row.trigger_kind IN ('initial', 'manual'))
-                          OR (%s = 'background' AND check_row.trigger_kind = 'scheduled'))
-                      ORDER BY
-                        CASE WHEN check_row.status = 'processing' THEN 0 ELSE 1 END,
-                        check_row.requested_at ASC,
-                        check_row.created_at ASC
-                      FOR UPDATE OF check_row SKIP LOCKED
-                      LIMIT 1
-                    )
-                    UPDATE web_source_checks check_row
-                    SET status = 'processing',
-                        started_at = now(),
-                        completed_at = NULL,
-                        error_message = NULL,
-                        attempt_count = check_row.attempt_count + 1,
-                        lease_token = uuid_generate_v4(),
-                        lease_expires_at = now() + make_interval(secs => %s),
-                        heartbeat_at = now(),
-                        updated_at = now()
-                    FROM next_check, web_sources source
-                    WHERE check_row.id = next_check.id
-                      AND source.id = check_row.web_source_id
-                    RETURNING
-                      check_row.id::text AS check_id,
-                      check_row.trigger_kind,
-                      check_row.settings_snapshot_json,
-                      check_row.lease_token::text AS lease_token,
-                      check_row.attempt_count,
-                      source.id::text AS source_id,
-                      source.display_name,
-                      source.start_url,
-                      source.normalized_url,
-                      source.crawl_config_json,
-                      source.source_rights,
-                      source.check_interval_minutes
-                    """,
-                    [self.max_check_attempts, service_class, service_class, self.lease_duration_seconds],
-                ).fetchone()
+        from climbing_ingest_worker.workflow import claim,peek
+        if self._workflow_claim is not None:
+            raise RuntimeError('Previous capture allocation must finish or yield')
+        task=peek(self,'rockingest-capture',service_class,kind='capture.web')
+        if not task:
+            return None
+        context=claim(self,'rockingest-capture',service_class,task_id=task['id'],lease_seconds=min(900,self.lease_duration_seconds))
+        owned=context.__enter__()
+        if owned is None:
+            context.__exit__(None,None,None)
+            return None
+        self._workflow_context,self._workflow_claim=context,owned
+        try:
+            with self.connect() as connection:
+                row=connection.execute("""UPDATE web_source_checks check_row SET status='processing',
+                    started_at=COALESCE(started_at,now()),completed_at=NULL,error_message=NULL,
+                    attempt_count=check_row.attempt_count+1,lease_token=%s,
+                    lease_expires_at=now()+make_interval(secs=>%s),heartbeat_at=now(),updated_at=now()
+                    FROM web_sources source WHERE check_row.id=%s AND check_row.workflow_task_id=%s
+                      AND source.id=check_row.web_source_id AND source.monitoring_status<>'archived'
+                      AND (source.monitoring_status='active' OR check_row.trigger_kind='manual')
+                    RETURNING check_row.id::text AS check_id,check_row.trigger_kind,check_row.settings_snapshot_json,
+                      check_row.lease_token::text,check_row.attempt_count,source.id::text AS source_id,
+                      source.display_name,source.start_url,source.normalized_url,source.crawl_config_json,
+                      source.source_rights,source.check_interval_minutes""",
+                    [owned.token,owned.lease_seconds,task['input']['checkId'],task['id']]).fetchone()
                 if row is None:
-                    return None
+                    owned.defer(connection,'web_monitor_unavailable',state='external',classification='working',retry_seconds=60)
+            if row is None:
+                self.release_workflow_claim()
+                return None
+        except BaseException:
+            self.release_workflow_claim()
+            raise
 
         settings = _json_object(row.get("settings_snapshot_json"))
         settings_crawl = settings.get("crawlConfig")
@@ -304,10 +153,14 @@ class WebCaptureDatabase:
             check_interval_minutes=int(row["check_interval_minutes"]),
             lease_token=str(row["lease_token"]),
             attempt_count=int(row["attempt_count"]),
+            fresh_processing_run=settings.get('freshProcessingRun') is True,
         )
 
     def heartbeat_check(self, job: CheckJob) -> bool:
         with self.connect() as connection:
+            if self._workflow_claim is None:
+                return False
+            self._workflow_claim.heartbeat(connection)
             updated = connection.execute(
                 """
                 UPDATE web_source_checks
@@ -347,12 +200,25 @@ class WebCaptureDatabase:
                     VALUES(%s,%s,%s) ON CONFLICT(check_id) DO UPDATE SET settings_sha256=EXCLUDED.settings_sha256,
                       checkpoint_json=EXCLUDED.checkpoint_json,updated_at=now()''',
                     [job.check_id,settings_digest(job),_jsonb(value)])
+                saved={row['result_key'] for row in connection.execute(
+                    'SELECT result_key FROM workflow_results WHERE task_id=%s',[self._workflow_claim.id])}
+                for page in value.get('pages',[]):
+                    key='web-page:'+hashlib.sha256(page['normalized_url'].encode()).hexdigest()
+                    if key not in saved:
+                        self._workflow_claim.checkpoint(connection,key,{
+                            'url':page['normalized_url'],'rawSha256':page['raw_sha256'],
+                            'normalizedSha256':page['normalized_sha256'],'imageSha256':page.get('screenshot_sha256'),
+                            'assets':sorted(asset['sha256'] for asset in page['relevant_assets'])})
 
-    def defer_continuation(self,job:CheckJob):
+    def defer_continuation(self,job:CheckJob,*,reason='quantum_complete',retry_seconds=0,classification='working'):
         with self.connect() as connection:
             connection.execute('''UPDATE web_source_checks SET status='queued',attempt_count=GREATEST(0,attempt_count-1),
                 lease_token=NULL,lease_expires_at=NULL,heartbeat_at=NULL,error_message=NULL,updated_at=now()
                 WHERE id=%s AND status='processing' AND lease_token=%s''',[job.check_id,job.lease_token])
+            self._workflow_claim.defer(connection,reason,state=(classification if classification in ('defective','external') else 'retrying') if retry_seconds else 'ready',
+                classification=classification,retry_seconds=retry_seconds or None)
+            self.last_outcome='progressed' if self._workflow_claim.progressed else 'deferred'
+        self.release_workflow_claim()
 
     def previous_snapshot_pages(self, source_id: str) -> tuple[str | None, list[PreviousPage]]:
         with self.connect() as connection:
@@ -362,6 +228,9 @@ class WebCaptureDatabase:
                   SELECT snapshot.id
                   FROM web_snapshots snapshot
                   WHERE snapshot.web_source_id = %s
+                    AND EXISTS(SELECT 1 FROM web_source_checks completed_check
+                      JOIN workflow_runs completed_workflow ON completed_workflow.id=completed_check.workflow_run_id
+                      WHERE completed_check.id=snapshot.web_source_check_id AND completed_workflow.state='completed')
                   ORDER BY
                     (snapshot.status = 'completed') DESC,
                     snapshot.captured_at DESC,
@@ -441,6 +310,18 @@ class WebCaptureDatabase:
                     self._cancel_archived_check(connection, job)
                     archived = True
                 else:
+                    # An unchanged observation reuses the completed processing
+                    # workflow, not merely a matching HTML fingerprint.
+                    previous=connection.execute('''SELECT c.workflow_run_id FROM web_snapshots s
+                        JOIN web_source_checks c ON c.id=s.web_source_check_id
+                        JOIN workflow_runs w ON w.id=c.workflow_run_id
+                        WHERE s.web_source_id=%s AND s.semantic_sha256=%s AND w.state='completed'
+                        ORDER BY s.captured_at DESC,s.id DESC LIMIT 1''',
+                        [job.source_id,result.semantic_sha256]).fetchone()
+                    if previous is None:
+                        raise RuntimeError('Unchanged capture has no completed processing evidence; fresh processing is required')
+                    from climbing_ingest_worker.workflow import transition
+                    transition(connection,'child',runId=self._workflow_claim.task['run_id'],childId=str(previous['workflow_run_id']))
                     snapshot_id, _page_version_ids = self._insert_snapshot_observation(
                         connection,
                         job,
@@ -664,10 +545,13 @@ class WebCaptureDatabase:
             raise ValueError('Attachment snapshot hash changed')
         # finalize_changed holds the parent web-source row lock, so aliases
         # and subsequent snapshots cannot race to create duplicate children.
-        existing = connection.execute("""SELECT id FROM source_captures
-            WHERE input_sha256=%s AND origin->>'kind'='web_attachment' AND origin->>'webSourceId'=%s
-            ORDER BY (state='promoted') DESC,created_at,id LIMIT 1""",[asset.sha256,job.source_id]).fetchone()
+        existing = connection.execute("""SELECT c.id,c.workflow_run_id FROM source_captures c JOIN workflow_runs w ON w.id=c.workflow_run_id
+            WHERE c.input_sha256=%s AND c.origin->>'kind'='web_attachment' AND c.origin->>'webSourceId'=%s
+              AND w.state IN ('active','completed')
+            ORDER BY (c.state='promoted') DESC,c.created_at,c.id LIMIT 1""",[asset.sha256,job.source_id]).fetchone()
         if existing:
+            from climbing_ingest_worker.workflow import transition
+            transition(connection,'child',runId=self._workflow_claim.task['run_id'],childId=str(existing['workflow_run_id']))
             return str(existing['id'])
         capture_id = str(uuid.uuid4())
         target = self.storage_dir / 'captures' / capture_id / 'received'
@@ -829,8 +713,8 @@ class WebCaptureDatabase:
 
                     run_row = connection.execute(
                         """
-                        INSERT INTO ingestion_runs (source_document_id, status, parser_plan, service_class)
-                        VALUES (%s, 'queued', %s, %s)
+                        INSERT INTO ingestion_runs (source_document_id, status, parser_plan, service_class,workflow_run_id)
+                        VALUES (%s, 'queued', %s, %s,%s)
                         RETURNING id::text
                         """,
                         [
@@ -843,6 +727,7 @@ class WebCaptureDatabase:
                                 "webSnapshotId": snapshot_id,
                             }),
                             "foreground" if job.trigger_kind in {"initial", "manual"} else "background",
+                            self._workflow_claim.task['run_id'],
                         ],
                     ).fetchone()
                     if run_row is None:
@@ -915,6 +800,11 @@ class WebCaptureDatabase:
                     """,
                     [job.source_id],
                 )
+                classification=getattr(error,'classification','defective')
+                self._workflow_claim.defer(connection,getattr(error,'reason','web_capture_failed'),
+                    state=classification if classification in ('external','defective') else 'retrying',
+                    classification=classification,retry_seconds=300)
+
 
     @staticmethod
     def _insert_page_version(connection: Any, job: CheckJob, page: CapturedPage) -> str:
@@ -1035,8 +925,13 @@ class WebCaptureDatabase:
         timestamp = captured_at.strftime("%Y%m%dT%H%M%SZ")
         return f"{safe_hostname}-{timestamp}-web-snapshot.zip"
 
-    @staticmethod
-    def _complete_check(connection: Any, job: CheckJob, summary: dict[str, Any]) -> None:
+    def _complete_check(self, connection: Any, job: CheckJob, summary: dict[str, Any]) -> None:
+        from climbing_ingest_worker.workflow import transition
+        if summary.get('status') != 'completed':
+            raise RuntimeError('capture_scope_incomplete')
+        transition(connection,'seal',runId=self._workflow_claim.task['run_id'],evidence={'checkId':job.check_id,'pages':summary['pageCount']})
+        self._workflow_claim.finish(connection,summary)
+        self.last_outcome='completed'
         updated = connection.execute(
             """
             UPDATE web_source_checks

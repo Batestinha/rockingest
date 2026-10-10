@@ -13,6 +13,7 @@ import { registerReconciliationRoutes } from "./routes/reconciliation.js";
 import { registerEvidenceImageRoutes } from "./routes/evidenceImages.js";
 import { registerPlaceEvidenceRoutes } from "./routes/placeEvidence.js";
 import { advanceReconciliationOnce } from "./reconciliationCoordinator.js";
+import {startWorkflowCoordinator} from './workflowCoordinator.js';
 import { SubjectCatalogClient } from "./subjectCatalogClient.js";
 import { SubjectPublicationService } from "./subjectPublicationService.js";
 import { SourceAssetAttestationService } from "./sourceAssetAttestation.js";
@@ -31,7 +32,6 @@ import { registerCatalogPublicationRoutes } from "./routes/catalogPublications.j
 import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerCodexAuthSessionRoutes } from "./routes/codexAuthSessions.js";
 import { registerDocumentWorkflowRoutes } from "./routes/documentWorkflow.js";
-import {advanceTopoJobsOnce,enqueueUnattendedTopoOnce} from './topoRecordStore.js';
 import { registerSourceQueueRoutes } from "./routes/sourceQueue.js";
 import { registerProcessingRoutes } from "./routes/processing.js";
 import {registerFactRoutes} from './routes/facts.js';
@@ -171,8 +171,6 @@ let reconciliationClosing = false;
 let sourceCopyTimer: ReturnType<typeof setInterval> | undefined;
 let sourcePurgeTimer: ReturnType<typeof setInterval> | undefined;
 let parserReextractionTimer: ReturnType<typeof setInterval> | undefined;
-let topoJobTimer: ReturnType<typeof setInterval> | undefined;
-let topoJobAdvancing=false;
 async function runReconciliation(): Promise<void> {
   if (reconciliationRunning || reconciliationClosing) return;
   reconciliationRunning = true;
@@ -186,6 +184,7 @@ async function runReconciliation(): Promise<void> {
 }
 const reconciliationTimer = setInterval(() => { void runReconciliation(); }, 5_000);
 reconciliationTimer.unref();
+const stopWorkflowCoordinator=await startWorkflowCoordinator(pool,error=>app.log.error({err:error},'workflow coordination failed'));
 let approvedDeliveryRunning=false;
 const approvedDeliveryTimer=setInterval(()=>{
   if(approvedDeliveryRunning||reconciliationClosing)return;
@@ -194,15 +193,6 @@ const approvedDeliveryTimer=setInterval(()=>{
     .finally(()=>{approvedDeliveryRunning=false;});
 },10000);
 approvedDeliveryTimer.unref();
-if(config.TOPO_RECORD_PIPELINE_ENABLED==='true') {
-  topoJobTimer=setInterval(()=>{
-    if(topoJobAdvancing)return;
-    topoJobAdvancing=true;
-    void enqueueUnattendedTopoOnce(pool).then(()=>advanceTopoJobsOnce(pool)).catch(error=>app.log.error({err:error},'topo record finalization failed'))
-      .finally(()=>{topoJobAdvancing=false;});
-  },5000);
-  topoJobTimer.unref();
-}
 if(config.ROCKDB_SOURCE_COPY_ORIGIN){
   const copy=()=>void transferPreparedSourcesOnce().catch(error=>app.log.error({err:error},"prepared source transfer failed"));
   sourceCopyTimer=setInterval(copy,10_000);sourceCopyTimer.unref();copy();
@@ -268,13 +258,13 @@ abandonedUploadCleanupTimer = setInterval(() => {
 abandonedUploadCleanupTimer.unref?.();
 
 app.addHook("onClose", async () => {
+  await stopWorkflowCoordinator();
   reconciliationClosing = true;
   clearInterval(approvedDeliveryTimer);
   clearInterval(reconciliationTimer);
   if(sourceCopyTimer)clearInterval(sourceCopyTimer);
   if(sourcePurgeTimer)clearInterval(sourcePurgeTimer);
   if(parserReextractionTimer)clearInterval(parserReextractionTimer);
-  if(topoJobTimer)clearInterval(topoJobTimer);
   if (trainingCampaignAutonomyTimer) {
     clearInterval(trainingCampaignAutonomyTimer);
   }

@@ -123,7 +123,7 @@ class Stack:
         name = self.own('container', f'{self.name}-{key}')
         args = ['run', '--name', name, '--label', f'rockingest.qualification={self.name}',
                 '--network', network or self.name, '--memory', memory, '--memory-swap', memory, '--cpus', '1',
-                '--pids-limit', '256', '--security-opt', 'no-new-privileges:true']
+                '--pids-limit', '256', '--security-opt', 'no-new-privileges:true', '--security-opt', 'label=disable']
         if detached:
             args += ['-d']
         if input is not None:
@@ -293,14 +293,17 @@ class Stack:
         self.candidate_worker_startup()
         for database in ['rockingest_unattended_final', 'rockingest_ai_review_test',
                          'rockingest_topo_job_test', 'rockingest_soak_test', 'source_verification_test',
-                         'stage_dispatch_test', 'activity_rockingest']:
+                         'stage_dispatch_test', 'activity_rockingest', 'rockingest_workflow_test', 'stale_queue_test']:
             self.docker('exec', self.db, 'createdb', '-U', 'climbing', '-T', 'climbing_guide_ingest', database)
-        for database in ['stale_queue_test', 'readiness_cost_test', 'legacy_readiness_test']:
+        self.docker('exec','-i',self.db,'psql','-U','climbing','-d','rockingest_workflow_test','-v','ON_ERROR_STOP=1',
+            input=(Path(self.args.source)/'tests/e2e/workflow-provider.sql').read_text(),text=True)
+        for database in ['readiness_cost_test', 'legacy_readiness_test']:
             self.docker('exec', self.db, 'createdb', '-U', 'climbing', database)
         aliases = {
             'AGENT_RUNTIME_TEST_DATABASE_URL': 'postgresql://climbing@rockingest-heavy-lane-test-db/climbing_guide_ingest',
             'AGENT_RUNTIME_TEST_EXECUTION_DATABASE_URL': 'postgresql://climbing_runtime@rockingest-heavy-lane-test-db/climbing_guide_ingest',
             'STALE_QUEUE_TEST_DATABASE_URL': 'postgresql://postgres@127.0.0.1/stale_queue_test',
+            'WORKFLOW_CAPTURE_TEST_DATABASE_URL': 'postgresql://climbing@127.0.0.1/rockingest_workflow_test',
             'READINESS_COST_TEST_DATABASE_URL': 'postgresql://postgres@127.0.0.1/readiness_cost_test',
             'LEGACY_CHECK_TEST_DATABASE_URL': 'postgresql://climbing@rockingest-readiness-parity-db-20261007/legacy_readiness_test',
             'TOPO_QA_JOB_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_topo_job_test',
@@ -326,17 +329,19 @@ class Stack:
                  'ASSET_QUANTUM_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_unattended_final',
                  'TOPO_QA_DISPOSABLE': '1'}, memory='512m', timeout=240, require_no_skips=True)
         self.reset_native()
-        self.docker('exec',self.db,'createdb','-U','climbing','rockingest_activity_test')
+        self.docker('exec',self.db,'createdb','-U','climbing','-T','rockingest_qualification_template','rockingest_activity_test')
         self.run('capture-database',self.args.capture_image,
             ['python','-m','unittest','discover','-s','/app/workers/web_capture/tests'],
             env={'WEB_CAPTURE_TEST_DATABASE_URL':'postgresql://climbing@db/rockingest_unattended_final',
-                 'VISUAL_LOCATION_TEST_DATABASE_URL':'postgresql://climbing@db/rockingest_activity_test'},
-            timeout=240,require_no_skips=True)
+                 'VISUAL_LOCATION_TEST_DATABASE_URL':'postgresql://climbing@db/rockingest_activity_test',
+                 'WORKFLOW_CAPTURE_TEST_DATABASE_URL':'postgresql://climbing@127.0.0.1/rockingest_workflow_test'},
+            network=f'container:{self.db}',timeout=240,require_no_skips=True)
         node_env = {name: self.base_env['DATABASE_URL'] for name in [
             'RECONCILIATION_TEST_DATABASE_URL', 'CATALOG_PUBLICATION_TEST_DATABASE_URL',
             'SUBJECT_PUBLICATION_TEST_DATABASE_URL', 'PROPOSAL_STAMP_TEST_DATABASE_URL',
             'SNAPSHOT_MAINTENANCE_TEST_DATABASE_URL', 'SOURCE_HIERARCHY_TEST_DATABASE_URL', 'WEB_SOURCES_TEST_DATABASE_URL']}
-        node_env.update({'ADAPTIVE_ROUTING_TEST_DATABASE_URL': 'postgresql://climbing@rockingest-native-db-vnhoul/climbing_guide_ingest',
+        node_env.update({'WORKFLOW_CAPTURE_TEST_DATABASE_URL':'postgresql://climbing@127.0.0.1/rockingest_workflow_test',
+            'ADAPTIVE_ROUTING_TEST_DATABASE_URL': 'postgresql://climbing@rockingest-native-db-vnhoul/climbing_guide_ingest',
             'ACTIVITY_TEST_DATABASE_URL': 'postgresql://climbing@db/activity_rockingest',
             'AI_EXTRACTION_REVIEW_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_ai_review_test',
             'UNATTENDED_FACTS_TEST_DATABASE_URL': 'postgresql://climbing@db/rockingest_unattended_final',
@@ -349,7 +354,7 @@ class Stack:
                               'topoExportBlockers.integration.test.ts'])
         self.run('api-database', self.args.tests_image,
             ['node', '--import', 'tsx', '--test', '--test-concurrency=1', *files],
-            env=node_env, timeout=600, require_no_skips=True)
+            env=node_env,network=f'container:{self.db}',timeout=600,require_no_skips=True)
         self.reset_native()
         self.run('operational-database', self.args.tests_image,
             ['node', '--test', 'scripts/tests/pending-heavy-work.test.mjs', 'scripts/tests/stale-pending-work.test.mjs'],

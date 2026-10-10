@@ -1,147 +1,81 @@
-"""Superseded capture attempts cannot re-enter selection or claim."""
-import os
+"""Capture recovery uses the fully migrated schema, immutable attempts and real roles."""
 from pathlib import Path
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
-
 import psycopg
-from psycopg.rows import dict_row
-from climbing_ingest_worker.capture_preparation import next_preparation, process_preparation
-from climbing_ingest_worker.capture_cleanup import (PDF_SYNTAX_REPAIR_VERSION,
-    PDF_TEXT_LAYER_VALIDATION_VERSION)
+import test_capture_workflow_postgres as fixture
+from climbing_ingest_worker import workflow
+from climbing_ingest_worker.capture_preparation import next_preparation,process_preparation
+from climbing_ingest_worker.capture_formats import PreparationError
+from climbing_ingest_worker.capture_cleanup import PDF_SYNTAX_REPAIR_VERSION,PDF_TEXT_LAYER_VALIDATION_VERSION
 from climbing_ingest_worker.cleanup_ocr_plugin import TEXT_LAYER_ASSEMBLY_VERSION
+URL=fixture.URL
 
-URL = os.environ.get('STALE_QUEUE_TEST_DATABASE_URL')
-
-
-@unittest.skipUnless(URL, 'requires isolated stale queue database')
+@unittest.skipUnless(URL,'requires isolated migrated workflow database')
 class CaptureQueueTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        assert URL == 'postgresql://postgres@127.0.0.1/stale_queue_test'
-        cls.schema = 'capture_queue_' + uuid4().hex
-        with psycopg.connect(URL, autocommit=True) as conn:
-            conn.execute('CREATE SCHEMA ' + cls.schema)
-        class Database:
-            def connect(self):
-                return psycopg.connect(URL, options='-csearch_path=' + cls.schema, row_factory=dict_row)
-        cls.db = Database()
-        with cls.db.connect() as conn:
-            conn.execute("""
-                CREATE TABLE source_captures(id uuid PRIMARY KEY,state text,updated_at timestamptz,
-                    received_path text DEFAULT '/unused');
-                CREATE TABLE capture_preparation_jobs(id uuid PRIMARY KEY,capture_id uuid,attempt int,state text,
-                    created_at timestamptz DEFAULT now(),completed_at timestamptz DEFAULT now()-interval '2 days',
-                    lease_expires_at timestamptz,lease_token uuid,error_code text,
-                    last_dispatched_at timestamptz,
-                    checkpoint jsonb NOT NULL DEFAULT '{}');
-                CREATE FUNCTION rockingest_automation_allowed() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
-            """)
-            conn.execute((Path(__file__).resolve().parents[3]/'db/migrations/075_preparation_claim_ownership.sql').read_text())
+    setUp=fixture.CaptureWorkflowTest.setUp
+    tearDown=fixture.CaptureWorkflowTest.tearDown
+    capture=fixture.CaptureWorkflowTest.capture
 
-    @classmethod
-    def tearDownClass(cls):
-        with psycopg.connect(URL, autocommit=True) as conn:
-            conn.execute('DROP SCHEMA ' + cls.schema + ' CASCADE')
-
-    def setUp(self):
+    def test_current_failed_attempt_remains_recoverable_without_a_new_queue_row(self):
+        capture,job,_=self.capture()
+        for code in ['pdf_invalid','pdf_unsupported_text_layer','pdf_adopted_text_missing','pdf_visual_mismatch']:
+            with self.subTest(code=code):
+                with psycopg.connect(URL) as admin:
+                    admin.execute('UPDATE workflow_tasks SET available_at=now() WHERE id=%s',[job['workflow_task_id']])
+                self.assertEqual(next_preparation(self.db),str(job['id']))
+                with patch('climbing_ingest_worker.capture_preparation.run_offline',side_effect=PreparationError(code)):
+                    with self.assertRaises(PreparationError):process_preparation(self.db,str(job['id']),self.root,quantum_seconds=120)
+                self.assertIsNone(next_preparation(self.db),'the configured retry delay must apply')
+                with self.db.connect() as conn:
+                    native=conn.execute('SELECT checkpoint FROM capture_preparation_jobs WHERE id=%s',[job['id']]).fetchone()['checkpoint']
+                    task=conn.execute('SELECT state,reason,interruption_class FROM workflow_tasks WHERE id=%s',[job['workflow_task_id']]).fetchone()
+                    self.assertEqual(task,{'state':'defective','reason':code,'interruption_class':'defective'})
+                    self.assertEqual(native['syntaxRepairVersion'],PDF_SYNTAX_REPAIR_VERSION)
+                    self.assertEqual(native['textLayerValidationVersion'],PDF_TEXT_LAYER_VALIDATION_VERSION)
+                    self.assertEqual(native['textLayerAssemblyVersion'],TEXT_LAYER_ASSEMBLY_VERSION)
+        with psycopg.connect(URL) as admin:
+            admin.execute('UPDATE workflow_tasks SET available_at=now() WHERE id=%s',[job['workflow_task_id']])
+        self.assertEqual(next_preparation(self.db),str(job['id']))
+        self.assertEqual(process_preparation(self.db,str(job['id']),self.root,quantum_seconds=120),'completed')
         with self.db.connect() as conn:
-            conn.execute('TRUNCATE source_captures,capture_preparation_jobs')
-
-    def capture(self, state='failed', job_state='failed'):
-        capture, job = uuid4(), uuid4()
-        with self.db.connect() as conn:
-            conn.execute('INSERT INTO source_captures(id,state) VALUES(%s,%s)', [capture,state])
-            conn.execute('INSERT INTO capture_preparation_jobs(id,capture_id,attempt,state) VALUES(%s,%s,1,%s)', [job,capture,job_state])
-        return capture, job
-
-    def test_current_failed_attempt_remains_recoverable(self):
-        _, job = self.capture()
-        self.assertEqual(next_preparation(self.db), str(job))
+            self.assertEqual(conn.execute('SELECT count(*) AS n FROM capture_preparation_jobs WHERE capture_id=%s',[capture['id']]).fetchone()['n'],1)
+            self.assertEqual(conn.execute('SELECT count(*) AS n FROM workflow_attempts WHERE task_id=%s',[job['workflow_task_id']]).fetchone()['n'],5)
 
     def test_lost_preparation_executor_releases_its_session_owner(self):
-        _, job = self.capture(state='queued', job_state='queued')
-        # Lose the process immediately after its real PostgreSQL claim commits.
-        # No graceful cleanup runs; the scheduler must eventually rediscover it.
-        with patch('climbing_ingest_worker.capture_preparation.Path', side_effect=SystemExit(137)):
-            with self.assertRaises(SystemExit):
-                process_preparation(self.db, str(job), Path('/unused'), quantum_seconds=120)
+        _,job,_=self.capture()
+        with patch('climbing_ingest_worker.capture_preparation.Path',side_effect=SystemExit(137)):
+            with self.assertRaises(SystemExit):process_preparation(self.db,str(job['id']),self.root,quantum_seconds=120)
         with self.db.connect() as conn:
-            row=conn.execute("""SELECT state,extract(epoch FROM lease_expires_at-now()) AS seconds
-                FROM capture_preparation_jobs WHERE id=%s""",[job]).fetchone()
-        self.assertEqual(row['state'],'running')
-        self.assertEqual(next_preparation(self.db),str(job),'the process-owned guard was released despite the future timestamp')
-        self.assertLessEqual(row['seconds'],300,'a dead bounded executor must become runnable within five minutes')
-        with self.db.connect() as conn:
-            conn.execute("UPDATE capture_preparation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=%s",[job])
-        self.assertEqual(next_preparation(self.db),str(job))
+            row=conn.execute("SELECT state,extract(epoch FROM lease_expires_at-now()) AS seconds FROM capture_preparation_jobs WHERE id=%s",[job['id']]).fetchone()
+        self.assertEqual(row['state'],'running');self.assertGreater(row['seconds'],240)
+        self.assertEqual(next_preparation(self.db),str(job['id']))
 
-    def test_new_repair_version_retries_recent_invalid_pdf_only_once(self):
-        _, job = self.capture()
-        with self.db.connect() as conn:
-            conn.execute("UPDATE capture_preparation_jobs SET completed_at=now(),error_code='pdf_invalid' WHERE id=%s", [job])
-        self.assertEqual(next_preparation(self.db), str(job))
-        with self.db.connect() as conn:
-            conn.execute("UPDATE capture_preparation_jobs SET checkpoint=jsonb_build_object('syntaxRepairVersion',%s::text) WHERE id=%s",
-                [PDF_SYNTAX_REPAIR_VERSION,job])
+    def test_completed_capture_cannot_reenter_selection_or_claim(self):
+        _,job,_=self.capture()
+        self.assertEqual(process_preparation(self.db,str(job['id']),self.root,quantum_seconds=120),'completed')
         self.assertIsNone(next_preparation(self.db))
-        process_preparation(self.db, str(job), Path('/unused'))
+        with patch('climbing_ingest_worker.capture_preparation.run_offline',side_effect=AssertionError('completed preparation repeated')):
+            self.assertIsNone(process_preparation(self.db,str(job['id']),self.root))
+
+    def test_cancelled_workflow_preserves_the_native_record_without_selection(self):
+        capture,job,_=self.capture()
         with self.db.connect() as conn:
-            self.assertIsNone(conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()['lease_token'])
-            conn.execute("UPDATE capture_preparation_jobs SET checkpoint='{}',error_code='pdf_visual_mismatch' WHERE id=%s", [job])
+            conn.execute("UPDATE source_captures SET state='cancelled' WHERE id=%s",[capture['id']])
+            self.assertEqual(conn.execute('SELECT state FROM workflow_runs WHERE id=%s',[capture['workflow_run_id']]).fetchone()['state'],'superseded')
         self.assertIsNone(next_preparation(self.db))
+        self.assertIsNone(process_preparation(self.db,str(job['id']),self.root))
+
+    def test_a_second_domain_attempt_cannot_replace_immutable_workflow_history(self):
+        capture,_,_=self.capture()
+        with self.assertRaisesRegex(psycopg.Error,'preparation retries'),self.db.connect() as conn:
+            conn.execute("INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version) VALUES(%s,2,'capture-cleanup-v2')",[capture['id']])
+
+    def test_capture_that_finishes_after_selection_is_not_claimed_again(self):
+        _,job,_=self.capture();selected=next_preparation(self.db)
+        process_preparation(self.db,str(job['id']),self.root,quantum_seconds=120)
+        self.assertIsNone(process_preparation(self.db,selected,self.root,quantum_seconds=120))
         with self.db.connect() as conn:
-            conn.execute("UPDATE capture_preparation_jobs SET completed_at=now()-interval '2 days' WHERE id=%s", [job])
-        self.assertEqual(next_preparation(self.db), str(job))
+            self.assertEqual(conn.execute('SELECT count(*) AS n FROM source_cleanup_receipts WHERE job_id=%s',[job['id']]).fetchone()['n'],1)
 
-    def test_new_text_validation_retries_recent_layer_failure_only_once(self):
-        _, job = self.capture()
-        for code in ['pdf_unsupported_text_layer', 'pdf_adopted_text_missing']:
-            with self.subTest(code=code):
-                with self.db.connect() as conn:
-                    conn.execute("""UPDATE capture_preparation_jobs SET completed_at=now(),error_code=%s,
-                        checkpoint=jsonb_build_object('textLayerValidationVersion',%s::text,
-                          'textLayerAssemblyVersion','previous-assembly') WHERE id=%s""",
-                        [code, PDF_TEXT_LAYER_VALIDATION_VERSION, job])
-                self.assertEqual(next_preparation(self.db), str(job))
-                with self.db.connect() as conn:
-                    conn.execute("""UPDATE capture_preparation_jobs SET checkpoint=jsonb_build_object(
-                        'textLayerValidationVersion',%s::text,'textLayerAssemblyVersion',%s::text) WHERE id=%s""",
-                        [PDF_TEXT_LAYER_VALIDATION_VERSION,TEXT_LAYER_ASSEMBLY_VERSION,job])
-                self.assertIsNone(next_preparation(self.db))
-                process_preparation(self.db, str(job), Path('/unused'))
-                with self.db.connect() as conn:
-                    self.assertIsNone(conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()['lease_token'])
-
-    def test_terminal_capture_is_neither_selected_nor_claimed(self):
-        for state in ['promoted','expanded','cancelled']:
-            with self.subTest(state=state):
-                _, job = self.capture(state)
-                self.assertIsNone(next_preparation(self.db))
-                process_preparation(self.db, str(job), Path('/unused'))
-                with self.db.connect() as conn:
-                    self.assertEqual(conn.execute('SELECT state FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()['state'], 'failed')
-
-    def test_newer_attempt_keeps_old_failure_as_history(self):
-        capture, old = self.capture()
-        newer = uuid4()
-        with self.db.connect() as conn:
-            conn.execute("INSERT INTO capture_preparation_jobs(id,capture_id,attempt,state) VALUES(%s,%s,2,'succeeded')", [newer,capture])
-        self.assertIsNone(next_preparation(self.db))
-        process_preparation(self.db, str(old), Path('/unused'))
-        with self.db.connect() as conn:
-            self.assertEqual([r['state'] for r in conn.execute('SELECT state FROM capture_preparation_jobs ORDER BY attempt')], ['failed','succeeded'])
-
-    def test_capture_that_finishes_after_selection_is_not_claimed(self):
-        capture, job = self.capture()
-        self.assertEqual(next_preparation(self.db), str(job))
-        with self.db.connect() as conn:
-            conn.execute("UPDATE source_captures SET state='promoted' WHERE id=%s", [capture])
-        process_preparation(self.db, str(job), Path('/unused'))
-        with self.db.connect() as conn:
-            self.assertIsNone(conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()['lease_token'])
-
-
-if __name__ == '__main__':
-    unittest.main()
+if __name__=='__main__':unittest.main()

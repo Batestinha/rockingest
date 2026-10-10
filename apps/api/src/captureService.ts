@@ -8,12 +8,12 @@ import { ResumableUploadError } from './resumableUploadFiles.js';
 export const CLEANUP_RECIPE = 'capture-cleanup-v2';
 
 export async function receiveCapture(client: EvidenceClient, storageRoot: string, staged: StagedDocumentUpload,
-  input: { ownerId?: string; uploadId?: string; batchId?: string; workspaceDocumentId?: string; contentHint?: string; origin?: Record<string, unknown> } = {}) {
+  input: { captureId?: string; ownerId?: string; uploadId?: string; batchId?: string; workspaceDocumentId?: string; contentHint?: string; origin?: Record<string, unknown> } = {}) {
   if (input.batchId) {
     const batch = await client.query('SELECT id FROM ingest_batches WHERE id=$1 AND owner_user_id=$2 FOR SHARE', [input.batchId, input.ownerId]);
     if (!batch.rowCount) throw new ResumableUploadError('batch_not_found', 'Capture batch not found.', 404);
   }
-  const captureId = randomUUID();
+  const captureId = input.captureId??randomUUID();
   const directory = path.join(storageRoot, 'captures', captureId);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const receivedPath = path.join(directory, 'received');

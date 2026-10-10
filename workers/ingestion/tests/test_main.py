@@ -39,7 +39,7 @@ class _CheckpointDatabase:
     def clear_pending_candidates(self, _job: IngestionJob) -> None:
         self.cleared = True
 
-    def checkpoint_job(self, _job: IngestionJob, *, next_page_number: int, page_count: int) -> None:
+    def checkpoint_job(self, _job: IngestionJob, *, next_page_number: int, page_count: int, review_input=None) -> None:
         self.checkpoints.append((next_page_number, page_count))
 
     def yield_job(self, _job: IngestionJob) -> None:

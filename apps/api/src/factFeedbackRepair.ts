@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import type {Pool} from 'pg';
+import type {Pool,PoolClient} from 'pg';
 import {FactValueSchema} from '@topomare/rockingest-core';
 import {boundFactWorkspace} from './factWorkspace.js';
 import {evidenceHash} from './evidenceReviewStore.js';
@@ -18,7 +18,10 @@ export function exactRepairCoverage(keys:string[],output:{key:string}[]){
   if(output.length!==keys.length||new Set(output.map(item=>item.key)).size!==keys.length||output.some(item=>!keys.includes(item.key)))
     throw new Error('agent_feedback_target_mismatch');
 }
-export async function repairFactFeedback(pool:Pool,batchId:string,invoke:FeedbackAgent){
+export async function repairFactFeedback(pool:Pool,batchId:string,invoke:FeedbackAgent,hooks?:{
+  publish:<T>(operation:()=>Promise<T>)=>Promise<T>;
+  checkpoint:(client:PoolClient,keys:string[],complete:boolean)=>Promise<void>;
+}){
   const batch=(await pool.query('SELECT * FROM fact_feedback_batches WHERE id=$1',[batchId])).rows[0] as Row|undefined;
   if(!batch)return {state:'superseded'};
   const live=await boundFactWorkspace(pool,String(batch.source_id));
@@ -54,13 +57,15 @@ export async function repairFactFeedback(pool:Pool,batchId:string,invoke:Feedbac
       'Return JSON {results:[{key,supported,rationale}]} with every proposed key exactly once.',
       JSON.stringify({...context,corrections:proposed.corrections})].join('\n')});
     const checked=Verification.parse(JSON.parse(verification.text));exactRepairCoverage(keys,checked.results);
+    const publish=hooks?.publish??(async <T>(operation:()=>Promise<T>)=>operation());
+    const superseded=await publish(async()=>{
     const client=await pool.connect();
     try{
       await client.query('BEGIN');
       await client.query('SELECT id FROM source_documents WHERE id=$1 FOR UPDATE',[batch.source_document_id]);
       const current=await boundFactWorkspace(client,String(batch.source_id));
       const allowed=(await client.query('SELECT rockingest_cycle_allowed($1) AS allowed',[batch.ingestion_run_id])).rows[0]?.allowed;
-      if(current.runId!==batch.ingestion_run_id||!allowed){await client.query('ROLLBACK');return {state:'superseded'};}
+      if(current.runId!==batch.ingestion_run_id||!allowed){await client.query('ROLLBACK');return true;}
       for(const correction of proposed.corrections){
         const target=chunk.find(t=>`${t.subjectKey}/${t.field}`===correction.key)!;
         const fact=current.subjects.find(s=>s.key===target.subjectKey)?.facts.find(f=>f.field===target.field);
@@ -94,8 +99,12 @@ export async function repairFactFeedback(pool:Pool,batchId:string,invoke:Feedbac
           await client.query('INSERT INTO fact_feedback_patches(batch_id,parser_gap_cluster_id,rationale) VALUES($1,$2,$3)',[batchId,clusterId,patch.rationale]);
         }
       }
+      await hooks?.checkpoint(client,keys,start+12>=remaining.length);
       await client.query('COMMIT');
+      return false;
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+    });
+    if(superseded)return {state:'superseded'};
   }
   return {state:'completed',facts:targets.length};
 }

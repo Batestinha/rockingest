@@ -319,6 +319,16 @@ test('one source-only census retry supersedes its erroneous first census',()=>{
   assert.deepEqual(compareTopoPasses({...input,passes:[extraction,wrong,retry]}).issues,[]);
 });
 
+test('later targeted recovery selects current evidence without rewriting earlier passes',()=>{
+  const result=(census.output_json as any).result;
+  const wrong=pass('source_census',{...result,headings:['Incorrect heading']});
+  const earlier={...wrong,pass_kind:'discrepancy_retry',pass_number:2};
+  const recovered={...census,pass_kind:'discrepancy_retry',pass_number:4};
+  const retained=structuredClone(earlier);
+  assert.deepEqual(compareTopoPasses({...input,passes:[extraction,wrong,recovered,earlier]}).issues,[]);
+  assert.deepEqual(earlier,retained);
+});
+
 test('one retry cycle can replace extraction and census independently on the same page',()=>{
   const originalExtraction=(extraction.output_json as any).result;
   const originalCensus=(census.output_json as any).result;

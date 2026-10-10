@@ -96,7 +96,18 @@ const pinnedMigrationHashes = [
   ["072_fair_stage_dispatch.sql", "d9b1bc512469f6180177c55feb96d80084cb37c915ae379088d09febd7ad301c"],
   ["073_processing_stage_receipts.sql", "42564993b223243a26b3d2f5216b2dc0e1b1602122765ba62ada42e66b17c3f9"],
   ["074_runtime_review_units.sql", "2ae9a893ffb854850b5fd0d411fb6d9bb7c2ac3afcf3b147bc808fd5081f3218"],
-  ["075_preparation_claim_ownership.sql", "6f9cfbe724f6bc68606069c09c60c7e6adda2e4b4174a9a24b0616c3bf5de82c"]
+  ["075_preparation_claim_ownership.sql", "6f9cfbe724f6bc68606069c09c60c7e6adda2e4b4174a9a24b0616c3bf5de82c"],
+  ["076_durable_workflows.sql", "d3c63253d975881d7334bbb7b515e64b0f4ac2de4c7754e2db6b22dbe6df75dd"],
+  ["077_capture_workflows.sql", "39e74ee01869463013a3dbd7f18d1cd8e486fc7f4e5de866b34031e4117802f9"],
+  ["078_page_workflows.sql", "47e78939ed9720c56d2f28199c9c35c28e364318a9db7fda95ed5a966780aa9e"],
+  ["079_web_workflows.sql", "50d61858c044490f2007dc5b2af34f70501ef65de073f9c056ea3dda1397a1ef"],
+  ["080_review_workflows.sql", "d78fb67d01ed0dd00291e0253fa053c5bdcc81cd9e6c8512c60d6419fbf59bdf"],
+  ["081_evidence_workflows.sql", "0d838d4c6bbc365bfc971922ac6ebd28f2fdab7c09423361cde452a24d8e3ba8"],
+  ["082_workflow_completion.sql", "dee5d319a7f14a7fcbc16af7818562328458df1fd6c1ab8000e85afcc62bc1cb"],
+  ["083_topo_workflows.sql", "fd965fe8516b4efd2126267613e484774acd088d33a30d8efb6ebe00805f590e"],
+  ["084_auxiliary_workflows.sql", "a368648b32174f1fb4719a4871ccc156082ecc7fea793ffe7e3521f61f4a0f6e"],
+  ["085_workflow_registry.sql", "5755f092767f61c9019a7e26531f050cf63c2e61d32f07f2bb68b64e41b9ef03"],
+  ["086_workflow_dispatch.sql", "fc3bb127bbf0de341b990a77c89b5be4dfe983717f37ac43e5905dcc7844757a"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {

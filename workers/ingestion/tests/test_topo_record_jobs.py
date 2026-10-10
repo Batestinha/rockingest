@@ -62,7 +62,7 @@ class TopoRecordPassTest(unittest.TestCase):
                      patch("climbing_ingest_worker.topo_record_jobs.codex_child_process_config"),\
                      patch("climbing_ingest_worker.topo_record_jobs._run_codex_exec_locked",side_effect=inspect_call),\
                      self.assertRaisesRegex(TopoPassStageError,"stop before provider call"):
-                    _page_pass(conn,{"id":"job-1"},page,kind)
+                    _page_pass(conn,{"id":"job-1"},page,kind,owned=MagicMock())
 
     def test_web_semantic_recipe_requires_complete_typed_classification(self) -> None:
         value = {"observations":[],"imageRegions":[],"semantics":[{"sourceUnitKey":"a"*64,

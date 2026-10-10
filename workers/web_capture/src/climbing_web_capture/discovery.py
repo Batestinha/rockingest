@@ -144,8 +144,10 @@ def discover_sitemaps(
     max_sitemaps: int,
     max_depth: int,
     robots_for_url: Callable[[str], RobotsRules] | None = None,
+    on_incomplete: Callable[[str, str], None] | None = None,
 ) -> tuple[list[str], list[FetchResult], list[str]]:
     warnings: list[str] = []
+    incomplete=on_incomplete or (lambda reason,classification:None)
     initial = list(robots.sitemap_urls)
     if not initial:
         parsed = urlsplit(canonicalize_url(start_url))
@@ -179,6 +181,7 @@ def discover_sitemaps(
             sitemap_robots = rules_for(normalized)
         except (FetchError, UnsafeUrlError, ValueError) as error:
             warnings.append(f"Could not establish robots policy for sitemap {normalized}: {error}")
+            incomplete("sitemap_robots_unavailable","working")
             continue
         if not sitemap_robots.can_fetch(normalized):
             warnings.append(f"Skipped robots-disallowed sitemap {normalized}.")
@@ -193,10 +196,12 @@ def discover_sitemaps(
                 continue
             if not 200 <= result.status_code < 300:
                 warnings.append(f"Sitemap {normalized} returned HTTP {result.status_code}.")
+                incomplete("sitemap_http_error","working" if result.status_code==429 or result.status_code>=500 else "external")
                 continue
             document = parse_sitemap(result)
         except (FetchError, UnsafeUrlError, ValueError) as error:
             warnings.append(str(error))
+            incomplete("sitemap_capture_failed","working" if isinstance(error,FetchError) else "defective")
             continue
         documents.append(result)
         for page_url in document.page_urls:
@@ -214,7 +219,9 @@ def discover_sitemaps(
             queue.extend((value, depth + 1) for value in document.sitemap_urls)
         elif document.sitemap_urls:
             warnings.append(f"Sitemap depth limit reached at {normalized}.")
+            incomplete("sitemap_depth_limit","defective")
 
     if queue:
         warnings.append(f"Sitemap count limit ({max_sitemaps}) reached.")
+        incomplete("sitemap_count_limit","defective")
     return list(dict.fromkeys(page_urls)), documents, warnings

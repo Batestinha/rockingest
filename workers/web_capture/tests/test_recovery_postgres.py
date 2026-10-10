@@ -1,67 +1,33 @@
-"""Qualify native URL retry and checkpoint retention in an isolated database."""
-import os
+"""Capture retries retain one task, pinned settings and checkpoints past old attempt caps."""
 import unittest
-import uuid
-from contextlib import contextmanager
-from urllib.parse import urlsplit
-from unittest.mock import patch
-
 import psycopg
 from psycopg.rows import dict_row
+from capture_database_fixture import CaptureFixture,URL
 
-from climbing_web_capture.db import WebCaptureDatabase
-
-
-@unittest.skipUnless(os.getenv('WEB_CAPTURE_TEST_DATABASE_URL'), 'requires isolated PostgreSQL')
-class CaptureRecoveryTests(unittest.TestCase):
+@unittest.skipUnless(URL,'requires isolated migrated PostgreSQL')
+class CaptureRecoveryTests(CaptureFixture,unittest.TestCase):
     def test_failed_capture_resumes_the_same_pinned_checkpoint_after_cooldown(self):
-        url = os.environ['WEB_CAPTURE_TEST_DATABASE_URL']
-        self.assertEqual(urlsplit(url).path, '/rockingest_unattended_final')
-        self.assertEqual(os.environ.get('TOPO_QA_DISPOSABLE'), '1')
-        database = WebCaptureDatabase(url)
-        source, check = str(uuid.uuid4()), str(uuid.uuid4())
-        with psycopg.connect(url, row_factory=dict_row) as admin:
-            @contextmanager
-            def borrowed_connection():
-                yield admin
-            # Every worker transaction is a native savepoint within one outer
-            # fixture transaction. Immutable provenance rolls back as a whole.
-            borrowed = patch.object(database, 'connect', side_effect=borrowed_connection)
-            borrowed.start()
-            try:
-                admin.execute("""INSERT INTO web_sources(id,display_name,start_url,normalized_url,check_interval_minutes)
-                  VALUES(%s,'Isolated retry fixture',%s,%s,43200)""", [source, f'https://retry.example.invalid/{source}', f'https://retry.example.invalid/{source}'])
-                admin.execute("""INSERT INTO web_source_checks(id,web_source_id,trigger_kind,settings_snapshot_json)
-                  VALUES(%s,%s,'initial','{"startUrl":"https://retry.example.invalid/pinned","crawlConfig":{"maxPages":5}}')""", [check, source])
-                job = database.claim_next_check('foreground')
-                self.assertEqual(job.check_id, check)
-                checkpoint = {'pages': [], 'remaining': ['https://retry.example.invalid/remaining']}
-                database.save_checkpoint(job, checkpoint)
-                database.fail_check(job, RuntimeError('Isolated temporary capture outage'))
-                self.assertTrue(admin.execute("""SELECT next_check_at<=now()+interval '24 hours'
-                  AS bounded FROM web_sources WHERE id=%s""", [source]).fetchone()['bounded'])
-                database.enqueue_due_checks()
-                self.assertIsNone(database.next_runnable_check_id('foreground'), 'Cooldown prevents a busy retry loop')
-                admin.execute("UPDATE web_source_checks SET completed_at=now()-interval '25 hours' WHERE id=%s", [check])
-                admin.execute("UPDATE web_sources SET monitoring_status='paused' WHERE id=%s", [source])
-                database.enqueue_due_checks()
-                self.assertEqual(admin.execute('SELECT status FROM web_source_checks WHERE id=%s', [check]).fetchone()['status'], 'failed')
-                admin.execute("""UPDATE web_sources SET monitoring_status='active', crawl_config_json='{"maxPages":1}',
-                  next_check_at=now()+interval '30 days' WHERE id=%s""", [source])
-                database.enqueue_due_checks()
-                retry = database.claim_next_check('foreground')
-                self.assertEqual(retry.check_id, check)
-                self.assertEqual(retry.start_url, 'https://retry.example.invalid/pinned')
-                self.assertEqual(retry.crawl_config, {'maxPages': 5})
-                self.assertEqual(retry.attempt_count, 1)
-                self.assertEqual(database.load_checkpoint(retry), checkpoint)
-                # An expired final lease receives the same bounded cooldown.
-                admin.execute("""UPDATE web_source_checks SET attempt_count=3, lease_expires_at=now()-interval '1 hour'
-                  WHERE id=%s""", [check])
-                self.assertIsNone(database.claim_next_check('foreground'))
-                self.assertEqual(admin.execute('SELECT status FROM web_source_checks WHERE id=%s', [check]).fetchone()['status'], 'failed')
-                self.assertTrue(admin.execute("""SELECT next_check_at<=now()+interval '24 hours'
-                  AS bounded FROM web_sources WHERE id=%s""", [source]).fetchone()['bounded'])
-            finally:
-                borrowed.stop()
-                admin.rollback()
+        source,check=self.intake(settings={'startUrl':'https://capture.example.invalid/pinned','crawlConfig':{'maxPages':5}})
+        job=self.database.claim_next_check('foreground')
+        checkpoint={'pages':[],'queue':['https://capture.example.invalid/remaining']}
+        self.database.save_checkpoint(job,checkpoint)
+        for attempt in range(1,5):
+            self.assertEqual(job.attempt_count,attempt)
+            self.database.fail_check(job,RuntimeError('Isolated temporary capture outage'))
+            self.database.release_workflow_claim()
+            self.assertIsNone(self.database.next_runnable_check_id('foreground'),'Retry delay prevents a busy loop')
+            with psycopg.connect(URL,row_factory=dict_row) as conn:
+                conn.execute("UPDATE workflow_tasks SET available_at=now() WHERE id=%s",[check['workflow_task_id']])
+                conn.execute("UPDATE web_sources SET monitoring_status='paused' WHERE id=%s",[source])
+            self.assertIsNone(self.database.next_runnable_check_id('foreground'))
+            with psycopg.connect(URL) as conn:
+                conn.execute("""UPDATE web_sources SET monitoring_status='active',crawl_config_json='{"maxPages":1}',
+                  next_check_at=now()+interval '30 days' WHERE id=%s""",[source])
+            job=self.database.claim_next_check('foreground')
+            self.assertEqual(job.check_id,str(check['id']))
+            self.assertEqual(job.start_url,'https://capture.example.invalid/pinned')
+            self.assertEqual(job.crawl_config,{'maxPages':5});self.assertEqual(self.database.load_checkpoint(job),checkpoint)
+        self.assertEqual(job.attempt_count,5)
+        with psycopg.connect(URL,row_factory=dict_row) as conn:
+            self.assertEqual(conn.execute('SELECT count(*) AS n FROM web_source_checks WHERE web_source_id=%s',[source]).fetchone()['n'],1)
+            self.assertEqual(conn.execute('SELECT count(*) AS n FROM workflow_attempts WHERE task_id=%s',[check['workflow_task_id']]).fetchone()['n'],5)

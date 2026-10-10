@@ -161,6 +161,72 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(result.pages[0].screenshot_sha256,first['screenshot_sha256'])
         self.assertFalse(any(str(request.url)=='https://guide.example/' for request in self.site.requests))
 
+    def test_transient_http_failure_remains_in_frontier_and_recovers_without_recapturing_good_pages(self):
+        unavailable=True
+        def site(request):
+            if unavailable and request.url.path=='/page/2':
+                self.site.requests.append(request)
+                return httpx.Response(503,headers={'Content-Type':'text/plain'},content=b'temporary upstream failure')
+            return self.site(request)
+        self.client.close()
+        self.client=httpx.Client(transport=httpx.MockTransport(site),follow_redirects=False)
+        progress={}
+        with self.assertRaises(CaptureYield) as interrupted:
+            self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertEqual(interrupted.exception.retry_seconds,60)
+        self.assertEqual(interrupted.exception.classification,'working')
+        self.assertIn('https://guide.example/page/2',progress['value']['queue'])
+        self.assertNotIn('https://guide.example/page/2',progress['value']['visited'])
+        self.assertEqual(len(progress['value']['pages']),1)
+        unavailable=False
+        self.site.requests.clear()
+        result=self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertEqual(result.status,'completed')
+        self.assertEqual(len(result.pages),2)
+        self.assertFalse(any(request.url.path=='/' for request in self.site.requests))
+
+    def test_failed_sitemap_cannot_seal_and_newly_discovered_pages_join_saved_frontier(self):
+        unavailable=True
+        def site(request):
+            if request.url.path=='/pages.xml':
+                if unavailable:
+                    return httpx.Response(503,content=b'temporary discovery outage')
+                return httpx.Response(200,headers={'Content-Type':'application/xml'},content=b'<urlset><url><loc>https://guide.example/only-in-sitemap</loc></url></urlset>')
+            if request.url.path=='/only-in-sitemap':
+                return httpx.Response(200,headers={'Content-Type':'text/html'},content=b'<main><h1>Climbing sector</h1></main>')
+            return self.site(request)
+        self.client.close()
+        self.client=httpx.Client(transport=httpx.MockTransport(site),follow_redirects=False)
+        progress={}
+        with self.assertRaises(CaptureYield) as interrupted:
+            self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertEqual(interrupted.exception.classification,'working')
+        self.assertEqual(len(progress['value']['pages']),2)
+        unavailable=False
+        self.site.requests.clear()
+        result=self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertEqual(result.status,'completed')
+        self.assertEqual(len(result.pages),3)
+        self.assertIn('https://guide.example/only-in-sitemap',[p.normalized_url for p in result.pages])
+        self.assertFalse(any(request.url.path=='/' for request in self.site.requests))
+
+    def test_rendering_failure_is_defective_retry_work_and_cannot_seal_discovery(self):
+        from unittest.mock import patch
+        from climbing_web_capture.visual_evidence import render
+        def render_page(page,store):
+            if page.normalized_url.endswith('/page/2'):
+                raise ValueError('injected layout failure')
+            return render(page,store)
+        progress={}
+        with patch('climbing_web_capture.visual_evidence.render',side_effect=render_page):
+            with self.assertRaises(CaptureYield) as interrupted:
+                self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertEqual(interrupted.exception.classification,'defective')
+        self.assertEqual(progress['value']['queue'],['https://guide.example/page/2'])
+        result=self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertEqual(result.status,'completed')
+        self.assertEqual(len(result.pages),2)
+
     def test_corrupt_checkpoint_is_recaptured_without_accepting_substituted_evidence(self):
         progress={};times=iter([0.0,61.0])
         with self.assertRaises(CaptureYield):self.checkpoint_engine(progress,lambda:next(times)).capture(self.job,[])
@@ -246,7 +312,7 @@ class CaptureTests(unittest.TestCase):
         result = self.engine.capture(self.job, [])
 
         self.assertTrue(result.changed)
-        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.status, "completed")
         self.assertTrue(any("Referenced asset host is not explicitly allowed" in warning
                             for warning in result.warnings))
         self.assertEqual([page.normalized_url for page in result.pages], [
@@ -424,16 +490,14 @@ class CaptureTests(unittest.TestCase):
             }
         )
 
-        result = self.engine.capture(job, [])
-
-        self.assertTrue(any("robots-disallowed" in warning for warning in result.pages[0].warnings))
-        self.assertTrue(
-            any(
-                result.pages[0].normalized_url in warning and "robots-disallowed" in warning
-                for warning in result.warnings
-            ),
-            result.warnings,
-        )
+        progress={}
+        with self.assertRaises(CaptureYield) as stopped:
+            self.checkpoint_engine(progress,lambda:0.0).capture(job,[])
+        self.assertEqual(stopped.exception.classification,'external')
+        self.assertTrue(any('https://guide.example/' in warning and 'robots-disallowed' in warning
+                            for warning in progress['value']['warnings']))
+        self.assertIn('https://guide.example/',progress['value']['queue'])
+        self.assertNotIn('https://guide.example/',progress['value']['visited'])
 
     def test_explicit_rfc_unavailable_asset_robots_allows_403(self) -> None:
         self.site.deny_cdn_robots = True

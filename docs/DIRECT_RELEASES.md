@@ -67,7 +67,7 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 074.
+The recovery verifier accepts exact supported migration prefixes through 086.
 Migrations 073–074 retain PDF processing checkpoints and immutable review units.
 Deploy their backup reference/restore checks in the database recovery image
 together with the API, web, ingestion and automation changes. Apply the host's
@@ -89,6 +89,32 @@ the original deployment and promotion evidence remain immutable after rollback.
 Migration 057 lets two agreeing native passes retain visible labels from an
 exact captured web asset when those labels cannot be linked to the page's route
 rows. The observation creates no route fact and carries no approval authority.
+
+### Durable workflow cutover
+
+Deploy the schema, restricted access policy and changed worker/API/UI images
+together after the full native qualification suite passes. Include the database
+recovery image because its supported migration and restore checks changed.
+Keep the configured memory reservations, host reserve and other applications'
+scheduler participation throughout qualification.
+
+Retained sources are reprocessed with `apps/api/dist/run-workflow-cutover.js`
+inside the API container. Supply a private manifest containing `cutoverId` (a
+stable UUID), `captureIds` (original root PDF capture UUIDs) and `webSourceIds`
+(original website UUIDs). `plan /path/to/manifest.json` verifies exact retained
+bytes and reports the proposed fresh runs. `execute /path/to/manifest.json`
+requires global automation to be paused. Use the same manifest to recover an
+uncertain acknowledgement; identifiers are deterministic and replay does not
+create duplicate work.
+
+Execution supersedes previous active workflows, fences their workers and starts
+fresh runs from the same immutable originals and website settings. It preserves
+credentials, evidence, approvals, original acceptance timestamps and historical
+metrics. Do not wipe source data for this cutover. Record deployment/outage
+intervals, resume automation, and collect the fresh run's real/active durations,
+durable processing rates and classified interruptions separately from the
+retained historical measurements. Only actual pauses and downtime are excluded
+from active duration.
 
 Commission one distinct approved-delivery transport secret privately into the
 Rockingest API and RockDB API secret files. Rockingest consumes its root:62005

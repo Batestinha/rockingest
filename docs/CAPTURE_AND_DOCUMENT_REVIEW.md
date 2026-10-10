@@ -54,6 +54,39 @@ retain their original human approvals and authorization contracts.
 
 ## Current workflow
 
+Migrations 076–086 introduce the durable source workflow. PostgreSQL owns each
+source run's tasks, dependencies, attempts, retries and completion barrier. The
+native admission probe and source progress response read the same workflow
+views. Capture, extraction, page evidence, model review, correction verification,
+source verification and configured source-copy transfer execute as bounded tasks.
+The API coordinator only registers due intake and advances bounded completion
+and transfer steps; it does not run model passes or PDF conversion.
+
+An executor holds a session guard and an expiring token tied to the run's epoch.
+Outputs, durable checkpoints, successor tasks and completion commit together.
+Lost executors release their session guards; reconciliation makes their existing
+tasks eligible again. A pause or cancellation fences previous owners. Retries
+retain the same task and append attempts, without an operational attempt cap.
+A heartbeat renews ownership but never advances the progress counter.
+
+“Automated work complete” requires closed discovery, all accepted child sources
+completed, validated page coverage and evidence, source verification, and zero
+remaining automatic tasks. Human fact decisions remain separate. Child sources
+are displayed under their parent, and their checkpoints cannot refresh the
+parent source's stalled extraction or verification stage.
+
+Progress includes captured/extracted/checked/presented pages, ready facts,
+remaining and runnable tasks, immutable work checkpoints, explicit blockers and
+classified interruptions. Timing preserves original acceptance and separately
+reports the current run's real and active elapsed time. Active time excludes
+the union of recorded pauses and actual downtime; provider cooldowns, resource
+waits and recovery attempts count as active time. Historical active time is not
+invented for periods without observations.
+
+These are implementation invariants, not a release qualification receipt. The
+six independent native cases, their failure controls and retained-source live
+verification remain required before starting another soak.
+
 The current workspace has Sources and Settings. Source intake accepts mixed
 files and URLs with Add and process. Sources are grouped by:
 

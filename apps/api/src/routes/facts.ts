@@ -17,9 +17,9 @@ const Reads=new CoalescedJsonReader();
 const Query=z.object({q:z.string().trim().max(200).default(''),limit:z.coerce.number().int().min(1).max(100).default(30),
   offset:z.coerce.number().int().nonnegative().default(0)}).strict();
 
-export function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>,withProgress:true,withImageProgress?:boolean,withStageProgress?:boolean):Promise<z.infer<typeof SourceOverviewV2Schema>>;
+export function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>,withProgress:true,withImageProgress?:boolean,withStageProgress?:boolean,withWorkflowProgress?:boolean):Promise<z.infer<typeof SourceOverviewV2Schema>>;
 export function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>,withProgress?:false):Promise<z.infer<typeof SourceOverviewSchema>>;
-export async function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>,withProgress=false,withImageProgress=false,withStageProgress=false){
+export async function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>,withProgress=false,withImageProgress=false,withStageProgress=false,withWorkflowProgress=false){
   const rows=(await client.query(`WITH discovered AS(
     SELECT d.id,'file' AS kind,COALESCE(l.display_name,d.original_filename) AS name,
       origin.data->>'sourceUrl' AS url,d.created_at,parent.id AS parent_id,origin.data->>'pageUrl' AS origin_page_url
@@ -66,6 +66,9 @@ export async function sourceOverview(client:EvidenceClient,input:z.infer<typeof 
     // to additive image details without invalidating those open browser tabs.
     if(!withImageProgress)delete item.progress.sourceImages;
     if(!withStageProgress){delete item.progress.stageProgress;delete item.progress.admission;}
+    const authoritative=Boolean(item.progress.workflow);
+    if(!withWorkflowProgress)delete item.progress.workflow;
+    if(authoritative)continue;
     const children=items.filter(child=>child.parentSourceId===item.sourceId);
     const complete=children.filter(child=>child.progress?.automatedComplete).length;
     item.progress.linkedSources={total:children.length,complete};
@@ -91,9 +94,9 @@ export async function registerFactRoutes(app:FastifyInstance,platform:TopomareBr
     return reply.type('application/json').send(await Reads.read(`overview:${JSON.stringify(query)}`,()=>sourceOverview(pool,query)));
   }));
   app.get('/api/internal/sources-overview/v2',authorized('read',false,async(request,reply)=>{
-    const {imageProgress,stageProgress,...query}=Query.extend({imageProgress:z.literal('1').optional(),stageProgress:z.literal('1').optional()}).parse(request.query);
-    return reply.type('application/json').send(await Reads.read(`overview:v2:${imageProgress??'0'}:${stageProgress??'0'}:${JSON.stringify(query)}`,
-      ()=>sourceOverview(pool,query,true,imageProgress==='1',stageProgress==='1')));
+    const {imageProgress,stageProgress,workflowProgress,...query}=Query.extend({imageProgress:z.literal('1').optional(),stageProgress:z.literal('1').optional(),workflowProgress:z.literal('1').optional()}).parse(request.query);
+    return reply.type('application/json').send(await Reads.read(`overview:v2:${imageProgress??'0'}:${stageProgress??'0'}:${workflowProgress??'0'}:${JSON.stringify(query)}`,
+      ()=>sourceOverview(pool,query,true,imageProgress==='1',stageProgress==='1',workflowProgress==='1')));
   }));
   app.get('/api/internal/sources/:id/facts',authorized('read',false,async(request,reply)=>{
     const {id}=Params.parse(request.params),query=z.object({documentId:z.string().uuid().optional()}).strict().parse(request.query);

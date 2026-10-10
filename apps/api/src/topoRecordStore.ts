@@ -6,7 +6,7 @@ import { documentSource } from './documentReview.js';
 import { openStorageFileInsideRoot } from './routes/documents.js';
 import { storageConfig } from './storageConfig.js';
 import { TopoExportArtifactSchema } from '@topomare/rockingest-core';
-import { enumerateTopoUnits, extractTopoRecords, independentlyVerifiedPageHashes, pageRecordsSha256, topoPdfLayout, verifyTopoRecords, type TopoIssue, type TopoPage } from './topoRecords.js';
+import { automaticTopoIssues, enumerateTopoUnits, extractTopoRecords, independentlyVerifiedPageHashes, pageRecordsSha256, topoPdfLayout, verifyTopoRecords, type TopoIssue, type TopoPage } from './topoRecords.js';
 import {citedImageLabelLinked,citedPrintedRouteLabelLinked,compareTopoPasses,planTopoDiscrepancyRetry,
   type TopoModelPass,type TopoImageAssessment} from './topoSourceVerifier.js';
 import {webSourceContext} from './webSourceContextStore.js';
@@ -255,7 +255,7 @@ export async function enqueueUnattendedTopoOnce(database:import('./evidenceRevie
   }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
 }
 
-/** Called by the API coordinator only after both immutable passes exist for every page. */
+/** Called by the admitted finalizer after the immutable model passes exist. */
 export async function materializeTopoJob(client:EvidenceClient,job:Row) {
   if((await client.query(`SELECT 1 FROM topo_record_jobs WHERE ingestion_run_id=$1
     AND (created_at,id)>(SELECT created_at,id FROM topo_record_jobs WHERE id=$2) LIMIT 1`,
@@ -283,13 +283,6 @@ export async function materializeTopoJob(client:EvidenceClient,job:Row) {
     passes,sourceEvidenceSha256:current.sourceEvidenceSha256,inventorySha256:job.inventory_sha256,
     sourceSha256:current.source.sha256,runSha256:current.runEvidenceSha256,
     imageSha256ByPage:current.imageSha256ByPage as Record<string,string>});
-  const retryPlan=planTopoDiscrepancyRetry(comparison.issues,units);
-  if(retryPlan.length&&Number(job.discrepancy_retry_count)===0&&Number(job.attempt_count)<4) {
-    await client.query(`UPDATE topo_record_jobs SET state='queued',discrepancy_retry_count=1,
-      input_json=input_json || jsonb_build_object('retryPlan',$2::jsonb),
-      next_retry_at=now(),updated_at=now() WHERE id=$1`,[job.id,JSON.stringify(retryPlan)]);
-    return null;
-  }
   const records=comparison.records;
   const independentReceipt={schemaVersion:1,jobId:job.id,sourceEvidenceSha256:current.sourceEvidenceSha256,
     sourceSha256:current.source.sha256,runSha256:current.runEvidenceSha256,
@@ -302,6 +295,16 @@ export async function materializeTopoJob(client:EvidenceClient,job:Row) {
     verifiedPageRecordHashes:independentlyVerifiedPageHashes(units,records,independentReceipt),
     externalIssues:comparison.issues,assessedPageImages:comparison.assessments.filter(a=>a.decision!=='unresolved').map(a=>a.pageId),
     confirmedEmptyPageIds:comparison.confirmedEmptyPageIds});
+  const automaticIssues=automaticTopoIssues(receipt);
+  if(automaticIssues.length){
+    const retryPlan=planTopoDiscrepancyRetry(automaticIssues,units);
+    if(!retryPlan.length)throw new EvidenceReviewError(409,'topo_automatic_verification_incomplete',
+      'Source verification still requires automatic recovery: '+[...new Set(automaticIssues.map(issue=>issue.code))].join(', '));
+    await client.query(`UPDATE topo_record_jobs SET state='queued',discrepancy_retry_count=discrepancy_retry_count+1,
+      input_json=input_json || jsonb_build_object('retryPlan',$2::jsonb,'verificationIssues',$3::jsonb),
+      next_retry_at=now(),updated_at=now() WHERE id=$1`,[job.id,JSON.stringify(retryPlan),JSON.stringify(automaticIssues)]);
+    return null;
+  }
   await client.query(`INSERT INTO topo_source_checks(job_id,source_evidence_sha256,source_sha256,
     run_sha256,inventory_sha256,records_sha256,census_sha256,issues)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,

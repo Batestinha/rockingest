@@ -13,22 +13,12 @@ from climbing_ingest_worker.capture_preparation import next_preparation, process
 
 @unittest.skipUnless(queue.URL, 'requires isolated stale queue database')
 class InterruptedPreparationTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        queue.CaptureQueueTest.setUpClass.__func__(cls)
-        with cls.db.connect() as conn:
-            conn.execute("""ALTER TABLE source_captures ADD COLUMN input_sha256 text, ADD COLUMN media_type text;
-                ALTER TABLE capture_preparation_jobs ADD COLUMN phase text;
-                CREATE TABLE processing_checkpoints(resource_type text,resource_id uuid,phase text,state text,
-                    evidence jsonb,created_at timestamptz DEFAULT now());""")
-    @classmethod
-    def tearDownClass(cls):
-        queue.CaptureQueueTest.tearDownClass.__func__(cls)
-    setUp = queue.CaptureQueueTest.setUp
-    capture = queue.CaptureQueueTest.capture
+    setUp=queue.CaptureQueueTest.setUp
+    tearDown=queue.CaptureQueueTest.tearDown
+    capture=queue.CaptureQueueTest.capture
 
     def interrupted_claim(self):
-        _, job = self.capture(state='queued',job_state='queued')
+        _, row, _ = self.capture();job=row['id']
         context=multiprocessing.get_context('fork')
         reader,writer=context.Pipe(duplex=False)
         def claim():
@@ -55,7 +45,7 @@ class InterruptedPreparationTest(unittest.TestCase):
         return job,child
 
     def test_graceful_executor_cleanup_preserves_the_interrupted_sources_next_turn(self):
-        _, older=self.capture(state='preparing',job_state='queued')
+        _, old, _=self.capture();older=old['id']
         with self.db.connect() as conn:
             conn.execute("UPDATE capture_preparation_jobs SET last_dispatched_at=now()-interval '10 minutes' WHERE id=%s",[older])
         job,child=self.interrupted_claim()
@@ -65,20 +55,15 @@ class InterruptedPreparationTest(unittest.TestCase):
         with self.db.connect() as conn:
             row=conn.execute('SELECT state,lease_token,lease_expires_at FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()
         self.assertEqual(row,{'state':'queued','lease_token':None,'lease_expires_at':None})
-        self.assertEqual(next_preparation(self.db),str(job),
-            'Executor cleanup must not send the interrupted source behind a fresh round of other captures')
+        self.assertEqual(next_preparation(self.db),str(older),'A recovered source must rotate with other sources')
+        with self.db.connect() as conn:
+            task=conn.execute('SELECT t.state,t.reason FROM workflow_tasks t JOIN capture_preparation_jobs j ON j.workflow_task_id=t.id WHERE j.id=%s',[job]).fetchone()
+            self.assertEqual(task,{'state':'ready','reason':'worker_interrupted'})
 
     def test_normal_checkpoint_yield_consumes_recovery_precedence(self):
-        _, older=self.capture(state='preparing',job_state='queued')
-        capture,job=self.capture(state='queued',job_state='queued')
-        temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
-        root=Path(temporary.name);received=root/'captures'/str(capture)/'received'
-        received.parent.mkdir(parents=True);received.write_bytes(b'bounded queue test input')
-        with self.db.connect() as conn:
-            conn.execute("UPDATE capture_preparation_jobs SET last_dispatched_at=now()-interval '10 minutes' WHERE id=%s",[older])
-            conn.execute("UPDATE capture_preparation_jobs SET checkpoint=checkpoint||'{\"resumeAfterInterruption\":true}'::jsonb WHERE id=%s",[job])
-            conn.execute('UPDATE source_captures SET received_path=%s,input_sha256=%s,media_type=%s WHERE id=%s',
-                [str(received),hashlib.sha256(received.read_bytes()).hexdigest(),'application/pdf',capture])
+        _, old, _=self.capture();older=old['id']
+        capture,row,received=self.capture();job=row['id']
+        root=self.root
         def yielded(command,*,scratch,progress):
             (scratch/'result.json').write_text(json.dumps({'yielded':True}))
         with patch('climbing_ingest_worker.capture_preparation.run_offline',side_effect=yielded):

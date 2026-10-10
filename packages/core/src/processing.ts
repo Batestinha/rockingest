@@ -133,6 +133,14 @@ export const SourceOverviewSchema=z.object({items:z.array(z.object({sourceId:z.s
   total:z.number().int(),pollAfterMs:z.number().int()}).strict();
 const PageCountSchema=z.object({completed:z.number().int().nonnegative(),total:z.number().int().nonnegative().nullable()}).strict();
 export const SourceProgressSchema=z.object({
+  workflow:z.object({runId:z.string().uuid(),state:z.enum(['active','suspended','completed','superseded']),
+    discoveryClosed:z.boolean(),acceptedAt:z.string().datetime({offset:true}),startedAt:z.string().datetime({offset:true}),
+    completedAt:z.string().datetime({offset:true}).nullable(),remainingTasks:z.number().int().nonnegative(),
+    readyTasks:z.number().int().nonnegative(),runningTasks:z.number().int().nonnegative(),
+    timing:z.object({originalRealSeconds:z.number().nonnegative(),runRealSeconds:z.number().nonnegative(),
+      runActiveSeconds:z.number().nonnegative(),excludedSeconds:z.number().nonnegative()}).strict().optional(),
+    interruptions:z.object({working:z.number().int().nonnegative(),defective:z.number().int().nonnegative(),
+      external:z.number().int().nonnegative()}).strict()}).strict().optional(),
   capture:z.object({state:z.enum(['queued','capturing','preparing','complete','failed']),
     pages:z.number().int().nonnegative().nullable(),totalPages:z.number().int().nonnegative().nullable(),
     discoveredPages:z.number().int().nonnegative().nullable(),bytesReceived:z.number().nonnegative().nullable()}).strict(),
