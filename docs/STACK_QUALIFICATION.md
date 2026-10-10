@@ -182,6 +182,8 @@ in a fresh process, so PDF assembly does not retain the OCR models in memory.
 Assembly preserves already-admitted narrow glyphs that the renderer's generic
 OCR heuristic would otherwise drop. Native conversion tests require exact
 characters and unchanged page pixels; other OCR inputs retain the heuristic.
+Known PDF page totals remain visible during validation by reading the immutable
+preparation receipt for the same input and recipe, without claiming preparation is complete.
 Failed text layers become eligible once after an assembly-version change.
 Qualify preparation, assembly and extraction against the retained corpus before changing the
 live host profile. `tests/e2e/pdf_stage_qualification.py` checks all 98 pages

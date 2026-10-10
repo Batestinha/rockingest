@@ -6,6 +6,41 @@ import type {FactWorkspace} from '@topomare/rockingest-core';
 import {sourceProgress} from './sourceProgress.js';
 
 const url=process.env.SOURCE_PROGRESS_TEST_DATABASE_URL;
+test('PDF validation retains the page total from the same immutable preparation receipt', {skip:!url},async()=>{
+  assert.equal(new URL(url!).pathname,'/rockingest_soak_test');
+  assert.equal(process.env.TOPO_QA_DISPOSABLE,'1');
+  const db=new pg.Client({connectionString:url});await db.connect();await db.query('BEGIN');
+  try{
+    const capture=randomUUID(),hash=capture.replaceAll('-','').repeat(2),recipe='progress-count-fixture';
+    await db.query(`INSERT INTO source_captures(id,filename,media_type,input_sha256,size_bytes,received_path,state)
+      VALUES($1,'Preparation handoff.pdf','application/pdf',$2,100,$3,'preparing')`,[capture,hash,'/isolated/'+capture]);
+    const job=(await db.query(`INSERT INTO capture_preparation_jobs(capture_id,attempt,state,phase,recipe_version,checkpoint)
+      VALUES($1,1,'running','cleaning_existing_ocr',$2,'{"completedPages":8,"totalPages":8}') RETURNING id`,[capture,recipe])).rows[0].id;
+    const workspace={sourceId:capture,documentId:null,runId:null,processing:true,activity:'Preparing source',subjects:[]} as unknown as FactWorkspace;
+    const read=()=>sourceProgress(db,workspace,'file');
+    assert.deepEqual((await read()).extraction,{completed:0,total:8});
+    async function receipt(inputSha256=hash,recipeVersion=recipe,state='completed',totalPages=8){
+      await db.query(`INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
+        VALUES('capture',$1,'cleaning_existing_ocr',$2,$3)`,[capture,state,
+      JSON.stringify({inputSha256,recipeVersion,completedPages:8,totalPages})]);
+    }
+    await receipt();
+    await db.query(`UPDATE capture_preparation_jobs SET phase='validation',checkpoint='{}' WHERE id=$1`,[job]);
+    // Later, unrelated or failed evidence must not replace this capture's known total.
+    await receipt('f'.repeat(64),recipe,'completed',99);
+    await receipt(hash,'another-recipe','completed',99);
+    await receipt(hash,recipe,'failed',99);
+    const validating=await read();
+    assert.equal(validating.capture.pages,8);
+    assert.equal(validating.capture.totalPages,null,'Validation has not finished preparation');
+    assert.deepEqual(validating.extraction,{completed:0,total:8});
+    assert.equal(validating.remaining.find(row=>row.stage==='Pages to extract')?.count,8);
+    assert.equal(validating.automatedComplete,false);
+    await db.query(`UPDATE capture_preparation_jobs SET recipe_version='unobserved-recipe' WHERE id=$1`,[job]);
+    assert.equal((await read()).extraction.total,null,'An unobserved recipe must not invent its page count');
+  }finally{await db.query('ROLLBACK');await db.end();}
+});
+
 test('durable image checkpoints advance progress without completing the current page; heartbeats and other runs do not',
   {skip:!url},async()=>{
   assert.equal(new URL(url!).pathname,'/rockingest_soak_test');

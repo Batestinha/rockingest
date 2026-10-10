@@ -140,7 +140,11 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
   const row:Row=(await client.query(`SELECT r.status AS run_status,r.page_count AS expected_pages,cycle.state AS cycle_state,
     c.state AS capture_state,c.size_bytes,j.state AS preparation_state,j.error_code AS preparation_error,
     j.state='running' AND j.lease_expires_at>now() AS preparation_active,
-    j.checkpoint->>'totalPages' AS preparation_total,
+    COALESCE(j.checkpoint->>'totalPages',(SELECT evidence->>'totalPages' FROM processing_checkpoints
+      WHERE resource_type='capture' AND resource_id=c.id AND state='completed'
+        AND evidence->>'inputSha256'=c.input_sha256 AND evidence->>'recipeVersion'=j.recipe_version
+        AND evidence->>'totalPages' ~ '^[1-9][0-9]*$'
+      ORDER BY created_at DESC,id DESC LIMIT 1)) AS preparation_total,
     (SELECT jsonb_array_length(page_mapping) FROM source_cleanup_receipts WHERE source_document_id=$2 ORDER BY created_at DESC LIMIT 1) AS prepared_pages,
     w.monitoring_status,s.id AS snapshot_id,s.status AS snapshot_status,s.page_count AS snapshot_pages,k.status AS check_status,
     jsonb_array_length(cp.checkpoint_json->'pages') AS captured_pages,jsonb_array_length(cp.checkpoint_json->'queue') AS queued_pages,
