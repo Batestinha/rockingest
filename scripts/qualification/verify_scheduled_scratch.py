@@ -21,6 +21,12 @@ class ScheduledScratchTest(unittest.TestCase):
             scheduler = ScheduledStack.__new__(ScheduledStack)
             scheduler.source = Path('/app')
             scheduler.root = root / 'scheduler'
+            scheduler.slices = {'heavy': 'private-heavy.slice', 'light': 'private-light.slice'}
+            # This boundary checks scratch substitution. Native qualification
+            # separately verifies the actual lane profile and kernel cgroups.
+            scheduler.profile = {'resources': {'heavyWork': {'jobs': {
+                name: {'service': name, 'lane': 'light' if name == 'web-capture' else 'heavy'}
+                for name in [*PRODUCTION['services'], 'terrain-detector-worker']}}}}
             scheduler.stack = SimpleNamespace(name='isolated-scratch-contract', scratch=root, base_env={},
                 args=SimpleNamespace(worker_image='fixture/worker', capture_image='fixture/capture',
                     automation_image='fixture/automation', tests_image='fixture/tests'))
