@@ -27,7 +27,8 @@ PREPARATION_CURRENT_SQL = """EXISTS(
       WHERE newer.capture_id=j.capture_id
         AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))"""
 
-PREPARATION_RUNNABLE_SQL = f"""(state='queued' OR (state='running' AND lease_expires_at<now()) OR
+PREPARATION_RUNNABLE_SQL = f"""(state='queued' OR (state='running' AND
+    NOT rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at)) OR
     (state='failed' AND (completed_at<=now()-interval '24 hours' OR
       (error_code='pdf_invalid' AND checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM '{PDF_SYNTAX_REPAIR_VERSION}') OR
       (error_code IN('pdf_unsupported_text_layer','pdf_adopted_text_missing') AND
@@ -78,7 +79,7 @@ def next_preparation(db):
         row = conn.execute(f"""SELECT j.id FROM capture_preparation_jobs j WHERE rockingest_automation_allowed()
             AND {PREPARATION_CURRENT_SQL}
             AND {PREPARATION_RUNNABLE_SQL}
-            ORDER BY last_dispatched_at ASC NULLS FIRST,created_at,id LIMIT 1""").fetchone()
+            ORDER BY (state='running') DESC,last_dispatched_at ASC NULLS FIRST,created_at,id LIMIT 1""").fetchone()
         return str(row['id']) if row else None
 
 
@@ -133,18 +134,34 @@ def delete_replaced_inputs(db, storage_dir: Path):
 
 
 def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int = 780):
-    from psycopg.types.json import Jsonb
     token = str(uuid.uuid4())
-    # A killed executor cannot release its claim. Keep heartbeat protection
-    # within the bounded quantum plus the native executor's shutdown grace,
-    # instead of hiding a two-minute job for another fifteen minutes.
+    # This session owns only this attempt's token. A replacement can acquire its
+    # own guard without making the abandoned token appear live again.
+    with db.connect() as owner:
+        acquired = owner.execute("""SELECT pg_try_advisory_lock(
+            hashtext('rockingest-preparation-claim'),hashtext(%s::uuid::text)) AS acquired""", [token]).fetchone()['acquired']
+        owner.commit()
+        if not acquired:
+            return
+        try:
+            return _process_preparation(db, job_id, storage_dir, quantum_seconds=quantum_seconds, token=token)
+        finally:
+            owner.execute("""SELECT pg_advisory_unlock(
+                hashtext('rockingest-preparation-claim'),hashtext(%s::uuid::text))""", [token])
+
+
+def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int, token: str):
+    from psycopg.types.json import Jsonb
+    # Retain the bounded heartbeat timestamp for diagnostics and compatibility;
+    # the session guard is the liveness authority for this new claim.
     lease_seconds = quantum_seconds + 180
     with db.connect() as conn, conn.transaction():
         job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,last_dispatched_at=now(),
             checkpoint=checkpoint||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}',
               'textLayerValidationVersion','{PDF_TEXT_LAYER_VALIDATION_VERSION}',
               'textLayerAssemblyVersion','{TEXT_LAYER_ASSEMBLY_VERSION}',
-              'failureDiagnosticsVersion','{OFFLINE_FAILURE_DIAGNOSTICS_VERSION}'),
+              'failureDiagnosticsVersion','{OFFLINE_FAILURE_DIAGNOSTICS_VERSION}',
+              'leaseProtocol','preparation-session-v1'),
             lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND
             rockingest_automation_allowed() AND {PREPARATION_CURRENT_SQL} AND
             {PREPARATION_RUNNABLE_SQL} RETURNING *""", [token, lease_seconds, job_id]).fetchone()
@@ -155,12 +172,14 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
     def checkpoint(phase, data, *, durable=True):
         with db.connect() as conn, conn.transaction():
             result = conn.execute("""UPDATE capture_preparation_jobs SET phase=%s,checkpoint=%s,
-                lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND state='running' AND lease_token=%s""",
+                lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s AND state='running' AND lease_token=%s
+                  AND rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at)""",
                 [phase, Jsonb({**{k: v for k, v in data.items() if k != 'regionSet'},
                     'syntaxRepairVersion': PDF_SYNTAX_REPAIR_VERSION,
                     'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION,
                     'textLayerAssemblyVersion': TEXT_LAYER_ASSEMBLY_VERSION,
-                    'failureDiagnosticsVersion': OFFLINE_FAILURE_DIAGNOSTICS_VERSION}), lease_seconds, job_id, token])
+                    'failureDiagnosticsVersion': OFFLINE_FAILURE_DIAGNOSTICS_VERSION,
+                    'leaseProtocol': 'preparation-session-v1'}), lease_seconds, job_id, token])
             if result.rowcount != 1:
                 raise PreparationError('capture_lease_lost')
             if durable and not data.get('reused'):
@@ -364,7 +383,9 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
         code = error.code if isinstance(error, PreparationError) else 'preparation_storage_full' if isinstance(error,OSError) and error.errno==errno.ENOSPC else 'preparation_failed'
         with db.connect() as conn, conn.transaction():
             updated = conn.execute("""UPDATE capture_preparation_jobs SET state='failed',error_code=%s,completed_at=now()
-                WHERE id=%s AND lease_token=%s AND state='running' RETURNING capture_id""",[code,job_id,token]).fetchone()
+                WHERE id=%s AND lease_token=%s AND state='running'
+                  AND rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at)
+                RETURNING capture_id""",[code,job_id,token]).fetchone()
             if updated:
                 conn.execute("UPDATE source_captures SET state='failed',updated_at=now() WHERE id=%s",[capture['id']])
                 if isinstance(error, PreparationError) and error.diagnostics:
@@ -377,5 +398,5 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
 
 def require_lease(conn, job_id, token):
     if not conn.execute("""SELECT id FROM capture_preparation_jobs WHERE id=%s AND state='running' AND lease_token=%s
-        AND lease_expires_at>now() FOR UPDATE""",[job_id,token]).fetchone():
+        AND rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at) FOR UPDATE""",[job_id,token]).fetchone():
         raise PreparationError('capture_lease_lost')

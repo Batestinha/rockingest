@@ -59,7 +59,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       GRANT USAGE ON SCHEMA public TO climbing_runtime,climbing_backup,climbing_api`);
     const migrator = await connect("climbing_migrator"); const lock = await connect("climbing_migrator");
     const api = await connect("climbing_api"); const runtime = await connect("climbing_runtime"); const backup = await connect("climbing_backup");
-    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"], [63,"evidence_review"], [64,"evidence_review"], [65,"evidence_review"], [74,"evidence_review"]] as const) {
+    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"], [63,"evidence_review"], [64,"evidence_review"], [65,"evidence_review"], [74,"evidence_review"], [75,"evidence_review"]] as const) {
       const ceiling = files.find((filename) => Number(filename.slice(0, 3)) === version); assert.ok(ceiling);
       await runMigrationLedger(lock, migrator, migrationDirectory, { maximumFilename: ceiling });
       await migrator.query("SELECT set_config('rockingest.cutover_phase',$1,false)", [phase]);
@@ -81,6 +81,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
         assert.deepEqual(allowed, version >= 53 ? [...(version >= 66 ? ["rockingest_account_ready"] : []),
           "rockingest_automation_allowed","rockingest_cycle_allowed",
           "rockingest_document_prerequisites","rockingest_page_adjudications_complete","rockingest_page_review_complete",
+          ...(version >= 75 ? ["rockingest_preparation_claim_live"] : []),
           "rockingest_review_completion","rockingest_review_input_sha256",
           ...(version >= 54 ? ["rockingest_review_recovery_burst_candidates"] : []),
           "rockingest_review_recovery_candidates",
@@ -305,7 +306,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
     });
     report.status = checkFailed ? "failed" : "passed";
     report.migrations = (await backup.query("SELECT filename,sha256 FROM schema_migrations ORDER BY filename")).rows;
-    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through074 used separate actual database principals`);
+    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through075 used separate actual database principals`);
   } catch (error) { report.status = "failed"; report.error = error instanceof Error ? error.message : String(error); throw error; }
   finally {
     await Promise.allSettled(pools.map((pool) => pool.end())); await Promise.allSettled(clients.map((client) => client.end()));

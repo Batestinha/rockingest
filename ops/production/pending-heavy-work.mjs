@@ -59,7 +59,7 @@ export async function pendingHeavyWork(database) {
             AND (n.created_at,n.id)>(r.created_at,r.id))))`,
       [foreground ? 'foreground' : 'background',web]);
   const preparation = async () => count(`SELECT id,created_at,
-          COALESCE(state='running' AND lease_expires_at>now(),false) AS active,NULL::timestamptz AS retry_at
+          COALESCE(state='running' AND rockingest_preparation_claim_live(lease_token,checkpoint,lease_expires_at),false) AS active,NULL::timestamptz AS retry_at
           FROM capture_preparation_jobs j WHERE (state IN('queued','running') OR (state='failed' AND
             (completed_at<now()-interval '24 hours' OR (error_code='pdf_invalid' AND
               checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM 'pikepdf-visible-equivalence-v1') OR

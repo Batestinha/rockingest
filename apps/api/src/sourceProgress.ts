@@ -167,7 +167,7 @@ export function sourceCapacityJobs(workspace:FactWorkspace,kind:'file'|'web',row
 export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspace,kind:'file'|'web'){
   const row:Row=(await client.query(`SELECT r.status AS run_status,r.page_count AS expected_pages,cycle.state AS cycle_state,
     c.state AS capture_state,c.size_bytes,j.state AS preparation_state,j.error_code AS preparation_error,
-    j.state='running' AND j.lease_expires_at>now() AS preparation_active,
+    j.state='running' AND rockingest_preparation_claim_live(j.lease_token,j.checkpoint,j.lease_expires_at) AS preparation_active,
     COALESCE(j.checkpoint->>'totalPages',(SELECT evidence->>'totalPages' FROM processing_checkpoints
       WHERE resource_type='capture' AND resource_id=c.id AND state='completed'
         AND evidence->>'inputSha256'=c.input_sha256 AND evidence->>'recipeVersion'=j.recipe_version

@@ -554,6 +554,9 @@ DO $$ BEGIN
   IF to_regprocedure('public.rockingest_automation_allowed()') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.rockingest_automation_allowed() TO climbing_runtime, climbing_api;
   END IF;
+  IF to_regprocedure('public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz) TO climbing_runtime, climbing_api;
+  END IF;
 END; $$;
 
 COMMIT;
@@ -673,6 +676,13 @@ BEGIN
     OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
       WHERE p.oid=to_regprocedure('public.rockingest_automation_allowed()') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
   ) THEN RAISE EXCEPTION 'Automation control predicate privileges are invalid'; END IF;
+  IF to_regprocedure('public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)') IS NOT NULL AND (
+    NOT has_function_privilege('climbing_runtime', 'public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)', 'EXECUTE')
+    OR NOT has_function_privilege('climbing_api', 'public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)', 'EXECUTE')
+    OR has_function_privilege('climbing_backup', 'public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)', 'EXECUTE')
+    OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
+      WHERE p.oid=to_regprocedure('public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
+  ) THEN RAISE EXCEPTION 'Preparation ownership predicate privileges are invalid'; END IF;
 
   IF to_regclass('public.workspace_audit_events') IS NOT NULL
      AND (
@@ -745,6 +755,7 @@ BEGIN
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_review_recovery_burst_candidates()')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_cycle_allowed(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_automation_allowed()')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_account_ready(agent_connections)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_accounts(text)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_readiness(text)')

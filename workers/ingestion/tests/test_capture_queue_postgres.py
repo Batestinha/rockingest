@@ -38,6 +38,7 @@ class CaptureQueueTest(unittest.TestCase):
                     checkpoint jsonb NOT NULL DEFAULT '{}');
                 CREATE FUNCTION rockingest_automation_allowed() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
             """)
+            conn.execute((Path(__file__).resolve().parents[3]/'db/migrations/075_preparation_claim_ownership.sql').read_text())
 
     @classmethod
     def tearDownClass(cls):
@@ -59,7 +60,7 @@ class CaptureQueueTest(unittest.TestCase):
         _, job = self.capture()
         self.assertEqual(next_preparation(self.db), str(job))
 
-    def test_lost_preparation_executor_does_not_hide_work_for_fifteen_minutes(self):
+    def test_lost_preparation_executor_releases_its_session_owner(self):
         _, job = self.capture(state='queued', job_state='queued')
         # Lose the process immediately after its real PostgreSQL claim commits.
         # No graceful cleanup runs; the scheduler must eventually rediscover it.
@@ -70,7 +71,7 @@ class CaptureQueueTest(unittest.TestCase):
             row=conn.execute("""SELECT state,extract(epoch FROM lease_expires_at-now()) AS seconds
                 FROM capture_preparation_jobs WHERE id=%s""",[job]).fetchone()
         self.assertEqual(row['state'],'running')
-        self.assertIsNone(next_preparation(self.db),'a live lease still excludes another claimant')
+        self.assertEqual(next_preparation(self.db),str(job),'the process-owned guard was released despite the future timestamp')
         self.assertLessEqual(row['seconds'],300,'a dead bounded executor must become runnable within five minutes')
         with self.db.connect() as conn:
             conn.execute("UPDATE capture_preparation_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=%s",[job])

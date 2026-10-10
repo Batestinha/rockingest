@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { pendingHeavyWork } from '../../ops/production/pending-heavy-work.mjs';
 
@@ -17,7 +18,7 @@ test('live queue excludes obsolete captures and ended-cycle fixture blockers, pr
     await db.query(`
       CREATE TABLE ingestion_runs(id uuid,created_at timestamptz,status text,lease_expires_at timestamptz,service_class text,completed_at timestamptz,source_document_id uuid);
       CREATE TABLE source_captures(id uuid,state text,created_at timestamptz DEFAULT now(),deletion_state text DEFAULT 'retained');
-      CREATE TABLE capture_preparation_jobs(id uuid DEFAULT gen_random_uuid(),capture_id uuid,attempt int,state text,created_at timestamptz DEFAULT now(),completed_at timestamptz DEFAULT now()-interval '2 days',lease_expires_at timestamptz,error_code text,checkpoint jsonb DEFAULT '{}');
+      CREATE TABLE capture_preparation_jobs(id uuid DEFAULT gen_random_uuid(),capture_id uuid,attempt int,state text,created_at timestamptz DEFAULT now(),completed_at timestamptz DEFAULT now()-interval '2 days',lease_expires_at timestamptz,lease_token uuid,error_code text,checkpoint jsonb DEFAULT '{}');
       CREATE TABLE ocr_retry_jobs(id uuid DEFAULT gen_random_uuid(),state text,created_at timestamptz DEFAULT now());
       CREATE TABLE parser_gap_clusters(id uuid DEFAULT gen_random_uuid(),created_at timestamptz DEFAULT now(),fixture_readiness text,eligibility_json jsonb);
       CREATE TABLE auto_patch_runs(cluster_id uuid,status text);
@@ -27,6 +28,7 @@ test('live queue excludes obsolete captures and ended-cycle fixture blockers, pr
       CREATE TABLE source_cycles(id uuid,state text);
       CREATE FUNCTION rockingest_cycle_allowed(id uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
     `);
+    await db.query(await readFile(new URL('../../db/migrations/075_preparation_claim_ownership.sql',import.meta.url),'utf8'));
     const query = async (sql, values) => {
       if (sql.includes('AS readiness')) return {rows:[{readiness:{ready:true}}]};
       if (sql.includes('FROM capture_preparation_jobs j') ||
@@ -63,6 +65,23 @@ test('live queue excludes obsolete captures and ended-cycle fixture blockers, pr
       WHERE capture_id=$1`,[diagnostic]);
     jobs=await pendingHeavyWork({query});
     assert.equal(jobs['rockingest-preparation'].foreground.queued,1);
+    const abandoned=randomUUID(),token=randomUUID();
+    await db.query("INSERT INTO source_captures(id,state) VALUES($1,'preparing')",[abandoned]);
+    await db.query(`INSERT INTO capture_preparation_jobs(capture_id,attempt,state,lease_token,lease_expires_at,checkpoint)
+      VALUES($1,1,'running',$2,now()+interval '5 minutes','{"leaseProtocol":"preparation-session-v1"}')`,[abandoned,token]);
+    jobs=await pendingHeavyWork({query});
+    assert.equal(jobs['rockingest-preparation'].foreground.queued,2,'A dead owner is discoverable before its timestamp expires');
+    const owner=new pg.Client({connectionString:process.env.STALE_QUEUE_TEST_DATABASE_URL});
+    await owner.connect();
+    try {
+      await owner.query("SELECT pg_advisory_lock(hashtext('rockingest-preparation-claim'),hashtext($1::uuid::text))",[token]);
+      jobs=await pendingHeavyWork({query});
+      assert.equal(jobs['rockingest-preparation'].foreground.queued,1);
+      assert.equal(jobs['rockingest-preparation'].foreground.active,1,'Discovery preserves the live owner');
+    } finally {await owner.end();}
+    jobs=await pendingHeavyWork({query});
+    assert.equal(jobs['rockingest-preparation'].foreground.queued,2);
+    assert.equal(jobs['rockingest-preparation'].foreground.active,0);
   } finally {
     await db.query('ROLLBACK');
     await db.end();
