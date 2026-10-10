@@ -30,7 +30,7 @@ const record = value => appendFileSync(path.join(cfg.root, 'scheduler.jsonl'), J
 const unit = lane => `${cfg.name}-${lane}-executor`;
 const slice = lane => {
   const name=cfg.slices?.[lane];
-  assert.equal(name,cfg.name.replaceAll('-','')+lane+'.slice','unbound lane slice');
+  assert.equal(name,cfg.name.replaceAll('-','')+'-'+lane+'.slice','unbound lane slice');
   return name;
 };
 const container = lane => `${cfg.name}-${lane}-job`;

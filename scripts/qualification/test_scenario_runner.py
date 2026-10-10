@@ -106,8 +106,11 @@ class RunnerTests(unittest.TestCase):
             stack=SimpleNamespace(args=args,scratch=root/'scratch',name='test-stack',own=lambda kind,name:name)
             stack.scratch.mkdir()
             with patch('scheduled_stack.os.chown'),patch.object(ScheduledStack,'make_compose'),\
+                 patch.object(ScheduledStack,'prepare_lane_slices',autospec=True,
+                     side_effect=lambda s:setattr(s,'slices',{'heavy':'private-heavy.slice','light':'private-light.slice'})) as prepare,\
                  patch('scheduled_stack.subprocess.check_output',return_value='{"app":"rockingest","quantumSeconds":120}'):
                 scheduler=ScheduledStack(stack)
+            prepare.assert_called_once_with(scheduler)
             self.assertEqual(file.read_text(),original)
             self.assertEqual(scheduler.profile['resources']['heavyWork']['jobs']['rockingest-web-extraction']['quantumSeconds'],120)
             self.assertEqual(scheduler.profile['resources']['hostReserveMiB'],1536)
@@ -160,6 +163,41 @@ class RunnerTests(unittest.TestCase):
         with patch.object(runner,'ScheduledStack',return_value=fake):
             stack.scheduled_checks([],None,None)
         self.assertEqual(events,['retained','stop','retain'])
+
+    def test_cleanup_removes_containers_before_their_slices_and_preserves_changed_ownership(self):
+        for owner in ['test-stack','another-task']:
+            with self.subTest(owner=owner),tempfile.TemporaryDirectory() as temp:
+                stack=runner.Stack.__new__(runner.Stack)
+                stack.name='test-stack';stack.root=Path(temp);stack.scratch=stack.root/'scratch';stack.scratch.mkdir()
+                stack.results=[];stack.record=lambda:None
+                stack.resources=[{'kind':kind,'name':name,'removed':False} for kind,name in [
+                    ('systemd','teststack.slice'),('systemd','teststack-heavy.slice'),
+                    ('systemd','test-stack-heavy-executor.service'),('container','test-stack-heavy-job')]]
+                events=[]
+                def execute(args,**kwargs):
+                    if args[:2]==['systemctl','stop']:
+                        events.append(args[2])
+                        if args[2].endswith('.slice'):
+                            self.assertIn('container-removed',events)
+                    if args[:2]==['docker','rm']:
+                        events.append('container-removed')
+                    output=''
+                    if args[:2]==['systemctl','is-active']:output='inactive'
+                    if args[:3]==['docker','container','inspect']:
+                        output=json.dumps([{'Config':{'Labels':{'rockingest.qualification':owner}}}])
+                    empty='' if kwargs.get('text') else b''
+                    return SimpleNamespace(returncode=0,stdout=output or empty,stderr=empty)
+                with patch.object(runner.subprocess,'run',side_effect=execute):
+                    if owner==stack.name:
+                        stack.cleanup()
+                        self.assertEqual(events,['test-stack-heavy-executor.service','container-removed',
+                                                 'teststack-heavy.slice','teststack.slice'])
+                        self.assertTrue(all(r['removed'] for r in stack.resources))
+                        self.assertFalse(stack.scratch.exists())
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,'Ownership mismatch'):stack.cleanup()
+                        self.assertEqual(events,['test-stack-heavy-executor.service'])
+                        self.assertTrue(stack.scratch.exists())
 
 
 if __name__ == '__main__':unittest.main()

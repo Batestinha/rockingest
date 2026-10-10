@@ -14,9 +14,6 @@ class ScheduledStack:
         self.root.mkdir(exist_ok=True)
         self.source = Path(stack.args.source).resolve()
         self.platform = Path(stack.args.platform_source or self.source / 'platform').resolve()
-        # Flat, exact run-owned slice names avoid creating shared slice parents.
-        self.slices = {lane: stack.own('systemd', stack.name.replace('-', '') + lane + '.slice')
-                       for lane in ['heavy', 'light']}
         self.accounted_lanes = {}
         self.driver = self.source / 'scripts/qualification/native_scheduler.mjs'
         self.config_file = self.root / 'config.json'
@@ -44,6 +41,7 @@ class ScheduledStack:
             "process.stdout.write(JSON.stringify(ROCKINGEST_CONNECTION_CHECK_JOB));",
             (self.platform/'ops/host-portability/release-manager.mjs').as_uri()], text=True)
         heavy['jobs']['rockingest-connection-check'] = json.loads(reviewed)
+        self.prepare_lane_slices()
         # Preserve the reviewed job budgets. A 30-second override collides with
         # extraction's 30-second shutdown margin and forces one page per launch.
         for name in ['rockingest-ingestion', 'rockingest-web-extraction', 'rockingest-preparation']:
@@ -77,6 +75,46 @@ class ScheduledStack:
         temporary = destination.with_suffix(destination.suffix + '.tmp')
         temporary.write_text(json.dumps(value, indent=2) + '\n')
         temporary.replace(destination)
+
+    def prepare_lane_slices(self):
+        # Retain production's effective cgroup policies, changing only the
+        # private names. A private aggregate parent also avoids charging or
+        # enforcing the test workload against a production lane's cgroup.
+        prefix = self.stack.name.replace('-', '')
+        self.slice_parent = prefix + '.slice'
+        self.slices = {lane: prefix + '-' + lane + '.slice' for lane in ['heavy', 'light']}
+        properties = ['MemoryAccounting', 'MemorySwapMax', 'CPUQuotaPerSecUSec', 'CPUWeight',
+                      'IOWeight', 'IOAccounting', 'IOReadBandwidthMax', 'IOWriteBandwidthMax',
+                      'IOReadIOPSMax', 'IOWriteIOPSMax']
+        self.slice_policies = {}
+        for key, target in [('parent', self.slice_parent), *self.slices.items()]:
+            source = 'topomare-work' + ('' if key == 'parent' else '-' + key) + '.slice'
+            source_text = subprocess.check_output(['systemctl', 'cat', source], text=True, timeout=15)
+            assert '[Slice]' in source_text and len(source_text) < 65536
+            keys = ['MemoryAccounting', 'MemoryMax', 'MemorySwapMax'] if key == 'parent' else properties
+            expected = self.slice_properties(source, keys)
+            if key == 'parent':
+                assert int(expected['MemoryMax']) == self.profile['resources']['heavyWork']['maximumCombinedMemoryMiB'] * 1024**2
+            path = Path('/run/systemd/system') / target
+            assert not path.exists(), 'Never replace an existing unit file'
+            assert self.slice_properties(target, ['ActiveState', 'ControlGroup', 'FragmentPath']) == {
+                'ActiveState': 'inactive', 'ControlGroup': '', 'FragmentPath': ''}
+            self.stack.own('systemd', target)
+            sha = hashlib.sha256(source_text.encode()).hexdigest()
+            self.stack.resources[-1].update(unitFile=str(path), unitFileSha256=sha)
+            self.stack.record()
+            with path.open('x') as output:
+                output.write(source_text)
+            self.slice_policies[key] = {'source': source, 'unit': target, 'sourceSha256': sha,
+                                        'properties': expected}
+        subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
+        (self.stack.root / 'native-lane-policy.json').write_text(json.dumps(self.slice_policies, indent=2) + '\n')
+
+    @staticmethod
+    def slice_properties(unit, names):
+        return {name: subprocess.check_output(['systemctl', 'show', '--property=' + name,
+                                              '--value', unit], text=True, timeout=15).strip()
+                for name in names}
 
     def fault(self, **values):
         current = json.loads((self.root / 'faults.json').read_text())
@@ -205,11 +243,16 @@ class ScheduledStack:
             except FileNotFoundError:
                 continue  # The bounded worker finished between observations.
             assert f'/{unit}/' in membership, 'Kernel worker cgroup disagrees with the lane accounting'
+            for key in ['parent', lane]:
+                policy = self.slice_policies[key]
+                assert self.slice_properties(policy['unit'], policy['properties']) == policy['properties'], \
+                    'Private lane limits differ from the native host policy'
             memory = subprocess.check_output(['systemctl', 'show', '--property=MemoryCurrent',
                                               '--value', unit], text=True, timeout=15).strip()
             if not memory.isdigit() or int(memory) == 0:
                 continue
             self.accounted_lanes[lane] = {'slice': unit, 'container': name,
+                'parentSlice': self.slice_parent, 'nativePolicyMatched': True,
                 'containerId': container['Id'], 'memoryCurrentBytes': int(memory), 'observedAt': time.time()}
             (self.stack.root / 'native-lane-accounting.json').write_text(
                 json.dumps(self.accounted_lanes, indent=2) + '\n')

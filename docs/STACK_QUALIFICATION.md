@@ -45,7 +45,9 @@ the stack runs real processes and leases. Test adapters isolate names, paths and
 external services. They do not call worker stages to advance the default run.
 Executors and their worker containers share exact run-owned lane slices. The
 scheduler case verifies kernel membership and memory accounting for both lanes;
-retained PDFs require the heavy-lane proof. Cleanup retires those exact slices.
+retained PDFs require the heavy-lane proof. Private lane and aggregate cgroups
+retain the native host's memory, swap, CPU and I/O policies. Cleanup retires
+their exact slices and recorded runtime unit files.
 Capacity injections can only make real host admission stricter. All native cases
 preserve the reviewed profile's memory, quantum and timeout values (120-second
 extraction/preparation quanta in the current profile). The

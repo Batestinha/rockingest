@@ -1056,15 +1056,31 @@ class Stack:
 
     def cleanup(self):
         errors = []
-        # Stop only the exact scheduler/executor units recorded by this run,
-        # before deleting their owned containers or isolated durable queues.
-        for resource in reversed(self.resources):
-            if resource['kind']!='systemd' or resource['removed']:
-                continue
+        reload_units = False
+
+        def stop_unit(resource):
+            nonlocal reload_units
+            unit_file = Path(resource['unitFile']) if resource.get('unitFile') else None
+            if unit_file:
+                assert unit_file == Path('/run/systemd/system') / resource['name']
+                assert resource['name'].startswith(self.name.replace('-', ''))
+                if unit_file.exists() and hashlib.sha256(unit_file.read_bytes()).hexdigest() != resource['unitFileSha256']:
+                    errors.append('Unit file ownership changed: ' + str(unit_file))
+                    return
             subprocess.run(['systemctl','stop',resource['name']],capture_output=True)
             active=subprocess.run(['systemctl','is-active',resource['name']],capture_output=True,text=True)
             resource['removed']=active.stdout.strip() in ['inactive','failed','unknown','']
             if not resource['removed']:errors.append('Unit remains active: '+resource['name'])
+            if resource['removed'] and unit_file and unit_file.exists():
+                unit_file.unlink()
+                reload_units = True
+
+        # Stop producers first. Docker must remove its scopes before retiring
+        # their slices; stopping a slice first can wait for PID 1's stop timeout.
+        units = [r for r in reversed(self.resources) if r['kind'] == 'systemd' and not r['removed']]
+        for resource in units:
+            if not resource['name'].endswith('.slice'):
+                stop_unit(resource)
         if hasattr(self,'scheduler'):
             self.scheduler.retain()
         # Connected fixture containers may predate their secondary network.
@@ -1092,6 +1108,17 @@ class Stack:
             resource['removed'] = result.returncode == 0
             if result.returncode:
                 errors.append('Cleanup failed: ' + name)
+        for resource in units:
+            if not resource['name'].endswith('.slice'):
+                continue
+            if any(r['kind'] == 'container' and not r['removed'] for r in self.resources):
+                errors.append('Preserving slice with an unremoved container: ' + resource['name'])
+                continue
+            stop_unit(resource)
+        if reload_units:
+            reload = subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=30)
+            if reload.returncode:
+                errors.append('Could not reload systemd after removing the run-owned unit files')
         self.record()
         if not errors:
             shutil.rmtree(self.scratch)
