@@ -1,0 +1,120 @@
+"""Native cadence, sandbox identity and ownership boundaries for qualification."""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scheduler_units import SchedulerUnits, replace_setting, timer_intervals, unit_argument
+
+SERVICE = '''[Unit]
+ConditionPathExists=/etc/topomare/enabled-release-set.json
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/topomare-work-scheduler --profile /etc/topomare/host-profile.json
+ReadWritePaths=/var/lib/topomare/heavy-work /run/topomare
+NoNewPrivileges=true
+ProtectSystem=strict
+'''
+TIMER = '''[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=2s
+Persistent=true
+Unit=topomare-heavy-work.service
+'''
+NATIVE = {'Type': 'oneshot', 'User': 'root', 'Group': 'root', 'OOMScoreAdjust': '900',
+          'NoNewPrivileges': 'yes', 'PrivateTmp': 'yes', 'ProtectHome': 'yes',
+          'ProtectSystem': 'strict', 'TimeoutStartUSec': '1min 30s', 'AccuracyUSec': '2s',
+          'RandomizedDelayUSec': '0', 'Persistent': 'yes'}
+INTERVALS = '{ OnUnitInactiveUSec=1min ; next_elapse=10min }\n{ OnBootUSec=2min ; next_elapse=2min }'
+
+
+class SchedulerUnitTests(unittest.TestCase):
+    def fixture(self, root):
+        unit_dir = root / 'units'; unit_dir.mkdir()
+        events = []
+        stack = SimpleNamespace(name='rockingest-e2e-abc123abc123', root=root, resources=[], checks=[])
+        def own(kind, name):
+            self.assertFalse((unit_dir / name).exists())
+            stack.resources.append({'kind': kind, 'name': name, 'removed': False})
+            return name
+        stack.own = own
+        stack.record = lambda: events.append('record')
+        stack.passed = lambda name, **proof: stack.checks.append({'name': name, **proof})
+        changed = {}
+        def command(*args):
+            events.append(args)
+            if args[:2] == ('systemctl', 'cat'):
+                return SERVICE if args[2].endswith('.service') else TIMER
+            if args[:2] == ('systemctl', 'show'):
+                unit = args[2]; key = args[3].removeprefix('--property=')
+                if key == 'ActiveState': return 'inactive'
+                if key == 'FragmentPath': return ''
+                if key == 'Unit': return stack.name + '-scheduler.service'
+                if key == 'TimersMonotonic':
+                    return changed.get('intervals', INTERVALS) if unit.startswith(stack.name) else INTERVALS
+                return changed.get(key, NATIVE[key]) if unit.startswith(stack.name) else NATIVE[key]
+            if args[:2] == ('systemctl', 'is-active'): return 'active'
+            return ''
+        return stack, unit_dir, command, changed, events
+
+    def test_native_policy_is_copied_and_verified_and_restart_keeps_one_required_proof(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); stack, units, command, changed, events = self.fixture(root)
+            with patch('scheduler_units.UNIT_DIRECTORY', units), patch.object(SchedulerUnits, 'command', side_effect=command):
+                controller = SchedulerUnits(stack, root / 'work', root / 'driver.mjs', root / 'config.json')
+                self.assertEqual(len(stack.resources), 2)
+                self.assertIn('OnUnitInactiveSec=1min', (units / controller.timer).read_text())
+                text = (units / controller.service).read_text()
+                self.assertIn('NoNewPrivileges=true', text)
+                self.assertIn('ProtectSystem=strict', text)
+                self.assertIn('"poll"', text)
+                self.assertNotIn('/etc/topomare/host-profile.json', text)
+                controller.start(); controller.start()
+                self.assertEqual([p['name'] for p in stack.checks], ['native-scheduler-timer'])
+                proof = json.loads((root / 'native-scheduler-policy.json').read_text())
+                self.assertEqual(len(proof['starts']), 2)
+                self.assertEqual(proof['timer']['properties']['intervals'],
+                                 {'OnUnitInactiveUSec': '1min', 'OnBootUSec': '2min'})
+
+    def test_accelerated_timer_or_relaxed_service_cannot_pass(self):
+        for alteration in [{'intervals': INTERVALS.replace('1min', '2s')}, {'NoNewPrivileges': 'no'}]:
+            with self.subTest(alteration=alteration), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp); stack, units, command, changed, events = self.fixture(root)
+                with patch('scheduler_units.UNIT_DIRECTORY', units), patch.object(SchedulerUnits, 'command', side_effect=command):
+                    controller = SchedulerUnits(stack, root, root / 'driver.mjs', root / 'config.json')
+                    changed.update(alteration)
+                    with self.assertRaisesRegex(AssertionError, 'differs from native'):
+                        controller.start()
+                    self.assertEqual(stack.checks, [])
+
+    def test_existing_unit_is_preserved_without_claiming_ownership(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); stack, units, command, changed, events = self.fixture(root)
+            existing = units / (stack.name + '-scheduler.service'); existing.write_text('another owner')
+            with patch('scheduler_units.UNIT_DIRECTORY', units), patch.object(SchedulerUnits, 'command', side_effect=command):
+                with self.assertRaisesRegex(AssertionError, 'existing unit'):
+                    SchedulerUnits(stack, root, root / 'driver.mjs', root / 'config.json')
+            self.assertEqual(stack.resources, [])
+            self.assertEqual(existing.read_text(), 'another owner')
+
+    def test_timer_stops_before_service(self):
+        controller = SchedulerUnits.__new__(SchedulerUnits)
+        controller.timer = 'private.timer'; controller.service = 'private.service'; controller.started = True
+        with patch('scheduler_units.subprocess.run', return_value=SimpleNamespace(returncode=0)) as run:
+            controller.stop()
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [['systemctl', 'stop', 'private.timer'], ['systemctl', 'stop', 'private.service']])
+        self.assertFalse(controller.started)
+
+    def test_ambiguous_native_commands_and_unit_expansions_fail_closed(self):
+        with self.assertRaises(ValueError): replace_setting(SERVICE + 'ExecStart=/other\n', 'ExecStart', '/safe')
+        with self.assertRaises(ValueError): timer_intervals('{ OnBootUSec=2min ; next_elapse=2min }')
+        for value in ['/tmp/a\nExecStart=/other', '/tmp/%n', '/tmp/$NAME']:
+            with self.assertRaises(ValueError): unit_argument(value)
+        self.assertEqual(unit_argument('/tmp/space here'), '"/tmp/space here"')
+
+
+if __name__ == '__main__': unittest.main()

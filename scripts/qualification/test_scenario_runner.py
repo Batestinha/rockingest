@@ -106,6 +106,7 @@ class RunnerTests(unittest.TestCase):
             stack=SimpleNamespace(args=args,scratch=root/'scratch',name='test-stack',own=lambda kind,name:name)
             stack.scratch.mkdir()
             with patch('scheduled_stack.os.chown'),patch.object(ScheduledStack,'make_compose'),\
+                 patch('scheduled_stack.SchedulerUnits'),\
                  patch.object(ScheduledStack,'prepare_lane_slices',autospec=True,
                      side_effect=lambda s:setattr(s,'slices',{'heavy':'private-heavy.slice','light':'private-light.slice'})) as prepare,\
                  patch('scheduled_stack.subprocess.check_output',return_value='{"app":"rockingest","quantumSeconds":120}'):
@@ -172,6 +173,7 @@ class RunnerTests(unittest.TestCase):
                 stack.results=[];stack.record=lambda:None
                 stack.resources=[{'kind':kind,'name':name,'removed':False} for kind,name in [
                     ('systemd','teststack.slice'),('systemd','teststack-heavy.slice'),
+                    ('systemd','test-stack-scheduler.timer'),
                     ('systemd','test-stack-heavy-executor.service'),('container','test-stack-heavy-job')]]
                 events=[]
                 def execute(args,**kwargs):
@@ -190,14 +192,44 @@ class RunnerTests(unittest.TestCase):
                 with patch.object(runner.subprocess,'run',side_effect=execute):
                     if owner==stack.name:
                         stack.cleanup()
-                        self.assertEqual(events,['test-stack-heavy-executor.service','container-removed',
+                        self.assertEqual(events,['test-stack-scheduler.timer','test-stack-heavy-executor.service','container-removed',
                                                  'teststack-heavy.slice','teststack.slice'])
                         self.assertTrue(all(r['removed'] for r in stack.resources))
                         self.assertFalse(stack.scratch.exists())
                     else:
                         with self.assertRaisesRegex(RuntimeError,'Ownership mismatch'):stack.cleanup()
-                        self.assertEqual(events,['test-stack-heavy-executor.service'])
+                        self.assertEqual(events,['test-stack-scheduler.timer','test-stack-heavy-executor.service'])
                         self.assertTrue(stack.scratch.exists())
+
+    def test_changed_scheduler_unit_preserves_dependent_resources(self):
+        for kind in ['timer', 'service']:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp); units = root / 'units'; units.mkdir()
+                name = 'test-stack-scheduler.' + kind
+                changed = units / name; changed.write_text('another owner')
+                stack = runner.Stack.__new__(runner.Stack)
+                stack.name = 'test-stack'; stack.root = root; stack.scratch = root / 'scratch'
+                stack.scratch.mkdir(); stack.results = []; stack.record = lambda: None
+                stack.resources = [
+                    {'kind': 'container', 'name': 'test-stack-api', 'removed': False},
+                    {'kind': 'systemd', 'name': 'test-stack-scheduler.timer', 'removed': False},
+                    {'kind': 'systemd', 'name': 'test-stack-scheduler.service', 'removed': False}]
+                owned = next(item for item in stack.resources if item['name'] == name)
+                owned.update(unitFile='/run/systemd/system/' + name, unitFileSha256='old-owner-hash')
+                def private_path(value):
+                    value = str(value)
+                    if value == '/run/systemd/system': return units
+                    if value.startswith('/run/systemd/system/'): return units / Path(value).name
+                    return Path(value)
+                result = SimpleNamespace(returncode=0, stdout='inactive', stderr='')
+                with patch.object(runner, 'Path', side_effect=private_path), \
+                     patch.object(runner.subprocess, 'run', return_value=result) as run:
+                    with self.assertRaisesRegex(RuntimeError, 'ownership changed'):
+                        stack.cleanup()
+                self.assertFalse(any(call.args[0][0] == 'docker' for call in run.call_args_list))
+                self.assertFalse(stack.resources[0]['removed'])
+                self.assertEqual(changed.read_text(), 'another owner')
+                self.assertTrue(stack.scratch.exists())
 
 
 if __name__ == '__main__':unittest.main()

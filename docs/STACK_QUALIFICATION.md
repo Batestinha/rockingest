@@ -134,6 +134,16 @@ Stack cases have separate empty databases, private networks, evidence stores and
 native schedulers. A case failure is retained and the next case still runs after
 cleanup.
 
+Each stack uses private copies of the installed native scheduler service and
+timer. The host's one-minute inactivity interval, timer accuracy and service
+hardening are verified before work starts; a two-second test dispatch loop is
+not equivalent. Only unit identities and deployment paths change. Cleanup stops
+the timer before its service and workers, then retires the exact owned files.
+The required `native-scheduler-timer` receipt prevents an accelerated controller
+from silently qualifying. Admission snapshots use production's 120-second
+freshness contract; the 60-second unknown-observation allowance, 900-second
+capacity allowance, per-source stall limit and scenario deadlines are unchanged.
+
 | Case | Scope |
 | --- | --- |
 | `contracts` | Types, application contracts, scheduler regressions, suite-oracle tests and retained 27-page watchdog replay |

@@ -1,0 +1,128 @@
+"""Private native scheduler units; only deployment paths and identities change."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+
+UNIT_DIRECTORY = Path('/run/systemd/system')
+SERVICE_PROPERTIES = ['Type', 'User', 'Group', 'OOMScoreAdjust', 'NoNewPrivileges',
+                      'PrivateTmp', 'ProtectHome', 'ProtectSystem', 'TimeoutStartUSec']
+TIMER_PROPERTIES = ['AccuracyUSec', 'RandomizedDelayUSec', 'Persistent']
+
+
+def replace_setting(text, key, value):
+    lines = text.splitlines()
+    matches = [i for i, line in enumerate(lines) if line.startswith(key + '=')]
+    if len(matches) != 1:
+        raise ValueError('Expected one native unit setting: ' + key)
+    lines[matches[0]] = key + '=' + value
+    return '\n'.join(lines) + '\n'
+
+
+def timer_intervals(text):
+    result = dict((key, value.strip()) for key, value in
+                  re.findall(r'(On\w+USec)=([^;]+);', text))
+    if 'OnUnitInactiveUSec' not in result:
+        raise ValueError('Native scheduler must declare its inactivity interval')
+    return result
+
+
+def unit_argument(value):
+    value = str(value)
+    if any(c in value for c in '\n\r\0%$'):
+        raise ValueError('Unsupported unit argument: control character or systemd expansion')
+    return json.dumps(value, ensure_ascii=False)
+
+
+class SchedulerUnits:
+    def __init__(self, stack, root, driver, config):
+        self.stack, self.root = stack, root
+        self.service = stack.name + '-scheduler.service'
+        self.timer = stack.name + '-scheduler.timer'
+        self.started = False
+        self.proved = False
+        self.starts = []
+        self.proof = {}
+        for kind, target, properties in [('service', self.service, SERVICE_PROPERTIES),
+                                          ('timer', self.timer, TIMER_PROPERTIES)]:
+            native = 'topomare-heavy-work.' + kind
+            original = self.command('systemctl', 'cat', native) + '\n'
+            expected = self.properties(native, properties)
+            if kind == 'service':
+                assert expected['Type'] == 'oneshot'
+                text = replace_setting(original, 'ExecStart', '/usr/bin/node ' + ' '.join(
+                    unit_argument(arg) for arg in [driver, config, 'poll']))
+                text = replace_setting(text, 'ConditionPathExists', str(config))
+                text = replace_setting(text, 'ReadWritePaths', unit_argument(root))
+            else:
+                text = replace_setting(original, 'Unit', self.service)
+                expected['intervals'] = timer_intervals(self.command(
+                    'systemctl', 'show', native, '--property=TimersMonotonic', '--value'))
+            path = UNIT_DIRECTORY / target
+            assert not path.exists(), 'Never replace an existing unit file'
+            assert self.properties(target, ['ActiveState', 'FragmentPath']) == {
+                'ActiveState': 'inactive', 'FragmentPath': ''}
+            stack.own('systemd', target)
+            sha = hashlib.sha256(text.encode()).hexdigest()
+            stack.resources[-1].update(unitFile=str(path), unitFileSha256=sha)
+            stack.record()
+            with path.open('x') as output:
+                output.write(text)
+            self.proof[kind] = {'source': native, 'unit': target,
+                'sourceSha256': hashlib.sha256(original.encode()).hexdigest(),
+                'unitFileSha256': sha, 'properties': expected}
+        self.command('systemctl', 'daemon-reload')
+        self.save()
+
+    @staticmethod
+    def command(*args):
+        return subprocess.check_output(args, text=True, timeout=30).strip()
+
+    @classmethod
+    def properties(cls, unit, names):
+        return {name: cls.command('systemctl', 'show', unit, '--property=' + name,
+                                  '--value') for name in names}
+
+    def save(self):
+        (self.stack.root / 'native-scheduler-policy.json').write_text(
+            json.dumps({**self.proof, 'starts': self.starts}, indent=2) + '\n')
+
+    def start(self):
+        self.command('systemctl', 'start', self.timer)
+        self.started = True
+        for kind, properties in [('service', SERVICE_PROPERTIES), ('timer', TIMER_PROPERTIES)]:
+            policy = self.proof[kind]
+            actual = self.properties(policy['unit'], properties)
+            if kind == 'timer':
+                actual['intervals'] = timer_intervals(self.command('systemctl', 'show',
+                    self.timer, '--property=TimersMonotonic', '--value'))
+                assert self.command('systemctl', 'show', self.timer, '--property=Unit',
+                                    '--value') == self.service
+            assert actual == policy['properties'], 'Private scheduler differs from native policy'
+        assert self.command('systemctl', 'is-active', self.timer) == 'active'
+        self.starts.append(time.time())
+        self.save()
+        if not self.proved:
+            self.stack.passed('native-scheduler-timer', nativePolicyMatched=True,
+                              service=self.proof['service'], timer=self.proof['timer'])
+            self.proved = True
+
+    def check(self):
+        if self.started:
+            assert self.command('systemctl', 'is-active', self.timer) == 'active'
+            state = self.command('systemctl', 'show', self.service,
+                                 '--property=ActiveState', '--value')
+            if state == 'failed':
+                raise RuntimeError('The private native scheduler service failed')
+
+    def stop(self):
+        # Stop the producer before its service; retain files for restart tests.
+        for unit in [self.timer, self.service]:
+            stopped = subprocess.run(['systemctl', 'stop', unit], capture_output=True, text=True)
+            if stopped.returncode:
+                state = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True)
+                if state.stdout.strip() not in ['inactive', 'failed', 'unknown', '']:
+                    raise RuntimeError('Could not stop the isolated scheduler: ' + stopped.stderr)
+        self.started = False

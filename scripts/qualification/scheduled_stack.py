@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from scheduler_units import SchedulerUnits
 
 
 class ScheduledStack:
@@ -64,8 +65,10 @@ class ScheduledStack:
             'heavyCompose': str(self.source / 'ops/production/compose.heavy.yaml'),
             'slices': self.slices,
         })
-        self.units = [stack.own('systemd', stack.name + suffix) for suffix in
-                      ['-scheduler.service', '-heavy-executor.service', '-light-executor.service']]
+        self.units = [stack.name + '-scheduler.service'] + [
+            stack.own('systemd', stack.name + suffix) for suffix in
+            ['-heavy-executor.service', '-light-executor.service']]
+        self.scheduler_units = SchedulerUnits(stack, self.root, self.driver, self.config_file)
         for lane in ['heavy', 'light']:
             stack.own('container', f'{stack.name}-{lane}-job')
         self.observations = []
@@ -185,24 +188,13 @@ class ScheduledStack:
             'capture': {'external': True, 'name': s.name + '-capture-net'}}})
 
     def start(self):
-        (self.root / 'stop').unlink(missing_ok=True)
-        # The retained corpus has separately bounded preparation, extraction
-        # and presentation waits. Keep its orchestrator alive for that total;
-        # worker deadlines and progress/starvation limits remain unchanged.
-        runtime = 32400 if self.stack.args.scenario == 'retained-pdfs' else 10800
-        subprocess.run(['systemd-run', '--quiet', '--collect', '--unit=' + self.units[0],
-                        '--property=RuntimeMaxSec=' + str(runtime), '--property=TimeoutStopSec=30',
-                        '/usr/bin/node', str(self.driver), str(self.config_file), 'loop'], check=True)
+        self.scheduler_units.start()
 
     def stop(self):
-        (self.root / 'stop').touch()
-        stopped = subprocess.run(['systemctl', 'stop', self.units[0]], capture_output=True, text=True)
-        if stopped.returncode:
-            state = subprocess.run(['systemctl', 'is-active', self.units[0]], capture_output=True, text=True)
-            if state.stdout.strip() not in ['inactive', 'failed', 'unknown', '']:
-                raise RuntimeError('Could not stop the isolated scheduler: ' + stopped.stderr)
+        self.scheduler_units.stop()
 
     def probe(self):
+        self.scheduler_units.check()
         failed = self.root / 'scheduler-failed.json'
         if failed.exists():
             raise RuntimeError(failed.read_text())

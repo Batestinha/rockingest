@@ -9,6 +9,10 @@ from datetime import datetime
 from math import isfinite
 
 CAPACITY_CODES = {'cpu_capacity', 'memory_capacity', 'io_pressure'}
+# Both the production host monitor and Rockingest's source-admission reader
+# accept snapshots for two minutes. Its native scheduler polls once a minute.
+# This is observation freshness, not additional stall or capacity-wait time.
+SCHEDULER_SNAPSHOT_FRESHNESS_SECONDS = 120
 
 
 class ScenarioFailure(RuntimeError):
@@ -25,7 +29,7 @@ def admission(observation, activities=None):
         age = observation['observedAt'] - datetime.fromisoformat(observed.replace('Z', '+00:00')).timestamp()
     except (TypeError, ValueError, AttributeError):
         age = float('inf')
-    if summary.get('availability') != 'current' or not -5 <= age <= 30:
+    if summary.get('availability') != 'current' or not -5 <= age <= SCHEDULER_SNAPSHOT_FRESHNESS_SECONDS:
         return 'unknown', set()
     relevant = lambda row: row.get('applicationKey') == 'climbing-ingest' and (
         activities is None or row.get('activityKey') in activities)

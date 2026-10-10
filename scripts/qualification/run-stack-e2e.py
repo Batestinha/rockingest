@@ -1063,7 +1063,7 @@ class Stack:
             unit_file = Path(resource['unitFile']) if resource.get('unitFile') else None
             if unit_file:
                 assert unit_file == Path('/run/systemd/system') / resource['name']
-                assert resource['name'].startswith(self.name.replace('-', ''))
+                assert resource['name'].startswith((self.name + '-', self.name.replace('-', '')))
                 if unit_file.exists() and hashlib.sha256(unit_file.read_bytes()).hexdigest() != resource['unitFileSha256']:
                     errors.append('Unit file ownership changed: ' + str(unit_file))
                     return
@@ -1071,6 +1071,8 @@ class Stack:
             active=subprocess.run(['systemctl','is-active',resource['name']],capture_output=True,text=True)
             resource['removed']=active.stdout.strip() in ['inactive','failed','unknown','']
             if not resource['removed']:errors.append('Unit remains active: '+resource['name'])
+            if active.stdout.strip() == 'failed':
+                subprocess.run(['systemctl', 'reset-failed', resource['name']], capture_output=True)
             if resource['removed'] and unit_file and unit_file.exists():
                 unit_file.unlink()
                 reload_units = True
@@ -1079,8 +1081,17 @@ class Stack:
         # their slices; stopping a slice first can wait for PID 1's stop timeout.
         units = [r for r in reversed(self.resources) if r['kind'] == 'systemd' and not r['removed']]
         for resource in units:
-            if not resource['name'].endswith('.slice'):
+            if resource['name'].endswith('.timer'):
                 stop_unit(resource)
+        if any(not r['removed'] for r in units if r['name'].endswith('.timer')):
+            self.record()
+            raise RuntimeError('Preserving resources while a scheduler timer cannot be retired: ' + '; '.join(errors))
+        for resource in units:
+            if not resource['name'].endswith(('.slice', '.timer')):
+                stop_unit(resource)
+        if any(not r['removed'] for r in units if not r['name'].endswith('.slice')):
+            self.record()
+            raise RuntimeError('Preserving resources while a scheduler service cannot be retired: ' + '; '.join(errors))
         if hasattr(self,'scheduler'):
             self.scheduler.retain()
         # Connected fixture containers may predate their secondary network.

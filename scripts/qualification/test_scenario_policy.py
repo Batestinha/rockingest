@@ -42,11 +42,19 @@ class BudgetTests(unittest.TestCase):
 
     def test_stale_or_missing_admission_does_not_excuse_wait(self):
         o = observation(capacity='cpu_capacity')
-        o['observedAt'] += 61
+        o['observedAt'] += 121
         self.assertEqual(admission(o, {'guide-processing'})[0], 'unknown')
         budget = WaitBudget(120)
         budget.tick(61, 'unknown')
         self.assertEqual(budget.failure(), 'observation_unavailable')
+
+    def test_native_minute_cadence_does_not_create_false_observation_outages(self):
+        o = observation(capacity='cpu_capacity')
+        for age in [0, 30, 61, 120]:
+            o['observedAt'] = 1000 + age
+            self.assertEqual(admission(o, {'guide-processing'})[0], 'capacity')
+        o['observedAt'] = 1120.001
+        self.assertEqual(admission(o, {'guide-processing'})[0], 'unknown')
 
     def test_mixed_reasons_active_workers_and_other_apps_are_not_capacity_proof(self):
         for change in ['mixed', 'running', 'other_app', 'empty_reasons']:

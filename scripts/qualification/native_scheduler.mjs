@@ -146,15 +146,12 @@ if(mode==='execute'){
 }else if(mode==='tick'){
   const result=await(state().admissionPaused?observeWorkload(options):schedule(options));
   record({event:'tick',launched:result.launched??[],summary:result.summary});
-}else if(mode==='loop'){
+}else if(mode==='poll'){
   await mkdir(path.join(cfg.root,'logs'),{recursive:true});
-  while(!existsSync(path.join(cfg.root,'stop'))){
-    const result=spawnSync('/usr/bin/flock',['--nonblock','--conflict-exit-code','75',path.join(cfg.root,'scheduler.lock'),
-      process.execPath,fileURLToPath(import.meta.url),configFile,'tick'],{encoding:'utf8',timeout:90000});
-    if(result.error||![0,75].includes(result.status)){
-      writeFileSync(path.join(cfg.root,'scheduler-failed.json'),JSON.stringify({status:result.status,stderr:result.stderr,error:result.error?.message}));
-      throw new Error('Native scheduler tick failed: '+result.stderr);
-    }
-    await new Promise(resolve=>setTimeout(resolve,2000));
+  const result=spawnSync('/usr/bin/flock',['--nonblock','--conflict-exit-code','75',path.join(cfg.root,'scheduler.lock'),
+    process.execPath,fileURLToPath(import.meta.url),configFile,'tick'],{encoding:'utf8',timeout:90000});
+  if(result.error||![0,75].includes(result.status)){
+    writeFileSync(path.join(cfg.root,'scheduler-failed.json'),JSON.stringify({status:result.status,stderr:result.stderr,error:result.error?.message}));
+    throw new Error('Native scheduler tick failed: '+result.stderr);
   }
 }else throw new Error('Unknown native scheduler mode');

@@ -52,7 +52,9 @@ class ScenarioSuiteTests(unittest.TestCase):
     def test_native_memory_accounting_proof_is_required(self):
         for scenario, check in [('scheduler', 'native-lane-accounting-heavy'),
                                 ('scheduler', 'native-lane-accounting-light'),
-                                ('retained-pdfs', 'native-lane-accounting-heavy')]:
+                                ('retained-pdfs', 'native-lane-accounting-heavy'),
+                                *[(name, 'native-scheduler-timer') for name in
+                                  ['journey', 'providers', 'scheduler', 'retained-pdfs']]]:
             def execute(name):
                 row = good_receipt(name)
                 if name == scenario:
