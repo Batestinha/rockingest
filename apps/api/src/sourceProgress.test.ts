@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {FactWorkspace} from '@topomare/rockingest-core';
-import {projectSourceProgress,progressIssue,sourceAdmissionJobs} from './sourceProgress.js';
+import {projectSourceProgress,progressIssue,sourceAdmissionJobs,sourceCapacityJobs,stalledStages} from './sourceProgress.js';
 import {projectSourceCapacityWindows} from './sourceAdmission.js';
 import {projectSourceHostStatus} from './sourceHostStatus.js';
 
@@ -106,4 +106,25 @@ test('completed pages and unrelated review progress cannot conceal an overdue fi
   assert.equal(read().remaining.find(row=>row.stage==='Fact checks')?.count,1,'Do not double-count projected jobs');
   assert.equal(read({...done,final_review_jobs:[{stage:'Fact checks',state:'queued',created_at:fresh}]}).issues.length,0,
     'A newly eligible job gets its own deadline');
+});
+
+test('page and final review retain their own capacity clocks through the native queue handoff',()=>{
+  const now=1_800_000,old=new Date(now-920_000).toISOString();
+  const row={extracted_pages:2,verified_pages:0,presented_pages:2,verification_eligible_at:old,
+    final_review_jobs:[{stage:'Fact checks',state:'queued',created_at:old}]};
+  const state={paused:false,jobs:[{kind:'review' as const,state:'queued' as const,reason:null}]};
+  const jobs=sourceCapacityJobs(workspace,'web',row,state);
+  const snapshot={schemaVersion:'topomare.work-admission.v1',observedAt:new Date(now).toISOString(),
+    jobs:[],activeJobs:[],capacityWindows:{'rockingest-runtime-review':[[now-700_000,now-60_000]]}};
+  const capacity_windows=projectSourceCapacityWindows(snapshot,jobs,now);
+  const pageOnly=stalledStages({...row,capacity_windows},false,[],now);
+  assert.deepEqual(pageOnly,[],'The page clock keeps its measured waits without a current queue entry');
+  const withFinal=stalledStages({...row,capacity_windows},false,[],now,row.final_review_jobs);
+  assert.equal(withFinal.length,1,'The independently overdue candidate job must still fail');
+  assert.equal(withFinal[0]?.code,'durable_progress_stalled');
+  assert.equal(withFinal[0]?.message.includes('excluding'),false,'Candidate checks cannot borrow page-review waits');
+  const candidateOnly=projectSourceCapacityWindows({...snapshot,capacityWindows:{
+    'rockingest-candidate-review':snapshot.capacityWindows['rockingest-runtime-review']}},jobs,now);
+  assert.equal(stalledStages({...row,capacity_windows:candidateOnly},false,[],now).length,1,
+    'The page clock cannot borrow candidate-review waits');
 });

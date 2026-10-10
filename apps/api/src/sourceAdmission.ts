@@ -44,9 +44,10 @@ export function projectSourceCapacityWindows(value:unknown,jobs:Record<string,st
   const result=snapshot(value,now);
   if(!result?.capacityWindows||!result.activeJobs)return {};
   const observed=Date.parse(result.observedAt);
-  const present=new Set([...result.jobs.map(row=>row.job),...result.activeJobs,...result.capacityBlockedJobs??[]]);
   const stages=new Map<string,string[]>();
-  for(const [job,stage] of Object.entries(jobs))if(present.has(job))stages.set(stage,[...(stages.get(stage)??[]),job]);
+  // The source determines which clocks are eligible. A current host queue entry
+  // can disappear between quanta; that must not erase previously measured waits.
+  for(const [job,stage] of Object.entries(jobs))stages.set(stage,[...(stages.get(stage)??[]),job]);
   const output:Record<string,CapacityWindow[]>={};
   for(const [stage,roles] of stages){
     let common:CapacityWindow[]|null=null;
@@ -60,7 +61,7 @@ export function projectSourceCapacityWindows(value:unknown,jobs:Record<string,st
   }
   return output;
 }
-export async function sourceAdmission(jobs:Record<string,string>){
+export async function sourceAdmission(jobs:Record<string,string>,capacityJobs=jobs){
   const empty={waits:[] as ReturnType<typeof projectSourceAdmission>,capacityWindows:{} as Record<string,CapacityWindow[]>};
   try{
     const file=await open('/run/topomare/workload-summary/admission-details.json','r');
@@ -70,7 +71,7 @@ export async function sourceAdmission(jobs:Record<string,string>){
       const bytes=Buffer.alloc(metadata.size+1),{bytesRead}=await file.read(bytes,0,bytes.length,0);
       if(bytesRead>metadata.size)return empty;
       const value=JSON.parse(bytes.subarray(0,bytesRead).toString('utf8'));
-      return {waits:projectSourceAdmission(value,jobs),capacityWindows:projectSourceCapacityWindows(value,jobs)};
+      return {waits:projectSourceAdmission(value,jobs),capacityWindows:projectSourceCapacityWindows(value,capacityJobs)};
     }finally{await file.close();}
   }catch{return empty;}
 }

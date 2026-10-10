@@ -23,9 +23,9 @@ function capacityWaitMs(windows:[number,number][],since:number,now:number):numbe
 
 export function stalledStages(row:Row,paused:boolean,issues:SourceProgress['issues'],now=Date.now(),jobs:Row[]=[]):SourceProgress['issues']{
   if(paused)return [];
-  const stages:[string,number,number|null,unknown][]=[
+  const stages:[string,number,number|null,unknown,string?][]=[
     ['Extraction',count(row.extracted_pages),total(row.expected_pages??row.prepared_pages??row.snapshot_pages),row.extraction_progress_at??row.extraction_eligible_at],
-    ['Fact checks',count(row.verified_pages),total(row.extracted_pages),later(row.verification_progress_at,row.verification_eligible_at)],
+    ['Fact checks',count(row.verified_pages),total(row.extracted_pages),later(row.verification_progress_at,row.verification_eligible_at),'Page checks'],
     ['Evidence presentation',count(row.presented_pages),total(row.extracted_pages),later(row.presentation_progress_at,
       row.presentation_eligible_at??row.verification_eligible_at)],
     ['Preparation',row.extraction_eligible_at?1:0,row.preparation_eligible_at?1:0,row.preparation_progress_at??row.preparation_eligible_at],
@@ -35,7 +35,7 @@ export function stalledStages(row:Row,paused:boolean,issues:SourceProgress['issu
     ['Prepared source transfer',row.copy_ready?1:0,row.copy_required?1:0,row.copy_eligible_at],
     ...jobs.map(job=>[String(job.stage),0,1,job.created_at] as [string,number,number,unknown]),
   ];
-  return stages.flatMap(([stage,completed,required,progress])=>{
+  return stages.flatMap(([stage,completed,required,progress,capacityStage=stage])=>{
     const at=timestamp(progress);
     const retryTimes=issues.filter(issue=>issue.stage===stage&&issue.kind==='wait'&&issue.retryAt)
       .map(issue=>Date.parse(issue.retryAt!)).filter(Number.isFinite);
@@ -43,7 +43,7 @@ export function stalledStages(row:Row,paused:boolean,issues:SourceProgress['issu
       issues.some(issue=>issue.stage===stage&&['external','paused'].includes(issue.kind)))return [];
     const resumed=timestamp(row.resumed_at);
     const since=Math.max(Date.parse(at),resumed?Date.parse(resumed):0,...retryTimes);
-    const excluded=capacityWaitMs(row.capacity_windows?.[stage]??[],since,now);
+    const excluded=capacityWaitMs(row.capacity_windows?.[capacityStage]??[],since,now);
     const elapsed=Math.max(0,now-since-excluded);
     if(elapsed<15*60*1000)return [];
     return [{kind:'defect' as const,stage:stage!,code:'durable_progress_stalled',count:1,retryAt:null,
@@ -150,6 +150,17 @@ export function sourceAdmissionJobs(workspace:FactWorkspace,kind:'file'|'web',ro
   if(state.jobs.some(job=>job.kind==='topo'))jobs['rockingest-topo-records']='Source verification';
   if(state.jobs.some(job=>job.reason==='connection_check_required'))
     jobs['rockingest-connection-check']='Provider connection check';
+  return jobs;
+}
+
+export function sourceCapacityJobs(workspace:FactWorkspace,kind:'file'|'web',row:Row,state:FactActivityState){
+  const jobs=sourceAdmissionJobs(workspace,kind,row,state);
+  delete jobs['rockingest-runtime-review'];
+  delete jobs['rockingest-candidate-review'];
+  // Page review and final candidate review share a display stage, but have
+  // different prerequisites and workers. Credit each eligible clock separately.
+  if(count(row.verified_pages)<count(row.extracted_pages))jobs['rockingest-runtime-review']='Page checks';
+  if(row.final_review_jobs?.length)jobs['rockingest-candidate-review']='Fact checks';
   return jobs;
 }
 
@@ -287,7 +298,7 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     if(units)row.stage_progress.push({stage:'Page review units',pageNumber:Number(units.page_number),
       completedUnits:count(units.completed_units),totalUnits:count(units.input_json.reviewUnitsTotal),updatedAt:timestamp(units.progress_at)});
   }
-  const admission=await sourceAdmission(sourceAdmissionJobs(workspace,kind,row,state));
+  const admission=await sourceAdmission(sourceAdmissionJobs(workspace,kind,row,state),sourceCapacityJobs(workspace,kind,row,state));
   row.admission=admission.waits;
   row.capacity_windows=admission.capacityWindows;
   const jobs=workspace.runId?(await client.query(`SELECT 'Evidence presentation' AS stage,j.state,j.error_code,j.available_at AS retry_at,j.created_at

@@ -39,5 +39,18 @@ test('a global discovery gate preserves measured waits without inventing a queue
   assert.deepEqual(projectSourceCapacityWindows({...sample,capacityWindows:{}},jobs,now),{Preparation:[]},
     'A blocked role alone supplies no measured time');
   assert.deepEqual(projectSourceCapacityWindows(sample,jobs,now+120001),{});
-  assert.deepEqual(projectSourceCapacityWindows({...sample,capacityBlockedJobs:[]},jobs,now),{});
+  assert.deepEqual(projectSourceCapacityWindows({...sample,capacityBlockedJobs:[]},jobs,now),{Preparation:[[now-120_000,now]]},
+    'Measured history survives the end of the admission block');
+});
+
+test('measured waits survive an empty admission handoff without inventing current work',()=>{
+  const now=1_800_000,jobs={'rockingest-runtime-review':'Page checks'};
+  const sample={schemaVersion:'topomare.work-admission.v1',observedAt:new Date(now).toISOString(),
+    jobs:[],activeJobs:['rockingest-preparation'],capacityBlockedJobs:[],
+    capacityWindows:{'rockingest-runtime-review':[[now-700_000,now-60_000]]}};
+  assert.deepEqual(projectSourceAdmission(sample,jobs,now),[]);
+  assert.deepEqual(projectSourceCapacityWindows(sample,jobs,now),{'Page checks':[[now-700_000,now-60_000]]});
+  assert.deepEqual(projectSourceCapacityWindows(sample,{},now),{},'An ineligible source clock receives no history');
+  assert.deepEqual(projectSourceCapacityWindows(sample,{'rockingest-candidate-review':'Fact checks'},now),{'Fact checks':[]},
+    'Another role does not inherit the history');
 });
