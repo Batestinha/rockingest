@@ -1,4 +1,4 @@
-"""Private native scheduler units; only deployment paths and identities change."""
+"""Private native units, with an explicit proof of any candidate timer change."""
 import hashlib
 import json
 from pathlib import Path
@@ -29,6 +29,22 @@ def timer_intervals(text):
     return result
 
 
+def timer_candidate_changes(installed, candidate):
+    def settings(text):
+        return [line.strip() for line in text.splitlines()
+                if line.strip() and not line.lstrip().startswith('#')]
+    native, proposed = settings(installed), settings(candidate)
+    activation = 'OnActiveSec=1s'
+    assert proposed.count(activation) == 1, 'Candidate timer must rearm on activation'
+    if native == proposed:
+        return []
+    boot = 'OnBootSec=2min'
+    assert native.count(boot) == 1 and activation not in native
+    assert [line for line in proposed if line != activation] == [
+        line for line in native if line != boot], 'Candidate changes native timer cadence or policy'
+    return ['-' + boot, '+' + activation]
+
+
 def unit_argument(value):
     value = str(value)
     if any(c in value for c in '\n\r\0%$'):
@@ -57,9 +73,19 @@ class SchedulerUnits:
                 text = replace_setting(text, 'ConditionPathExists', str(config))
                 text = replace_setting(text, 'ReadWritePaths', unit_argument(root))
             else:
-                text = replace_setting(original, 'Unit', self.service)
+                platform = Path(stack.args.platform_source or Path(stack.args.source) / 'platform')
+                renderer = platform.resolve() / 'ops/host-portability/lib/render.mjs'
+                candidate = self.command('node', '--input-type=module', '-e',
+                    "import {pathToFileURL} from 'node:url';"
+                    "const {heavyWorkTimer}=await import(pathToFileURL(process.argv[1]));"
+                    "process.stdout.write(heavyWorkTimer());", str(renderer)) + '\n'
+                changes = timer_candidate_changes(original, candidate)
+                text = replace_setting(candidate, 'Unit', self.service)
                 expected['intervals'] = timer_intervals(self.command(
                     'systemctl', 'show', native, '--property=TimersMonotonic', '--value'))
+                assert expected['intervals'].get('OnActiveUSec', '1s') == '1s'
+                expected['intervals'].pop('OnBootUSec', None)
+                expected['intervals']['OnActiveUSec'] = '1s'
             path = UNIT_DIRECTORY / target
             assert not path.exists(), 'Never replace an existing unit file'
             assert self.properties(target, ['ActiveState', 'FragmentPath']) == {
@@ -73,6 +99,11 @@ class SchedulerUnits:
             self.proof[kind] = {'source': native, 'unit': target,
                 'sourceSha256': hashlib.sha256(original.encode()).hexdigest(),
                 'unitFileSha256': sha, 'properties': expected}
+            if kind == 'timer':
+                self.proof[kind].update(candidateSource=str(renderer),
+                    candidateSourceSha256=hashlib.sha256(renderer.read_bytes()).hexdigest(),
+                    candidateTimerSha256=hashlib.sha256(candidate.encode()).hexdigest(),
+                    candidateChanges=changes)
         self.command('systemctl', 'daemon-reload')
         self.save()
 
@@ -100,12 +131,13 @@ class SchedulerUnits:
                     self.timer, '--property=TimersMonotonic', '--value'))
                 assert self.command('systemctl', 'show', self.timer, '--property=Unit',
                                     '--value') == self.service
-            assert actual == policy['properties'], 'Private scheduler differs from native policy'
+            assert actual == policy['properties'], 'Private scheduler differs from native candidate policy'
         assert self.command('systemctl', 'is-active', self.timer) == 'active'
         self.starts.append(time.time())
         self.save()
         if not self.proved:
-            self.stack.passed('native-scheduler-timer', nativePolicyMatched=True,
+            self.stack.passed('native-scheduler-timer', candidatePolicyMatched=True,
+                              nativePolicyMatched=not self.proof['timer']['candidateChanges'],
                               service=self.proof['service'], timer=self.proof['timer'])
             self.proved = True
 

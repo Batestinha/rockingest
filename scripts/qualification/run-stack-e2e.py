@@ -874,9 +874,12 @@ class Stack:
         passed('native-pressure-recovery', pulses=3, newAdmissionsWhileClosed=0)
         queued_before={file.name for directory in ['queue','processing'] for file in (scheduler.root/directory).glob('*.json')}
         scheduler.stop()
+        restart_at = time.time()
         scheduler.start()
         wait_for('scheduler restart keeps serving the durable queue',lambda o:
-            o['scheduler'] and o['scheduler']['availability']=='current',120)
+            o['scheduler'] and o['scheduler']['availability']=='current' and
+            (o.get('schedulerAdmission') or {}).get('observedAt') and
+            datetime.fromisoformat(o['schedulerAdmission']['observedAt'].replace('Z', '+00:00')).timestamp() > restart_at,120)
         retained={file.name for directory in ['queue','processing','completed'] for file in (scheduler.root/directory).glob('*.json')}
         assert queued_before<=retained,'scheduler restart lost requests'
         passed('native-scheduler-restart',durableRequestsPreserved=len(queued_before))

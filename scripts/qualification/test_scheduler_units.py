@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scheduler_units import SchedulerUnits, replace_setting, timer_intervals, unit_argument
+from scheduler_units import SchedulerUnits, replace_setting, timer_candidate_changes, timer_intervals, unit_argument
 
 SERVICE = '''[Unit]
 ConditionPathExists=/etc/topomare/enabled-release-set.json
@@ -29,6 +29,8 @@ NATIVE = {'Type': 'oneshot', 'User': 'root', 'Group': 'root', 'OOMScoreAdjust': 
           'ProtectSystem': 'strict', 'TimeoutStartUSec': '1min 30s', 'AccuracyUSec': '2s',
           'RandomizedDelayUSec': '0', 'Persistent': 'yes'}
 INTERVALS = '{ OnUnitInactiveUSec=1min ; next_elapse=10min }\n{ OnBootUSec=2min ; next_elapse=2min }'
+CANDIDATE = TIMER.replace('OnBootSec=2min', 'OnActiveSec=1s')
+CANDIDATE_INTERVALS = INTERVALS.replace('OnBootUSec=2min', 'OnActiveUSec=1s')
 
 
 class SchedulerUnitTests(unittest.TestCase):
@@ -36,6 +38,9 @@ class SchedulerUnitTests(unittest.TestCase):
         unit_dir = root / 'units'; unit_dir.mkdir()
         events = []
         stack = SimpleNamespace(name='rockingest-e2e-abc123abc123', root=root, resources=[], checks=[])
+        stack.args = SimpleNamespace(platform_source=str(root), source=str(root))
+        renderer = root / 'ops/host-portability/lib/render.mjs'
+        renderer.parent.mkdir(parents=True); renderer.write_text('versioned renderer fixture')
         def own(kind, name):
             self.assertFalse((unit_dir / name).exists())
             stack.resources.append({'kind': kind, 'name': name, 'removed': False})
@@ -46,6 +51,7 @@ class SchedulerUnitTests(unittest.TestCase):
         changed = {}
         def command(*args):
             events.append(args)
+            if args[0] == 'node': return CANDIDATE.rstrip()
             if args[:2] == ('systemctl', 'cat'):
                 return SERVICE if args[2].endswith('.service') else TIMER
             if args[:2] == ('systemctl', 'show'):
@@ -54,7 +60,7 @@ class SchedulerUnitTests(unittest.TestCase):
                 if key == 'FragmentPath': return ''
                 if key == 'Unit': return stack.name + '-scheduler.service'
                 if key == 'TimersMonotonic':
-                    return changed.get('intervals', INTERVALS) if unit.startswith(stack.name) else INTERVALS
+                    return changed.get('intervals', CANDIDATE_INTERVALS) if unit.startswith(stack.name) else INTERVALS
                 return changed.get(key, NATIVE[key]) if unit.startswith(stack.name) else NATIVE[key]
             if args[:2] == ('systemctl', 'is-active'): return 'active'
             return ''
@@ -67,6 +73,7 @@ class SchedulerUnitTests(unittest.TestCase):
                 controller = SchedulerUnits(stack, root / 'work', root / 'driver.mjs', root / 'config.json')
                 self.assertEqual(len(stack.resources), 2)
                 self.assertIn('OnUnitInactiveSec=1min', (units / controller.timer).read_text())
+                self.assertIn('OnActiveSec=1s', (units / controller.timer).read_text())
                 text = (units / controller.service).read_text()
                 self.assertIn('NoNewPrivileges=true', text)
                 self.assertIn('ProtectSystem=strict', text)
@@ -77,7 +84,16 @@ class SchedulerUnitTests(unittest.TestCase):
                 proof = json.loads((root / 'native-scheduler-policy.json').read_text())
                 self.assertEqual(len(proof['starts']), 2)
                 self.assertEqual(proof['timer']['properties']['intervals'],
-                                 {'OnUnitInactiveUSec': '1min', 'OnBootUSec': '2min'})
+                                 {'OnUnitInactiveUSec': '1min', 'OnActiveUSec': '1s'})
+                self.assertEqual(proof['timer']['candidateChanges'], ['-OnBootSec=2min', '+OnActiveSec=1s'])
+                self.assertFalse(stack.checks[0]['nativePolicyMatched'])
+                self.assertTrue(stack.checks[0]['candidatePolicyMatched'])
+
+    def test_candidate_must_only_add_restart_activation_and_bind_deployed_policy(self):
+        self.assertEqual(timer_candidate_changes(TIMER, CANDIDATE), ['-OnBootSec=2min', '+OnActiveSec=1s'])
+        self.assertEqual(timer_candidate_changes(CANDIDATE, CANDIDATE), [])
+        for candidate in [TIMER, CANDIDATE.replace('1min', '2s'), CANDIDATE + 'OnActiveSec=1s\n', CANDIDATE + 'OnBootSec=2min\n']:
+            with self.assertRaises(AssertionError): timer_candidate_changes(TIMER, candidate)
 
     def test_accelerated_timer_or_relaxed_service_cannot_pass(self):
         for alteration in [{'intervals': INTERVALS.replace('1min', '2s')}, {'NoNewPrivileges': 'no'}]:
