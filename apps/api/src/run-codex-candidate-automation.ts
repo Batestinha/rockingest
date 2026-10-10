@@ -37,13 +37,13 @@ import {
 } from "./codexChildProcess.js";
 import {
   type CodexJob,
-  type CodexWorkload,
   claimCodexJob,
   codexRepairTask,
   codexErrorCode,
   deferCodexJobForAuth,
   failCodexJob,
-  nextCodexJobId,
+  nextCandidateAutomationJob,
+  requeueUnattemptedCodexJob,
   rateLimitCodexJob,
   recordCodexHostPressurePause,
   recordCodexReadiness,
@@ -52,6 +52,7 @@ import {
 } from "./codexJobQueue.js";
 import { acquireHeavyJobLease } from "./heavyJobLease.js";
 import { loadRuntimeSettings } from "./runtimeSettings.js";
+import {candidateCallBudget,candidateWorkerOutcome,remainingCandidateBudget,runCandidateQuantum} from './candidateReviewQuantum.js';
 
 interface ActiveCandidateDocument {
   campaignId: string | null;
@@ -72,6 +73,7 @@ interface CodexCandidateAutomationConfig {
   pollIntervalSeconds: number;
   limit: number;
   timeoutSeconds: number;
+  deadline?:number;
   lastAttempt?: Record<string,unknown>;
 }
 
@@ -353,6 +355,7 @@ async function runCodexExec(
     const { readdir } = await import("node:fs/promises");
     const images = (await readdir(workspace)).filter(name => /\.(png|jpe?g|webp)$/iu.test(name))
       .map(name => path.join(workspace, name));
+    const timeoutSeconds=config.deadline===undefined?config.timeoutSeconds:remainingCandidateBudget(config.deadline);
     const response = await new Promise<string>((resolve, reject) => {
       const child = spawn("/app/.venv/bin/python", ["-m", "climbing_ingest_worker.agent_runtime"], {
         stdio: ["pipe", "pipe", "pipe"], detached: true,
@@ -361,7 +364,7 @@ async function runCodexExec(
       let output = "";
       let errorCode = "";
       const kill = () => { if(child.pid)try { process.kill(-child.pid, "SIGKILL"); } catch { /* Already reaped. */ } };
-      const timeout = setTimeout(() => { kill(); reject(new Error("agent_timeout")); }, (config.timeoutSeconds+30)*1000);
+      const timeout = setTimeout(() => { kill(); reject(new Error("agent_timeout")); }, (timeoutSeconds+30)*1000);
       child.stdout.on("data", (chunk: Buffer) => {
         output += chunk.toString();
         if(Buffer.byteLength(output)>MAX_CODEX_OUTPUT_BYTES) { kill(); reject(new Error("agent_output_too_large")); }
@@ -372,7 +375,7 @@ async function runCodexExec(
         /^agent_[a-z_]+$|^subscription_rate_limited$/u.test(errorCode)?errorCode:"agent_execution_failed"));});
       child.stdin.on("error", error=>{if((error as NodeJS.ErrnoException).code!=="EPIPE")reject(error);});
       child.stdin.end(JSON.stringify({task:attempt.task,jobId:attempt.jobId,cwd:workspace,prompt,
-        images,timeoutSeconds:config.timeoutSeconds}));
+        images,timeoutSeconds}));
     });
     const result = z.object({text:z.string(),metadata:z.object({provider:z.string(),accessType:z.string(),
       model:z.string(),connectionId:z.string().uuid(),callId:z.string().uuid(),settingsRevision:z.number()})}).passthrough().parse(JSON.parse(response));
@@ -464,13 +467,9 @@ async function runBoundedTopoMatching(ingestionRunId: string, afterArtifactId: u
 async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<string, unknown>> {
   await enqueueEligibleCriteriaJob();
   await enqueueEligibleCandidateReviewJobs(pool, config.limit);
-  let workload: CodexWorkload = "candidate_review";
-  let pendingId = await nextCodexJobId(pool, workload);
-  if (!pendingId) {
-    workload = "targeted_repair";
-    pendingId = await nextCodexJobId(pool, workload);
-  }
-  if (!pendingId) return { action: "idle" };
+  const pending=await nextCandidateAutomationJob(pool);
+  if(!pending)return {action:'idle'};
+  const {workload,id:pendingId}=pending;
 
   const settings = await loadRuntimeSettings(pool);
   const pauseReason = automationPauseReason(settings);
@@ -615,6 +614,11 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
       result
     };
   } catch (error) {
+    if(error instanceof Error&&error.message==='candidate_quantum_exhausted'&&queueJob){
+      await requeueUnattemptedCodexJob(pool,queueJob);
+      await heavyLease.release('completed');
+      return {action:'review_quantum_checkpoint',jobId:queueJob.id,more:true};
+    }
     const code = codexErrorCode(error);
     const diagnostic = {
       stage,
@@ -668,12 +672,14 @@ async function main(): Promise<void> {
       continue;
     }
     try {
-      const result = await runOnce(config);
+      const result = config.runOnce?await runCandidateQuantum(async deadline=>{
+        const unit=await runOnce({...config,deadline});
+        console.log(JSON.stringify(unit));
+        return unit;
+      },candidateCallBudget(config.timeoutSeconds,envInt('TOPOMARE_WORK_QUANTUM_SECONDS',780,120))):await runOnce(config);
       console.log(JSON.stringify(result));
       const action=String(result.action);
-      const outcome = result.nextRetryAt || ["paused","lease_busy","rate_limited","auth_degraded"].includes(action) ? "deferred"
-        : ["idle","no_longer_eligible","no_eligible_candidates"].includes(action) ? "idle"
-        : action==="failed" ? "failed" : result.more ? "progressed" : "completed";
+      const outcome = candidateWorkerOutcome(result);
       console.log(JSON.stringify({schemaVersion:"topomare.worker-result.v1",outcome,
         reason:result.errorCode ?? action,retryAt:result.nextRetryAt ?? null}));
     } catch (error) {

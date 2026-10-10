@@ -74,6 +74,17 @@ source's passes. Staging time reduces the remaining provider timeout. The
 scheduler case requires observed multi-pass allocations as well as final zero
 work, so an idle exit or a unit test alone cannot qualify this behavior.
 
+Final candidate reviews and targeted repairs alternate using durable dispatch
+receipts. A continuing review backlog cannot postpone eligible source matching.
+Their native worker shares fast jobs within the same 32-job, 120-second soft
+window and original provider deadline; evidence staging consumes that deadline.
+Each current final job also has a progress deadline starting when its required
+page evidence becomes available. Completed pages, another job's success, and
+changing queue counts cannot hide an overdue final check. Database regressions
+cover dispatch across worker restarts, unavailable evidence/providers and this
+progress warning; the scheduler case requires observed multi-job allocations
+and zero remaining automated work.
+
 Platform, RockDB and the external model HTTP transport use strict deterministic
 fixtures. Rockingest's gateway, API, private broker, controllers, parsers and
 database policies remain native. A passing run establishes workflow correctness;

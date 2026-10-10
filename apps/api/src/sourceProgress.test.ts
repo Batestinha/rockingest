@@ -69,3 +69,17 @@ test('host scheduling reports only a fresh public observation',()=>{
   assert.equal(projectSourceHostStatus(row,now+120001).state,'unknown');
   assert.equal(projectSourceHostStatus({...row,availability:'stale'},now).state,'unknown');
 });
+
+test('completed pages and unrelated review progress cannot conceal an overdue final job',()=>{
+  const old=new Date(Date.now()-3600000).toISOString(),fresh=new Date().toISOString();
+  const done={run_status:'completed',expected_pages:8,extracted_pages:8,verified_pages:8,presented_pages:8,
+    topo_state:'succeeded',topo_verified:true,verification_progress_at:fresh,
+    final_review_jobs:[{stage:'Fact checks',state:'queued',created_at:old}]};
+  const state={paused:false,jobs:[{kind:'review' as const,state:'queued' as const,reason:null}]};
+  const read=(row=done)=>projectSourceProgress(workspace,'file',row,state,[]);
+  assert.ok(read().issues.some(issue=>issue.stage==='Fact checks'&&issue.code==='durable_progress_stalled'));
+  assert.equal(read().automatedComplete,false);
+  assert.equal(read().remaining.find(row=>row.stage==='Fact checks')?.count,1,'Do not double-count projected jobs');
+  assert.equal(read({...done,final_review_jobs:[{stage:'Fact checks',state:'queued',created_at:fresh}]}).issues.length,0,
+    'A newly eligible job gets its own deadline');
+});

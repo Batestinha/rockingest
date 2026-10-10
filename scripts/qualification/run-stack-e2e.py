@@ -800,6 +800,10 @@ class Stack:
                 shared['rockingest-topo-records'] = [row['requestId'] for row in receipts
                     if row['job']=='rockingest-topo-records' and row['status']=='succeeded' and
                     completed_units(row, {'topo_pass_recorded'}) > 1]
+                shared['rockingest-candidate-review'] = [row['requestId'] for row in receipts
+                    if row['job']=='rockingest-candidate-review' and row['status']=='succeeded' and
+                    completed_units(row, {'reviewed_candidates'}) > 0 and
+                    completed_units(row, {'repaired_candidate','matched_topo_labels'}) > 0]
                 assert all(shared.values()), 'Native allocations did not share ready work: '+str(shared)
                 self.passed('native-allocation-sharing', requests=shared,
                     execution='Native claims and original shared deadlines; no manual worker advancement')

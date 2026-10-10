@@ -89,7 +89,8 @@ export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',
   }
   for(const job of jobs.filter(job=>job.state==='failed'))
     issues.push(progressIssue(String(job.error_code??'processing_failed'),String(job.stage),timestamp(job.retry_at)));
-  issues.push(...stalledStages(row,issues.some(issue=>issue.kind==='paused'),issues,Date.now(),jobs));
+  issues.push(...stalledStages(row,issues.some(issue=>issue.kind==='paused'),issues,Date.now(),
+    [...jobs,...(row.final_review_jobs??[])]));
   for(const wait of row.admission??[]){
     if(wait.reason==='retry_backoff')
       issues.push({kind:'defect',stage:wait.stage,code:'worker_execution_failed',
@@ -216,6 +217,27 @@ export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspa
     Boolean(process.env.ROCKDB_SOURCE_COPY_ORIGIN&&process.env.ROCKDB_SOURCE_COPY_TOKEN_FILE)])).rows[0]??{};
   const state=workspace.runId?await factActivityState(client,workspace.runId):{
     jobs:[],paused:(await client.query("SELECT state='suspended' AS paused FROM source_automation_controls WHERE singleton")).rows[0]?.paused===true};
+  // Completed page reviews do not complete candidate checks or source matching.
+  // Track each current job, so other jobs and queue-count churn cannot hide it.
+  row.final_review_jobs=[];
+  if(workspace.runId&&row.run_status==='completed'&&state.jobs.some(job=>job.kind==='review')){
+    row.final_review_jobs=(await client.query(`WITH latest AS MATERIALIZED (
+      SELECT DISTINCT ON(workload,resource_type,resource_id) * FROM codex_jobs
+      WHERE workload IN('candidate_review','targeted_repair') AND (
+        input_json->>'ingestionRunId'=$1::text OR (resource_type='ingestion_run' AND resource_id=$1::uuid)
+        OR (resource_type='candidate' AND resource_id IN(SELECT id FROM candidate_entities WHERE ingestion_run_id=$1::uuid))
+        OR (resource_type='fact_feedback' AND resource_id IN(SELECT id FROM fact_feedback_batches WHERE ingestion_run_id=$1::uuid)))
+      ORDER BY workload,resource_type,resource_id,created_at DESC,id DESC
+    ), evidence AS MATERIALIZED (
+      SELECT CASE WHEN rockingest_page_adjudications_complete($1::uuid) THEN greatest(
+        (SELECT completed_at FROM ingestion_runs WHERE id=$1::uuid),
+        (SELECT max(first_at) FROM (SELECT min(created_at) AS first_at FROM runtime_review_completion_receipts
+          WHERE ingestion_run_id=$1::uuid GROUP BY source_page_id,input_sha256) first_receipts),
+        (SELECT max(created_at) FROM ocr_adjudications WHERE ingestion_run_id=$1::uuid AND action<>'retry_with_recipe')) END AS ready_at
+    ) SELECT 'Fact checks' AS stage,j.state,greatest(j.created_at,e.ready_at) AS created_at
+      FROM latest j CROSS JOIN evidence e WHERE j.state IN('queued','running','rate_limited','failed')
+        AND e.ready_at IS NOT NULL`,[workspace.runId])).rows;
+  }
   row.stage_progress=[];
   if(row.topo_job_id)row.stage_progress.push({stage:'Source verification passes',pageNumber:null,
     completedUnits:count(row.topo_saved_passes),totalUnits:row.topo_retry_count?null:count(row.topo_total_pages)*2,

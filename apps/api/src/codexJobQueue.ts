@@ -201,6 +201,31 @@ export async function nextCodexJobId(database: Queryable, workload: CodexWorkloa
   return result.rows[0]?.id ?? null;
 }
 
+/** Both queues must receive service even while candidate reviews keep arriving. */
+export async function nextCandidateAutomationJob(database:Queryable):Promise<{
+  id:string;workload:'candidate_review'|'targeted_repair'
+}|null> {
+  const last=(await database.query<{workload:CodexWorkload}>(`SELECT workload FROM codex_runtime_events
+    WHERE workload IN('candidate_review','targeted_repair') AND event_type='start'
+    ORDER BY occurred_at DESC,id DESC LIMIT 1`)).rows[0]?.workload;
+  const order:('candidate_review'|'targeted_repair')[]=last==='candidate_review'
+    ?['targeted_repair','candidate_review']:['candidate_review','targeted_repair'];
+  for(const workload of order){
+    const id=await nextCodexJobId(database,workload);
+    if(id)return {id,workload};
+  }
+  return null;
+}
+
+/** Staging used the allocation, but no provider attempt was made. */
+export async function requeueUnattemptedCodexJob(database:Queryable,job:CodexJob):Promise<void> {
+  const result=await database.query(`UPDATE codex_jobs SET state='queued',started_at=NULL,
+    attempt_count=GREATEST(0,attempt_count-1),available_at=now(),updated_at=now()
+    WHERE id=$1 AND state='running' AND NOT EXISTS(SELECT 1 FROM agent_calls c
+      WHERE c.job_id=codex_jobs.id AND c.created_at>=codex_jobs.started_at) RETURNING id`,[job.id]);
+  if(result.rows.length!==1)throw new Error('Cannot requeue an attempted candidate review as unattempted');
+}
+
 export async function claimCodexJob(database: Pool, workload: CodexWorkload): Promise<CodexJob | null> {
   const client = await database.connect();
   try {
