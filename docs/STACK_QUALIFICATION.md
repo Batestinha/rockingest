@@ -65,6 +65,15 @@ soft window; one slow unit retains its native provider deadline and then
 returns the slot. These changes do not relax the per-source watchdog, overall
 scenario deadlines, memory limits, or competing RockDev work.
 
+Source verification also shares fast immutable passes within a 32-pass,
+120-second soft window and one original provider deadline. Each saved pass
+rotates behind other ready sources; slow passes, provider waits and failures
+return the allocation. A native database regression first reproduces the old
+one-pass allocation, then requires a smaller source to finish between a larger
+source's passes. Staging time reduces the remaining provider timeout. The
+scheduler case requires observed multi-pass allocations as well as final zero
+work, so an idle exit or a unit test alone cannot qualify this behavior.
+
 Platform, RockDB and the external model HTTP transport use strict deterministic
 fixtures. Rockingest's gateway, API, private broker, controllers, parsers and
 database policies remain native. A passing run establishes workflow correctness;

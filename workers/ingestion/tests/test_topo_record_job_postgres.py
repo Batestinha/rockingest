@@ -28,6 +28,7 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
     def setUp(self) -> None:
         self.conn = psycopg.connect(DATABASE_URL, autocommit=True, row_factory=dict_row)
         self.job_id, document_id, run_id, page_id = (uuid4() for _ in range(4))
+        self.job_ids = [self.job_id]
         self.original_routing = self.conn.execute('SELECT routing FROM processing_settings WHERE singleton').fetchone()['routing']
         self.account_id = uuid4()
         self.conn.execute("""INSERT INTO agent_connections(id,name,provider,access_type,endpoint,capabilities)
@@ -61,7 +62,7 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
         # Retain fixture observations; only the operational queue is retired.
         self.conn.execute("""UPDATE topo_record_jobs SET state='failed',
             lease_expires_at=NULL,error_code='qa_fixture_complete',next_retry_at=now()+interval '100 years'
-            WHERE id=%s""", [self.job_id])
+            WHERE id=ANY(%s)""", [self.job_ids])
         self.conn.execute('UPDATE processing_settings SET routing=%s WHERE singleton',[Jsonb(self.original_routing)])
         self.conn.execute('DELETE FROM agent_connections WHERE id=%s',[self.account_id])
         self.conn.close()
@@ -76,9 +77,13 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
     def provider_result(self, text: str, *, model: str = "gpt-5.6-sol", provider: str = "openai"):
         # Replace only the external provider. The native controller receipt and
         # its database binding remain part of the operational fault test.
-        call_id, connection_id = uuid4(), uuid4()
-        metadata = {"callId": str(call_id), "model": model, "provider": provider}
+        metadata = {"model": model, "provider": provider}
+        self.provider_timeouts = []
         def completed_provider(prompt: str, **options):
+            self.provider_timeouts.append(options['timeout_seconds'])
+            call_id, connection_id = uuid4(), uuid4()
+            metadata['callId'] = str(call_id)
+            output = text(options['task']) if callable(text) else text
             with self.conn.transaction():
                 self.conn.execute("""INSERT INTO agent_connections(id,name,provider,access_type)
                     VALUES(%s,'Disposable provider fault fixture',%s,'api')""", [connection_id, provider])
@@ -88,8 +93,8 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
                     [call_id, connection_id, model, options['task'], options['run_id'],
                      hashlib.sha256(prompt.encode()).hexdigest()])
                 self.conn.execute("INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES(%s,%s)",
-                                  [call_id, hashlib.sha256(text.encode()).hexdigest()])
-            return text
+                                  [call_id, hashlib.sha256(output.encode()).hexdigest()])
+            return output
         class ExternalProviderFixture:
             def __enter__(inner):
                 inner.temporary = tempfile.TemporaryDirectory()
@@ -174,6 +179,69 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
         self.assertEqual(self.state()["state"], "failed")
         self.assertEqual(self.state()["error_code"], "attempt_limit")
         self.assertEqual(self.pass_count(), 0)
+
+    def test_native_once_shares_fast_passes_and_rotates_waiting_sources(self) -> None:
+        first = self.state()
+        extra_page = {**self.page, 'id': str(uuid4()), 'pageNumber': 2}
+        self.conn.execute("""INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number)
+            VALUES(%s,%s,%s,2)""", [extra_page['id'], first['source_document_id'], first['ingestion_run_id']])
+        self.conn.execute("UPDATE topo_record_jobs SET input_json=%s,total_pages=2 WHERE id=%s",
+                          [Jsonb({'pages': [self.page, extra_page]}), self.job_id])
+        other_job, document, run, page = (uuid4() for _ in range(4))
+        self.job_ids.append(other_job)
+        source_hash = hashlib.sha256(str(document).encode()).hexdigest()
+        self.conn.execute("""INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,status)
+            VALUES(%s,'Small climbing topo.pdf','application/pdf',%s,'/qa/small-topo.pdf','processed')""",
+            [document, source_hash])
+        self.conn.execute("""INSERT INTO ingestion_runs(id,source_document_id,status,page_count)
+            VALUES(%s,%s,'completed',1)""", [run, document])
+        self.conn.execute("""INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number)
+            VALUES(%s,%s,%s,1)""", [page, document, run])
+        self.conn.execute("""INSERT INTO topo_record_jobs(id,source_document_id,ingestion_run_id,
+            source_sha256,source_evidence_sha256,run_sha256,inventory_sha256,input_json,total_pages)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,1)""", [other_job, document, run, source_hash,
+            'c'*64, 'd'*64, 'e'*64, Jsonb({'pages': [{**self.page, 'id': str(page)}]})])
+        def output(task):
+            return json.dumps({'observations': [], 'imageRegions': []} if task == 'topo_extraction'
+                              else {'rows': [], 'headings': [], 'notes': [], 'imageRegions': []})
+        with patch.object(jobs, 'heavy_job_lease', side_effect=lambda *a, **k: nullcontext(True)), \
+             self.provider_result(output), patch.object(jobs.sys, 'argv', ['topo_record_jobs', 'once']), \
+             patch.dict(os.environ, {'DATABASE_URL': DATABASE_URL, 'TOPOMARE_WORK_QUANTUM_SECONDS': '780'}):
+            jobs.main()
+        rows = self.conn.execute("""SELECT job_id,source_page_id,pass_kind FROM topo_model_passes
+            WHERE job_id=ANY(%s) ORDER BY created_at,id""", [self.job_ids]).fetchall()
+        self.assertEqual(len(rows), 6, 'A native allocation must retain more than one fast pass')
+        self.assertEqual([row['job_id'] for row in rows[:4]],
+                         [self.job_id, other_job, self.job_id, other_job])
+        self.assertEqual([row['pass_kind'] for row in rows],
+                         ['extraction', 'extraction', 'source_census', 'source_census', 'extraction', 'source_census'])
+        self.assertEqual({row['state'] for row in self.conn.execute(
+            'SELECT state FROM topo_record_jobs WHERE id=ANY(%s)', [self.job_ids])}, {'passes_complete'})
+
+    def test_staging_consumes_the_original_provider_deadline(self) -> None:
+        clock = [1000.0]
+        def stage(*args):
+            clock[0] += 80
+            return 'page.png', None, []
+        claimed = jobs._claim(self.conn)
+        with self.provider_result(json.dumps({'observations': [], 'imageRegions': []})), \
+             patch.object(jobs, '_staged_page', side_effect=stage), \
+             patch.object(jobs.time, 'monotonic', side_effect=lambda: clock[0]), \
+             patch.dict(os.environ, {'TOPOMARE_WORK_QUANTUM_SECONDS': '780'}):
+            jobs._page_pass(self.conn, claimed, self.page, 'extraction', deadline=1100.0)
+        self.assertEqual(self.provider_timeouts, [20])
+        self.assertEqual(self.pass_count(), 1)
+
+    def test_expired_staging_deadline_requeues_without_spending_an_attempt(self) -> None:
+        with patch.object(jobs, 'heavy_job_lease', return_value=nullcontext(True)), \
+             self.provider_result(json.dumps({'observations': [], 'imageRegions': []})), \
+             patch.object(jobs.time, 'monotonic', return_value=1100.0):
+            result = jobs._run_once(DATABASE_URL, deadline=1090.0)
+        self.assertEqual(result, (True, 'deferred', 'work_quantum_complete', None))
+        self.assertEqual(self.provider_timeouts, [])
+        self.assertEqual(self.pass_count(), 0)
+        self.assertEqual(self.state()['state'], 'queued')
+        self.assertEqual(self.state()['attempt_count'], 0)
 
 
 if __name__ == "__main__":

@@ -783,7 +783,7 @@ class Stack:
                                      ('rockingest-ingestion', r'Claimed ingestion run ([0-9a-f-]{36}) for')]:
                     shared[job] = [row['requestId'] for row in receipts if row['job']==job and
                         row['status']=='succeeded' and len(set(re.findall(pattern,row.get('stderr') or ''))) > 1]
-                def completed_review_units(row):
+                def completed_units(row, actions):
                     count = 0
                     for line in (row.get('stdout') or '').splitlines():
                         try:
@@ -792,11 +792,14 @@ class Stack:
                             # Native receipts bound stdout; a cut line is not
                             # evidence of a completed unit.
                             continue
-                        count += isinstance(value,dict) and value.get('action') in ('reviewed_pages','review_unit_completed')
+                        count += isinstance(value,dict) and value.get('action') in actions
                     return count
                 shared['rockingest-runtime-review'] = [row['requestId'] for row in receipts
                     if row['job']=='rockingest-runtime-review' and row['status']=='succeeded' and
-                    completed_review_units(row) > 1]
+                    completed_units(row, {'reviewed_pages','review_unit_completed'}) > 1]
+                shared['rockingest-topo-records'] = [row['requestId'] for row in receipts
+                    if row['job']=='rockingest-topo-records' and row['status']=='succeeded' and
+                    completed_units(row, {'topo_pass_recorded'}) > 1]
                 assert all(shared.values()), 'Native allocations did not share ready work: '+str(shared)
                 self.passed('native-allocation-sharing', requests=shared,
                     execution='Native claims and original shared deadlines; no manual worker advancement')

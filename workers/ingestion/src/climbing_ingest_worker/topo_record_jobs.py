@@ -44,6 +44,10 @@ class TopoPassStageError(RuntimeError):
         super().__init__(str(cause))
 
 
+class TopoQuantumExhausted(RuntimeError):
+    """Return a claimed job without starting a provider past its deadline."""
+
+
 def _topo_failure(error: Exception) -> tuple[Exception, str, str]:
     root = error.cause if isinstance(error, TopoPassStageError) else error
     stage = error.stage if isinstance(error, TopoPassStageError) else "job"
@@ -599,7 +603,7 @@ def _claim(conn: psycopg.Connection) -> dict[str, Any] | None:
         row = conn.execute("""SELECT * FROM topo_record_jobs
             WHERE (state='queued' AND next_retry_at<=now()) OR
                   (state='running' AND lease_expires_at<now())
-            ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
+            ORDER BY next_retry_at,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
         if row is None:
             return None
         if row["attempt_count"] >= 4:
@@ -611,7 +615,7 @@ def _claim(conn: psycopg.Connection) -> dict[str, Any] | None:
 
 
 def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, Any], kind: str,
-               pass_number: int = 1) -> None:
+               pass_number: int = 1, *, deadline: float | None = None) -> None:
     prior = conn.execute("""SELECT 1 FROM topo_model_passes WHERE job_id=%s AND source_page_id=%s
         AND pass_kind=%s AND pass_number=%s""", [job["id"], page["id"], kind, pass_number]).fetchone()
     if prior:
@@ -631,12 +635,19 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
             stage = "workspace"
             prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
             stage = "agent_call"
-            text = _run_codex_exec_locked(prompt, timeout_seconds=pass_timeout_seconds(), cwd=workspace,
+            timeout = pass_timeout_seconds()
+            if deadline is not None:
+                timeout = min(timeout, int(deadline - time.monotonic()))
+                if timeout < 1:
+                    raise TopoQuantumExhausted()
+            text = _run_codex_exec_locked(prompt, timeout_seconds=timeout, cwd=workspace,
                                           run_id=str(job["id"]),
                                           task="topo_extraction" if kind == "extraction" or page.get("retryKind") == "extraction" else "topo_verification",
                                           output_schema=schema_path,
                                           images=(workspace / image_name,))
             stage = "workspace"
+    except TopoQuantumExhausted:
+        raise
     except Exception as error:
         raise TopoPassStageError(stage, error) from error
     from .agent_runtime import last_attempt_metadata
@@ -680,29 +691,24 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
         raise TopoPassStageError("persist", error) from error
 
 
-def run_once(database_url: str) -> bool:
-    from .worker_result import emit_result
+def _run_once(database_url: str, *, deadline: float | None = None) -> tuple[bool, str, str, str | None]:
     with psycopg.connect(database_url, row_factory=dict_row, autocommit=True) as conn:
         pending = conn.execute("""SELECT id FROM topo_record_jobs WHERE
             (state='queued' AND next_retry_at<=now()) OR
             (state='running' AND lease_expires_at<now())
-            ORDER BY created_at,id LIMIT 1""").fetchone()
+            ORDER BY next_retry_at,created_at,id LIMIT 1""").fetchone()
         if pending is None:
-            emit_result('idle','no_runnable_topo_work')
-            return False
+            return False, 'idle', 'no_runnable_topo_work', None
         for task in ('topo_extraction','topo_verification'):
             readiness=conn.execute('SELECT rockingest_task_readiness(%s) AS value',[task]).fetchone()['value']
             if not readiness['ready']:
-                emit_result('deferred',readiness['reason'],readiness['retryAt'])
-                return False
+                return False, 'deferred', readiness['reason'], readiness['retryAt']
         with heavy_job_lease(database_url, workload="topo_records", run_id=str(pending["id"])) as acquired:
             if not acquired:
-                emit_result('deferred','lease_busy')
-                return False
+                return False, 'deferred', 'lease_busy', None
             job = _claim(conn)
             if job is None:
-                emit_result('idle','topo_claim_lost')
-                return False
+                return False, 'idle', 'topo_claim_lost', None
             active_page_id: str | None = None
             active_kind: str | None = None
             active_pass_number: int | None = None
@@ -728,7 +734,7 @@ def run_once(database_url: str) -> bool:
                     active_page_id = str(page["id"])
                     active_kind = kind
                     active_pass_number = pass_number
-                    _page_pass(conn, job, page, kind, pass_number)
+                    _page_pass(conn, job, page, kind, pass_number, deadline=deadline)
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET completed_pages=(SELECT count(DISTINCT source_page_id)
                         FROM topo_model_passes WHERE job_id=%s AND pass_kind='source_census'),updated_at=now()
@@ -739,6 +745,12 @@ def run_once(database_url: str) -> bool:
                         lease_expires_at=NULL,next_retry_at=now(),updated_at=now()
                         WHERE id=%s AND state='running'""",
                         ["queued" if remaining else "passes_complete", job["id"]])
+            except TopoQuantumExhausted:
+                with conn.transaction():
+                    conn.execute("""UPDATE topo_record_jobs SET state='queued',
+                        attempt_count=greatest(0,attempt_count-1),lease_expires_at=NULL,
+                        next_retry_at=now(),updated_at=now() WHERE id=%s AND state='running'""", [job['id']])
+                return True, 'deferred', 'work_quantum_complete', None
             except Exception as error:
                 root, _, _ = _topo_failure(error)
                 code, diagnostic = _topo_failure_diagnostic(error, str(job["id"]), active_page_id,
@@ -751,23 +763,57 @@ def run_once(database_url: str) -> bool:
                         retry = conn.execute("""UPDATE topo_record_jobs SET state='queued',
                             next_retry_at=now()+(%s * interval '1 second'),lease_expires_at=NULL,error_code=%s,updated_at=now()
                             WHERE id=%s AND state='running' RETURNING next_retry_at""",[max(60,delay),code,job["id"]]).fetchone()
-                    emit_result('deferred',code,retry['next_retry_at'].isoformat() if retry else None)
-                    return True
+                    return True, 'deferred', code, retry['next_retry_at'].isoformat() if retry else None
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET state=CASE WHEN attempt_count>=4 THEN 'failed'
                         ELSE 'queued' END,next_retry_at=now()+(CASE WHEN attempt_count>=4 THEN 86400 ELSE %s END * interval '1 second'),
                         lease_expires_at=NULL,error_code=%s,updated_at=now() WHERE id=%s AND state='running'""",
                         [delay, code, job["id"]])
-                emit_result('failed',code)
-                return True
-            emit_result('progressed' if remaining else 'completed','topo_pass_recorded' if remaining else 'topo_passes_complete')
-        return True
+                return True, 'failed', code, None
+            if todo:
+                print(json.dumps({'action': 'topo_pass_recorded', 'jobId': str(job['id']),
+                    'sourcePageId': active_page_id, 'passKind': active_kind, 'passNumber': active_pass_number}), flush=True)
+            return True, 'progressed' if remaining else 'completed', \
+                'topo_pass_recorded' if remaining else 'topo_passes_complete', None
+
+
+def run_once(database_url: str) -> bool:
+    from .worker_result import emit_result
+    worked, outcome, reason, retry_at = _run_once(database_url)
+    emit_result(outcome, reason, retry_at)
+    return worked
+
+
+def run_quantum(database_url: str) -> None:
+    from .worker_result import emit_result
+    started = time.monotonic()
+    budget = pass_timeout_seconds()
+    deadline = started + budget
+    completed = 0
+    while True:
+        if completed and (completed >= 32 or time.monotonic() - started >= 120 or
+                          deadline - time.monotonic() < min(60, budget / 2)):
+            emit_result('progressed', 'topo_quantum_checkpoint')
+            return
+        worked, outcome, reason, retry_at = _run_once(database_url, deadline=deadline)
+        # Each claim rechecks provider readiness and host pressure, releases its
+        # lease, and rotates behind other ready sources. Fast passes share only
+        # the original deadline; a slow pass or any failure returns the slot.
+        if worked and reason in {'topo_pass_recorded', 'topo_passes_complete'}:
+            completed += 1
+            continue
+        if outcome == 'idle' and completed:
+            outcome, reason = 'completed', 'topo_queue_drained'
+        elif outcome == 'deferred' and reason == 'work_quantum_complete' and completed:
+            outcome, reason = 'progressed', 'topo_quantum_checkpoint'
+        emit_result(outcome, reason, retry_at)
+        return
 
 
 def main() -> None:
     database_url = os.environ["DATABASE_URL"]
     if len(sys.argv) > 1 and sys.argv[1] == "once":
-        run_once(database_url)
+        run_quantum(database_url)
         return
     while True:
         processed = run_once(database_url)
