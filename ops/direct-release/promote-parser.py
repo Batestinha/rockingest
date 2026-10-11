@@ -147,7 +147,7 @@ def deploy_candidate(source,run_id,checkpoint):
             run('docker','buildx','create','--name',builder,'--driver','docker-container')
             command=['/usr/bin/python3',str(CURRENT/'ops/direct-release/deploy.py'),'deploy',
                 '--source',str(source),'--role','ingestion','--role','automation',
-                '--builder',builder,'--scratch-root',directory]
+                '--builder',builder,'--scratch-root',directory,'--expected-current',checkpoint['commit']]
             for role in ('ingestion','automation'):
                 command+=['--runtime-base',role+'='+checkpoint['images'][role]]
             if BUILD_GUARD.exists():
@@ -211,7 +211,8 @@ def restore_parser_release(row):
     save_receipt(receipt_path,restored)
     sql(f"UPDATE parser_release_rollbacks SET status='running' WHERE id='{rollback_id}'")
     reuse=[arg for role,image in checkpoint['images'].items() for arg in ('--reuse',role+'='+image)]
-    run('/usr/bin/python3',str(CURRENT/'ops/direct-release/deploy.py'),'deploy','--source',str(source),*reuse,timeout=7200)
+    run('/usr/bin/python3',str(CURRENT/'ops/direct-release/deploy.py'),'deploy','--source',str(source),
+        '--expected-current',active,*reuse,timeout=7200)
     if json.loads((CURRENT/'.direct-source.json').read_text())['commit']!=checkpoint['commit']:
         raise RuntimeError('rollback_activation_binding')
     restored['state']='succeeded';save_receipt(receipt_path,restored)
@@ -414,7 +415,7 @@ def main():
                 # A crash after activation leaves a verified receipt. Confirm
                 # the actual native lifecycle again before acknowledging it.
                 run('/usr/bin/python3',str(CURRENT/'ops/direct-release/deploy.py'),'deploy',
-                    '--source',str(STATE/run_id),timeout=7200)
+                    '--source',str(STATE/run_id),'--expected-current',active,timeout=7200)
                 receipt['state']='deployed';save_receipt(receipt_path,receipt);finish_delivery(run_id,receipt);return
             work=Path(run('docker','volume','inspect','topomare-rockingest-automation-work-v1','--format','{{.Mountpoint}}'))
             directory=work/'promotions'/run_id

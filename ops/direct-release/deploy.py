@@ -435,11 +435,14 @@ def main():
     parser.add_argument("--runtime-base", action="append", default=[], metavar="ROLE=IMAGE",
                         help="Reuse unchanged qualified dependencies for automation/database code updates")
     parser.add_argument("--scratch-root", type=Path, help="Private task-owned directory for temporary OCI exports")
+    parser.add_argument("--expected-current", help="Refuse activation if another release replaced this commit")
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("run as root")
     source = args.source.resolve()
     commit, tree = source_identity(source)
+    if args.expected_current and (args.action!='deploy' or not re.fullmatch('[a-f0-9]{40}',args.expected_current)):
+        parser.error('--expected-current requires a full commit and deploy action')
     reused = {}
     for item in args.reuse:
         role, separator, reference = item.partition("=")
@@ -468,6 +471,12 @@ def main():
         # Share the same release lease as heavy jobs; the database migration
         # ledger serializes SQL independently. Activation remains exclusive.
         fcntl.flock(lock, fcntl.LOCK_SH if args.action == "migrate" else fcntl.LOCK_EX)
+        if args.expected_current:
+            active=json.loads((CURRENT/'.direct-source.json').read_text())['commit']
+            # Permit recovery after activation but before acknowledgement.
+            # Every intervening release fails closed under this same lock.
+            if active not in (args.expected_current,commit):
+                raise RuntimeError('release base changed while waiting for activation')
         source_dir, bundle = stage_source(source, commit, tree)
         if args.action == "migrate":
             migrate_only(source_dir, commit)

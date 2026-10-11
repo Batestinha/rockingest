@@ -156,6 +156,10 @@ A candidate whose base has changed is retained and replaced by one durable
 resynthesis job. A successful native receipt automatically starts a new extraction
 for the affected source cycles; no legacy deployment receipt or manual retry is
 required. Queued rollbacks prevent that restart.
+Promotion and rollback also pass the expected current commit to the deployer,
+which checks it under the exclusive release lock. Waiting for capacity cannot
+allow a repair to overwrite an intervening release; resuming its own activation
+remains idempotent.
 
 The 2026-10-01 isolated checks passed native fact decisions/version carry/removal,
 correction queues, provider receipts and budget gates, Platform real-session/CSRF

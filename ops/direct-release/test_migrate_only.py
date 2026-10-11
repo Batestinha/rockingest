@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from contextlib import contextmanager, ExitStack
 import tempfile
 import unittest
@@ -11,6 +12,33 @@ spec.loader.exec_module(deploy)
 
 
 class MigrationOnlyTest(unittest.TestCase):
+    def test_expected_base_is_checked_after_the_exclusive_release_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);metadata=root/'.direct-source.json'
+            metadata.write_text(json.dumps({'commit':'a'*40}))
+            def concurrent_release(*args):metadata.write_text(json.dumps({'commit':'c'*40}))
+            with patch.object(deploy.sys,'argv',['deploy.py','deploy','--source',directory,'--expected-current','a'*40]),\
+                 patch.object(deploy.os,'geteuid',return_value=0),\
+                 patch.object(deploy,'source_identity',return_value=('b'*40,'d'*40)),\
+                 patch.object(deploy,'CURRENT',root),patch.object(deploy,'LOCK',root/'lock'),\
+                 patch.object(deploy.fcntl,'flock',side_effect=concurrent_release),\
+                 patch.object(deploy,'stage_source') as stage,patch.object(deploy,'activate') as activate:
+                with self.assertRaisesRegex(RuntimeError,'release base changed'):deploy.main()
+                stage.assert_not_called();activate.assert_not_called()
+
+    def test_expected_base_allows_its_exact_target_to_resume(self):
+        for active in ('a'*40,'b'*40):
+            with self.subTest(active=active),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);(root/'.direct-source.json').write_text(json.dumps({'commit':active}))
+                with patch.object(deploy.sys,'argv',['deploy.py','deploy','--source',directory,'--expected-current','a'*40]),\
+                     patch.object(deploy.os,'geteuid',return_value=0),\
+                     patch.object(deploy,'source_identity',return_value=('b'*40,'d'*40)),\
+                     patch.object(deploy,'CURRENT',root),patch.object(deploy,'LOCK',root/'lock'),\
+                     patch.object(deploy,'stage_source',return_value=(root,root/'source.bundle')),\
+                     patch.object(deploy,'activate') as activate:
+                    deploy.main()
+                    activate.assert_called_once()
+
     def test_only_migration_uses_a_shared_release_lease(self):
         for action, mode in [('migrate', deploy.fcntl.LOCK_SH), ('build', deploy.fcntl.LOCK_EX)]:
             with self.subTest(action=action), tempfile.TemporaryDirectory() as directory:

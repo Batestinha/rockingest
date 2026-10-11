@@ -57,7 +57,7 @@ class PromotionBoundaryTest(unittest.TestCase):
             calls.append(args)
             if args[0]==str(guard):raise RuntimeError('injected_deployment_failure')
             return ''
-        checkpoint={'images':{'ingestion':'sha256:'+'a'*64,'automation':'sha256:'+'b'*64}}
+        checkpoint={'commit':'a'*40,'images':{'ingestion':'sha256:'+'a'*64,'automation':'sha256:'+'b'*64}}
         with patch.object(promoter,'STATE',state),patch.object(promoter,'BUILD_GUARD',guard),\
              patch.object(promoter,'run',side_effect=command):
             with self.assertRaisesRegex(RuntimeError,'injected_deployment_failure'):
@@ -69,6 +69,7 @@ class PromotionBoundaryTest(unittest.TestCase):
         self.assertIn('ingestion='+checkpoint['images']['ingestion'],deploy)
         self.assertIn('automation='+checkpoint['images']['automation'],deploy)
         self.assertEqual(deploy[deploy.index('--builder')+1],create[4])
+        self.assertEqual(deploy[deploy.index('--expected-current')+1],checkpoint['commit'])
         self.assertFalse(Path(deploy[deploy.index('--scratch-root')+1]).exists())
         receipt=json.loads(next(state.glob('*.json')).read_text())
         self.assertTrue(receipt['builderRemoved'])
@@ -251,6 +252,7 @@ class RollbackBindingTest(unittest.TestCase):
                 if args[:3]==('docker','image','inspect'):return args[3]
                 self.assertIn('deploy',args)
                 self.assertNotIn('--role',args)
+                self.assertEqual(args[args.index('--expected-current')+1],json.loads(metadata.read_text())['commit'])
                 self.assertEqual(args.count('--reuse'),len(promoter.IMAGE_KEYS))
                 for role,image in self.receipt['priorRelease']['images'].items():
                     self.assertIn(role+'='+image,args)
