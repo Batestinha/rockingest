@@ -452,26 +452,30 @@ def run_loop() -> None:
                 with heavy_job_lease(config.database_url, workload="ingestion", run_id=preparation_id) as acquired:
                     if acquired:
                         preparation_seconds = config.work_quantum_seconds
+                        preparation_deadline = None
                         if config.run_once and config.work_job == 'rockingest-preparation':
                             elapsed = time.monotonic() - quantum_started
                             timeout = int(os.environ.get('TOPOMARE_WORK_TIMEOUT_SECONDS', str(config.work_quantum_seconds)))
-                            claim_window = min(config.work_quantum_seconds - 30, timeout - 270)
+                            if not config.work_quantum_seconds <= timeout <= 3600:
+                                raise ValueError('Invalid native preparation execution timeout')
+                            claim_window = config.work_quantum_seconds - 30
                             if prepared_items and elapsed >= claim_window:
                                 emit_result('progressed', 'preparation_quantum')
                                 return
                             preparation_seconds = max(1, int(config.work_quantum_seconds - elapsed))
+                            preparation_deadline = quantum_started + timeout - 30
                         result = process_preparation(db, preparation_id, config.storage_dir,
-                                                     quantum_seconds=preparation_seconds)
+                                                     quantum_seconds=preparation_seconds,
+                                                     hard_deadline=preparation_deadline)
                         logger.info('Prepared capture job %s: %s', preparation_id, result or 'idle')
                 if config.run_once:
                     if acquired and result in {'completed', 'progressed'} and config.work_job == 'rockingest-preparation':
                         prepared_items += 1
-                        # Every capture uses a new offline child, releasing OCR
-                        # models before assembly. Only claim another while a
-                        # full 240-second atomic phase and shutdown margin fit
-                        # inside this allocation's original native timeout.
-                        timeout = int(os.environ.get('TOPOMARE_WORK_TIMEOUT_SECONDS', str(config.work_quantum_seconds)))
-                        claim_window = min(config.work_quantum_seconds - 30, timeout - 270)
+                        # OCR children release their models at each checkpoint.
+                        # Share the remaining quantum across sources; every
+                        # child also inherits the original hard deadline, so a
+                        # slow atomic assembly cannot renew the host timeout.
+                        claim_window = config.work_quantum_seconds - 30
                         if prepared_items < 32 and time.monotonic() - quantum_started < claim_window:
                             continue
                     emit_result(result or 'idle' if acquired else 'deferred',

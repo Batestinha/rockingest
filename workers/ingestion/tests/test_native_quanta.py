@@ -50,7 +50,7 @@ class NativeQuantaTests(unittest.TestCase):
                          [120, 116, 112, 108, 104, 100, 96])
         emit.assert_called_once_with('completed', 'preparation_queue_drained')
 
-    def test_slow_preparation_leaves_a_full_atomic_assembly_budget_before_another_claim(self):
+    def test_slow_preparation_cannot_claim_again_after_the_quantum(self):
         emit = self.worker('rockingest-preparation', preparation=lambda db: 'capture')
         def prepare(*args, **kwargs):
             self.now += 239
@@ -59,6 +59,20 @@ class NativeQuantaTests(unittest.TestCase):
             main.run_loop()
         self.assertEqual(call.call_count, 1)
         emit.assert_called_once_with('completed', 'preparation_quantum')
+
+    def test_ocr_checkpoints_share_the_original_deadline_after_thirty_seconds(self):
+        pending = [f'capture-{i}' for i in range(7)]
+        emit = self.worker('rockingest-preparation', preparation=lambda db: pending[0] if pending else None)
+        def prepare(*args, **kwargs):
+            pending.pop(0)
+            self.now += 35
+            return 'progressed'
+        with patch('climbing_ingest_worker.capture_preparation.process_preparation', side_effect=prepare) as call:
+            main.run_loop()
+        self.assertEqual(call.call_count, 3, 'A saved OCR page must not discard most of the native allocation')
+        self.assertEqual([row.kwargs['quantum_seconds'] for row in call.call_args_list], [120, 85, 50])
+        self.assertEqual({row.kwargs['hard_deadline'] for row in call.call_args_list}, {1270.0})
+        emit.assert_called_once_with('progressed', 'preparation_quantum')
 
     def test_later_preparation_failure_stays_visible(self):
         emit = self.worker('rockingest-preparation', preparation=lambda db: 'capture')

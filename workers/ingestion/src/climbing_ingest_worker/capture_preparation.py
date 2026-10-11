@@ -19,6 +19,10 @@ from .evidence import file_sha256
 from .workflow import claim as workflow_claim, peek as workflow_peek, transition
 
 
+class PreparationAllocationYield(Exception):
+    """The original allocation ended; retain its committed page checkpoints."""
+
+
 def publish(source: Path, target: Path, digest: str):
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if file_sha256(source) != digest:
@@ -110,7 +114,8 @@ def delete_replaced_inputs(db, storage_dir: Path):
                 'deletedAt',now(),'policy','replaced-pdf-v1') WHERE id=%s""", [str(receipt['id']), capture['id']])
 
 
-def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int = 780):
+def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int = 780,
+                        hard_deadline: float | None = None):
     with db.connect() as conn:
         binding = conn.execute('SELECT workflow_task_id FROM capture_preparation_jobs WHERE id=%s', [job_id]).fetchone()
     if not binding or not binding['workflow_task_id']:
@@ -118,10 +123,12 @@ def process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: 
     with workflow_claim(db, 'rockingest-preparation', 'foreground', task_id=str(binding['workflow_task_id']),
                         lease_seconds=min(900, quantum_seconds + 180)) as claim:
         if claim:
-            return _process_preparation(db, job_id, storage_dir, quantum_seconds=quantum_seconds, claim=claim)
+            return _process_preparation(db, job_id, storage_dir, quantum_seconds=quantum_seconds,
+                                        hard_deadline=hard_deadline, claim=claim)
 
 
-def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int, claim):
+def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds: int,
+                         hard_deadline: float | None, claim):
     from psycopg.types.json import Jsonb
     # Domain status is an output projection. The workflow owns selection,
     # attempts, recovery timing and the fenced claim.
@@ -204,7 +211,19 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
                 size = sum(item.stat().st_size for item in scratch.rglob('*') if item.is_file())
                 if size > 10_000_000_000:
                     raise PreparationError('preparation_scratch_limit')
-        run_offline([sys.executable, '-m', 'climbing_ingest_worker.capture_process'], scratch=scratch, progress=progress)
+        budget = {} if hard_deadline is None else {'timeout': min(660, hard_deadline - time.monotonic())}
+        if budget and budget['timeout'] <= 0:
+            raise PreparationAllocationYield
+        try:
+            run_offline([sys.executable, '-m', 'climbing_ingest_worker.capture_process'],
+                        scratch=scratch, progress=progress, **budget)
+        except PreparationError as error:
+            if error.code == 'preparation_timeout' and hard_deadline is not None and time.monotonic() >= hard_deadline:
+                # run_offline has reaped the complete child process group.
+                # Import any final fsynced page before discarding its scratch.
+                progress()
+                raise PreparationAllocationYield from error
+            raise
         result = scratch / 'result.json'
         if not result.is_file() or result.stat().st_size > 32 * 1024 * 1024:
             raise PreparationError('preparation_result_limit')
@@ -362,11 +381,18 @@ def _process_preparation(db, job_id: str, storage_dir: Path, *, quantum_seconds:
                 claim.finish(conn, {'cleanupReceiptId': str(receipt['id']), 'sourceDocumentId': document_id, 'outputSha256': digest})
         delete_replaced_inputs(db, storage_dir)
         return 'completed'
+    except PreparationAllocationYield:
+        with db.connect() as conn, conn.transaction():
+            claim.require(conn)
+            conn.execute("""UPDATE capture_preparation_jobs SET state='queued',lease_token=NULL,
+                lease_expires_at=NULL,error_code=NULL WHERE id=%s AND lease_token=%s AND state='running'""",
+                [job_id,token])
+            claim.defer(conn, 'quantum_complete')
+        return 'progressed' if claim.progressed else 'deferred'
     except KeyboardInterrupt:
         # SIGTERM from the pressure guard is resumable. Completed OCR pages
-        # have already committed; release this lease immediately and preserve
-        # the next preparation turn. A new claim consumes this priority so a
-        # normal checkpoint yield still rotates fairly among captures.
+        # have already committed; release this lease immediately. The shared
+        # workflow queue retains this source and rotates it with other captures.
         with db.connect() as conn, conn.transaction():
             claim.require(conn)
             conn.execute("""UPDATE capture_preparation_jobs SET state='queued',lease_token=NULL,

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 import test_capture_queue_postgres as queue
 from climbing_ingest_worker.capture_preparation import next_preparation, process_preparation
+from climbing_ingest_worker.capture_formats import PreparationError
 
 @unittest.skipUnless(queue.URL, 'requires isolated stale queue database')
 class InterruptedPreparationTest(unittest.TestCase):
@@ -69,6 +70,52 @@ class InterruptedPreparationTest(unittest.TestCase):
         with patch('climbing_ingest_worker.capture_preparation.run_offline',side_effect=yielded):
             self.assertEqual(process_preparation(self.db,str(job),root,quantum_seconds=120),'progressed')
         self.assertEqual(next_preparation(self.db),str(older),'Ordinary successful yields retain source fairness')
+
+    def test_shared_deadline_keeps_the_last_fsynced_page_and_releases_the_claim(self):
+        capture,row,_=self.capture();job=str(row['id']);clock=[100.0]
+        def expired(command,*,scratch,progress,timeout):
+            self.assertEqual(timeout,50)
+            (scratch/'progress.ndjson').write_text(json.dumps({'phase':'cleaning_existing_ocr',
+                'data':{'completedPages':1,'totalPages':3,'regionSet':{'regions':[]}}})+'\n')
+            clock[0]=150.0
+            raise PreparationError('preparation_timeout')
+        with patch('climbing_ingest_worker.capture_preparation.time.monotonic',side_effect=lambda:clock[0]), \
+                patch('climbing_ingest_worker.capture_preparation.run_offline',side_effect=expired):
+            self.assertEqual(process_preparation(self.db,job,self.root,quantum_seconds=40,
+                hard_deadline=150.0),'progressed')
+        with self.db.connect() as conn:
+            state=conn.execute('''SELECT j.state,j.lease_token,j.error_code,t.state AS task_state,t.reason,t.progress_units
+                FROM capture_preparation_jobs j JOIN workflow_tasks t ON t.id=j.workflow_task_id WHERE j.id=%s''',[job]).fetchone()
+            self.assertEqual(state,{'state':'queued','lease_token':None,'error_code':None,
+                'task_state':'ready','reason':'quantum_complete','progress_units':1})
+            saved=conn.execute("SELECT evidence FROM processing_checkpoints WHERE resource_id=%s AND phase='cleaning_existing_ocr'",
+                [capture['id']]).fetchone()['evidence']
+            self.assertEqual(saved['completedPages'],1)
+            self.assertEqual(saved['regionSet'],{'regions':[]})
+        self.assertEqual(next_preparation(self.db),job)
+
+    def test_exhausted_deadline_does_not_start_a_child_or_manufacture_progress(self):
+        _,row,_=self.capture();job=str(row['id'])
+        with patch('climbing_ingest_worker.capture_preparation.time.monotonic',return_value=150.0), \
+                patch('climbing_ingest_worker.capture_preparation.run_offline') as child:
+            self.assertEqual(process_preparation(self.db,job,self.root,quantum_seconds=40,
+                hard_deadline=150.0),'deferred')
+        child.assert_not_called()
+        with self.db.connect() as conn:
+            state=conn.execute('''SELECT t.state,t.reason,t.progress_units FROM workflow_tasks t
+                JOIN capture_preparation_jobs j ON j.workflow_task_id=t.id WHERE j.id=%s''',[job]).fetchone()
+        self.assertEqual(state,{'state':'ready','reason':'quantum_complete','progress_units':0})
+
+    def test_tool_timeout_before_the_allocation_deadline_remains_a_defect(self):
+        _,row,_=self.capture();job=str(row['id'])
+        with patch('climbing_ingest_worker.capture_preparation.time.monotonic',return_value=100.0), \
+                patch('climbing_ingest_worker.capture_preparation.run_offline',side_effect=PreparationError('preparation_timeout')):
+            with self.assertRaises(PreparationError):
+                process_preparation(self.db,job,self.root,quantum_seconds=120,hard_deadline=1000.0)
+        with self.db.connect() as conn:
+            state=conn.execute('''SELECT t.state,t.reason FROM workflow_tasks t
+                JOIN capture_preparation_jobs j ON j.workflow_task_id=t.id WHERE j.id=%s''',[job]).fetchone()
+        self.assertEqual(state,{'state':'defective','reason':'preparation_timeout'})
 
 if __name__=='__main__':unittest.main(verbosity=2)
 
