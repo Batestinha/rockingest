@@ -2,15 +2,19 @@
 from contextlib import ExitStack, nullcontext
 import os
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
 from climbing_ingest_worker import main, codex_review
+from climbing_ingest_worker.db import IngestionJob
+from climbing_ingest_worker.parsers import PageArtifact
+from test_main import _CheckpointDatabase
 
 
 class NativeQuantaTests(unittest.TestCase):
-    def worker(self, stage, *, preparation=None, extraction=None, seconds=120):
+    def worker(self, stage, *, preparation=None, extraction=None, seconds=120, timeout=300):
         self.now = 1000.0
         self.db = MagicMock()
         self.db.requeue_interrupted_jobs.return_value = []
@@ -31,7 +35,7 @@ class NativeQuantaTests(unittest.TestCase):
             ('capture_preparation.next_preparation', {'side_effect': preparation or (lambda db: None)}),
         ]:
             stack.enter_context(patch('climbing_ingest_worker.' + target, **options))
-        stack.enter_context(patch.dict(os.environ, {'TOPOMARE_WORK_TIMEOUT_SECONDS': '300'}))
+        stack.enter_context(patch.dict(os.environ, {'TOPOMARE_WORK_TIMEOUT_SECONDS': str(timeout)}))
         if extraction:
             stack.enter_context(patch.object(main, 'process_job', side_effect=extraction))
         return stack.enter_context(patch.object(main, 'emit_result'))
@@ -90,9 +94,49 @@ class NativeQuantaTests(unittest.TestCase):
         self.db.next_queued_job_id.return_value = 'queued'
         self.db.claim_next_job.side_effect = [SimpleNamespace(run_id=str(i), original_filename=f'{i}.pdf') for i in range(7)]
         main.run_loop()
-        self.assertEqual([row[0] for row in seen], ['0', '1', '2'])
+        self.assertEqual([row[0] for row in seen], ['0', '1', '2', '3'])
         self.assertTrue(all(row[1] == {'quantum_started_at': 1000.0, 'rotate_sources': True} for row in seen))
         emit.assert_called_once_with('progressed', 'extraction_checkpoint')
+
+    def test_pdf_turns_still_reserve_shutdown_time_when_the_hard_limit_equals_the_quantum(self):
+        seen = []
+        def process(db, job, **kwargs):
+            seen.append(job.run_id)
+            self.now += 25
+            return False
+        emit = self.worker('rockingest-ingestion', extraction=process, timeout=120)
+        self.db.next_queued_job_id.return_value = 'queued'
+        self.db.claim_next_job.side_effect = [SimpleNamespace(run_id=str(i), original_filename=f'{i}.pdf') for i in range(7)]
+        main.run_loop()
+        self.assertEqual(seen, ['0', '1', '2'])
+        emit.assert_called_once_with('progressed', 'extraction_checkpoint')
+
+    def test_later_pdf_source_uses_the_remaining_soft_quantum_and_original_hard_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'guide.pdf'
+            source.write_bytes(b'immutable guide')
+            job = IngestionJob('run', 'document', str(source), 'application/pdf', source.name)
+            db = _CheckpointDatabase()
+            now = [80.0]
+            deadlines = []
+            def pages(*args, receipts, **kwargs):
+                deadlines.append((receipts.deadline, receipts.hard_deadline))
+                for number in range(1, 6):
+                    now[0] += 10
+                    yield PageArtifact(number, None, None, None, '', {})
+            with (patch.dict(os.environ, {'TOPOMARE_WORK_TIMEOUT_SECONDS': '300'}),
+                  patch.object(main, 'get_config', return_value=SimpleNamespace(
+                      storage_dir=Path(tmp), work_quantum_seconds=120, poll_interval_seconds=1)),
+                  patch.object(main, 'native_pdf_page_count', return_value=5),
+                  patch.object(main, 'iter_document_pages', side_effect=pages),
+                  patch.object(main, 'extract_candidates', return_value=[]),
+                  patch.object(main, 'triage_page_for_runtime_review', return_value=None),
+                  patch.object(main.time, 'monotonic', side_effect=lambda: now[0])):
+                self.assertFalse(main.process_job(db, job, quantum_started_at=0))
+            self.assertEqual(db.checkpoints, [(2, 5), (3, 5), (4, 5), (5, 5)])
+            self.assertEqual(deadlines, [(120, 270)])
+            self.assertTrue(db.yielded)
+            self.assertFalse(db.completed)
 
     def reviews(self, action):
         self.now = 1000.0

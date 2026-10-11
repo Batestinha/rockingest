@@ -68,6 +68,17 @@ def wait_for_rendered_table_capacity(runtime_settings: object, poll_interval_sec
     return reason
 
 
+def extraction_deadlines(started_at: float, quantum_seconds: int) -> tuple[float, float]:
+    execution_timeout = int(os.environ.get('TOPOMARE_WORK_TIMEOUT_SECONDS', str(quantum_seconds)))
+    if not quantum_seconds <= execution_timeout <= 3600:
+        raise ValueError('Invalid native ingestion execution timeout')
+    hard_deadline = started_at + execution_timeout - 30
+    # Shutdown belongs to the native execution limit. A shorter scheduling
+    # quantum already leaves that reserve; subtracting it again loses useful
+    # processing time and forces more cold model starts.
+    return min(started_at + quantum_seconds, hard_deadline), hard_deadline
+
+
 def process_job(db: Database, job: IngestionJob, *, quantum_started_at: float | None = None,
                 rotate_sources: bool = False) -> bool:
     try:
@@ -90,12 +101,8 @@ def _process_job(db: Database, job: IngestionJob, *, quantum_started_at: float |
     source_identity = verify_ingestion_source(db, job, source_path, source_file_sha256, io_budget)
 
     config = get_config()
-    quantum_deadline = started_at + config.work_quantum_seconds
-    execution_timeout = int(os.environ.get('TOPOMARE_WORK_TIMEOUT_SECONDS', str(config.work_quantum_seconds)))
-    if not config.work_quantum_seconds <= execution_timeout <= 3600:
-        raise ValueError('Invalid native ingestion execution timeout')
-    receipts = WorkReceipts(db, job, deadline=quantum_deadline - 30,
-        hard_deadline=started_at + execution_timeout - 30)
+    quantum_deadline, hard_deadline = extraction_deadlines(started_at, config.work_quantum_seconds)
+    receipts = WorkReceipts(db, job, deadline=quantum_deadline, hard_deadline=hard_deadline)
     runtime_settings = db.read_worker_runtime_settings()
     db.write_campaign_event(
         job=job,
@@ -220,7 +227,7 @@ def _process_job(db: Database, job: IngestionJob, *, quantum_started_at: float |
                 payload={**artifact.artifact["ocrRegionSet"], "sourcePageId": page_id})
         try:
             assets = promote_page_assets(db, job=job, page=artifact, storage_dir=config.storage_dir,
-                                         io_budget=io_budget, deadline=quantum_deadline - 30, receipts=receipts)
+                                         io_budget=io_budget, deadline=quantum_deadline, receipts=receipts)
         except AssetPromotionYield as progress:
             assert_source_file_identity(source_path, source_identity)
             # The page is not complete until every source image, candidate and
@@ -324,7 +331,7 @@ def _process_job(db: Database, job: IngestionJob, *, quantum_started_at: float |
                           else artifact_index + 1 < len(remaining_artifacts))
         peer_waiting = (has_more_pages and is_pdf and rotate_sources and
                         db.next_queued_job_id(job.service_class, 'file') is not None)
-        if has_more_pages and (time.monotonic() >= quantum_deadline - 30 or peer_waiting):
+        if has_more_pages and (time.monotonic() >= quantum_deadline or peer_waiting):
             db.yield_job(job)
             db.write_campaign_event(
                 job=job,
@@ -403,14 +410,16 @@ def run_loop() -> None:
     prepared_items = 0
     extracted_items = 0
     batch_pdf = config.run_once and config.work_job == 'rockingest-ingestion'
+    pdf_claim_deadline = (extraction_deadlines(quantum_started, config.work_quantum_seconds)[0] - 20
+                          if batch_pdf else None)
 
     while True:
         job: IngestionJob | None = None
-        # The saved-stage deadline reserves 30 seconds; starting another stage
-        # also needs its existing 20-second minimum. Never restart that budget
-        # when the database gives this allocation another source.
+        # Keep the stage's 20-second start window and the original allocation
+        # deadline when rotating sources. Shutdown is reserved at the separate
+        # hard execution limit, not deducted again from the shorter quantum.
         if batch_pdf and extracted_items and (extracted_items >= 32 or
-                time.monotonic() >= quantum_started + config.work_quantum_seconds - 50):
+                time.monotonic() >= pdf_claim_deadline):
             emit_result('progressed', 'extraction_checkpoint')
             return
         try:
