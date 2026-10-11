@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import stat
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -25,7 +26,8 @@ def assert_source_file_identity(path: Path, identity: dict[str, int] | None) -> 
 
 
 def verify_ingestion_source(db: Any, job: Any, path: Path,
-                            hash_file: Callable[..., str], io_budget: Any) -> dict[str, int] | None:
+                            hash_file: Callable[..., str], io_budget: Any,
+                            *, receipts: Any = None) -> dict[str, int] | None:
     if not job.source_sha256:
         return None
     expected_sha = job.source_sha256.casefold()
@@ -45,7 +47,8 @@ def verify_ingestion_source(db: Any, job: Any, path: Path,
                 and saved == evidence):
             assert_source_file_identity(path, identity)
             return identity
-    digest = hash_file(path, io_budget)
+    digest = (_resumable_source_hash(path, identity, evidence, io_budget, receipts)
+              if identity is not None and receipts is not None else hash_file(path, io_budget))
     assert_source_file_identity(path, identity)
     if digest != expected_sha:
         raise ValueError(
@@ -54,3 +57,36 @@ def verify_ingestion_source(db: Any, job: Any, path: Path,
     if identity is not None:
         db.write_source_verification(job, evidence)
     return identity
+
+
+def _resumable_source_hash(path: Path, identity: dict, evidence: dict,
+                           io_budget: Any, receipts: Any) -> str:
+    from .resumable_sha256 import ResumableSha256
+
+    stage = 'source_hash_progress'
+    # The key binds every offset to the original file identity, run, document,
+    # path and expected full digest. Partial states never authorize parsing.
+    saved = receipts.read(stage, evidence)
+    digest = ResumableSha256(saved)
+    if digest.byte_count > identity['size']:
+        raise ValueError('Source hash checkpoint exceeds immutable source size')
+    last_saved = digest.byte_count
+    receipts.yield_if_due(stage)
+    with path.open('rb') as handle:
+        handle.seek(digest.byte_count)
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+            if io_budget:
+                io_budget.account(len(chunk))
+            # An interrupted allocation loses at most 32 MiB of paced reads.
+            # The final partial block is finalized immediately, never serialized.
+            due = receipts.deadline is not None and time.monotonic() >= receipts.deadline
+            if digest.byte_count < identity['size'] and (due or digest.byte_count - last_saved >= 32 * 1024 * 1024):
+                assert_source_file_identity(path, identity)
+                receipts.write(stage, evidence, digest.state(), progress_key=f'bytes:{digest.byte_count}')
+                last_saved = digest.byte_count
+                receipts.yield_if_due(stage)
+    assert_source_file_identity(path, identity)
+    if digest.byte_count != identity['size']:
+        raise ValueError('Immutable source evidence size changed during verification')
+    return digest.hexdigest()

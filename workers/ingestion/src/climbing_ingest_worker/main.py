@@ -97,12 +97,11 @@ def _process_job(db: Database, job: IngestionJob, *, quantum_started_at: float |
     source_path = Path(job.storage_path)
     if not source_path.exists():
         raise FileNotFoundError(f"Source file does not exist: {source_path}")
-    io_budget = EvidenceIoBudget.for_source(source_path)
-    source_identity = verify_ingestion_source(db, job, source_path, source_file_sha256, io_budget)
-
     config = get_config()
     quantum_deadline, hard_deadline = extraction_deadlines(started_at, config.work_quantum_seconds)
     receipts = WorkReceipts(db, job, deadline=quantum_deadline, hard_deadline=hard_deadline)
+    io_budget = EvidenceIoBudget.for_source(source_path)
+    source_identity = verify_ingestion_source(db, job, source_path, source_file_sha256, io_budget, receipts=receipts)
     runtime_settings = db.read_worker_runtime_settings()
     db.write_campaign_event(
         job=job,

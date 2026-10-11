@@ -448,7 +448,10 @@ class Stack:
             ('automation',self.args.automation_image,'/app/.venv/bin/python','climbing_ingest_worker.auto_patch, climbing_ingest_worker.codex_review','/app/workers/ingestion/src'),
             ('capture',self.args.capture_image,'python','climbing_web_capture.main, climbing_ingest_worker.worker_result','/app/source-coordinate-parser'),
         ]:
-            self.run(role+'-packaged-startup',image,[python,'-B','-c','import '+modules],
+            smoke='import '+modules
+            if role!='capture':
+                smoke+='; from climbing_ingest_worker.resumable_sha256 import ResumableSha256; ResumableSha256()'
+            self.run(role+'-packaged-startup',image,[python,'-B','-c',smoke],
                 env={'PYTHONPATH':pythonpath},source_code=False,network='none',memory='768m',timeout=60)
         for role, image, python in [('worker', self.args.worker_image, 'python'),
                                    ('automation', self.args.automation_image, '/app/.venv/bin/python')]:

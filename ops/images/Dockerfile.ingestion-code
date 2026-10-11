@@ -7,6 +7,6 @@ COPY workers/ingestion/src workers/ingestion/src
 COPY packages/core/src/providerRegistry.json /app/providerRegistry.json
 COPY ops/images/install-worker-code.py ops/images/install-worker-code.py
 RUN --network=none python ops/images/install-worker-code.py \
-    && python -c "import climbing_ingest_worker.main, climbing_ingest_worker.capture_preparation, docling, img2table, PIL, psycopg, pytesseract"
+    && python -c "import climbing_ingest_worker.main, climbing_ingest_worker.capture_preparation, docling, img2table, PIL, psycopg, pytesseract; from climbing_ingest_worker.resumable_sha256 import ResumableSha256; ResumableSha256()"
 USER 62005:62005
 RUN --network=none python -c "from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"

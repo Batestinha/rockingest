@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from climbing_ingest_worker.db import IngestionJob
 from climbing_ingest_worker.main import source_file_sha256
 from climbing_ingest_worker.source_verification import assert_source_file_identity, verify_ingestion_source
+from climbing_ingest_worker.work_receipts import WorkReceipts, WorkQuantumYield
 
 
 class _Receipts:
@@ -115,6 +116,80 @@ class SourceVerificationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'regular file'):
             self.verify()
         self.assertEqual(self.receipts.writes,[])
+
+
+class _HashReceipts:
+    phase = WorkReceipts.phase
+    yield_if_due = WorkReceipts.yield_if_due
+
+    def __init__(self, saved, deadline):
+        self.saved, self.deadline = saved, deadline
+
+    def read(self, stage, key):
+        return copy.deepcopy(self.saved.get(self.phase(stage, key)))
+
+    def write(self, stage, key, result, *, progress_key=None):
+        assert progress_key == f'bytes:{result["byteCount"]}'
+        self.saved[self.phase(stage, key)] = copy.deepcopy(result)
+
+
+class ResumableSourceVerificationTest(unittest.TestCase):
+    def test_file_larger_than_allocation_finishes_without_rereading_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'immutable-source'
+            path.write_bytes(bytes(range(256)) * (9 * 4096) + b'partial final block')
+            job = IngestionJob('11111111-1111-4111-8111-111111111111',
+                '22222222-2222-4222-8222-222222222222', str(path), 'application/zip', path.name,
+                source_file_sha256(path))
+            verified, saved, read_bytes = _Receipts(), {}, []
+            clock = [0.0]
+            budget = Mock()
+            def account(size):
+                read_bytes.append(size)
+                clock[0] += 1
+            budget.account.side_effect = account
+            with patch('climbing_ingest_worker.source_verification.LARGE_SOURCE_BYTES', 1), \
+                    patch('time.monotonic', side_effect=lambda: clock[0]):
+                for _ in range(3):
+                    receipts = _HashReceipts(saved, clock[0] + 3)
+                    with self.assertRaises(WorkQuantumYield):
+                        verify_ingestion_source(verified, job, path, source_file_sha256, budget, receipts=receipts)
+                    self.assertEqual(verified.writes, [])
+                identity = verify_ingestion_source(verified, job, path, source_file_sha256, budget,
+                    receipts=_HashReceipts(saved, clock[0] + 3))
+                self.assertEqual(sum(read_bytes), path.stat().st_size)
+                self.assertEqual(len(verified.writes), 1)
+                self.assertEqual(identity['size'], path.stat().st_size)
+                budget.account.side_effect = AssertionError('verified source was reread')
+                verify_ingestion_source(verified, job, path, source_file_sha256, budget,
+                    receipts=_HashReceipts(saved, clock[0] + 3))
+
+    def test_partial_receipt_cannot_verify_changed_bytes_or_a_different_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'immutable-source'
+            path.write_bytes(b'x' * (2 * 1024 * 1024) + b'tail')
+            job = IngestionJob('11111111-1111-4111-8111-111111111111',
+                '22222222-2222-4222-8222-222222222222', str(path), 'application/zip', path.name,
+                source_file_sha256(path))
+            verified, saved = _Receipts(), {}
+            clock = [0.0]
+            budget = Mock()
+            budget.account.side_effect = lambda _: clock.__setitem__(0, clock[0] + 1)
+            with patch('climbing_ingest_worker.source_verification.LARGE_SOURCE_BYTES', 1), \
+                    patch('time.monotonic', side_effect=lambda: clock[0]):
+                with self.assertRaises(WorkQuantumYield):
+                    verify_ingestion_source(verified, job, path, source_file_sha256, budget,
+                        receipts=_HashReceipts(saved, 1))
+                before = path.stat()
+                path.write_bytes(b'z' * before.st_size)
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                for current in (job, replace(job, run_id='33333333-3333-4333-8333-333333333333')):
+                    budget.account.reset_mock()
+                    with self.assertRaisesRegex(ValueError, 'hash mismatch'):
+                        verify_ingestion_source(verified, current, path, source_file_sha256, budget,
+                            receipts=_HashReceipts(saved, None))
+                    self.assertEqual(sum(call.args[0] for call in budget.account.call_args_list), before.st_size)
+                self.assertEqual(verified.writes, [])
 
 
 if __name__=='__main__':

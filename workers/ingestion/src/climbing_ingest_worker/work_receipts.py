@@ -34,7 +34,7 @@ class WorkReceipts:
             return None
         return value.get('result')
 
-    def write(self, stage: str, key: Any, result: dict) -> None:
+    def write(self, stage: str, key: Any, result: dict, *, progress_key: str | None = None) -> None:
         from psycopg.types.json import Jsonb
         evidence = {'schemaVersion': 'rockingest.work-receipt.v1',
                     'sourceSha256': self.job.source_sha256, 'stage': stage, 'result': result}
@@ -51,7 +51,9 @@ class WorkReceipts:
             owned=getattr(self.db,'_workflow_claim',None)
             if owned is None:
                 raise RuntimeError('Processing checkpoint requires its extraction workflow owner')
-            owned.checkpoint(conn,'work:'+self.phase(stage,key),evidence)
+            # A resumable computation keeps one latest-state lookup but gives
+            # each committed offset its own idempotent workflow receipt.
+            owned.checkpoint(conn,'work:'+self.phase(stage,key)+(':'+progress_key if progress_key else ''),evidence)
 
     def yield_if_due(self, stage: str) -> None:
         if self.deadline is not None and time.monotonic() >= self.deadline:

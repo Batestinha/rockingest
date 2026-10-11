@@ -16,6 +16,8 @@ from climbing_ingest_worker.db import Database
 from climbing_ingest_worker.capture_preparation import process_preparation
 from climbing_ingest_worker.page_presentation import next_presentation, process_presentation, VERSION
 from climbing_ingest_worker.workflow import Claim, transition
+from climbing_ingest_worker.work_receipts import WorkReceipts
+from climbing_ingest_worker.resumable_sha256 import ResumableSha256
 
 URL = capture_tests.URL
 
@@ -90,6 +92,34 @@ class ExtractionWorkflowTest(unittest.TestCase):
                 extractor_name='fixture',extractor_version='1',payload={'mustNotCommit':True})
         with self.db.connect() as conn:
             self.assertEqual(conn.execute("SELECT count(*) AS n FROM extraction_artifacts WHERE ingestion_run_id=%s AND artifact_type='stale-output'",[job.run_id]).fetchone()['n'],0)
+
+    def test_hash_offsets_survive_yield_and_publish_atomic_idempotent_progress(self):
+        runtime,job=self.extracting()
+        task_id=runtime._workflow_claim.id
+        receipts=WorkReceipts(runtime,job)
+        key={'fileIdentity':{'inode':123},'sourceSha256':job.source_sha256}
+        digest=ResumableSha256()
+        digest.update(b'a'*64)
+        first=digest.state()
+        receipts.write('source_hash_progress',key,first,progress_key='bytes:64')
+        receipts.write('source_hash_progress',key,first,progress_key='bytes:64')
+        runtime.yield_job(job)
+        resumed=runtime.claim_next_job('foreground',300,'file')
+        self.assertEqual(resumed.run_id,job.run_id)
+        receipts=WorkReceipts(runtime,resumed)
+        self.assertEqual(receipts.read('source_hash_progress',key),first)
+        digest=ResumableSha256(first)
+        digest.update(b'b'*64)
+        with patch.object(runtime._workflow_claim,'checkpoint',side_effect=RuntimeError('injected receipt failure')):
+            with self.assertRaisesRegex(RuntimeError,'injected receipt failure'):
+                receipts.write('source_hash_progress',key,digest.state(),progress_key='bytes:128')
+        self.assertEqual(receipts.read('source_hash_progress',key),first)
+        receipts.write('source_hash_progress',key,digest.state(),progress_key='bytes:128')
+        with self.db.connect() as conn:
+            row=conn.execute('SELECT progress_units,last_progress_at FROM workflow_tasks WHERE id=%s',[task_id]).fetchone()
+        self.assertEqual(row['progress_units'],2)
+        self.assertIsNotNone(row['last_progress_at'])
+        self.assertEqual(receipts.read('source_hash_progress',key),digest.state())
 
     def test_presentation_crash_before_completion_rolls_back_artifact_and_recovers(self):
         runtime,job=self.extracting()

@@ -268,6 +268,14 @@ rechecks the current attempt and capture state when selecting and claiming work.
 Historical attempts and evidence remain unchanged; active-cycle work and holds
 remain visible.
 
+Large-source byte verification uses input-bound SHA-256 block checkpoints before
+parsing. It retains the 3 MiB/s evidence budget, saves at most every 32 MiB and
+at the allocation boundary, and resumes only for the exact file identity and
+ingestion run. Each offset is an atomic workflow progress receipt; partial
+verification never admits pages. The final hash must match the immutable source.
+The runtime images qualify the OpenSSL 3 block-state ABI against hashlib, including
+resumption; the worker tests also cover bit-counter rollover beyond 512 MiB.
+
 For application-only automation/database/ingestion changes, a retained runtime may be
 supplied as `--runtime-base ROLE=IMAGE` alongside `--role ROLE`, `--builder NAME`
 and a root-owned mode-0700 `--scratch-root`. The controller verifies the image's

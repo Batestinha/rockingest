@@ -12,4 +12,4 @@ RUN --network=none git fetch --no-tags /opt/rockingest-source.bundle refs/heads/
     && npm --workspace @topomare/rockingest-api run build \
     && cp packages/core/src/providerRegistry.json /app/providerRegistry.json \
     && .venv/bin/python ops/images/install-worker-code.py
-RUN --network=none .venv/bin/python -c "import climbing_ingest_worker.agent_readiness, climbing_ingest_worker.auto_patch, climbing_ingest_worker.worker_result; import os; os.setgid(62010); os.setuid(62010); from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"
+RUN --network=none .venv/bin/python -c "import climbing_ingest_worker.agent_readiness, climbing_ingest_worker.auto_patch, climbing_ingest_worker.worker_result; from climbing_ingest_worker.resumable_sha256 import ResumableSha256; ResumableSha256(); import os; os.setgid(62010); os.setuid(62010); from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"
