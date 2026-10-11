@@ -29,6 +29,7 @@ class WorkflowPostgresTest(unittest.TestCase):
         with cls.connect() as conn:
             conn.execute(MIGRATION.read_text())
             conn.execute((MIGRATION.parent / "087_workflow_stage_fairness.sql").read_text())
+            conn.execute((MIGRATION.parent / "088_workflow_empty_allocation_turns.sql").read_text())
 
     @classmethod
     def connect(cls):
@@ -325,9 +326,45 @@ os._exit(137)
         second = self.enqueue(run=other)
         claimed = self.claim()
         self.assertEqual(claimed['id'], first['id'])
+        self.call('checkpoint', self.output(claimed, key='page:1'))
         self.call('defer', {'taskId': first['id'], 'token': claimed['claim_token'], 'state': 'ready',
             'reason': 'quantum_complete', 'interruptionClass': 'working'})
         self.assertEqual(self.claim()['id'], second['id'])
+
+    def test_allocation_expiry_without_output_preserves_an_unserved_sources_turn(self):
+        first = self.enqueue()
+        second = self.enqueue(run=self.start())
+        empty = self.claim()
+        self.call('defer', {'taskId': empty['id'], 'token': empty['claim_token'], 'state': 'ready',
+            'reason': 'quantum_complete', 'interruptionClass': 'working'})
+        retried = self.claim()
+        self.assertEqual(retried['id'], first['id'])
+        self.assertEqual(retried['attempt'], 2)
+        self.call('checkpoint', self.output(retried, key='page:1'))
+        self.call('defer', {'taskId': retried['id'], 'token': retried['claim_token'], 'state': 'ready',
+            'reason': 'quantum_complete', 'interruptionClass': 'working'})
+        self.assertEqual(self.claim()['id'], second['id'])
+
+    def test_empty_yield_retains_previous_service_and_replayed_output_is_not_new_service(self):
+        first = self.enqueue()
+        second = self.enqueue(run=self.start())
+        receipts = {}
+        for task in [first, second]:
+            claimed = self.claim(task)
+            receipts[task['id']] = self.output(claimed, key='page:1')
+            self.call('checkpoint', receipts[task['id']])
+            self.call('defer', {'taskId': claimed['id'], 'token': claimed['claim_token'], 'state': 'ready',
+                'reason': 'quantum_complete', 'interruptionClass': 'working'})
+        before = self.row(first)['last_dispatched_at']
+        for replay in [False, True]:
+            with self.subTest(replayed_checkpoint=replay):
+                empty = self.claim(first)
+                if replay:
+                    self.call('checkpoint', {**receipts[first['id']], 'token': empty['claim_token']})
+                self.call('defer', {'taskId': empty['id'], 'token': empty['claim_token'], 'state': 'ready',
+                    'reason': 'quantum_complete', 'interruptionClass': 'working'})
+                self.assertEqual(self.row(first)['last_dispatched_at'], before)
+        self.assertEqual(self.claim()['id'], first['id'])
 
     def test_other_executor_cannot_consume_a_sources_extraction_turn(self):
         other = self.start()
@@ -404,10 +441,12 @@ os._exit(137)
         self.call('reconcile', {})
         competitor = self.claim()
         self.assertEqual(competitor['id'],second['id'])
+        self.call('checkpoint', self.output(competitor, key='page:1'))
         self.call('defer', {'taskId':second['id'],'token':competitor['claim_token'],'state':'ready',
             'reason':'quantum_complete','interruptionClass':'working'})
         recovered = self.claim()
         self.assertEqual(recovered['id'], first['id'])
+        self.call('checkpoint', self.output(recovered, key='page:1'))
         self.call('defer', {'taskId': first['id'], 'token': recovered['claim_token'], 'state': 'ready',
             'reason': 'quantum_complete', 'interruptionClass': 'working'})
         self.assertEqual(self.claim()['id'], second['id'])

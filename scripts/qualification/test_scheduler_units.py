@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scheduler_units import SchedulerUnits, replace_setting, timer_candidate_changes, timer_intervals, unit_argument
+from scheduler_units import (SchedulerUnits, replace_setting, service_candidate_changes,
+                            timer_candidate_changes, timer_intervals, unit_argument, CONDITION)
 
 SERVICE = '''[Unit]
 ConditionPathExists=/etc/topomare/enabled-release-set.json
@@ -30,6 +31,7 @@ NATIVE = {'Type': 'oneshot', 'User': 'root', 'Group': 'root', 'OOMScoreAdjust': 
           'RandomizedDelayUSec': '0', 'Persistent': 'yes'}
 INTERVALS = '{ OnUnitInactiveUSec=1min ; next_elapse=10min }\n{ OnBootUSec=2min ; next_elapse=2min }'
 CANDIDATE = TIMER.replace('OnBootSec=2min', 'OnActiveSec=1s').replace('1min', '15s')
+SERVICE_CANDIDATE = SERVICE.replace('ExecStart=', CONDITION + '\nExecStart=')
 CANDIDATE_INTERVALS = INTERVALS.replace('OnBootUSec=2min', 'OnActiveUSec=1s').replace('1min', '15s')
 
 
@@ -51,7 +53,8 @@ class SchedulerUnitTests(unittest.TestCase):
         changed = {}
         def command(*args):
             events.append(args)
-            if args[0] == 'node': return CANDIDATE.rstrip()
+            if args[0] == 'node':
+                return (SERVICE_CANDIDATE if 'heavyWorkUnit' in args[3] else CANDIDATE).rstrip()
             if args[:2] == ('systemctl', 'cat'):
                 return SERVICE if args[2].endswith('.service') else TIMER
             if args[:2] == ('systemctl', 'show'):
@@ -59,6 +62,9 @@ class SchedulerUnitTests(unittest.TestCase):
                 if key == 'ActiveState': return 'inactive'
                 if key == 'FragmentPath': return ''
                 if key == 'Unit': return stack.name + '-scheduler.service'
+                if key == 'ExecCondition':
+                    return '{ argv[]=' + changed.get('conditionCommand',
+                        '/usr/bin/systemctl --quiet is-active ' + stack.name + '-scheduler.timer') + ' ; }'
                 if key == 'TimersMonotonic':
                     return changed.get('intervals', CANDIDATE_INTERVALS) if unit.startswith(stack.name) else INTERVALS
                 return changed.get(key, NATIVE[key]) if unit.startswith(stack.name) else NATIVE[key]
@@ -78,6 +84,7 @@ class SchedulerUnitTests(unittest.TestCase):
                 self.assertIn('NoNewPrivileges=true', text)
                 self.assertIn('ProtectSystem=strict', text)
                 self.assertIn('"poll"', text)
+                self.assertIn('ExecCondition=/usr/bin/systemctl --quiet is-active ' + controller.timer, text)
                 self.assertNotIn('/etc/topomare/host-profile.json', text)
                 controller.start(); controller.start()
                 self.assertEqual([p['name'] for p in stack.checks], ['native-scheduler-timer'])
@@ -99,7 +106,8 @@ class SchedulerUnitTests(unittest.TestCase):
             with self.assertRaises(AssertionError): timer_candidate_changes(TIMER, candidate)
 
     def test_accelerated_timer_or_relaxed_service_cannot_pass(self):
-        for alteration in [{'intervals': INTERVALS.replace('1min', '2s')}, {'NoNewPrivileges': 'no'}]:
+        for alteration in [{'intervals': INTERVALS.replace('1min', '2s')}, {'NoNewPrivileges': 'no'},
+                           {'conditionCommand': '/usr/bin/true'}]:
             with self.subTest(alteration=alteration), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp); stack, units, command, changed, events = self.fixture(root)
                 with patch('scheduler_units.UNIT_DIRECTORY', units), patch.object(SchedulerUnits, 'command', side_effect=command):
@@ -108,6 +116,14 @@ class SchedulerUnitTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, 'differs from native'):
                         controller.start()
                     self.assertEqual(stack.checks, [])
+
+    def test_candidate_service_preserves_sandbox_and_requires_a_timer_guard(self):
+        self.assertEqual(service_candidate_changes(SERVICE, SERVICE_CANDIDATE), ['+' + CONDITION])
+        self.assertEqual(service_candidate_changes(SERVICE_CANDIDATE, SERVICE_CANDIDATE), [])
+        for candidate in [SERVICE, SERVICE_CANDIDATE.replace('is-active', 'start'),
+                          SERVICE_CANDIDATE.replace('ProtectSystem=strict', 'ProtectSystem=false'),
+                          SERVICE_CANDIDATE + CONDITION + '\n']:
+            with self.assertRaises(AssertionError): service_candidate_changes(SERVICE, candidate)
 
     def test_existing_unit_is_preserved_without_claiming_ownership(self):
         with tempfile.TemporaryDirectory() as temp:

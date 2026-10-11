@@ -4,6 +4,7 @@ import unittest
 from uuid import uuid4
 import psycopg
 from climbing_ingest_worker.db import Database
+from climbing_ingest_worker.work_receipts import WorkReceipts
 
 URL=os.environ.get('STAGE_DISPATCH_TEST_DATABASE_URL')
 
@@ -27,6 +28,7 @@ class StageDispatchTest(unittest.TestCase):
         self.addCleanup(database._release_workflow_claim)
         first=database.claim_next_job('foreground',120,'file')
         self.assertEqual(first.run_id,records[0][1])
+        WorkReceipts(database, first).write('rotation_probe', 'first', {'validated': True})
         database.yield_job(first)
         second=database.claim_next_job('foreground',120,'file')
         self.assertEqual(second.run_id,records[1][1],'the oldest source cannot reclaim every quantum')

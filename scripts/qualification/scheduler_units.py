@@ -10,6 +10,29 @@ UNIT_DIRECTORY = Path('/run/systemd/system')
 SERVICE_PROPERTIES = ['Type', 'User', 'Group', 'OOMScoreAdjust', 'NoNewPrivileges',
                       'PrivateTmp', 'ProtectHome', 'ProtectSystem', 'TimeoutStartUSec']
 TIMER_PROPERTIES = ['AccuracyUSec', 'RandomizedDelayUSec', 'Persistent']
+CONDITION = 'ExecCondition=/usr/bin/systemctl --quiet is-active topomare-heavy-work.timer'
+
+
+def service_candidate_changes(installed, candidate):
+    settings = lambda text: [line.strip() for line in text.splitlines()
+                             if line.strip() and not line.lstrip().startswith('#')]
+    native, proposed = settings(installed), settings(candidate)
+    assert proposed.count(CONDITION) == 1, 'Completion wake-ups must respect a stopped timer'
+    revised, changes = list(native), []
+    if CONDITION not in revised:
+        assert not any(line.startswith('ExecCondition=') for line in revised)
+        starts = [i for i, line in enumerate(revised) if line.startswith('ExecStart=')]
+        assert len(starts) == 1
+        revised.insert(starts[0], CONDITION)
+        changes.append('+' + CONDITION)
+    assert revised == proposed, 'Candidate changes unrelated native service policy'
+    return changes
+
+
+def condition_command(text):
+    commands = re.findall(r'argv\[\]=([^;]+);', text)
+    assert len(commands) == 1, 'Expected exactly one scheduler admission condition'
+    return commands[0].strip()
 
 
 def replace_setting(text, key, value):
@@ -66,24 +89,28 @@ class SchedulerUnits:
         self.proved = False
         self.starts = []
         self.proof = {}
+        platform = Path(stack.args.platform_source or Path(stack.args.source) / 'platform')
+        renderer = platform.resolve() / 'ops/host-portability/lib/render.mjs'
         for kind, target, properties in [('service', self.service, SERVICE_PROPERTIES),
                                           ('timer', self.timer, TIMER_PROPERTIES)]:
             native = 'topomare-heavy-work.' + kind
             original = self.command('systemctl', 'cat', native) + '\n'
             expected = self.properties(native, properties)
+            export = 'heavyWorkUnit' if kind == 'service' else 'heavyWorkTimer'
+            candidate = self.command('node', '--input-type=module', '-e',
+                "import {pathToFileURL} from 'node:url';"
+                "const {" + export + "}=await import(pathToFileURL(process.argv[1]));"
+                "process.stdout.write(" + export + "());", str(renderer)) + '\n'
             if kind == 'service':
                 assert expected['Type'] == 'oneshot'
-                text = replace_setting(original, 'ExecStart', '/usr/bin/node ' + ' '.join(
+                changes = service_candidate_changes(original, candidate)
+                expected['conditionCommand'] = '/usr/bin/systemctl --quiet is-active ' + self.timer
+                text = replace_setting(candidate, 'ExecCondition', expected['conditionCommand'])
+                text = replace_setting(text, 'ExecStart', '/usr/bin/node ' + ' '.join(
                     unit_argument(arg) for arg in [driver, config, 'poll']))
                 text = replace_setting(text, 'ConditionPathExists', str(config))
                 text = replace_setting(text, 'ReadWritePaths', unit_argument(root))
             else:
-                platform = Path(stack.args.platform_source or Path(stack.args.source) / 'platform')
-                renderer = platform.resolve() / 'ops/host-portability/lib/render.mjs'
-                candidate = self.command('node', '--input-type=module', '-e',
-                    "import {pathToFileURL} from 'node:url';"
-                    "const {heavyWorkTimer}=await import(pathToFileURL(process.argv[1]));"
-                    "process.stdout.write(heavyWorkTimer());", str(renderer)) + '\n'
                 changes = timer_candidate_changes(original, candidate)
                 text = replace_setting(candidate, 'Unit', self.service)
                 expected['intervals'] = timer_intervals(self.command(
@@ -105,7 +132,11 @@ class SchedulerUnits:
                 output.write(text)
             self.proof[kind] = {'source': native, 'unit': target,
                 'sourceSha256': hashlib.sha256(original.encode()).hexdigest(),
-                'unitFileSha256': sha, 'properties': expected}
+                'unitFileSha256': sha, 'properties': expected,
+                'candidateSource': str(renderer),
+                'candidateSourceSha256': hashlib.sha256(renderer.read_bytes()).hexdigest(),
+                'candidateUnitSha256': hashlib.sha256(candidate.encode()).hexdigest(),
+                'candidateChanges': changes}
             if kind == 'timer':
                 self.proof[kind].update(candidateSource=str(renderer),
                     candidateSourceSha256=hashlib.sha256(renderer.read_bytes()).hexdigest(),
@@ -133,7 +164,10 @@ class SchedulerUnits:
         for kind, properties in [('service', SERVICE_PROPERTIES), ('timer', TIMER_PROPERTIES)]:
             policy = self.proof[kind]
             actual = self.properties(policy['unit'], properties)
-            if kind == 'timer':
+            if kind == 'service':
+                actual['conditionCommand'] = condition_command(self.command('systemctl', 'show',
+                    self.service, '--property=ExecCondition', '--value'))
+            else:
                 actual['intervals'] = timer_intervals(self.command('systemctl', 'show',
                     self.timer, '--property=TimersMonotonic', '--value'))
                 assert self.command('systemctl', 'show', self.timer, '--property=Unit',
@@ -144,7 +178,7 @@ class SchedulerUnits:
         self.save()
         if not self.proved:
             self.stack.passed('native-scheduler-timer', candidatePolicyMatched=True,
-                              nativePolicyMatched=not self.proof['timer']['candidateChanges'],
+                              nativePolicyMatched=not any(self.proof[k]['candidateChanges'] for k in ['service','timer']),
                               service=self.proof['service'], timer=self.proof['timer'])
             self.proved = True
 

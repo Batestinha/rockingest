@@ -52,8 +52,11 @@ function execute(binary, original, options={}) {
     assert.ok(lane,'unexpected systemd unit');
     const boundary=args.indexOf('/usr/local/libexec/topomare-work-executor');
     assert.ok(boundary>0);
+    assert.deepEqual(args.filter(arg=>/^--property=On(?:Success|Failure)=/.test(arg)),
+      ['--property=OnSuccess=topomare-heavy-work.service'], 'unbound completion notification');
     args=[...args.slice(0,boundary).map(arg=>
       arg.startsWith('--unit=')?`--unit=${unit(lane)}`:
+      arg==='--property=OnSuccess=topomare-heavy-work.service'?`--property=OnSuccess=${cfg.name}-scheduler.service`:
       arg==='--property=PrivateTmp=yes'?'--property=PrivateTmp=no':
       arg.startsWith('--property=ReadWritePaths=')?`--property=ReadWritePaths=${cfg.root}`:arg),
       `--slice=${slice(lane)}`,
@@ -144,6 +147,7 @@ if(mode==='execute'){
   const value=name=>process.argv[process.argv.indexOf(name)+1];
   const receipt=await executeRequest({...options,requestId:value('--request-id'),lane:value('--lane')});
   record({event:'result',receipt});
+  if(receipt.status!=='succeeded')process.exitCode=1;
 }else if(mode==='tick'){
   const result=await(state().admissionPaused?observeWorkload(options):schedule(options));
   record({event:'tick',launched:result.launched??[],summary:result.summary});

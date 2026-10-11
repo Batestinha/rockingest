@@ -542,8 +542,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 87
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87)
+  AND count(*) <= 88
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -590,6 +590,7 @@ SELECT count(*) >= 26
   AND (count(*) < 85 OR bool_or(filename='085_workflow_registry.sql'))
   AND (count(*) < 86 OR bool_or(filename='086_workflow_dispatch.sql'))
   AND (count(*) < 87 OR bool_or(filename='087_workflow_stage_fairness.sql'))
+  AND (count(*) < 88 OR bool_or(filename='088_workflow_empty_allocation_turns.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported
