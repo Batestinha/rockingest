@@ -44,7 +44,7 @@ export async function pendingHeavyWork(database) {
   const repairGate = await readiness('parser_repair');
   const repair = await count(`SELECT c.id,c.created_at,false AS active,NULL::timestamptz AS retry_at
     FROM parser_gap_clusters c WHERE c.fixture_readiness='ready' AND c.status='eligible'
-      AND NOT EXISTS(SELECT 1 FROM codex_jobs j WHERE j.resource_type='parser_gap_cluster' AND j.resource_id=c.id
+      AND NOT EXISTS(SELECT 1 FROM codex_jobs j WHERE j.resource_type='parser_gap' AND j.resource_id=c.id
         AND j.workflow_task_id IS NOT NULL)
       AND NOT EXISTS(SELECT 1 FROM auto_patch_runs r WHERE r.cluster_id=c.id
         AND (r.status NOT IN('failed','cancelled','merged','rolled_back') OR r.fixture_evidence_digest=c.fixture_evidence_digest))`,[],repairGate);

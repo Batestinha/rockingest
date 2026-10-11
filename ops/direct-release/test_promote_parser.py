@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 spec = importlib.util.spec_from_file_location("promoter", Path(__file__).with_name("promote-parser.py"))
@@ -47,6 +48,31 @@ class PromotionBoundaryTest(unittest.TestCase):
         self.write(promoter.SOURCE_PREFIX + "parser_version.py", 'DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v8"\n')
         commit = self.commit()
         return {"baseCommit": self.base, "candidateCommit": commit, "candidateTree": self.git("rev-parse", "HEAD^{tree}")}
+
+    def test_deployment_uses_guarded_scoped_builds_and_cleans_after_failure(self):
+        state=self.root/'state';state.mkdir(mode=0o700)
+        guard=self.root/'guard';guard.touch()
+        calls=[]
+        def command(*args,**kwargs):
+            calls.append(args)
+            if args[0]==str(guard):raise RuntimeError('injected_deployment_failure')
+            return ''
+        checkpoint={'images':{'ingestion':'sha256:'+'a'*64,'automation':'sha256:'+'b'*64}}
+        with patch.object(promoter,'STATE',state),patch.object(promoter,'BUILD_GUARD',guard),\
+             patch.object(promoter,'run',side_effect=command):
+            with self.assertRaisesRegex(RuntimeError,'injected_deployment_failure'):
+                promoter.deploy_candidate(self.repo,str(uuid4()),checkpoint)
+        create,deploy,remove=calls
+        self.assertEqual(create[:4],('docker','buildx','create','--name'))
+        self.assertEqual(remove,('docker','buildx','rm',create[4]))
+        self.assertIn('--expected-growth-gib',deploy)
+        self.assertIn('ingestion='+checkpoint['images']['ingestion'],deploy)
+        self.assertIn('automation='+checkpoint['images']['automation'],deploy)
+        self.assertEqual(deploy[deploy.index('--builder')+1],create[4])
+        self.assertFalse(Path(deploy[deploy.index('--scratch-root')+1]).exists())
+        receipt=json.loads(next(state.glob('*.json')).read_text())
+        self.assertTrue(receipt['builderRemoved'])
+        self.assertTrue(receipt['scratchRemoved'])
 
     def test_valid_bounded_parser_change(self):
         self.write(promoter.SOURCE_PREFIX + "parsers.py", "import re\ndef parse(text):\n    return text.rstrip()\n")
@@ -209,6 +235,38 @@ class RollbackBindingTest(unittest.TestCase):
             {**self.receipt["priorRelease"],"images":{"api":"mutable:tag"}}):
             with self.assertRaisesRegex(RuntimeError,"rollback_checkpoint_binding"):
                 promoter.validate_rollback_binding(self.row,{**self.receipt,"priorRelease":checkpoint},"b"*40)
+
+    def test_rollback_drill_reuses_exact_images_and_retains_both_receipts(self):
+        with TemporaryDirectory() as temporary:
+            root=Path(temporary);current=root/'current';current.mkdir()
+            state=root/'state';state.mkdir()
+            (state/('rollback-'+self.row['id'])).mkdir()
+            metadata=current/'.direct-source.json'
+            metadata.write_text(json.dumps({'commit':'b'*40}))
+            original=state/(self.row['patch_run_id']+'.receipt.json')
+            promoter.save_receipt(original,self.receipt)
+            before=original.read_bytes();commands=[];statements=[]
+            def command(*args,**kwargs):
+                commands.append(args)
+                if args[:3]==('docker','image','inspect'):return args[3]
+                self.assertIn('deploy',args)
+                self.assertNotIn('--role',args)
+                self.assertEqual(args.count('--reuse'),len(promoter.IMAGE_KEYS))
+                for role,image in self.receipt['priorRelease']['images'].items():
+                    self.assertIn(role+'='+image,args)
+                metadata.write_text(json.dumps({'commit':'a'*40}))
+                return ''
+            with patch.object(promoter,'STATE',state),patch.object(promoter,'CURRENT',current),\
+                 patch.object(promoter,'git',return_value='d'*40),\
+                 patch.object(promoter,'run',side_effect=command),patch.object(promoter,'sql',side_effect=statements.append):
+                promoter.restore_parser_release(self.row)
+                promoter.restore_parser_release(self.row)
+            restored=json.loads((state/('rollback-'+self.row['id']+'.receipt.json')).read_text())
+            self.assertEqual(restored['state'],'succeeded')
+            self.assertEqual(restored['images'],self.receipt['priorRelease']['images'])
+            self.assertEqual(original.read_bytes(),before)
+            self.assertEqual(sum('deploy' in args for args in commands),2)
+            self.assertIn("status='rolled_back'",statements[-1])
 
 
 if __name__ == "__main__":

@@ -295,19 +295,23 @@ def succeed_job(database_url: str, job: CodexJob, *, details: Mapping[str, Any] 
 def fail_job(database_url: str, job: CodexJob, error: BaseException, *,
              details: Mapping[str, Any] | None = None) -> str:
     import psycopg
+    from psycopg.types.json import Jsonb
+    from .review_recovery import failure_context
 
     code = sanitized_error_code(error)
+    recovery = failure_context((details or {}).get('diagnostic'), job.input_payload.get('reviewRecovery')) \
+        if job.workload == 'runtime_review' else None
     with workflow.output_transaction(database_url,job.workflow_claim) as conn:
         with conn.transaction():
             conn.execute(
                 """
                 UPDATE codex_jobs
-                SET input_json=input_json-'reviewModelCallInFlight',
+                SET input_json=(input_json-'reviewModelCallInFlight') || %s::jsonb,
                     state = 'queued', started_at = NULL, finished_at = NULL,
                     next_retry_at = NULL, last_error_code = %s, updated_at = now()
                 WHERE id = %s AND state = 'running'
                 """,
-                [code, job.id],
+                [Jsonb({'reviewRecovery': recovery} if recovery else {}), code, job.id],
             )
             _insert_event(
                 conn,

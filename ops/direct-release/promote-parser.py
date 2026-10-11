@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import time
 from uuid import UUID
+from uuid import uuid4
 
 BASE=Path('/opt/topomare/rockingest')
 CURRENT=BASE/'direct-current'
@@ -26,6 +27,7 @@ STATE=Path('/var/lib/topomare/rockingest/automation-work/verified-promotions')
 RELEASE_ENV=Path('/etc/topomare/rockingest/direct-releases/current.env')
 LOCK=Path('/run/lock/rockingest-parser-promotion.lock')
 LEASE=731058197222968115
+BUILD_GUARD=Path('/usr/local/libexec/topomare-guarded-build')
 SOURCE_PREFIX='workers/ingestion/src/climbing_ingest_worker/'
 PARSER_FILES={'candidates.py','parsers.py','parser_version.py','rendered_tables.py','ocr_regions.py',
     'cleanup_ocr_plugin.py','topo_extraction.py','map_extraction.py','pdf_objects.py','guidebook_observations.py'}
@@ -102,8 +104,64 @@ def finish_delivery(run_id,receipt):
     encoded=json.dumps(receipt,sort_keys=True).replace("'","''")
     candidate=receipt['commit']
     if not re.fullmatch('[a-f0-9]{40}',candidate):raise RuntimeError('promotion_git_identity')
-    sql(f"UPDATE auto_patch_runs SET status='merged',deployment_status='deployed',deployment_commit_sha='{candidate}',local_release_id='{candidate}',local_release_report_json=local_release_report_json||'{encoded}'::jsonb,error_message=NULL,updated_at=now() WHERE id='{run_id}'")
+    sql(f"UPDATE auto_patch_runs SET status='merged',deployment_status='deployed',deployment_commit_sha='{candidate}',local_release_id='{candidate}',local_release_report_json=local_release_report_json||'{encoded}'::jsonb,deployment_completed_at=COALESCE(deployment_completed_at,now()),error_message=NULL,updated_at=now() WHERE id='{run_id}'")
     sql(f"UPDATE parser_gap_clusters SET status='merged',updated_at=now() WHERE id=(SELECT cluster_id FROM auto_patch_runs WHERE id='{run_id}')")
+
+def requeue_stale_promotion(run_id):
+    """Retain the rejected candidate and synthesize afresh against released main."""
+    run_id=str(UUID(run_id));replacement=str(uuid4())
+    sql(f"""BEGIN;
+      WITH stale AS (
+        UPDATE auto_patch_runs SET status='cancelled',error_message='promotion_stale_base',updated_at=now()
+        WHERE id='{run_id}' AND status IN('promotion_queued','promotion_verifying','promotion_committing')
+          AND deployment_status<>'deployed' RETURNING *
+      ), replacement AS (
+        INSERT INTO auto_patch_runs(id,cluster_id,base_branch,branch_name,status,risk_level,
+          trigger_reason,parser_version_before,approved_for_auto_merge,fixture_evidence_digest,local_eligibility_json)
+        SELECT '{replacement}',cluster_id,'main','auto/parser-gap/rebase/{replacement}','queued',risk_level,
+          'Automatic resynthesis after the released parser base changed',parser_version_before,
+          approved_for_auto_merge,fixture_evidence_digest,jsonb_build_object('supersedesStaleRunId',id)
+        FROM stale RETURNING id,cluster_id
+      ) INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
+        SELECT 'parser_patch','parser_gap',cluster_id,jsonb_build_object('autoPatchRunId',id::text)
+        FROM replacement ON CONFLICT(workload,resource_type,resource_id)
+          WHERE state IN('queued','running','rate_limited') DO NOTHING;
+      COMMIT;""")
+
+def deploy_candidate(source,run_id,checkpoint):
+    """Build only parser roles, under host admission, with exactly owned cache."""
+    run_id=str(UUID(run_id))
+    suffix=uuid4().hex[:12]
+    builder='rockingest-parser-'+run_id+'-'+suffix
+    resource_path=STATE/(run_id+'.build-'+suffix+'.json')
+    resources={'owner':'parser-promotion:'+run_id,'builder':builder,'builderRemoved':False,
+        'expectedGrowthGiB':24,'retention':'Images belong to the direct release; scratch and builder are disposable.'}
+    scratch=tempfile.TemporaryDirectory(prefix='build-'+run_id+'-',dir=STATE)
+    directory=scratch.name
+    try:
+        resources['scratch']=directory;resources['scratchRemoved']=False
+        save_receipt(resource_path,resources)
+        try:
+            # A fresh random name prevents adoption or removal of another
+            # release's builder. The receipt precedes every allocation.
+            run('docker','buildx','create','--name',builder,'--driver','docker-container')
+            command=['/usr/bin/python3',str(CURRENT/'ops/direct-release/deploy.py'),'deploy',
+                '--source',str(source),'--role','ingestion','--role','automation',
+                '--builder',builder,'--scratch-root',directory]
+            for role in ('ingestion','automation'):
+                command+=['--runtime-base',role+'='+checkpoint['images'][role]]
+            if BUILD_GUARD.exists():
+                command=[str(BUILD_GUARD),'run','--profile','/etc/topomare/host-profile.json',
+                    '--expected-growth-gib','24','--label','rockingest-parser-'+run_id,'--',*command]
+            run(*command,timeout=7200)
+        finally:
+            run('docker','buildx','rm',builder,timeout=120)
+            resources['builderRemoved']=True
+            save_receipt(resource_path,resources)
+    finally:
+        scratch.cleanup()
+        resources['scratchRemoved']=True
+        save_receipt(resource_path,resources)
 
 def release_checkpoint(active):
     metadata=json.loads((CURRENT/'.direct-source.json').read_text())
@@ -379,12 +437,15 @@ def main():
                 'actorKind':'machine','state':'verified','priorRelease':checkpoint}
             save_receipt(receipt_path,receipt)
             sql(f"UPDATE auto_patch_runs SET status='promotion_committing',updated_at=now() WHERE id='{run_id}'")
-            run('/usr/bin/python3',str(CURRENT/'ops/direct-release/deploy.py'),'deploy','--source',str(source),
-                '--role','ingestion','--role','automation',timeout=7200)
+            deploy_candidate(source,run_id,checkpoint)
             receipt['state']='deployed';save_receipt(receipt_path,receipt);finish_delivery(run_id,receipt)
         except Exception as error:
             code=str(error) if re.fullmatch('promotion_[a-z_]+',str(error)) else 'promotion_failed'
             if 'run_id' in locals():
+                if code=='promotion_stale_base':
+                    requeue_stale_promotion(run_id)
+                    print(code)
+                    return
                 # If activation survived an interrupted acknowledgement, let
                 # the same trusted consumer restore its recorded prior images.
                 # This queue has technical authority only; no fact/IAM writes.
@@ -396,7 +457,7 @@ def main():
                   'promotion_changed_','promotion_file_','promotion_new_','promotion_dynamic_',
                   'promotion_parser_','promotion_bundle_','promotion_controller_','promotion_git_','promotion_regression_'))
                 attempts=int(row['promotion_attempt_count'])+1
-                state='failed' if rejected or code=='promotion_stale_base' else 'promotion_queued'
+                state='failed' if rejected else 'promotion_queued'
                 delay=min(86400,60*2**min(attempts,11))
                 sql(f"UPDATE auto_patch_runs SET status='{state}',promotion_attempt_count={attempts},promotion_next_retry_at=now()+interval '{delay} seconds',error_message='{code}',updated_at=now() WHERE id='{run_id}' AND deployment_status<>'deployed'")
             print(code)

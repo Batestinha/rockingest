@@ -3531,6 +3531,21 @@ def patch_checkpoint(config, run_id, phase, state, evidence=None):
           VALUES('parser_patch',%s,%s,%s,%s)""",[run_id,phase,state,Jsonb(evidence or {})])
 
 
+def previous_patch_failure(config, run_id, base_sha, fixture_digest):
+    """Resume with public verifier feedback only for the exact code and evidence."""
+    if not fixture_digest:
+        return None
+    with connect(config.database_url) as conn:
+        row = conn.execute("""SELECT evidence->>'feedback' AS feedback FROM processing_checkpoints
+            WHERE resource_type='parser_patch' AND resource_id=%s AND phase='patched_verification'
+              AND state='failed' AND evidence->>'baseSha'=%s AND evidence->>'fixtureDigest'=%s
+              AND evidence ? 'feedback'
+            ORDER BY created_at DESC,id DESC LIMIT 1""", [run_id,base_sha,fixture_digest]).fetchone()
+    return ('A previous allocation failed verification on this same base and source evidence. '
+        'The current worktree starts from the original base; use this feedback to produce an improved patch.\n'
+        + row['feedback'][:16000]) if row and isinstance(row['feedback'], str) else None
+
+
 def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun, queue_job: CodexJob | None = None) -> None:
     worktree: Path | None = None
     retain_worktree_for_receipt = False
@@ -3540,9 +3555,10 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         with connect(config.database_url) as conn:
             ready=conn.execute("""UPDATE auto_patch_runs r SET fixture_evidence_digest=c.fixture_evidence_digest
                 FROM parser_gap_clusters c WHERE r.id=%s AND c.id=r.cluster_id AND c.fixture_readiness='ready'
-                RETURNING r.id""",[run.id]).fetchone()
+                RETURNING r.id,r.fixture_evidence_digest""",[run.id]).fetchone()
         if not ready:raise AgentError('agent_fixture_evidence_missing')
         worktree, _base_sha = prepare_worktree(config, run)
+        prior_patch_failure = previous_patch_failure(config, run.id, _base_sha, ready['fixture_evidence_digest'])
         base_parser_version = parser_version_from_tree(worktree)
         fixture_paths = export_fixtures(config, run, worktree)
         if not fixture_paths:
@@ -3595,7 +3611,6 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             },
         )
         phase = "patch_synthesis"
-        prior_patch_failure: str | None = None
         best_patch: str | None = None
         best_feedback: str | None = None
         best_score = parser_regression_score(eval_report)
@@ -3657,10 +3672,11 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             if verification["ok"]:
                 successful_replay = attempt == 0
                 break
-            patch_checkpoint(config,run.id,phase,"failed",{"attempt":attempt,"errorCode":"regression_failed"})
+            latest_feedback = patch_verification_feedback(verification, diff)
+            patch_checkpoint(config,run.id,phase,"failed",{"attempt":attempt,"errorCode":"regression_failed",
+                "baseSha":_base_sha,"fixtureDigest":ready['fixture_evidence_digest'],"feedback":latest_feedback})
             if attempt == PATCH_SYNTHESIS_MAX_ATTEMPTS:
                 raise RuntimeError("Generated patch failed verification after bounded agent revisions.")
-            latest_feedback = patch_verification_feedback(verification, diff)
             score = parser_regression_score(patched_eval_report)
             if score is not None and (best_score is None or score < best_score):
                 best_patch = capture_allowed_tracked_patch(worktree)

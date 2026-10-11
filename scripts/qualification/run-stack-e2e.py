@@ -441,6 +441,15 @@ class Stack:
                     f'type=bind,src={source.resolve()}/tests/e2e/asset_manifest.mjs,dst=/verify-assets.mjs,readonly'],
             source_code=False,network='none',memory='192m')
         registry_sha = hashlib.sha256((source/'packages/core/src/providerRegistry.json').read_bytes()).hexdigest()
+        # Test the packaged modules before any source mounts can supply a
+        # missing dependency. This includes the actual capture CLI imports.
+        for role,image,python,modules,pythonpath in [
+            ('worker',self.args.worker_image,'python','climbing_ingest_worker.main, climbing_ingest_worker.worker_result','/app/workers/ingestion/src'),
+            ('automation',self.args.automation_image,'/app/.venv/bin/python','climbing_ingest_worker.auto_patch, climbing_ingest_worker.codex_review','/app/workers/ingestion/src'),
+            ('capture',self.args.capture_image,'python','climbing_web_capture.main, climbing_ingest_worker.worker_result','/app/source-coordinate-parser'),
+        ]:
+            self.run(role+'-packaged-startup',image,[python,'-B','-c','import '+modules],
+                env={'PYTHONPATH':pythonpath},source_code=False,network='none',memory='768m',timeout=60)
         for role, image, python in [('worker', self.args.worker_image, 'python'),
                                    ('automation', self.args.automation_image, '/app/.venv/bin/python')]:
             self.run(role+'-runtime-inputs', image, [python, '-c',
@@ -473,6 +482,9 @@ class Stack:
         self.run('deployment-migrations', self.args.worker_image,
             ['python','-m','unittest','discover','-s','/app/ops/direct-release','-p','test_migrate_only.py'],
             network='none',memory='256m',timeout=60,require_no_skips=True)
+        self.run('parser-promotion-boundary', self.args.worker_image,
+            ['python','-m','unittest','discover','-s','/app/ops/direct-release','-p','test_promote_parser.py'],
+            user='0:0',network='none',memory='256m',timeout=90,require_no_skips=True)
         self.run('prepared-text-fidelity', self.args.worker_image,
             ['python', '-m', 'unittest', '-v', 'workers/ingestion/tests/test_prepared_text_fidelity.py'],
             user='0:0', network='none', memory='512m', timeout=120, require_no_skips=True)

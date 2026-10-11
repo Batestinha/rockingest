@@ -55,6 +55,7 @@ from .codex_jobs import (
     defer_job_for_runtime,
 )
 from .review_response import ReviewResponseError, response_schema, validate_response
+from .review_recovery import recovery_prompt
 from .codex_auth import run_pending_auth_session
 from .db import Database, IngestionJob
 from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
@@ -64,7 +65,7 @@ from .parsers import PageArtifact
 from .agent_runtime import AgentError, AgentRequest, execute_agent, last_attempt_metadata, is_waiting_error
 
 CODEX_REVIEW_PROVIDER = "codex-local"
-CODEX_REVIEW_PROMPT_VERSION = "source-runtime-review-v3"
+CODEX_REVIEW_PROMPT_VERSION = "source-runtime-review-v4"
 
 
 def _review_origin() -> tuple[str, str]:
@@ -1667,8 +1668,12 @@ def auto_review_once(
                         prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
                         images = tuple(Path(item["codexImagePath"]) for item in staged_context["contexts"])
                         prompt = _runtime_review_prompt(staged_context)
+                        prompt += recovery_prompt(queue_job.input_payload.get('reviewRecovery'),
+                            input_sha256=input_sha256, unit_manifest=unit_manifest,
+                            unit_id=selected_unit['reviewUnit']['id'] if selected_unit else None)
                         if queue_job.input_payload.get('fixtureEvidenceRefresh'):
                             prompt += "\nRepair evidence refresh: missing-candidate feedback needs a structured expectedFact with entityType, displayName, sourcePageId, exact sourceText and extractionVersion. Inspect the source; do not infer facts from previous feedback prose or invent an expectation."
+                        base_prompt = prompt
                         for attempt in range(2):
                             try:
                                 stage = "codex_exec"
@@ -1702,7 +1707,7 @@ def auto_review_once(
                                 # One focused correction per job, including both schema
                                 # and source-fact errors. Never three calls in one job.
                                 correction = "Malformed JSON" if isinstance(error, json.JSONDecodeError) else str(error)
-                                prompt = _runtime_review_prompt(staged_context) + "\nCorrection required: " + correction
+                                prompt = base_prompt + "\nCorrection required: " + correction
                                 prompt += "\nReinspect the same source. Return the complete object required by the output schema."
                     if unit_manifest:
                         review_units.save_receipt(database_url, queue_job, input_sha256=input_sha256,

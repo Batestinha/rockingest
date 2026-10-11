@@ -2,6 +2,7 @@ import {SourceProgressSchema,type SourceProgress,type FactWorkspace} from '@topo
 import {evidenceDate,type EvidenceClient} from './evidenceReviewStore.js';
 import {sourceAdmission} from './sourceAdmission.js';
 import {workflowTiming,type ClockEvent} from './workflowTiming.js';
+import {workflowStageIssues} from './workflowStageHealth.js';
 
 type Row=Record<string,any>;
 const date=(value:unknown)=>value?evidenceDate(value):null;
@@ -25,6 +26,9 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
     related(id) AS(SELECT id FROM scope UNION SELECT id FROM source_repairs)`;
   const tasks=(await client.query(`${scopeSql} SELECT t.id,t.run_id,t.kind,t.stage,t.state,t.runnable,t.blocked_reason,t.interruption_class,
     t.available_at,t.provider_retry_at,t.executor,t.last_progress_at,
+    GREATEST(t.created_at,(SELECT max(result.created_at) FROM workflow_dependencies dependency
+      JOIN workflow_results result ON result.task_id=dependency.prerequisite_id AND result.result_key=dependency.result_key
+      WHERE dependency.task_id=t.id)) AS eligible_at,
     (t.run_id=$1 OR EXISTS(SELECT 1 FROM source_repairs repair WHERE repair.id=t.run_id)) AS own_source
     FROM workflow_task_progress t
     JOIN related ON related.id=t.run_id ORDER BY t.created_at,t.id`,[root.run_id,workspace.documentId])).rows as Row[];
@@ -110,6 +114,14 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
     .filter(task=>task.runnable&&task.executor!=='rockingest-coordinator')
     .map(task=>[task.executor,stageOf(task)]));
   const admission=await sourceAdmission(executors,executors);
+  const clock=(await client.query(`SELECT event,created_at,evidence FROM workflow_events WHERE run_id=$1
+    AND event IN('automation_paused','automation_resumed','suspended','resumed','downtime_started','downtime_ended')
+    ORDER BY sequence`,[root.run_id])).rows as unknown as ClockEvent[];
+  issues.push(...workflowStageIssues(ownTasks as Parameters<typeof workflowStageIssues>[0],{
+    paused:root.state==='suspended'||issues.some(issue=>issue.kind==='paused'),
+    resumedAt:clock.filter(event=>['automation_resumed','resumed','downtime_ended'].includes(event.event)).at(-1)?.created_at,
+    capacityWindows:admission.capacityWindows,
+  }));
   for(const wait of admission.waits)if(wait.starved||['runtime_image_unavailable','runtime_configuration_unavailable','retry_backoff'].includes(wait.reason))
     issues.push({kind:'defect',stage:wait.stage,code:wait.starved?'capacity_starvation':wait.reason,count:1,
       message:wait.starved?'Processing has exceeded the resource waiting budget':'The processing worker is unavailable or failed',retryAt:wait.retryAt??null});
@@ -136,9 +148,6 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
   const events=(await client.query(`${scopeSql} SELECT interruption_class,count(*)::int AS count
     FROM workflow_events e JOIN related ON related.id=e.run_id WHERE interruption_class IS NOT NULL GROUP BY interruption_class`,
     [root.run_id,workspace.documentId])).rows;
-  const clock=(await client.query(`SELECT event,created_at,evidence FROM workflow_events WHERE run_id=$1
-    AND event IN('automation_paused','automation_resumed','suspended','resumed','downtime_started','downtime_ended')
-    ORDER BY sequence`,[root.run_id])).rows as unknown as ClockEvent[];
   // A linked child's receipts must not refresh this source's stalled stage.
   // Child work remains included in the aggregate completion barrier above and
   // has its own source row and progress counters.

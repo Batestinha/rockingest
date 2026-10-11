@@ -6,6 +6,7 @@ import {claimCodexJob,rateLimitCodexJob,succeedCodexJob,deferCodexJobForAuth} fr
 import {WorkflowClaim,outsideWorkflow,transition,withWorkflowClaim,workflowOutput,workflowPool,peekWorkflow} from './workflow.js';
 import {advanceWorkflowOnce} from './workflowCoordinator.js';
 import {workflowSourceProgress} from './workflowSourceProgress.js';
+import {advanceParserPatchReextractionOnce} from './sourceParserReextraction.js';
 import type {FactWorkspace} from '@topomare/rockingest-core';
 
 const url=process.env.WORKFLOW_CAPTURE_TEST_DATABASE_URL;
@@ -24,6 +25,40 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
   }
   async function suspend(id:string){await transition(pool,'supersede',{runId:id,reason:'isolated_fixture_finished'});}
   try{
+    await t.test('a native parser promotion automatically reextracts its sources exactly once',async sub=>{
+      const application=new pg.Pool({connectionString:url!.replace('climbing@','climbing_api@')});
+      sub.after(()=>application.end());
+      const document=randomUUID(),page=randomUUID(),cluster=randomUUID(),patch=randomUUID();
+      await pool.query("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'Parser repair fixture.pdf','application/pdf',$2,'/qa/repair.pdf')",
+        [document,document.replaceAll('-','').repeat(2)]);
+      const run=(await pool.query("INSERT INTO ingestion_runs(source_document_id,status,page_count) VALUES($1,'completed',1) RETURNING *",[document])).rows[0];
+      ownedRuns.push(run.workflow_run_id);
+      await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,1,'Immutable route evidence')",[page,document,run.id]);
+      await pool.query("INSERT INTO parser_gap_clusters(id,component,gap_key,summary,parser_version) VALUES($1,'candidates',$2,'Isolated repair','fixture-v1')",[cluster,cluster]);
+      await pool.query(`INSERT INTO parser_gap_evidence(cluster_id,source_kind,source_id,source_document_id,source_page_id,
+        parser_version,component,gap_key,human_status) VALUES($1,'deterministic_feedback',$2,$3,$4,'fixture-v1','candidates',$5,'useful')`,
+        [cluster,randomUUID(),document,page,cluster]);
+      await pool.query(`INSERT INTO auto_patch_runs(id,cluster_id,branch_name,status,commit_sha,promotion_bundle_sha256)
+        VALUES($1,$2,'auto/parser-gap/isolated','promotion_queued',$3,$4)`,[patch,cluster,'a'.repeat(40),'b'.repeat(64)]);
+      await advanceParserPatchReextractionOnce(application);
+      assert.equal((await pool.query('SELECT count(*)::int AS n FROM ingestion_runs WHERE source_document_id=$1',[document])).rows[0].n,1,
+        'an unverified candidate cannot restart extraction');
+      const receipt={contract:'rockingest.parser-promotion.receipt.v1',actorKind:'machine',state:'deployed',
+        runId:patch,commit:'a'.repeat(40),bundleSha256:'b'.repeat(64),verification:{testSuite:'installed-parser-tests',evaluationSha256:'c'.repeat(64)}};
+      const acknowledge=`UPDATE auto_patch_runs SET status='merged',deployment_status='deployed',deployment_commit_sha=commit_sha,
+        local_release_id=commit_sha,local_release_report_json=$2,deployment_completed_at=now() WHERE id=$1`;
+      await assert.rejects(pool.query(acknowledge,[patch,receipt]),/verified host consumer receipt/u);
+      await admin.query(acknowledge,[patch,receipt]);
+      await advanceParserPatchReextractionOnce(application);
+      await advanceParserPatchReextractionOnce(application);
+      const cycles=(await pool.query('SELECT id,status,workflow_run_id FROM ingestion_runs WHERE source_document_id=$1 ORDER BY created_at,id',[document])).rows;
+      assert.equal(cycles.length,2,'a verified repair must automatically start exactly one new extraction');
+      assert.equal(cycles[1].status,'queued');ownedRuns.push(cycles[1].workflow_run_id);
+      assert.equal((await pool.query('SELECT text_content FROM source_pages WHERE id=$1',[page])).rows[0].text_content,'Immutable route evidence');
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM source_cycle_events WHERE cycle_id=$1 AND event_kind='extraction_restarted'",[run.id])).rows[0].n,1);
+      assert.equal((await pool.query('SELECT state FROM workflow_runs WHERE id=$1',[run.workflow_run_id])).rows[0].state,'superseded');
+      await suspend(cycles[1].workflow_run_id);
+    });
     await t.test('output and completion roll back together through nested domain helpers',async()=>{
       const item=await fixture();const job=await claimCodexJob(pool,'candidate_review');assert.ok(job?.workflow);
       assert.equal(await advanceWorkflowOnce(pool),0,'an active native task prevents source completion');
@@ -288,6 +323,7 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
         [web,'https://example.test/'+web]);
       const run=(await pool.query("INSERT INTO web_source_checks(web_source_id,trigger_kind) VALUES($1,'initial') RETURNING *",[web])).rows[0];
       ownedRuns.push(run.workflow_run_id);
+      await pool.query("UPDATE workflow_tasks SET created_at=now()-interval '20 minutes',last_progress_at=NULL WHERE run_id=$1 AND kind='capture.web'",[run.workflow_run_id]);
       const workspace={sourceId:web,documentId:null,runId:null,subjects:[]} as unknown as FactWorkspace;
       const before=await workflowSourceProgress(pool,workspace,'web');assert.ok(before);
       const childDocument=randomUUID();
@@ -319,6 +355,17 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
       assert.ok(parentProgress.issues.some(issue=>issue.kind==='external'&&issue.stage==='Linked files'&&
         issue.code==='agent_auth_unavailable'),'a child blocker must remain visible on its parent');
       assert.equal(parentProgress.automatedComplete,false);
+      assert.ok(parentProgress.issues.some(issue=>issue.code==='durable_progress_stalled'&&issue.stage==='Capture'),
+        'a recent child checkpoint must not suppress its overdue parent capture');
+      const parentTask=(await pool.query("SELECT id FROM workflow_tasks WHERE run_id=$1 AND kind='capture.web'",[run.workflow_run_id])).rows[0];
+      const parentClaim=await WorkflowClaim.acquire(pool,'rockingest-capture','foreground','capture.web',parentTask.id);
+      assert.ok(parentClaim);
+      try{await parentClaim.checkpoint(pool,'captured:1',{fixture:'parent capture checkpoint'});
+        await parentClaim.defer(pool,'quantum_complete');}
+      finally{await parentClaim.release();}
+      const advanced=await workflowSourceProgress(pool,workspace,'web');assert.ok(advanced);
+      assert.equal(advanced.issues.some(issue=>issue.code==='durable_progress_stalled'),false,
+        'committed output in the parent stage resolves its stall warning');
       await suspend(run.workflow_run_id);
     });
     await t.test('review work accepted while its source is paused cannot escape into a runnable repair workflow',async()=>{

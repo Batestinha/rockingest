@@ -13,6 +13,7 @@ import test_extraction_workflow_postgres as extraction
 from climbing_ingest_worker import workflow, codex_jobs, review_units
 from climbing_ingest_worker.db import Database
 from climbing_ingest_worker.codex_review import import_reviews
+from climbing_ingest_worker.review_recovery import recovery_prompt
 from climbing_ingest_worker.parser_version import DETERMINISTIC_PARSER_VERSION
 
 URL=captures.URL
@@ -95,6 +96,36 @@ class ReviewWorkflowTest(unittest.TestCase):
         self.assertEqual(resumed.id,review.id)
         self.assertEqual(resumed.input_payload['reviewModelCalls'],0)
         self.assertEqual(resumed.input_payload['reviewBudgetAllocation'],2)
+
+    def test_source_bound_validator_feedback_survives_a_native_retry(self):
+        url,runtime,job,page,review=self.reviewing()
+        diagnostic={'stage':'validate_review','exceptionType':'ReviewResponseError',
+            'inputSha256':'a'*64,'unitManifest':'b'*64,'unitId':'c'*64,
+            'rule':'candidate_coverage','detail':'Inspect every candidate exactly once'}
+        codex_jobs.fail_job(url,review,RuntimeError('isolated validation failure'),details={'diagnostic':diagnostic})
+        with psycopg.connect(URL) as conn:
+            conn.execute('UPDATE workflow_tasks SET available_at=now() WHERE id=%s',[review.workflow_claim.id])
+        resumed=codex_jobs.claim_job(url,'runtime_review',source_document_id=job.source_document_id)
+        self.assertIsNotNone(resumed);self.addCleanup(codex_jobs.release_job,resumed)
+        self.assertEqual(resumed.id,review.id)
+        context=resumed.input_payload['reviewRecovery']
+        self.assertIn(diagnostic['detail'],recovery_prompt(context,input_sha256='a'*64,
+            unit_manifest='b'*64,unit_id='c'*64))
+        self.assertEqual(recovery_prompt(context,input_sha256='d'*64,
+            unit_manifest='b'*64,unit_id='c'*64),'')
+
+    def test_parser_feedback_is_bound_to_the_same_base_and_source_evidence(self):
+        from types import SimpleNamespace
+        from uuid import uuid4
+        from climbing_ingest_worker.auto_patch import patch_checkpoint, previous_patch_failure
+        config=SimpleNamespace(database_url=URL)
+        run_id=str(uuid4())
+        patch_checkpoint(config,run_id,'patched_verification','failed',{
+            'baseSha':'a'*40,'fixtureDigest':'b'*64,'feedback':'Prior public assertion failed'})
+        self.assertIn('Prior public assertion failed',previous_patch_failure(config,run_id,'a'*40,'b'*64))
+        self.assertIsNone(previous_patch_failure(config,run_id,'c'*40,'b'*64))
+        self.assertIsNone(previous_patch_failure(config,run_id,'a'*40,'c'*64))
+        self.assertIsNone(previous_patch_failure(config,str(uuid4()),'a'*40,'b'*64))
 
     def test_review_import_receipt_and_successors_share_one_commit(self):
         url,runtime,job,page,review=self.reviewing()

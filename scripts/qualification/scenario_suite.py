@@ -6,6 +6,7 @@ SCENARIOS = ('contracts', 'database', 'journey', 'providers', 'scheduler', 'reta
 STACK_SCENARIOS = SCENARIOS[2:]
 REQUIRED = {
     'contracts': {'native-compose', 'native-scratch-constraints', 'compiled-assets-match',
+        'worker-packaged-startup','automation-packaged-startup','capture-packaged-startup','parser-promotion-boundary',
         'worker-runtime-inputs', 'automation-runtime-inputs', 'typecheck', 'web-typecheck', 'deployment-migrations',
         'core-contracts', 'web-contracts', 'api-contracts', 'worker-contracts', 'prepared-text-fidelity', 'review-execution-budget', 'durable-progress',
         'capture-contracts', 'platform-contracts', 'scheduler-starvation-negative-control',

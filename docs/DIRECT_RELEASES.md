@@ -149,6 +149,14 @@ rollback receipt. It refuses to undo a later source release and leaves original
 promotion, source and human-approval evidence intact. Rollback remains available
 when the backup freshness gate blocks a new promotion.
 
+The promoter uses a private build directory and disposable builder, reuses the
+installed ingestion/automation dependencies, and declares 24 GiB expected growth
+to the host build guard. Its resource receipt records cleanup on failure too.
+A candidate whose base has changed is retained and replaced by one durable
+resynthesis job. A successful native receipt automatically starts a new extraction
+for the affected source cycles; no legacy deployment receipt or manual retry is
+required. Queued rollbacks prevent that restart.
+
 The 2026-10-01 isolated checks passed native fact decisions/version carry/removal,
 correction queues, provider receipts and budget gates, Platform real-session/CSRF
 and after-logout authority, RockDB immutable intake, fresh schemas, restricted
