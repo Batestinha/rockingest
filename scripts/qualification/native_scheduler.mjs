@@ -52,11 +52,12 @@ function execute(binary, original, options={}) {
     assert.ok(lane,'unexpected systemd unit');
     const boundary=args.indexOf('/usr/local/libexec/topomare-work-executor');
     assert.ok(boundary>0);
-    assert.deepEqual(args.filter(arg=>/^--property=On(?:Success|Failure)=/.test(arg)),
-      ['--property=OnSuccess=topomare-heavy-work.service'], 'unbound completion notification');
+    assert.deepEqual(args.filter(arg=>/^--property=(?:On(?:Success|Failure)|ExecStopPost)=/.test(arg)),
+      ['--property=ExecStopPost=-/usr/bin/systemctl --no-block start topomare-heavy-work.service'], 'unbound completion notification');
     args=[...args.slice(0,boundary).map(arg=>
       arg.startsWith('--unit=')?`--unit=${unit(lane)}`:
-      arg==='--property=OnSuccess=topomare-heavy-work.service'?`--property=OnSuccess=${cfg.name}-scheduler.service`:
+      arg==='--property=ExecStopPost=-/usr/bin/systemctl --no-block start topomare-heavy-work.service'?
+        `--property=ExecStopPost=-/usr/bin/systemctl --no-block start ${cfg.name}-scheduler.service`:
       arg==='--property=PrivateTmp=yes'?'--property=PrivateTmp=no':
       arg.startsWith('--property=ReadWritePaths=')?`--property=ReadWritePaths=${cfg.root}`:arg),
       `--slice=${slice(lane)}`,
