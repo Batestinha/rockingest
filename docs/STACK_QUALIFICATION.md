@@ -66,12 +66,12 @@ now share an allocation only while another complete atomic assembly and its
 shutdown margin fit the original timeout. Every file still uses a fresh
 offline process. PDF extraction rotates after a completed page when another
 source is queued, and all source turns share the original allocation deadline.
-Fast review units can share an admission, bounded by 32 units and a 120-second
+Fast review units can share an admission, bounded by 128 units and a 120-second
 soft window; one slow unit retains its native provider deadline and then
 returns the slot. These changes do not relax the per-source watchdog, overall
 scenario deadlines, memory limits, or competing RockDev work.
 
-Source verification also shares fast immutable passes within a 32-pass,
+Source verification also shares fast immutable passes within a 128-pass,
 120-second soft window and one original provider deadline. Each saved pass
 rotates behind other ready sources; slow passes, provider waits and failures
 return the allocation. A native database regression first reproduces the old
@@ -136,7 +136,7 @@ native schedulers. A case failure is retained and the next case still runs after
 cleanup.
 
 Each stack uses a private copy of the installed native scheduler service and
-the versioned Platform timer. The host's one-minute inactivity interval, timer accuracy and service
+the versioned Platform timer. The 15-second inactivity interval, timer accuracy and service
 hardening are verified before work starts; a two-second test dispatch loop is
 not equivalent. The sole permitted timer-policy difference replaces the boot
 trigger with a one-second activation trigger so stop/start can recover after
@@ -194,7 +194,9 @@ A provider fixture cannot certify real document semantics.
 PDF model phases have immutable, source-bound checkpoints. The 1536 MiB PDF
 worker runs layout, accurate tables and OCR in separate processes; completed
 phases survive a work quantum or process loss. A model-free fork server imports
-the common libraries once; every model still runs in a fresh child. Cold server
+the common libraries and the pinned layout/table implementation classes once;
+every model still loads its weights and runs in a fresh child. This keeps lazy
+PyTorch/transformer initialization out of successive page phases. Cold server
 startup consumes the original phase deadline, and each child's process group
 is reaped on success, failure or timeout. Preparation also uses 1536 MiB,
 with its 1 GiB tmpfs charged to that cap; evidence presentation uses 768 MiB.
