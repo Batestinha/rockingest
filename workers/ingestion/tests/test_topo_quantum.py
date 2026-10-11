@@ -39,9 +39,29 @@ class TopoQuantumTests(unittest.TestCase):
         self.assertEqual(call.call_count, 1)
         emit.assert_called_once_with('progressed', 'topo_quantum_checkpoint')
 
+    def test_fast_page_census_finishes_within_one_existing_time_window(self):
+        remaining = [121]
+        def action(*args, **kwargs):
+            self.now += .25
+            remaining[0] -= 1
+            return (True, 'progressed', 'topo_pass_recorded', None) if remaining[0] >= 0 \
+                else (False, 'idle', 'no_runnable_topo_work', None)
+        call, emit = self.quantum(action)
+        self.assertEqual(call.call_count, 122)
+        self.assertEqual({c.kwargs['deadline'] for c in call.call_args_list}, {1690.0})
+        emit.assert_called_once_with('completed', 'topo_queue_drained', None)
+
+    def test_two_minute_turn_still_yields_with_fast_passes_remaining(self):
+        def action(*args, **kwargs):
+            self.now += 2
+            return True, 'progressed', 'topo_pass_recorded', None
+        call, emit = self.quantum(action)
+        self.assertEqual(call.call_count, 60)
+        emit.assert_called_once_with('progressed', 'topo_quantum_checkpoint')
+
     def test_fast_queue_still_has_a_pass_bound(self):
         call, emit = self.quantum(lambda *a, **k: (True, 'progressed', 'topo_pass_recorded', None))
-        self.assertEqual(call.call_count, 32)
+        self.assertEqual(call.call_count, 128)
         emit.assert_called_once_with('progressed', 'topo_quantum_checkpoint')
 
     def test_later_failure_is_not_hidden_by_saved_work(self):

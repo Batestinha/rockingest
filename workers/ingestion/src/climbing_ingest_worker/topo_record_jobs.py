@@ -781,7 +781,10 @@ def run_quantum(database_url: str) -> None:
     deadline = started + budget
     completed = 0
     while True:
-        if completed and (completed >= 32 or time.monotonic() - started >= 120 or
+        # Keep fast page passes in this admitted turn instead of returning the
+        # slot after a few seconds. Time, provider and failure bounds still
+        # apply independently of the finite item limit.
+        if completed and (completed >= 128 or time.monotonic() - started >= 120 or
                           deadline - time.monotonic() < min(60, budget / 2)):
             emit_result('progressed', 'topo_quantum_checkpoint')
             return

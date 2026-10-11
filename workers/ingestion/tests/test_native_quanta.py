@@ -175,10 +175,31 @@ class NativeQuantaTests(unittest.TestCase):
         self.assertEqual(call.call_count, 1)
         emit.assert_called_once_with('progressed', 'review_quantum_checkpoint', None)
 
+    def test_fast_review_backlog_finishes_without_discarding_its_time_window(self):
+        count = [0]
+        def action(*args, **kwargs):
+            count[0] += 1
+            self.now += .25
+            return {'action': 'review_unit_completed' if count[0] <= 64 else 'idle'}
+        call, emit = self.reviews(action)
+        self.run_reviews()
+        self.assertEqual(call.call_count, 65)
+        self.assertEqual({c.kwargs['deadline'] for c in call.call_args_list}, {1690.0})
+        emit.assert_called_once_with('completed', 'review_queue_drained', None)
+
+    def test_review_backlog_still_yields_at_the_two_minute_turn(self):
+        def action(*args, **kwargs):
+            self.now += 2
+            return {'action': 'review_unit_completed'}
+        call, emit = self.reviews(action)
+        self.run_reviews()
+        self.assertEqual(call.call_count, 60)
+        emit.assert_called_once_with('progressed', 'review_quantum_checkpoint', None)
+
     def test_fast_review_queue_has_an_item_bound(self):
         call, emit = self.reviews(lambda *a, **k: {'action': 'review_unit_completed'})
         self.run_reviews()
-        self.assertEqual(call.call_count, 32)
+        self.assertEqual(call.call_count, 128)
         emit.assert_called_once_with('progressed', 'review_quantum_checkpoint', None)
 
     def test_later_review_failure_is_not_hidden_by_earlier_progress(self):

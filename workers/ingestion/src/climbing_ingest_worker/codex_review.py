@@ -1848,7 +1848,10 @@ def auto_review_loop(
     batch_started = time.monotonic()
     completed_items = 0
     while True:
-        if deadline is not None and completed_items and (completed_items >= 32 or
+        # Fast responses should use the existing two-minute turn. The finite
+        # item bound still guards a zero-cost loop; provider waits and failures
+        # below return the slot immediately.
+        if deadline is not None and completed_items and (completed_items >= 128 or
                 time.monotonic() - batch_started >= 120 or deadline - time.monotonic() < 60):
             emit_result('progressed', 'review_quantum_checkpoint', None)
             return
