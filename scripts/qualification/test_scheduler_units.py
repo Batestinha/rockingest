@@ -29,8 +29,8 @@ NATIVE = {'Type': 'oneshot', 'User': 'root', 'Group': 'root', 'OOMScoreAdjust': 
           'ProtectSystem': 'strict', 'TimeoutStartUSec': '1min 30s', 'AccuracyUSec': '2s',
           'RandomizedDelayUSec': '0', 'Persistent': 'yes'}
 INTERVALS = '{ OnUnitInactiveUSec=1min ; next_elapse=10min }\n{ OnBootUSec=2min ; next_elapse=2min }'
-CANDIDATE = TIMER.replace('OnBootSec=2min', 'OnActiveSec=1s')
-CANDIDATE_INTERVALS = INTERVALS.replace('OnBootUSec=2min', 'OnActiveUSec=1s')
+CANDIDATE = TIMER.replace('OnBootSec=2min', 'OnActiveSec=1s').replace('1min', '15s')
+CANDIDATE_INTERVALS = INTERVALS.replace('OnBootUSec=2min', 'OnActiveUSec=1s').replace('1min', '15s')
 
 
 class SchedulerUnitTests(unittest.TestCase):
@@ -72,7 +72,7 @@ class SchedulerUnitTests(unittest.TestCase):
             with patch('scheduler_units.UNIT_DIRECTORY', units), patch.object(SchedulerUnits, 'command', side_effect=command):
                 controller = SchedulerUnits(stack, root / 'work', root / 'driver.mjs', root / 'config.json')
                 self.assertEqual(len(stack.resources), 2)
-                self.assertIn('OnUnitInactiveSec=1min', (units / controller.timer).read_text())
+                self.assertIn('OnUnitInactiveSec=15s', (units / controller.timer).read_text())
                 self.assertIn('OnActiveSec=1s', (units / controller.timer).read_text())
                 text = (units / controller.service).read_text()
                 self.assertIn('NoNewPrivileges=true', text)
@@ -84,15 +84,18 @@ class SchedulerUnitTests(unittest.TestCase):
                 proof = json.loads((root / 'native-scheduler-policy.json').read_text())
                 self.assertEqual(len(proof['starts']), 2)
                 self.assertEqual(proof['timer']['properties']['intervals'],
-                                 {'OnUnitInactiveUSec': '1min', 'OnActiveUSec': '1s'})
-                self.assertEqual(proof['timer']['candidateChanges'], ['-OnBootSec=2min', '+OnActiveSec=1s'])
+                                 {'OnUnitInactiveUSec': '15s', 'OnActiveUSec': '1s'})
+                self.assertEqual(proof['timer']['candidateChanges'], ['-OnBootSec=2min', '+OnActiveSec=1s', '-OnUnitInactiveSec=1min', '+OnUnitInactiveSec=15s'])
                 self.assertFalse(stack.checks[0]['nativePolicyMatched'])
                 self.assertTrue(stack.checks[0]['candidatePolicyMatched'])
 
-    def test_candidate_must_only_add_restart_activation_and_bind_deployed_policy(self):
-        self.assertEqual(timer_candidate_changes(TIMER, CANDIDATE), ['-OnBootSec=2min', '+OnActiveSec=1s'])
+    def test_candidate_must_bind_both_explicit_production_timer_changes(self):
+        self.assertEqual(timer_candidate_changes(TIMER, CANDIDATE), ['-OnBootSec=2min', '+OnActiveSec=1s', '-OnUnitInactiveSec=1min', '+OnUnitInactiveSec=15s'])
         self.assertEqual(timer_candidate_changes(CANDIDATE, CANDIDATE), [])
-        for candidate in [TIMER, CANDIDATE.replace('1min', '2s'), CANDIDATE + 'OnActiveSec=1s\n', CANDIDATE + 'OnBootSec=2min\n']:
+        activated = TIMER.replace('OnBootSec=2min', 'OnActiveSec=1s')
+        self.assertEqual(timer_candidate_changes(activated, CANDIDATE),
+                         ['-OnUnitInactiveSec=1min', '+OnUnitInactiveSec=15s'])
+        for candidate in [TIMER, CANDIDATE.replace('15s', '2s'), CANDIDATE + 'OnActiveSec=1s\n', CANDIDATE + 'OnBootSec=2min\n']:
             with self.assertRaises(AssertionError): timer_candidate_changes(TIMER, candidate)
 
     def test_accelerated_timer_or_relaxed_service_cannot_pass(self):

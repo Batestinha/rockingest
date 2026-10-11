@@ -28,6 +28,7 @@ class WorkflowPostgresTest(unittest.TestCase):
             conn.execute('CREATE SCHEMA ' + cls.schema)
         with cls.connect() as conn:
             conn.execute(MIGRATION.read_text())
+            conn.execute((MIGRATION.parent / "087_workflow_stage_fairness.sql").read_text())
 
     @classmethod
     def connect(cls):
@@ -63,13 +64,13 @@ class WorkflowPostgresTest(unittest.TestCase):
             'executor': 'rockingest-preparation', 'serviceClass': 'foreground', 'input': {'source': 'retained'},
             **overrides})
 
-    def claim(self, task=None, conn=None):
+    def claim(self, task=None, conn=None, *, executor='rockingest-preparation', service_class='foreground'):
         token = str(uuid4())
         if conn is None:
             conn = self.connect()
             self.owners.append(conn)
         conn.execute("SELECT pg_advisory_lock(hashtext('rockingest-workflow-claim'),hashtext(%s))", [token])
-        result = self.call('claim', {'token': token, 'executor': 'rockingest-preparation', 'serviceClass': 'foreground',
+        result = self.call('claim', {'token': token, 'executor': executor, 'serviceClass': service_class,
             'leaseSeconds': 300, **({'taskId': task['id']} if task else {})}, conn)
         conn.commit()
         return result
@@ -327,6 +328,34 @@ os._exit(137)
         self.call('defer', {'taskId': first['id'], 'token': claimed['claim_token'], 'state': 'ready',
             'reason': 'quantum_complete', 'interruptionClass': 'working'})
         self.assertEqual(self.claim()['id'], second['id'])
+
+    def test_other_executor_cannot_consume_a_sources_extraction_turn(self):
+        other = self.start()
+        first = self.enqueue('extract', executor='rockingest-ingestion')
+        second = self.enqueue('extract', run=other, executor='rockingest-ingestion')
+        # A late preparation/check/evidence receipt is service in that stage,
+        # not evidence that this source has received any extraction time.
+        prepared = self.claim(self.enqueue('prepare'))
+        self.finish(prepared)
+        self.assertEqual(self.claim(executor='rockingest-ingestion')['id'], first['id'])
+
+    def test_other_service_class_cannot_consume_a_sources_foreground_turn(self):
+        other = self.start()
+        first = self.enqueue('foreground')
+        self.enqueue('foreground', run=other)
+        background = self.enqueue('background', serviceClass='background')
+        self.finish(self.claim(background, service_class='background'))
+        self.assertEqual(self.claim()['id'], first['id'])
+
+    def test_completed_page_tasks_preserve_source_turns_within_the_executor(self):
+        other = self.start()
+        for page in range(6):
+            self.enqueue('page:' + str(page))
+        peer = self.enqueue('page:0', run=other)
+        self.finish(self.claim())
+        # Looking only at ready tasks loses the first source's completed turn
+        # and lets a large website's fresh page tasks starve a small PDF.
+        self.assertEqual(self.claim()['id'], peer['id'])
 
     def test_page_receipt_releases_only_its_dependents_before_source_completion(self):
         extraction = self.enqueue('extract')

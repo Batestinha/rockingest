@@ -54,7 +54,7 @@ retain their original human approvals and authorization contracts.
 
 ## Current workflow
 
-Migrations 076–086 introduce the durable source workflow. PostgreSQL owns each
+Migrations 076–087 introduce the durable source workflow. PostgreSQL owns each
 source run's tasks, dependencies, attempts, retries and completion barrier. The
 native admission probe and source progress response read the same workflow
 views. Capture, extraction, page evidence, model review, correction verification,
@@ -68,6 +68,10 @@ Lost executors release their session guards; reconciliation makes their existing
 tasks eligible again. A pause or cancellation fences previous owners. Retries
 retain the same task and append attempts, without an operational attempt cap.
 A heartbeat renews ownership but never advances the progress counter.
+
+Source turns are tracked separately for each executor and service class.
+Preparation, review and presentation cannot reset a source's extraction turn;
+completed page tasks still count when rotating between sources.
 
 “Automated work complete” requires closed discovery, all accepted child sources
 completed, validated page coverage and evidence, source verification, and zero

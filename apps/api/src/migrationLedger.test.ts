@@ -107,7 +107,8 @@ const pinnedMigrationHashes = [
   ["083_topo_workflows.sql", "fd965fe8516b4efd2126267613e484774acd088d33a30d8efb6ebe00805f590e"],
   ["084_auxiliary_workflows.sql", "a368648b32174f1fb4719a4871ccc156082ecc7fea793ffe7e3521f61f4a0f6e"],
   ["085_workflow_registry.sql", "5755f092767f61c9019a7e26531f050cf63c2e61d32f07f2bb68b64e41b9ef03"],
-  ["086_workflow_dispatch.sql", "fc3bb127bbf0de341b990a77c89b5be4dfe983717f37ac43e5905dcc7844757a"]
+  ["086_workflow_dispatch.sql", "fc3bb127bbf0de341b990a77c89b5be4dfe983717f37ac43e5905dcc7844757a"],
+  ["087_workflow_stage_fairness.sql", "1ec340347a94f5ce499dcef5ba6de6a46e87fa035006c6ae7721ca367c1ff235"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {

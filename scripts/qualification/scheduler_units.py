@@ -36,13 +36,18 @@ def timer_candidate_changes(installed, candidate):
     native, proposed = settings(installed), settings(candidate)
     activation = 'OnActiveSec=1s'
     assert proposed.count(activation) == 1, 'Candidate timer must rearm on activation'
-    if native == proposed:
-        return []
-    boot = 'OnBootSec=2min'
-    assert native.count(boot) == 1 and activation not in native
-    assert [line for line in proposed if line != activation] == [
-        line for line in native if line != boot], 'Candidate changes native timer cadence or policy'
-    return ['-' + boot, '+' + activation]
+    assert proposed.count('OnUnitInactiveSec=15s') == 1, 'Candidate must use the deployed 15-second policy'
+    # These are explicit production changes, copied from the versioned Platform
+    # renderer and verified again on the actual units. Never accelerate only
+    # the qualification timer or relax unrelated sandbox/pressure settings.
+    revised, changes = list(native), []
+    for old, new in [('OnBootSec=2min', activation), ('OnUnitInactiveSec=1min', 'OnUnitInactiveSec=15s')]:
+        if old in revised:
+            assert revised.count(old) == 1 and new not in revised
+            revised[revised.index(old)] = new
+            changes.extend(['-' + old, '+' + new])
+    assert revised == proposed, 'Candidate changes unrelated native timer policy'
+    return changes
 
 
 def unit_argument(value):
@@ -86,6 +91,8 @@ class SchedulerUnits:
                 assert expected['intervals'].get('OnActiveUSec', '1s') == '1s'
                 expected['intervals'].pop('OnBootUSec', None)
                 expected['intervals']['OnActiveUSec'] = '1s'
+                assert expected['intervals']['OnUnitInactiveUSec'] in ['1min', '15s']
+                expected['intervals']['OnUnitInactiveUSec'] = '15s'
             path = UNIT_DIRECTORY / target
             assert not path.exists(), 'Never replace an existing unit file'
             assert self.properties(target, ['ActiveState', 'FragmentPath']) == {
