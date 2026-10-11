@@ -123,6 +123,42 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
         executor:'rockingest-coordinator',serviceClass:'background',input:{}}),/unsupported workflow task executor/u);
       await suspend(run.workflow_run_id);
     });
+    await t.test('a promoted PDF exposes its validated page total before extraction starts',async()=>{
+      const captureId=randomUUID(),document=randomUUID(),hash=document.replaceAll('-','').repeat(2);
+      const capture=(await pool.query(`INSERT INTO source_captures(id,filename,media_type,input_sha256,size_bytes,received_path)
+        VALUES($1,'Validated climbing topo.pdf','application/pdf',$2,1234,$3) RETURNING *`,
+        [captureId,hash,'/qa/'+captureId])).rows[0];
+      ownedRuns.push(capture.workflow_run_id);
+      const job=(await pool.query(`INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version)
+        VALUES($1,1,'progress-fixture') RETURNING *`,[captureId])).rows[0];
+      const workspace={sourceId:captureId,documentId:null,runId:null,subjects:[]} as unknown as FactWorkspace;
+      assert.equal((await workflowSourceProgress(pool,workspace,'file'))?.extraction.total,null);
+      const claim=await WorkflowClaim.acquire(pool,'rockingest-preparation','foreground','capture.prepare',job.workflow_task_id);
+      assert.ok(claim);
+      try{await workflowOutput(pool,claim,async client=>{
+        await client.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
+          VALUES($1,'Validated climbing topo.pdf','application/pdf',$2,'/qa/promoted.pdf')`,[document,hash]);
+        await client.query(`INSERT INTO source_cleanup_receipts(capture_id,job_id,source_document_id,input_sha256,
+          output_sha256,recipe_version,tool_versions,page_mapping,validation)
+          VALUES($1,$2,$3,$4,$4,'progress-fixture','{}','[]',$5)`,
+          [captureId,job.id,document,hash,{passed:true,pages:[{page:1},{page:2},{page:3}]}]);
+        await client.query("UPDATE source_captures SET state='promoted',source_document_id=$2 WHERE id=$1",[captureId,document]);
+        await client.query("UPDATE capture_preparation_jobs SET state='succeeded',completed_at=now() WHERE id=$1",[job.id]);
+        const run=(await client.query(`INSERT INTO ingestion_runs(source_document_id,workflow_run_id)
+          VALUES($1,$2) RETURNING id`,[document,capture.workflow_run_id])).rows[0];
+        workspace.documentId=document;workspace.runId=run.id;
+        await transition(client,'seal',{runId:capture.workflow_run_id,evidence:{fixture:'validated PDF'}});
+        await claim.finish(client,{fixture:'validated PDF before extraction'});
+      });}finally{await claim.release();}
+      const progress=await workflowSourceProgress(pool,workspace,'file');assert.ok(progress);
+      assert.equal(progress.capture.state,'complete');
+      assert.equal(progress.capture.pages,3);assert.equal(progress.capture.totalPages,3);
+      for(const stage of ['extraction','verification','presentation'] as const)
+        assert.deepEqual(progress[stage],{completed:0,total:3});
+      assert.equal(progress.remaining.find(item=>item.stage==='Pages to extract')?.count,3);
+      assert.equal(progress.automatedComplete,false);
+      await suspend(capture.workflow_run_id);
+    });
     await t.test('a completed crawl exposes its known workload before extraction starts',async()=>{
       const web=randomUUID();
       await pool.query("INSERT INTO web_sources(id,display_name,start_url,normalized_url) VALUES($1,'Captured climbing website',$2,$2)",
@@ -159,6 +195,78 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
       assert.equal(captured.remaining.find(item=>item.stage==='Pages to extract')?.count,121);
       assert.equal(captured.automatedComplete,false);
       await suspend(check.workflow_run_id);
+    });
+    await t.test('unchanged monitoring reuses completed page counts across successive observations',async()=>{
+      const web=randomUUID(),document=randomUUID(),page=randomUUID();
+      const hash=document.replaceAll('-','').repeat(2);
+      await pool.query("INSERT INTO web_sources(id,display_name,start_url,normalized_url) VALUES($1,'Unchanged climbing website',$2,$2)",
+        [web,'https://example.test/'+web]);
+      async function observation(){
+        const check=(await pool.query("INSERT INTO web_source_checks(web_source_id,trigger_kind) VALUES($1,'scheduled') RETURNING *",[web])).rows[0];
+        ownedRuns.push(check.workflow_run_id);return check;
+      }
+      async function finish(runId:string,kind:string){
+        const task=(await pool.query('SELECT * FROM workflow_tasks WHERE run_id=$1 AND kind=$2',[runId,kind])).rows[0];
+        assert.ok(task);
+        const claim=await WorkflowClaim.acquire(pool,task.executor,task.service_class,kind,task.id);assert.ok(claim);
+        try{await workflowOutput(pool,claim,async client=>{
+          if(kind==='capture.web')await client.query("UPDATE web_source_checks SET status='completed',completed_at=now() WHERE workflow_run_id=$1",[runId]);
+          await claim.finish(client,{fixture:'completed history for source-progress projection'});
+        });}
+        finally{await claim.release();}
+      }
+      const original=await observation();
+      await pool.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path,source_kind)
+        VALUES($1,'Climbing website snapshot','application/zip',$2,'/qa/snapshot.zip','web_snapshot')`,[document,hash]);
+      await pool.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,source_document_id,status,
+        manifest_sha256,manifest_storage_path,page_count,captured_at)
+        VALUES($1,$2,$3,'completed',$4,'/qa/snapshot.json',1,now())`,[web,original.id,document,hash]);
+      const ingestion=(await pool.query(`INSERT INTO ingestion_runs(source_document_id,workflow_run_id,page_count)
+        VALUES($1,$2,1) RETURNING *`,[document,original.workflow_run_id])).rows[0];
+      await pool.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content)
+        VALUES($1,$2,$3,1,'Climbing route evidence')`,[page,document,ingestion.id]);
+      await finish(original.workflow_run_id,'capture.web');
+      const extraction=await WorkflowClaim.acquire(pool,'rockingest-web-extraction',ingestion.service_class,'source.extract',ingestion.workflow_task_id);
+      assert.ok(extraction);
+      try{
+        await extraction.checkpoint(pool,'page:1',{sourcePageId:page});
+        await workflowOutput(pool,extraction,async client=>{
+          await client.query("UPDATE ingestion_runs SET status='completed',completed_at=now() WHERE id=$1",[ingestion.id]);
+          await extraction.finish(client,{fixture:'completed extraction for progress projection'});
+        });
+      }finally{await extraction.release();}
+      // Seed completed display/review history through fenced transitions. Real
+      // rendering and provider execution are qualified by the native journeys.
+      for(const [kind,executor] of [['page.present','rockingest-evidence'],['page.finalize','rockingest-coordinator']] as const){
+        await transition(pool,'enqueue',{runId:original.workflow_run_id,key:kind,kind,executor,serviceClass:'background',
+          input:{sourcePageId:page,jobId:randomUUID(),ingestionRunId:ingestion.id}});
+        await finish(original.workflow_run_id,kind);
+      }
+      await transition(pool,'seal',{runId:original.workflow_run_id,evidence:{fixture:'closed crawl'}});
+      await finish(original.workflow_run_id,'source.finalize');
+      const workspace={sourceId:web,documentId:document,runId:ingestion.id,subjects:[]} as unknown as FactWorkspace;
+      const before=await workflowSourceProgress(pool,workspace,'web');assert.ok(before);
+      assert.equal(before.automatedComplete,true);assert.deepEqual(before.remaining,[]);
+      for(const stage of ['extraction','verification','presentation'] as const)
+        assert.deepEqual(before[stage],{completed:1,total:1});
+      let previous=original;
+      for(let checkNumber=0;checkNumber<2;checkNumber++){
+        const next=await observation();
+        await pool.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,status,manifest_sha256,
+          manifest_storage_path,page_count,captured_at) VALUES($1,$2,'completed',$3,'/qa/unchanged.json',1,now())`,[web,next.id,hash]);
+        await transition(pool,'child',{runId:next.workflow_run_id,childId:previous.workflow_run_id});
+        await finish(next.workflow_run_id,'capture.web');
+        await transition(pool,'seal',{runId:next.workflow_run_id,evidence:{fixture:'unchanged crawl'}});
+        await finish(next.workflow_run_id,'source.finalize');
+        const progress=await workflowSourceProgress(pool,workspace,'web');assert.ok(progress);
+        assert.equal(progress.workflow?.runId,next.workflow_run_id);
+        assert.equal(progress.automatedComplete,true);
+        for(const stage of ['extraction','verification','presentation'] as const)
+          assert.deepEqual(progress[stage],before[stage],'a completed unchanged observation retains its processing evidence');
+        assert.deepEqual(progress.remaining,[],'reused completed work must not reappear as outstanding extraction');
+        assert.deepEqual(progress.linkedSources,before.linkedSources,'reused observations are not additional linked sources');
+        previous=next;
+      }
     });
     await t.test('a linked PDF cannot conceal stalled progress in its parent website',async()=>{
       const web=randomUUID();

@@ -25,12 +25,23 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
   const tasks=(await client.query(`${scopeSql} SELECT t.id,t.run_id,t.kind,t.stage,t.state,t.runnable,t.blocked_reason,t.interruption_class,
     t.available_at,t.provider_retry_at,t.executor,t.last_progress_at FROM workflow_task_progress t
     JOIN related ON related.id=t.run_id ORDER BY t.created_at,t.id`,[root.run_id,workspace.documentId])).rows as Row[];
-  const row=(await client.query(`SELECT r.id AS ingestion_run_id,r.page_count,
+  // Unchanged observations reuse completed processing for this same website.
+  // Follow that history without counting attached PDFs as pages of the parent.
+  const row=(await client.query(`WITH RECURSIVE processing_scope(id,subject_kind,subject_id) AS(
+      SELECT id,subject_kind,subject_id FROM workflow_runs WHERE id=$1
+      UNION SELECT child.id,child.subject_kind,child.subject_id
+        FROM processing_scope parent JOIN workflow_children edge ON edge.parent_id=parent.id
+        JOIN workflow_runs child ON child.id=edge.child_id
+        WHERE parent.subject_kind='web_source' AND child.subject_kind=parent.subject_kind
+          AND child.subject_id=parent.subject_id AND child.state='completed')
+    SELECT r.id AS ingestion_run_id,r.page_count,
       (SELECT count(*)::int FROM workflow_results result JOIN workflow_tasks t ON t.id=result.task_id
-        WHERE t.run_id=$1 AND t.kind='source.extract' AND result.result_key LIKE 'page:%') AS extracted,
-      (SELECT count(*)::int FROM workflow_tasks WHERE run_id=$1 AND kind='page.finalize' AND state='completed') AS verified,
-      (SELECT count(*)::int FROM workflow_tasks WHERE run_id=$1 AND kind='page.present' AND state='completed') AS presented,
+        WHERE t.run_id=COALESCE(r.workflow_run_id,$1) AND t.kind='source.extract' AND result.result_key LIKE 'page:%') AS extracted,
+      (SELECT count(*)::int FROM workflow_tasks WHERE run_id=COALESCE(r.workflow_run_id,$1) AND kind='page.finalize' AND state='completed') AS verified,
+      (SELECT count(*)::int FROM workflow_tasks WHERE run_id=COALESCE(r.workflow_run_id,$1) AND kind='page.present' AND state='completed') AS presented,
       c.size_bytes,c.state AS capture_state,w.status AS check_status,
+      CASE WHEN jsonb_typeof(cleanup.validation->'pages')='array'
+        THEN jsonb_array_length(cleanup.validation->'pages') END AS validated_total,
       COALESCE(preparation.checkpoint->>'totalPages',(
         SELECT evidence->>'totalPages' FROM processing_checkpoints
         WHERE resource_type='capture' AND resource_id=c.id AND state='completed'
@@ -47,14 +58,18 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
       (SELECT count(*)::int FROM source_asset_evidence evidence JOIN source_pages page ON page.id=evidence.source_page_id
         WHERE evidence.ingestion_run_id=r.id AND page.page_number=r.next_page_number) AS current_images,
       (SELECT max(evidence.created_at) FROM source_asset_evidence evidence WHERE evidence.ingestion_run_id=r.id) AS image_progress_at,
-      (SELECT count(*)::int FROM workflow_children WHERE parent_id=$1) AS child_count,
+      (SELECT count(*)::int FROM workflow_children WHERE parent_id=COALESCE(r.workflow_run_id,$1)) AS child_count,
       (SELECT count(*)::int FROM workflow_children child JOIN workflow_runs run ON run.id=child.child_id
-        WHERE child.parent_id=$1 AND run.state='completed') AS child_complete,
+        WHERE child.parent_id=COALESCE(r.workflow_run_id,$1) AND run.state='completed') AS child_complete,
       (SELECT count(*)::int FROM workflow_runs run WHERE run.id=$1 AND run.discovery_closed_at IS NOT NULL) AS discovery_closed
     FROM(SELECT 1) seed
-    LEFT JOIN ingestion_runs r ON r.workflow_run_id=$1
+    LEFT JOIN LATERAL(SELECT run.* FROM ingestion_runs run JOIN processing_scope scope ON scope.id=run.workflow_run_id
+      ORDER BY (run.workflow_run_id=$1) DESC,run.created_at DESC,run.id DESC LIMIT 1) r ON true
     LEFT JOIN source_captures c ON c.workflow_run_id=$1
     LEFT JOIN capture_preparation_jobs preparation ON preparation.capture_id=c.id
+    LEFT JOIN source_cleanup_receipts cleanup ON cleanup.job_id=preparation.id
+      AND cleanup.capture_id=c.id AND cleanup.source_document_id=c.source_document_id
+      AND cleanup.input_sha256=c.input_sha256 AND cleanup.recipe_version=preparation.recipe_version
     LEFT JOIN web_source_checks w ON w.workflow_run_id=$1
     LEFT JOIN web_capture_checkpoints checkpoint ON checkpoint.check_id=w.id
     LEFT JOIN web_snapshots snapshot ON snapshot.web_source_check_id=w.id`,[root.run_id])).rows[0] as Row;
@@ -96,7 +111,7 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
   const capturedDone=capturedTask?.state==='completed'||(!capturedTask&&Boolean(row.ingestion_run_id));
   // The immutable completed snapshot already fixes the extraction workload,
   // even while its first worker is waiting. An open crawl only gives a lower bound.
-  const expectedTotal=row.page_count??row.preparation_total??(kind==='web'&&capturedDone?row.captured_total:null);
+  const expectedTotal=row.page_count??row.validated_total??row.preparation_total??(kind==='web'&&capturedDone?row.captured_total:null);
   const expected=expectedTotal==null?null:n(expectedTotal);
   if(expected!==null&&n(row.extracted)<expected)remaining.set('Pages to extract',expected-n(row.extracted));
   const captured=kind==='web'?(row.captured==null?null:n(row.captured)):expected;
