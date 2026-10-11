@@ -16,7 +16,7 @@ COPY workers/web_capture/pyproject.toml ./
 COPY workers/web_capture/src ./src
 # Share the exact pure coordinate parser without installing OCR/model engines.
 # Native image dependencies in these modules are imported only by image calls.
-COPY workers/ingestion/src/climbing_ingest_worker/__init__.py workers/ingestion/src/climbing_ingest_worker/evidence.py workers/ingestion/src/climbing_ingest_worker/topo_extraction.py workers/ingestion/src/climbing_ingest_worker/map_extraction.py workers/ingestion/src/climbing_ingest_worker/resource_receipt.py workers/ingestion/src/climbing_ingest_worker/workflow.py /app/source-coordinate-parser/climbing_ingest_worker/
+COPY workers/ingestion/src/climbing_ingest_worker/__init__.py workers/ingestion/src/climbing_ingest_worker/evidence.py workers/ingestion/src/climbing_ingest_worker/topo_extraction.py workers/ingestion/src/climbing_ingest_worker/map_extraction.py workers/ingestion/src/climbing_ingest_worker/resource_receipt.py workers/ingestion/src/climbing_ingest_worker/worker_result.py workers/ingestion/src/climbing_ingest_worker/workflow.py /app/source-coordinate-parser/climbing_ingest_worker/
 ENV PYTHONPATH=/app/source-coordinate-parser
 COPY ops/web_capture/storage_entrypoint.py /usr/local/bin/web-capture-storage-entrypoint.py
 
@@ -27,7 +27,7 @@ RUN python -m pip install --no-cache-dir . \
     \( -name 'pip' -o -name 'pip-*.dist-info' \
        -o -name 'setuptools' -o -name 'setuptools-*.dist-info' \
        -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)" \
-  && python -c "import climbing_web_capture.main, bs4, httpx, psycopg"
+  && python -B -c "import climbing_web_capture.main, bs4, httpx, psycopg; from climbing_ingest_worker.worker_result import emit_result"
 
 WORKDIR /app
 ENTRYPOINT ["python", "/usr/local/bin/web-capture-storage-entrypoint.py"]
