@@ -410,14 +410,16 @@ def run_loop() -> None:
     prepared_items = 0
     extracted_items = 0
     batch_pdf = config.run_once and config.work_job == 'rockingest-ingestion'
-    pdf_claim_deadline = (extraction_deadlines(quantum_started, config.work_quantum_seconds)[0] - 20
-                          if batch_pdf else None)
+    pdf_claim_deadline = None
+    if batch_pdf:
+        soft_deadline, hard_deadline = extraction_deadlines(quantum_started, config.work_quantum_seconds)
+        pdf_claim_deadline = min(soft_deadline, hard_deadline - 20)
 
     while True:
         job: IngestionJob | None = None
-        # Keep the stage's 20-second start window and the original allocation
-        # deadline when rotating sources. Shutdown is reserved at the separate
-        # hard execution limit, not deducted again from the shorter quantum.
+        # Start checkpointable phases until the soft quantum ends. The minimum
+        # atomic start window belongs to the separate hard deadline; reserving
+        # it at both limits discards useful time on every source rotation.
         if batch_pdf and extracted_items and (extracted_items >= 32 or
                 time.monotonic() >= pdf_claim_deadline):
             emit_result('progressed', 'extraction_checkpoint')

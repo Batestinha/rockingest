@@ -94,7 +94,8 @@ class NativeQuantaTests(unittest.TestCase):
         self.db.next_queued_job_id.return_value = 'queued'
         self.db.claim_next_job.side_effect = [SimpleNamespace(run_id=str(i), original_filename=f'{i}.pdf') for i in range(7)]
         main.run_loop()
-        self.assertEqual([row[0] for row in seen], ['0', '1', '2', '3'])
+        self.assertEqual([row[0] for row in seen], ['0', '1', '2', '3', '4'],
+                         'A checkpointable phase can use the end of the soft quantum; the hard limit reserves shutdown')
         self.assertTrue(all(row[1] == {'quantum_started_at': 1000.0, 'rotate_sources': True} for row in seen))
         emit.assert_called_once_with('progressed', 'extraction_checkpoint')
 

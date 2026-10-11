@@ -123,7 +123,13 @@ def staged_pdf_page(path: Path, root: Path, document: str, run: str, number: int
         key = {'pipelineVersion': PIPELINE_VERSION, 'pageNumber': number}
         receipt = receipts.read('pdf_' + stage, key)
         if receipt is None:
-            if receipts.deadline is not None and receipts.deadline - time.monotonic() < 20:
+            now = time.monotonic()
+            hard_deadline = getattr(receipts, 'hard_deadline', receipts.deadline)
+            # Each complete phase is durable, so it may use the tail of a
+            # soft quantum and yield immediately afterward. Keep the atomic
+            # start reserve against the original hard execution boundary.
+            if ((receipts.deadline is not None and now >= receipts.deadline)
+                    or (hard_deadline is not None and hard_deadline - now < 20)):
                 raise WorkQuantumYield('pdf_' + stage)
             with tempfile.TemporaryDirectory(prefix='pdf-stage-') as scratch:
                 request_path = Path(scratch) / 'request.json'
@@ -133,7 +139,6 @@ def staged_pdf_page(path: Path, root: Path, document: str, run: str, number: int
                     'pageNumber': number, 'prior': prior, 'outputPath': str(output_path)}))
                 # Finish an already-started atomic stage within the native
                 # executor bound, then yield at the shorter fairness quantum.
-                hard_deadline = getattr(receipts, 'hard_deadline', receipts.deadline)
                 timeout = min(240, max(1, int(hard_deadline-time.monotonic()))) if hard_deadline is not None else 240
                 run_stage_process(request_path, timeout)
                 receipt = json.loads(output_path.read_text())

@@ -213,6 +213,15 @@ live host profile. `tests/e2e/pdf_stage_qualification.py` checks all 98 pages
 under the PDF limit, verifies warm checkpoint reuse and records output hashes
 for comparison with the original pipeline.
 
+PDF extraction admits new phases until its 120-second soft quantum expires.
+An admitted phase saves its immutable checkpoint before yielding; its timeout
+still uses the original hard execution limit and shutdown reserve. The minimum
+20-second phase-start window is checked against that hard limit. Subtracting it
+from the soft quantum as well discarded usable time in every allocation and
+added cold starts and scheduler waits. Regressions cover work in the final ten
+seconds, a phase crossing the soft boundary, checkpoint continuation, and refusal
+to start after the soft deadline or without hard-limit headroom.
+
 Preparation interrupted during a claimed allocation retains its next source
 turn after returning to the queue. The next claim consumes that recovery marker;
 a normal completed checkpoint rotates behind other waiting sources. Database
