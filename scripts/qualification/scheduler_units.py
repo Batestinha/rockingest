@@ -88,6 +88,7 @@ class SchedulerUnits:
         self.started = False
         self.proved = False
         self.starts = []
+        self.stops = []
         self.proof = {}
         platform = Path(stack.args.platform_source or Path(stack.args.source) / 'platform')
         renderer = platform.resolve() / 'ops/host-portability/lib/render.mjs'
@@ -156,7 +157,7 @@ class SchedulerUnits:
 
     def save(self):
         (self.stack.root / 'native-scheduler-policy.json').write_text(
-            json.dumps({**self.proof, 'starts': self.starts}, indent=2) + '\n')
+            json.dumps({**self.proof, 'starts': self.starts, 'stops': self.stops}, indent=2) + '\n')
 
     def start(self):
         self.command('systemctl', 'start', self.timer)
@@ -193,9 +194,35 @@ class SchedulerUnits:
     def stop(self):
         # Stop the producer before its service; retain files for restart tests.
         for unit in [self.timer, self.service]:
+            before = self.termination_status() if unit == self.service else None
             stopped = subprocess.run(['systemctl', 'stop', unit], capture_output=True, text=True)
             if stopped.returncode:
                 state = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True)
                 if state.stdout.strip() not in ['inactive', 'failed', 'unknown', '']:
                     raise RuntimeError('Could not stop the isolated scheduler: ' + stopped.stderr)
+            if before is not None:
+                after = self.termination_status()
+                # A oneshot stopped during its tick retains Result=signal until
+                # the next invocation. A restarted timer has not necessarily
+                # fired when check() first observes that stale result. Only
+                # acknowledge SIGTERM of the invocation we deliberately stopped;
+                # an earlier failure or any other exit must remain visible.
+                expected = (before['ActiveState'] in ['active', 'activating']
+                    and bool(before['InvocationID'])
+                    and after['InvocationID'] == before['InvocationID']
+                    and after['ActiveState'] == 'failed' and after['Result'] == 'signal'
+                    and after['ExecMainCode'] == '2' and after['ExecMainStatus'] == '15')
+                self.stops.append({'at': time.time(), 'before': before, 'after': after,
+                                   'expectedTermination': expected})
+                self.save()
+                if expected:
+                    self.command('systemctl', 'reset-failed', self.service)
         self.started = False
+
+    def termination_status(self):
+        # Read one atomic systemd property snapshot, not separate racing calls.
+        names = ['ActiveState', 'Result', 'ExecMainCode', 'ExecMainStatus', 'InvocationID']
+        result = dict(line.split('=', 1) for line in self.command('systemctl', 'show',
+            self.service, '--property=' + ','.join(names)).splitlines())
+        assert set(result) == set(names), 'Incomplete scheduler termination status'
+        return result

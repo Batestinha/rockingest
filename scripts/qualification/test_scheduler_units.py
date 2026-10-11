@@ -138,11 +138,52 @@ class SchedulerUnitTests(unittest.TestCase):
     def test_timer_stops_before_service(self):
         controller = SchedulerUnits.__new__(SchedulerUnits)
         controller.timer = 'private.timer'; controller.service = 'private.service'; controller.started = True
-        with patch('scheduler_units.subprocess.run', return_value=SimpleNamespace(returncode=0)) as run:
+        controller.stops = []
+        inactive = {'ActiveState': 'inactive', 'Result': 'success', 'ExecMainCode': '1',
+                    'ExecMainStatus': '0', 'InvocationID': ''}
+        with patch('scheduler_units.subprocess.run', return_value=SimpleNamespace(returncode=0)) as run, \
+             patch.object(controller, 'termination_status', return_value=inactive), \
+             patch.object(controller, 'save'), patch.object(controller, 'command') as command:
             controller.stop()
+            command.assert_not_called()
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [['systemctl', 'stop', 'private.timer'], ['systemctl', 'stop', 'private.service']])
         self.assertFalse(controller.started)
+
+    def test_only_deliberately_terminated_live_invocation_is_acknowledged(self):
+        live = {'ActiveState': 'activating', 'Result': 'success', 'ExecMainCode': '0',
+                'ExecMainStatus': '0', 'InvocationID': 'same-invocation'}
+        terminated = {**live, 'ActiveState': 'failed', 'Result': 'signal',
+                      'ExecMainCode': '2', 'ExecMainStatus': '15'}
+        cases = [('deliberate SIGTERM', live, terminated, True),
+                 ('already failed', terminated, terminated, False),
+                 ('different invocation', live, {**terminated, 'InvocationID': 'other'}, False),
+                 ('no invocation', {**live, 'InvocationID': ''}, {**terminated, 'InvocationID': ''}, False),
+                 ('SIGKILL', live, {**terminated, 'ExecMainStatus': '9'}, False),
+                 ('real exit', live, {**terminated, 'Result': 'exit-code', 'ExecMainCode': '1', 'ExecMainStatus': '1'}, False),
+                 ('timeout', live, {**terminated, 'Result': 'timeout'}, False)]
+        for name, before, after, expected in cases:
+            with self.subTest(name=name):
+                controller = SchedulerUnits.__new__(SchedulerUnits)
+                controller.timer = 'private.timer'; controller.service = 'private.service'
+                controller.started = True; controller.stops = []
+                with patch('scheduler_units.subprocess.run', return_value=SimpleNamespace(returncode=0)), \
+                     patch.object(controller, 'termination_status', side_effect=[before, after]), \
+                     patch.object(controller, 'save'), patch.object(controller, 'command') as command:
+                    controller.stop()
+                    self.assertEqual(controller.stops[0]['expectedTermination'], expected)
+                    self.assertEqual(controller.stops[0]['after'], after)
+                    if expected:
+                        command.assert_called_once_with('systemctl', 'reset-failed', 'private.service')
+                    else:
+                        command.assert_not_called()
+
+    def test_check_still_rejects_a_fresh_service_failure(self):
+        controller = SchedulerUnits.__new__(SchedulerUnits)
+        controller.timer = 'private.timer'; controller.service = 'private.service'; controller.started = True
+        with patch.object(controller, 'command', side_effect=['active', 'failed']):
+            with self.assertRaisesRegex(RuntimeError, 'scheduler service failed'):
+                controller.check()
 
     def test_ambiguous_native_commands_and_unit_expansions_fail_closed(self):
         with self.assertRaises(ValueError): replace_setting(SERVICE + 'ExecStart=/other\n', 'ExecStart', '/safe')
