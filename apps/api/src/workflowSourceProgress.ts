@@ -19,11 +19,14 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
   if(!root)return null; // Historical evidence retains its legacy display until explicit cutover.
   const scopeSql=`WITH RECURSIVE scope(id) AS(SELECT $1::uuid UNION
     SELECT c.child_id FROM workflow_children c JOIN scope parent ON parent.id=c.parent_id),
-    related(id) AS(SELECT id FROM scope UNION SELECT DISTINCT t.run_id FROM workflow_tasks t
+    source_repairs(id) AS(SELECT DISTINCT t.run_id FROM workflow_tasks t
       JOIN workflow_runs r ON r.id=t.run_id WHERE r.subject_kind='repair' AND r.state IN('active','suspended')
-        AND t.input->>'sourceDocumentId'=$2::text)`;
+        AND t.input->>'sourceDocumentId'=$2::text),
+    related(id) AS(SELECT id FROM scope UNION SELECT id FROM source_repairs)`;
   const tasks=(await client.query(`${scopeSql} SELECT t.id,t.run_id,t.kind,t.stage,t.state,t.runnable,t.blocked_reason,t.interruption_class,
-    t.available_at,t.provider_retry_at,t.executor,t.last_progress_at FROM workflow_task_progress t
+    t.available_at,t.provider_retry_at,t.executor,t.last_progress_at,
+    (t.run_id=$1 OR EXISTS(SELECT 1 FROM source_repairs repair WHERE repair.id=t.run_id)) AS own_source
+    FROM workflow_task_progress t
     JOIN related ON related.id=t.run_id ORDER BY t.created_at,t.id`,[root.run_id,workspace.documentId])).rows as Row[];
   // Unchanged observations reuse completed processing for this same website.
   // Follow that history without counting attached PDFs as pages of the parent.
@@ -74,6 +77,10 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
     LEFT JOIN web_capture_checkpoints checkpoint ON checkpoint.check_id=w.id
     LEFT JOIN web_snapshots snapshot ON snapshot.web_source_check_id=w.id`,[root.run_id])).rows[0] as Row;
   const obligations=tasks.filter(task=>task.state!=='completed');
+  const ownTasks=tasks.filter(task=>task.own_source);
+  const ownObligations=obligations.filter(task=>task.own_source);
+  const linkedObligations=obligations.filter(task=>!task.own_source);
+  const stageOf=(task:Row):string=>task.own_source?String(task.stage):'Linked files';
   const complete=root.state==='completed'&&obligations.length===0&&n(root.remaining_children)===0;
   const pending=workspace.subjects.flatMap(subject=>subject.facts).filter(fact=>['pending','corrected'].includes(fact.decision));
   const facts={ready:pending.filter(fact=>fact.ready).length,awaitingVerification:pending.filter(fact=>!fact.ready).length,
@@ -87,9 +94,10 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
     const defect=task.interruption_class==='defective';
     const classification=paused?'paused':defect?'defect':external?'external':'wait';
     const retryAt=['retrying','external','defective'].includes(task.state)?date(task.available_at):date(task.provider_retry_at);
-    const key=[classification,task.stage,reason,retryAt].join(':');
+    const stage=stageOf(task);
+    const key=[classification,stage,reason,retryAt].join(':');
     const previous=grouped.get(key);if(previous){previous.count++;continue;}
-    grouped.set(key,{kind:classification,stage:task.stage,code:reason,count:1,retryAt,
+    grouped.set(key,{kind:classification,stage,code:reason,count:1,retryAt,
       message:paused?'Processing is paused':reason==='prerequisites_pending'?'Waiting for required upstream work':
         reason==='agent_assignment_unavailable'?'No available provider account for this task':
         reason==='agent_auth_unavailable'?'Provider authentication is unavailable':
@@ -98,14 +106,20 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
         defect?'Processing failed; automatic recovery is scheduled':external?'External source or provider is unavailable':'Automatic retry is scheduled'});
   }
   issues.push(...grouped.values());
-  const executors=Object.fromEntries(obligations.filter(task=>task.runnable&&task.executor!=='rockingest-coordinator')
-    .map(task=>[task.executor,task.stage]));
+  const executors=Object.fromEntries([...linkedObligations,...ownObligations]
+    .filter(task=>task.runnable&&task.executor!=='rockingest-coordinator')
+    .map(task=>[task.executor,stageOf(task)]));
   const admission=await sourceAdmission(executors,executors);
   for(const wait of admission.waits)if(wait.starved||['runtime_image_unavailable','runtime_configuration_unavailable','retry_backoff'].includes(wait.reason))
     issues.push({kind:'defect',stage:wait.stage,code:wait.starved?'capacity_starvation':wait.reason,count:1,
       message:wait.starved?'Processing has exceeded the resource waiting budget':'The processing worker is unavailable or failed',retryAt:wait.retryAt??null});
   const remaining=new Map<string,number>();
-  for(const task of obligations)remaining.set(task.stage,(remaining.get(task.stage)??0)+1);
+  // Stage counters and their progress clocks describe this source. Descendant
+  // tasks still block completion, but belong to the linked-source barrier and
+  // the child's own row; they cannot look like stalled parent extraction.
+  for(const task of ownObligations)remaining.set(task.stage,(remaining.get(task.stage)??0)+1);
+  const linkedRemaining=n(root.remaining_children)||new Set(linkedObligations.map(task=>task.run_id)).size;
+  if(linkedRemaining)remaining.set('Linked files',linkedRemaining);
   if(!root.discovery_closed_at)remaining.set('Discovery still open',1);
   const capturedTask=tasks.find(task=>task.run_id===root.run_id&&['capture.web','capture.prepare'].includes(task.kind));
   const capturedDone=capturedTask?.state==='completed'||(!capturedTask&&Boolean(row.ingestion_run_id));
@@ -130,9 +144,9 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
   // has its own source row and progress counters.
   const checkpoints=(await client.query(`SELECT task.kind,count(*)::int AS units,max(result.created_at) AS saved_at
     FROM workflow_results result JOIN workflow_tasks task ON task.id=result.task_id
-    WHERE task.run_id=$1 AND result.result_key<>'$complete'
+    WHERE task.id=ANY($1::uuid[]) AND result.result_key<>'$complete'
       AND task.kind IN('capture.prepare','source.extract','codex.runtime_review','topo.passes')
-    GROUP BY task.kind`,[root.run_id])).rows;
+    GROUP BY task.kind`,[ownTasks.map(task=>task.id)])).rows;
   const checkpointNames:Record<string,string>={'capture.prepare':'Preparation checkpoints','source.extract':'Extraction checkpoints',
     'codex.runtime_review':'Page review units','topo.passes':'Source verification passes'};
   return SourceProgressSchema.parse({
@@ -144,11 +158,11 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
     linkedSources:{total:n(row.child_count),complete:n(row.child_complete)},
     sourceImages:{saved:n(row.images),currentPage:expected!==null&&n(row.current_page)<=expected?n(row.current_page)||null:null,
       savedOnCurrentPage:n(row.current_images),lastSavedAt:date(row.image_progress_at)},
-    stageProgress:[{stage:'Automated tasks completed',pageNumber:null,completedUnits:tasks.length-obligations.length,
-      totalUnits:complete?tasks.length:null,updatedAt:date(root.last_progress_at)},
+    stageProgress:[{stage:'Automated tasks completed',pageNumber:null,completedUnits:ownTasks.length-ownObligations.length,
+      totalUnits:complete?ownTasks.length:null,updatedAt:date(root.last_progress_at)},
       ...checkpoints.map(item=>({stage:checkpointNames[String(item.kind)],pageNumber:null,completedUnits:n(item.units),
         totalUnits:null,updatedAt:date(item.saved_at)}))],
-    admission:admission.waits,lastProgressAt:date([...tasks.filter(task=>task.run_id===root.run_id).map(task=>date(task.last_progress_at)),date(row.image_progress_at)]
+    admission:admission.waits,lastProgressAt:date([...ownTasks.map(task=>date(task.last_progress_at)),date(row.image_progress_at)]
       .filter(Boolean).sort().at(-1)??root.last_progress_at),
     remaining:[...remaining].map(([stage,count])=>({stage,count})),issues,
     workflow:{runId:root.run_id,state:root.state,discoveryClosed:Boolean(root.discovery_closed_at),

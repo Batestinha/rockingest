@@ -121,6 +121,20 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
       assert.equal(progress.workflow.readyTasks,1);
       await assert.rejects(transition(pool,'enqueue',{runId:run.workflow_run_id,key:'unknown',kind:'missing.executor',
         executor:'rockingest-coordinator',serviceClass:'background',input:{}}),/unsupported workflow task executor/u);
+      const repair=randomUUID();ownedRuns.push(repair);
+      await transition(pool,'start',{id:repair,subjectKind:'repair',subjectId:randomUUID(),
+        inputKey:'source-progress-repair',acceptedAt:new Date().toISOString()});
+      await transition(pool,'enqueue',{runId:repair,key:'repair-extraction',kind:'source.extract',
+        executor:'rockingest-ingestion',serviceClass:'foreground',
+        input:{sourceDocumentId:document,ingestionRunId:run.id}});
+      const repairing=await workflowSourceProgress(pool,workspace,'file');assert.ok(repairing?.workflow);
+      assert.equal(repairing.workflow.remainingTasks,4);
+      assert.equal(repairing.remaining.find(item=>item.stage==='Extraction')?.count,2,
+        'same-source repair work remains in this source stage');
+      assert.equal(repairing.remaining.find(item=>item.stage==='Source completion audit')?.count,2,
+        'a repair finalizer remains local even without document metadata in its own input');
+      assert.equal(repairing.remaining.some(item=>item.stage==='Linked files'),false);
+      await suspend(repair);
       await suspend(run.workflow_run_id);
     });
     await t.test('a promoted PDF exposes its validated page total before extraction starts',async()=>{
@@ -284,7 +298,10 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
       await transition(pool,'child',{runId:run.workflow_run_id,childId:child.workflow_run_id});
       const childClaim=await WorkflowClaim.acquire(pool,'rockingest-ingestion','foreground','source.extract',child.workflow_task_id);
       assert.ok(childClaim);
-      try{await childClaim.checkpoint(pool,'page:1',{fixture:'linked source extraction checkpoint'});}
+      try{
+        await childClaim.checkpoint(pool,'page:1',{fixture:'linked source extraction checkpoint'});
+        await childClaim.defer(pool,'agent_auth_unavailable','external','external',60);
+      }
       finally{await childClaim.release();}
       const parentProgress=await workflowSourceProgress(pool,workspace,'web');assert.ok(parentProgress?.workflow);
       assert.equal(parentProgress.extraction.completed,0,'a linked PDF must not advance its parent website extraction');
@@ -294,6 +311,14 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
         'child checkpoints must not conceal a stalled parent stage');
       assert.equal(parentProgress.linkedSources.total,1);
       assert.equal(parentProgress.workflow.remainingTasks,4,'child work still contributes to the completion barrier');
+      assert.equal(parentProgress.remaining.some(item=>item.stage==='Extraction'),false,
+        'the child extraction task must not be reported as unfinished parent extraction');
+      assert.deepEqual(parentProgress.remaining.find(item=>item.stage==='Linked files'),{stage:'Linked files',count:1});
+      assert.equal(parentProgress.remaining.find(item=>item.stage==='Source completion audit')?.count,1,
+        'the child finalizer belongs to the linked-file barrier');
+      assert.ok(parentProgress.issues.some(issue=>issue.kind==='external'&&issue.stage==='Linked files'&&
+        issue.code==='agent_auth_unavailable'),'a child blocker must remain visible on its parent');
+      assert.equal(parentProgress.automatedComplete,false);
       await suspend(run.workflow_run_id);
     });
     await t.test('review work accepted while its source is paused cannot escape into a runnable repair workflow',async()=>{
