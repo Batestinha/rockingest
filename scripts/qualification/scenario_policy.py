@@ -64,6 +64,7 @@ class WaitBudget:
     capacity: float = 0
     unknown: float = 0
     reasons: dict = field(default_factory=dict)
+    wall_limit: float | None = None
 
     def tick(self, seconds, state, reasons=()):
         if seconds < 0:
@@ -81,6 +82,8 @@ class WaitBudget:
     def failure(self):
         if self.unknown >= 60:
             return 'observation_unavailable'
+        if self.wall_limit is not None and self.wall >= self.wall_limit:
+            return 'wall_deadline'
         if self.capacity > self.capacity_limit:
             return 'environment_capacity_timeout'
         if self.eligible >= self.eligible_limit:
@@ -90,10 +93,13 @@ class WaitBudget:
         return None
 
     def report(self):
+        limits = {'eligibleSeconds': self.eligible_limit, 'capacitySeconds': self.capacity_limit}
+        if self.wall_limit is not None:
+            limits['wallSeconds'] = self.wall_limit
         return {'wallSeconds': round(self.wall, 3), 'eligibleSeconds': round(self.eligible, 3),
                 'capacityWaitSeconds': round(self.capacity, 3), 'unknownSeconds': round(self.unknown, 3),
                 'capacityReasonsSeconds': self.reasons,
-                'limits': {'eligibleSeconds': self.eligible_limit, 'capacitySeconds': self.capacity_limit}}
+                'limits': limits}
 
 
 class ProgressOracle:

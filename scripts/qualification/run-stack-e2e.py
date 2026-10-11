@@ -678,8 +678,8 @@ class Stack:
         print(name + ': passed', flush=True)
 
     def observer(self, scheduler):
-        def wait_for(name, predicate, seconds=1200, *, capacity_seconds=900, activities=None):
-            budget = WaitBudget(seconds, capacity_seconds)
+        def wait_for(name, predicate, seconds=1200, *, capacity_seconds=900, wall_seconds=None, activities=None):
+            budget = WaitBudget(seconds, capacity_seconds, wall_limit=wall_seconds)
             previous = time.monotonic()
             previous_state, previous_reasons = 'eligible', set()
             last_report = 0
@@ -973,8 +973,8 @@ class Stack:
         subprocess.run(['systemctl','kill','--kill-whom=main','--signal=KILL',scheduler.units[1]],check=True)
         wait_for('native executor reconciles and resumes its abandoned claim',lambda o:
             self.sql("SELECT j.lease_token::text FROM capture_preparation_jobs j JOIN source_captures c ON c.id=j.capture_id WHERE c.filename='large-topo.pdf' AND j.state='running'") not in ['',before],
-            360,capacity_seconds=0,activities=('guide-processing',))
-        passed('native-executor-recovery',manualJobRetries=0,deadlineSeconds=360)
+            360,wall_seconds=360,activities=('guide-processing',))
+        passed('native-executor-recovery',manualJobRetries=0,deadlineSeconds=360,clock='wall')
         wait_for('all retained PDFs automatically finish preparation',lambda o:
             sum(row['filename'] in inputs and row['state']=='promoted' for row in o['captures'])==4,7200)
         raw=self.sql(f"""SELECT json_agg(json_build_object('filename',c.filename,'inputSha256',r.input_sha256,

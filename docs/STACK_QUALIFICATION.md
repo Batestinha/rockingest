@@ -149,6 +149,11 @@ The required `native-scheduler-timer` receipt prevents an accelerated controller
 from silently qualifying. Admission snapshots use production's 120-second
 freshness contract; the 60-second unknown-observation allowance, 900-second
 capacity allowance, per-source stall limit and scenario deadlines are unchanged.
+The executor-loss recovery check has a separate 360-second wall deadline.
+Brief CPU, memory or I/O waits consume that window and remain visible in its
+receipt; they neither add time nor cause an immediate failure. A recovered
+claim observed at or after the deadline cannot pass. The regression executes
+the retained-case recovery path across an I/O wait and checks the exact cutoff.
 
 | Case | Scope |
 | --- | --- |

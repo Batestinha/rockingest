@@ -1,5 +1,6 @@
 """Exercise orchestration boundaries without launching application workers."""
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -92,6 +93,73 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(stack.waits[0]['timing']['capacityWaitSeconds'],31)
         self.assertEqual(stack.waits[0]['timing']['eligibleSeconds'],0)
         self.assertEqual(len(calls),1)
+
+    def test_executor_loss_allows_brief_pressure_inside_its_wall_deadline(self):
+        # Run the actual retained-case wiring. Only the earlier intake and
+        # preparation boundaries are replaced; recovery uses the real observer.
+        class RecoveryObserved(Exception):
+            pass
+        stack=runner.Stack.__new__(runner.Stack)
+        stack.oracle=ProgressOracle();stack.waits=[];stack.record=lambda:None
+        stack.run=lambda *a,**k:None
+        leases=iter(['old-claim','old-claim','old-claim','new-claim'])
+        def sql(statement):
+            if 'SELECT count(*) FROM source_captures' in statement:return '4'
+            if 'SELECT json_agg(id)' in statement:return '["ursa","espinhaco"]'
+            if 'SELECT j.lease_token' in statement:return next(leases)
+            return ''
+        stack.sql=sql
+        samples=iter([observation(1000,capacity='io_pressure'),observation(1006),observation(1012)])
+        scheduler=SimpleNamespace(profile={'resources':{'heavyWork':{'jobs':{}}}},
+            units=['private-scheduler.service','private-executor.service'],
+            write=lambda *a:None,start=lambda:None,probe=lambda:next(samples))
+        observe=stack.observer(scheduler)
+        checks=[]
+        def wait(name,predicate,*args,**kwargs):
+            if name=='native executor reconciles and resumes its abandoned claim':
+                return observe(name,predicate,*args,**kwargs)
+            if name=='all retained PDFs automatically finish preparation':
+                raise RecoveryObserved()
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);fixtures=root/'inputs';fixtures.mkdir()
+            manifest=root/'tests/e2e/soak-inputs.json';manifest.parent.mkdir(parents=True)
+            inputs={}
+            for name in ['large-topo.pdf','baia.pdf','praia-da-ursa.pdf','espinhaco.pdf']:
+                # Opaque input bytes exercise hash binding; no parser is run.
+                content=name.encode();(fixtures/name).write_bytes(content)
+                inputs[name]={'sha256':hashlib.sha256(content).hexdigest()}
+            manifest.write_text(json.dumps({'inputs':inputs}))
+            stack.args=SimpleNamespace(source=str(root),retained_fixtures=str(fixtures),tests_image='tests')
+            with patch.object(runner.time,'monotonic',side_effect=[1000,1000,1006,1012]),\
+                 patch.object(runner.time,'sleep'),patch.object(runner.subprocess,'run') as kill,\
+                 redirect_stdout(StringIO()):
+                with self.assertRaises(RecoveryObserved):
+                    stack.retained_preparation(scheduler,wait,lambda name,**evidence:checks.append((name,evidence)))
+            kill.assert_called_once_with(['systemctl','kill','--kill-whom=main','--signal=KILL',
+                                         'private-executor.service'],check=True)
+        self.assertEqual(stack.waits[0]['status'],'passed')
+        self.assertEqual(stack.waits[0]['timing']['wallSeconds'],12)
+        self.assertEqual(stack.waits[0]['timing']['capacityWaitSeconds'],6)
+        self.assertEqual(stack.waits[0]['timing']['eligibleSeconds'],6)
+        self.assertEqual(stack.waits[0]['timing']['limits']['wallSeconds'],360)
+        self.assertIn(('native-executor-recovery',{'manualJobRetries':0,'deadlineSeconds':360,'clock':'wall'}),checks)
+
+    def test_wall_deadline_counts_capacity_and_rejects_late_success(self):
+        for elapsed in [360,361]:
+            with self.subTest(elapsed=elapsed):
+                stack=runner.Stack.__new__(runner.Stack)
+                stack.oracle=ProgressOracle();stack.waits=[];stack.record=lambda:None
+                samples=iter([observation(1000,capacity='io_pressure'),observation(1000+elapsed)])
+                wait=stack.observer(SimpleNamespace(probe=lambda:next(samples)))
+                calls=[]
+                def predicate(value):calls.append(value);return len(calls)>1
+                with patch.object(runner.time,'monotonic',side_effect=[1000,1000,1000+elapsed]),\
+                     patch.object(runner.time,'sleep'),redirect_stdout(StringIO()):
+                    with self.assertRaises(ScenarioFailure) as failed:
+                        wait('executor recovery',predicate,360,wall_seconds=360)
+                self.assertEqual(failed.exception.classification,'wall_deadline')
+                self.assertEqual(stack.waits[0]['timing']['wallSeconds'],elapsed)
+                self.assertEqual(len(calls),1,'An expired recovery cannot be accepted as a later success')
 
     def test_default_profile_preserves_production_quanta_and_source_profile(self):
         with tempfile.TemporaryDirectory() as temp:
