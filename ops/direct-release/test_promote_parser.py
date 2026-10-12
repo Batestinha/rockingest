@@ -210,6 +210,28 @@ class PromotionBoundaryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "promotion_command_timeout"):
             promoter.run(sys.executable, "-c", "import time;time.sleep(5)", timeout=0.1)
 
+    def test_independent_check_failure_retains_bounded_stderr_without_changing_other_commands(self):
+        command=[sys.executable,'-c',"import sys;sys.stderr.write('route assertion: expected 6a+');sys.exit(1)"]
+        with self.assertRaises(promoter.VerificationFailure) as failure:
+            promoter.run(*command,verification=True)
+        self.assertEqual(str(failure.exception),'promotion_regression_failed')
+        self.assertIn('expected 6a+',failure.exception.feedback)
+        with self.assertRaisesRegex(RuntimeError,'promotion_command_failed') as other:
+            promoter.run(*command)
+        self.assertNotIsInstance(other.exception,promoter.VerificationFailure)
+        self.assertEqual(len(promoter.VerificationFailure('x'*20000).feedback),16000)
+
+    def test_verifier_infrastructure_failure_retries_without_resynthesizing_the_candidate(self):
+        for code,detail in [(125,'exec unavailable'),(1,'Error response from daemon: service unavailable')]:
+            with self.subTest(code=code,detail=detail), self.assertRaises(RuntimeError) as error:
+                promoter.run(sys.executable,'-c',f'import sys;sys.stderr.write({detail!r});sys.exit({code})',verification=True)
+            self.assertNotIsInstance(error.exception,promoter.VerificationFailure)
+
+    def test_verification_output_and_execution_bounds_reject_the_candidate(self):
+        for program in ["import sys;sys.stderr.write('x'*5000000)","import time;time.sleep(5)"]:
+            with self.subTest(program=program), self.assertRaises(promoter.VerificationFailure):
+                promoter.run(sys.executable,'-c',program,verification=True,timeout=.2)
+
 
 class RollbackBindingTest(unittest.TestCase):
     def setUp(self):

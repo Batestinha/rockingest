@@ -160,6 +160,10 @@ Promotion and rollback also pass the expected current commit to the deployer,
 which checks it under the exclusive release lock. Waiting for capacity cannot
 allow a repair to overwrite an intervening release; resuming its own activation
 remains idempotent.
+An independent parser regression rejection preserves the failed candidate and
+queues one fresh native repair with bounded verifier feedback, bound to the
+same parser base and fixture digest. Infrastructure failures retry verification
+without asking the model to change an otherwise unverified candidate.
 
 The 2026-10-01 isolated checks passed native fact decisions/version carry/removal,
 correction queues, provider receipts and budget gates, Platform real-session/CSRF

@@ -39,10 +39,18 @@ EVIDENCE_VOLUME='topomare-rockingest-evidence-v1'
 IMAGE_KEYS={role:'ROCKINGEST_'+role.upper().replace('-','_')+'_IMAGE'
     for role in ('database','api','web','gateway','ingestion','web-capture','automation')}
 
-def run(*args,cwd=None,input=None,timeout=120):
+class VerificationFailure(RuntimeError):
+    def __init__(self, feedback):
+        super().__init__('promotion_regression_failed')
+        # Only isolated tests/evaluation without credentials supply this text.
+        # Keep it as quoted evidence for synthesis, never as host instructions.
+        self.feedback=re.sub(r'[\x00-\x08\x0b-\x1f\x7f]','',str(feedback))[-16000:]
+
+
+def run(*args,cwd=None,input=None,timeout=120,verification=False):
     process=subprocess.Popen(args,cwd=cwd,stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
-    output=bytearray();size=0;deadline=time.monotonic()+timeout
+    output=bytearray();diagnostic=bytearray();size=0;deadline=time.monotonic()+timeout
     pending=memoryview(input.encode()) if input is not None else None
     try:
         with selectors.DefaultSelector() as selector:
@@ -51,7 +59,9 @@ def run(*args,cwd=None,input=None,timeout=120):
             if pending is not None:
                 os.set_blocking(process.stdin.fileno(),False);selector.register(process.stdin,selectors.EVENT_WRITE)
             while selector.get_map():
-                if time.monotonic()>=deadline:raise RuntimeError('promotion_command_timeout')
+                if time.monotonic()>=deadline:
+                    if verification:raise VerificationFailure('Independent parser verification exceeded its execution budget.')
+                    raise RuntimeError('promotion_command_timeout')
                 for key,_ in selector.select(min(1,max(0,deadline-time.monotonic()))):
                     stream=key.fileobj
                     if stream is process.stdin:
@@ -62,9 +72,18 @@ def run(*args,cwd=None,input=None,timeout=120):
                         data=os.read(stream.fileno(),65536)
                         if not data:selector.unregister(stream);stream.close();continue
                         size+=len(data)
-                        if size>4*1024*1024:raise RuntimeError('promotion_output_bound')
+                        if size>4*1024*1024:
+                            if verification:raise VerificationFailure('Independent parser verification exceeded its output bound.')
+                            raise RuntimeError('promotion_output_bound')
                         if stream is process.stdout:output.extend(data)
-        if process.wait(timeout=max(0.1,deadline-time.monotonic())):raise RuntimeError('promotion_command_failed')
+                        elif verification:diagnostic.extend(data)
+        code=process.wait(timeout=max(0.1,deadline-time.monotonic()))
+        if code:
+            if verification and code not in (125,126,127) and not diagnostic.startswith((
+                    b'Error response from daemon:',b'Cannot connect to the Docker daemon',b'OCI runtime exec failed')):
+                raise VerificationFailure('Independent protected parser checks failed. Untrusted test output follows:\n'
+                    +(output+diagnostic).decode('utf-8',errors='replace'))
+            raise RuntimeError('promotion_command_failed')
         return output.decode('utf-8').strip()
     finally:
         if process.poll() is None:
@@ -107,21 +126,35 @@ def finish_delivery(run_id,receipt):
     sql(f"UPDATE auto_patch_runs SET status='merged',deployment_status='deployed',deployment_commit_sha='{candidate}',local_release_id='{candidate}',local_release_report_json=local_release_report_json||'{encoded}'::jsonb,deployment_completed_at=COALESCE(deployment_completed_at,now()),error_message=NULL,updated_at=now() WHERE id='{run_id}'")
     sql(f"UPDATE parser_gap_clusters SET status='merged',updated_at=now() WHERE id=(SELECT cluster_id FROM auto_patch_runs WHERE id='{run_id}')")
 
-def requeue_stale_promotion(run_id):
-    """Retain the rejected candidate and synthesize afresh against released main."""
+def requeue_promotion(run_id, *, verification_failure=None):
+    """Retain the refused candidate and schedule one new, evidence-bound repair."""
+    if verification_failure is not None and not isinstance(verification_failure,VerificationFailure):
+        raise ValueError('Independent verifier feedback required')
+    rejected=verification_failure is not None
+    status='failed' if rejected else 'cancelled'
+    reason='promotion_regression_failed' if rejected else 'promotion_stale_base'
+    binding='supersedesRejectedRunId' if rejected else 'supersedesStaleRunId'
+    feedback=json.dumps({'feedback':verification_failure.feedback if rejected else ''}).replace("'","''")
     run_id=str(UUID(run_id));replacement=str(uuid4())
     sql(f"""BEGIN;
       WITH stale AS (
-        UPDATE auto_patch_runs SET status='cancelled',error_message='promotion_stale_base',updated_at=now()
+        UPDATE auto_patch_runs SET status='{status}',error_message='{reason}',updated_at=now()
         WHERE id='{run_id}' AND status IN('promotion_queued','promotion_verifying','promotion_committing')
           AND deployment_status<>'deployed' RETURNING *
       ), replacement AS (
         INSERT INTO auto_patch_runs(id,cluster_id,base_branch,branch_name,status,risk_level,
           trigger_reason,parser_version_before,approved_for_auto_merge,fixture_evidence_digest,local_eligibility_json)
         SELECT '{replacement}',cluster_id,'main','auto/parser-gap/rebase/{replacement}','queued',risk_level,
-          'Automatic resynthesis after the released parser base changed',parser_version_before,
-          approved_for_auto_merge,fixture_evidence_digest,jsonb_build_object('supersedesStaleRunId',id)
+          'Automatic resynthesis after {reason}',parser_version_before,
+          approved_for_auto_merge,fixture_evidence_digest,jsonb_build_object('{binding}',id)
         FROM stale RETURNING id,cluster_id
+      ), feedback AS (
+        INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
+        SELECT 'parser_patch',replacement.id,'patched_verification','failed',
+          jsonb_build_object('baseSha',stale.base_sha,'fixtureDigest',stale.fixture_evidence_digest,
+            'rejectedRunId',stale.id,'verifier','native_promotion')||'{feedback}'::jsonb
+        FROM replacement JOIN stale ON stale.cluster_id=replacement.cluster_id
+        WHERE '{reason}'='promotion_regression_failed'
       ) INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
         SELECT 'parser_patch','parser_gap',cluster_id,jsonb_build_object('autoPatchRunId',id::text)
         FROM replacement ON CONFLICT(workload,resource_type,resource_id)
@@ -323,15 +356,15 @@ def verify_candidate(repo,request,directory,image):
             run('docker','exec',name,'cp','-r','/input/fixtures/.','/fixtures/')
             run('docker','exec',name,'cp','-r','/input/source-evidence','/tmp/source-evidence')
             run('docker','exec','-e','PYTHONPATH=/candidate/workers/ingestion/src:/app/workers/ingestion/tests',name,
-                '/app/.venv/bin/python','-m','unittest',*[path.removesuffix('.py') for path in sorted(TEST_FILES)],timeout=900)
+                '/app/.venv/bin/python','-m','unittest',*[path.removesuffix('.py') for path in sorted(TEST_FILES)],timeout=900,verification=True)
             fixtures=['/fixtures/'+item['name'] for item in request['fixtures']]
             # Use the installed controller evaluator; parser imports are bound
             # to candidate code, while expectations and evaluator stay trusted.
             evaluation=run('docker','exec','--workdir','/tmp','-e','PYTHONPATH=/candidate/workers/ingestion/src',name,
                 '/app/.venv/bin/python','-m','climbing_ingest_worker.eval_parser',
-                '--require-component-work-context','--fixtures',*fixtures,'--output','/tmp/eval.json',timeout=900)
+                '--require-component-work-context','--fixtures',*fixtures,'--output','/tmp/eval.json',timeout=900,verification=True)
             report=json.loads(run('docker','exec',name,'cat','/tmp/eval.json'))
-            if not report.get('ok'):raise RuntimeError('promotion_regression_failed')
+            if not report.get('ok'):raise VerificationFailure('Independent fixture evaluation failed:\n'+json.dumps(report))
             return {'testSuite':'installed-parser-tests','triggerFixtureCount':len(fixtures),'sourceCropCount':cropped,
                 'evaluationSha256':hashlib.sha256(json.dumps(report,sort_keys=True).encode()).hexdigest()}
         finally:subprocess.run(['docker','rm','--force',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60)
@@ -443,8 +476,12 @@ def main():
         except Exception as error:
             code=str(error) if re.fullmatch('promotion_[a-z_]+',str(error)) else 'promotion_failed'
             if 'run_id' in locals():
+                if isinstance(error,VerificationFailure):
+                    requeue_promotion(run_id,verification_failure=error)
+                    print(code)
+                    return
                 if code=='promotion_stale_base':
-                    requeue_stale_promotion(run_id)
+                    requeue_promotion(run_id)
                     print(code)
                     return
                 # If activation survived an interrupted acknowledgement, let
