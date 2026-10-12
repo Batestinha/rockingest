@@ -45,11 +45,26 @@ test('successful jobs cannot hide a later provider deferral or worker failure',a
     let calls=0;
     const result=await runCandidateQuantum(async()=>++calls===1?{action:'reviewed_candidates'}:last,690,()=>0);
     assert.deepEqual(result,{...last,completedJobs:1});assert.equal(calls,2);
-    assert.equal(candidateWorkerOutcome(result),last.action==='failed'?'failed':last.action==='rate_limited'?'deferred':'progressed');
+    assert.equal(candidateWorkerOutcome(result),last.action==='failed'?'failed':'progressed');
   }
 });
 
 test('staging that exhausts the first call budget is a deferral, not durable progress',async()=>{
   const result=await runCandidateQuantum(async()=>({action:'review_quantum_checkpoint',more:true}),690,()=>0);
   assert.equal(candidateWorkerOutcome(result),'deferred');assert.equal(result.completedJobs,0);
+});
+
+test('pressure, lease and authentication waits preserve both prior progress and the wait details',async()=>{
+  for(const action of ['paused','lease_busy','auth_degraded']){
+    const wait={action,errorCode:'host_or_provider_wait',nextRetryAt:'2026-10-12T04:00:00Z'};
+    let calls=0;
+    const result=await runCandidateQuantum(async()=>++calls===1?{action:'reviewed_candidates'}:wait,690,()=>0);
+    assert.deepEqual(result,{...wait,completedJobs:1});assert.equal(calls,2);
+    assert.equal(candidateWorkerOutcome(result),'progressed');
+    assert.equal(candidateWorkerOutcome({...wait,completedJobs:0}),'deferred');
+  }
+});
+
+test('a failed job remains failed even with a retry date and prior successful reviews',()=>{
+  assert.equal(candidateWorkerOutcome({action:'failed',completedJobs:3,nextRetryAt:'2026-10-12T04:00:00Z'}),'failed');
 });

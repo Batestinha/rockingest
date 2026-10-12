@@ -2,10 +2,11 @@ type Result = Record<string, unknown>;
 
 export function candidateWorkerOutcome(result:Result):'deferred'|'idle'|'failed'|'progressed'|'completed' {
   const action=String(result.action);
-  if(result.nextRetryAt||['paused','lease_busy','rate_limited','auth_degraded'].includes(action)||
-    (action==='review_quantum_checkpoint'&&result.completedJobs===0))return 'deferred';
-  if(['idle','no_longer_eligible','no_eligible_candidates'].includes(action))return 'idle';
   if(action==='failed')return 'failed';
+  const progressed=typeof result.completedJobs==='number'&&Number.isSafeInteger(result.completedJobs)&&result.completedJobs>0;
+  if(result.nextRetryAt||['paused','lease_busy','rate_limited','auth_degraded'].includes(action)||
+    (action==='review_quantum_checkpoint'&&result.completedJobs===0))return progressed?'progressed':'deferred';
+  if(['idle','no_longer_eligible','no_eligible_candidates'].includes(action))return 'idle';
   return result.more?'progressed':'completed';
 }
 
