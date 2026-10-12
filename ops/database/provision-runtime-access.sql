@@ -563,6 +563,9 @@ DO $$ BEGIN
   IF to_regprocedure('public.rockingest_workflow(text,jsonb)') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.rockingest_workflow(text,jsonb),
       public.rockingest_workflow_claim_live(uuid,timestamptz) TO climbing_runtime, climbing_api;
+    IF to_regprocedure('public.rockingest_workflow_replacements(uuid)') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.rockingest_workflow_replacements(uuid) TO climbing_runtime,climbing_api;
+    END IF;
     REVOKE UPDATE,DELETE ON workflow_attempts,workflow_results,workflow_events,
       workflow_dependencies,workflow_children FROM climbing_runtime, climbing_api;
     REVOKE DELETE ON workflow_runs,workflow_tasks FROM climbing_runtime, climbing_api;
@@ -779,6 +782,7 @@ BEGIN
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_register_due_web_work()')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_workflow(text,jsonb)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_workflow_claim_live(uuid,timestamptz)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_workflow_replacements(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_account_ready(agent_connections)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_accounts(text)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_readiness(text)')

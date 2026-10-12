@@ -19,7 +19,7 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
     [workspace.sourceId,workspace.documentId,workspace.runId])).rows[0] as Row|undefined;
   if(!root)return null; // Historical evidence retains its legacy display until explicit cutover.
   const scopeSql=`WITH RECURSIVE scope(id) AS(SELECT $1::uuid UNION
-    SELECT c.child_id FROM workflow_children c JOIN scope parent ON parent.id=c.parent_id),
+    SELECT c.child_id FROM workflow_current_children c JOIN scope parent ON parent.id=c.parent_id),
     source_repairs(id) AS(SELECT DISTINCT t.run_id FROM workflow_tasks t
       JOIN workflow_runs r ON r.id=t.run_id WHERE r.subject_kind='repair' AND r.state IN('active','suspended')
         AND t.input->>'sourceDocumentId'=$2::text),
@@ -37,7 +37,7 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
   const row=(await client.query(`WITH RECURSIVE processing_scope(id,subject_kind,subject_id) AS(
       SELECT id,subject_kind,subject_id FROM workflow_runs WHERE id=$1
       UNION SELECT child.id,child.subject_kind,child.subject_id
-        FROM processing_scope parent JOIN workflow_children edge ON edge.parent_id=parent.id
+        FROM processing_scope parent JOIN workflow_current_children edge ON edge.parent_id=parent.id
         JOIN workflow_runs child ON child.id=edge.child_id
         WHERE parent.subject_kind='web_source' AND child.subject_kind=parent.subject_kind
           AND child.subject_id=parent.subject_id AND child.state='completed')
@@ -65,8 +65,8 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
       (SELECT count(*)::int FROM source_asset_evidence evidence JOIN source_pages page ON page.id=evidence.source_page_id
         WHERE evidence.ingestion_run_id=r.id AND page.page_number=r.next_page_number) AS current_images,
       (SELECT max(evidence.created_at) FROM source_asset_evidence evidence WHERE evidence.ingestion_run_id=r.id) AS image_progress_at,
-      (SELECT count(*)::int FROM workflow_children WHERE parent_id=COALESCE(r.workflow_run_id,$1)) AS child_count,
-      (SELECT count(*)::int FROM workflow_children child JOIN workflow_runs run ON run.id=child.child_id
+      (SELECT count(*)::int FROM workflow_current_children WHERE parent_id=COALESCE(r.workflow_run_id,$1)) AS child_count,
+      (SELECT count(*)::int FROM workflow_current_children child JOIN workflow_runs run ON run.id=child.child_id
         WHERE child.parent_id=COALESCE(r.workflow_run_id,$1) AND run.state='completed') AS child_complete,
       (SELECT count(*)::int FROM workflow_runs run WHERE run.id=$1 AND run.discovery_closed_at IS NOT NULL) AS discovery_closed
     FROM(SELECT 1) seed

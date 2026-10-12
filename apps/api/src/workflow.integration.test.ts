@@ -25,6 +25,62 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
   }
   async function suspend(id:string){await transition(pool,'supersede',{runId:id,reason:'isolated_fixture_finished'});}
   try{
+    await t.test('a repaired child holds its parent until the replacement actually completes',async()=>{
+      const parent=randomUUID(),original=randomUUID(),replacement=randomUUID(),latest=randomUUID(),subject=randomUUID();
+      const acceptedAt=new Date().toISOString();
+      for(const [id,subjectId] of [[parent,randomUUID()],[original,subject]]){
+        await transition(pool,'start',{id,subjectKind:'document',subjectId,inputKey:id,acceptedAt});
+        ownedRuns.push(id);
+      }
+      await transition(pool,'child',{runId:parent,childId:original});
+      for(const id of [parent,original])await transition(pool,'seal',{runId:id,evidence:{fixture:'closed source'}});
+      await suspend(original);
+      assert.equal((await pool.query('SELECT remaining_children FROM workflow_progress WHERE run_id=$1',[parent])).rows[0].remaining_children,1,
+        'supersession alone cannot complete an accepted source');
+      await transition(pool,'start',{id:replacement,subjectKind:'document',subjectId:subject,inputKey:replacement,
+        acceptedAt,predecessorId:original});ownedRuns.push(replacement);
+      await transition(pool,'seal',{runId:replacement,evidence:{fixture:'closed repaired source'}});
+      const finalizer=async(id:string)=>{
+        const task=(await pool.query("SELECT id FROM workflow_tasks WHERE run_id=$1 AND kind='source.finalize'",[id])).rows[0];
+        return WorkflowClaim.acquire(pool,'rockingest-coordinator','background','source.finalize',task.id);
+      };
+      assert.equal(await finalizer(parent),null,'the new extraction still blocks its parent');
+      await suspend(replacement);
+      await transition(pool,'start',{id:latest,subjectKind:'document',subjectId:subject,inputKey:latest,
+        acceptedAt,predecessorId:replacement});ownedRuns.push(latest);
+      await transition(pool,'seal',{runId:latest,evidence:{fixture:'second repair'}});
+      assert.equal(await finalizer(parent),null,'successive repairs retain the same obligation');
+      const child=await finalizer(latest);assert.ok(child);
+      try{await child.finish(pool,{fixture:'all replacement obligations completed'});}finally{await child.release();}
+      assert.equal((await pool.query('SELECT remaining_children FROM workflow_progress WHERE run_id=$1',[parent])).rows[0].remaining_children,0,
+        'a successfully repaired source must release the original parent');
+      const parentClaim=await finalizer(parent);assert.ok(parentClaim);
+      try{await parentClaim.finish(pool,{fixture:'all linked sources completed'});}finally{await parentClaim.release();}
+      assert.equal((await pool.query('SELECT state FROM workflow_runs WHERE id=$1',[original])).rows[0].state,'superseded',
+        'historical interrupted work must not be rewritten as completed');
+    });
+    await t.test('re-extraction carries accepted children before sealing the new workflow',async()=>{
+      const document=randomUUID(),parent=randomUUID(),child=randomUUID(),acceptedAt=new Date().toISOString();
+      await pool.query("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'Re-extraction hierarchy.pdf','application/pdf',$2,'/qa/hierarchy.pdf')",
+        [document,document.replaceAll('-','').repeat(2)]);
+      for(const [id,subjectId] of [[parent,document],[child,randomUUID()]]){
+        await transition(pool,'start',{id,subjectKind:'document',subjectId,inputKey:id,acceptedAt});ownedRuns.push(id);
+      }
+      await transition(pool,'child',{runId:parent,childId:child});
+      const original=(await pool.query("INSERT INTO ingestion_runs(source_document_id,workflow_run_id,status) VALUES($1,$2,'completed') RETURNING *",[document,parent])).rows[0];
+      await transition(pool,'seal',{runId:parent,evidence:{fixture:'original accepted children'}});
+      const next=(await pool.query('INSERT INTO ingestion_runs(source_document_id) VALUES($1) RETURNING *',[document])).rows[0];
+      ownedRuns.push(next.workflow_run_id);
+      const row=(await pool.query('SELECT * FROM workflow_progress WHERE run_id=$1',[next.workflow_run_id])).rows[0];
+      assert.ok(row.discovery_closed_at);
+      assert.equal(row.remaining_children,1);
+      assert.deepEqual((await pool.query('SELECT child_id FROM workflow_children WHERE parent_id=$1',[next.workflow_run_id])).rows,
+        [{child_id:child}],'the new workflow retains immutable accepted-child links');
+      assert.equal((await pool.query('SELECT state FROM source_cycles WHERE id=$1',[original.id])).rows[0].state,'ended');
+      assert.deepEqual((await pool.query('SELECT run_id FROM rockingest_workflow_replacements($1)',[parent])).rows,
+        [{run_id:next.workflow_run_id}]);
+      await suspend(next.workflow_run_id);await suspend(child);
+    });
     await t.test('a native parser promotion automatically reextracts its sources exactly once',async sub=>{
       const application=new pg.Pool({connectionString:url!.replace('climbing@','climbing_api@')});
       sub.after(()=>application.end());
@@ -33,6 +89,12 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
         [document,document.replaceAll('-','').repeat(2)]);
       const run=(await pool.query("INSERT INTO ingestion_runs(source_document_id,status,page_count) VALUES($1,'completed',1) RETURNING *",[document])).rows[0];
       ownedRuns.push(run.workflow_run_id);
+      const web=randomUUID();
+      await pool.query("INSERT INTO web_sources(id,display_name,start_url,normalized_url) VALUES($1,'Parser repair parent',$2,$2)",
+        [web,'https://example.test/'+web]);
+      const parent=(await pool.query("INSERT INTO web_source_checks(web_source_id,trigger_kind) VALUES($1,'initial') RETURNING *",[web])).rows[0];
+      ownedRuns.push(parent.workflow_run_id);
+      await transition(pool,'child',{runId:parent.workflow_run_id,childId:run.workflow_run_id});
       await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,1,'Immutable route evidence')",[page,document,run.id]);
       await pool.query("INSERT INTO parser_gap_clusters(id,component,gap_key,summary,parser_version) VALUES($1,'candidates',$2,'Isolated repair','fixture-v1')",[cluster,cluster]);
       await pool.query(`INSERT INTO parser_gap_evidence(cluster_id,source_kind,source_id,source_document_id,source_page_id,
@@ -57,7 +119,13 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
       assert.equal((await pool.query('SELECT text_content FROM source_pages WHERE id=$1',[page])).rows[0].text_content,'Immutable route evidence');
       assert.equal((await pool.query("SELECT count(*)::int AS n FROM source_cycle_events WHERE cycle_id=$1 AND event_kind='extraction_restarted'",[run.id])).rows[0].n,1);
       assert.equal((await pool.query('SELECT state FROM workflow_runs WHERE id=$1',[run.workflow_run_id])).rows[0].state,'superseded');
-      await suspend(cycles[1].workflow_run_id);
+      const workspace={sourceId:web,documentId:null,runId:null,subjects:[]} as unknown as FactWorkspace;
+      const progress=await workflowSourceProgress(pool,workspace,'web');assert.ok(progress?.workflow);
+      assert.equal(progress.workflow.remainingTasks,4,'only the current child extraction and its completion audit remain');
+      assert.deepEqual(progress.linkedSources,{total:1,complete:0});
+      await pool.query("UPDATE web_source_checks SET status='cancelled',completed_at=now() WHERE id=$1",[parent.id]);
+      assert.equal((await pool.query('SELECT state FROM workflow_runs WHERE id=$1',[cycles[1].workflow_run_id])).rows[0].state,'superseded',
+        'cancelling a parent fences the current replacement child');
     });
     await t.test('output and completion roll back together through nested domain helpers',async()=>{
       const item=await fixture();const job=await claimCodexJob(pool,'candidate_review');assert.ok(job?.workflow);

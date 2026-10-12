@@ -165,6 +165,14 @@ queues one fresh native repair with bounded verifier feedback, bound to the
 same parser base and fixture digest. Infrastructure failures retry verification
 without asking the model to change an otherwise unverified candidate.
 
+Migration 089 follows superseded workflows through their recorded replacements.
+An unfinished child still blocks its parent until its replacement completes;
+superseded history is never rewritten as successful. Re-extraction retains
+accepted child links before sealing discovery, and cancellation and progress
+follow current children. Completed earlier monitoring observations remain bound
+to their original evidence. Deploy the API, automation and database recovery
+images with `--migrate`; ingestion dependencies and worker code are unchanged.
+
 The 2026-10-01 isolated checks passed native fact decisions/version carry/removal,
 correction queues, provider receipts and budget gates, Platform real-session/CSRF
 and after-logout authority, RockDB immutable intake, fresh schemas, restricted

@@ -487,7 +487,7 @@ BEGIN
         has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')
         OR EXISTS (SELECT 1 FROM aclexplode(COALESCE(procedure.proacl,acldefault('f',procedure.proowner))) acl
           WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
-        OR (procedure.oid <> ALL(ARRAY[COALESCE(to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_document_prerequisites(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_cycle_allowed(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_automation_allowed()')::oid,0),COALESCE(to_regprocedure('public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)')::oid,0),COALESCE(to_regprocedure('public.rockingest_register_due_web_work()')::oid,0),COALESCE(to_regprocedure('public.rockingest_workflow(text,jsonb)')::oid,0),COALESCE(to_regprocedure('public.rockingest_workflow_claim_live(uuid,timestamptz)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_input_sha256(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_page_review_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_completion(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_candidates()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_burst_candidates()')::oid,0),COALESCE(to_regprocedure('public.rockingest_account_ready(agent_connections)')::oid,0),COALESCE(to_regprocedure('public.rockingest_task_accounts(text)')::oid,0),COALESCE(to_regprocedure('public.rockingest_task_readiness(text)')::oid,0)]) AND (
+        OR (procedure.oid <> ALL(ARRAY[COALESCE(to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_document_prerequisites(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_cycle_allowed(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_automation_allowed()')::oid,0),COALESCE(to_regprocedure('public.rockingest_preparation_claim_live(uuid,jsonb,timestamptz)')::oid,0),COALESCE(to_regprocedure('public.rockingest_register_due_web_work()')::oid,0),COALESCE(to_regprocedure('public.rockingest_workflow(text,jsonb)')::oid,0),COALESCE(to_regprocedure('public.rockingest_workflow_claim_live(uuid,timestamptz)')::oid,0),COALESCE(to_regprocedure('public.rockingest_workflow_replacements(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_input_sha256(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_page_review_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_completion(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_candidates()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_burst_candidates()')::oid,0),COALESCE(to_regprocedure('public.rockingest_account_ready(agent_connections)')::oid,0),COALESCE(to_regprocedure('public.rockingest_task_accounts(text)')::oid,0),COALESCE(to_regprocedure('public.rockingest_task_readiness(text)')::oid,0)]) AND (
           has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
           OR has_function_privilege('climbing_api', procedure.oid, 'EXECUTE')))
       )
@@ -542,8 +542,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 88
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88)
+  AND count(*) <= 89
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -591,6 +591,7 @@ SELECT count(*) >= 26
   AND (count(*) < 86 OR bool_or(filename='086_workflow_dispatch.sql'))
   AND (count(*) < 87 OR bool_or(filename='087_workflow_stage_fairness.sql'))
   AND (count(*) < 88 OR bool_or(filename='088_workflow_empty_allocation_turns.sql'))
+  AND (count(*) < 89 OR bool_or(filename='089_workflow_replacements.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

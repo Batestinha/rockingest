@@ -99,7 +99,7 @@ export async function reprocessRetainedSources(pool:Pool,storageRoot:string,raw:
       if(!execute)continue;
       const old=(await client.query(`WITH RECURSIVE scope(id) AS(
         SELECT id FROM workflow_runs WHERE subject_kind='web_source' AND subject_id=$1 AND state IN('active','suspended')
-        UNION SELECT c.child_id FROM workflow_children c JOIN scope parent ON parent.id=c.parent_id)
+        UNION SELECT c.child_id FROM workflow_current_children c JOIN scope parent ON parent.id=c.parent_id)
         SELECT r.id FROM scope JOIN workflow_runs r ON r.id=scope.id WHERE r.state IN('active','suspended')`,[id])).rows;
       for(const run of old)await transition(client,'supersede',{runId:run.id,reason:'retained_original_reprocessing'});
       const documents=(await client.query(`SELECT source_document_id FROM web_snapshots WHERE web_source_id=$1
