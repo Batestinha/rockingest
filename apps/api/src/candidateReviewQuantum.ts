@@ -1,5 +1,11 @@
 type Result = Record<string, unknown>;
 
+/** Only the workflow's provider-deferral paths return a retry date. */
+export function candidateFailureAction(code:string,nextRetryAt:string|null):'rate_limited'|'auth_degraded'|'failed' {
+  if(code==='subscription_rate_limited')return 'rate_limited';
+  return nextRetryAt!==null||code==='codex_auth_unavailable'?'auth_degraded':'failed';
+}
+
 export function candidateWorkerOutcome(result:Result):'deferred'|'idle'|'failed'|'progressed'|'completed' {
   const action=String(result.action);
   if(action==='failed')return 'failed';

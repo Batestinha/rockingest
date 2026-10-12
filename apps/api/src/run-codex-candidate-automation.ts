@@ -54,7 +54,7 @@ import {
 } from "./codexJobQueue.js";
 import { acquireHeavyJobLease } from "./heavyJobLease.js";
 import { loadRuntimeSettings } from "./runtimeSettings.js";
-import {candidateCallBudget,candidateWorkerOutcome,remainingCandidateBudget,runCandidateQuantum} from './candidateReviewQuantum.js';
+import {candidateCallBudget,candidateFailureAction,candidateWorkerOutcome,remainingCandidateBudget,runCandidateQuantum} from './candidateReviewQuantum.js';
 
 interface ActiveCandidateDocument {
   campaignId: string | null;
@@ -671,11 +671,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     }
     await releaseHeavy("failed", code);
     return {
-      action: code === "subscription_rate_limited"
-        ? "rate_limited"
-        : code === "codex_auth_unavailable"
-        ? "auth_degraded"
-        : "failed",
+      action: candidateFailureAction(code,nextRetryAt),
       jobId: queueJob?.id ?? null,
       errorCode: code,
       diagnostic,

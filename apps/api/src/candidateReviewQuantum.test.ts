@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {candidateCallBudget,candidateWorkerOutcome,remainingCandidateBudget,runCandidateQuantum} from './candidateReviewQuantum.js';
+import {candidateCallBudget,candidateFailureAction,candidateWorkerOutcome,remainingCandidateBudget,runCandidateQuantum} from './candidateReviewQuantum.js';
 
 test('fast candidate reviews and repairs share the original allocation deadline',async()=>{
   const deadlines:number[]=[],pending=['reviewed_candidates','matched_topo_labels','reviewed_candidates','matched_topo_labels'];
@@ -67,4 +67,17 @@ test('pressure, lease and authentication waits preserve both prior progress and 
 
 test('a failed job remains failed even with a retry date and prior successful reviews',()=>{
   assert.equal(candidateWorkerOutcome({action:'failed',completedJobs:3,nextRetryAt:'2026-10-12T04:00:00Z'}),'failed');
+});
+
+test('native provider deferrals remain waits across the candidate batch and host receipt',async()=>{
+  const retry='2026-10-12T04:00:00Z';
+  for(const code of ['agent_auth_invalid','agent_provider_unavailable','agent_account_cooldown','subscription_rate_limited']){
+    const deferred={action:candidateFailureAction(code,retry),errorCode:code,nextRetryAt:retry};
+    assert.equal(candidateWorkerOutcome({...deferred,completedJobs:0}),'deferred');
+    let calls=0;
+    const result=await runCandidateQuantum(async()=>++calls===1?{action:'reviewed_candidates'}:deferred,690,()=>0);
+    assert.equal(calls,2);assert.deepEqual(result,{...deferred,completedJobs:1});
+    assert.equal(candidateWorkerOutcome(result),'progressed');
+  }
+  assert.equal(candidateWorkerOutcome({action:candidateFailureAction('codex_run_failed',null),completedJobs:1}),'failed');
 });
