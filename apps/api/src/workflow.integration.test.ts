@@ -28,7 +28,7 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
     await t.test('a repaired child holds its parent until the replacement actually completes',async()=>{
       const parent=randomUUID(),original=randomUUID(),replacement=randomUUID(),latest=randomUUID(),subject=randomUUID();
       const acceptedAt=new Date().toISOString();
-      for(const [id,subjectId] of [[parent,randomUUID()],[original,subject]]){
+      for(const [id,subjectId] of [[parent,randomUUID()],[original,subject]] as const){
         await transition(pool,'start',{id,subjectKind:'document',subjectId,inputKey:id,acceptedAt});
         ownedRuns.push(id);
       }
@@ -63,7 +63,7 @@ test('TypeScript workers use the shared claim, retry and atomic output authority
       const document=randomUUID(),parent=randomUUID(),child=randomUUID(),acceptedAt=new Date().toISOString();
       await pool.query("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'Re-extraction hierarchy.pdf','application/pdf',$2,'/qa/hierarchy.pdf')",
         [document,document.replaceAll('-','').repeat(2)]);
-      for(const [id,subjectId] of [[parent,document],[child,randomUUID()]]){
+      for(const [id,subjectId] of [[parent,document],[child,randomUUID()]] as const){
         await transition(pool,'start',{id,subjectKind:'document',subjectId,inputKey:id,acceptedAt});ownedRuns.push(id);
       }
       await transition(pool,'child',{runId:parent,childId:child});
