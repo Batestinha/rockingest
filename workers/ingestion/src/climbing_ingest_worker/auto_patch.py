@@ -2102,8 +2102,13 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
             "captured-route-fixture.v1" if source_kind == "web_snapshot"
             else "adjudicated-route-fixture.v1"
         )
-        fixture["expected"][target].append(expectation)
-        fixture.setdefault("expectedFacts",[]).append({**fact,"polarity":"negative" if target=="mustNotInclude" else "positive"})
+        # Several reviews can report the same source fact. They remain separate
+        # evidence entries, but must not demand duplicate parser output. Exact
+        # citations and table row identities are part of the expectation, so
+        # distinct source rows still require distinct candidates.
+        if expectation not in fixture["expected"][target]:
+            fixture["expected"][target].append(expectation)
+            fixture.setdefault("expectedFacts",[]).append({**fact,"polarity":"negative" if target=="mustNotInclude" else "positive"})
 
     eligible = [fixture for fixture in grouped.values() if any(fixture["expected"].values())]
     bind_fixture_source_context(config.database_url, eligible)

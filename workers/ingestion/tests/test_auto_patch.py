@@ -40,6 +40,7 @@ from climbing_ingest_worker.auto_patch import (
     enforce_parser_version_bump,
     ensure_parser_version_bump,
     eval_report_path,
+    export_fixtures,
     fixture_prompt_summary,
     expectation_target,
     git_apply_args,
@@ -1442,6 +1443,46 @@ printf '{"ok": true}\n' > "$1"
 
 
 class FixtureSourceContextTest(unittest.TestCase):
+    def test_repeated_feedback_preserves_evidence_without_duplicate_output_requirements(self):
+        text = 'No Sector D, o acesso pode ser feito pela base ou pelo topo'
+        fact = {'entityType':'access_note', 'displayName':text, 'sourcePageId':'page-1',
+                'sourceText':text, 'extractionVersion':'worker-heuristic-v1'}
+        rows = [{'id':str(index), 'source_document_id':'document-1', 'source_page_id':'page-1',
+                 'parser_version':'worker-heuristic-v1', 'human_status':'useful',
+                 'entity_type':'access_note', 'text_content':text,
+                 'suggested_value_json':{'expectedFact':fact}} for index in range(2)]
+        with TemporaryDirectory() as directory, \
+             patch('climbing_ingest_worker.auto_patch.load_gap_evidence',return_value=rows), \
+             patch('climbing_ingest_worker.auto_patch.bind_fixture_source_context'), \
+             patch('climbing_ingest_worker.auto_patch.update_run'):
+            paths = export_fixtures(MagicMock(), make_patch_run(), Path(directory))
+            fixture = json.loads(paths[0].read_text())
+        self.assertEqual(len(fixture['evidence']), 2)
+        self.assertEqual(len(fixture['expected']['mustInclude']), 1)
+        self.assertEqual(len(fixture['expectedFacts']), 1)
+        self.assertEqual(fixture['expected']['mustInclude'][0]['sourceTextContains'], text)
+
+    def test_identical_text_in_distinct_captured_rows_keeps_both_requirements(self):
+        text = '2 | Sector Maminhas | ? | ? | Traditional | Single'
+        artifact = {'source':{'kind':'web_snapshot'}, 'tables':[
+            {'tableKey':'routes', 'rows':[{'rowIndex':index,'text':text} for index in [2,6]]}]}
+        rows = [{'id':str(index), 'source_document_id':'document-1', 'source_page_id':'page-1',
+                 'parser_version':'worker-heuristic-v1', 'human_status':'useful', 'artifact':artifact,
+                 'entity_type':'sport_route', 'text_content':text,
+                 'suggested_value_json':{'expectedFact':{'entityType':'sport_route','displayName':'?',
+                    'sourcePageId':'page-1','sourceText':text,'extractionVersion':'worker-heuristic-v1',
+                    'tableKey':'routes','renderedTableRowIndex':index}}} for index in [2,6,2]]
+        with TemporaryDirectory() as directory, \
+             patch('climbing_ingest_worker.auto_patch.load_gap_evidence',return_value=rows), \
+             patch('climbing_ingest_worker.auto_patch.bind_fixture_source_context'), \
+             patch('climbing_ingest_worker.auto_patch.update_run'):
+            paths = export_fixtures(MagicMock(), make_patch_run(), Path(directory))
+            fixture = json.loads(paths[0].read_text())
+        self.assertEqual(len(fixture['evidence']), 3)
+        self.assertEqual([e['normalizedPayloadContains']['renderedTableRowIndex']
+                          for e in fixture['expected']['mustInclude']], [2,6])
+        self.assertEqual(len(fixture['expectedFacts']), 2)
+
     def test_route_fixture_uses_the_recorded_work_and_edition(self):
         document = "11111111-1111-4111-8111-111111111111"
         fixtures = [{"sourceDocumentId": document, "expected": {"mustInclude": [{"entityType": "sport_route"}]}}]
