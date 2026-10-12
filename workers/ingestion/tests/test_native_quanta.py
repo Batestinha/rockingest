@@ -14,14 +14,18 @@ from test_main import _CheckpointDatabase
 
 
 class NativeQuantaTests(unittest.TestCase):
-    def worker(self, stage, *, preparation=None, extraction=None, seconds=120, timeout=300):
+    def worker(self, stage, *, preparation=None, extraction=None, seconds=120, timeout=300, work_class='foreground'):
         self.now = 1000.0
         self.db = MagicMock()
         self.db.requeue_interrupted_jobs.return_value = []
         self.db.automation_allowed.return_value = True
         self.db.next_queued_job_id.return_value = None
+        self.db._workflow_claim = SimpleNamespace(progressed=False)
+        self.db.read_worker_runtime_settings.return_value = SimpleNamespace(
+            automation_safe_mode_enabled=False, automation_safe_mode_reason=None,
+            automation_max_host_load_1m=6, automation_min_available_memory_mb=1024)
         config = SimpleNamespace(database_url='postgres://isolated/test', storage_dir=Path('/tmp'),
-            run_once=True, work_job=stage, work_class='foreground', work_quantum_seconds=seconds,
+            run_once=True, work_job=stage, work_class=work_class, work_quantum_seconds=seconds,
             poll_interval_seconds=1)
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -33,6 +37,8 @@ class NativeQuantaTests(unittest.TestCase):
             ('main.heavy_job_lease', {'side_effect': lambda *a, **k: nullcontext(True)}),
             ('main.time.monotonic', {'side_effect': lambda: self.now}),
             ('capture_preparation.next_preparation', {'side_effect': preparation or (lambda db: None)}),
+            ('capture_preparation.next_input_deletion', {'return_value': None}),
+            ('main.next_computation', {'return_value': None}),
         ]:
             stack.enter_context(patch('climbing_ingest_worker.' + target, **options))
         stack.enter_context(patch.dict(os.environ, {'TOPOMARE_WORK_TIMEOUT_SECONDS': str(timeout)}))
@@ -89,6 +95,7 @@ class NativeQuantaTests(unittest.TestCase):
         def process(db, job, **kwargs):
             seen.append((job.run_id, kwargs))
             self.now += 25
+            db._workflow_claim.progressed = True
             return False
         emit = self.worker('rockingest-ingestion', extraction=process)
         self.db.next_queued_job_id.return_value = 'queued'
@@ -104,6 +111,7 @@ class NativeQuantaTests(unittest.TestCase):
         def process(db, job, **kwargs):
             seen.append(job.run_id)
             self.now += 25
+            db._workflow_claim.progressed = True
             return False
         emit = self.worker('rockingest-ingestion', extraction=process, timeout=120)
         self.db.next_queued_job_id.return_value = 'queued'
@@ -111,6 +119,53 @@ class NativeQuantaTests(unittest.TestCase):
         main.run_loop()
         self.assertEqual(seen, ['0', '1', '2'])
         emit.assert_called_once_with('progressed', 'extraction_checkpoint')
+
+    def test_saved_pdf_checkpoints_survive_a_later_pressure_pause(self):
+        saved = []
+        def process(db, job, **kwargs):
+            saved.append(job.run_id)
+            db._workflow_claim.progressed = True
+            self.now += 10
+            return False
+        emit = self.worker('rockingest-ingestion', extraction=process)
+        self.db.next_queued_job_id.return_value = 'queued'
+        self.db.claim_next_job.side_effect = [SimpleNamespace(run_id=str(i), original_filename=f'{i}.pdf') for i in range(5)]
+        with patch.object(main, 'automation_pause_reason', side_effect=[None] * 5 + ['Host load exceeded']):
+            main.run_loop()
+        self.assertEqual(saved, ['0', '1', '2', '3', '4'])
+        emit.assert_called_once_with('progressed', 'host_pressure')
+
+    def test_admission_without_a_committed_checkpoint_never_claims_progress(self):
+        emit = self.worker('rockingest-ingestion', extraction=lambda *a, **k: False)
+        self.db.next_queued_job_id.return_value = 'queued'
+        self.db.claim_next_job.return_value = SimpleNamespace(run_id='run', original_filename='guide.pdf')
+        main.run_loop()
+        self.db.claim_next_job.assert_called_once()
+        emit.assert_called_once_with('deferred', 'extraction_yielded')
+
+    def test_pressure_before_work_stays_deferred(self):
+        emit = self.worker('rockingest-ingestion')
+        with patch.object(main, 'automation_pause_reason', return_value='Host load exceeded'):
+            main.run_loop()
+        self.db.claim_next_job.assert_not_called()
+        emit.assert_called_once_with('deferred', 'host_pressure')
+
+    def test_saved_preparation_survives_a_later_pressure_pause(self):
+        emit = self.worker('rockingest-preparation', preparation=lambda db: 'capture')
+        with patch('climbing_ingest_worker.capture_preparation.process_preparation', return_value='progressed') as prepare, \
+                patch.object(main, 'automation_pause_reason', side_effect=[None, 'Host load exceeded']):
+            main.run_loop()
+        prepare.assert_called_once()
+        emit.assert_called_once_with('progressed', 'host_pressure')
+
+    def test_saved_presentation_survives_a_later_pressure_pause(self):
+        emit = self.worker('rockingest-evidence', work_class='background')
+        with patch('climbing_ingest_worker.page_presentation.next_presentation', return_value='page'), \
+                patch('climbing_ingest_worker.page_presentation.process_presentation', return_value='completed') as present, \
+                patch.object(main, 'automation_pause_reason', side_effect=[None, 'Host load exceeded']):
+            main.run_loop()
+        present.assert_called_once()
+        emit.assert_called_once_with('progressed', 'host_pressure')
 
     def test_later_pdf_source_uses_the_remaining_soft_quantum_and_original_hard_deadline(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,6 +264,15 @@ class NativeQuantaTests(unittest.TestCase):
         self.run_reviews()
         self.assertEqual(call.call_count, 2)
         emit.assert_called_once_with('failed', 'agent_invalid_response', None)
+
+    def test_review_progress_retains_a_later_provider_wait_and_retry(self):
+        retry = '2026-10-12T04:00:00Z'
+        actions = iter([{'action': 'review_unit_completed'},
+                        {'action': 'deferred', 'errorCode': 'agent_rate_limited', 'nextRetryAt': retry}])
+        call, emit = self.reviews(lambda *a, **k: next(actions))
+        self.run_reviews()
+        self.assertEqual(call.call_count, 2)
+        emit.assert_called_once_with('progressed', 'agent_rate_limited', retry)
 
 
 if __name__ == '__main__':

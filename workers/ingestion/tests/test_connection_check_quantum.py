@@ -72,7 +72,8 @@ class ConnectionCheckQuantumTest(unittest.TestCase):
                         result('deferred','agent_account_cooldown','2026-10-09T17:00:00Z')]:
             with self.subTest(blocked=blocked):
                 sequence=iter([blocked,result('completed'),result('idle')])
-                self.assertEqual(self.run_quantum(lambda **_:next(sequence)),blocked)
+                expected={**blocked,'outcome':'progressed'} if blocked['outcome']=='deferred' else blocked
+                self.assertEqual(self.run_quantum(lambda **_:next(sequence)),expected)
 
     def test_multiple_cooldowns_keep_the_earliest_retry_visible(self):
         earlier='2026-10-09T17:00:00Z'

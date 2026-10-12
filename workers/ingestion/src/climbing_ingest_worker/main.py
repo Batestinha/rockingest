@@ -408,6 +408,14 @@ def run_loop() -> None:
     presented_pages = 0
     prepared_items = 0
     extracted_items = 0
+    def report_result(outcome: str, reason: str) -> None:
+        # A later pause must not erase committed work from this allocation.
+        # Keep its reason visible while crediting actual service to the native
+        # scheduler; failed work is still reported by the exception path.
+        if outcome in {'idle', 'deferred'} and (presented_pages or prepared_items or extracted_items):
+            outcome = 'progressed'
+        emit_result(outcome, reason)
+
     batch_pdf = config.run_once and config.work_job == 'rockingest-ingestion'
     pdf_claim_deadline = None
     if batch_pdf:
@@ -421,7 +429,7 @@ def run_loop() -> None:
         # it at both limits discards useful time on every source rotation.
         if batch_pdf and extracted_items and (extracted_items >= 32 or
                 time.monotonic() >= pdf_claim_deadline):
-            emit_result('progressed', 'extraction_checkpoint')
+            report_result('progressed', 'extraction_checkpoint')
             return
         try:
             runtime_settings = db.read_worker_runtime_settings()
@@ -438,7 +446,7 @@ def run_loop() -> None:
                     logger.info("Worker automation paused: %s", pause_reason)
                     last_pause_reason = pause_reason
                 if config.run_once:
-                    emit_result('deferred','automation_paused' if runtime_settings.automation_safe_mode_enabled
+                    report_result('deferred','automation_paused' if runtime_settings.automation_safe_mode_enabled
                                 or pause_reason=='source_queue_suspended' else 'host_pressure')
                     return
                 time.sleep(config.poll_interval_seconds)
@@ -451,7 +459,7 @@ def run_loop() -> None:
                     if acquired:
                         delete_replaced_inputs(db, config.storage_dir)
                 if config.run_once:
-                    emit_result('progressed' if acquired else 'deferred',
+                    report_result('progressed' if acquired else 'deferred',
                                 'received_input_cleanup' if acquired else 'lease_busy')
                     return
                 if not acquired:
@@ -470,7 +478,7 @@ def run_loop() -> None:
                                 raise ValueError('Invalid native preparation execution timeout')
                             claim_window = config.work_quantum_seconds - 30
                             if prepared_items and elapsed >= claim_window:
-                                emit_result('progressed', 'preparation_quantum')
+                                report_result('progressed', 'preparation_quantum')
                                 return
                             preparation_seconds = max(1, int(config.work_quantum_seconds - elapsed))
                             preparation_deadline = quantum_started + timeout - 30
@@ -488,7 +496,7 @@ def run_loop() -> None:
                         claim_window = config.work_quantum_seconds - 30
                         if prepared_items < 32 and time.monotonic() - quantum_started < claim_window:
                             continue
-                    emit_result(result or 'idle' if acquired else 'deferred',
+                    report_result(result or 'idle' if acquired else 'deferred',
                                 'preparation_quantum' if acquired else 'lease_busy')
                     return
                 if not acquired:
@@ -502,7 +510,7 @@ def run_loop() -> None:
                         if acquired:
                             result = process_computation(db, kind, computation_id, storage_dir=config.storage_dir)
                     if config.run_once:
-                        emit_result('completed' if acquired and result.get('state')=='succeeded' else 'deferred',
+                        report_result('completed' if acquired and result.get('state')=='succeeded' else 'deferred',
                                     'evidence_computation' if acquired else 'lease_busy')
                         return
                     if not acquired:
@@ -528,9 +536,9 @@ def run_loop() -> None:
                                 # between pages without discarding the rest of it.
                                 if time.monotonic() - quantum_started < config.work_quantum_seconds:
                                     continue
-                                emit_result('progressed', 'evidence_presentation_checkpoint')
+                                report_result('progressed', 'evidence_presentation_checkpoint')
                                 return
-                            emit_result(result or 'idle' if acquired else 'deferred',
+                            report_result(result or 'idle' if acquired else 'deferred',
                                         'evidence_presentation' if acquired else 'lease_busy')
                             return
                         if not acquired:
@@ -538,7 +546,7 @@ def run_loop() -> None:
                         continue
                 if config.run_once:
                     logger.info("No queued ingestion jobs.")
-                    emit_result('completed' if presented_pages or prepared_items or extracted_items else 'idle',
+                    report_result('completed' if presented_pages or prepared_items or extracted_items else 'idle',
                                 'preparation_queue_drained' if prepared_items else
                                 'extraction_complete' if extracted_items else
                                 'evidence_presentation' if presented_pages else 'no_runnable_stage_work')
@@ -551,16 +559,22 @@ def run_loop() -> None:
                     job = db.claim_next_job(config.work_class, config.work_quantum_seconds + 180, source_kind)
                     if job is not None:
                         logger.info("Claimed ingestion run %s for %s", job.run_id, job.original_filename)
+                        owned = db._workflow_claim
                         completed = (process_job(db, job, quantum_started_at=quantum_started, rotate_sources=True)
                                      if batch_pdf else process_job(db, job))
+                        progressed = completed or bool(owned and owned.progressed)
                         if batch_pdf:
-                            extracted_items += 1
+                            if progressed:
+                                extracted_items += 1
+                            else:
+                                report_result('deferred', 'extraction_yielded')
+                                return
                         elif config.run_once:
-                            emit_result('completed' if completed else 'progressed',
+                            report_result('completed' if completed else 'progressed' if progressed else 'deferred',
                                         'extraction_complete' if completed else 'extraction_checkpoint')
             if not acquired or job is None:
                 if config.run_once:
-                    emit_result('deferred' if not acquired else 'idle','lease_busy' if not acquired else 'claim_lost')
+                    report_result('deferred' if not acquired else 'idle','lease_busy' if not acquired else 'claim_lost')
                     return
                 time.sleep(config.poll_interval_seconds)
                 continue
@@ -571,7 +585,7 @@ def run_loop() -> None:
                 db.yield_job(job)
             logger.info("Worker interrupted; durable work remains queued")
             if config.run_once:
-                emit_result('deferred','worker_interrupted')
+                report_result('deferred','worker_interrupted')
             return
         except Exception as error:
             if job is None:

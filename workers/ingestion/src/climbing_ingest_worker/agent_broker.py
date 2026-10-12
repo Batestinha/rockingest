@@ -415,6 +415,7 @@ def run_connection_checks() -> dict[str,Any]:
     deadline=time.monotonic()+quantum
     minimum_call_seconds=min(60,quantum//2)
     attempted=0
+    completed=0
     blocked=None
     drained=False
     # A finite item bound also protects against a continuously growing queue.
@@ -427,6 +428,8 @@ def run_connection_checks() -> dict[str,Any]:
             drained=True
             break
         attempted+=1
+        if result['outcome'] in {'completed','progressed'}:
+            completed+=1
         if result['outcome'] in {'failed','deferred'}:
             if blocked is None or result['outcome']=='failed' and blocked['outcome']!='failed':
                 blocked=result
@@ -435,7 +438,7 @@ def run_connection_checks() -> dict[str,Any]:
                 blocked={**blocked,'retryAt':min(retry_dates) if retry_dates else None}
     # Keep failed checks and cooldowns visible even when another account passed.
     if blocked is not None:
-        return blocked
+        return {**blocked,'outcome':'progressed'} if completed and blocked['outcome']=='deferred' else blocked
     if not attempted:
         return {'outcome':'idle','reason':'no_runnable_connection_check','retryAt':None}
     return {'outcome':'completed' if drained else 'progressed',

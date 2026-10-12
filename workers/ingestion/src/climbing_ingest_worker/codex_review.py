@@ -1880,6 +1880,8 @@ def auto_review_loop(
                 completed_items += 1
                 continue
             outcome='progressed' if action=='review_unit_completed' else 'completed' if action=='reviewed_pages' else 'idle' if action=='idle' else 'failed' if action=='failed' else 'deferred'
+            if outcome=='deferred' and completed_items:
+                outcome='progressed'
             emit_result('completed' if action=='idle' and completed_items else outcome,
                 'review_queue_drained' if action=='idle' and completed_items else result.get('errorCode') or action,
                 result.get('nextRetryAt'))

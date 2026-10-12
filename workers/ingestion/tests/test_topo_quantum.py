@@ -76,7 +76,7 @@ class TopoQuantumTests(unittest.TestCase):
                         (False, 'deferred', 'agent_rate_limited', '2026-10-10T01:00:00Z')])
         call, emit = self.quantum(lambda *a, **k: next(actions))
         self.assertEqual(call.call_count, 2)
-        emit.assert_called_once_with('deferred', 'agent_rate_limited', '2026-10-10T01:00:00Z')
+        emit.assert_called_once_with('progressed', 'agent_rate_limited', '2026-10-10T01:00:00Z')
 
     def test_staging_exhaustion_does_not_count_as_a_saved_pass(self):
         call, emit = self.quantum(lambda *a, **k: (True, 'deferred', 'work_quantum_complete', None))

@@ -799,6 +799,8 @@ def run_quantum(database_url: str) -> None:
             outcome, reason = 'completed', 'topo_queue_drained'
         elif outcome == 'deferred' and reason == 'work_quantum_complete' and completed:
             outcome, reason = 'progressed', 'topo_quantum_checkpoint'
+        elif outcome == 'deferred' and completed:
+            outcome = 'progressed'
         emit_result(outcome, reason, retry_at)
         return
 
