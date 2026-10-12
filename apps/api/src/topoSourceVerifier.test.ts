@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {evidenceHash} from './evidenceReviewStore.js';
-import {enumerateTopoUnits,extractTopoRecords,type TopoPage} from './topoRecords.js';
+import {automaticTopoIssues,enumerateTopoUnits,extractTopoRecords,independentlyVerifiedPageHashes,
+  verifyTopoRecords,type TopoPage} from './topoRecords.js';
 import {citedPrintedRouteLabelLinked,compareTopoPasses,planTopoDiscrepancyRetry,type TopoModelPass} from './topoSourceVerifier.js';
 
 const pageId='00000000-0000-4000-8000-000000000001';
@@ -36,6 +37,56 @@ const census=pass('source_census',{rows:routeUnits.map((unit,ordinal)=>({ordinal
   imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
 const input={units,records,pages:[page],passes:[extraction,census],sourceEvidenceSha256:evidenceHashValue,
   sourceSha256:sourceHash,runSha256:runHash,inventorySha256:inventoryHash,imageSha256ByPage:{[pageId]:imageHash}};
+
+function checkedPdf(page:TopoPage,headings:string[]){
+  const units=enumerateTopoUnits([page]),records=extractTopoRecords(units,[page]),inventorySha256=evidenceHash(units);
+  const imageRegions=[{regionKey:'page',decision:'no_route_labels',labels:[]}];
+  const outputs={extraction:{observations:records.map(record=>({sourceUnitKey:record.sourceUnitKey,
+    kind:record.kind,fields:record.fields})),imageRegions},source_census:{rows:[],headings,notes:[],imageRegions}};
+  const passes=(['extraction','source_census'] as const).map(kind=>{
+    const output_json={...(pass(kind,{}).output_json as Record<string,unknown>),inventorySha256,result:outputs[kind]};
+    return {...pass(kind,{}),inventory_sha256:inventorySha256,output_json,output_sha256:evidenceHash(output_json)};
+  });
+  const result=compareTopoPasses({...input,units,records,pages:[page],passes,inventorySha256});
+  const independentReceipt={issues:result.issues,inventorySha256,recordsSha256:evidenceHash(result.records)};
+  const receipt=verifyTopoRecords(units,result.records,{expectedPageCount:1,actualPageCount:1,
+    captureComplete:true,sourceReadable:true,pages:[page],independentSourceCheckPassed:!result.issues.length,
+    externalIssues:result.issues,assessedPageImages:result.assessments.filter(a=>a.decision!=='unresolved').map(a=>a.pageId),
+    verifiedPageRecordHashes:independentlyVerifiedPageHashes(units,result.records,independentReceipt)});
+  return {result,receipt,units,records};
+}
+
+test('independent PDF census retains a source-exact cover title without inventing a place',()=>{
+  const cover:TopoPage={id:pageId,pageNumber:1,artifact:{mediaType:'application/pdf',
+    textBlocks:[{text:'CLIMBING GUIDE\nTHE HEADLAND',regionId:'cover-title'}]}};
+  const valid=checkedPdf(cover,['CLIMBING GUIDE THE HEADLAND']);
+  assert.deepEqual(valid.result.issues,[]);
+  assert.equal(valid.records.length,0);
+  assert.deepEqual(automaticTopoIssues(valid.receipt),[]);
+  for(const headings of [['Invented Headland'],['CLIMBING GUIDE THE HEADLAND','CLIMBING GUIDE THE HEADLAND'],['THE HEADLAND']])
+    assert.ok(checkedPdf(cover,headings).result.issues.some(issue=>issue.code==='source_census_headings'));
+  const sector:TopoPage={...cover,artifact:{...(cover.artifact as object),nativeLayoutText:'SECTOR 1: HEADLAND'}};
+  assert.ok(checkedPdf(sector,['CLIMBING GUIDE THE HEADLAND']).result.issues.some(issue=>issue.code==='source_census_headings'));
+});
+
+test('adjudicated map names remain cited annotations after independent image checks',()=>{
+  const region={regionId:'map-place',cropSha256:'f'.repeat(64),role:'map_label',admittedText:'TOWN BY THE SEA',
+    boundingBox:{x:.1,y:.1,width:.2,height:.1},adjudication:{action:'ai_transcription',runtimeReviewId:pageId}};
+  const map:TopoPage={id:pageId,pageNumber:1,artifact:{mediaType:'application/pdf',ocrAdjudicationsComplete:true,
+    textBlocks:[{text:'ACCESS MAP'}],ocrRegionSet:{regions:[region]}}};
+  const valid=checkedPdf(map,[]);
+  assert.deepEqual(valid.result.issues,[]);
+  assert.deepEqual(automaticTopoIssues(valid.receipt),[]);
+  assert.equal(valid.records[0]!.fields.labelText,'TOWN BY THE SEA');
+  assert.equal(valid.records[0]!.fields.routeRecordKey,null);
+  const unchecked=verifyTopoRecords(valid.units,valid.records,{actualPageCount:1,captureComplete:true,
+    sourceReadable:true,pages:[map],independentSourceCheckPassed:false,assessedPageImages:[pageId]});
+  assert.ok(automaticTopoIssues(unchecked).some(issue=>issue.code==='unlinked_image_label'));
+  for(const change of [{role:'topo_label'},{adjudication:{}},{adjudication:{action:'uncertain',runtimeReviewId:pageId}}]){
+    const uncertain:TopoPage={...map,artifact:{...(map.artifact as object),ocrRegionSet:{regions:[{...region,...change}]}}};
+    assert.ok(automaticTopoIssues(checkedPdf(uncertain,[]).receipt).some(issue=>issue.code==='unlinked_image_label'));
+  }
+});
 
 test('one retry cycle directs both independent passes when the same page needs both',()=>{
   const secondPage='00000000-0000-4000-8000-000000000002';

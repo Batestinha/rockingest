@@ -46,6 +46,22 @@ export function independentlyVerifiedPageHashes(units:readonly SourceUnit[],reco
 
 function key(pageId: string, kind: string, locator: Json): string { return evidenceHash({pageId,kind,locator}); }
 function citation(unit: SourceUnit) { return {sourceUnitKey:unit.key,pageId:unit.pageId,sourceText:unit.rawText,locator:unit.locator}; }
+
+/** Map annotations retain their exact source citation; they do not identify a
+ * climbing route. Require the original region binding, not a model's assertion. */
+export function isMapAnnotation(unit:SourceUnit,page:TopoPage|undefined):boolean {
+  if(unit.kind!=='image_label'||!page||unit.pageId!==page.id||
+    obj(page.artifact).ocrAdjudicationsComplete!==true||
+    !/^[a-f0-9]{64}$/u.test(str(unit.locator.cropSha256)))return false;
+  const regions=arr(obj(obj(page.artifact).ocrRegionSet).regions).map(obj).filter(region=>
+    region.regionId===unit.locator.regionId);
+  return regions.length===1&&regions[0]!.role==='map_label'&&
+    /^[a-f0-9-]{36}$/u.test(str(obj(regions[0]!.adjudication).runtimeReviewId))&&
+    !['suppress','uncertain'].includes(str(obj(regions[0]!.adjudication).action))&&
+    regions[0]!.cropSha256===unit.locator.cropSha256&&
+    str(regions[0]!.admittedText)===unit.rawText&&
+    evidenceHash(regions[0]!.boundingBox??null)===evidenceHash(unit.locator.boundingBox??null);
+}
 function routeKind(type: string, style: string, url: string): TopoRecord['kind'] {
   if (/\b(?:boulder|bloco)\b/iu.test(`${type} ${style}`) || /\/boulder(?:\/|$)/u.test(url)) return 'boulder_problem';
   if (/\bmultipitch\b/iu.test(type)) return 'multipitch_route';
@@ -360,7 +376,7 @@ export function extractTopoRecords(units: readonly SourceUnit[], pages: readonly
         citations:{text:citation(unit),heading:citation(headingUnit??unit)},extraction:'deterministic'});
     }
     if(unit.kind==='image_label'&&unit.rawText.trim()) {
-      const matching=records.filter(record=>record.kind.endsWith('_route')||record.kind==='boulder_problem')
+      const matching=isMapAnnotation(unit,pageById.get(unit.pageId))?[]:records.filter(record=>record.kind.endsWith('_route')||record.kind==='boulder_problem')
         .filter(record=>norm(record.fields.label)===norm(unit.rawText)&&
           units.find(source=>source.key===record.sourceUnitKey)?.pageId===unit.pageId);
       const fields:Json={labelText:unit.rawText,routeRecordKey:matching.length===1?matching[0]!.key:null};
@@ -508,7 +524,9 @@ export function verifyTopoRecords(units: readonly SourceUnit[], records: readonl
   }
   for(const unit of units.filter(u=>u.kind==='image_label')) {
     const matches=records.filter(record=>record.sourceUnitKey===unit.key&&record.kind==='image_label');
-    if(matches.length!==1||!str(matches[0]?.fields.routeRecordKey))
+    const checkedMapAnnotation=isMapAnnotation(unit,input.pages.find(page=>page.id===unit.pageId))&&
+      input.verifiedPageRecordHashes?.[unit.pageId]===pageRecordsSha256(units,records,unit.pageId);
+    if(matches.length!==1||!str(matches[0]?.fields.routeRecordKey)&&!checkedMapAnnotation)
       issues.push({code:'unlinked_image_label',pageId:unit.pageId,sourceUnitKey:unit.key,
         message:'An image label is unreadable, unmatched, or ambiguous against route rows'});
   }

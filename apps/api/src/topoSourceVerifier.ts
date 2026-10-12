@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {evidenceHash} from './evidenceReviewStore.js';
-import {type SourceUnit,type TopoIssue,type TopoPage,type TopoRecord} from './topoRecords.js';
+import {isMapAnnotation,type SourceUnit,type TopoIssue,type TopoPage,type TopoRecord} from './topoRecords.js';
 import {matchesRenderedHtmlNote} from './topoHtmlText.js';
 import {WebSemanticSchema,verifyWebSemantics,type WebContextPassage} from './webSemantics.js';
 import {WEB_REVIEW_RECIPE,type WebSourceContext} from './webSourceContext.js';
@@ -92,6 +92,22 @@ function samePdfField(field:string,observed:unknown,printed:unknown):boolean {
 }
 function sameDisplayHeadings(observed:string[],printed:string[]):boolean {
   return same(observed.map(displayText),printed.map(displayText));
+}
+function samePdfHeadings(observed:string[],units:readonly SourceUnit[]):boolean {
+  const required=units.filter(unit=>unit.kind==='place_heading').map(unit=>unit.rawText);
+  const context=units.filter(unit=>unit.kind==='text_region'&&!unit.fieldHints?.noteKind&&
+    !unit.fieldHints?.sectionHeading&&!required.some(heading=>displayText(heading)===displayText(unit.rawText)));
+  const used=new Set<string>();let next=0;
+  for(const heading of observed){
+    if(heading===required[next]){next++;continue;}
+    // A cover title may already be retained as source text without claiming an
+    // area/sector entity. The independent census can identify that whole title;
+    // it cannot invent wording, repeat it, or replace a required place heading.
+    const matching=context.filter(unit=>displayText(unit.rawText)===displayText(heading));
+    if(matching.length!==1||used.has(matching[0]!.key))return false;
+    used.add(matching[0]!.key);
+  }
+  return next===required.length;
 }
 function sameDisplayNotes(observed:{heading:string;text:string}[],printed:{heading:string;text:string}[]):boolean {
   const normalized=(notes:typeof observed)=>notes.map(note=>({heading:displayText(note.heading),text:displayText(note.text)}));
@@ -315,7 +331,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
           `Source census omitted printed row ${ordinal+1}`,rows[ordinal]!.key));
       const headings=pageUnits.filter(unit=>unit.kind==='place_heading').map(unit=>unit.rawText);
       const webPage=(page.artifact as {source?:{kind?:string}})?.source?.kind==='web_snapshot';
-      if(!(webPage?sameDisplayHeadings(census.headings,headings):same(census.headings,headings)))
+      if(!(webPage?sameDisplayHeadings(census.headings,headings):samePdfHeadings(census.headings,pageUnits)))
         issues.push(issue('source_census_headings',page.id,'Printed headings differ from the independent census'));
       const noteRecords=records.filter(record=>['access_note','safety_note'].includes(record.kind)&&
         byUnit.get(record.sourceUnitKey)?.pageId===page.id);
@@ -356,7 +372,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         if(region.decision==='no_route_labels'&&region.labels.length)
           issues.push(issue('image_assessment_contradiction',page.id,'A no-label assessment contains labels',undefined,region.regionKey));
         if(region.decision==='no_route_labels'&&region.regionKey==='page'&&
-          pageUnits.some(unit=>unit.kind==='image_label'))
+          pageUnits.some(unit=>unit.kind==='image_label'&&!isMapAnnotation(unit,page)))
           issues.push(issue('image_assessment_contradiction',page.id,
             'A no-label page assessment contradicts cited source image labels',undefined,region.regionKey));
         const sourceAssetSha256=region.decision==='unlinked_labels'?

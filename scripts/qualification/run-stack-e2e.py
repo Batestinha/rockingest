@@ -119,11 +119,18 @@ class Stack:
         return subprocess.run(['docker', *args], check=True, **kwargs)
 
     def run(self, key, image, command, *, env=None, mounts=(), memory='768m', user=None,
-            network=None, timeout=300, check=True, input=None, detached=False, aliases=(), require_no_skips=False, source_code=True):
+            network=None, timeout=300, check=True, input=None, detached=False, aliases=(), require_no_skips=False, source_code=True,
+            capabilities=None, read_only=False):
         name = self.own('container', f'{self.name}-{key}')
         args = ['run', '--name', name, '--label', f'rockingest.qualification={self.name}',
                 '--network', network or self.name, '--memory', memory, '--memory-swap', memory, '--cpus', '1',
                 '--pids-limit', '256', '--security-opt', 'no-new-privileges:true', '--security-opt', 'label=disable']
+        if capabilities is not None:
+            args += ['--cap-drop', 'ALL']
+            for capability in capabilities:
+                args += ['--cap-add', capability]
+        if read_only:
+            args += ['--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777']
         if detached:
             args += ['-d']
         if input is not None:
@@ -460,6 +467,13 @@ class Stack:
                 'from climbing_ingest_worker.native_reasoning import registry; '
                 f'assert hashlib.sha256(Path("/app/providerRegistry.json").read_bytes()).hexdigest()=="{registry_sha}"; '
                 'assert registry()["profiles"]'], network='none', memory='192m', timeout=30)
+        self.run('candidate-workspace-boundary', self.args.automation_image,
+            ['node', '/candidate-workspace-boundary.mjs'],
+            mounts=[f'type=bind,src={source.resolve()}/tests/e2e/candidate_workspace_boundary.mjs,dst=/candidate-workspace-boundary.mjs,readonly',
+                    f'type=bind,src={source.resolve()}/tests/e2e/services/candidate_bridge_fixture.py,dst=/app/workers/ingestion/src/climbing_ingest_worker/agent_runtime.py,readonly'],
+            env={'ROCKINGEST_CANDIDATE_BRIDGE_QUALIFICATION':'1','CODEX_CHILD_UID':'62010','CODEX_CHILD_GID':'62010'},
+            capabilities=['CHOWN','DAC_READ_SEARCH','KILL','SETGID','SETUID'], read_only=True,
+            source_code=False, network='none', user='0:0', memory='256m', timeout=60)
         self.run('typecheck',self.args.tests_image,
             ['node','--max-old-space-size=1024','node_modules/typescript/bin/tsc','--project','apps/api/tsconfig.json','--noEmit','--incremental','false'],
             network='none',memory='1536m',timeout=120)

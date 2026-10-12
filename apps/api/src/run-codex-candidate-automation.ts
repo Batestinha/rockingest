@@ -1,16 +1,14 @@
+import {runCodexExec} from './candidateAgent.js';
 import {WorkflowClaim,peekWorkflow,withWorkflowClaim,workflowOutput,outsideWorkflow} from './workflow.js';
 import {executeTopoWorkflow} from './topoWorkflow.js';
 import {repairFactFeedback} from './factFeedbackRepair.js';
-import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { z } from "zod";
-import { CandidateEntityTypeSchema } from "@topomare/rockingest-core";
 import { recordCampaignEvent } from "./campaignEvents.js";
 import { pool, closeDb } from "./db.js";
-import { lockDocument } from "./documentReview.js";
 import { applyCodexAcceptanceCriteriaImport, exportCodexAcceptanceCriteriaContexts } from "./codexAcceptanceCriteria.js";
 import {
   CodexCandidateDecisionImportSchema,
@@ -22,21 +20,7 @@ import {
   enqueueEligibleCandidateReviewJobs
 } from "./codexCandidateReviewQueue.js";
 import { automationPauseReason } from "./automationSafety.js";
-import {
-  MAX_CODEX_OUTPUT_BYTES,
-  CANONICAL_CODEX_AUTH_FILE,
-  codexReviewExecCommand,
-  codexChildProcessOptions,
-  copyStorageFileIntoWorkspace,
-  createCodexHandoffFile,
-  prepareCodexWorkspace,
-  readCodexHandoffFile,
-  reclaimCodexTree,
-  runWithCodexChildBoundary,
-  stageCodexHome,
-  synchronizeRefreshedCodexAuth,
-  validateCodexAuthFile
-} from "./codexChildProcess.js";
+import { copyStorageFileIntoWorkspace } from "./codexChildProcess.js";
 import {
   type CodexJob,
   claimCodexJob,
@@ -54,7 +38,7 @@ import {
 } from "./codexJobQueue.js";
 import { acquireHeavyJobLease } from "./heavyJobLease.js";
 import { loadRuntimeSettings } from "./runtimeSettings.js";
-import {candidateCallBudget,candidateFailureAction,candidateWorkerOutcome,remainingCandidateBudget,runCandidateQuantum} from './candidateReviewQuantum.js';
+import {candidateCallBudget,candidateFailureAction,candidateWorkerOutcome,runCandidateQuantum} from './candidateReviewQuantum.js';
 
 interface ActiveCandidateDocument {
   campaignId: string | null;
@@ -344,47 +328,6 @@ async function stageCandidateReviewImages<T extends { candidates?: unknown }>(
   return { ...context, candidates: stagedCandidates };
 }
 
-async function runCodexExec(
-  config: CodexCandidateAutomationConfig,
-  promptInput: string | ((workspace: string) => Promise<string>),
-  attempt: {jobId:string;task:string}
-): Promise<string> {
-  const workspace = await mkdtemp(path.join(tmpdir(), "agent-candidates-"));
-  try {
-    delete config.lastAttempt;
-    const prompt = typeof promptInput === "string" ? promptInput : await promptInput(workspace);
-    await prepareCodexWorkspace(workspace, codexChildProcessOptions(), { writable: false });
-    const { readdir } = await import("node:fs/promises");
-    const images = (await readdir(workspace)).filter(name => /\.(png|jpe?g|webp)$/iu.test(name))
-      .map(name => path.join(workspace, name));
-    const timeoutSeconds=config.deadline===undefined?config.timeoutSeconds:remainingCandidateBudget(config.deadline);
-    const response = await new Promise<string>((resolve, reject) => {
-      const child = spawn("/app/.venv/bin/python", ["-m", "climbing_ingest_worker.agent_runtime"], {
-        stdio: ["pipe", "pipe", "pipe"], detached: true,
-        env: { ...process.env, PYTHONPATH: "/app/workers/ingestion/src" }
-      });
-      let output = "";
-      let errorCode = "";
-      const kill = () => { if(child.pid)try { process.kill(-child.pid, "SIGKILL"); } catch { /* Already reaped. */ } };
-      const timeout = setTimeout(() => { kill(); reject(new Error("agent_timeout")); }, (timeoutSeconds+30)*1000);
-      child.stdout.on("data", (chunk: Buffer) => {
-        output += chunk.toString();
-        if(Buffer.byteLength(output)>MAX_CODEX_OUTPUT_BYTES) { kill(); reject(new Error("agent_output_too_large")); }
-      });
-      child.stderr.on("data", (chunk: Buffer) => { errorCode = (errorCode+chunk.toString()).slice(-200); });
-      child.once("error", error => {clearTimeout(timeout);reject(error);});
-      child.once("close", code => {clearTimeout(timeout); if(code===0)resolve(output); else reject(new Error(
-        /^agent_[a-z_]+$|^subscription_rate_limited$/u.test(errorCode)?errorCode:"agent_execution_failed"));});
-      child.stdin.on("error", error=>{if((error as NodeJS.ErrnoException).code!=="EPIPE")reject(error);});
-      child.stdin.end(JSON.stringify({task:attempt.task,jobId:attempt.jobId,cwd:workspace,prompt,
-        images,timeoutSeconds}));
-    });
-    const result = z.object({text:z.string(),metadata:z.object({provider:z.string(),accessType:z.string(),
-      model:z.string(),connectionId:z.string().uuid(),callId:z.string().uuid(),settingsRevision:z.number()})}).passthrough().parse(JSON.parse(response));
-    config.lastAttempt=result.metadata;
-    return result.text;
-  } finally { await rm(workspace, {recursive:true,force:true}); }
-}
 
 async function runCriteriaOnce(
   config: CodexCandidateAutomationConfig,
