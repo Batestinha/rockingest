@@ -114,7 +114,7 @@ class PresentationJobTest(unittest.TestCase):
                     run_loop()
                 self.assertEqual(completed(),1 if expire or pause else 3)
                 emitted.assert_called_once_with(*(('progressed','evidence_presentation_checkpoint') if expire else
-                    ('deferred','host_pressure') if pause else ('completed','evidence_presentation')))
+                    ('progressed','host_pressure') if pause else ('completed','evidence_presentation')))
             if expire or pause:
                 with (patch('climbing_ingest_worker.main.get_config',return_value=config),
                       patch('climbing_ingest_worker.main.Database',return_value=runtime),
