@@ -47,6 +47,48 @@ class WebSnapshotStreamingTest(unittest.TestCase):
     def arguments(self, root: Path, source: Path) -> tuple:
         return (WEB_SNAPSHOT_MEDIA_TYPE, source, root / 'storage', 'document', 'run')
 
+    def test_capture_manifest_over_16_mib_still_resumes_individual_pages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = test_parsers.WebSnapshotParserTest()._write_snapshot(root)
+            with zipfile.ZipFile(source) as archive:
+                entries = {info.filename: archive.read(info) for info in archive.infolist()}
+            manifest = json.loads(entries['manifest.json'])
+            template = manifest['pages'][0]
+            manifest['pages'] = []
+            for number in range(1, 122):
+                page = copy.deepcopy(template)
+                page.update(pageNumber=number, pageKey=f'page-{number}')
+                page['textBlocks'].append({'blockKey': f'page-{number}:long-text',
+                    'kind': 'html_text', 'text': 'Retained capture text. ' * 8000})
+                manifest['pages'].append(page)
+            manifest['snapshotSha256'] = web_snapshot_evidence_sha256(manifest)
+            entries['manifest.json'] = json.dumps(manifest).encode()
+            self.assertGreater(len(entries['manifest.json']), 16 * 1024 * 1024)
+            with zipfile.ZipFile(source, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, data in entries.items():
+                    archive.writestr(name, data)
+            self.assertEqual(web_snapshot_page_count(source), 121)
+            first = list(iter_document_pages(*self.arguments(root, source), page_range=(1, 1)))
+            last = list(iter_document_pages(*self.arguments(root, source), page_range=(121, 121)))
+            self.assertEqual([page.page_number for page in first + last], [1, 121])
+            self.assertEqual(last[0].artifact['webSnapshot']['pageIndex'], 120)
+            self.assertEqual(last[0].text_content, first[0].text_content)
+            self.assertIn('Força na Verga', last[0].text_content)
+
+    def test_manifest_limit_rejects_before_reading_compressed_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = two_pages(root)
+            with zipfile.ZipFile(source) as archive:
+                size = archive.getinfo('manifest.json').file_size
+            with patch('climbing_ingest_worker.parsers.MAX_WEB_SNAPSHOT_MANIFEST_BYTES', size - 1), \
+                    patch.object(zipfile.ZipFile, 'open', side_effect=AssertionError('must not decompress')):
+                with self.assertRaisesRegex(ValueError, 'manifest is too large'):
+                    web_snapshot_page_count(source)
+                with self.assertRaisesRegex(ValueError, 'manifest is too large'):
+                    next(iter_document_pages(*self.arguments(root, source), page_range=(1, 1)))
+
     def test_first_page_is_available_before_second_page_bytes_are_read(self) -> None:
         from climbing_ingest_worker import parsers
         with tempfile.TemporaryDirectory() as tmp:

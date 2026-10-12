@@ -292,7 +292,11 @@ WEB_SNAPSHOT_MANIFEST_ENTRY = "manifest.json"
 MAX_WEB_SNAPSHOT_ENTRIES = 50_000
 MAX_WEB_SNAPSHOT_ENTRY_BYTES = 256 * 1024 * 1024
 MAX_WEB_SNAPSHOT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
-MAX_WEB_SNAPSHOT_MANIFEST_BYTES = 16 * 1024 * 1024
+# Capture includes source-bound text, tables and visual regions for every page.
+# A retained 121-page capture has a 21 MiB manifest; the old 16 MiB cap rejected
+# our own valid capture before resumable page extraction could begin. Keep a
+# separate bounded metadata allowance within the 768 MiB extraction worker.
+MAX_WEB_SNAPSHOT_MANIFEST_BYTES = 64 * 1024 * 1024
 MAX_WEB_TEXT_CHARS = 2_000_000
 WEB_TEXT_SEGMENT_CHARS = 50_000
 
