@@ -626,5 +626,9 @@
   "This run: {0} elapsed · {1} active": "Este processamento: {0} decorridos · {1} ativos",
   "Recorded pauses and downtime excluded: {0}": "Pausas e indisponibilidade registadas excluídas: {0}",
   "Extraction checkpoints": "Etapas de extração guardadas",
-  "Preparation checkpoints": "Etapas de preparação guardadas"
+  "Preparation checkpoints": "Etapas de preparação guardadas",
+  "Belongs to": "Pertence a",
+  "Source number": "Número na fonte",
+  "Entries in {0}": "Entradas em {0}",
+  "Context": "Contexto"
 }

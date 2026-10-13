@@ -67,7 +67,7 @@ def schedule_next(db, version_id):
     # The next unit joins its tail after the previous receipt has committed.
     db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
     for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset', 'locate']),
-                         ('extract', ['extract', 'correct', 'transcribe'])]:
+                         ('extract', ['extract', 'correct', 'verify', 'transcribe'])]:
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
                          AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',
@@ -75,12 +75,15 @@ def schedule_next(db, version_id):
             continue
         row = db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind=ANY(%s)
                             AND receipt IS NULL AND workflow_id IS NULL
-                            ORDER BY CASE WHEN kind='locate' THEN 0 ELSE 1 END,ordinal LIMIT 1''', (version_id, kinds)).fetchone()
+                            ORDER BY CASE WHEN kind IN ('locate','verify','correct') THEN 0 ELSE 1 END,ordinal LIMIT 1''', (version_id, kinds)).fetchone()
         if row:
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue=queue)
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
+    from .semantics import RECIPE
+    remaining += db.execute("SELECT count(*) AS n FROM pages WHERE version_id=%s AND text<>'' AND interpretation_recipe IS DISTINCT FROM %s",
+                            (version_id, RECIPE)).fetchone()['n']
     capture_remaining = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL",
                                    (version_id, ['capture', 'file', 'download', 'page', 'asset'])).fetchone()['n']
     db.execute('''UPDATE versions SET capture_closed=%s,

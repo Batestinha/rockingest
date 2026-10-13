@@ -1,0 +1,108 @@
+import json
+from pathlib import Path
+import unittest
+
+from rockingest_engine import semantics
+from rockingest_engine.db import uid
+
+
+def page(number):
+    return next(p for p in json.loads(Path(__file__).with_name('fixtures').joinpath('baia-context.json').read_text()) if p['number'] == number)
+
+
+def field(name, value, quote, number=12):
+    return dict(field=name, value=value, pageNumber=number, quote=quote, uncertain=False, note='')
+
+
+def entity(ref, kind, name, label, parent, quote, number=12, facts=()):
+    return dict(ref=ref, kind=kind, name=name, label=label, parentRef=parent,
+                citation=dict(pageNumber=number, quote=quote), facts=list(facts))
+
+
+def boulder_s():
+    text = page(12)['text']
+    logical = text[text.index('5. Logical'):text.index('6. Traseiro')].strip()
+    traseiro = text[text.index('6. Traseiro'):].strip()
+    return {'entities': [
+        entity('s', 'boulder', 'Boulder S', 'S', None, 'Boulder S'),
+        entity('five', 'problem', 'Logical Progression', '5', 's', logical, facts=[
+            field('grade', '6a+', logical), field('description', logical.split('**', 1)[1].strip(), logical)]),
+        entity('six', 'problem', 'Traseiro', '6', 's', traseiro, facts=[
+            field('grade', 'V', traseiro), field('description', traseiro.split('*', 1)[1].strip(), traseiro)])]}
+
+
+class MeaningTests(unittest.TestCase):
+    def test_boulder_s_contains_distinct_numbered_climbs_and_complete_qualification(self):
+        result = semantics.compile_graph(boulder_s(), page(12), uid())
+        boulder, logical, traseiro = result['entities']
+        self.assertEqual([e['kind'] for e in result['entities']], ['boulder', 'problem', 'problem'])
+        self.assertEqual([e['parent_key'] for e in (logical, traseiro)], [boulder['key'], boulder['key']])
+        self.assertEqual([e['label'] for e in (logical, traseiro)], ['5', '6'])
+        description = next(f for f in result['facts'] if f['subject_key'] == logical['key'] and f['field'] == 'description')
+        self.assertIn("start can't be done", description['value'])
+        self.assertIn('on the base.', description['value'])
+        relationship = next(f for f in result['facts'] if f['subject_key'] == logical['key'] and f['field'] == 'parent')
+        self.assertEqual(relationship['value']['subjectKey'], boulder['key'])
+        self.assertEqual(relationship['citation']['locator']['contextCitations'][-1]['sourceText'], 'Boulder S')
+        self.assertEqual(description['citation']['locator']['subject']['parent_key'], boulder['key'])
+
+    def test_continued_boulder_heading_keeps_identity_and_context_evidence(self):
+        previous = {'entities': [entity('s', 'boulder', 'Boulder S - Muro dos Fetiches', 'S', None,
+                                        'Boulder S - Muro dos Fetiches', number=11)]}
+        first = semantics.compile_graph(previous, page(11), uid())['entities'][0]
+        current = boulder_s()
+        current['entities'][0] = previous['entities'][0]
+        result = semantics.compile_graph(current, page(12), uid(), [page(11)])
+        self.assertEqual(result['entities'][0]['key'], first['key'])
+        relation = next(f for f in result['facts'] if f['field'] == 'parent')
+        self.assertEqual(relation['citation']['locator']['contextCitations'][-1]['pageNumber'], 11)
+
+    def test_same_name_different_printed_numbers_are_not_merged(self):
+        text = page(20)['text']
+        raw = {'entities': [entity('h', 'boulder', 'Boulder H’ - Hipertensão', 'H’', None, 'Boulder H’ - Hipertensão', number=20)]}
+        for label, end in [('5', '6. Impulso'), ('6', '7. Into')]:
+            quote = text[text.index(label + '. Impulso'):text.index(end)].strip()
+            raw['entities'].append(entity(label, 'problem', 'Impulso Cardíaco', label, 'h', quote, number=20,
+                                           facts=[field('description', quote.split('**', 1)[1].strip(), quote, number=20)]))
+        result = semantics.compile_graph(raw, page(20), uid())
+        children = [e for e in result['entities'] if e['kind'] == 'problem']
+        self.assertEqual(len({e['key'] for e in children}), 2)
+        self.assertEqual(children[0]['parent_key'], children[1]['parent_key'])
+
+    def test_unnamed_entry_has_identity_without_inventing_a_name_or_grade(self):
+        text = page(3)['text']
+        quote = text[text.index('1. xxxx'):text.index('2. xxx')].strip()
+        raw = {'entities': [entity('a', 'boulder', 'Boulder A', 'A', None, 'Boulder A', number=3),
+                            entity('one', 'problem', '', '1', 'a', quote, number=3)]}
+        result = semantics.compile_graph(raw, page(3), uid())
+        child = result['entities'][1]
+        self.assertEqual(child['name'], 'Problem 1')
+        self.assertEqual({f['field'] for f in result['facts'] if f['subject_key'] == child['key']}, {'source_label', 'parent'})
+        raw['entities'][1]['name'] = 'xxxx'
+        with self.assertRaisesRegex(ValueError, 'extraction_invalid_identity'):
+            semantics.compile_graph(raw, page(3), uid())
+
+    def test_dangling_cyclic_or_climb_as_parent_relationships_fail(self):
+        for parent in ['missing', 'five', 'six']:
+            raw = boulder_s()
+            raw['entities'][1]['parentRef'] = parent
+            with self.subTest(parent=parent), self.assertRaisesRegex(ValueError, 'extraction_invalid_(parent|containment)'):
+                semantics.compile_graph(raw, page(12), uid())
+
+    def test_grade_on_physical_boulder_is_not_reviewable(self):
+        raw = boulder_s()
+        raw['entities'][1]['kind'] = 'boulder'
+        raw['entities'][1]['parentRef'] = None
+        with self.assertRaisesRegex(ValueError, 'extraction_grade_on_container'):
+            semantics.compile_graph(raw, page(12), uid())
+
+    def test_changing_parent_changes_identity_and_the_bound_evidence(self):
+        first = semantics.compile_graph(boulder_s(), page(12), uid())
+        raw = boulder_s()
+        raw['entities'][1]['parentRef'] = None
+        second = semantics.compile_graph(raw, page(12), uid())
+        a = next(f for f in first['facts'] if f['subject_name'] == 'Logical Progression' and f['field'] == 'grade')
+        b = next(f for f in second['facts'] if f['subject_name'] == 'Logical Progression' and f['field'] == 'grade')
+        self.assertNotEqual(a['subject_key'], b['subject_key'])
+        self.assertNotEqual(a['evidence_sha256'], b['evidence_sha256'])
+        self.assertNotEqual(a['fact_sha256'], b['fact_sha256'])

@@ -124,6 +124,57 @@ def normalized_offsets(text):
     return ''.join(chars), offsets
 
 
+def rotate(bounds, rotation):
+    x, y, w, h = (bounds[k] for k in ('x', 'y', 'width', 'height'))
+    if rotation == 90:
+        return dict(x=1-y-h, y=x, width=h, height=w)
+    if rotation == 180:
+        return dict(x=1-x-w, y=1-y-h, width=w, height=h)
+    if rotation == 270:
+        return dict(x=y, y=1-x-w, width=h, height=w)
+    return bounds
+
+
+def line_boxes(spans, width, height):
+    """Join adjacent words on one baseline; put the outline outside the ink.
+
+    Work in the text's upright coordinates so quarter-turned PDF text gets the
+    same line grouping and font-relative padding as ordinary text. Wide column
+    gaps and separate lines are never joined into a large rectangle.
+    """
+    groups = []
+    for span in spans:
+        rotation = span.get('rotation', 0)
+        w, h = (height, width) if rotation in (90, 270) else (width, height)
+        b = rotate(span['box'], rotation)
+        em = span.get('textHeight') or b['height']*h
+        previous = groups[-1] if groups else None
+        if previous and previous['rotation'] == rotation:
+            p = previous['last']
+            same_line = abs((b['y']+b['height']/2)-(p['y']+p['height']/2))*h <= max(em, previous['em'])*.4
+            gap = (b['x']-p['x']-p['width'])*w
+            if same_line and -.3*em <= gap <= 1.4*em:
+                previous.update(bounds=union([previous['bounds'], b]), last=b, em=max(previous['em'], em))
+                continue
+        groups.append(dict(bounds=b, last=b, rotation=rotation, em=em, width=w, height=h))
+    blocks = []
+    for group in groups:
+        b = group['bounds']
+        px, py = max(1.5, .16*group['em'])/group['width'], max(1.5, .24*group['em'])/group['height']
+        padded = box([(b['x']-px, b['y']-py), (b['x']+b['width']+px, b['y']+b['height']+py)])
+        previous = blocks[-1] if blocks else None
+        if previous and previous['rotation'] == group['rotation']:
+            p = previous['box']
+            overlap = min(p['x']+p['width'], padded['x']+padded['width'])-max(p['x'], padded['x'])
+            # Adjacent padded lines can overlap. One outline around their
+            # passage avoids putting either line's border through its neighbour.
+            if p['y'] <= padded['y'] <= p['y']+p['height']+2/group['height'] and overlap >= .3*min(p['width'],padded['width']):
+                previous['box'] = union([p, padded])
+                continue
+        blocks.append({'box': padded, 'rotation': group['rotation']})
+    return [rotate(b['box'], (-b['rotation']) % 360) for b in blocks]
+
+
 def locate(citation, page):
     result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': [], 'order': [1, 0]}
     layout = page.get('geometry') or {}
@@ -133,12 +184,13 @@ def locate(citation, page):
     for layer in layout.get('layers', []):
         text, offsets = normalized_offsets(layer['text'])
         start = text.find(quote) if quote else -1
-        boxes = []
-        while start >= 0 and len(boxes) < 2048:
+        spans = []
+        while start >= 0 and len(spans) < 2048:
             lower, upper = offsets[start], offsets[start+len(quote)-1]+1
-            boxes.extend(s['box'] for s in layer['spans'] if s['end'] > lower and s['start'] < upper)
+            spans.extend(s for s in layer['spans'] if s['end'] > lower and s['start'] < upper)
             start = text.find(quote, start+len(quote))
-        if boxes:
+        if spans:
+            boxes = line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
             result['boxes'] = boxes
             result['order'] = [boxes[0]['y'], boxes[0]['x']]
             break

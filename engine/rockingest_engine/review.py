@@ -98,7 +98,8 @@ def commit(db, actor, source_id, request_id, authorization):
             feedback_id = stable_id(request_id, str(fact['id']), 'feedback')
             db.execute('INSERT INTO feedback(id,version_id,actor_id,prompt,targets) VALUES(%s,%s,%s,%s,%s)',
                        (feedback_id, version['id'], actor, prompt, Jsonb([str(fact['id'])])))
-            add_unit(db, version['id'], 'correct', feedback_id, {'pageId': str(fact['page_id']), 'feedbackId': feedback_id,
+            context = db.execute('SELECT input FROM units WHERE id=%s', (fact['unit_id'],)).fetchone()['input']
+            add_unit(db, version['id'], 'correct', feedback_id, {**context, 'pageId': str(fact['page_id']), 'feedbackId': feedback_id,
                                                               'feedback': prompt, 'targetIds': [str(fact['id'])]})
     db.execute("UPDATE decision_requests SET state='committed',authorization_id=%s WHERE id=%s",
                (authorization['id'] if authorization else None, request_id))

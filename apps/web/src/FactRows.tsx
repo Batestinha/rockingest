@@ -14,7 +14,7 @@ function FactText({fact}:{fact:ReviewFact}){
   const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
   const long=text.length>180||text.split('\n').length>3;
   return <div className="fact-readable-value">
-    <div className={long&&!expanded?'fact-preview':''}>{fact.value!==null&&typeof fact.value==='object'&&!Array.isArray(fact.value)?
+    <div className={long&&!expanded?'fact-preview':''}>{fact.value!==null&&typeof fact.value==='object'&&!Array.isArray(fact.value)&&!('subjectKey' in fact.value)?
       <dl>{Object.entries(fact.value as Record<string,unknown>).map(([key,value])=><div key={key}><dt>{fieldLabel(key)}</dt><dd>{valueText(value)}</dd></div>)}</dl>:
       Array.isArray(fact.value)?<ul>{fact.value.map((value,index)=><li key={index}>{valueText(value)}</li>)}</ul>:text}</div>
     {long?<Button type="link" size="small" aria-expanded={expanded} onClick={event=>{event.stopPropagation();setExpanded(!expanded);}}>{t(expanded?'Show less':'Read more')}</Button>:null}
@@ -48,14 +48,17 @@ export function FactRows(props:Props){
         <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{valueText(variant.value)}</Typography.Paragraph></div>)}</details>:null}
     </div>;
   };
-  return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{subjects.map(subject=>{
+  const included=new Set(subjects.map(subject=>subject.key));
+  const renderSubject=(subject:SourceFactSubject,ancestors=new Set<string>()):React.ReactNode=>{
+    if(ancestors.has(subject.key))return null;
+    const children=subjects.filter(child=>child.parentKey===subject.key);
     const title=subjectTitle(subject),fields=rowFields(subject),keys=subject.facts.filter(reviewable).map(f=>f.key),checked=keys.filter(key=>selected.includes(key)).length;
     const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)).length;
     const identity=subject.facts.find(f=>['name','heading','label'].includes(f.field)&&String(f.value)===title&&f.ready&&!f.uncertain&&!f.removed&&!Object.hasOwn(f,'previousValue')&&!f.verificationNote&&['pending','approved'].includes(f.decision));
     const identityRef=identity?`${subject.rowNumber}${workspace.columns?.find(c=>c.field===identity.field)?.letter??''}`:'';
     const identityItems=identity?[...(canReview&&reviewable(identity)?[{key:'edit',label:t('Edit'),onClick:()=>onEdit(subject,identity)}]:[]),
       ...(identity.approval?[{key:'history',label:<a href={`?view=source&source=${workspace.sourceId}&document=${identity.approval.documentId}`}>{t('Approval history')}</a>}]:[])]:[];
-    return <article key={subject.key} role="listitem" className={`adaptive-fact-row ${props.activeRow===subject.key?'active-row':''}`} data-row-number={subject.rowNumber} onClick={event=>{if(!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
+    return <article key={subject.key} role="listitem" className={`adaptive-fact-row ${props.activeRow===subject.key?'active-row':''}`} data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber} onClick={event=>{if((event.target as HTMLElement).closest('article')===event.currentTarget&&!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
       <div className="adaptive-row-heading">
         {canReview?<Checkbox aria-label={t('Select facts for {0}',title)} checked={keys.length>0&&checked===keys.length} indeterminate={checked>0&&checked<keys.length} disabled={busy||!keys.length}
           onChange={event=>onSelect(keys,event.target.checked)}/>:null}
@@ -66,12 +69,15 @@ export function FactRows(props:Props){
           <Button type="text" aria-label={t('Show evidence for {0}',identityRef)} title={`${t(fieldLabel(identity.field))}: ${title}`} onClick={()=>onFocus(subject,identity)}><span className="fact-reference">{identityRef}</span></Button>
           {identityItems.length?<Dropdown menu={{items:identityItems}} trigger={['click']}><Button type="text" aria-label={t('Actions for {0}',identityRef)} icon={<Ellipsis size={16}/>}/></Dropdown>:null}
         </div>:null}
-        <span className="row-review-count">{pending?t('{0} need review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('Reviewed')}</span>
+        <span className="row-review-count">{!subject.facts.length?t('Context'):pending?t('{0} need review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('Reviewed')}</span>
       </div>
-      <div className="adaptive-row-context">{t(fieldLabel(subject.kind))} · {subject.section}</div>
+      <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}</div>
       <div className="adaptive-fields">{fields.primary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact))}{open?fields.secondary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact)):null}</div>
       {fields.secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
         {open?t('Fewer fields'):t('More fields ({0})',fields.secondary.length)}</Button>:null}
+      {children.length?<div className="adaptive-fact-children" role="list" aria-label={t('Entries in {0}',title)}>
+        {children.map(child=>renderSubject(child,new Set([...ancestors,subject.key])))}</div>:null}
     </article>;
-  })}</div>;
+  };
+  return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{subjects.filter(s=>!s.parentKey||!included.has(s.parentKey)).map(subject=>renderSubject(subject))}</div>;
 }

@@ -3,6 +3,7 @@ from datetime import datetime, timezone, timedelta
 
 from .db import digest
 from .locations import locate
+from .semantics import RECIPE
 
 
 def iso(value):
@@ -18,9 +19,10 @@ def column_letter(index):
 
 
 def source_row(db, source, version):
-    units = db.execute('SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id FROM units WHERE version_id=%s', (version['id'],)).fetchall()
+    units = db.execute("SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
-        count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending
+        count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,
+        count(*) FILTER(WHERE NOT f.ready) AS unverified
         FROM facts f LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id
             ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
@@ -28,21 +30,22 @@ def source_row(db, source, version):
     pages = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s', (version['id'],)).fetchone()['n']
     presented = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s AND (image_blob IS NULL OR geometry IS NOT NULL)', (version['id'],)).fetchone()['n']
     capture = [unit for unit in units if unit['kind'] in ('page', 'capture', 'asset')]
-    extraction = [unit for unit in units if unit['kind'] in ('extract', 'correct', 'transcribe')]
+    extraction = [unit for unit in units if unit['kind'] == 'transcribe' or unit['kind'] in ('extract', 'correct') and unit['recipe'] == RECIPE]
+    verification = [unit for unit in units if unit['kind'] == 'verify']
     completed = sum(unit['receipt'] is not None for unit in extraction)
     errors = [unit for unit in units if unit['error_code']]
     pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')", (version['id'],)).fetchone()['n']
-    awaiting_source = counts['pending'] if version['sha256'] is None else 0
+    awaiting_source = counts['pending'] if version['sha256'] is None else counts['unverified']
     counts['pending'] -= awaiting_source
     complete = version['complete_at'] is not None and pending_deliveries == 0
     activity = ('Automated processing complete' if complete else 'Delivering approved facts to RockDB' if pending_deliveries else errors[0]['error_code'].replace('_', ' ') if errors else
-                'Capturing source' if not version['capture_closed'] else 'Extracting cited facts')
+                'Capturing source' if not version['capture_closed'] else 'Checking source meaning and relationships')
     progress = {
         'capture': {'state': 'complete' if version['capture_closed'] else 'capturing', 'pages': pages,
                     'totalPages': pages if version['capture_closed'] else len(capture) if source['kind'] == 'file' else None,
                     'discoveredPages': max(pages, len(capture)), 'bytesReceived': None},
         'extraction': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
-        'verification': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
+        'verification': {'completed': sum(unit['receipt'] is not None for unit in verification), 'total': len(verification) if complete else None},
         'presentation': {'completed': presented, 'total': pages if version['capture_closed'] else None},
         'facts': {'ready': counts['pending'], 'awaitingVerification': awaiting_source, 'reviewed': counts['total'] - counts['pending'] - awaiting_source},
         'automatedComplete': complete, 'activity': activity, 'lastProgressAt': iso(version['updated_at']),
@@ -82,9 +85,10 @@ def overview(db, q='', offset=0):
 
 
 def fact_rows(db, version_id):
-    return db.execute('''SELECT f.*, d.id AS decision_id,
+    return db.execute('''SELECT f.*, e.parent_key,e.source_label,e.name AS entity_name, d.id AS decision_id,
         CASE WHEN d.decision='approved' AND delivery.state='revoked' THEN NULL ELSE d.decision END AS decision,d.actor_id,d.value AS decision_value,
         original.version_id AS approval_version_id,d.fact_sha256 AS approved_fact_sha256,d.evidence_sha256 AS approved_evidence_sha256 FROM facts f
+        LEFT JOIN entities e ON e.key=f.subject_key
         LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         LEFT JOIN facts original ON original.id=d.fact_id
@@ -102,36 +106,59 @@ def workspace(db, source_id, version_id=None):
     base = source_row(db, source, version)
     subjects = OrderedDict()
     facts = fact_rows(db, version['id'])
+    entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
+    cited_ids = {str(fact['page_id']) for fact in facts}
+    cited_ids.update(c['pageId'] for fact in facts for c in fact['citation']['locator'].get('contextCitations', []))
+    cited_ids.update(e['citation']['pageId'] for e in entities.values())
     pages = db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry FROM pages WHERE version_id=%s OR id=ANY(%s::uuid[]) ORDER BY number',
-                       (version['id'], list({str(fact['page_id']) for fact in facts}))).fetchall()
+                       (version['id'], list(cited_ids))).fetchall()
     by_id = {str(page['id']): page for page in pages}
     for fact in facts:
         key = fact['subject_key']
-        subject = subjects.setdefault(key, {'key': key, 'kind': fact['subject_kind'], 'name': fact['subject_name'],
+        subject = subjects.setdefault(key, {'key': key, 'kind': fact['subject_kind'], 'name': fact['entity_name'] or fact['subject_name'],
                                            'section': fact['subject_kind'], 'facts': [], 'ready': True, 'waitingReason': None})
+        if fact['entity_name'] is not None:
+            subject.update(parentKey=fact['parent_key'], sourceLabel=fact['source_label'])
         approval = {'id': str(fact['decision_id']), 'actorUserId': str(fact['actor_id']), 'documentId': str(fact['approval_version_id']),
                     'factSha256': fact['approved_fact_sha256'], 'evidenceSha256': fact['approved_evidence_sha256'], 'kind': 'fact_decision'} if fact['decision'] == 'approved' else None
         subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
-                                'sourceLocations': [locate(fact['citation'], by_id[str(fact['page_id'])])],
+                                'sourceLocations': [locate(cite, by_id[cite['pageId']]) for cite in
+                                    [fact['citation'], *fact['citation']['locator'].get('contextCitations', [])]
+                                    if cite['pageId'] in by_id and (cite is fact['citation'] or fact['field'] == 'parent')],
+                                'supportingCitations': fact['citation']['locator'].get('contextCitations', []),
                                 'reviewerUserId': str(fact['actor_id']) if fact['actor_id'] else None, 'approval': approval,
                                 'removed': fact['removed'], 'verificationNote': fact['verification_note'], 'uncertain': fact['uncertain'],
                                 'ready': fact['ready'] and version['sha256'] is not None})
+    for key in list(subjects):
+        ancestor = subjects[key].get('parentKey')
+        while ancestor and ancestor not in subjects:
+            entity = entities[ancestor]
+            subjects[ancestor] = {'key': ancestor, 'kind': entity['kind'], 'name': entity['name'], 'section': entity['kind'],
+                                 'parentKey': entity['parent_key'], 'sourceLabel': entity['source_label'], 'facts': [],
+                                 'ready': True, 'waitingReason': None}
+            ancestor = entity['parent_key']
     versions = db.execute('SELECT * FROM versions WHERE source_id=%s ORDER BY number DESC', (source_id,)).fetchall()
     feedback = db.execute('SELECT * FROM feedback WHERE version_id=%s ORDER BY created_at DESC', (version['id'],)).fetchall()
     deliveries = db.execute('SELECT * FROM deliveries WHERE version_id=%s ORDER BY id', (version['id'],)).fetchall()
-    ordered_subjects = sorted(subjects.values(), key=lambda subject: (
-        min(fact['citation']['pageNumber'] for fact in subject['facts']), subject['name'].casefold(), subject['key']))
+    def position(subject):
+        from .semantics import normalize
+        citations = [fact['citation'] for fact in subject['facts']] or [entities[subject['key']]['citation']]
+        positions = [(c['pageNumber'], normalize(by_id[c['pageId']]['text']).find(normalize(c['sourceText']))) for c in citations]
+        return (*min(positions), subject['key'])
+    ordered_subjects = sorted(subjects.values(), key=position)
     for number, subject in enumerate(ordered_subjects, 1):
         subject['rowNumber'] = number
     fields = sorted({row['field'] for row in facts})
-    preferred = ['name', 'grade', 'description', 'height', 'latitude', 'longitude', 'access', 'hazard']
+    preferred = ['name', 'source_label', 'parent', 'grade', 'description', 'height', 'latitude', 'longitude', 'access', 'hazard']
     fields = ['$subject', *[field for field in preferred if field in fields], *[field for field in fields if field not in preferred]]
     groups = {}
     if source['kind'] == 'web':
         groups = {str(page['id']): {'key': str(page['id']), 'title': page['title'], 'pageIds': [str(page['id'])], 'order': page['number']} for page in pages}
         for subject in ordered_subjects:
             locations = sorted(subject['facts'], key=lambda fact: fact['citation']['pageNumber'])
+            if not locations:
+                continue
             subject['groupKey'] = locations[0]['citation']['pageId']
             group = groups[subject['groupKey']]
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))

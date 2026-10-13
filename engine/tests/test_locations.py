@@ -22,7 +22,7 @@ def pdf_fixture(rotation=0):
 
 class LocationTests(unittest.TestCase):
     def assert_ink_under_boxes(self, page, located):
-        self.assertEqual(len(located['boxes']), 2)
+        self.assertEqual(len(located['boxes']), 1)
         with Image.open(blobs.path(page['image_blob'])) as image:
             for bounds in located['boxes']:
                 x, y, w, h = [bounds[k] for k in ('x','y','width','height')]
@@ -57,3 +57,30 @@ class LocationTests(unittest.TestCase):
             {'start': 11, 'end': 14, 'box': {'x': .1, 'y': .2, 'width': .1, 'height': .02}, 'rotation': 0, 'textHeight': 12},
             {'start': 15, 'end': 28, 'box': {'x': .1, 'y': .4, 'width': .1, 'height': .02}, 'rotation': 0, 'textHeight': 12}]}
         self.assertEqual(len(self.locate({'image_blob':'a'*64,'geometry':locations.geometry([layer],'a'*64)})['boxes']), 3)
+
+    def test_line_outline_has_clearance_around_every_glyph_at_all_rotations(self):
+        for rotation in (0, 90, 180, 270):
+            page = capture.render_page(blobs.put(pdf_fixture(rotation)), 'application/pdf', 1)
+            located = self.locate(page)['boxes']
+            self.assertEqual(len(located), 1)
+            outline = located[0]
+            for span in page['geometry']['layers'][0]['spans']:
+                ink = span['box']
+                self.assertLess(outline['x'], ink['x'])
+                self.assertLess(outline['y'], ink['y'])
+                self.assertGreater(outline['x']+outline['width'], ink['x']+ink['width'])
+                self.assertGreater(outline['y']+outline['height'], ink['y']+ink['height'])
+
+    def test_columns_and_separate_lines_do_not_merge(self):
+        spans = [dict(box=dict(x=x,y=y,width=.1,height=.02),rotation=0,textHeight=20)
+                 for x,y in ((.1,.1),(.5,.1),(.1,.15))]
+        boxes = locations.line_boxes(spans, 1000, 1000)
+        self.assertEqual(len(boxes), 3)
+
+    def test_adjacent_padded_lines_share_one_outline_instead_of_crossing_neighbouring_text(self):
+        spans = [dict(box=dict(x=.5,y=y,width=w,height=.012),rotation=0,textHeight=16)
+                 for y,w in ((.2,.3),(.216,.28),(.232,.1))]
+        boxes = locations.line_boxes(spans,1000,1000)
+        self.assertEqual(len(boxes),1)
+        self.assertLess(boxes[0]['y'],.2)
+        self.assertGreater(boxes[0]['y']+boxes[0]['height'],.244)

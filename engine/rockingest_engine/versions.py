@@ -6,7 +6,24 @@ only after every capture and extraction unit for the new version has a receipt.
 from psycopg.types.json import Jsonb
 from .db import digest, stable_id
 
-SAFETY = {'access', 'closure', 'approach', 'parking', 'hazard', 'protection', 'bolts'}
+SAFETY = {'access', 'closure', 'approach', 'parking', 'hazard', 'protection', 'bolts', 'parent'}
+
+
+def identity(fact):
+    return fact['citation'].get('locator', {}).get('subject', {}).get('path') or [fact['subject_kind'], fact['subject_name'].casefold()]
+
+
+def copy_entity(db, key, version_id):
+    previous = db.execute('SELECT * FROM entities WHERE key=%s', (key,)).fetchone()
+    if previous is None:
+        return None
+    parent = copy_entity(db, previous['parent_key'], version_id) if previous['parent_key'] else None
+    current_key = stable_id(version_id, 'entity', *previous['identity_path'])
+    db.execute('''INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+        (current_key, version_id, previous['kind'], previous['name'], previous['source_label'], parent,
+         Jsonb(previous['identity_path']), Jsonb(previous['citation'])))
+    return current_key
 
 
 def reconcile(db, version):
@@ -19,8 +36,7 @@ def reconcile(db, version):
         WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed''', (prior['id'],)).fetchall()
     current = db.execute('SELECT * FROM facts WHERE version_id=%s AND NOT superseded AND NOT removed', (version['id'],)).fetchall()
     for previous in old:
-        candidates = [fact for fact in current if fact['subject_name'].casefold() == previous['subject_name'].casefold()
-                      and fact['subject_kind'] == previous['subject_kind'] and fact['field'] == previous['field']]
+        candidates = [fact for fact in current if identity(fact) == identity(previous) and fact['field'] == previous['field']]
         for fact in candidates:
             if previous['approval_id'] and not previous['uncertain'] and not fact['uncertain'] and fact['field'] not in SAFETY \
                     and fact['value'] == previous['value'] and fact['citation']['sourceText'] == previous['citation']['sourceText'] \
@@ -32,7 +48,7 @@ def reconcile(db, version):
         if candidates or not previous['approval_id']:
             continue
         key = stable_id(version['id'], 'removed', previous['id'])
-        subject_key = stable_id(version['id'], previous['subject_kind'], previous['subject_name'].casefold())
+        subject_key = copy_entity(db, previous['subject_key'], version['id']) or stable_id(version['id'], previous['subject_kind'], previous['subject_name'].casefold())
         # Original citation proves what was previously stated. The fully closed
         # new version proves the comparison was not made from a partial crawl.
         citation = {**previous['citation'], 'locator': {**previous['citation']['locator'],
@@ -40,9 +56,9 @@ def reconcile(db, version):
         evidence_sha = digest(citation)
         citation['evidenceSha256'] = evidence_sha
         db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,
-            citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready,removed)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,%s,true,true) ON CONFLICT DO NOTHING''',
+            citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready,removed,recipe)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,%s,true,true,%s) ON CONFLICT DO NOTHING''',
             (key, version['id'], previous['page_id'], previous['unit_id'], subject_key, previous['subject_kind'],
              previous['subject_name'], previous['field'], Jsonb(previous['value']), Jsonb(citation),
              digest({'removed': True, 'value': previous['value'], 'evidenceSha256': evidence_sha}), evidence_sha,
-             'Not found in the completely captured and processed new version. Review this removal against the original citation.'))
+             'Not found in the completely captured and processed new version. Review this removal against the original citation.', previous['recipe']))

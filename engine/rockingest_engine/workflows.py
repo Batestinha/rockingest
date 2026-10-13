@@ -6,7 +6,7 @@ import os
 from dbos import DBOS
 from psycopg.types.json import Jsonb
 
-from . import blobs, capture, extract, locations
+from . import blobs, capture, extract, locations, semantics
 from .db import connect, canonical, digest, uid, stable_id, add_unit, enqueue, schedule_next
 
 
@@ -16,6 +16,32 @@ def pdf_link(db, source_id, version_id, url, label, referrer):
                   ON CONFLICT(source_id,url) DO NOTHING''', (pdf_id, source_id, url, label[:500]))
     db.execute('''INSERT INTO pdf_referrers(pdf_id,version_id,page_url,label) VALUES(%s,%s,%s,%s)
                   ON CONFLICT DO NOTHING''', (pdf_id, version_id, referrer, label[:500]))
+
+
+def interpret_page(db, page):
+    version = db.execute('SELECT media_type,capture_closed FROM versions WHERE id=%s', (page['version_id'],)).fetchone()
+    if version['media_type'] == 'application/pdf' and not version['capture_closed']:
+        return  # The controller interprets complete pages with adjacent context.
+    context = db.execute('''SELECT p.* FROM pages p WHERE p.version_id=%s AND p.number<>%s
+        AND %s='application/pdf' AND (p.number=1 OR p.number BETWEEN %s AND %s)
+        ORDER BY p.number''', (page['version_id'], page['number'], version['media_type'], page['number']-2, page['number']+1)).fetchall()
+    if page.get('url') and page.get('image_blob'):
+        original = db.execute('SELECT input FROM units WHERE id=%s', (page['unit_id'],)).fetchone()
+        referrer = original['input'].get('referrer')
+        if referrer:
+            context = db.execute('SELECT * FROM pages WHERE version_id=%s AND url=%s', (page['version_id'], referrer)).fetchall()
+    context = [{k: str(p[k]) if k in ('id', 'version_id') else p[k]
+                for k in ('id', 'version_id', 'number', 'text', 'title', 'url', 'sha256', 'image_blob')} for p in context]
+    structure = ''
+    if page.get('url') and page.get('image_blob') is None:
+        from bs4 import BeautifulSoup
+        document = BeautifulSoup(blobs.read(page['blob']), 'html.parser')
+        structure = '\n'.join(node.get_text(' | ', strip=True) for node in document.select('h1,h2,h3,h4,h5,h6,tr'))[:60000]
+    for offset, text in extract.segments(page['text'], 6000 if len(page['text']) > 9000 else 12000):
+        add_unit(db, page['version_id'], 'extract', f"{semantics.RECIPE}:{page['id']}:{offset}",
+                 {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'offset': offset, 'text': text,
+                  'context': context, 'structure': structure})
+    db.execute('UPDATE pages SET interpretation_recipe=%s WHERE id=%s', (semantics.RECIPE, page['id']))
 
 
 def register_page(db, unit, result):
@@ -30,8 +56,7 @@ def register_page(db, unit, result):
     if result.get('needs_transcription'):
         add_unit(db, unit['version_id'], 'transcribe', page_id, {'pageId': page_id})
     elif not result.get('blank') and result['text'].strip():
-        for offset, text in extract.segments(result['text']):
-            add_unit(db, unit['version_id'], 'extract', f'{page_id}:{offset}', {'pageId': page_id, 'offset': offset, 'text': text})
+        interpret_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (page_id,)).fetchone())
     return page_id
 
 
@@ -61,7 +86,7 @@ def perform(unit, source, version):
             return result
         rendered = capture.render_page(result['blob'], result['media'], 1)
         return {**result, **rendered, 'title': data.get('title', 'Captured image'), 'url': data.get('url')}
-    if kind in ('extract', 'correct', 'transcribe'):
+    if kind in ('extract', 'correct', 'verify', 'transcribe'):
         with connect() as db:
             page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
             settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
@@ -71,16 +96,23 @@ def perform(unit, source, version):
             raise RuntimeError('processing_paused')
         if kind == 'transcribe':
             return extract.transcribe(unit, page, settings)
-        response = extract.agent_request(unit, page, settings)
+        if kind == 'verify':
+            import json
+            response = semantics.review(unit, page, settings)
+            result = {'assessment': response['output'], 'provider': response['provider'],
+                      'responseBlob': blobs.put(canonical(response['output']))}
+            if response['output']['accepted']:
+                result.update(semantics.compile_graph(json.loads(blobs.read(data['candidateBlob'])), page,
+                                                       str(unit['id']), data.get('context', [])))
+            return result
+        response = semantics.request(unit, page, settings)
+        candidate = blobs.put(canonical(response['output']))
         try:
-            facts = extract.verify(response['output'], page, str(unit['id']))
-        except ValueError:
-            text = data.get('text', page['text'])
-            if len(text) > 1500 and kind == 'extract':
-                return {'split': text, 'provider': response['provider'], 'responseBlob': blobs.put(canonical(response['output']))}
-            raise
-        result = {'facts': facts, 'provider': response['provider'], 'responseBlob': blobs.put(canonical(response['output']))}
-        return result
+            semantics.compile_graph(response['output'], page, str(unit['id']), data.get('context', []))
+        except (ValueError, __import__('jsonschema').ValidationError) as error:
+            code = str(error) if isinstance(error, ValueError) else 'extraction_schema_invalid'
+            return {'candidateBlob': candidate, 'provider': response['provider'], 'issues': [code]}
+        return {'candidateBlob': candidate, 'provider': response['provider']}
     raise RuntimeError('unsupported_unit_kind')
 
 
@@ -132,18 +164,26 @@ def commit_result(db, unit, source, version, result):
                    (Jsonb(result['geometry']), unit['input']['pageId']))
     elif kind == 'transcribe':
         db.execute('UPDATE pages SET text=%s WHERE id=%s', (result['text'], unit['input']['pageId']))
-        for offset, text in extract.segments(result['text']) if result['text'].strip() else []:
-            add_unit(db, version_id, 'extract', f"{unit['input']['pageId']}:{offset}",
-                     {'pageId': unit['input']['pageId'], 'offset': offset, 'text': text})
+        if result['text'].strip():
+            interpret_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone())
     elif kind in ('extract', 'correct'):
-        if kind == 'correct':
-            # Reproducing an unchanged supported fact is a valid correction result.
-            # Supersede first so deduplication cannot discard its replacement.
+        data = {**unit['input'], 'recipe': semantics.RECIPE, 'candidateBlob': result['candidateBlob']}
+        if result.get('issues'):
+            add_unit(db, version_id, 'correct', f"repair:{unit['id']}", {**data, 'issues': result['issues']})
+        else:
+            add_unit(db, version_id, 'verify', str(unit['id']), data)
+    elif kind == 'verify':
+        if not result['assessment']['accepted']:
+            add_unit(db, version_id, 'correct', f"repair:{unit['id']}", {**unit['input'], 'issues': result['assessment']['issues']})
+        if 'facts' in result and unit['input'].get('targetIds'):
+            # A failed repair must never remove the candidate it is repairing.
             db.execute('UPDATE facts SET superseded=true WHERE id=ANY(%s::uuid[])', (unit['input']['targetIds'],))
-        if 'split' in result:
-            for offset, text in extract.segments(result['split'], max(1000, len(result['split']) // 2)):
-                add_unit(db, version_id, 'extract', f"{unit['id']}:repair:{offset}",
-                         {'pageId': unit['input']['pageId'], 'offset': offset, 'text': text, 'recipe': 'smaller-evidence-unit'})
+        for entity in result.get('entities', []):
+            db.execute('''INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(key) DO UPDATE
+                SET name=CASE WHEN length(excluded.name)>length(entities.name) THEN excluded.name ELSE entities.name END''',
+                (entity['key'], version_id, entity['kind'], entity['name'], entity['label'], entity['parent_key'],
+                 Jsonb(entity['path']), Jsonb(entity['citation'])))
         for fact in result.get('facts', []):
             # Overlapping excerpts may produce the same supported fact. Keep one
             # copy; contradictory values stay visible as distinct evidence.
@@ -151,15 +191,15 @@ def commit_result(db, unit, source, version, result):
                           (version_id, fact['fact_sha256'])).fetchone():
                 continue
             db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
-                        field,value,citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready)
-                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true) ON CONFLICT DO NOTHING''',
-                       (fact['id'], version_id, unit['input']['pageId'], unit['id'], fact['subject_key'], fact['subject_kind'],
+                        field,value,citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe)
+                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,%s) ON CONFLICT DO NOTHING''',
+                       (fact['id'], version_id, fact['page_id'], unit['id'], fact['subject_key'], fact['subject_kind'],
                         fact['subject_name'], fact['field'], Jsonb(fact['value']), Jsonb(fact['citation']), fact['fact_sha256'],
-                        fact['evidence_sha256'], fact['uncertain'], fact['verification_note']))
-        if kind == 'correct':
-            db.execute("UPDATE feedback SET state='ready_for_review',summary='Evidence checked; resulting facts are ready for review.' WHERE id=%s",
+                        fact['evidence_sha256'], fact['uncertain'], fact['verification_note'], semantics.RECIPE))
+        if 'facts' in result and unit['input'].get('feedbackId'):
+            db.execute("UPDATE feedback SET state='ready_for_review',summary='Source meaning, relationships and evidence checked; resulting facts are ready for review.' WHERE id=%s",
                        (unit['input']['feedbackId'],))
-    receipt = {key: value for key, value in result.items() if key not in ('text', 'facts', 'links', 'pdfs', 'split', 'assets', 'geometry')}
+    receipt = {key: value for key, value in result.items() if key not in ('text', 'facts', 'entities', 'links', 'pdfs', 'split', 'assets', 'geometry')}
     if result.get('geometry'):
         receipt['geometrySha256'] = digest(result['geometry'])
     if 'split' in result:
@@ -288,6 +328,22 @@ def monitor_workflow(source_id: str, number: int):
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
+        # Replace the deficient flat recipe automatically. Keep its immutable
+        # records/decisions, but never offer those candidates as review-ready.
+        legacy = db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id
+            JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+            AND (v.media_type IS DISTINCT FROM 'application/pdf' OR v.capture_closed)
+            AND p.text<>'' AND p.interpretation_recipe IS DISTINCT FROM %s
+            ORDER BY p.number,p.captured_at LIMIT 100 FOR UPDATE OF p SKIP LOCKED''', (semantics.RECIPE,)).fetchall()
+        for page in legacy:
+            db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+                WHERE version_id=%s AND input->>'pageId'=%s AND kind IN ('extract','correct')
+                AND input->>'recipe' IS DISTINCT FROM %s AND receipt IS NULL''',
+                (Jsonb({'replacedByRecipe': semantics.RECIPE}), page['version_id'], str(page['id']), semantics.RECIPE))
+            db.execute("UPDATE facts SET superseded=true,ready=false WHERE page_id=%s AND recipe='legacy'", (page['id'],))
+            interpret_page(db, page)
+        for version_id in {page['version_id'] for page in legacy}:
+            schedule_next(db, version_id)
         # Upgrade earlier captures through the same durable, bounded capture
         # queue. Page bytes, fact hashes and human decisions remain unchanged.
         missing = db.execute('''SELECT p.id,p.version_id FROM pages p JOIN versions v ON v.id=p.version_id

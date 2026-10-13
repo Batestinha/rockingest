@@ -1,0 +1,20 @@
+# Source-only release. Each named context is an existing retained runtime/toolchain
+# supplied by OCI digest in the release receipt. Dependency changes require a full
+# build with the role's original Dockerfile instead.
+FROM rockingest-engine-runtime AS engine
+COPY engine /app/engine
+
+FROM rockingest-node-toolchain AS build
+WORKDIR /app
+COPY packages/core/src packages/core/src
+COPY apps/api/src apps/api/src
+COPY apps/web/src apps/web/src
+RUN rm -rf packages/core/dist apps/api/dist apps/web/dist packages/core/tsconfig.tsbuildinfo apps/api/tsconfig.tsbuildinfo
+RUN npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-api run build && npm --workspace @topomare/rockingest-web run build
+
+FROM rockingest-web-runtime AS web
+COPY --from=build /app/apps/web/dist /srv
+
+FROM rockingest-api-runtime AS api
+COPY --chown=62005:62005 --from=build /app/packages/core/dist /app/packages/core/dist
+COPY --chown=62005:62005 --from=build /app/apps/api/dist /app/apps/api/dist

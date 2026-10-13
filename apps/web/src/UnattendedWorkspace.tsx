@@ -8,7 +8,7 @@ import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceD
 import type {z} from 'zod';
 import {ApiError,ingestApi,uploadDocument,archiveWorkspace,type WorkspaceAccess} from './api.js';
 import {CapturedSource} from './CapturedSource.js';
-import {factReference,promptMentions,reviewPageGroups} from '@topomare/rockingest-core';
+import {factReference,promptMentions,reviewPageGroups,withSubjectAncestors} from '@topomare/rockingest-core';
 import {FactSourceEvidence,type EvidenceMemory} from './FactSourceEvidence.js';
 import {FactRows} from './FactRows.js';
 import {subjectTitle,valueText,fieldLabel,rowFields} from './factReviewPresentation.js';
@@ -199,9 +199,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
         secondFrame=requestAnimationFrame(()=>{restoringFactScroll.current=false;});});};
     const observer=new ResizeObserver(restore);observer.observe(evidence);return()=>{observer.disconnect();cancelAnimationFrame(firstFrame);cancelAnimationFrame(secondFrame);restoringFactScroll.current=false;};
   },[narrow,data?.documentId]);
-  const visible=useMemo(()=>group?.subjects.filter(subject=>(section==='all'||subject.section===section)&&
+  const visible=useMemo(()=>withSubjectAncestors(group?.subjects.filter(subject=>(section==='all'||subject.section===section)&&
     (!needsReview||subject.facts.some(fact=>['pending','corrected'].includes(fact.decision)))&&
-    (!q||`${subject.rowNumber} ${subjectTitle(subject)} ${subject.kind} ${subject.facts.map(fact=>valueText(fact.value)).join(' ')}`.toLowerCase().includes(q.toLowerCase())))??[],[group,section,needsReview,q]);
+    (!q||`${subject.rowNumber} ${subjectTitle(subject)} ${subject.kind} ${subject.facts.map(fact=>valueText(fact.value)).join(' ')}`.toLowerCase().includes(q.toLowerCase())))??[],group?.subjects??[]),[group,section,needsReview,q]);
   const activeSubject=data?.subjects.find(subject=>subject.key===activeRow||subject.facts.some(fact=>fact.key===active));
   const activeFact=activeSubject?.facts.find(fact=>fact.key===active);
   useEffect(()=>{const keys=new Set(visible.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key)));

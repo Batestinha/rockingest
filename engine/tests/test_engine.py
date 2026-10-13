@@ -9,10 +9,24 @@ import httpx
 from dbos import DBOS
 from psycopg.types.json import Jsonb
 
-from rockingest_engine import blobs, capture, extract, intake, review, views, workflows, delivery
+from rockingest_engine import blobs, capture, extract, semantics, intake, review, views, workflows, delivery
 from rockingest_engine.db import APP, connect, database_url, migrate, uid, add_unit, schedule_next, digest
 
 ACTOR = '11f039ef-2578-436c-8794-9ce3ce8d2657'
+
+
+def interpretation(value='7A+'):
+    return {'entities': [{'ref': 'climb', 'kind': 'problem', 'name': 'Moedinhas', 'label': '', 'parentRef': None,
+        'citation': {'pageNumber': 1, 'quote': 'Moedinhas 7A+'}, 'facts': [
+            {'field': 'grade', 'value': value, 'pageNumber': 1, 'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}]}
+
+
+def finish_review(version_id):
+    with connect() as db:
+        unit = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify' AND receipt IS NULL ORDER BY ordinal LIMIT 1", (version_id,)).fetchone()
+    assert unit is not None, 'extraction must schedule independent verification'
+    with patch('rockingest_engine.semantics.review', return_value={'output': {'accepted': True, 'issues': []}, 'provider': {'fixture': True}}):
+        workflows.attempt_unit(str(unit['id']), 0)
 
 
 class NoBody(httpx.SyncByteStream):
@@ -49,10 +63,8 @@ class CaptureTests(unittest.TestCase):
     def test_evidence_mismatch_fails(self):
         page = {'id': uid(), 'version_id': uid(), 'number': 1, 'sha256': 'a'*64, 'image_blob': None,
                 'url': 'https://example.org', 'text': 'Moedinhas 7A+'}
-        raw = {'facts': [{'subject': 'Moedinhas', 'kind': 'boulder', 'field': 'grade', 'value': '8B',
-                          'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}
         with self.assertRaisesRegex(ValueError, 'extraction_value_not_in_quote'):
-            extract.verify(raw, page, uid())
+            semantics.compile_graph(interpretation('8B'), page, uid())
 
 
 class PersistenceTests(unittest.TestCase):
@@ -83,12 +95,13 @@ class PersistenceTests(unittest.TestCase):
             workflows.attempt_unit(str(unit['id']), 0)
         with connect() as db:
             extraction = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='extract'", (unit['version_id'],)).fetchone()
-        output = {'facts': [{'subject': 'Moedinhas', 'kind': 'boulder', 'field': 'grade', 'value': '7A+',
-                             'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}
-        with patch('rockingest_engine.extract.agent_request', return_value={'output': output, 'provider': {'fixture': True}}):
+        with patch('rockingest_engine.semantics.request', return_value={'output': interpretation(), 'provider': {'fixture': True}}):
             workflows.attempt_unit(str(extraction['id']), 0)
         with connect() as db:
-            fact = db.execute('SELECT * FROM facts WHERE version_id=%s', (unit['version_id'],)).fetchone()
+            self.assertIsNone(db.execute('SELECT 1 FROM facts WHERE version_id=%s', (unit['version_id'],)).fetchone())
+        finish_review(unit['version_id'])
+        with connect() as db:
+            fact = db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade'", (unit['version_id'],)).fetchone()
         self.assertIsNotNone(fact)
         return source, fact
 
@@ -227,7 +240,7 @@ class PersistenceTests(unittest.TestCase):
         with connect() as db:
             workspace = views.workspace(db, str(source['id']))
         self.assertEqual(workspace['subjects'][0]['rowNumber'], 1)
-        self.assertEqual(workspace['columns'], [{'letter': 'a', 'field': '$subject'}, {'letter': 'b', 'field': 'grade'}])
+        self.assertEqual(workspace['columns'], [{'letter': 'a', 'field': '$subject'}, {'letter': 'b', 'field': 'name'}, {'letter': 'c', 'field': 'grade'}])
         self.assertEqual(workspace['subjects'][0]['groupKey'], str(fact['page_id']))
         self.assertEqual(workspace['reviewGroups'][0]['pageIds'], [str(fact['page_id'])])
         self.assertEqual(workspace['subjects'][0]['facts'][0]['sourceLocations'][0]['pageId'], str(fact['page_id']))
@@ -255,7 +268,8 @@ class PersistenceTests(unittest.TestCase):
             updated = db.execute('SELECT * FROM facts WHERE id=%s', (fact['id'],)).fetchone()
             self.assertEqual(updated, fact)
             workspace = views.workspace(db, source['id'])
-            self.assertEqual(workspace['subjects'][0]['facts'][0]['sourceLocations'][0]['boxes'], [layer['spans'][0]['box']])
+            self.assertTrue(workspace['subjects'][0]['facts'][0]['sourceLocations'][0]['boxes'])
+            self.assertLess(workspace['subjects'][0]['facts'][0]['sourceLocations'][0]['boxes'][0]['y'], layer['spans'][0]['box']['y'])
             self.assertEqual(workspace['pages'][0]['presentation']['textHeight'], 14)
 
 
@@ -295,6 +309,26 @@ class ExtendedCaptureTests(unittest.TestCase):
 
 
 class ExtendedPersistenceTests(PersistenceTests):
+    def test_matching_quotes_do_not_bypass_semantic_rejection(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
+            candidate = blobs.put(__import__('json').dumps(interpretation()).encode())
+            identifier = add_unit(db, fact['version_id'], 'verify', 'meaning-rejection',
+                {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'candidateBlob': candidate,
+                 'text': page['text'], 'context': [], 'targetIds': [str(fact['id'])]})
+            before = db.execute('SELECT count(*) AS n FROM facts WHERE version_id=%s', (fact['version_id'],)).fetchone()['n']
+        with patch('rockingest_engine.semantics.review', return_value={'output': {
+            'accepted': False, 'issues': ['The climb has lost its physical boulder parent.']}, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(identifier, 0)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM facts WHERE version_id=%s', (fact['version_id'],)).fetchone()['n'], before)
+            self.assertFalse(db.execute('SELECT superseded FROM facts WHERE id=%s', (fact['id'],)).fetchone()['superseded'])
+            repair = db.execute("SELECT * FROM units WHERE input_key=%s AND kind='correct'", ('repair:' + identifier,)).fetchone()
+            self.assertEqual(repair['input']['issues'], ['The climb has lost its physical boulder parent.'])
+            self.assertEqual(repair['input']['candidateBlob'], candidate)
+            self.assertEqual(repair['input']['context'], [])
+
     def test_same_correction_retains_a_reviewable_replacement(self):
         source, fact = self.ready_fact()
         with connect() as db:
@@ -302,11 +336,11 @@ class ExtendedPersistenceTests(PersistenceTests):
             db.execute('INSERT INTO feedback(id,version_id,actor_id,prompt,targets) VALUES(%s,%s,%s,%s,%s)',
                        (feedback, fact['version_id'], ACTOR, 'Check grade', Jsonb([str(fact['id'])])))
             identifier = add_unit(db, fact['version_id'], 'correct', feedback, {'pageId': str(fact['page_id']), 'feedbackId': feedback, 'targetIds': [str(fact['id'])]})
-        output = {'facts': [{'subject': 'Moedinhas', 'kind': 'boulder', 'field': 'grade', 'value': '7A+', 'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}
-        with patch('rockingest_engine.extract.agent_request', return_value={'output': output, 'provider': {'fixture': True}}):
+        with patch('rockingest_engine.semantics.request', return_value={'output': interpretation(), 'provider': {'fixture': True}}):
             workflows.attempt_unit(identifier, 0)
+        finish_review(fact['version_id'])
         with connect() as db:
-            rows = db.execute('SELECT id FROM facts WHERE version_id=%s AND NOT superseded', (fact['version_id'],)).fetchall()
+            rows = db.execute("SELECT id FROM facts WHERE version_id=%s AND NOT superseded AND field='grade'", (fact['version_id'],)).fetchall()
             self.assertEqual(len(rows), 1); self.assertNotEqual(rows[0]['id'], fact['id'])
             self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s', (rows[0]['id'],)).fetchone())
 
@@ -335,8 +369,8 @@ class ExtendedPersistenceTests(PersistenceTests):
         settings = {'revision': 20, 'configuration': {'connections': [connection], 'routing': {'preferredAccountId': None, 'tasks': {'topo_extraction': {'primary': choice, 'fallbacks': []}}}}}
         with patch('rockingest_engine.provider.native_api', return_value=('{"facts":[]}', {'input_tokens': 42})) as call:
             identifier = uid()
-            result = provider.invoke('topo_extraction', 'prompt', extract.FACT_SCHEMA, identifier, 0, settings)
-            replay = provider.invoke('topo_extraction', 'prompt', extract.FACT_SCHEMA, identifier, 0, settings)
+            result = provider.invoke('topo_extraction', 'prompt', semantics.SCHEMA, identifier, 0, settings)
+            replay = provider.invoke('topo_extraction', 'prompt', semantics.SCHEMA, identifier, 0, settings)
             self.assertEqual(result, replay); self.assertEqual(call.call_count, 1)
 
     def test_delivery_copies_evidence_then_sends_exact_seal(self):
@@ -395,11 +429,10 @@ class ExtendedPersistenceTests(PersistenceTests):
             db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (identifier,))
             page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
             page['version_id'] = version_id
-            output = {'facts': [{'subject': 'Moedinhas', 'kind': 'boulder', 'field': 'grade', 'value': '7A+', 'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}
-            candidate = extract.verify(output, page, identifier)[0]
+            candidate = next(f for f in semantics.compile_graph(interpretation(), page, identifier)['facts'] if f['field']=='grade')
             db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,fact_sha256,evidence_sha256,ready)
                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true)''', (candidate['id'], version_id, fact['page_id'], identifier,
-                candidate['subject_key'], 'boulder', 'Moedinhas', 'grade', Jsonb('7A+'), Jsonb(candidate['citation']), candidate['fact_sha256'], candidate['evidence_sha256']))
+                candidate['subject_key'], 'problem', 'Moedinhas', 'grade', Jsonb('7A+'), Jsonb(candidate['citation']), candidate['fact_sha256'], candidate['evidence_sha256']))
             reconcile(db, db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone())
             inherited = db.execute('SELECT * FROM facts WHERE version_id=%s', (version_id,)).fetchone()
             self.assertEqual(str(inherited['inherited_decision_id']), approval_id)

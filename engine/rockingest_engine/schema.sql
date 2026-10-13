@@ -122,3 +122,17 @@ ALTER TABLE agent_attempts ADD COLUMN IF NOT EXISTS selection jsonb;
 
 CREATE TABLE IF NOT EXISTS engine_backups (id text PRIMARY KEY,receipt jsonb NOT NULL,completed_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE pages ADD COLUMN IF NOT EXISTS geometry jsonb;
+
+-- Interpretation is separate from transcription. Old candidates and decisions
+-- remain immutable audit records when a new recipe supersedes them.
+ALTER TABLE pages ADD COLUMN IF NOT EXISTS interpretation_recipe text;
+ALTER TABLE facts ADD COLUMN IF NOT EXISTS recipe text NOT NULL DEFAULT 'legacy';
+CREATE TABLE IF NOT EXISTS entities (
+  key text PRIMARY KEY, version_id uuid NOT NULL REFERENCES versions(id),
+  kind text NOT NULL, name text NOT NULL, source_label text NOT NULL,
+  parent_key text REFERENCES entities(key) DEFERRABLE INITIALLY DEFERRED,
+  identity_path jsonb NOT NULL, citation jsonb NOT NULL,
+  CHECK(parent_key IS DISTINCT FROM key)
+);
+CREATE INDEX IF NOT EXISTS entities_version ON entities(version_id);
+INSERT INTO engine_schema(version) VALUES(2) ON CONFLICT DO NOTHING;

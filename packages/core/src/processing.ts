@@ -93,7 +93,7 @@ export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:Fa
   repairId:z.string().uuid().optional(),
   previousValue:z.unknown().optional(),uncertain:z.boolean(),ready:z.boolean()}).strict();
 export const ReviewSubjectSchema=z.object({key:z.string(),kind:z.string(),name:z.string(),section:z.string(),
-  groupKey:z.string().optional(),placeKey:z.string().optional(),
+  groupKey:z.string().optional(),placeKey:z.string().optional(),parentKey:z.string().nullable().optional(),sourceLabel:z.string().optional(),
   rowNumber:z.number().int().positive().optional(),
   facts:z.array(ReviewFactSchema),ready:z.boolean(),waitingReason:z.string().nullable()}).strict();
 export const PagePresentationSchema=z.object({version:z.literal('review-page-presentation-v1'),

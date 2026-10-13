@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {columnLetter,factReference,promptMentions,reviewPageGroups} from './factReferences.js';
+import {columnLetter,factReference,promptMentions,reviewPageGroups,withSubjectAncestors} from './factReferences.js';
 import type {FactWorkspace,SourceFactSubject} from './processing.js';
 
 const row=(key:string,pages:number[],rowNumber:number)=>({key,rowNumber,name:key,facts:pages.map((page,index)=>({key:`${key}/${index}`,
@@ -34,4 +34,19 @@ test('explicit web place groups use exact page membership without swallowing int
   const groups=reviewPageGroups(data);
   assert.deepEqual(groups.map(g=>g.pageIds),[['page-5','page-1'],['page-2','page-3','page-4']]);
   assert.deepEqual(groups.map(g=>g.subjects.map(s=>s.key)),[['one'],['two']]);
+});
+test('a problem keeps its boulder context when filtered or shown on a continuation page',()=>{
+  const boulder={...row('Boulder S',[1],1),kind:'boulder',parentKey:null};
+  const logical={...row('Logical Progression',[2],2),kind:'problem',parentKey:boulder.key};
+  const traseiro={...row('Traseiro',[2],3),kind:'problem',parentKey:boulder.key};
+  const data=workspace([boulder,logical,traseiro]);
+  assert.deepEqual(withSubjectAncestors([logical],data.subjects).map(s=>s.key),['Boulder S','Logical Progression']);
+  const second=reviewPageGroups(data).find(group=>group.key==='page-2')!;
+  assert.deepEqual(second.subjects.map(s=>s.key),['Boulder S','Logical Progression','Traseiro']);
+  assert.deepEqual(second.pageIds,['page-2','page-1']);
+  assert.deepEqual(second.pageNumbers,[2]);
+});
+test('ancestor traversal terminates on malformed historical relationships',()=>{
+  const a={...row('a',[1],1),parentKey:'b'},b={...row('b',[1],2),parentKey:'a'};
+  assert.deepEqual(withSubjectAncestors([a],[a,b]).map(s=>s.key),['a','b']);
 });

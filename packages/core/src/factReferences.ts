@@ -18,21 +18,37 @@ export function factReference(workspace:FactWorkspace,token:string):{subject:Sou
   const fact=subject.facts.find(item=>item.field===column.field);
   return fact?{subject,facts:[fact],field:column.field}:null;
 }
+export function withSubjectAncestors(subjects:SourceFactSubject[],all:SourceFactSubject[]):SourceFactSubject[]{
+  const included=new Set(subjects.map(subject=>subject.key)),byKey=new Map(all.map(subject=>[subject.key,subject]));
+  for(const subject of subjects){
+    let key=subject.parentKey;const visited=new Set<string>();
+    while(key&&!visited.has(key)){
+      visited.add(key);const parent=byKey.get(key);if(!parent)break;
+      included.add(key);key=parent.parentKey;
+    }
+  }
+  return all.filter(subject=>included.has(subject.key));
+}
 export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:string;pageIds:string[];pageNumbers:number[];subjects:SourceFactSubject[]}[]{
+  const locations=(fact:ReviewFact)=>fact.field==='parent'||!fact.sourceLocations?.length?[{pageId:fact.citation.pageId}]:fact.sourceLocations;
   if(workspace.reviewGroups?.length){
     // Web groups have exact membership. A translation citation must never join
     // every intervening capture page as a printed PDF span would.
     const groups=workspace.reviewGroups.map(group=>({...group,pageNumbers:group.pageIds.map(id=>workspace.pages.find(p=>p.id===id)?.pageNumber).filter((n):n is number=>n!==undefined),
-      subjects:workspace.subjects.filter(s=>s.groupKey===group.key)}));
+      subjects:withSubjectAncestors(workspace.subjects.filter(s=>s.groupKey===group.key),workspace.subjects)}));
     const unmatched=workspace.subjects.filter(s=>!groups.some(g=>g.subjects.includes(s)));
     if(unmatched.length)groups.push({key:'unlocated',title:'Unlocated evidence',order:groups.length,pageIds:[],pageNumbers:[],subjects:unmatched});
+    for(const group of groups){
+      const contextIds=group.subjects.flatMap(s=>s.facts.map(f=>f.citation.pageId));
+      group.pageIds=[...new Set([...group.pageIds,...contextIds])];
+    }
     return groups;
   }
   const pages=[...workspace.pages].sort((a,b)=>a.pageNumber-b.pageNumber);
   const indices=new Map(pages.map((page,index)=>[page.id,index]));
   const joins=new Set<number>();
   for(const subject of workspace.subjects){
-    const cited=[...new Set(subject.facts.flatMap(fact=>fact.sourceLocations?.length?fact.sourceLocations:[{pageId:fact.citation.pageId}]).map(location=>indices.get(location.pageId))
+    const cited=[...new Set(subject.facts.flatMap(locations).map(location=>indices.get(location.pageId))
       .filter((index):index is number=>index!==undefined))].sort((a,b)=>a-b);
     // Keep every cited page available with its row, including intervening
     // pages. Shared boundaries also merge overlapping spans transitively.
@@ -45,10 +61,14 @@ export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:str
   });
   const unmatched:SourceFactSubject[]=[];
   for(const subject of workspace.subjects){
-    const ids=new Set(subject.facts.flatMap(fact=>(fact.sourceLocations?.length?fact.sourceLocations:[{pageId:fact.citation.pageId}]).map(location=>location.pageId)));
+    const ids=new Set(subject.facts.flatMap(fact=>locations(fact).map(location=>location.pageId)));
     const group=groups.find(item=>item.pageIds.some(id=>ids.has(id)));
     if(group)group.subjects.push(subject);else unmatched.push(subject);
   }
   if(unmatched.length)groups.push({key:'unlocated',pageIds:[],pageNumbers:[],subjects:unmatched});
+  for(const group of groups){
+    group.subjects=withSubjectAncestors(group.subjects,workspace.subjects);
+    group.pageIds=[...new Set([...group.pageIds,...group.subjects.flatMap(s=>s.facts.map(f=>f.citation.pageId))])];
+  }
   return groups;
 }
