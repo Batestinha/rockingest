@@ -41,6 +41,9 @@ def main():
     try:
         completed = subprocess.run(command, capture_output=True, text=True)
         if completed.returncode:
+            receipt['commandExitCode'] = completed.returncode
+            receipt['errorCode'] = ('backup_temporary_storage_full' if 'no space left on device' in completed.stderr.lower()
+                                    else 'backup_host_admission_deferred' if completed.returncode == 75 else 'backup_command_failed')
             raise RuntimeError('backup_command_failed')
         summaries = [json.loads(line) for line in (work / 'backup.jsonl').read_text().splitlines() if line.startswith('{')]
         summary = next(row for row in reversed(summaries) if row.get('message_type') == 'summary')
@@ -50,7 +53,8 @@ def main():
         subprocess.run(['docker', 'exec', '-i', '-u', 'postgres', 'rockingest-database-1', 'psql', '-Xq', '-v', 'ON_ERROR_STOP=1',
                         '-U', 'climbing', '-d', 'rockingest_engine_v1'], input=statement, text=True, check=True, capture_output=True)
     except Exception as error:
-        receipt.update(state='failed', errorCode='backup_failed')
+        receipt['state'] = 'failed'
+        receipt.setdefault('errorCode', 'backup_failed')
         raise RuntimeError('Engine backup failed; see private run receipt') from None
     finally:
         receipt_file.write_text(json.dumps(receipt, indent=2)); receipt_file.chmod(0o600)
