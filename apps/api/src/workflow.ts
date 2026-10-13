@@ -42,6 +42,11 @@ export class WorkflowClaim {
     try{
       await owner.query("SELECT pg_advisory_lock(hashtext('rockingest-workflow-claim'),hashtext($1))",[token]);
       await owner.query('BEGIN');
+      const requestId=process.env.TOPOMARE_WORK_REQUEST_ID;
+      if(requestId){
+        if(!/^[a-z0-9][a-z0-9._-]{7,127}$/u.test(requestId))throw new Error('Invalid native work request identity');
+        await owner.query("SELECT set_config('rockingest.host_request_id',$1,true)",[requestId]);
+      }
       const allowed=(await owner.query<{allowed:boolean}>('SELECT rockingest_automation_allowed() AS allowed')).rows[0]?.allowed;
       const task=allowed?await transition<WorkflowTask|null>(owner,'claim',{
         executor,serviceClass,kind,taskId,token,leaseSeconds:900}):null;

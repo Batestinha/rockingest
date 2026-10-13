@@ -67,7 +67,7 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 086.
+The recovery verifier accepts exact supported migration prefixes through 091.
 Migrations 073–074 retain PDF processing checkpoints and immutable review units.
 Deploy their backup reference/restore checks in the database recovery image
 together with the API, web, ingestion and automation changes. Apply the host's
@@ -91,6 +91,15 @@ exact captured web asset when those labels cannot be linked to the page's route
 rows. The observation creates no route fact and carries no approval authority.
 
 ### Durable workflow cutover
+
+Subsequent repairs preserve the original workflow and its acceptance clock.
+Migrations 090–091 prevent duplicate native inserts from registering orphan
+tasks and retain measured admission intervals across rolling host snapshots.
+Historical duplicates finish only through a fenced claim bound to matching
+committed native evidence. Attempts retain the host request ID when supplied;
+an interruption can then be traced to its executor and pressure receipts.
+Deploy the matching Platform scheduler fix before this app repair, preserving
+resource limits. No new cutover or human approval is needed for technical recovery.
 
 Deploy the schema, restricted access policy and changed worker/API/UI images
 together after the full native qualification suite passes. Include the database

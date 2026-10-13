@@ -97,19 +97,29 @@ export async function advanceWorkflowOnce(pool:Pool,limit=16):Promise<number>{
   await pool.query('SELECT rockingest_register_due_web_work()');
   await transition(pool,'reconcile');
   for(let index=0;index<Math.min(32,Math.max(1,limit));index++){
+    const duplicate=(await pool.query(`SELECT task.* FROM workflow_duplicate_native_tasks duplicate
+      JOIN workflow_tasks task ON task.id=duplicate.task_id JOIN workflow_runnable ready ON ready.id=task.id
+      WHERE duplicate.result_sha256 IS NOT NULL ORDER BY task.created_at,task.id LIMIT 1`)).rows[0];
     // Closing an obsolete OCR request needs only a retained final adjudication,
     // not another heavyweight allocation or another provider call.
     const resolved=(await pool.query(`SELECT task.* FROM workflow_resolved_ocr_retries resolved
       JOIN workflow_tasks task ON task.id=resolved.task_id JOIN workflow_runnable ready ON ready.id=task.id
       ORDER BY task.created_at,task.id LIMIT 1`)).rows[0];
-    const next=resolved??await peekWorkflow(pool,'rockingest-coordinator');if(!next)break;
+    const next=duplicate??resolved??await peekWorkflow(pool,'rockingest-coordinator');if(!next)break;
     const claim=await WorkflowClaim.acquire(pool,next.executor,'background',next.kind,next.id);
     if(!claim)continue;
     try{
       if(next.kind==='source.copy')await advanceSourceCopy(pool,claim);
       else await workflowOutput(pool,claim,async client=>{
         await client.query("SET LOCAL statement_timeout='5s'");
-        if(next.kind==='page.ocr_retry'){
+        if(duplicate){
+          const proof=(await client.query(`SELECT original_task_id,result_sha256,native_evidence
+            FROM workflow_duplicate_native_tasks WHERE task_id=$1 AND result_sha256 IS NOT NULL`,[next.id])).rows[0];
+          if(!proof)throw new Error('duplicate_native_receipt_missing');
+          await claim.finish(client,{...proof.native_evidence,duplicateOfTaskId:proof.original_task_id,
+            originalResultSha256:proof.result_sha256});
+        }
+        else if(next.kind==='page.ocr_retry'){
           await completeResolvedOcrRetry(client,claim);
         }
         else if(next.kind==='page.finalize')await closePage(client,claim);

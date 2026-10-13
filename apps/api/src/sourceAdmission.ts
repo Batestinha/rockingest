@@ -1,5 +1,6 @@
 import {open} from 'node:fs/promises';
 import {z} from 'zod';
+import type {EvidenceClient} from './evidenceReviewStore.js';
 
 const Capacity=z.object({availableMiB:z.number().nonnegative(),requiredMiB:z.number().nonnegative(),
   workerMiB:z.number().nonnegative(),hostReserveMiB:z.number().nonnegative(),
@@ -44,6 +45,9 @@ export function projectSourceCapacityWindows(value:unknown,jobs:Record<string,st
   const result=snapshot(value,now);
   if(!result?.capacityWindows||!result.activeJobs)return {};
   const observed=Date.parse(result.observedAt);
+  return stageWindows(result.capacityWindows,jobs,Math.min(observed,now));
+}
+function stageWindows(windows:Record<string,CapacityWindow[]>,jobs:Record<string,string>,until:number){
   const stages=new Map<string,string[]>();
   // The source determines which clocks are eligible. A current host queue entry
   // can disappear between quanta; that must not erase previously measured waits.
@@ -52,26 +56,48 @@ export function projectSourceCapacityWindows(value:unknown,jobs:Record<string,st
   for(const [stage,roles] of stages){
     let common:CapacityWindow[]|null=null;
     for(const role of roles){
-      const windows=mergedWindows(result.capacityWindows[role]??[],Math.min(observed,now));
+      const observed=mergedWindows(windows[role]??[],until);
       // Every currently relevant worker must have been unable to proceed.
       // Missing history is uncertainty, never credit against the stall clock.
-      common=common===null?windows:intersectWindows(common,windows);
+      common=common===null?observed:intersectWindows(common,observed);
     }
     output[stage]=common??[];
   }
   return output;
 }
-export async function sourceAdmission(jobs:Record<string,string>,capacityJobs=jobs){
-  const empty={waits:[] as ReturnType<typeof projectSourceAdmission>,capacityWindows:{} as Record<string,CapacityWindow[]>};
+async function readAdmission(){
   try{
     const file=await open('/run/topomare/workload-summary/admission-details.json','r');
     try{
       const maximum=2*1024*1024,metadata=await file.stat();
-      if(!metadata.isFile()||metadata.size>maximum)return empty;
+      if(!metadata.isFile()||metadata.size>maximum)return null;
       const bytes=Buffer.alloc(metadata.size+1),{bytesRead}=await file.read(bytes,0,bytes.length,0);
-      if(bytesRead>metadata.size)return empty;
-      const value=JSON.parse(bytes.subarray(0,bytesRead).toString('utf8'));
-      return {waits:projectSourceAdmission(value,jobs),capacityWindows:projectSourceCapacityWindows(value,capacityJobs)};
+      if(bytesRead>metadata.size)return null;
+      return snapshot(JSON.parse(bytes.subarray(0,bytesRead).toString('utf8')),Date.now());
     }finally{await file.close();}
-  }catch{return empty;}
+  }catch{return null;}
+}
+
+/** Read only root-published observations; API requests cannot supply clock credit. */
+export async function retainSourceAdmission(client:EvidenceClient){
+  const value=await readAdmission();if(!value?.capacityWindows)return;
+  const until=Math.min(Date.now(),Date.parse(value.observedAt));
+  const windows=Object.fromEntries(Object.entries(value.capacityWindows)
+    .filter(([job])=>/^rockingest-[a-z0-9-]{1,53}$/u.test(job))
+    .map(([job,rows])=>[job,mergedWindows(rows,until)]));
+  await client.query('SELECT rockingest_record_capacity_waits($1)',[windows]);
+}
+
+export async function sourceAdmission(jobs:Record<string,string>,capacityJobs=jobs,
+  accounting?:{client:EvidenceClient;since:number}){
+  const value=await readAdmission();
+  const windows:Record<string,CapacityWindow[]>=Object.fromEntries(Object.entries(value?.capacityWindows??{})
+    .map(([job,rows])=>[job,mergedWindows(rows,Math.min(Date.now(),Date.parse(value!.observedAt)))]));
+  if(accounting&&Number.isFinite(accounting.since)&&Object.keys(capacityJobs).length){
+    const rows=(await accounting.client.query(`SELECT job,lower(measured)::text AS start,upper(measured)::text AS finish
+      FROM workflow_capacity_accounting CROSS JOIN LATERAL unnest(windows) AS measured
+      WHERE job=ANY($1::text[]) AND upper(measured)>$2::bigint`,[Object.keys(capacityJobs),Math.floor(accounting.since)])).rows;
+    for(const row of rows)(windows[String(row.job)]??=[]).push([Number(row.start),Number(row.finish)]);
+  }
+  return {waits:projectSourceAdmission(value,jobs),capacityWindows:stageWindows(windows,capacityJobs,Date.now())};
 }

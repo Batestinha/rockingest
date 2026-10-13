@@ -11,6 +11,8 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import os
+import re
 from typing import Any, Iterator
 from uuid import uuid4
 
@@ -151,6 +153,11 @@ def claim(db: Any, executor: str, service_class: str, *, task_id: str | None = N
           kind: str | None = None, lease_seconds: int = 300) -> Iterator[Claim | None]:
     token = str(uuid4())
     with db.connect() as owner:
+        request_id = os.environ.get('TOPOMARE_WORK_REQUEST_ID')
+        if request_id:
+            if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{7,127}', request_id):
+                raise ValueError('Invalid native work request identity')
+            owner.execute("SELECT set_config('rockingest.host_request_id',%s,true)", [request_id])
         owner.execute("SELECT pg_advisory_lock(hashtext('rockingest-workflow-claim'),hashtext(%s))", [token])
         try:
             if owner.execute('SELECT rockingest_automation_allowed() AS allowed').fetchone()['allowed']:

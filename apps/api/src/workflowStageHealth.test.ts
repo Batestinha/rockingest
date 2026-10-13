@@ -34,7 +34,9 @@ test('only measured capacity intervals are deducted and overlapping intervals co
   assert.equal(workflowStageIssues(rows,{now,capacityWindows:{'Other stage':[window]}}).length,1);
   assert.equal(workflowStageIssues([task({eligible_at:at(1200)})],{now,capacityWindows:{'Page checks':[window,window]}}).length,1);
 });
-test('pause and resume do not create an immediate stall',()=>{
+test('resume deducts recorded pauses without resetting previously accumulated active time',()=>{
   assert.deepEqual(workflowStageIssues([task()],{now,paused:true}),[]);
-  assert.deepEqual(workflowStageIssues([task()],{now,resumedAt:at(30)}),[]);
+  assert.deepEqual(workflowStageIssues([task()],{now,pauseWindows:[[now-1700_000,now-30_000]]}),[]);
+  assert.equal(workflowStageIssues([task()],{now,pauseWindows:[[now-40_000,now-30_000]]}).length,1,
+    'a ten-second pause cannot erase an existing half-hour stall');
 });

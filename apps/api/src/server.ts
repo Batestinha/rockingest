@@ -14,6 +14,7 @@ import { registerEvidenceImageRoutes } from "./routes/evidenceImages.js";
 import { registerPlaceEvidenceRoutes } from "./routes/placeEvidence.js";
 import { advanceReconciliationOnce } from "./reconciliationCoordinator.js";
 import {startWorkflowCoordinator} from './workflowCoordinator.js';
+import {retainSourceAdmission} from './sourceAdmission.js';
 import { SubjectCatalogClient } from "./subjectCatalogClient.js";
 import { SubjectPublicationService } from "./subjectPublicationService.js";
 import { SourceAssetAttestationService } from "./sourceAssetAttestation.js";
@@ -175,6 +176,7 @@ async function runReconciliation(): Promise<void> {
   if (reconciliationRunning || reconciliationClosing) return;
   reconciliationRunning = true;
   try {
+    await retainSourceAdmission(pool).catch(error=>app.log.error({err:error},'resource wait accounting failed'));
     const result = await advanceReconciliationOnce(pool);
     if (result.status === "reconciled" || result.status === "blocked" || result.status === "shadow_evaluated") workspaceReadinessCache.invalidate();
     if (result.status === "blocked") app.log.warn({ ingestionRunId: result.ingestionRunId, code: result.code }, "source reconciliation requires attention");

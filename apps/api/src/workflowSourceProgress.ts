@@ -1,7 +1,7 @@
 import {SourceProgressSchema,type SourceProgress,type FactWorkspace} from '@topomare/rockingest-core';
 import {evidenceDate,type EvidenceClient} from './evidenceReviewStore.js';
 import {sourceAdmission} from './sourceAdmission.js';
-import {workflowTiming,type ClockEvent} from './workflowTiming.js';
+import {workflowTiming,workflowPauseWindows,type ClockEvent} from './workflowTiming.js';
 import {workflowStageIssues} from './workflowStageHealth.js';
 
 type Row=Record<string,any>;
@@ -45,7 +45,7 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
       (SELECT count(*)::int FROM workflow_results result JOIN workflow_tasks t ON t.id=result.task_id
         WHERE t.run_id=COALESCE(r.workflow_run_id,$1) AND t.kind='source.extract' AND result.result_key LIKE 'page:%') AS extracted,
       (SELECT count(*)::int FROM workflow_tasks WHERE run_id=COALESCE(r.workflow_run_id,$1) AND kind='page.finalize' AND state='completed') AS verified,
-      (SELECT count(*)::int FROM workflow_tasks WHERE run_id=COALESCE(r.workflow_run_id,$1) AND kind='page.present' AND state='completed') AS presented,
+      (SELECT count(DISTINCT input->>'sourcePageId')::int FROM workflow_tasks WHERE run_id=COALESCE(r.workflow_run_id,$1) AND kind='page.present' AND state='completed') AS presented,
       c.size_bytes,c.state AS capture_state,w.status AS check_status,
       CASE WHEN jsonb_typeof(cleanup.validation->'pages')='array'
         THEN jsonb_array_length(cleanup.validation->'pages') END AS validated_total,
@@ -111,15 +111,15 @@ export async function workflowSourceProgress(client:EvidenceClient,workspace:Fac
   }
   issues.push(...grouped.values());
   const executors=Object.fromEntries([...linkedObligations,...ownObligations]
-    .filter(task=>task.runnable&&task.executor!=='rockingest-coordinator')
+    .filter(task=>(task.runnable||task.state==='running')&&task.executor!=='rockingest-coordinator')
     .map(task=>[task.executor,stageOf(task)]));
-  const admission=await sourceAdmission(executors,executors);
+  const admission=await sourceAdmission(executors,executors,{client,since:new Date(root.started_at).getTime()});
   const clock=(await client.query(`SELECT event,created_at,evidence FROM workflow_events WHERE run_id=$1
     AND event IN('automation_paused','automation_resumed','suspended','resumed','downtime_started','downtime_ended')
     ORDER BY sequence`,[root.run_id])).rows as unknown as ClockEvent[];
   issues.push(...workflowStageIssues(ownTasks as Parameters<typeof workflowStageIssues>[0],{
     paused:root.state==='suspended'||issues.some(issue=>issue.kind==='paused'),
-    resumedAt:clock.filter(event=>['automation_resumed','resumed','downtime_ended'].includes(event.event)).at(-1)?.created_at,
+    pauseWindows:workflowPauseWindows(clock,new Date(root.started_at).getTime(),Date.now()),
     capacityWindows:admission.capacityWindows,
   }));
   for(const wait of admission.waits)if(wait.starved||['runtime_image_unavailable','runtime_configuration_unavailable','retry_backoff'].includes(wait.reason))

@@ -2,9 +2,7 @@ export interface ClockEvent {event:string;created_at:Date|string;evidence?:{outa
 /** Only recorded suspension or actual service downtime stops the active clock.
  * Provider limits, resource waits, failures and retries remain active time.
  */
-export function workflowTiming(run:{accepted_at:Date|string;started_at:Date|string;completed_at:Date|string|null},
-  events:ClockEvent[],now=new Date()){
-  const start=new Date(run.started_at).getTime();const end=new Date(run.completed_at??now).getTime();
+export function workflowPauseWindows(events:ClockEvent[],start:number,end:number):[number,number][]{
   const open=new Map<string,number>();const intervals:[number,number][]=[];
   for(const item of [...events].sort((a,b)=>new Date(a.created_at).getTime()-new Date(b.created_at).getTime())){
     const at=Math.max(start,Math.min(end,new Date(item.created_at).getTime()));
@@ -17,6 +15,12 @@ export function workflowTiming(run:{accepted_at:Date|string;started_at:Date|stri
     }
   }
   for(const began of open.values())intervals.push([began,end]);
+  return intervals;
+}
+export function workflowTiming(run:{accepted_at:Date|string;started_at:Date|string;completed_at:Date|string|null},
+  events:ClockEvent[],now=new Date()){
+  const start=new Date(run.started_at).getTime();const end=new Date(run.completed_at??now).getTime();
+  const intervals=workflowPauseWindows(events,start,end);
   let excluded=0;let through=start;
   for(const [from,to] of intervals.sort((a,b)=>a[0]-b[0])){
     excluded+=Math.max(0,to-Math.max(from,through));through=Math.max(through,to);

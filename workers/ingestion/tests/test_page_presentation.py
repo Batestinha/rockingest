@@ -63,9 +63,13 @@ class PresentationJobTest(unittest.TestCase):
                 if state in ('active','suspended'):
                     workflow.transition(conn,'supersede',runId=str(binding['workflow_run_id']),reason='isolated_fixture_finished')
         self.addCleanup(retire)
-        with workflow.claim(runtime,'rockingest-ingestion','foreground',task_id=str(binding['workflow_task_id'])) as owned:
+        request_id='native-presentation-'+str(uuid4())
+        with (patch.dict(os.environ,{'TOPOMARE_WORK_REQUEST_ID':request_id}),
+              workflow.claim(runtime,'rockingest-ingestion','foreground',task_id=str(binding['workflow_task_id'])) as owned):
             self.assertIsNotNone(owned)
             with runtime.connect() as conn:
+                self.assertEqual(conn.execute('SELECT host_request_id FROM workflow_attempts WHERE token=%s',
+                    [owned.token]).fetchone()['host_request_id'],request_id)
                 page=conn.execute('SELECT p.id,d.sha256 FROM source_pages p JOIN source_documents d ON d.id=p.source_document_id WHERE p.ingestion_run_id=%s AND p.page_number=%s',[run,number]).fetchone()
                 owned.checkpoint(conn,'page:'+str(number),{'fixture':'upstream page receipt','sourcePageId':str(page['id'])})
                 conn.execute("INSERT INTO source_page_presentation_jobs(source_page_id,source_sha256,recipe_version) VALUES(%s,%s,'review-page-presentation-v1')",[page['id'],page['sha256']])

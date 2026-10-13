@@ -580,6 +580,10 @@ DO $$ BEGIN
       GRANT INSERT ON topo_record_revisions,topo_source_checks,topo_image_assessments TO climbing_runtime;
     END IF;
   END IF;
+  IF to_regclass('public.workflow_capacity_accounting') IS NOT NULL THEN
+    REVOKE INSERT,UPDATE,DELETE ON workflow_capacity_accounting FROM climbing_runtime,climbing_api;
+    GRANT EXECUTE ON FUNCTION rockingest_record_capacity_waits(jsonb) TO climbing_api;
+  END IF;
 END; $$;
 
 COMMIT;
@@ -783,6 +787,7 @@ BEGIN
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_workflow(text,jsonb)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_workflow_claim_live(uuid,timestamptz)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_workflow_replacements(uuid)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_record_capacity_waits(jsonb)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_account_ready(agent_connections)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_accounts(text)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_readiness(text)')
