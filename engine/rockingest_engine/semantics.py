@@ -299,7 +299,9 @@ def evidence_prompt(unit, page):
             + ('\nTARGET VISUAL REGION: ' + json.dumps(data['visualBounds']) +
                '\nExtract image features whose centres fall in this region only. The attachment still shows the WHOLE page. '
                'Use the whole guide to identify them. Include required context entities, but do not extract features outside this region.'
-               if data.get('visualBounds') else ''))
+               if data.get('visualBounds') else '')
+            + ('\nThis is a subdivision of earlier work. If the previous interpretation or review mentions features outside '
+               'this target region, omit those features from this output; they have separate work.' if data.get('splitReason') else ''))
 
 
 def request(unit, page, settings):

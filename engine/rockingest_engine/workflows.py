@@ -127,6 +127,27 @@ def perform(unit, source, version):
     raise RuntimeError('unsupported_unit_kind')
 
 
+def split_visual_work(db, unit, reason, data=None):
+    """Subdivide dense visual evidence without declaring the parent successful."""
+    data = data or unit['input']
+    bounds = data.get('visualBounds')
+    depth = data.get('visualDepth', 0)
+    if not bounds or depth >= 4 or data.get('targetIds'):
+        return False
+    page = db.execute('SELECT width,height FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
+    axis, size = ('x', 'width') if bounds['width']*(page['width'] or 1000) >= bounds['height']*(page['height'] or 1000) else ('y', 'height')
+    children = []
+    for index in range(2):
+        region = {**bounds, size: bounds[size]/2, axis: bounds[axis]+index*bounds[size]/2}
+        child = {**data, 'visualBounds': region, 'visualDepth': depth+1,
+                 'repairRound': 0, 'repairCandidates': [], 'splitReason': reason}
+        children.append(add_unit(db, unit['version_id'], 'correct' if child.get('candidateBlob') else 'extract',
+                                 f"visual:{unit['id']}:{index}", child))
+    db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s''',
+               (Jsonb({'splitVisualEvidence': True, 'reason': reason, 'childUnits': children}), unit['id']))
+    return True
+
+
 def schedule_repair(db, unit, data, issues):
     """Let other pages progress when an interpretation repeats or needs more work.
 
@@ -139,6 +160,8 @@ def schedule_repair(db, unit, data, issues):
     repeated = candidate in history
     repair = {**data, 'issues': issues, 'repairRound': round_number,
               'repairCandidates': [*history, candidate][-4:]}
+    if (repeated or round_number >= 3) and split_visual_work(db, unit, 'interpretation_not_verified', repair):
+        return db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']
     identifier = add_unit(db, unit['version_id'], 'correct', f"repair:{unit['id']}", repair)
     if repeated or round_number >= 3:
         delay = min(3600, 300 * 2**min(round_number-1, 4))
@@ -201,12 +224,12 @@ def commit_result(db, unit, source, version, result):
     elif kind in ('extract', 'correct'):
         data = {**unit['input'], 'recipe': semantics.RECIPE, 'candidateBlob': result['candidateBlob']}
         if result.get('issues'):
-            schedule_repair(db, unit, data, result['issues'])
+            result.update(schedule_repair(db, unit, data, result['issues']) or {})
         else:
             add_unit(db, version_id, 'verify', str(unit['id']), data)
     elif kind == 'verify':
         if not result['assessment']['accepted']:
-            schedule_repair(db, unit, unit['input'], result['assessment']['issues'])
+            result.update(schedule_repair(db, unit, unit['input'], result['assessment']['issues']) or {})
         if 'facts' in result and unit['input'].get('targetIds'):
             # A failed repair must never remove the candidate it is repairing.
             db.execute('UPDATE facts SET superseded=true WHERE id=ANY(%s::uuid[])', (unit['input']['targetIds'],))
@@ -295,6 +318,9 @@ def attempt_unit(unit_id, attempt):
             locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
+            if code == 'agent_timeout' and split_visual_work(db, locked, code):
+                schedule_next(db, unit['version_id'])
+                return {'subdivided': True}
             key = f'retry:{unit_id}:{attempt + 1}'
             db.execute('''UPDATE units SET attempt=attempt+1,workflow_id=%s,error_code=%s,
                           retry_at=now()+make_interval(secs=>%s) WHERE id=%s''', (key, code, delay, unit_id))
@@ -383,6 +409,14 @@ def maintain_once():
             interpret_page(db, page)
         for version_id in {page['version_id'] for page in legacy}:
             schedule_next(db, version_id)
+        timed_out = db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
+            JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+            AND u.receipt IS NULL AND u.error_code='agent_timeout' AND u.retry_at IS NOT NULL
+            AND u.input ? 'visualBounds' AND coalesce((u.input->>'visualDepth')::int,0)<4
+            ORDER BY u.ordinal LIMIT 20 FOR UPDATE OF u SKIP LOCKED''').fetchall()
+        for unit in timed_out:
+            if split_visual_work(db, unit, 'agent_timeout'):
+                schedule_next(db, unit['version_id'])
         # Upgrade earlier captures through the same durable, bounded capture
         # queue. Page bytes, fact hashes and human decisions remain unchanged.
         missing = db.execute('''SELECT p.id,p.version_id FROM pages p JOIN versions v ON v.id=p.version_id

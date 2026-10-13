@@ -143,6 +143,36 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(actual,{'ready':True,'superseded':False})
             self.assertEqual(db.execute('SELECT interpretation_recipe FROM pages WHERE id=%s',(fact['page_id'],)).fetchone()['interpretation_recipe'],semantics.RECIPE)
 
+    def test_visual_timeout_subdivides_work_and_remains_incomplete(self):
+        source,fact=self.ready_fact()
+        with connect() as db:
+            identifier=add_unit(db,fact['version_id'],'extract',uid(),{'pageId':str(fact['page_id']),
+                'recipe':semantics.RECIPE,'visualBounds':dict(x=0,y=0,width=1,height=1/3)})
+        with patch('rockingest_engine.semantics.request',side_effect=RuntimeError('agent_timeout')):
+            result=workflows.attempt_unit(identifier,0)
+        self.assertTrue(result['subdivided'])
+        with connect() as db:
+            parent=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            ids=parent['receipt']['childUnits']
+            children=db.execute('SELECT * FROM units WHERE id=ANY(%s::uuid[]) ORDER BY ordinal',(ids,)).fetchall()
+            self.assertEqual(len(children),2)
+            self.assertEqual([u['input']['visualBounds']['x'] for u in children],[0,.5])
+            self.assertTrue(all(u['receipt'] is None for u in children))
+            self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()['complete_at'])
+
+    def test_repeated_visual_repair_subdivides_without_losing_child_receipt(self):
+        source,fact=self.ready_fact()
+        data={'pageId':str(fact['page_id']),'recipe':semantics.RECIPE,'candidateBlob':'a'*64,
+              'repairCandidates':['a'*64],'visualBounds':dict(x=0,y=0,width=1,height=1/3)}
+        with connect() as db:
+            identifier=add_unit(db,fact['version_id'],'correct',uid(),data)
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()
+            workflows.commit_result(db,unit,source,version,{'candidateBlob':'a'*64,'issues':['missing marked boulders']})
+            receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
+            self.assertTrue(receipt['splitVisualEvidence'])
+            self.assertEqual(len(receipt['childUnits']),2)
+
 
     def test_short_pdf_uses_distant_detail_pages_as_context(self):
         source = self.source()
