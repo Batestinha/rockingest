@@ -450,6 +450,55 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         with self.assertRaises(ReviewResponseError):
             _coerce_auto_review_records([record], [context])
 
+    def test_final_ocr_decision_unlocks_its_unchanged_visual_crop_in_the_same_review(self) -> None:
+        from copy import deepcopy
+        region = {"regionId": "region-1", "cropSha256": "a" * 64, "retryCount": 1,
+                  "boundingBox": {"x": .1, "y": .1, "width": .8, "height": .8},
+                  "adjudication": {"action": "retry_with_recipe", "recipe": "prior-recipe"}}
+        reading = {"kind": "attribute", "regionId": "region-1", "cropSha256": "a" * 64,
+                   "boundingBox": {"x": .2, "y": .2, "width": .3, "height": .3},
+                   "sourceWording": "granite", "data": {"attribute": "rock", "value": "granite"}}
+        context = {"ingestionRunId": "run-1", "sourceDocumentId": "document-1", "sourcePageId": "page-1",
+                   "pageArtifact": {"ocrRegionSet": {"regions": [region]}}}
+        action = {"action": "retain", "regionId": "region-1", "cropSha256": "a" * 64,
+                  "reason": "The captured evidence now has a final OCR assessment."}
+        record = {"sourcePageId": "page-1", "result": {"summary": {}, "findings": [],
+                  "deterministicFeedback": [], "warnings": [], "passRecommendation": "pass",
+                  "ocrActions": [action], "visualReadings": [reading]}}
+        before = deepcopy(context)
+        result, _ = _coerce_auto_review_records([deepcopy(record)], [context])
+        self.assertEqual(result[0]["result"]["visualReadings"], [reading])
+        self.assertEqual(context, before, "Preflight must not rewrite retained OCR evidence")
+        for patch in [{"cropSha256": "b" * 64}, {"boundingBox": {"x": 0, "y": 0, "width": .3, "height": .3}}]:
+            invalid = deepcopy(record)
+            invalid["result"]["visualReadings"][0].update(patch)
+            with self.assertRaisesRegex(ReviewResponseError, "immutable crop binding"):
+                _coerce_auto_review_records([invalid], [context])
+
+    def test_a_new_ocr_retry_still_blocks_visual_interpretation(self) -> None:
+        from climbing_ingest_worker.ocr_regions import RECIPES
+        recipe = next(iter(RECIPES))
+        region = {"regionId": "region-1", "cropSha256": "a" * 64,
+                  "boundingBox": {"x": .1, "y": .1, "width": .8, "height": .8}}
+        context = {"ingestionRunId": "run-1", "sourceDocumentId": "document-1", "sourcePageId": "page-1",
+                   "pageArtifact": {"ocrRegionSet": {"regions": [region]}}}
+        record = {"sourcePageId": "page-1", "result": {"summary": {}, "findings": [], "deterministicFeedback": [],
+                  "warnings": [], "passRecommendation": "pass", "ocrActions": [{"action": "retry_with_recipe",
+                    "regionId": "region-1", "cropSha256": "a" * 64, "reason": "Text still needs OCR", "recipe": recipe}],
+                  "visualReadings": [{"kind": "attribute", "regionId": "region-1", "cropSha256": "a" * 64,
+                    "boundingBox": {"x": .2, "y": .2, "width": .3, "height": .3}, "sourceWording": "granite",
+                    "data": {"attribute": "rock", "value": "granite"}}]}}
+        with self.assertRaisesRegex(ReviewResponseError, "final OCR adjudication"):
+            _coerce_auto_review_records([record], [context])
+        # The importer waits for every region, including a pending retry in a
+        # different crop from the proposed visual reading.
+        context["pageArtifact"]["ocrRegionSet"]["regions"].append({**region, "regionId": "region-2"})
+        retry = {**record["result"]["ocrActions"][0], "regionId": "region-2"}
+        record["result"]["ocrActions"] = [
+            {"action": "retain", "regionId": "region-1", "cropSha256": "a" * 64, "reason": "Final assessment"}, retry]
+        with self.assertRaisesRegex(ReviewResponseError, "final OCR adjudication"):
+            _coerce_auto_review_records([record], [context])
+
     def test_auto_review_discards_hypothesis_not_bound_to_region(self) -> None:
         context = {"ingestionRunId": "run-1", "sourceDocumentId": "document-1",
                    "sourcePageId": "page-1", "pageArtifact": {"ocrRegionSet": {"regions": [{

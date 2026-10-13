@@ -1455,6 +1455,7 @@ def _coerce_auto_review_records(
         if len(actions) > 256 or len(actions) != len(regions):
             raise ReviewResponseError("Every source region requires one explicit OCR action")
         action_ids: set[str] = set()
+        adjudicated_regions = []
         for action_index, action in enumerate(actions):
             try:
                 validate_action(action)
@@ -1467,8 +1468,8 @@ def _coerce_auto_review_records(
                 prior_action = region.get("adjudication") or {}
                 if action["action"] == "retry_with_recipe" and prior_action.get("action") == "retry_with_recipe" and prior_action.get("recipe") == action.get("recipe"):
                     raise ValueError("The same OCR retry recipe has already failed")
-                apply_action(region, action, runtime_review_id="source-binding-preflight",
-                             previous_retry_count=int(region.get("retryCount", 0)))
+                adjudicated_regions.append(apply_action(region, action, runtime_review_id="source-binding-preflight",
+                             previous_retry_count=int(region.get("retryCount", 0))))
             except (KeyError, TypeError, ValueError) as error:
                 detail = str(error).splitlines()[0][:180] if isinstance(error, ValueError) else 'Unknown or malformed source region'
                 raise ReviewResponseError('Invalid OCR action or source region binding: '+detail,
@@ -1476,12 +1477,17 @@ def _coerce_auto_review_records(
         readings = result.get("visualReadings", [])
         if len(readings) > 250:
             raise ReviewResponseError("Visual reading count exceeds the source feature bound")
+        if readings and any(action["action"] == "retry_with_recipe" for action in actions):
+            raise ReviewResponseError("Visual interpretation must wait for final OCR adjudication",
+                rule='visual_source_binding',field_path='visualReadings')
         for reading_index, reading in enumerate(readings):
             try:
                 validate_visual_reading(reading)
-                validate_visual_reading_binding(reading, region_set)
-                if any(action["regionId"] == reading["regionId"] and action["action"] == "retry_with_recipe" for action in actions):
-                    raise ValueError("Visual reading requires a final immutable crop")
+                # The atomic importer applies these validated actions before
+                # binding visual readings. A final decision must replace the
+                # previous retry marker in preflight too; the immutable crop
+                # and its bounds remain the original source evidence.
+                validate_visual_reading_binding(reading, {"regions": adjudicated_regions})
             except (KeyError, TypeError, ValueError) as error:
                 detail = str(error).splitlines()[0][:180] if isinstance(error, ValueError) else 'Unknown or malformed source region'
                 raise ReviewResponseError('Invalid visual reading or immutable crop binding: '+detail,
