@@ -34,23 +34,11 @@ services:
     environment:
       WORKER_RUN_ONCE: "true"
 
-  web-capture:
-    profiles: [heavy]
-    restart: "no"
-    environment:
-      WEB_CAPTURE_RUN_ONCE: "true"
-    command: [--worker]
-
   auto-patch:
     profiles: [heavy]
     restart: "no"
     environment:
       AUTO_PATCH_RUN_ONCE: "true"
-
-  codex-runtime-review:
-    profiles: [heavy]
-    restart: "no"
-    command: [--worker]
 
   codex-topo-records:
     profiles: [heavy]
@@ -77,3 +65,59 @@ services:
       - |
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
         exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.agent_broker check-quantum
+
+  web-capture:
+    profiles: [heavy]
+    restart: "no"
+    image: "${ROCKINGEST_ENGINE_IMAGE}"
+    entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]
+    command: [--worker]
+    environment:
+      ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
+      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
+      ENGINE_QUEUES: capture
+      ENGINE_EXECUTOR_ID: engine-capture
+      ENGINE_WORKER_SECONDS: "600"
+    secrets: !override
+      - source: engine_database_url
+        target: engine-database-url
+    volumes: !override
+      - type: bind
+        source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
+        target: /var/lib/rockingest/engine
+        bind: {create_host_path: false}
+
+  codex-runtime-review:
+    profiles: [heavy]
+    restart: "no"
+    user: "0:62005"
+    image: "${ROCKINGEST_ENGINE_IMAGE}"
+    entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]
+    command: [--worker]
+    environment:
+      ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
+      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
+      ENGINE_QUEUES: extract
+      ENGINE_EXECUTOR_ID: engine-extract
+      ENGINE_WORKER_SECONDS: "600"
+    secrets: !override
+      - source: engine_database_url
+        target: engine-database-url
+    volumes: !override
+      - type: bind
+        source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
+        target: /var/lib/rockingest/engine
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR}"
+        target: /etc/topomare/rockingest/secrets/codex-subscription
+        bind: {create_host_path: false}
+
+
+secrets:
+  engine_database_url:
+    file: /etc/topomare/rockingest/secrets/engine-database-url
