@@ -131,6 +131,18 @@ class PersistenceTests(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'pageId'=%s AND input->>'recipe'='source-relationships-v3' AND receipt IS NULL",(map_id,)).fetchone())
             self.assertEqual(db.execute("SELECT count(*) AS n FROM units WHERE input->>'pageId'=%s AND input->>'recipe'=%s AND receipt IS NULL",(map_id,semantics.RECIPE)).fetchone()['n'],3)
 
+    def test_upgrade_of_partial_page_keeps_accepted_compatible_facts(self):
+        source,fact=self.ready_fact()
+        with connect() as db:
+            db.execute("UPDATE pages SET interpretation_recipe='source-relationships-v3' WHERE id=%s",(fact['page_id'],))
+            db.execute("UPDATE facts SET recipe='source-relationships-v3' WHERE page_id=%s",(fact['page_id'],))
+            add_unit(db,fact['version_id'],'correct',uid(),{'pageId':str(fact['page_id']),'recipe':'source-relationships-v3'})
+        workflows.maintain_once()
+        with connect() as db:
+            actual=db.execute('SELECT ready,superseded FROM facts WHERE id=%s',(fact['id'],)).fetchone()
+            self.assertEqual(actual,{'ready':True,'superseded':False})
+            self.assertEqual(db.execute('SELECT interpretation_recipe FROM pages WHERE id=%s',(fact['page_id'],)).fetchone()['interpretation_recipe'],semantics.RECIPE)
+
 
     def test_short_pdf_uses_distant_detail_pages_as_context(self):
         source = self.source()
