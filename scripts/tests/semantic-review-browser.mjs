@@ -48,6 +48,7 @@ try{
   assert.equal(await parent.locator(`.adaptive-fact-children article[data-subject-key="${traseiro.key}"]`).count(),1);
   const child=parent.locator(`article[data-subject-key="${logical.key}"]`);
   await child.locator('.adaptive-row-title').click();
+  await page.getByRole('img',{name:'Captured source page 12',exact:true}).waitFor();
   await page.locator('.source-fact-highlight').first().waitFor();
   assert.ok((await child.innerText()).includes("start can't be done"),'the qualification remains visible');
   const boxes=await page.locator('.source-fact-highlight').evaluateAll(nodes=>nodes.map(n=>{

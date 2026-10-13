@@ -21,10 +21,13 @@ def pdf_link(db, source_id, version_id, url, label, referrer):
 def interpret_page(db, page):
     version = db.execute('SELECT media_type,capture_closed FROM versions WHERE id=%s', (page['version_id'],)).fetchone()
     if version['media_type'] == 'application/pdf' and not version['capture_closed']:
-        return  # The controller interprets complete pages with adjacent context.
-    context = db.execute('''SELECT p.* FROM pages p WHERE p.version_id=%s AND p.number<>%s
-        AND %s='application/pdf' AND (p.number=1 OR p.number BETWEEN %s AND %s)
-        ORDER BY p.number''', (page['version_id'], page['number'], version['media_type'], page['number']-2, page['number']+1)).fetchall()
+        return  # Interpret only after the guide's context is available.
+    context = []
+    if version['media_type'] == 'application/pdf':
+        text_size = db.execute('SELECT sum(length(text)) AS n FROM pages WHERE version_id=%s', (page['version_id'],)).fetchone()['n'] or 0
+        context = db.execute('''SELECT p.* FROM pages p WHERE p.version_id=%s AND p.number<>%s
+            AND (%s OR p.number=1 OR p.number BETWEEN %s AND %s) ORDER BY p.number''',
+            (page['version_id'], page['number'], text_size <= 60000, page['number']-2, page['number']+1)).fetchall()
     if page.get('url') and page.get('image_blob'):
         original = db.execute('SELECT input FROM units WHERE id=%s', (page['unit_id'],)).fetchone()
         referrer = original['input'].get('referrer')

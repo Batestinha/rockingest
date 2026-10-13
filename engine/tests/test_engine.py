@@ -18,7 +18,7 @@ ACTOR = '11f039ef-2578-436c-8794-9ce3ce8d2657'
 def interpretation(value='7A+'):
     return {'entities': [{'ref': 'climb', 'kind': 'problem', 'name': 'Moedinhas', 'label': '', 'parentRef': None,
         'citation': {'pageNumber': 1, 'quote': 'Moedinhas 7A+'}, 'facts': [
-            {'field': 'grade', 'value': value, 'pageNumber': 1, 'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}]}
+            {'field': 'grade', 'sourceField': '', 'value': value, 'pageNumber': 1, 'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}]}
 
 
 def finish_review(version_id):
@@ -85,6 +85,38 @@ class PersistenceTests(unittest.TestCase):
     def source(self):
         with connect() as db:
             return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Test source', url='https://example.org/', scope='website')
+
+    def test_short_pdf_uses_distant_detail_pages_as_context(self):
+        source = self.source()
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE source_id=%s', (source['id'],)).fetchone()
+            db.execute("UPDATE versions SET media_type='application/pdf',capture_closed=false WHERE id=%s", (version['id'],))
+            for number, text in [(1, 'AREA Baia\nCLASSIC PROBLEMS Logical Progression 6a+'), (12, 'Boulder S\n5. Logical Progression 6a+')]:
+                identifier = add_unit(db, version['id'], 'page', str(number), {'number': number})
+                unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+                workflows.register_page(db, unit, {'text': text, 'blob': blobs.put(text.encode())})
+            self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='extract'", (version['id'],)).fetchone())
+            db.execute('UPDATE versions SET capture_closed=true WHERE id=%s', (version['id'],))
+            page = db.execute('SELECT * FROM pages WHERE version_id=%s AND number=1', (version['id'],)).fetchone()
+            workflows.interpret_page(db, page)
+            unit = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='extract'", (version['id'],)).fetchone()
+            self.assertEqual(unit['input']['context'][0]['number'], 12)
+            self.assertIn('Boulder S', unit['input']['context'][0]['text'])
+
+    def test_multiple_values_of_one_field_survive_storage_and_review_projection(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
+            raw = interpretation()
+            raw['entities'][0]['facts'] = [dict(field='description', sourceField='', value=value, pageNumber=1,
+                quote='Moedinhas 7A+', uncertain=False, note='') for value in ('Moedinhas', '7A+')]
+            identifier = add_unit(db, fact['version_id'], 'verify', 'multiple-values', {'pageId': str(page['id'])})
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
+            workflows.commit_result(db, unit, source, version, {'assessment': {'accepted': True, 'issues': []},
+                **semantics.compile_graph(raw, page, identifier)})
+            projected = views.workspace(db, source['id'])
+            self.assertEqual({f['value'] for s in projected['subjects'] for f in s['facts'] if f['field']=='description'}, {'Moedinhas', '7A+'})
 
     def ready_fact(self):
         source = self.source()

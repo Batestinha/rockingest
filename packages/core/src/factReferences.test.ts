@@ -25,6 +25,8 @@ test('letters extend after z and mentions distinguish rows, subjects and populat
   assert.equal(factReference(data,'@1c')?.facts[0]?.field,'grade');
   assert.equal(factReference(data,'@2c'),null);
   assert.equal(factReference(data,'@9'),null);
+  data.subjects[0]!.facts.push({...data.subjects[0]!.facts[1]!,key:'another-grade'});
+  assert.equal(factReference(data,'@1c')?.facts.length,2);
   assert.deepEqual(promptMentions('Compare @1, (@2B), @2b and @27aa. Ignore name@3.com and @@4.'),['@1','@2b','@27aa']);
 });
 test('explicit web place groups use exact page membership without swallowing intervening pages',()=>{
@@ -43,8 +45,19 @@ test('a problem keeps its boulder context when filtered or shown on a continuati
   assert.deepEqual(withSubjectAncestors([logical],data.subjects).map(s=>s.key),['Boulder S','Logical Progression']);
   const second=reviewPageGroups(data).find(group=>group.key==='page-2')!;
   assert.deepEqual(second.subjects.map(s=>s.key),['Boulder S','Logical Progression','Traseiro']);
-  assert.deepEqual(second.pageIds,['page-2','page-1']);
+  assert.deepEqual(second.subjects[0]?.facts,[],'ancestor is context, not a duplicate approval target');
   assert.deepEqual(second.pageNumbers,[2]);
+});
+test('overview and detailed facts for the same climb remain on their own pages',()=>{
+  const boulder={...row('S',[1],1),parentKey:null};
+  const problem={...row('Logical',[1,5],2),parentKey:boulder.key};
+  problem.facts[1]!.supportingCitations=[{pageId:'page-1'} as typeof problem.facts[number]['citation']];
+  const groups=reviewPageGroups(workspace([boulder,problem]));
+  assert.deepEqual(groups.map(group=>group.pageNumbers),[[1],[2],[3],[4],[5]]);
+  assert.deepEqual(groups[4]?.pageIds,['page-5','page-1']);
+  assert.equal(groups[4]?.subjects[0]?.facts.length,0);
+  assert.equal(groups[4]?.subjects[1]?.facts.length,1);
+  assert.equal(groups[4]?.subjects[1]?.facts[0]?.citation.pageId,'page-5');
 });
 test('ancestor traversal terminates on malformed historical relationships',()=>{
   const a={...row('a',[1],1),parentKey:'b'},b={...row('b',[1],2),parentKey:'a'};

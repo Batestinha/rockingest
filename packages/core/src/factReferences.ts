@@ -15,8 +15,8 @@ export function factReference(workspace:FactWorkspace,token:string):{subject:Sou
   if(!match[2])return {subject,facts:subject.facts,field:null};
   const column=workspace.columns?.find(item=>item.letter===match[2]);if(!column)return null;
   if(column.field==='$subject')return {subject,facts:[],field:'$subject'};
-  const fact=subject.facts.find(item=>item.field===column.field);
-  return fact?{subject,facts:[fact],field:column.field}:null;
+  const facts=subject.facts.filter(item=>item.field===column.field);
+  return facts.length?{subject,facts,field:column.field}:null;
 }
 export function withSubjectAncestors(subjects:SourceFactSubject[],all:SourceFactSubject[]):SourceFactSubject[]{
   const included=new Set(subjects.map(subject=>subject.key)),byKey=new Map(all.map(subject=>[subject.key,subject]));
@@ -30,6 +30,17 @@ export function withSubjectAncestors(subjects:SourceFactSubject[],all:SourceFact
   return all.filter(subject=>included.has(subject.key));
 }
 export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:string;pageIds:string[];pageNumbers:number[];subjects:SourceFactSubject[]}[]{
+  if(workspace.subjects.some(subject=>subject.parentKey!==undefined)){
+    // An overview can refer to climbs detailed much later in the guide. Keep
+    // those pages separate, with only this page's facts and ancestor context.
+    return [...workspace.pages].sort((a,b)=>a.pageNumber-b.pageNumber).map(page=>{
+      const pageSubjects=workspace.subjects.map(subject=>({...subject,facts:subject.facts.filter(fact=>fact.citation.pageId===page.id)}));
+      const subjects=withSubjectAncestors(pageSubjects.filter(subject=>subject.facts.length>0),pageSubjects);
+      const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>fact.supportingCitations?.map(cite=>cite.pageId)??[]));
+      const title=workspace.reviewGroups?.find(group=>group.key===page.id)?.title;
+      return {key:page.id,...(title?{title}:{}),pageIds:[...new Set([page.id,...context])],pageNumbers:[page.pageNumber],subjects};
+    });
+  }
   const locations=(fact:ReviewFact)=>fact.field==='parent'||!fact.sourceLocations?.length?[{pageId:fact.citation.pageId}]:fact.sourceLocations;
   if(workspace.reviewGroups?.length){
     // Web groups have exact membership. A translation citation must never join

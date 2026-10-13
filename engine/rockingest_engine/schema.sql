@@ -136,3 +136,9 @@ CREATE TABLE IF NOT EXISTS entities (
 );
 CREATE INDEX IF NOT EXISTS entities_version ON entities(version_id);
 INSERT INTO engine_schema(version) VALUES(2) ON CONFLICT DO NOTHING;
+
+-- A field can have several independently cited values (e.g. separate hazards
+-- or source coordinate formats). Each exact fact remains independently reviewed.
+ALTER TABLE facts DROP CONSTRAINT IF EXISTS facts_unit_id_subject_key_field_key;
+CREATE UNIQUE INDEX IF NOT EXISTS facts_unit_fingerprint ON facts(unit_id,fact_sha256);
+INSERT INTO engine_schema(version) VALUES(3) ON CONFLICT DO NOTHING;

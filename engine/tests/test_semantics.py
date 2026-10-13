@@ -11,7 +11,7 @@ def page(number):
 
 
 def field(name, value, quote, number=12):
-    return dict(field=name, value=value, pageNumber=number, quote=quote, uncertain=False, note='')
+    return dict(field=name, sourceField='', value=value, pageNumber=number, quote=quote, uncertain=False, note='')
 
 
 def entity(ref, kind, name, label, parent, quote, number=12, facts=()):
@@ -32,6 +32,24 @@ def boulder_s():
 
 
 class MeaningTests(unittest.TestCase):
+    def test_source_table_labels_keep_distinct_meanings_and_multiple_hazards(self):
+        source = page(1)
+        attributes = []
+        for label, value in [('WALKING TIME', '3 minutes from the parking'), ('DRYING TIME', '2 days'), ('Nº OF BOULDERS', '135')]:
+            attributes.append({**field('source_attribute', value, label + ' ' + value, 1), 'sourceField': label})
+        hazards = ['Beware that the conditions of the surrounding cliffs are instable and some boulder \r\nlandings get submerged on high tide.',
+                   'Don’t use iron brushes here.']
+        attributes.extend(field('hazard', value, value, 1) for value in hazards)
+        raw = {'entities': [entity('area', 'area', 'BAÍA DO MEXILHOEIRO', '', None, 'AREA BAÍA DO MEXILHOEIRO', 1, attributes)]}
+        facts = semantics.compile_graph(raw, source, uid())['facts']
+        self.assertEqual({f['citation']['locator'].get('sourceField'): f['value'] for f in facts if f['field'].startswith('source_')},
+                         {'WALKING TIME': '3 minutes from the parking', 'DRYING TIME': '2 days', 'Nº OF BOULDERS': '135'})
+        self.assertEqual(len([f for f in facts if f['field'] == 'hazard']), 2)
+        self.assertEqual(len({f['id'] for f in facts}), len(facts))
+        raw['entities'][0]['facts'][0]['sourceField'] = 'Made up label'
+        with self.assertRaisesRegex(ValueError, 'extraction_field_not_in_quote.*area'):
+            semantics.compile_graph(raw, source, uid())
+
     def test_boulder_s_contains_distinct_numbered_climbs_and_complete_qualification(self):
         result = semantics.compile_graph(boulder_s(), page(12), uid())
         boulder, logical, traseiro = result['entities']

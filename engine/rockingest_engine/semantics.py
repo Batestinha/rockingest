@@ -13,11 +13,11 @@ import jsonschema
 
 from .db import canonical, digest, stable_id
 
-RECIPE = 'source-relationships-v2'
+RECIPE = 'source-relationships-v3'
 KINDS = ['area', 'sector', 'boulder', 'problem', 'route', 'pitch', 'place']
 FIELDS = ['grade', 'description', 'latitude', 'longitude', 'height', 'elevation',
           'bolts', 'access', 'protection', 'first_ascent', 'hazard', 'history', 'status',
-          'opened_by', 'opened_at', 'rock_type', 'quality']
+          'opened_by', 'opened_at', 'rock_type', 'quality', 'source_attribute']
 
 
 def obj(properties):
@@ -27,7 +27,7 @@ def obj(properties):
 
 STRING = {'type': 'string'}
 CITE = obj({'pageNumber': {'type': 'integer'}, 'quote': STRING})
-FIELD = obj({'field': {'type': 'string', 'enum': FIELDS}, 'value': STRING,
+FIELD = obj({'field': {'type': 'string', 'enum': FIELDS}, 'sourceField': STRING, 'value': STRING,
              'pageNumber': {'type': 'integer'}, 'quote': STRING, 'uncertain': {'type': 'boolean'}, 'note': STRING})
 SCHEMA = obj({'entities': {'type': 'array', 'items': obj({
     'ref': STRING, 'kind': {'type': 'string', 'enum': KINDS}, 'name': STRING,
@@ -42,6 +42,9 @@ Use parentRef for the actual area/sector/boulder/route containing an entity. Pre
 all such headings, including continued headings and parents with no other attributes.
 Do not flatten problems into sibling boulders, or treat every heading as a sector.
 Use an internal ref for each entity and include its parent entity in this output.
+Include the named guide area as the root when the source establishes it. Use the
+complete supplied guide context to resolve overview references to the SAME numbered
+climbs under their actual boulders on detail pages; do not create unscoped duplicates.
 Name is the exact source name (empty for unnamed entries); label is the exact printed
 identifier WITHOUT punctuation used as a separator: use label="S" for Boulder S,
 label="5" for problem 5, label="3’" or "4.1" for variants. Keep apostrophes and variants.
@@ -57,6 +60,14 @@ attribution. A field must mean what its label says: ascent duration or climbing 
 is not first_ascent. Table columns Opened and Opened by become opened_at and opened_by;
 only explicitly attributed FA information is first_ascent. Do not imply that a project
 opener completed a first ascent. Quality ratings and rock type retain their own fields.
+For a printed attribute without an exact canonical field, use field=source_attribute
+and sourceField=its EXACT printed heading. Keep WALKING TIME, DRYING TIME, STYLE,
+LANDING and source counts under their own headings, not description or height.
+For canonical fields sourceField is empty. A source_attribute quote must contain
+both its heading and value. Multiple distinct values of a field are allowed; never
+discard a coordinate format, separate hazard or source qualification to fit one slot.
+An unnamed functional place may use its actual printed heading (such as PARKING)
+as its name. Do not create entities with neither a source name nor a printed label.
 Historical equipment is not current protection; altitude is
 elevation, not climb height. Keep historical narratives as history of their actual
 named subject with dates/context intact. Do not present historical access as current.
@@ -153,7 +164,10 @@ def compile_graph(raw, page, unit_id, context=()):
         return entity
 
     for ref in items:
-        resolve(ref)
+        try:
+            resolve(ref)
+        except ValueError as error:
+            raise ValueError(f'{error}; entity ref={ref!r}, name={items[ref]["name"]!r}, label={items[ref]["label"]!r}') from error
     facts = []
     for ref, item in items.items():
         entity = entities[ref]
@@ -173,13 +187,19 @@ def compile_graph(raw, page, unit_id, context=()):
         seen = set()
         for attribute in [*attributes, *item['facts']]:
             field, value = attribute['field'], attribute['value']
-            if field in seen:
-                raise ValueError('extraction_conflicting_field')
-            seen.add(field)
             source_page = pages[attribute.get('pageNumber', item['citation']['pageNumber'])]
-            cite = citation(source_page, attribute['quote'])
+            try:
+                cite = citation(source_page, attribute['quote'])
+            except ValueError as error:
+                raise ValueError(f'{error}; entity ref={ref!r}, field={field!r}, page={source_page["number"]}') from error
             if isinstance(value, str) and (not value.strip() or len(value) > 12000 or normalize(value).casefold() not in normalize(cite['sourceText']).casefold()):
-                raise ValueError('extraction_value_not_in_quote')
+                raise ValueError(f'extraction_value_not_in_quote; entity ref={ref!r}, field={field!r}, value={value[:160]!r}')
+            if field == 'source_attribute':
+                label = attribute['sourceField'].strip()
+                if not label or identity(label) not in identity(cite['sourceText']):
+                    raise ValueError(f'extraction_field_not_in_quote; entity ref={ref!r}, sourceField={label!r}')
+                field = 'source_' + re.sub(r'[^\w]+', '_', identity(label)).strip('_')
+                cite['locator']['sourceField'] = label
             if field == 'grade' and entity['kind'] not in ('problem', 'route', 'pitch'):
                 raise ValueError('extraction_grade_on_container')
             if field == 'grade' and placeholder(value):
@@ -195,7 +215,10 @@ def compile_graph(raw, page, unit_id, context=()):
             cite['locator']['contextCitations'] = list({c['evidenceSha256']: c for c in support}.values())
             cite['evidenceSha256'] = digest(cite)
             fact_sha = digest({'subjectKey': entity['key'], 'field': field, 'value': value, 'evidenceSha256': cite['evidenceSha256']})
-            facts.append({'id': stable_id(unit_id, entity['key'], field), 'subject_key': entity['key'],
+            if fact_sha in seen:
+                continue
+            seen.add(fact_sha)
+            facts.append({'id': stable_id(unit_id, entity['key'], field, fact_sha), 'subject_key': entity['key'],
                           'subject_kind': entity['kind'], 'subject_name': entity['name'], 'field': field,
                           'value': value, 'page_id': str(source_page['id']), 'citation': cite,
                           'fact_sha256': fact_sha, 'evidence_sha256': cite['evidenceSha256'],

@@ -1,6 +1,7 @@
 import type {ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 
 export const fieldLabel=(value:string)=>value==='parent'?'Belongs to':value==='source_label'?'Source number':value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
+export const factFieldLabel=(fact:ReviewFact)=>typeof fact.citation.locator.sourceField==='string'?fact.citation.locator.sourceField:fieldLabel(fact.field);
 export const valueText=(value:unknown):string=>value===null?'—':typeof value==='object'&&'subjectKey' in value&&'name' in value?String(value.name):typeof value==='object'?Array.isArray(value)?value.map(valueText).join(', '):
   Object.entries(value as Record<string,unknown>).map(([key,item])=>`${fieldLabel(key)}: ${valueText(item)}`).join('; '):String(value);
 export function subjectTitle(subject:SourceFactSubject):string {

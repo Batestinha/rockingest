@@ -43,15 +43,19 @@ function HighlightedText({text,quotes}:{text:string;quotes:string[]}){
 }
 
 export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpand}:Props){
-  const currentPages=workspace.pages.filter(page=>pageIds.includes(page.id)).sort((a,b)=>(a.reviewOrder??a.pageNumber)-(b.reviewOrder??b.pageNumber));
+  // Ancestor evidence is available after the group's own pages. It must not
+  // turn "Page 12" into page 1 merely because the area heading is cited there.
+  const currentPages=workspace.pages.filter(page=>pageIds.includes(page.id)).sort((a,b)=>(a.reviewOrder??pageIds.indexOf(a.id))-(b.reviewOrder??pageIds.indexOf(b.id)));
   const pages=currentPages.length?currentPages:[...new Map((subject?.facts??[]).map(item=>[item.citation.pageId,{
     id:item.citation.pageId,pageNumber:item.citation.pageNumber,imageUrl:item.citation.imageUrl,
     text:item.citation.sourceText,sourceUrl:null,width:null,height:null,textHeight:null,presentation:null}])).values()].sort((a,b)=>a.pageNumber-b.pageNumber);
   const locations=(fact?[fact]:subject?.facts??[]).flatMap(item=>item.sourceLocations??[]).sort((a,b)=>
     (workspace.pages.find(p=>p.id===a.pageId)?.reviewOrder??a.pageNumber)-(workspace.pages.find(p=>p.id===b.pageId)?.reviewOrder??b.pageNumber));
+  const primaryFacts=fact?[fact]:subject?.facts.filter(item=>!['parent','name','source_label'].includes(item.field))??[];
+  const primaryPages=[...new Set((primaryFacts.length?primaryFacts:subject?.facts??[]).map(item=>item.citation.pageId))];
   const unique=[...new Map(locations.flatMap(location=>location.boxes.map(box=>[`${location.pageId}:${JSON.stringify(box)}`,{...box,pageId:location.pageId}] as const))).values()];
   const groupKey=`${workspace.documentId}:${pageIds.join(',')}`;
-  const [pageId,setPageId]=useState(()=>memory.pages.get(groupKey)??locations[0]?.pageId??pages[0]?.id);
+  const [pageId,setPageId]=useState(()=>memory.pages.get(groupKey)??primaryPages[0]??pages[0]?.id);
   const page=pages.find(item=>item.id===pageId)??pages[0];
   const boxes=unique.filter(box=>box.pageId===page?.id),target=boxes[0];
   const passages=citedPassages(workspace,page?.id,subject,fact),activePassages=passages.filter(passage=>passage.active);
@@ -103,11 +107,10 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
     view.initialized=true;view.focusKey=current.current.focusKey;view.presentationVersion=page.presentation?.version;pendingScroll.current='evidence';update();
   },[reveal]);
   useEffect(()=>{
-    const cited=locations.map(location=>location.pageId);
-    if(cited.length&&!cited.includes(page?.id??''))setPageId(cited.find(id=>pages.some(p=>p.id===id))??pages[0]?.id);
+    if(primaryPages.length&&!primaryPages.includes(page?.id??''))setPageId(primaryPages.find(id=>pages.some(p=>p.id===id))??pages[0]?.id);
     else if(!view.initialized||view.focusKey!==focusKey)focus();
   },[subject?.key,fact?.key]);
-  useEffect(()=>{setPageId(memory.pages.get(groupKey)??locations[0]?.pageId??pages[0]?.id);},[groupKey]);
+  useEffect(()=>{setPageId(memory.pages.get(groupKey)??primaryPages[0]??pages[0]?.id);},[groupKey]);
   useLayoutEffect(()=>{
     if(!page)return;memory.pages.set(groupKey,page.id);
     const viewport=root.current;if(!viewport)return;

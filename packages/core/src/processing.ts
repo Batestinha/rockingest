@@ -105,7 +105,7 @@ export const PagePresentationSchema=z.object({version:z.literal('review-page-pre
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
   runId:z.string().uuid().nullable(),displayName:z.string(),status:z.enum(['ready_for_review','processing','approved']),
   activity:z.string(),processing:z.boolean(),pendingFacts:z.number().int(),nextCheckAt:z.string().datetime({offset:true}).nullable(),
-  reviewRevision:z.string().optional(),columns:z.array(z.object({letter:z.string(),field:z.string()}).strict()).optional(),
+  reviewRevision:z.string().optional(),columns:z.array(z.object({letter:z.string(),field:z.string(),label:z.string().optional()}).strict()).optional(),
   reviewGroups:z.array(z.object({key:z.string(),title:z.string(),pageIds:z.array(z.string().uuid()),order:z.number().int()}).strict()).optional(),
   context:z.array(z.object({key:z.string(),groupKey:z.string(),kind:z.enum(['description','history','narrative']),
     heading:z.string(),text:z.string(),citation:FactCitationSchema,verified:z.boolean()}).strict()).optional(),

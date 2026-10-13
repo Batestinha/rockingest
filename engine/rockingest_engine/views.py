@@ -152,6 +152,8 @@ def workspace(db, source_id, version_id=None):
     fields = sorted({row['field'] for row in facts})
     preferred = ['name', 'source_label', 'parent', 'grade', 'description', 'height', 'latitude', 'longitude', 'access', 'hazard']
     fields = ['$subject', *[field for field in preferred if field in fields], *[field for field in fields if field not in preferred]]
+    source_labels = {row['field']: row['citation']['locator']['sourceField'] for row in facts
+                     if row['citation']['locator'].get('sourceField')}
     groups = {}
     if source['kind'] == 'web':
         groups = {str(page['id']): {'key': str(page['id']), 'title': page['title'], 'pageIds': [str(page['id'])], 'order': page['number']} for page in pages}
@@ -164,7 +166,8 @@ def workspace(db, source_id, version_id=None):
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     return {**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
             'runId': str(version['id']), 'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in facts]),
-            'columns': [{'letter': column_letter(i), 'field': name} for i, name in enumerate(fields)],
+            'columns': [{'letter': column_letter(i), 'field': name, **({'label': source_labels[name]} if name in source_labels else {})}
+                        for i, name in enumerate(fields)],
             'subjects': ordered_subjects, 'context': [], **({'reviewGroups': list(groups.values())} if groups else {}),
             'pages': [{'id': str(page['id']), 'pageNumber': page['number'], 'title': page['title'], 'text': page['text'],
                        'imageUrl': f"/api/workspace/v1/pages/{page['id']}/image" if page['image_blob'] else None,

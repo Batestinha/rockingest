@@ -2,7 +2,7 @@ import {Button,Checkbox,Dropdown,Tag,Typography} from 'antd';
 import {ChevronDown,ChevronUp,Ellipsis} from 'lucide-react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 import {useState} from 'react';
-import {fieldLabel,rowFields,subjectTitle,valueText} from './factReviewPresentation.js';
+import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText} from './factReviewPresentation.js';
 import {t} from './i18n.js';
 
 type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.Key[];activeRow?:string|undefined;activeFact?:string|undefined;
@@ -27,10 +27,10 @@ export function FactRows(props:Props){
     const reference=`${subject.rowNumber}${workspace.columns?.find(c=>c.field===fact.field)?.letter??''}`;
     return <div key={fact.key} data-fact-key={fact.key} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${['text','description'].includes(fact.field)?'narrative-fact':''}`}>
       <div className="adaptive-fact-label">
-        <Checkbox aria-label={t('Select {0} for {1}',fieldLabel(fact.field),subjectTitle(subject))} checked={selected.includes(fact.key)} disabled={!canReview||busy||!reviewable(fact)}
+        <Checkbox aria-label={t('Select {0} for {1}',factFieldLabel(fact),subjectTitle(subject))} checked={selected.includes(fact.key)} disabled={!canReview||busy||!reviewable(fact)}
           onChange={event=>onSelect([fact.key],event.target.checked)}/>
         <Button type="text" className="fact-evidence-link" aria-label={t('Show evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}>
-          <span className="fact-reference">{reference}</span>{t(fieldLabel(fact.field))}</Button>
+          <span className="fact-reference">{reference}</span>{t(factFieldLabel(fact))}</Button>
       </div>
       <div role="button" tabIndex={0} aria-label={t('Show value and evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}
         onKeyDown={event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();onFocus(subject,fact);}}}><FactText fact={fact}/></div>

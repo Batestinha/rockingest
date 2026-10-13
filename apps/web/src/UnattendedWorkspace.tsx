@@ -11,7 +11,7 @@ import {CapturedSource} from './CapturedSource.js';
 import {factReference,promptMentions,reviewPageGroups,withSubjectAncestors} from '@topomare/rockingest-core';
 import {FactSourceEvidence,type EvidenceMemory} from './FactSourceEvidence.js';
 import {FactRows} from './FactRows.js';
-import {subjectTitle,valueText,fieldLabel,rowFields} from './factReviewPresentation.js';
+import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
 import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress} from './SourceProgress.js';
@@ -202,7 +202,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const visible=useMemo(()=>withSubjectAncestors(group?.subjects.filter(subject=>(section==='all'||subject.section===section)&&
     (!needsReview||subject.facts.some(fact=>['pending','corrected'].includes(fact.decision)))&&
     (!q||`${subject.rowNumber} ${subjectTitle(subject)} ${subject.kind} ${subject.facts.map(fact=>valueText(fact.value)).join(' ')}`.toLowerCase().includes(q.toLowerCase())))??[],group?.subjects??[]),[group,section,needsReview,q]);
-  const activeSubject=data?.subjects.find(subject=>subject.key===activeRow||subject.facts.some(fact=>fact.key===active));
+  const pageSubject=group?.subjects.find(subject=>subject.key===activeRow||subject.facts.some(fact=>fact.key===active));
+  const activeSubject=pageSubject?.facts.length?pageSubject:data?.subjects.find(subject=>subject.key===activeRow||subject.facts.some(fact=>fact.key===active));
   const activeFact=activeSubject?.facts.find(fact=>fact.key===active);
   useEffect(()=>{const keys=new Set(visible.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key)));
     setSelected(current=>current.filter(key=>keys.has(String(key))));
@@ -210,7 +211,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const mentionOptions=reject?reject.workspace.subjects.flatMap(subject=>[
     {value:String(subject.rowNumber),label:`@${subject.rowNumber} · ${subjectTitle(subject)}`},
     ...(reject.workspace.columns??[]).filter(column=>column.field==='$subject'||subject.facts.some(fact=>fact.field===column.field))
-      .map(column=>({value:`${subject.rowNumber}${column.letter}`,label:`@${subject.rowNumber}${column.letter} · ${subjectTitle(subject)} · ${column.field==='$subject'?t('Subject'):fieldLabel(column.field)}`}))
+      .map(column=>({value:`${subject.rowNumber}${column.letter}`,label:`@${subject.rowNumber}${column.letter} · ${subjectTitle(subject)} · ${column.field==='$subject'?t('Subject'):column.label??fieldLabel(column.field)}`}))
   ]).filter(option=>option.label.toLowerCase().includes(mentionSearch.toLowerCase())).slice(0,30):[];
   const invalidMentions=reject?promptMentions(prompt).filter(token=>!factReference(reject.workspace,token)):[];
   const groupLabel=(item:typeof groups[number])=>item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
@@ -309,7 +310,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {pageNavigation}{evidence}
       <section className={`focused-fact-panel ${detailOpen?'expanded':''}`} aria-label={t('Selected fact')}>
         <div className="focused-fact-heading"><div><strong>{activeSubject?`${activeSubject.rowNumber} · ${subjectTitle(activeSubject)}`:t('Choose a fact from the list')}</strong>
-          {compactFact?<div className="focused-fact-preview">{`${activeSubject?.rowNumber}${data?.columns?.find(c=>c.field===compactFact.field)?.letter??''} · ${t(fieldLabel(compactFact.field))}: ${valueText(compactFact.value)}`}</div>:null}</div>
+          {compactFact?<div className="focused-fact-preview">{`${activeSubject?.rowNumber}${data?.columns?.find(c=>c.field===compactFact.field)?.letter??''} · ${t(factFieldLabel(compactFact))}: ${valueText(compactFact.value)}`}</div>:null}</div>
           {activeSubject?<div className="focused-fact-controls">{compactFact&&access.review&&!historical?<Checkbox aria-label={t('Select displayed fact')} checked={selected.includes(compactFact.key)} disabled={busy||!reviewable(compactFact)} onChange={event=>toggle([compactFact.key],event.target.checked)}/>:null}<Button onClick={()=>setDetailOpen(!detailOpen)} aria-expanded={detailOpen}>{t(detailOpen?'Hide details':'Fact details')}</Button></div>:null}</div>
         {detailOpen&&rowProps&&activeSubject?<div className="focused-fact-details"><FactRows {...rowProps} subjects={[activeSubject]} detail/></div>:null}
         <div className="focused-row-navigation"><Button disabled={activeIndex<=0} onClick={()=>focusRow(visible[activeIndex-1]!)}>{t('Previous row')}</Button>
@@ -327,7 +328,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {error?<Alert type="error" message={error}/>:null}
       {staleDraft?<Button disabled={busy} onClick={()=>void refreshDraft()}>{t('Refresh references and keep draft')}</Button>:null}
     </Modal>
-    <Drawer rootClassName="fact-edit-drawer" zIndex={1300} open={Boolean(edit)} title={edit?t("Correct {0}", fieldLabel(edit.fact.field)):t("Correct fact")} onClose={()=>setEdit(undefined)} width="min(440px, 100vw)"
+    <Drawer rootClassName="fact-edit-drawer" zIndex={1300} open={Boolean(edit)} title={edit?t("Correct {0}", factFieldLabel(edit.fact)):t("Correct fact")} onClose={()=>setEdit(undefined)} width="min(440px, 100vw)"
       footer={<Button type="primary" loading={busy} onClick={correct}>{t("Save correction")}</Button>}>
       <Paragraph>{edit?.subject.name}</Paragraph><Paragraph type="secondary">{t("Saving a correction starts verification automatically. Approve it once the evidence is ready.")}</Paragraph>
       <FactValueEditor label={t("Corrected value")} value={draft} onChange={setDraft}/>
