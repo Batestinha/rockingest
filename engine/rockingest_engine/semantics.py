@@ -301,7 +301,10 @@ def evidence_prompt(unit, page):
                'Use the whole guide to identify them. Include required context entities, but do not extract features outside this region.'
                if data.get('visualBounds') else '')
             + ('\nThis is a subdivision of earlier work. If the previous interpretation or review mentions features outside '
-               'this target region, omit those features from this output; they have separate work.' if data.get('splitReason') else ''))
+               'this target region, omit those features from this output; they have separate work.' if data.get('splitReason') else '')
+            + ('\nThe FIRST attachment is the whole source page. The SECOND is a magnified crop of TARGET VISUAL REGION '
+               'to help read small labels. All output regions still use normalized coordinates of the FIRST, whole-page image. '
+               'Give each numbered marking its own region; do not reuse a whole-boulder box for every climb.' if data.get('visualDetail') else ''))
 
 
 def request(unit, page, settings):
@@ -316,7 +319,8 @@ def request(unit, page, settings):
     if unit.get('error_code'):
         repair += '\nPREVIOUS CHECK FAILURE: ' + unit['error_code']
     return invoke('fact_correction' if repair else 'topo_extraction', RULES + repair + '\n' + evidence_prompt(unit, page),
-                  SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'))
+                  SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
+                  **({'image_region': data['visualBounds']} if data.get('visualDetail') else {}))
 
 
 def review(unit, page, settings):
@@ -336,7 +340,8 @@ def review(unit, page, settings):
               'coverage of meaningful image evidence even if FULL PAGE contains only a title. Image-region citations '
               'do not require the quote to occur in the PDF text layer. Give specific actionable issues for automatic repair.\n'
               + evidence_prompt(unit, page) + '\nCANDIDATE:\n' + canonical(raw).decode())
-    result = invoke('topo_verification', prompt, REVIEW_SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'))
+    result = invoke('topo_verification', prompt, REVIEW_SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
+                    **({'image_region': unit['input']['visualBounds']} if unit['input'].get('visualDetail') else {}))
     jsonschema.validate(result['output'], REVIEW_SCHEMA)
     if not result['output']['accepted'] and not result['output']['issues']:
         raise ValueError('semantic_review_missing_issues')

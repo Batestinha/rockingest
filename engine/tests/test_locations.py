@@ -1,5 +1,7 @@
 import io
 import unittest
+import tempfile
+from pathlib import Path
 
 from PIL import Image
 
@@ -21,6 +23,19 @@ def pdf_fixture(rotation=0):
 
 
 class LocationTests(unittest.TestCase):
+    def test_provider_detail_uses_only_the_requested_source_region(self):
+        from rockingest_engine.provider import evidence_images
+        original=Image.new('RGB',(800,600),'white')
+        original.paste('red',(0,0,400,300)); original.paste('blue',(400,300,800,600))
+        data=io.BytesIO();original.save(data,format='PNG');sha=blobs.put(data.getvalue())
+        with tempfile.TemporaryDirectory() as root:
+            full,detail=evidence_images(Path(root),sha,dict(x=.5,y=.5,width=.5,height=.5))
+            self.assertEqual(full.read_bytes(),data.getvalue())
+            with Image.open(detail) as image:
+                self.assertEqual(image.size,(1600,1200))
+                self.assertEqual(image.getpixel((800,600)),(0,0,255))
+            self.assertEqual(evidence_images(Path(root),sha),(full,))
+
     def test_verified_map_region_is_not_replaced_by_an_unrelated_matching_letter(self):
         page={'id':'map','number':2,'image_blob':'a'*64,'width':840,'height':1191,'geometry':None}
         cite={'sourceText':'P','locator':{'evidenceKind':'visual','imageSha256':'a'*64,

@@ -20,9 +20,27 @@ def endpoint(provider, access, value):
     return (value or defaults[provider]['endpoint']).rstrip('/')
 
 
-def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None):
+def evidence_images(directory, image_blob, region=None):
+    image = directory / 'evidence.png'
+    image.write_bytes(blobs.read(image_blob))
+    if region is None:
+        return (image,)
+    from PIL import Image
+    with Image.open(image) as original:
+        width, height = original.size
+        x, y, w, h = (region[key] for key in ('x', 'y', 'width', 'height'))
+        crop = original.crop((int(x*width), int(y*height), min(width, round((x+w)*width)), min(height, round((y+h)*height))))
+        scale = min(4, 2400/max(crop.size))
+        crop = crop.resize((max(1, round(crop.width*scale)), max(1, round(crop.height*scale))), Image.Resampling.LANCZOS)
+        detail = directory / 'target-region-detail.png'
+        crop.save(detail)
+    return image, detail
+
+
+def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
-    prompt_sha = digest({'prompt': prompt, 'schema': schema, 'image': image_blob})
+    prompt_sha = digest({'prompt': prompt, 'schema': schema, 'image': image_blob,
+                         **({'imageRegion': image_region, 'detailRecipe': 'visual-detail-v1'} if image_region else {})})
     with connect() as db:
         prior = db.execute('SELECT * FROM agent_attempts WHERE id=%s', (attempt_id,)).fetchone()
         if prior and prior['prompt_sha256'] != prompt_sha:
@@ -69,9 +87,7 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None):
         with disposable_codex_directory(prefix='engine-extraction-') as directory:
             images = ()
             if image_blob:
-                image = directory / 'evidence.png'
-                image.write_bytes(blobs.read(image_blob))
-                images = (image,)
+                images = evidence_images(directory, image_blob, image_region)
             if connection['access_type'] == 'subscription':
                 prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
             request = AgentRequest(task=task, prompt=prompt, job_id=job_id, cwd=directory,

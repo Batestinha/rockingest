@@ -51,7 +51,7 @@ def interpret_page(db, page):
     for offset, text, bounds in segments:
         add_unit(db, page['version_id'], 'extract', f"{semantics.RECIPE}:{page['id']}:{offset}",
                  {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'offset': offset, 'text': text,
-                  'context': context, 'structure': structure, **({'visualBounds': bounds} if bounds else {})})
+                  'context': context, 'structure': structure, **({'visualBounds': bounds, 'visualDetail': True} if bounds else {})})
     db.execute('UPDATE pages SET interpretation_recipe=%s WHERE id=%s', (semantics.RECIPE, page['id']))
 
 
@@ -139,7 +139,7 @@ def split_visual_work(db, unit, reason, data=None):
     children = []
     for index in range(2):
         region = {**bounds, size: bounds[size]/2, axis: bounds[axis]+index*bounds[size]/2}
-        child = {**data, 'visualBounds': region, 'visualDepth': depth+1,
+        child = {**data, 'visualBounds': region, 'visualDepth': depth+1, 'visualDetail': True,
                  'repairRound': 0, 'repairCandidates': [], 'splitReason': reason}
         children.append(add_unit(db, unit['version_id'], 'correct' if child.get('candidateBlob') else 'extract',
                                  f"visual:{unit['id']}:{index}", child))
@@ -409,6 +409,14 @@ def maintain_once():
             interpret_page(db, page)
         for version_id in {page['version_id'] for page in legacy}:
             schedule_next(db, version_id)
+        visual_pending = db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
+            JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+            AND u.receipt IS NULL AND u.input ? 'visualBounds' AND NOT coalesce((u.input->>'visualDetail')::boolean,false)
+            AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.attempt=u.attempt AND a.state='running')
+            ORDER BY u.ordinal LIMIT 20 FOR UPDATE OF u SKIP LOCKED''').fetchall()
+        for unit in visual_pending:
+            if split_visual_work(db, unit, 'visual_detail_upgrade'):
+                schedule_next(db, unit['version_id'])
         timed_out = db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
             JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
             AND u.receipt IS NULL AND u.error_code='agent_timeout' AND u.retry_at IS NOT NULL
