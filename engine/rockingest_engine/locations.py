@@ -183,11 +183,17 @@ def locate(citation, page):
     quote = ' '.join(citation['sourceText'].split())
     for layer in layout.get('layers', []):
         text, offsets = normalized_offsets(layer['text'])
+        scopes = [c for c in citation.get('locator', {}).get('contextCitations', [])
+                  if c['pageId'] == str(page['id']) and quote in ' '.join(c['sourceText'].split())
+                  and len(c['sourceText']) > len(citation['sourceText'])]
+        scope = ' '.join(scopes[0]['sourceText'].split()) if scopes else ''
+        scope_starts = [m.start() for m in re.finditer(re.escape(scope), text)] if scope else []
         start = text.find(quote) if quote else -1
         spans = []
         while start >= 0 and len(spans) < 2048:
             lower, upper = offsets[start], offsets[start+len(quote)-1]+1
-            spans.extend(s for s in layer['spans'] if s['end'] > lower and s['start'] < upper)
+            if not scope_starts or any(at <= start and start+len(quote) <= at+len(scope) for at in scope_starts):
+                spans.extend(s for s in layer['spans'] if s['end'] > lower and s['start'] < upper)
             start = text.find(quote, start+len(quote))
         if spans:
             boxes = line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)

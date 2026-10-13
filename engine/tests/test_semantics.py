@@ -69,6 +69,19 @@ class MeaningTests(unittest.TestCase):
         self.assertEqual(len({e['key'] for e in children}), 2)
         self.assertEqual(children[0]['parent_key'], children[1]['parent_key'])
 
+    def test_cabo_repeated_number_four_keeps_different_named_problems(self):
+        source = next(p for p in json.loads(Path(__file__).with_name('fixtures').joinpath('cabo-context.json').read_text()) if p['number'] == 1)
+        raw = {'entities': [entity('abano', 'boulder', 'Boulder do Abano', '', None, 'Boulder do Abano', number=1)]}
+        for name, grade in [('Dune', '7A+/7B'), ('Muay Thai', '7C'), ('Cross Fit', '7C')]:
+            quote = '4\n' + name + '\n' + grade
+            raw['entities'].append(entity(name, 'problem', name, '4', 'abano', quote, number=1,
+                                         facts=[field('grade', grade, quote, number=1)]))
+        result = semantics.compile_graph(raw, source, uid())
+        children = [e for e in result['entities'] if e['kind'] == 'problem']
+        self.assertEqual(len({e['key'] for e in children}),3)
+        self.assertEqual({e['label'] for e in children},{'4'})
+        self.assertEqual(len({e['parent_key'] for e in children}),1)
+
     def test_unnamed_entry_has_identity_without_inventing_a_name_or_grade(self):
         text = page(3)['text']
         quote = text[text.index('1. xxxx'):text.index('2. xxx')].strip()

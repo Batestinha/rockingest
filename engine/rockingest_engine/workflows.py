@@ -33,11 +33,14 @@ def interpret_page(db, page):
     context = [{k: str(p[k]) if k in ('id', 'version_id') else p[k]
                 for k in ('id', 'version_id', 'number', 'text', 'title', 'url', 'sha256', 'image_blob')} for p in context]
     structure = ''
+    maximum = 6000 if len(page['text']) > 9000 else 12000
     if page.get('url') and page.get('image_blob') is None:
         from bs4 import BeautifulSoup
         document = BeautifulSoup(blobs.read(page['blob']), 'html.parser')
         structure = '\n'.join(node.get_text(' | ', strip=True) for node in document.select('h1,h2,h3,h4,h5,h6,tr'))[:60000]
-    for offset, text in extract.segments(page['text'], 6000 if len(page['text']) > 9000 else 12000):
+        if document.select_one('tr'):
+            maximum = 2500  # Dense table rows produce more structured output than prose.
+    for offset, text in extract.segments(page['text'], maximum):
         add_unit(db, page['version_id'], 'extract', f"{semantics.RECIPE}:{page['id']}:{offset}",
                  {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'offset': offset, 'text': text,
                   'context': context, 'structure': structure})
@@ -337,10 +340,10 @@ def maintain_once():
             ORDER BY p.number,p.captured_at LIMIT 100 FOR UPDATE OF p SKIP LOCKED''', (semantics.RECIPE,)).fetchall()
         for page in legacy:
             db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
-                WHERE version_id=%s AND input->>'pageId'=%s AND kind IN ('extract','correct')
+                WHERE version_id=%s AND input->>'pageId'=%s AND kind IN ('extract','correct','verify')
                 AND input->>'recipe' IS DISTINCT FROM %s AND receipt IS NULL''',
                 (Jsonb({'replacedByRecipe': semantics.RECIPE}), page['version_id'], str(page['id']), semantics.RECIPE))
-            db.execute("UPDATE facts SET superseded=true,ready=false WHERE page_id=%s AND recipe='legacy'", (page['id'],))
+            db.execute('UPDATE facts SET superseded=true,ready=false WHERE page_id=%s AND recipe<>%s AND NOT removed', (page['id'], semantics.RECIPE))
             interpret_page(db, page)
         for version_id in {page['version_id'] for page in legacy}:
             schedule_next(db, version_id)

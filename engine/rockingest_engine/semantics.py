@@ -13,10 +13,11 @@ import jsonschema
 
 from .db import canonical, digest, stable_id
 
-RECIPE = 'source-relationships-v1'
+RECIPE = 'source-relationships-v2'
 KINDS = ['area', 'sector', 'boulder', 'problem', 'route', 'pitch', 'place']
 FIELDS = ['grade', 'description', 'latitude', 'longitude', 'height', 'elevation',
-          'bolts', 'access', 'protection', 'first_ascent', 'hazard', 'history', 'status']
+          'bolts', 'access', 'protection', 'first_ascent', 'hazard', 'history', 'status',
+          'opened_by', 'opened_at', 'rock_type', 'quality']
 
 
 def obj(properties):
@@ -42,21 +43,29 @@ all such headings, including continued headings and parents with no other attrib
 Do not flatten problems into sibling boulders, or treat every heading as a sector.
 Use an internal ref for each entity and include its parent entity in this output.
 Name is the exact source name (empty for unnamed entries); label is the exact printed
-identifier WITHOUT punctuation used as a separator: e.g. boulder S, problem 5, variant
-3’ or 4.1. Keep apostrophes and variants. Boulder S and Boulder S - Muro dos Fetiches
+identifier WITHOUT punctuation used as a separator: use label="S" for Boulder S,
+label="5" for problem 5, label="3’" or "4.1" for variants. Keep apostrophes and variants.
+Boulder S and Boulder S - Muro dos Fetiches
 are the SAME labelled rock across pages. Two separately numbered climbs sharing a
-name are DISTINCT entries. A physical boulder and a climb sharing its name are distinct.
+name are DISTINCT entries. Different named entries with a duplicated printed number
+are ALSO distinct; preserve that source numbering instead of inventing new numbers.
+A physical boulder and a climb sharing its name are distinct.
 Do not turn ?, ??, xxxx, xxx, filler text or Proj. into names/grades. Retain numbered
 unnamed climbs; Proj. is a status. Do not invent names. Do not create subjects named
 it, route, wall, some landings, etc. Resolve pronouns from context or omit the unsupported
 attribution. A field must mean what its label says: ascent duration or climbing style
-is not first_ascent; historical equipment is not current protection; altitude is
+is not first_ascent. Table columns Opened and Opened by become opened_at and opened_by;
+only explicitly attributed FA information is first_ascent. Do not imply that a project
+opener completed a first ascent. Quality ratings and rock type retain their own fields.
+Historical equipment is not current protection; altitude is
 elevation, not climb height. Keep historical narratives as history of their actual
 named subject with dates/context intact. Do not present historical access as current.
 Descriptions must include the WHOLE entry description, including qualifications,
 exceptions, changed starts and hazards. Never keep a convenient first sentence and
 silently discard the rest. Preserve original spelling, language, grades and units.
-Each entity citation must quote its heading/entry on the indicated page. Each fact's
+Each climb entity citation must quote its complete entry/table row, including the name,
+number, attributes and full description. Container citations quote their source headings.
+Each fact's
 value must be a verbatim excerpt of its quote on the fact's indicated page (whitespace
 may differ). Quotes are contiguous source text, not stitched sentences. Parent headings
 may be on supplied context pages: cite those pages explicitly. Their citation plus the
@@ -128,6 +137,8 @@ def compile_graph(raw, page, unit_id, context=()):
                        or kind == 'pitch' and parent['kind'] != 'route'):
             raise ValueError('extraction_invalid_containment')
         token = identity(label or name)
+        if label and kind in ('problem', 'route', 'pitch'):
+            token += ':' + identity(name)
         if kind == 'boulder' and not label:
             token = re.sub(r'^boulder\s+', '', token)
         path = [*(parent['path'] if parent else []), kind + ':' + token]

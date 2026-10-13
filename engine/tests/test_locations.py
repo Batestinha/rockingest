@@ -84,3 +84,13 @@ class LocationTests(unittest.TestCase):
         self.assertEqual(len(boxes),1)
         self.assertLess(boxes[0]['y'],.2)
         self.assertGreater(boxes[0]['y']+boxes[0]['height'],.244)
+
+    def test_repeated_grade_is_located_inside_its_own_entry(self):
+        text = 'Other 7A+\nMoedinhas 7A+'
+        spans = [dict(start=6,end=9,box=dict(x=.2,y=.1,width=.1,height=.02),rotation=0,textHeight=12),
+                 dict(start=19,end=22,box=dict(x=.2,y=.3,width=.1,height=.02),rotation=0,textHeight=12)]
+        page = dict(id='page',number=1,image_blob='a'*64,geometry=locations.geometry([dict(text=text,spans=spans)],'a'*64))
+        citation = dict(sourceText='7A+',locator={'contextCitations':[dict(pageId='page',sourceText='Moedinhas 7A+')]})
+        boxes = locations.locate(citation,page)['boxes']
+        self.assertEqual(len(boxes),1)
+        self.assertGreater(boxes[0]['y'],.2)
