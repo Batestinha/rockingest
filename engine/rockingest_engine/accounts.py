@@ -326,6 +326,8 @@ def run_account(identifier):
                 'reasoningSettings': body.get('reasoningSettings', {}), 'vision': bool(body.get('needsVision')), 'verifiedAt': datetime.now(timezone.utc).isoformat()}]}
         with connect() as db:
             current = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone(); config = current['configuration']
+            if db.execute('SELECT state FROM account_tasks WHERE id=%s FOR UPDATE', (identifier,)).fetchone()['state'] == 'cancelled':
+                return
             target = lookup(config, row['connection_id']); target['capabilities'].update(patch)
             if credential: target.update(credential_file=credential[0], enabled=True)
             save(db, current, config)

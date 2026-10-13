@@ -328,3 +328,32 @@ class ExtendedPersistenceTests(PersistenceTests):
             self.assertEqual(bytes(received), blobs.read(version['original_blob']))
         finally:
             token_path.unlink()
+
+    def test_version_comparison_keeps_real_approval_and_requires_removal_review(self):
+        from rockingest_engine.versions import reconcile
+        source, fact = self.ready_fact()
+        approval_id = uid()
+        with connect() as db:
+            db.execute('INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',
+                (approval_id, uid(), fact['id'], ACTOR, 'approved', fact['fact_sha256'], fact['evidence_sha256'], Jsonb(fact['value'])))
+            db.execute('UPDATE versions SET current=false WHERE source_id=%s', (source['id'],))
+            version_id = uid(); db.execute('INSERT INTO versions(id,source_id,number,sha256,capture_closed,complete_at) VALUES(%s,%s,2,%s,true,now())', (version_id, source['id'], 'b'*64))
+            identifier = add_unit(db, version_id, 'extract', 'same', {})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (identifier,))
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
+            page['version_id'] = version_id
+            output = {'facts': [{'subject': 'Moedinhas', 'kind': 'boulder', 'field': 'grade', 'value': '7A+', 'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}
+            candidate = extract.verify(output, page, identifier)[0]
+            db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,fact_sha256,evidence_sha256,ready)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true)''', (candidate['id'], version_id, fact['page_id'], identifier,
+                candidate['subject_key'], 'boulder', 'Moedinhas', 'grade', Jsonb('7A+'), Jsonb(candidate['citation']), candidate['fact_sha256'], candidate['evidence_sha256']))
+            reconcile(db, db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone())
+            inherited = db.execute('SELECT * FROM facts WHERE version_id=%s', (version_id,)).fetchone()
+            self.assertEqual(str(inherited['inherited_decision_id']), approval_id)
+            self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s', (inherited['id'],)).fetchone())
+            db.execute('UPDATE versions SET current=false WHERE source_id=%s', (source['id'],))
+            removed_version = uid(); db.execute('INSERT INTO versions(id,source_id,number,sha256,capture_closed,complete_at) VALUES(%s,%s,3,%s,true,now())', (removed_version, source['id'], 'c'*64))
+            reconcile(db, db.execute('SELECT * FROM versions WHERE id=%s', (removed_version,)).fetchone())
+            removed = db.execute('SELECT * FROM facts WHERE version_id=%s', (removed_version,)).fetchone()
+            self.assertTrue(removed['removed']); self.assertIsNone(removed['inherited_decision_id'])
+            self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s', (removed['id'],)).fetchone())

@@ -25,7 +25,7 @@ def register_page(db, unit, result):
     db.execute('''INSERT INTO pages(id,version_id,unit_id,number,url,title,text,blob,sha256,image_blob,width,height)
                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
                (page_id, unit['version_id'], unit['id'], number, result.get('url'), result.get('title', f'Page {number}'),
-                result['text'], result['blob'], result['blob'], result.get('image_blob'), result.get('width'), result.get('height')))
+                result['text'], result['blob'], result.get('image_blob') or result['blob'], result.get('image_blob'), result.get('width'), result.get('height')))
     if result.get('needs_transcription'):
         add_unit(db, unit['version_id'], 'transcribe', page_id, {'pageId': page_id})
     elif not result.get('blank') and result['text'].strip():
@@ -159,11 +159,11 @@ def commit_result(db, unit, source, version, result):
     schedule_next(db, version_id)
     current = db.execute('SELECT capture_closed,sha256 FROM versions WHERE id=%s', (version_id,)).fetchone()
     if current['capture_closed'] and current['sha256'] is None:
-        rows = db.execute('SELECT id,url,sha256 FROM pages WHERE version_id=%s ORDER BY number', (version_id,)).fetchall()
+        rows = db.execute('SELECT id,url,sha256,blob,image_blob FROM pages WHERE version_id=%s ORDER BY number', (version_id,)).fetchall()
         # The manifest is the immutable source binding; raw pages/assets remain
         # individually addressable by their content hash.
-        manifest = canonical(sorted([{'url': row['url'], 'sha256': row['sha256']} for row in rows], key=lambda row: (row['url'] or '', row['sha256'])))
-        sha = blobs.bundle(manifest, [row['sha256'] for row in rows])
+        manifest = canonical(sorted([{'url': row['url'], 'sha256': row['sha256'], 'original': row['blob'], 'image': row['image_blob']} for row in rows], key=lambda row: (row['url'] or '', row['sha256'])))
+        sha = blobs.bundle(manifest, [sha for row in rows for sha in (row['blob'], row['image_blob']) if sha])
         db.execute("UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip' WHERE id=%s", (sha, sha, version_id))
     if current['capture_closed']:
         latest = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
@@ -261,6 +261,8 @@ def monitor_workflow(source_id: str, number: int):
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
+        db.execute("""UPDATE agent_attempts a SET state='failed',error_code='worker_interrupted',finished_at=now()
+            FROM units u WHERE u.id=a.unit_id AND a.state='running' AND a.attempt<u.attempt""")
         rows = db.execute('''SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
             WHERE u.receipt IS NULL AND w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED')
             ORDER BY u.ordinal LIMIT 100 FOR UPDATE OF u SKIP LOCKED''').fetchall()

@@ -22,8 +22,10 @@ def selected_facts(db, source_id, body):
             fail('review_evidence_changed')
         if decision['decision'] not in ('approved', 'rejected', 'corrected'):
             fail('invalid_decision', 400)
-        prior = db.execute('SELECT id,decision FROM decisions WHERE fact_id=%s ORDER BY created_at DESC,id DESC LIMIT 1', (fact['id'],)).fetchone()
-        if (prior and prior['decision'] == 'approved') or fact['inherited_decision_id']:
+        prior = db.execute('''SELECT d.id,d.decision,delivery.state AS delivery_state FROM decisions d
+            LEFT JOIN deliveries delivery ON delivery.id=d.request_id WHERE d.fact_id=%s OR d.id=%s
+            ORDER BY d.created_at DESC,d.id DESC LIMIT 1''', (fact['id'], fact['inherited_decision_id'])).fetchone()
+        if prior and prior['decision'] == 'approved' and prior['delivery_state'] != 'revoked':
             fail('fact_already_approved')
         selected.append((fact, decision, str(prior['id']) if prior else None))
     if len({str(item[0]['id']) for item in selected}) != len(selected):

@@ -11,14 +11,19 @@ def iso(value):
 def source_row(db, source, version):
     units = db.execute('SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id FROM units WHERE version_id=%s', (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
-        count(*) FILTER(WHERE inherited_decision_id IS NULL AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.decision IN ('approved','rejected'))) AS pending
-        FROM facts f WHERE version_id=%s AND NOT superseded''', (version['id'],)).fetchone()
+        count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending
+        FROM facts f LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id
+            ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
+        LEFT JOIN deliveries delivery ON delivery.id=d.request_id
+        WHERE f.version_id=%s AND NOT f.superseded''', (version['id'],)).fetchone()
     pages = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s', (version['id'],)).fetchone()['n']
     capture = [unit for unit in units if unit['kind'] in ('page', 'capture')]
     extraction = [unit for unit in units if unit['kind'] in ('extract', 'correct')]
     completed = sum(unit['receipt'] is not None for unit in extraction)
     errors = [unit for unit in units if unit['error_code']]
-    pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state<>'delivered'", (version['id'],)).fetchone()['n']
+    pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')", (version['id'],)).fetchone()['n']
+    awaiting_source = counts['pending'] if version['sha256'] is None else 0
+    counts['pending'] -= awaiting_source
     complete = version['complete_at'] is not None and pending_deliveries == 0
     activity = ('Automated processing complete' if complete else 'Delivering approved facts to RockDB' if pending_deliveries else errors[0]['error_code'].replace('_', ' ') if errors else
                 'Capturing source' if not version['capture_closed'] else 'Extracting cited facts')
@@ -29,7 +34,7 @@ def source_row(db, source, version):
         'extraction': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
         'verification': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
         'presentation': {'completed': pages, 'total': len(capture) if version['capture_closed'] else None},
-        'facts': {'ready': counts['pending'], 'awaitingVerification': 0, 'reviewed': counts['total'] - counts['pending']},
+        'facts': {'ready': counts['pending'], 'awaitingVerification': awaiting_source, 'reviewed': counts['total'] - counts['pending'] - awaiting_source},
         'automatedComplete': complete, 'activity': activity, 'lastProgressAt': iso(version['updated_at']),
         'linkedSources': {'total': 0, 'complete': 0},
         'remaining': ([{'stage': 'capture' if not version['capture_closed'] else 'extraction',
@@ -67,9 +72,11 @@ def overview(db, q='', offset=0):
 
 
 def fact_rows(db, version_id):
-    return db.execute('''SELECT f.*, d.id AS decision_id,d.decision,d.actor_id,d.value AS decision_value,
+    return db.execute('''SELECT f.*, d.id AS decision_id,
+        CASE WHEN d.decision='approved' AND delivery.state='revoked' THEN NULL ELSE d.decision END AS decision,d.actor_id,d.value AS decision_value,
         original.version_id AS approval_version_id,d.fact_sha256 AS approved_fact_sha256,d.evidence_sha256 AS approved_evidence_sha256 FROM facts f
         LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
+        LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         LEFT JOIN facts original ON original.id=d.fact_id
         WHERE f.version_id=%s AND NOT f.superseded ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id,)).fetchall()
 

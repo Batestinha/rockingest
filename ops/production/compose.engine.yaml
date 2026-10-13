@@ -17,6 +17,11 @@ services:
       - source: engine_token
         target: engine-token
     mem_limit: 256m
+    volumes:
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+        read_only: true
 
   archive:
     image: "${ROCKINGEST_ARCHIVE_API_IMAGE:?set archived API image}"
@@ -25,6 +30,8 @@ services:
     read_only: true
     init: true
     user: "62005:62005"
+    cgroup_parent: topomare-rockingest.slice
+    oom_score_adj: 500
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     entrypoint: [/bin/sh, -euc]
@@ -63,6 +70,8 @@ services:
     read_only: true
     init: true
     user: "0:62005"
+    cgroup_parent: topomare-rockingest.slice
+    oom_score_adj: 500
     cap_drop: [ALL]
     cap_add: [DAC_OVERRIDE]
     security_opt: [no-new-privileges:true]

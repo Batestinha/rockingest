@@ -25,7 +25,9 @@ def reconcile(db, version):
             if previous['approval_id'] and not previous['uncertain'] and not fact['uncertain'] and fact['field'] not in SAFETY \
                     and fact['value'] == previous['value'] and fact['citation']['sourceText'] == previous['citation']['sourceText'] \
                     and fact['citation']['locator']['sourceSha256'] == previous['citation']['locator']['sourceSha256']:
-                db.execute('UPDATE facts SET inherited_decision_id=%s WHERE id=%s AND inherited_decision_id IS NULL',
+                db.execute('''UPDATE facts SET inherited_decision_id=%s WHERE id=%s AND inherited_decision_id IS NULL
+                    AND NOT EXISTS(SELECT 1 FROM decisions WHERE fact_id=facts.id)
+                    AND NOT EXISTS(SELECT 1 FROM units WHERE id=facts.unit_id AND kind='correct')''',
                            (previous['approval_id'], fact['id']))
         if candidates or not previous['approval_id']:
             continue

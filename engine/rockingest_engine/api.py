@@ -27,6 +27,11 @@ from .accounts import router as accounts_router
 app.include_router(accounts_router)
 
 
+@app.exception_handler(capture.CaptureError)
+async def invalid_source(request, error):
+    return JSONResponse({'error': error.code, 'message': error.code.replace('_', ' ')}, 400)
+
+
 @app.middleware('http')
 async def private_boundary(request: Request, call_next):
     token_file = os.environ.get('ENGINE_TOKEN_FILE')
@@ -122,7 +127,7 @@ def page_text(page_id: UUID):
         row = db.execute('SELECT text FROM pages WHERE id=%s', (page_id,)).fetchone()
         if not row:
             intake.fail('page_not_found', 404)
-    return PlainTextResponse(row['text'], headers={'Cache-Control': 'private, max-age=31536000, immutable',
+    return PlainTextResponse(row['text'], headers={'Cache-Control': 'private, no-store',
                                                   'X-Content-Type-Options': 'nosniff'})
 
 
@@ -207,7 +212,7 @@ def model_settings(request: Request):
         backup = db.execute("SELECT completed_at,completed_at>now()-interval '36 hours' AS fresh FROM engine_backups ORDER BY completed_at DESC LIMIT 1").fetchone()
         result['health'] = {**result['health'], 'paused': row['paused'], 'backupFresh': bool(backup and backup['fresh']), 'backupCompletedAt': views.iso(backup['completed_at']) if backup else None,
                             'activeCalls': sum(call['state'] == 'running' for call in attempts),
-                            'pendingDeliveries': db.execute("SELECT count(*) AS n FROM deliveries WHERE state<>'delivered'").fetchone()['n'],
+                            'pendingDeliveries': db.execute("SELECT count(*) AS n FROM deliveries WHERE state NOT IN ('delivered','revoked')").fetchone()['n'],
                             'waitingDeliveries': db.execute("SELECT count(*) AS n FROM deliveries WHERE state='waiting'").fetchone()['n']}
         if request.url.path == '/processing-settings':
             result.pop('routing', None)
