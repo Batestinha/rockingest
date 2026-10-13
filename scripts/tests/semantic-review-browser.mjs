@@ -42,7 +42,12 @@ try{
   await page.goto(`${origin}/?view=source&source=${workspace.sourceId}`);
   await page.getByRole('heading',{name:workspace.displayName}).waitFor();
   await page.locator('.source-page-navigation .ant-select-selector').click();
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({hasText:/^(Page 12|Pages 11–12)$/}).click();
+  // Full guides virtualize options; page 12 need not be mounted initially.
+  const targetIndex=[...workspace.pages].sort((a,b)=>a.pageNumber-b.pageNumber).findIndex(p=>p.pageNumber===12);
+  assert.ok(targetIndex>=0);
+  const picker=page.locator('.source-page-navigation input[role="combobox"]');
+  for(let index=0;index<targetIndex;index++)await picker.press('ArrowDown');
+  await picker.press('Enter');
   const parent=page.locator(`article[data-subject-key="${boulder.key}"]`);
   assert.equal(await parent.locator(`.adaptive-fact-children article[data-subject-key="${logical.key}"]`).count(),1);
   assert.equal(await parent.locator(`.adaptive-fact-children article[data-subject-key="${traseiro.key}"]`).count(),1);
