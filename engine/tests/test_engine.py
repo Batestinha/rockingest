@@ -475,3 +475,36 @@ class ExtendedPersistenceTests(PersistenceTests):
             removed = db.execute('SELECT * FROM facts WHERE version_id=%s', (removed_version,)).fetchone()
             self.assertTrue(removed['removed']); self.assertIsNone(removed['inherited_decision_id'])
             self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s', (removed['id'],)).fetchone())
+
+    def test_version_comparison_exposes_removal_of_one_value_in_a_multivalue_field(self):
+        from rockingest_engine.versions import reconcile
+        source, fact = self.ready_fact()
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
+            def insert_values(version_id, values):
+                identifier = add_unit(db, version_id, 'extract', uid(), {})
+                raw = interpretation()
+                raw['entities'][0]['facts'] = [dict(field='description', sourceField='', value=value,
+                    pageNumber=1, quote=page['text'], uncertain=False, note='') for value in values]
+                graph = semantics.compile_graph(raw, {**page, 'version_id': version_id}, identifier)
+                rows = [row for row in graph['facts'] if row['field']=='description']
+                for row in rows:
+                    db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
+                        field,value,citation,fact_sha256,evidence_sha256,ready) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true)''',
+                        (row['id'],version_id,page['id'],identifier,row['subject_key'],row['subject_kind'],row['subject_name'],
+                         row['field'],Jsonb(row['value']),Jsonb(row['citation']),row['fact_sha256'],row['evidence_sha256']))
+                return rows
+            previous = insert_values(fact['version_id'], ['Moedinhas','7A+'])
+            for row in previous:
+                db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                    VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                    (uid(),uid(),row['id'],ACTOR,row['fact_sha256'],row['evidence_sha256'],Jsonb(row['value'])))
+            db.execute('UPDATE versions SET current=false,complete_at=now() WHERE id=%s', (fact['version_id'],))
+            next_id = uid()
+            db.execute('''INSERT INTO versions(id,source_id,number,sha256,capture_closed,complete_at)
+                VALUES(%s,%s,2,%s,true,now())''',(next_id,source['id'],'c'*64))
+            insert_values(next_id, ['Moedinhas'])
+            reconcile(db, db.execute('SELECT * FROM versions WHERE id=%s',(next_id,)).fetchone())
+            removed = db.execute('SELECT * FROM facts WHERE version_id=%s AND removed',(next_id,)).fetchall()
+            self.assertEqual([row['value'] for row in removed], ['7A+'])
+            self.assertIsNone(removed[0]['inherited_decision_id'])

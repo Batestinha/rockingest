@@ -37,6 +37,11 @@ def reconcile(db, version):
     current = db.execute('SELECT * FROM facts WHERE version_id=%s AND NOT superseded AND NOT removed', (version['id'],)).fetchall()
     for previous in old:
         candidates = [fact for fact in current if identity(fact) == identity(previous) and fact['field'] == previous['field']]
+        siblings = [fact for fact in old if identity(fact) == identity(previous) and fact['field'] == previous['field']]
+        if len(siblings) > 1 or len(candidates) > 1:
+            # One surviving value does not prove that every previously approved
+            # value remains present (e.g. two independently stated hazards).
+            candidates = [fact for fact in candidates if fact['value'] == previous['value']]
         for fact in candidates:
             if previous['approval_id'] and not previous['uncertain'] and not fact['uncertain'] and fact['field'] not in SAFETY \
                     and fact['value'] == previous['value'] and fact['citation']['sourceText'] == previous['citation']['sourceText'] \
