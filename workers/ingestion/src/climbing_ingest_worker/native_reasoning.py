@@ -9,7 +9,11 @@ from typing import Any
 
 @lru_cache(maxsize=1)
 def registry() -> dict[str,Any]:
-    for path in [Path(__file__).resolve().parents[4]/'packages/core/src/providerRegistry.json',Path('/app/providerRegistry.json'),Path('/app/packages/core/src/providerRegistry.json')]:
+    parents = Path(__file__).resolve().parents
+    paths = [Path('/app/providerRegistry.json'), Path('/app/packages/core/src/providerRegistry.json')]
+    if len(parents) > 4:
+        paths.append(parents[4] / 'packages/core/src/providerRegistry.json')
+    for path in paths:
         if path.is_file():return json.loads(path.read_text())
     raise RuntimeError('Provider registry is missing')
 
