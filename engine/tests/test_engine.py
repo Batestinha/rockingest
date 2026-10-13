@@ -173,6 +173,18 @@ class PersistenceTests(unittest.TestCase):
             self.assertTrue(receipt['splitVisualEvidence'])
             self.assertEqual(len(receipt['childUnits']),2)
 
+    def test_visual_upgrade_prioritizes_repair_over_uncounted_asset_backlog(self):
+        source,fact=self.ready_fact()
+        data={'pageId':str(fact['page_id']),'recipe':semantics.RECIPE,
+              'visualBounds':dict(x=0,y=0,width=1,height=1/3)}
+        with connect() as db:
+            backlog=[add_unit(db,fact['version_id'],'extract',uid(),data) for _ in range(25)]
+            important=add_unit(db,fact['version_id'],'correct',uid(),data)
+        workflows.maintain_once()
+        with connect() as db:
+            self.assertTrue(db.execute('SELECT receipt FROM units WHERE id=%s',(important,)).fetchone()['receipt']['splitVisualEvidence'])
+            self.assertGreater(db.execute('SELECT count(*) AS n FROM units WHERE id=ANY(%s::uuid[]) AND receipt IS NULL',(backlog,)).fetchone()['n'],0)
+
 
     def test_short_pdf_uses_distant_detail_pages_as_context(self):
         source = self.source()

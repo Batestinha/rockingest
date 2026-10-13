@@ -412,8 +412,10 @@ def maintain_once():
         visual_pending = db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
             JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
             AND u.receipt IS NULL AND u.input ? 'visualBounds' AND NOT coalesce((u.input->>'visualDetail')::boolean,false)
+            AND NOT (u.input ? 'targetIds') AND coalesce((u.input->>'visualDepth')::int,0)<4
             AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.attempt=u.attempt AND a.state='running')
-            ORDER BY u.ordinal LIMIT 20 FOR UPDATE OF u SKIP LOCKED''').fetchall()
+            ORDER BY CASE WHEN u.kind IN ('correct','verify') THEN 0 ELSE 1 END,u.ordinal
+            LIMIT 20 FOR UPDATE OF u SKIP LOCKED''').fetchall()
         for unit in visual_pending:
             if split_visual_work(db, unit, 'visual_detail_upgrade'):
                 schedule_next(db, unit['version_id'])
