@@ -66,7 +66,7 @@ def schedule_next(db, version_id):
     # A source contributes at most one eligible unit to each resource queue.
     # The next unit joins its tail after the previous receipt has committed.
     db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
-    for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset']),
+    for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset', 'locate']),
                          ('extract', ['extract', 'correct', 'transcribe'])]:
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
@@ -74,7 +74,8 @@ def schedule_next(db, version_id):
                       (version_id, kinds)).fetchone():
             continue
         row = db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind=ANY(%s)
-                            AND receipt IS NULL AND workflow_id IS NULL ORDER BY ordinal LIMIT 1''', (version_id, kinds)).fetchone()
+                            AND receipt IS NULL AND workflow_id IS NULL
+                            ORDER BY CASE WHEN kind='locate' THEN 0 ELSE 1 END,ordinal LIMIT 1''', (version_id, kinds)).fetchone()
         if row:
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))

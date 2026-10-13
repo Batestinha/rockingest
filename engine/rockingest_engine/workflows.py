@@ -6,7 +6,7 @@ import os
 from dbos import DBOS
 from psycopg.types.json import Jsonb
 
-from . import blobs, capture, extract
+from . import blobs, capture, extract, locations
 from .db import connect, canonical, digest, uid, stable_id, add_unit, enqueue, schedule_next
 
 
@@ -22,10 +22,11 @@ def register_page(db, unit, result):
     page_id = stable_id(str(unit['id']), 'page')
     number = unit['input'].get('number') or db.execute('SELECT count(*)+1 AS n FROM pages WHERE version_id=%s',
                                                      (unit['version_id'],)).fetchone()['n']
-    db.execute('''INSERT INTO pages(id,version_id,unit_id,number,url,title,text,blob,sha256,image_blob,width,height)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+    db.execute('''INSERT INTO pages(id,version_id,unit_id,number,url,title,text,blob,sha256,image_blob,width,height,geometry)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
                (page_id, unit['version_id'], unit['id'], number, result.get('url'), result.get('title', f'Page {number}'),
-                result['text'], result['blob'], result.get('image_blob') or result['blob'], result.get('image_blob'), result.get('width'), result.get('height')))
+                result['text'], result['blob'], result.get('image_blob') or result['blob'], result.get('image_blob'), result.get('width'), result.get('height'),
+                Jsonb(result['geometry']) if result.get('geometry') else None))
     if result.get('needs_transcription'):
         add_unit(db, unit['version_id'], 'transcribe', page_id, {'pageId': page_id})
     elif not result.get('blank') and result['text'].strip():
@@ -47,6 +48,11 @@ def perform(unit, source, version):
         return capture.file_info(version['original_blob'], version['media_type'])
     if kind == 'page':
         return {'blob': version['original_blob'], **capture.render_page(version['original_blob'], version['media_type'], data['number'])}
+    if kind == 'locate':
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
+            original = db.execute('SELECT * FROM units WHERE id=%s', (page['unit_id'],)).fetchone()
+        return {'geometry': locations.backfill(page, original, version)}
     if kind == 'asset':
         result = {'blob': data['blob'], 'media': data['media']} if data.get('blob') else capture.fetch(data['url'], image_only=True)
         if 'data' in result:
@@ -121,6 +127,9 @@ def commit_result(db, unit, source, version, result):
                      unit['input'].get('referrer', source['url']))
         elif result.get('blob'):
             register_page(db, unit, result)
+    elif kind == 'locate':
+        db.execute('UPDATE pages SET geometry=%s WHERE id=%s AND geometry IS NULL',
+                   (Jsonb(result['geometry']), unit['input']['pageId']))
     elif kind == 'transcribe':
         db.execute('UPDATE pages SET text=%s WHERE id=%s', (result['text'], unit['input']['pageId']))
         for offset, text in extract.segments(result['text']) if result['text'].strip() else []:
@@ -150,7 +159,9 @@ def commit_result(db, unit, source, version, result):
         if kind == 'correct':
             db.execute("UPDATE feedback SET state='ready_for_review',summary='Evidence checked; resulting facts are ready for review.' WHERE id=%s",
                        (unit['input']['feedbackId'],))
-    receipt = {key: value for key, value in result.items() if key not in ('text', 'facts', 'links', 'pdfs', 'split', 'assets')}
+    receipt = {key: value for key, value in result.items() if key not in ('text', 'facts', 'links', 'pdfs', 'split', 'assets', 'geometry')}
+    if result.get('geometry'):
+        receipt['geometrySha256'] = digest(result['geometry'])
     if 'split' in result:
         receipt['repair'] = 'smaller-evidence-units'
     receipt['facts'] = len(result.get('facts', []))
@@ -277,6 +288,17 @@ def monitor_workflow(source_id: str, number: int):
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
+        # Upgrade earlier captures through the same durable, bounded capture
+        # queue. Page bytes, fact hashes and human decisions remain unchanged.
+        missing = db.execute('''SELECT p.id,p.version_id FROM pages p JOIN versions v ON v.id=p.version_id
+            JOIN sources s ON s.id=v.source_id WHERE p.image_blob IS NOT NULL AND p.geometry IS NULL
+            AND s.retired_at IS NULL AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=p.version_id
+                AND u.kind='locate' AND u.input_key=p.id::text)
+            ORDER BY EXISTS(SELECT 1 FROM facts f WHERE f.page_id=p.id) DESC,p.captured_at LIMIT 100''').fetchall()
+        for page in missing:
+            add_unit(db, page['version_id'], 'locate', str(page['id']), {'pageId': str(page['id'])})
+        for version_id in {page['version_id'] for page in missing}:
+            schedule_next(db, version_id)
         db.execute("""UPDATE agent_attempts a SET state='failed',error_code='worker_interrupted',finished_at=now()
             FROM units u WHERE u.id=a.unit_id AND a.state='running' AND a.attempt<u.attempt""")
         rows = db.execute('''SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id

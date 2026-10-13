@@ -19,7 +19,7 @@ from bs4 import BeautifulSoup
 from PIL import Image, ImageStat
 import pypdfium2 as pdfium
 
-from . import blobs
+from . import blobs, locations
 
 MAX_HTML = 12 * 1024 * 1024
 MAX_DOWNLOAD = 128 * 1024 * 1024
@@ -219,19 +219,21 @@ def file_info(blob, media):
 
 
 def render_page(blob, media, number):
+    layers = []
     if media == DOCX:
         return {'text': docx_pages(blob)[0][number - 1]}
     if media == 'application/pdf':
         with pdfium.PdfDocument(str(blobs.path(blob))) as document:
             with closing(document[number - 1]) as page:
-                with closing(page.get_textpage()) as textpage:
-                    text = textpage.get_text_range()
                 scale = min(2, 2400 / max(page.get_size()))
                 bitmap = page.render(scale=scale)
                 try:
                     image = bitmap.to_pil().copy()
                 finally:
                     bitmap.close()
+                with closing(page.get_textpage()) as textpage:
+                    text = textpage.get_text_range()
+                    layers.append(locations.native(page, textpage, image.width, image.height))
     else:
         with Image.open(blobs.path(blob)) as source:
             source.seek(number - 1)
@@ -244,10 +246,11 @@ def render_page(blob, media, number):
     if len(text.strip()) < 40:
         # A blank page is valid evidence. Nonblank images without readable OCR
         # receive a durable vision transcription before extraction.
-        completed = subprocess.run(['tesseract', str(blobs.path(image_blob)), 'stdout', '-l', 'eng+por'],
-                                   capture_output=True, timeout=90, check=True, text=True)
-        text = completed.stdout if len(completed.stdout.strip()) > len(text.strip()) else text
+        layer = locations.ocr(image_blob, image.width, image.height)
+        layers.append(layer)
+        text = layer['text'] if len(layer['text'].strip()) > len(text.strip()) else text
     blank = max(ImageStat.Stat(image.convert('L').resize((256, 256))).stddev) < 1.0
     return {'text': text, 'image_blob': image_blob,
+            'geometry': locations.geometry(layers, image_blob),
             'width': image.width, 'height': image.height, 'blank': blank,
             'needs_transcription': not blank and len(text.strip()) < 12}

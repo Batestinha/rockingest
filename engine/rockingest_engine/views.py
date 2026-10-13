@@ -2,6 +2,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone, timedelta
 
 from .db import digest
+from .locations import locate
 
 
 def iso(value):
@@ -25,6 +26,7 @@ def source_row(db, source, version):
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         WHERE f.version_id=%s AND NOT f.superseded''', (version['id'],)).fetchone()
     pages = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s', (version['id'],)).fetchone()['n']
+    presented = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s AND (image_blob IS NULL OR geometry IS NOT NULL)', (version['id'],)).fetchone()['n']
     capture = [unit for unit in units if unit['kind'] in ('page', 'capture', 'asset')]
     extraction = [unit for unit in units if unit['kind'] in ('extract', 'correct', 'transcribe')]
     completed = sum(unit['receipt'] is not None for unit in extraction)
@@ -41,7 +43,7 @@ def source_row(db, source, version):
                     'discoveredPages': max(pages, len(capture)), 'bytesReceived': None},
         'extraction': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
         'verification': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
-        'presentation': {'completed': pages, 'total': pages if version['capture_closed'] else None},
+        'presentation': {'completed': presented, 'total': pages if version['capture_closed'] else None},
         'facts': {'ready': counts['pending'], 'awaitingVerification': awaiting_source, 'reviewed': counts['total'] - counts['pending'] - awaiting_source},
         'automatedComplete': complete, 'activity': activity, 'lastProgressAt': iso(version['updated_at']),
         'linkedSources': {'total': 0, 'complete': 0},
@@ -100,6 +102,9 @@ def workspace(db, source_id, version_id=None):
     base = source_row(db, source, version)
     subjects = OrderedDict()
     facts = fact_rows(db, version['id'])
+    pages = db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry FROM pages WHERE version_id=%s OR id=ANY(%s::uuid[]) ORDER BY number',
+                       (version['id'], list({str(fact['page_id']) for fact in facts}))).fetchall()
+    by_id = {str(page['id']): page for page in pages}
     for fact in facts:
         key = fact['subject_key']
         subject = subjects.setdefault(key, {'key': key, 'kind': fact['subject_kind'], 'name': fact['subject_name'],
@@ -108,11 +113,10 @@ def workspace(db, source_id, version_id=None):
                     'factSha256': fact['approved_fact_sha256'], 'evidenceSha256': fact['approved_evidence_sha256'], 'kind': 'fact_decision'} if fact['decision'] == 'approved' else None
         subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
+                                'sourceLocations': [locate(fact['citation'], by_id[str(fact['page_id'])])],
                                 'reviewerUserId': str(fact['actor_id']) if fact['actor_id'] else None, 'approval': approval,
                                 'removed': fact['removed'], 'verificationNote': fact['verification_note'], 'uncertain': fact['uncertain'],
                                 'ready': fact['ready'] and version['sha256'] is not None})
-    pages = db.execute('SELECT id,number,title,left(text,8000) AS text,image_blob,url,width,height FROM pages WHERE version_id=%s OR id=ANY(%s::uuid[]) ORDER BY number',
-                       (version['id'], list({str(fact['page_id']) for fact in facts}))).fetchall()
     versions = db.execute('SELECT * FROM versions WHERE source_id=%s ORDER BY number DESC', (source_id,)).fetchall()
     feedback = db.execute('SELECT * FROM feedback WHERE version_id=%s ORDER BY created_at DESC', (version['id'],)).fetchall()
     deliveries = db.execute('SELECT * FROM deliveries WHERE version_id=%s ORDER BY id', (version['id'],)).fetchall()
@@ -137,7 +141,8 @@ def workspace(db, source_id, version_id=None):
             'subjects': ordered_subjects, 'context': [], **({'reviewGroups': list(groups.values())} if groups else {}),
             'pages': [{'id': str(page['id']), 'pageNumber': page['number'], 'title': page['title'], 'text': page['text'],
                        'imageUrl': f"/api/workspace/v1/pages/{page['id']}/image" if page['image_blob'] else None,
-                       'sourceUrl': page['url'], 'width': page['width'], 'height': page['height']} for page in pages],
+                       'sourceUrl': page['url'], 'width': page['width'], 'height': page['height'],
+                       'presentation': (page['geometry'] or {}).get('presentation')} for page in pages],
             'versions': [{'documentId': str(row['id']), 'capturedAt': iso(row['captured_at']), 'current': row['current'],
                           'approvedFacts': db.execute("SELECT count(*) AS n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND d.decision='approved'", (row['id'],)).fetchone()['n']} for row in versions],
             'feedback': [{'id': str(row['id']), 'prompt': row['prompt'], 'state': row['state'], 'summary': row['summary'],

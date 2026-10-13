@@ -3,6 +3,7 @@ import {ZoomIn,ZoomOut,ScanLine,RotateCcw,RotateCw,Focus,Maximize,FileText} from
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 import {imageTransform,readableScale,rotatedBox,type Box} from './factReviewPresentation.js';
+import {sourceTextRanges} from './sourceText.js';
 import {t} from './i18n.js';
 
 export type EvidenceView={scale:number;rotation:number;manual:boolean;left:number;top:number;initialized:boolean;focusKey?:string;presentationVersion?:string|undefined};
@@ -30,13 +31,7 @@ function citedPassages(workspace:FactWorkspace,pageId:string|undefined,subject:S
 }
 
 function HighlightedText({text,quotes}:{text:string;quotes:string[]}){
-  const ranges:{start:number;end:number}[]=[];
-  for(const quote of quotes.filter(Boolean))for(let start=text.indexOf(quote);start>=0;start=text.indexOf(quote,start+Math.max(1,quote.length)))
-    ranges.push({start,end:start+quote.length});
-  ranges.sort((a,b)=>a.start-b.start||b.end-a.end);
-  const merged=ranges.reduce<{start:number;end:number}[]>((result,range)=>{
-    const last=result.at(-1);if(last&&range.start<=last.end)last.end=Math.max(last.end,range.end);else result.push({...range});return result;
-  },[]);
+  const merged=sourceTextRanges(text,quotes);
   if(!merged.length)return <>{text}</>;
   const content=[];let cursor=0;
   for(const [index,range] of merged.entries()){
@@ -60,7 +55,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const page=pages.find(item=>item.id===pageId)??pages[0];
   const boxes=unique.filter(box=>box.pageId===page?.id),target=boxes[0];
   const passages=citedPassages(workspace,page?.id,subject,fact),activePassages=passages.filter(passage=>passage.active);
-  const activeQuotes=activePassages.map(passage=>passage.text),textHasHighlight=Boolean(page?.text&&activeQuotes.some(quote=>page.text.includes(quote)));
+  const activeQuotes=activePassages.map(passage=>passage.text),textHasHighlight=Boolean(page?.text&&sourceTextRanges(page.text,activeQuotes).length);
   const passageOverlay=Boolean(page?.imageUrl&&!boxes.length&&activePassages.length);
   const hasTextHighlight=textHasHighlight||(!page?.imageUrl&&activePassages.length>0)||passageOverlay;
   const viewReady=useRef(false);

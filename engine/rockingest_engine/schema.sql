@@ -121,3 +121,4 @@ ALTER TABLE settings ADD COLUMN IF NOT EXISTS paused boolean NOT NULL DEFAULT fa
 ALTER TABLE agent_attempts ADD COLUMN IF NOT EXISTS selection jsonb;
 
 CREATE TABLE IF NOT EXISTS engine_backups (id text PRIMARY KEY,receipt jsonb NOT NULL,completed_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE pages ADD COLUMN IF NOT EXISTS geometry jsonb;

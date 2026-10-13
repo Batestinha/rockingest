@@ -230,7 +230,33 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(workspace['columns'], [{'letter': 'a', 'field': '$subject'}, {'letter': 'b', 'field': 'grade'}])
         self.assertEqual(workspace['subjects'][0]['groupKey'], str(fact['page_id']))
         self.assertEqual(workspace['reviewGroups'][0]['pageIds'], [str(fact['page_id'])])
+        self.assertEqual(workspace['subjects'][0]['facts'][0]['sourceLocations'][0]['pageId'], str(fact['page_id']))
         self.assertEqual(views.column_letter(26), 'aa')
+
+    def test_geometry_backfill_is_durable_and_preserves_fact_authority(self):
+        from rockingest_engine import locations
+        source, fact = self.ready_fact()
+        layer = {'text': 'Moedinhas 7A+', 'spans': [{'start': 0, 'end': 13,
+            'box': {'x': .2, 'y': .4, 'width': .3, 'height': .02}, 'rotation': 0, 'textHeight': 14}]}
+        geometry = locations.geometry([layer], 'a'*64)
+        with connect() as db:
+            db.execute('UPDATE pages SET image_blob=%s,width=1000,height=1000 WHERE id=%s', ('a'*64, fact['page_id']))
+        workflows.maintain_once()
+        workflows.maintain_once()
+        with connect() as db:
+            units = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='locate'", (fact['version_id'],)).fetchall()
+            self.assertEqual(len(units), 1)
+            self.assertIsNotNone(units[0]['workflow_id'])
+            self.assertEqual(views.workspace(db, source['id'])['subjects'][0]['facts'][0]['sourceLocations'][0]['boxes'], [])
+        with patch('rockingest_engine.locations.backfill', return_value=geometry):
+            workflows.attempt_unit(str(units[0]['id']), 0)
+            workflows.attempt_unit(str(units[0]['id']), 0)
+        with connect() as db:
+            updated = db.execute('SELECT * FROM facts WHERE id=%s', (fact['id'],)).fetchone()
+            self.assertEqual(updated, fact)
+            workspace = views.workspace(db, source['id'])
+            self.assertEqual(workspace['subjects'][0]['facts'][0]['sourceLocations'][0]['boxes'], [layer['spans'][0]['box']])
+            self.assertEqual(workspace['pages'][0]['presentation']['textHeight'], 14)
 
 
 if __name__ == '__main__':
