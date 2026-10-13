@@ -8,6 +8,14 @@ def iso(value):
     return value.isoformat() if value is not None else None
 
 
+def column_letter(index):
+    result = ''
+    while index >= 0:
+        result = chr(97 + index % 26) + result
+        index = index // 26 - 1
+    return result
+
+
 def source_row(db, source, version):
     units = db.execute('SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id FROM units WHERE version_id=%s', (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
@@ -108,11 +116,25 @@ def workspace(db, source_id, version_id=None):
     versions = db.execute('SELECT * FROM versions WHERE source_id=%s ORDER BY number DESC', (source_id,)).fetchall()
     feedback = db.execute('SELECT * FROM feedback WHERE version_id=%s ORDER BY created_at DESC', (version['id'],)).fetchall()
     deliveries = db.execute('SELECT * FROM deliveries WHERE version_id=%s ORDER BY id', (version['id'],)).fetchall()
+    ordered_subjects = sorted(subjects.values(), key=lambda subject: (
+        min(fact['citation']['pageNumber'] for fact in subject['facts']), subject['name'].casefold(), subject['key']))
+    for number, subject in enumerate(ordered_subjects, 1):
+        subject['rowNumber'] = number
     fields = sorted({row['field'] for row in facts})
+    preferred = ['name', 'grade', 'description', 'height', 'latitude', 'longitude', 'access', 'hazard']
+    fields = ['$subject', *[field for field in preferred if field in fields], *[field for field in fields if field not in preferred]]
+    groups = {}
+    if source['kind'] == 'web':
+        groups = {str(page['id']): {'key': str(page['id']), 'title': page['title'], 'pageIds': [str(page['id'])], 'order': page['number']} for page in pages}
+        for subject in ordered_subjects:
+            locations = sorted(subject['facts'], key=lambda fact: fact['citation']['pageNumber'])
+            subject['groupKey'] = locations[0]['citation']['pageId']
+            group = groups[subject['groupKey']]
+            group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     return {**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
             'runId': str(version['id']), 'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in facts]),
-            'columns': [{'letter': chr(97 + i), 'field': name} for i, name in enumerate(fields)],
-            'subjects': list(subjects.values()), 'context': [],
+            'columns': [{'letter': column_letter(i), 'field': name} for i, name in enumerate(fields)],
+            'subjects': ordered_subjects, 'context': [], **({'reviewGroups': list(groups.values())} if groups else {}),
             'pages': [{'id': str(page['id']), 'pageNumber': page['number'], 'title': page['title'], 'text': page['text'],
                        'imageUrl': f"/api/workspace/v1/pages/{page['id']}/image" if page['image_blob'] else None,
                        'sourceUrl': page['url'], 'width': page['width'], 'height': page['height']} for page in pages],

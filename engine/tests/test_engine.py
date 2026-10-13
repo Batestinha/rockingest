@@ -222,6 +222,16 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('''SELECT count(*) AS n FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                 WHERE u.version_id=%s AND w.queue_name='capture' AND w.status IN ('ENQUEUED','PENDING')''', (first['version_id'],)).fetchone()['n'], 1)
 
+    def test_review_has_addressable_rows_and_exact_website_groups(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            workspace = views.workspace(db, str(source['id']))
+        self.assertEqual(workspace['subjects'][0]['rowNumber'], 1)
+        self.assertEqual(workspace['columns'], [{'letter': 'a', 'field': '$subject'}, {'letter': 'b', 'field': 'grade'}])
+        self.assertEqual(workspace['subjects'][0]['groupKey'], str(fact['page_id']))
+        self.assertEqual(workspace['reviewGroups'][0]['pageIds'], [str(fact['page_id'])])
+        self.assertEqual(views.column_letter(26), 'aa')
+
 
 if __name__ == '__main__':
     unittest.main()
