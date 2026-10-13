@@ -19,6 +19,24 @@ export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secon
 }
 export type QuarterTurn=0|90|180|270;
 export type Box={x:number;y:number;width:number;height:number};
+export function mergedEvidenceBoxes(boxes:(Box&{pageId:string})[]):(Box&{pageId:string})[] {
+  const result:(Box&{pageId:string})[]=[];
+  for(const box of boxes){
+    let merged={...box},index=0;
+    while(index<result.length){
+      const other=result[index]!;
+      if(other.pageId===merged.pageId&&Math.min(other.x+other.width,merged.x+merged.width)>Math.max(other.x,merged.x)&&
+        Math.min(other.y+other.height,merged.y+merged.height)>Math.max(other.y,merged.y)){
+        const x=Math.min(other.x,merged.x),y=Math.min(other.y,merged.y);
+        merged={pageId:merged.pageId,x,y,width:Math.max(other.x+other.width,merged.x+merged.width)-x,
+          height:Math.max(other.y+other.height,merged.y+merged.height)-y};
+        result.splice(index,1);index=0;
+      }else index++;
+    }
+    result.push(merged);
+  }
+  return result;
+}
 export function rotatedBox(box:Box,rotation:number):Box {
   switch(rotation){
     case 90:return {x:1-box.y-box.height,y:box.x,width:box.height,height:box.width};

@@ -2,7 +2,7 @@ import {Button,Drawer,Empty,Space,Typography} from 'antd';
 import {ZoomIn,ZoomOut,ScanLine,RotateCcw,RotateCw,Focus,Maximize,FileText} from 'lucide-react';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
-import {imageTransform,readableScale,rotatedBox,type Box} from './factReviewPresentation.js';
+import {imageTransform,readableScale,rotatedBox,mergedEvidenceBoxes,type Box} from './factReviewPresentation.js';
 import {sourceTextRanges} from './sourceText.js';
 import {t} from './i18n.js';
 
@@ -53,7 +53,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
     (workspace.pages.find(p=>p.id===a.pageId)?.reviewOrder??a.pageNumber)-(workspace.pages.find(p=>p.id===b.pageId)?.reviewOrder??b.pageNumber));
   const primaryFacts=fact?[fact]:subject?.facts.filter(item=>!['parent','name','source_label'].includes(item.field))??[];
   const primaryPages=[...new Set((primaryFacts.length?primaryFacts:subject?.facts??[]).map(item=>item.citation.pageId))];
-  const unique=[...new Map(locations.flatMap(location=>location.boxes.map(box=>[`${location.pageId}:${JSON.stringify(box)}`,{...box,pageId:location.pageId}] as const))).values()];
+  const unique=mergedEvidenceBoxes(locations.flatMap(location=>location.boxes.map(box=>({...box,pageId:location.pageId}))));
   const groupKey=`${workspace.documentId}:${pageIds.join(',')}`;
   const [pageId,setPageId]=useState(()=>memory.pages.get(groupKey)??primaryPages[0]??pages[0]?.id);
   const page=pages.find(item=>item.id===pageId)??pages[0];

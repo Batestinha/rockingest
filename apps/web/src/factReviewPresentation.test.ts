@@ -1,7 +1,16 @@
 import {describe,it,expect} from 'vitest';
-import {subjectTitle,rowFields,rotatedBox,readableScale} from './factReviewPresentation.js';
+import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes} from './factReviewPresentation.js';
 import type {SourceFactSubject} from '@topomare/rockingest-core';
 describe('review presentation',()=>{
+  it('removes internal outlines when live entry, grade and description citations overlap',()=>{
+    const entry={pageId:'12',x:.549254058983707,y:.06298293988519159,width:.34941400908971065,height:.05693310756272102};
+    const description={pageId:'12',x:.5496541306351419,y:.07857070308519688,width:.3490139374382758,height:.041345344362715725};
+    const grade={...entry,width:.2895090635160966,height:.019093071331171246};
+    const result=mergedEvidenceBoxes([description,grade,entry,entry,{...entry,pageId:'11'}]);
+    expect(result).toHaveLength(2);
+    const current=result.find(box=>box.pageId==='12')!;
+    for(const key of ['x','y','width','height'] as const)expect(current[key]).toBeCloseTo(entry[key]);
+  });
   it('uses the access heading and text without fabricating fact fields',()=>{
     const row={name:'Unnamed subject',kind:'access_note',rowNumber:1,facts:[{field:'heading',value:'ACESSO:'},{field:'text',value:'Actual directions'},{field:'kind',value:'access_note'}]} as SourceFactSubject;
     expect(subjectTitle(row)).toBe('ACESSO:');expect(rowFields(row).primary.map(f=>f.field)).toEqual(['heading','text']);expect(row.facts).toHaveLength(3);

@@ -57,10 +57,13 @@ try{
   await page.locator('.source-fact-highlight').first().waitFor();
   assert.ok((await child.innerText()).includes("start can't be done"),'the qualification remains visible');
   const boxes=await page.locator('.source-fact-highlight').evaluateAll(nodes=>nodes.map(n=>{
-    const r=n.getBoundingClientRect(),s=getComputedStyle(n);return {height:r.height,width:r.width,border:s.borderTopWidth,outline:s.outlineWidth};
+    const r=n.getBoundingClientRect(),s=getComputedStyle(n);return {x:r.x,y:r.y,height:r.height,width:r.width,border:s.borderTopWidth,outline:s.outlineWidth};
   }));
   assert.ok(boxes.length>0&&boxes.length<12,'highlights are grouped by line');
   assert.ok(boxes.every(b=>b.height>12&&b.border==='0px'&&b.outline==='1px'),'outline has usable height and lies outside text');
+  for(const [index,a] of boxes.entries())for(const b of boxes.slice(index+1))assert.ok(
+    Math.min(a.x+a.width,b.x+b.width)<=Math.max(a.x,b.x)||Math.min(a.y+a.height,b.y+b.height)<=Math.max(a.y,b.y),
+    'row selection does not stack outlines through another fact’s text');
   await page.screenshot({path:output,fullPage:true});
   await page.getByPlaceholder('Search subjects and facts').fill('Logical Progression');
   assert.equal(await parent.count(),1);assert.equal(await child.count(),1);
