@@ -1,0 +1,3 @@
+FROM rockingest-gateway-runtime
+COPY --chown=0:0 --chmod=0444 ops/caddy/Caddyfile /etc/caddy/Caddyfile
+RUN /usr/bin/caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate >/dev/null

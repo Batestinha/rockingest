@@ -1,0 +1,392 @@
+from __future__ import annotations
+
+import hmac
+import os
+from pathlib import Path
+from uuid import UUID
+
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+
+from . import intake, views, blobs, capture
+from .db import connect, audit
+from . import review
+from psycopg.types.json import Jsonb
+from datetime import datetime, timezone
+
+
+def account_activity(rows):
+    return {'attempts': len(rows), 'succeeded': sum(row['state'] == 'succeeded' for row in rows),
+            'failed': sum(row['state'] == 'failed' for row in rows), 'active': sum(row['state'] == 'running' for row in rows),
+            'inputTokens': sum((row['usage'] or {}).get('input_tokens', 0) for row in rows) or None,
+            'outputTokens': sum((row['usage'] or {}).get('output_tokens', 0) for row in rows) or None,
+            'averageDurationMs': None, 'lastAttemptAt': views.iso(max((row['created_at'] for row in rows), default=None))}
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+from .accounts import router as accounts_router
+app.include_router(accounts_router)
+
+
+@app.middleware('http')
+async def private_boundary(request: Request, call_next):
+    token_file = os.environ.get('ENGINE_TOKEN_FILE')
+    if not token_file:
+        return JSONResponse({'error': 'engine_credentials_unavailable'}, 503)
+    token = Path(token_file).read_text().strip()
+    if not token or not hmac.compare_digest(request.headers.get('x-engine-token', ''), token):
+        return JSONResponse({'error': 'private_engine_only'}, 403)
+    if request.url.path not in ('/health', '/approval-seal'):
+        try:
+            UUID(request.headers.get('x-engine-actor', ''))
+        except ValueError:
+            return JSONResponse({'error': 'authenticated_actor_required'}, 403)
+    return await call_next(request)
+
+
+@app.exception_handler(HTTPException)
+async def known_error(request, error):
+    return JSONResponse(error.detail if isinstance(error.detail, dict) else {'error': 'request_rejected', 'message': error.detail}, error.status_code)
+
+
+@app.get('/health')
+def health():
+    with connect() as db:
+        db.execute('SELECT 1')
+    return {'ok': True, 'engine': 'dbos', 'workspace': 'active'}
+
+
+@app.get('/workspace-state')
+def state():
+    return {'mode': 'active', 'engine': 'durable-v1', 'archiveAvailable': True}
+
+
+@app.get('/sources-overview/v2')
+def overview(q: str = '', offset: int = 0):
+    with connect() as db:
+        return views.overview(db, q[:200], max(0, offset))
+
+
+@app.get('/sources/{source_id}/facts')
+def facts(source_id: UUID, documentId: UUID | None = None):
+    with connect() as db:
+        result = views.workspace(db, source_id, documentId)
+        if result is None:
+            intake.fail('source_not_found', 404)
+        return result
+
+
+@app.get('/sources/{source_id}/captured')
+def captured(source_id: UUID, q: str = '', offset: int = 0):
+    with connect() as db:
+        rows = db.execute('''SELECT p.id,p.number,p.title,p.url,p.sha256,p.image_blob,p.captured_at,left(p.text,16000) AS text FROM pages p JOIN versions v ON v.id=p.version_id
+            WHERE v.source_id=%s AND v.current AND (p.text ILIKE %s OR p.title ILIKE %s)
+            ORDER BY p.number LIMIT 30 OFFSET %s''', (source_id, f'%{q[:200]}%', f'%{q[:200]}%', max(0, offset))).fetchall()
+        total = db.execute('''SELECT count(*) AS n FROM pages p JOIN versions v ON v.id=p.version_id
+            WHERE v.source_id=%s AND v.current AND (p.text ILIKE %s OR p.title ILIKE %s)''', (source_id, f'%{q[:200]}%', f'%{q[:200]}%')).fetchone()['n']
+        return {'items': [{'id': str(row['id']), 'pageNumber': row['number'], 'title': row['title'],
+                           'text': row['text'], 'sourceUrl': row['url'], 'sha256': row['sha256'],
+                           'imageUrl': f"/api/workspace/v1/pages/{row['id']}/image" if row['image_blob'] else None,
+                           'capturedAt': views.iso(row['captured_at'])} for row in rows], 'total': total}
+
+
+@app.get('/sources/{source_id}/pdf-links')
+def pdf_links(source_id: UUID):
+    with connect() as db:
+        rows = db.execute('SELECT * FROM discovered_pdfs WHERE source_id=%s ORDER BY discovered_at,id', (source_id,)).fetchall()
+        return {'items': [{'id': str(row['id']), 'url': row['url'], 'label': row['label'], 'decision': row['decision'],
+                           'sourceId': str(row['child_id']) if row['child_id'] else None, 'monitorMinutes': row['monitor_minutes'],
+                           'referrers': db.execute('SELECT DISTINCT page_url AS url,label FROM pdf_referrers WHERE pdf_id=%s', (row['id'],)).fetchall()} for row in rows]}
+
+
+@app.post('/pdf-links/{pdf_id}/decision')
+async def choose_pdf(pdf_id: UUID, request: Request):
+    body = await request.json()
+    with connect() as db:
+        row = intake.choose_pdf(db, request.headers['x-engine-actor'], pdf_id, body['decision'], body.get('monitorMinutes'))
+        return {'id': str(row['id']), 'decision': row['decision'], 'sourceId': str(row['child_id']) if row['child_id'] else None}
+
+
+@app.get('/pages/{page_id}/image')
+def image(page_id: UUID):
+    with connect() as db:
+        row = db.execute('SELECT image_blob FROM pages WHERE id=%s', (page_id,)).fetchone()
+        if not row or not row['image_blob']:
+            intake.fail('page_image_not_found', 404)
+        return FileResponse(blobs.path(row['image_blob']), media_type='image/png', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+
+
+@app.get('/pages/{page_id}/text')
+def page_text(page_id: UUID):
+    from fastapi.responses import PlainTextResponse
+    with connect() as db:
+        row = db.execute('SELECT text FROM pages WHERE id=%s', (page_id,)).fetchone()
+        if not row:
+            intake.fail('page_not_found', 404)
+    return PlainTextResponse(row['text'], headers={'Cache-Control': 'private, max-age=31536000, immutable',
+                                                  'X-Content-Type-Options': 'nosniff'})
+
+
+@app.patch('/sources/{source_id}/label')
+async def label(source_id: UUID, request: Request):
+    body = await request.json()
+    name = str(body['displayName']).strip()
+    if not name or len(name) > 500:
+        intake.fail('invalid_source_name', 400)
+    with connect() as db:
+        if not db.execute('UPDATE sources SET display_name=%s,edition=%s WHERE id=%s RETURNING id',
+                          (name, body.get('edition'), source_id)).fetchone():
+            intake.fail('source_not_found', 404)
+        audit(db, request.headers['x-engine-actor'], 'source.label', source_id, {'displayName': name})
+    return {'id': str(source_id)}
+
+
+@app.post('/web-sources')
+async def web_source(request: Request):
+    body = await request.json()
+    url = capture.normalized_url(body['startUrl'])
+    scope = body.get('crawlConfig', {}).get('scope', 'website')
+    interval = body.get('checkIntervalMinutes', 43200)
+    if scope not in ('page', 'section', 'website') or type(interval) is not int or not 5 <= interval <= 525600:
+        intake.fail('invalid_monitoring_options', 400)
+    with connect() as db:
+        source = intake.accept(db, request.headers['x-engine-actor'], f'web:{url}:{scope}', 'web', body.get('displayName') or url,
+                               url=url, scope=scope, monitoring=interval)
+    now = views.iso(source['created_at'])
+    return {'webSource': {'id': str(source['id']), 'displayName': source['display_name'], 'startUrl': url,
+                          'normalizedUrl': url, 'monitoringStatus': 'active', 'checkIntervalMinutes': interval,
+                          'crawlConfig': {'scope': scope}, 'sourceRights': body.get('sourceRights') or '',
+                          'lastCheckedAt': None, 'nextCheckAt': now, 'createdAt': now, 'updatedAt': now}, 'check': None}
+
+
+@app.get('/source-defaults')
+def defaults():
+    with connect() as db:
+        row = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+    return row['configuration']['sourceDefaults'] if row else {'scope': 'website', 'checkIntervalMinutes': 43200}
+
+
+@app.get('/processing-settings')
+@app.get('/model-settings')
+def model_settings(request: Request):
+    with connect() as db:
+        row = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+        if not row:
+            intake.fail('provider_configuration_unavailable', 503)
+        result = row['configuration']['modelView'].copy()
+        result['revision'] = row['revision']
+        result['routing'] = row['configuration']['routing']
+        result['sourceDefaults'] = row['configuration']['sourceDefaults']
+        attempts = db.execute('SELECT * FROM agent_attempts ORDER BY created_at DESC LIMIT 10000').fetchall()
+        result['activity'] = account_activity(attempts)
+        old_connections = {item['id']: item for item in result['connections']}
+        result['connections'] = []
+        for account in row['configuration']['connections']:
+            capabilities = account['capabilities'].copy()
+            if capabilities.get('archivedAt'):
+                capabilities['archivedAt'] = datetime.fromisoformat(capabilities['archivedAt']).isoformat()
+            connection = old_connections.get(account['id'], {
+                'id': account['id'], 'health': 'untested', 'lastCheckedAt': None, 'lastErrorCode': None,
+                'providerStatus': {'state': 'unknown', 'source': 'observed', 'observedAt': None, 'usedPercent': None, 'resetAt': None, 'detail': None}}).copy()
+            connection.update(name=account['name'], provider=account['provider'], accessType=account['access_type'], endpoint=account.get('endpoint'),
+                enabled=account['enabled'], capabilities=capabilities, authenticationState='connected' if account.get('credential_file') else
+                'disconnected' if account['capabilities'].get('archivedAt') else 'not_connected',
+                credentialFingerprintSuffix=account['capabilities'].get('credentialFingerprintSuffix'),
+                assignedRoutes=[task for task, policy in row['configuration']['routing']['tasks'].items() if any(choice and choice['provider']==account['provider']
+                    and choice['accessType']==account['access_type'] for choice in [policy['primary'], *policy.get('fallbacks', [])])])
+            calls = [call for call in attempts if str(call['connection_id']) == connection['id']]
+            connection['activity'] = account_activity(calls)
+            if calls:
+                connection['lastCheckedAt'] = views.iso(calls[0]['finished_at'] or calls[0]['created_at'])
+                connection['lastErrorCode'] = calls[0]['error_code']
+                connection['health'] = 'ready' if calls[0]['state'] == 'succeeded' else 'waiting'
+            result['connections'].append(connection)
+        result['checks'] = [{'id': str(item['id']), 'connectionId': str(item['connection_id']), 'model': item['input']['model'],
+            'reasoningSettings': item['input'].get('reasoningSettings', {}), 'needsVision': item['input'].get('needsVision', False),
+            'state': item['state'], 'errorCode': item['error_code'], 'createdAt': views.iso(item['created_at'])}
+            for item in db.execute("SELECT * FROM account_tasks WHERE kind='test' ORDER BY created_at DESC LIMIT 100").fetchall()]
+        backup = db.execute("SELECT completed_at,completed_at>now()-interval '36 hours' AS fresh FROM engine_backups ORDER BY completed_at DESC LIMIT 1").fetchone()
+        result['health'] = {**result['health'], 'paused': row['paused'], 'backupFresh': bool(backup and backup['fresh']), 'backupCompletedAt': views.iso(backup['completed_at']) if backup else None,
+                            'activeCalls': sum(call['state'] == 'running' for call in attempts),
+                            'pendingDeliveries': db.execute("SELECT count(*) AS n FROM deliveries WHERE state<>'delivered'").fetchone()['n'],
+                            'waitingDeliveries': db.execute("SELECT count(*) AS n FROM deliveries WHERE state='waiting'").fetchone()['n']}
+        if request.url.path == '/processing-settings':
+            result.pop('routing', None)
+            result.pop('checks', None)
+        return result
+
+
+@app.put('/task-routing')
+@app.put('/source-defaults')
+async def save_settings(request: Request):
+    body = await request.json()
+    with connect() as db:
+        row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        if not row or row['revision'] != body['expectedRevision']:
+            intake.fail('settings_revision_changed')
+        key = 'routing' if request.url.path == '/task-routing' else 'sourceDefaults'
+        configuration = row['configuration']
+        configuration[key] = body[key]
+        db.execute('UPDATE settings SET revision=revision+1,configuration=%s,updated_at=now() WHERE id=1', (Jsonb(configuration),))
+        audit(db, request.headers['x-engine-actor'], 'settings.' + key, None, {'revision': row['revision'] + 1})
+    return {'revision': row['revision'] + 1, **({'checksQueued': False} if key == 'routing' else {})}
+
+
+@app.get('/model-results')
+def model_results(task: str | None = None, accountId: str | None = None, model: str | None = None, offset: int = 0):
+    with connect() as db:
+        settings = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+        accounts = {item['id']: item['name'] for item in settings['configuration']['connections']} if settings else {}
+        where = '(%s::text IS NULL OR task=%s) AND (%s::text IS NULL OR connection_id::text=%s) AND (%s::text IS NULL OR model=%s)'
+        values = (task, task, accountId, accountId, model, model)
+        rows = db.execute('SELECT * FROM agent_attempts WHERE ' + where + ' ORDER BY created_at DESC LIMIT 30 OFFSET %s',
+                          (*values, max(0, offset))).fetchall()
+        total = db.execute('SELECT count(*) AS n FROM agent_attempts WHERE ' + where, values).fetchone()['n']
+    return {'asOf': views.iso(datetime.now(timezone.utc)), 'total': total,
+            'items': [{'id': str(row['id']), 'task': row['task'], 'model': row['model'], 'provider': row['provider'],
+                       'connectionId': str(row['connection_id']), 'accountName': accounts.get(str(row['connection_id']), 'Provider account'),
+                       'reasoningSettings': row['reasoning_settings'], 'reasoningEffort': row['reasoning_settings'].get('reasoning.effort', 'model_default'),
+                       'reasoningBudget': None, 'state': row['state'], 'errorCode': row['error_code'], 'createdAt': views.iso(row['created_at']),
+                       'finishedAt': views.iso(row['finished_at']), 'configurationKey': str(row['settings_revision']),
+                       'selection': {'settingsRevision': row['settings_revision']}, 'assessments': []} for row in rows]}
+
+
+@app.get('/routing-preview')
+def routing_preview():
+    from .db import digest
+    with connect() as db:
+        row = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+        if not row:
+            return {'previews': []}
+        config = row['configuration']
+        cooldown = {item['key'] for item in db.execute('SELECT key FROM cooldowns WHERE until_at>now()').fetchall()}
+    previews = []
+    for task, policy in config['routing']['tasks'].items():
+        candidates, excluded = [], []
+        for position, choice in enumerate([policy['primary'], *policy.get('fallbacks', [])]):
+            if not choice:
+                continue
+            for connection in config['connections']:
+                if connection['provider'] != choice['provider'] or connection['access_type'] != choice['accessType']:
+                    continue
+                available = connection['enabled'] and bool(connection.get('credential_file')) and 'provider:' + connection['id'] not in cooldown
+                candidates.append({'connectionId': connection['id'], 'provider': choice['provider'], 'model': choice['model'],
+                    'accessType': choice['accessType'], 'endpoint': choice.get('endpoint'), 'reasoningSettings': choice.get('reasoningSettings', {}),
+                    'accessChecked': bool(connection.get('capabilities', {}).get('verifiedConfigurations')), 'available': available,
+                    'preferred': connection['id'] in choice.get('accountPreferences', []) or connection['id'] == config['routing'].get('preferredAccountId'),
+                    'basis': 'primary' if position == 0 else 'fallback', 'position': position, 'assessed': 0, 'passed': 0, 'failed': 0,
+                    'reason': 'configured_route' if available else 'provider_account_unavailable', 'configurationKey': digest(choice)})
+        previews.append({'task': task, 'asOf': views.iso(datetime.now(timezone.utc)), 'candidates': candidates, 'excluded': excluded,
+                         'candidateCount': len(candidates), 'excludedCount': 0, 'next': next((item for item in candidates if item['available']), None)})
+    return {'previews': previews}
+
+
+@app.post('/uploads')
+async def create_upload(request: Request):
+    body = await request.json()
+    with connect() as db:
+        return intake.create_upload(db, request.headers['x-engine-actor'], body)
+
+
+@app.get('/uploads/{upload_id}')
+def upload(upload_id: UUID, request: Request):
+    with connect() as db:
+        return intake.upload_status(intake.get_upload(db, request.headers['x-engine-actor'], upload_id))
+
+
+@app.put('/uploads/{upload_id}/chunks/{offset}')
+async def upload_chunk(upload_id: UUID, offset: int, request: Request):
+    data = bytearray()
+    async for part in request.stream():
+        data.extend(part)
+        if len(data) > 8388608:
+            intake.fail('chunk_too_large', 413)
+    with connect() as db:
+        return intake.upload_chunk(db, request.headers['x-engine-actor'], upload_id, offset, data, request.headers.get('x-upload-sha256', ''))
+
+
+@app.post('/uploads/{upload_id}/complete')
+def finish_upload(upload_id: UUID, request: Request):
+    with connect() as db:
+        return intake.finish_upload(db, request.headers['x-engine-actor'], upload_id)
+
+
+@app.post('/sources/{source_id}/decisions/prepare')
+async def prepare_decisions(source_id: UUID, request: Request):
+    body = await request.json()
+    with connect() as db:
+        return review.prepare(db, request.headers['x-engine-actor'], str(source_id), body)
+
+
+@app.post('/sources/{source_id}/decisions/commit')
+async def commit_decisions(source_id: UUID, request: Request):
+    body = await request.json()
+    with connect() as db:
+        return review.commit(db, request.headers['x-engine-actor'], str(source_id), body['requestId'], body.get('authorization'))
+
+
+@app.post('/approval-seal')
+async def approval_seal(request: Request):
+    body = await request.json()
+    with connect() as db:
+        return review.proof(db, body)
+
+
+@app.get('/automation-control')
+def automation():
+    with connect() as db:
+        row = db.execute('SELECT revision,paused FROM settings WHERE id=1').fetchone()
+    return {'state': 'suspended' if row['paused'] else 'active', 'revision': row['revision']}
+
+
+@app.post('/automation-control')
+async def change_automation(request: Request):
+    body = await request.json()
+    if body.get('action') not in ('suspend', 'continue'):
+        intake.fail('invalid_automation_action', 400)
+    with connect() as db:
+        row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        if row['revision'] != body['expectedRevision']: intake.fail('settings_revision_changed')
+        paused = body['action'] == 'suspend'
+        db.execute('UPDATE settings SET paused=%s,revision=revision+1 WHERE id=1', (paused,))
+        audit(db, request.headers['x-engine-actor'], 'processing.' + body['action'], None, {})
+    return {'state': 'suspended' if paused else 'active', 'revision': row['revision'] + 1}
+
+
+@app.get('/sources/{source_id}/monitoring')
+def monitoring(source_id: UUID):
+    with connect() as db:
+        row = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
+        if not row: intake.fail('source_not_found', 404)
+    return {'url': row['url'], 'minutes': row['monitor_minutes'], 'scope': row['scope'], 'retired': row['retired_at'] is not None}
+
+
+@app.put('/sources/{source_id}/monitoring')
+async def change_monitoring(source_id: UUID, request: Request):
+    from .db import enqueue, uid
+    body = await request.json(); minutes = body.get('minutes')
+    if minutes is not None and (type(minutes) is not int or not 5 <= minutes <= 525600): intake.fail('invalid_monitor_interval', 400)
+    with connect() as db:
+        row = db.execute('SELECT * FROM sources WHERE id=%s FOR UPDATE', (source_id,)).fetchone()
+        if not row or not row['url'] or row['retired_at']: intake.fail('source_not_monitored')
+        key = None
+        if minutes:
+            number = db.execute('SELECT max(number)+1 AS n FROM versions WHERE source_id=%s', (source_id,)).fetchone()['n']
+            key = f'monitor:{source_id}:{uid()}'
+            enqueue(db, 'monitor', key, [str(source_id), number], delay=minutes * 60)
+        db.execute('UPDATE sources SET monitor_minutes=%s,monitor_workflow_id=%s,next_check_at=CASE WHEN %s::int IS NULL THEN NULL ELSE now()+make_interval(mins=>%s) END WHERE id=%s',
+                   (minutes, key, minutes, minutes, source_id))
+        audit(db, request.headers['x-engine-actor'], 'source.monitoring', source_id, {'minutes': minutes})
+    return {'ok': True}
+
+
+@app.post('/sources/{source_id}/remove')
+async def retire_source(source_id: UUID, request: Request):
+    from .db import uid
+    body = await request.json()
+    if body.get('confirmSourceId') != str(source_id): intake.fail('source_confirmation_required', 400)
+    with connect() as db:
+        if not db.execute('UPDATE sources SET retired_at=coalesce(retired_at,now()),monitor_minutes=NULL,next_check_at=NULL WHERE id=%s RETURNING id', (source_id,)).fetchone():
+            intake.fail('source_not_found', 404)
+        db.execute("UPDATE deliveries SET state='revoked',error_code='source_retired' WHERE version_id IN(SELECT id FROM versions WHERE source_id=%s) AND state<>'delivered'", (source_id,))
+        audit(db, request.headers['x-engine-actor'], 'source.retired', source_id, {'requestId': body['requestId']})
+    return {'id': body['requestId'], 'sourceId': str(source_id)}

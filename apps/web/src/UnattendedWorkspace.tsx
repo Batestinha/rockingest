@@ -6,7 +6,8 @@ import {ArrowLeft,Check,CornerDownRight,FilePlus2,Globe2,Plus,Search,Trash2} fro
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
 import type {z} from 'zod';
-import {ApiError,ingestApi,uploadDocument,type WorkspaceAccess} from './api.js';
+import {ApiError,ingestApi,uploadDocument,archiveWorkspace,type WorkspaceAccess} from './api.js';
+import {CapturedSource} from './CapturedSource.js';
 import {factReference,promptMentions,reviewPageGroups} from '@topomare/rockingest-core';
 import {FactSourceEvidence,type EvidenceMemory} from './FactSourceEvidence.js';
 import {FactRows} from './FactRows.js';
@@ -156,6 +157,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   useWorkspacePreferences();
   const {message}=App.useApp();
   const [data,setData]=useState<FactWorkspace>(),[error,setError]=useState<string>(),[version,setVersion]=useState<string|undefined>(initialDocumentId);
+  const [capturedOpen,setCapturedOpen]=useState(false);
   const [section,setSection]=useState('all'),[q,setQ]=useState(''),[needsReview,setNeedsReview]=useState(!initialDocumentId),[selected,setSelected]=useState<Key[]>([]);
   const [active,setActive]=useState<string>(),[edit,setEdit]=useState<{subject:ReviewSubject;fact:ReviewFact}>(),[draft,setDraft]=useState<unknown>(''),[busy,setBusy]=useState(false);
   const [pageKey,setPageKey]=useState<string>(),[reject,setReject]=useState<{workspace:FactWorkspace;keys:Key[]}>();
@@ -266,6 +268,10 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const activeIndex=visible.findIndex(s=>s.key===activeSubject?.key);
   const compactFact=activeFact??(activeSubject?(rowFields(activeSubject).primary.find(f=>['text','description','grade'].includes(f.field))??activeSubject.facts[0]):undefined);
   return <div className="fact-workspace" ref={screen}><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
+    {!archiveWorkspace?<><Button onClick={()=>setCapturedOpen(true)}>Captured pages and PDF choices</Button>
+      <Drawer title="Captured content" open={capturedOpen} onClose={()=>setCapturedOpen(false)} width="min(960px, 100vw)" destroyOnClose>
+        <CapturedSource sourceId={sourceId} canChoose={access.operate}/>
+      </Drawer></>:null}
     <div className="page-heading review-heading"><div><Title level={2}>{data?.displayName??t("Source")}</Title><div className="review-status"><Tag color={readyCount?'gold':data?.processing?'blue':'default'}>{readyCount?t('{0} facts ready to review',readyCount):t('No facts ready to review')}</Tag>
       {data?.processing?<Text className="background-review-status">{t('Background processing: {0}. You can review ready facts.',t(data.activity))}</Text>:null}</div></div>
       {data?.versions.length?<Select disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{minWidth:220}} onChange={value=>{setVersion(value);setPageKey(undefined);setActiveRow(undefined);setActive(undefined);setSelected([]);setSection('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}

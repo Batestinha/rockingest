@@ -1,0 +1,341 @@
+"""Connection settings and bounded official-client tasks, scheduled by DBOS."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import signal
+import subprocess
+import time
+from urllib.parse import urlsplit
+from uuid import UUID
+from datetime import datetime, timezone
+
+import httpx
+from dbos import DBOS
+from fastapi import APIRouter, Request
+from psycopg.types.json import Jsonb
+
+from .db import connect, uid, enqueue, audit, canonical
+from .intake import fail
+from . import provider
+from climbing_ingest_worker.agent_catalog import catalog_entries, openai_subscription_catalog
+from climbing_ingest_worker.agent_runtime import load_credential
+from climbing_ingest_worker.codex_environment import codex_child_process_config, codex_popen_kwargs, disposable_codex_directory, require_child_uid_reaped
+
+router = APIRouter()
+ROOT = Path('/etc/topomare/rockingest/secrets/agent-connections')
+ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+LOGIN_HOSTS = {'openai': {'auth.openai.com'}, 'anthropic': {'claude.ai', 'console.anthropic.com', 'platform.claude.com'},
+               'google': {'accounts.google.com', 'codeassist.google.com'}}
+
+
+def lookup(configuration, connection_id):
+    row = next((item for item in configuration['connections'] if item['id'] == str(connection_id)), None)
+    if not row:
+        fail('connection_not_found', 404)
+    return row
+
+
+def store_credentials(connection_id, value):
+    directory = ROOT / str(UUID(str(connection_id)))
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if directory.resolve() != directory or directory.stat().st_uid != 0:
+        raise RuntimeError('credential_directory_invalid')
+    target, scratch = directory / 'credentials.json', directory / (uid() + '.tmp')
+    try:
+        descriptor = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+        with os.fdopen(descriptor, 'wb') as output:
+            output.write(canonical(value)); output.flush(); os.fsync(output.fileno())
+        os.replace(scratch, target)
+        descriptor = os.open(directory, os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        scratch.unlink(missing_ok=True)
+    return str(target), hashlib.sha256(canonical(value)).hexdigest()[-8:]
+
+
+def save(db, row, configuration):
+    db.execute('UPDATE settings SET revision=revision+1,configuration=%s,updated_at=now() WHERE id=1', (Jsonb(configuration),))
+    return row['revision'] + 1
+
+
+def task(db, connection_id, kind, body):
+    identifier = uid()
+    db.execute('INSERT INTO account_tasks(id,connection_id,kind,input) VALUES(%s,%s,%s,%s)', (identifier, connection_id, kind, Jsonb(body)))
+    enqueue(db, 'account', 'account:' + identifier, [identifier], queue='extract')
+    return identifier
+
+
+@router.post('/agent-connections')
+async def create(request: Request):
+    body = await request.json()
+    with connect() as db:
+        row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        configuration = row['configuration']
+        identifier = uid()
+        connection = {'id': identifier, 'name': body['name'], 'provider': body['provider'], 'access_type': body['accessType'],
+                      'endpoint': body.get('endpoint'), 'credential_file': None, 'enabled': True, 'capabilities': {}}
+        if body.get('apiKey'):
+            path, suffix = store_credentials(identifier, {'apiKey': body['apiKey']})
+            connection.update(credential_file=path)
+            connection['capabilities'] = {'credentialFingerprintSuffix': suffix,
+                                         'accountIdentity': {'email': body.get('accountEmail'), 'source': 'user'}}
+        configuration['connections'].append(connection)
+        save(db, row, configuration)
+        if connection['credential_file']:
+            task(db, identifier, 'catalog', {})
+        audit(db, request.headers['x-engine-actor'], 'connection.created', identifier, {'provider': body['provider']})
+    return {'id': identifier}
+
+
+@router.patch('/agent-connections/{connection_id}')
+async def update(connection_id: UUID, request: Request):
+    body = await request.json()
+    if set(body) - {'name', 'enabled', 'accountEmail'} or ('enabled' in body and type(body['enabled']) is not bool):
+        fail('invalid_connection_change', 400)
+    with connect() as db:
+        row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        configuration = row['configuration']; account = lookup(configuration, connection_id)
+        if 'name' in body:
+            name = str(body['name']).strip()
+            if not 1 <= len(name) <= 120:
+                fail('invalid_connection_name', 400)
+            account['name'] = name
+        if 'enabled' in body:
+            account['enabled'] = body['enabled']
+        if 'accountEmail' in body:
+            if account['access_type'] != 'api' or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', body['accountEmail']):
+                fail('invalid_account_identity', 400)
+            account['capabilities']['accountIdentity'] = {'email': body['accountEmail'], 'source': 'user'}
+        save(db, row, configuration)
+        audit(db, request.headers['x-engine-actor'], 'connection.updated', connection_id, {'fields': list(body)})
+    return {'id': str(connection_id)}
+
+
+@router.post('/agent-connections/{connection_id}/disconnect')
+async def disconnect(connection_id: UUID, request: Request):
+    body = await request.json()
+    with connect() as db:
+        row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        if body.get('expectedRevision') != row['revision']:
+            fail('settings_revision_changed')
+        config = row['configuration']; account = lookup(config, connection_id)
+        account['enabled'] = False
+        account['credential_file'] = None
+        account['capabilities']['archivedAt'] = datetime.now(timezone.utc).isoformat()
+        revision = save(db, row, config)
+        db.execute("UPDATE account_tasks SET state='cancelled' WHERE connection_id=%s AND state IN ('queued','running','awaiting_user')", (connection_id,))
+        audit(db, request.headers['x-engine-actor'], 'connection.disconnected', connection_id, {})
+    return {'id': str(connection_id), 'state': 'disconnected', 'revision': revision}
+
+
+@router.post('/agent-connections/{connection_id}/test')
+async def check(connection_id: UUID, request: Request):
+    body = await request.json()
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}', str(body.get('model', ''))):
+        fail('invalid_model', 400)
+    with connect() as db:
+        lookup(db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()['configuration'], connection_id)
+        identifier = task(db, connection_id, 'test', body)
+    return {'testId': identifier, 'state': 'queued', 'model': body['model'], 'errorCode': None}
+
+
+@router.get('/agent-connections/{connection_id}/tests/{test_id}')
+def check_status(connection_id: UUID, test_id: UUID):
+    with connect() as db:
+        row = db.execute('SELECT * FROM account_tasks WHERE id=%s AND connection_id=%s', (test_id, connection_id)).fetchone()
+        if not row:
+            fail('test_not_found', 404)
+    return {'testId': str(row['id']), 'model': row['input']['model'], 'reasoningSettings': row['input'].get('reasoningSettings', {}),
+            'state': row['state'], 'errorCode': row['error_code'], 'createdAt': row['created_at'].isoformat()}
+
+
+@router.post('/agent-connections/{connection_id}/model-catalog/refresh')
+def refresh(connection_id: UUID):
+    with connect() as db:
+        lookup(db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()['configuration'], connection_id)
+        task(db, connection_id, 'catalog', {})
+    return {'state': 'refreshing', 'modelCount': 0, 'errorCode': None}
+
+
+@router.post('/agent-connections/{connection_id}/login')
+def login(connection_id: UUID):
+    with connect() as db:
+        row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        account = lookup(row['configuration'], connection_id)
+        if account['access_type'] != 'subscription':
+            fail('subscription_login_required', 400)
+        prior = db.execute("SELECT id FROM account_tasks WHERE connection_id=%s AND kind='login' AND state IN ('queued','running','awaiting_user') ORDER BY created_at DESC LIMIT 1", (connection_id,)).fetchone()
+        identifier = str(prior['id']) if prior else task(db, connection_id, 'login', {})
+    return {'state': 'queued', 'sessionId': identifier}
+
+
+@router.get('/agent-connections/{connection_id}/login')
+def login_status(connection_id: UUID):
+    with connect() as db:
+        row = db.execute("SELECT * FROM account_tasks WHERE connection_id=%s AND kind='login' ORDER BY created_at DESC LIMIT 1", (connection_id,)).fetchone()
+    return {'state': row['state'] if row else 'idle', 'sessionId': str(row['id']) if row else None,
+            'verificationUri': row['public'].get('verificationUri') if row else None, 'userCode': row['public'].get('userCode') if row else None,
+            'needsCode': row['public'].get('needsCode', False) if row else False, 'errorCode': row['error_code'] if row else None}
+
+
+@router.post('/agent-connections/{connection_id}/login/code')
+async def login_code(connection_id: UUID, request: Request):
+    body = await request.json(); code = body.get('code', '')
+    if not isinstance(code, str) or not 1 <= len(code) <= 4096 or '\n' in code or '\r' in code:
+        fail('invalid_login_code', 400)
+    with connect() as db:
+        if not db.execute("UPDATE account_tasks SET login_code=%s WHERE connection_id=%s AND kind='login' AND state='awaiting_user' RETURNING id", (code, connection_id)).fetchone():
+            fail('login_not_waiting')
+    return {'state': 'awaiting_user'}
+
+
+@router.post('/agent-connections/{connection_id}/login/{session_id}/cancel')
+def cancel_login(connection_id: UUID, session_id: UUID):
+    with connect() as db:
+        db.execute("UPDATE account_tasks SET state='cancelled',public='{}',login_code=NULL WHERE id=%s AND connection_id=%s AND kind='login'", (session_id, connection_id))
+    return {'state': 'cancelled'}
+
+
+def catalog(account):
+    registry = json.loads(Path('/app/providerRegistry.json').read_text())
+    identity = {}
+    if account['access_type'] == 'subscription':
+        if account['provider'] == 'openai':
+            entries = openai_subscription_catalog(account['credential_file'], identity); source = 'subscription_client'
+        else:
+            entries = [{'model': model, 'displayName': model, 'suggested': True} for model in registry['suggestedModels'].get(account['provider'], [])]
+            source = 'provider_documentation'
+    else:
+        key = load_credential(account['credential_file']).get('apiKey', '') if account.get('credential_file') else ''
+        endpoint = account.get('endpoint') or registry['providers'][account['provider']]['endpoint']
+        headers = {'Authorization': 'Bearer ' + key} if key else {}
+        if account['provider'] == 'anthropic': headers = {'x-api-key': key, 'anthropic-version': '2023-06-01'}
+        if account['provider'] == 'google': headers = {'x-goog-api-key': key}
+        with httpx.Client(timeout=20, follow_redirects=False) as client:
+            with client.stream('GET', endpoint.rstrip('/') + ('/v1/models' if account['provider'] == 'cohere' else '/models'), headers=headers) as response:
+                response.raise_for_status(); chunks = bytearray()
+                for chunk in response.iter_bytes():
+                    chunks.extend(chunk)
+                    if len(chunks) > 1024 * 1024: raise RuntimeError('catalog_too_large')
+                value = json.loads(chunks)
+        entries = catalog_entries(value.get('data') or value.get('models') or [], google=account['provider'] == 'google')
+        source = 'compatible_api' if account['provider'] == 'compatible' else 'provider_api'
+    if not entries:
+        raise RuntimeError('catalog_unavailable')
+    result = {'models': [item['model'] for item in entries], 'modelCatalog': {'models': [item['model'] for item in entries],
+        'entries': entries, 'fetchedAt': datetime.now(timezone.utc).isoformat(), 'stale': False, 'errorCode': None, 'source': source}}
+    if identity: result['accountIdentity'] = identity
+    return result
+
+
+def official_login(identifier, account):
+    child = codex_child_process_config(); process = None; master = None
+    with disposable_codex_directory(prefix='engine-login-') as workspace:
+        workspace.chmod(0o711); home = workspace / 'home'; home.mkdir(mode=0o700); os.chown(home, child.uid, child.gid)
+        environment = {**child.environment, 'HOME': str(home), 'NO_BROWSER': 'true', 'TERM': 'xterm'}
+        provider_name = account['provider']
+        args, cache = {'openai': (['codex', 'login', '--device-auth'], home / '.codex/auth.json'),
+                       'anthropic': (['claude', 'auth', 'login'], home / '.claude/.credentials.json'),
+                       'google': (['gemini'], home / '.gemini/oauth_creds.json')}[provider_name]
+        try:
+            master, slave = pty.openpty()
+            process = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, cwd=home, start_new_session=True,
+                                       **{**codex_popen_kwargs(child), 'env': environment})
+            os.close(slave); deadline = time.monotonic() + 480; output = ''; selected = False
+            while time.monotonic() < deadline:
+                with connect() as db:
+                    current = db.execute('SELECT * FROM account_tasks WHERE id=%s FOR UPDATE', (identifier,)).fetchone()
+                    if current['state'] == 'cancelled': return None
+                    if current['login_code']:
+                        os.write(master, (current['login_code'] + '\n').encode())
+                        db.execute('UPDATE account_tasks SET login_code=NULL WHERE id=%s', (identifier,))
+                if select.select([master], [], [], 1)[0]:
+                    try: chunk = os.read(master, 8192)
+                    except OSError: chunk = b''
+                    output = ANSI.sub('', output + chunk.decode(errors='replace'))[-32768:]
+                    public = {}
+                    for uri in re.findall(r'https://[^\s<>"\x1b]+', output):
+                        uri = uri.rstrip(').,'); parsed = urlsplit(uri)
+                        if parsed.hostname in LOGIN_HOSTS[provider_name] and 'access_token' not in parsed.query:
+                            public = {'verificationUri': uri, 'needsCode': provider_name != 'openai'}
+                    if provider_name == 'openai':
+                        code = re.search(r'\b[A-Z0-9]{4}-[A-Z0-9]{5}\b', output)
+                        if code: public.update(userCode=code.group(), needsCode=False)
+                    if public:
+                        with connect() as db:
+                            db.execute("UPDATE account_tasks SET state='awaiting_user',public=%s WHERE id=%s AND state<>'cancelled'", (Jsonb(public), identifier))
+                    if provider_name == 'google' and not selected and 'Login with Google' in output:
+                        os.write(master, b'\r'); selected = True
+                if cache.exists() and cache.stat().st_size:
+                    value = json.loads(cache.read_text())
+                    valid = (provider_name == 'openai' and value.get('auth_mode') == 'chatgpt' and value.get('tokens', {}).get('refresh_token') or
+                             provider_name == 'anthropic' and value.get('claudeAiOauth', {}).get('refreshToken') or
+                             provider_name == 'google' and value.get('refresh_token'))
+                    if valid: return store_credentials(account['id'], value)
+                if process.poll() is not None: raise RuntimeError('provider_login_failed')
+            raise RuntimeError('provider_login_expired')
+        finally:
+            if process and process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL); process.wait(timeout=10)
+            if master is not None: os.close(master)
+            require_child_uid_reaped(child)
+
+
+@DBOS.step()
+def run_account(identifier):
+    with connect() as db:
+        row = db.execute('SELECT * FROM account_tasks WHERE id=%s', (identifier,)).fetchone()
+        if row['state'] in ('connected', 'succeeded', 'cancelled'): return
+        settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+        account = lookup(settings['configuration'], row['connection_id'])
+        db.execute("UPDATE account_tasks SET state='running',error_code=NULL,public='{}' WHERE id=%s", (identifier,))
+    try:
+        patch = {}; credential = None
+        if row['kind'] == 'login':
+            credential = official_login(identifier, account)
+            if credential is None: return
+            account['credential_file'] = credential[0]; patch['credentialFingerprintSuffix'] = credential[1]
+            try: patch.update(catalog(account))
+            except Exception: pass
+        elif row['kind'] == 'catalog':
+            patch = catalog(account)
+        else:
+            config = settings['configuration']; body = row['input']
+            config['routing']['tasks']['topo_verification'] = {'primary': {'provider': account['provider'], 'accessType': account['access_type'],
+                'model': body['model'], 'endpoint': account.get('endpoint'), 'reasoningSettings': body.get('reasoningSettings', {}), 'accountPreferences': [account['id']]}, 'fallbacks': []}
+            config['connections'] = [account]
+            image = None
+            if body.get('needsVision'):
+                import io
+                from PIL import Image, ImageDraw
+                from . import blobs
+                canvas = Image.new('RGB', (320, 160), 'white'); ImageDraw.Draw(canvas).text((60, 65), 'ROCKINGEST 42', fill='black', font_size=24)
+                output = io.BytesIO(); canvas.save(output, format='PNG'); image = blobs.put(output.getvalue())
+            result = provider.invoke('topo_verification', 'Return {"ok":true}. If an image is provided, first verify it shows ROCKINGEST 42.',
+                {'type': 'object', 'additionalProperties': False, 'required': ['ok'], 'properties': {'ok': {'type': 'boolean'}}}, identifier, 0, settings, image)
+            if result['output'] != {'ok': True}: raise RuntimeError('model_access_check_failed')
+            patch = {'testedModels': list(set(account['capabilities'].get('testedModels', []) + [body['model']])),
+                'verifiedConfigurations': account['capabilities'].get('verifiedConfigurations', []) + [{'model': body['model'],
+                'reasoningSettings': body.get('reasoningSettings', {}), 'vision': bool(body.get('needsVision')), 'verifiedAt': datetime.now(timezone.utc).isoformat()}]}
+        with connect() as db:
+            current = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone(); config = current['configuration']
+            target = lookup(config, row['connection_id']); target['capabilities'].update(patch)
+            if credential: target.update(credential_file=credential[0], enabled=True)
+            save(db, current, config)
+            db.execute("UPDATE account_tasks SET state=%s,public='{}',login_code=NULL WHERE id=%s AND state<>'cancelled'", ('connected' if credential else 'succeeded', identifier))
+    except Exception as error:
+        code = getattr(error, 'error_code', 'provider_account_task_failed')
+        with connect() as db:
+            db.execute("UPDATE account_tasks SET state='failed',error_code=%s,public='{}',login_code=NULL WHERE id=%s AND state<>'cancelled'", (code, identifier))
+
+
+@DBOS.workflow(name='account', max_recovery_attempts=None)
+def account_workflow(identifier: str):
+    run_account(identifier)

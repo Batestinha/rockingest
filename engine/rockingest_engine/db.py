@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+from uuid import UUID, uuid4, uuid5
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+APP = 'rockingest-engine'
+NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
+
+
+def canonical(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+
+
+def digest(value) -> str:
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def stable_id(*parts) -> str:
+    return str(uuid5(NAMESPACE, canonical([str(part) for part in parts]).decode()))
+
+
+def uid() -> str:
+    return str(uuid4())
+
+
+def database_url() -> str:
+    filename = os.environ.get('ENGINE_DATABASE_URL_FILE')
+    return Path(filename).read_text().strip() if filename else os.environ['ENGINE_DATABASE_URL']
+
+
+def connect():
+    return psycopg.connect(database_url(), row_factory=dict_row,
+                          options='-c statement_timeout=30000 -c idle_in_transaction_session_timeout=60000')
+
+
+def migrate():
+    with connect() as db:
+        db.execute(Path(__file__).with_name('schema.sql').read_text())
+
+
+def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0):
+    """Publish input and DBOS execution in the caller's PostgreSQL transaction."""
+    db.execute('''SELECT dbos.enqueue_workflow(workflow_name => %s, queue_name => %s,
+        workflow_id => %s, positional_args => %s::json[], application_name => %s,
+        delay_until_epoch_ms => CASE WHEN %s > 0 THEN
+          (extract(epoch FROM clock_timestamp()) * 1000)::bigint + %s::bigint * 1000 ELSE NULL END)''',
+        (name, queue, key, [json.dumps(arg) for arg in args], APP, delay, delay))
+
+
+def add_unit(db, version_id, kind, key, data):
+    unit_id = stable_id(version_id, kind, key)
+    db.execute('''INSERT INTO units(id,version_id,kind,input_key,input)
+                  VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+               (unit_id, version_id, kind, key, Jsonb(data)))
+    return unit_id
+
+
+def schedule_next(db, version_id):
+    # A source contributes at most one eligible unit to each resource queue.
+    # The next unit joins its tail after the previous receipt has committed.
+    db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
+    for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset']),
+                         ('extract', ['extract', 'correct', 'transcribe'])]:
+        if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
+                         AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',
+                      (version_id, kinds)).fetchone():
+            continue
+        row = db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind=ANY(%s)
+                            AND receipt IS NULL AND workflow_id IS NULL ORDER BY ordinal LIMIT 1''', (version_id, kinds)).fetchone()
+        if row:
+            workflow_id = f"unit:{row['id']}:{row['attempt']}"
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
+            enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue=queue)
+    remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
+    capture_remaining = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL",
+                                   (version_id, ['capture', 'file', 'download', 'page', 'asset'])).fetchone()['n']
+    db.execute('''UPDATE versions SET capture_closed=%s,
+                 complete_at=CASE WHEN %s=0 THEN COALESCE(complete_at,now()) ELSE NULL END,
+                 updated_at=now() WHERE id=%s''', (capture_remaining == 0, remaining, version_id))
+
+
+def audit(db, actor, action, resource, details):
+    db.execute('INSERT INTO audit(actor_id,action,resource_id,details) VALUES(%s,%s,%s,%s)',
+               (actor, action, resource, Jsonb(details)))

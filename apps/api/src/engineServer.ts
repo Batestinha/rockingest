@@ -1,0 +1,49 @@
+import Fastify, {LogController} from 'fastify';
+import {config,ROCKINGEST_CANONICAL_ORIGIN} from './config.js';
+import {TopomareBrowserUpstream} from './topomareBrowser.js';
+import {registerTopomareBrowserRoutes} from './routes/topomareBrowser.js';
+import {registerEngineFacade,engineTransport} from './engineFacade.js';
+import {readRuntimeToken} from './runtimeSecret.js';
+import {buildCatalogProviderTlsApp,CATALOG_PROVIDER_TLS_PORT} from './catalogProviderTls.js';
+import {EvidenceReviewError} from './evidenceReviewStore.js';
+import {pool,closeDb} from './db.js';
+import {startActivityProvider} from './activity-provider-runtime.js';
+import {readEngineActivity} from './engineActivity.js';
+
+const app=Fastify({logger:true,logController:new LogController({disableRequestLogging:true}),bodyLimit:10*1024*1024});
+const platform=new TopomareBrowserUpstream({provider:'platform',origin:config.PLATFORM_API_ORIGIN,
+  browserOrigins:[ROCKINGEST_CANONICAL_ORIGIN],timeoutMs:config.PROVIDER_TIMEOUT_MS});
+const rockdb=new TopomareBrowserUpstream({provider:'rockdb',origin:config.ROCKDB_API_ORIGIN,
+  browserOrigins:[ROCKINGEST_CANONICAL_ORIGIN],timeoutMs:config.PROVIDER_TIMEOUT_MS});
+const engine=engineTransport(process.env.ENGINE_ORIGIN??'http://engine:4105',await readRuntimeToken(process.env.ENGINE_TOKEN_FILE!));
+await registerTopomareBrowserRoutes(app,{platform,rockdb},async()=>null);
+await registerEngineFacade(app,platform,engine,process.env.ARCHIVE_ORIGIN??'http://archive:4100');
+app.get('/health',async(_,reply)=>{
+  try {const response=await engine.request('/health','GET','');return reply.code(response.status).send(await response.json());}
+  catch {return reply.code(503).send({ok:false,engine:'unavailable'});}
+});
+let provider:Awaited<ReturnType<typeof buildCatalogProviderTlsApp>>|undefined;
+if(config.CATALOG_PROVIDER_TLS_CERT_FILE&&config.CATALOG_PROVIDER_TLS_KEY_FILE&&config.CATALOG_EVIDENCE_TOKEN_FILE&&config.CATALOG_SOURCE_TOKEN_FILE){
+  provider=await buildCatalogProviderTlsApp({certificateFile:config.CATALOG_PROVIDER_TLS_CERT_FILE,keyFile:config.CATALOG_PROVIDER_TLS_KEY_FILE,
+    credentials:{evidenceToken:await readRuntimeToken(config.CATALOG_EVIDENCE_TOKEN_FILE),sourceToken:await readRuntimeToken(config.CATALOG_SOURCE_TOKEN_FILE)},
+    provider:{evidence:async()=>{throw new EvidenceReviewError(404,'proposal_not_found','No sealed canonical proposal exists.');},
+      source:async()=>{throw new EvidenceReviewError(404,'proposal_not_found','No sealed canonical proposal exists.');}},
+    approvedProof:async body=>{
+      // A machine proof checks a stored human seal. This route cannot approve.
+      const response=await engine.request('/approval-seal','POST','',JSON.stringify(body));
+      if(!response.ok)throw new EvidenceReviewError(response.status,'approval_seal_unavailable','The human approval seal is unavailable.');
+      return response.json();
+    }});
+  await provider.listen({host:config.API_HOST,port:CATALOG_PROVIDER_TLS_PORT});
+}
+const monitor=Fastify({logger:false});
+monitor.get('/health',async(_,reply)=>{
+  try {const response=await engine.request('/health','GET','');return reply.code(response.status).send(await response.json());}
+  catch{return reply.code(503).send({ok:false});}
+});
+await monitor.listen({host:config.MONITORING_HOST,port:config.MONITORING_PORT});
+const activity=await startActivityProvider(query=>readEngineActivity(pool,query));
+const stop=async()=>{await app.close();await monitor.close();await provider?.close();await activity?.close();await closeDb();};
+process.on('SIGTERM',()=>{void stop().finally(()=>process.exit(0));});
+process.on('SIGINT',()=>{void stop().finally(()=>process.exit(0));});
+await app.listen({host:config.API_HOST,port:config.API_PORT});

@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Run a scoped encrypted backup; record and remove only this run's scratch."""
+import datetime
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import uuid
+
+BASE = Path('/var/lib/topomare/rockingest/engine-backups')
+OWNER = 'rockingest-engine-backup-service'
+
+
+def main():
+    BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    identifier = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ-') + uuid.uuid4().hex[:12]
+    name = 'rockingest-engine-backup-' + identifier
+    work = BASE / identifier
+    receipt_file = BASE / (identifier + '.json')
+    receipt = {'owner': OWNER, 'id': identifier, 'container': name, 'scratch': str(work), 'state': 'started',
+               'retention': 'Encrypted backup and receipt retained for recovery; native retention policy applies'}
+    receipt_file.write_text(json.dumps(receipt)); work.mkdir(mode=0o700)
+    env = {}
+    for filename in ('/etc/topomare/rockingest/runtime.env', '/etc/topomare/rockingest/direct-releases/current.env'):
+        for line in Path(filename).read_text().splitlines():
+            if line and not line.startswith('#') and '=' in line:
+                key, value = line.split('=', 1); env[key] = value.strip('"\'')
+    command = ['/usr/local/libexec/topomare-guarded-build', 'run', '--profile', '/etc/topomare/host-profile.json', '--expected-growth-gib', '8',
+        '--label', name, '--', '/usr/bin/docker', 'run', '--rm', '--name', name, '--label', 'owner=' + OWNER,
+        '--read-only', '--memory', '512m', '--cpus', '0.5', '--network', env['ROCKINGEST_DATABASE_NETWORK'],
+        '--tmpfs', '/tmp:rw,nosuid,nodev,size=64m',
+        '--mount', f'type=bind,source={work},target=/work',
+        '--mount', 'type=bind,source=/srv/topomare-data/apps/rockingest/evidence/engine-v1,target=/evidence,readonly',
+        '--mount', 'type=bind,source=/etc/topomare/rockingest/secrets,target=/secrets,readonly',
+        '--mount', 'type=bind,source=/etc/topomare/rockingest/secrets/engine-database-url,target=/run/secrets/engine-database-url,readonly',
+        '--mount', f"type=volume,source={env['ROCKINGEST_BACKUP_REPOSITORY_VOLUME']},target=/repo",
+        '--mount', f'type=bind,source={Path(__file__).resolve().with_name("backup.sh")},target=/program/backup.sh,readonly',
+        '--env', 'RESTIC_REPOSITORY=/repo', '--env', 'RESTIC_PASSWORD_FILE=/secrets/rockingest-restic-password',
+        '--entrypoint', '/bin/bash', env['ROCKINGEST_DATABASE_IMAGE'], '/program/backup.sh']
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True)
+        if completed.returncode:
+            raise RuntimeError('backup_command_failed')
+        summaries = [json.loads(line) for line in (work / 'backup.jsonl').read_text().splitlines() if line.startswith('{')]
+        summary = next(row for row in reversed(summaries) if row.get('message_type') == 'summary')
+        receipt.update(state='complete', snapshotId=summary['snapshot_id'], counts=json.loads((work / 'counts.json').read_text()),
+                       databaseSha256=(work / 'database.sha256').read_text().split()[0], completedAt=datetime.datetime.now(datetime.timezone.utc).isoformat())
+        statement = "INSERT INTO engine_backups(id,receipt) VALUES ('%s','%s'::jsonb) ON CONFLICT DO NOTHING;" % (identifier, json.dumps(receipt).replace("'", "''"))
+        subprocess.run(['docker', 'exec', '-i', '-u', 'postgres', 'rockingest-database-1', 'psql', '-Xq', '-v', 'ON_ERROR_STOP=1',
+                        '-U', 'climbing', '-d', 'rockingest_engine_v1'], input=statement, text=True, check=True, capture_output=True)
+    except Exception as error:
+        receipt.update(state='failed', errorCode='backup_failed')
+        raise RuntimeError('Engine backup failed; see private run receipt') from None
+    finally:
+        receipt_file.write_text(json.dumps(receipt, indent=2)); receipt_file.chmod(0o600)
+        subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
+        shutil.rmtree(work)
+    print(json.dumps({'snapshotId': receipt['snapshotId'], 'receipt': str(receipt_file)}))
+
+
+if __name__ == '__main__':
+    main()

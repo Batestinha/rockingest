@@ -39,10 +39,7 @@ services:
     restart: "no"
     environment:
       WEB_CAPTURE_RUN_ONCE: "true"
-    command:
-      - |
-        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        exec python -m climbing_ingest_worker.resource_receipt --command rockingest-web-capture-worker
+    command: [--worker]
 
   auto-patch:
     profiles: [heavy]
@@ -53,10 +50,7 @@ services:
   codex-runtime-review:
     profiles: [heavy]
     restart: "no"
-    command:
-      - |
-        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.codex_review auto --run-once
+    command: [--worker]
 
   codex-topo-records:
     profiles: [heavy]

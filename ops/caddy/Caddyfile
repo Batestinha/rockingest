@@ -40,6 +40,16 @@ handle @workspace {
 	}
 }
 
+@archive {
+	method GET HEAD
+	path /api/archive/v1/*
+}
+handle @archive {
+	reverse_proxy api:4100 {
+		header_up -Authorization
+	}
+}
+
 handle /api/* {
 	respond "API route is not part of the public climbing-ingest review boundary." 404
 }

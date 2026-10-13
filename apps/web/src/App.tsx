@@ -9,7 +9,7 @@ import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, authCopy, autoSignIn, resetLoginA
 import { Alert, App as AntApp, Button, Card, ConfigProvider, Layout, Space, Spin, Typography } from "antd";
 import { Home, LogIn, LogOut, Settings2, ListFilter } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, beginLogin, ingestApi, type Session, type WorkspaceAccess } from "./api.js";
+import { ApiError, beginLogin, ingestApi, archiveWorkspace, type Session, type WorkspaceAccess } from "./api.js";
 import {SourcesHome,FactReviewScreen} from "./UnattendedWorkspace.js";
 import {ProcessingSettingsScreen} from "./ProcessingSettings.js";
 import './unattended.css';
@@ -39,6 +39,7 @@ function currentLocation():Location {
   return {view:query.get("view")==="settings"?"settings":"queue"};
 }
 function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
+  if(archiveWorkspace)access={...access,review:false,operate:false,submit:false,configure:false};
   useWorkspacePreferences();
   const {message}=AntApp.useApp();
   const [location,setLocation]=useState<Location>(currentLocation);
@@ -46,6 +47,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   useEffect(()=>{const pop=()=>setLocation(currentLocation());window.addEventListener("popstate",pop);return()=>window.removeEventListener("popstate",pop);},[]);
   const navigate=(next:Location)=>{
     const query=new URLSearchParams({view:next.view});if(next.sourceId)query.set("source",next.sourceId);
+    if(archiveWorkspace)query.set('workspace','archive');
     if(next.documentId)query.set("document",next.documentId);
     if(next.pageId)query.set("page",next.pageId);
     if(next.cycleId)query.set("cycle",next.cycleId);
@@ -59,6 +61,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
     <Header className="app-header">
       <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div>
       <nav className="workspace-nav" aria-label={t("Rockingest workspace")}>
+        <Button href={archiveWorkspace?'?view=queue':'?workspace=archive&view=queue'}>{archiveWorkspace?'Active workspace':'Archive'}</Button>
         <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>{t("Sources")}</Button>
         {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>{t("Settings")}</Button>:null}
       </nav>
@@ -67,6 +70,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
         <Button icon={<LogOut size={16}/>} onClick={()=>void logout()}>{authCopy().logout}</Button></Space>
     </Header>
     <Content className="workspace-content">
+      {archiveWorkspace?<Alert type="info" showIcon message="Read-only archive" description="These sources and results belong to the previous engine. Processing and review changes are disabled."/>:null}
       {visibleView==="queue"?<SourcesHome access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
       {(visibleView==="source"||visibleView==="document")&&(location.sourceId||location.documentId)?<FactReviewScreen key={location.sourceId??location.documentId}
         sourceId={location.sourceId??location.documentId!} initialDocumentId={location.sourceId?location.documentId:undefined} access={access} onBack={()=>navigate({view:"queue"})}/>:null}

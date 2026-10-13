@@ -1,0 +1,330 @@
+import hashlib
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from dbos import DBOS
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import blobs, capture, extract, intake, review, views, workflows, delivery
+from rockingest_engine.db import APP, connect, database_url, migrate, uid, add_unit, schedule_next, digest
+
+ACTOR = '11f039ef-2578-436c-8794-9ce3ce8d2657'
+
+
+class NoBody(httpx.SyncByteStream):
+    def __iter__(self):
+        raise AssertionError('PDF body was downloaded before consent')
+        yield b''
+
+
+class CaptureTests(unittest.TestCase):
+    def test_pdf_url_makes_no_request(self):
+        client = httpx.Client(transport=httpx.MockTransport(lambda _: self.fail('PDF request')))
+        self.assertEqual(capture.fetch('https://example.org/guide.pdf', client=client, validate=lambda x: x),
+                         {'pdf': 'https://example.org/guide.pdf'})
+
+    def test_redirect_and_content_type_do_not_read_pdf(self):
+        visited = []
+        def handle(request):
+            visited.append(request.url.path)
+            return httpx.Response(302, headers={'location': '/opaque'}) if request.url.path == '/start' else \
+                httpx.Response(200, headers={'content-type': 'application/pdf'}, stream=NoBody())
+        with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+            result = capture.fetch('https://example.org/start', client=client, validate=lambda x: x)
+        self.assertEqual(result, {'pdf': 'https://example.org/opaque'})
+        self.assertEqual(visited, ['/start', '/opaque'])
+
+    def test_embeds_are_choices_and_visible_text_is_captured(self):
+        result = capture.html_page(b'<h1>Moedinhas 7A+</h1><script>secret script</script><a href="a.pdf">Guide</a>'
+                                   b'<embed src="/download" type="application/pdf"><iframe src="/other">', 'https://example.org/')
+        self.assertIn('Moedinhas 7A+', result['text'])
+        self.assertNotIn('secret script', result['text'])
+        self.assertEqual(len(result['pdfs']), 3)
+        self.assertEqual(result['links'], [])
+
+    def test_evidence_mismatch_fails(self):
+        page = {'id': uid(), 'version_id': uid(), 'number': 1, 'sha256': 'a'*64, 'image_blob': None,
+                'url': 'https://example.org', 'text': 'Moedinhas 7A+'}
+        raw = {'facts': [{'subject': 'Moedinhas', 'kind': 'boulder', 'field': 'grade', 'value': '8B',
+                          'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}
+        with self.assertRaisesRegex(ValueError, 'extraction_value_not_in_quote'):
+            extract.verify(raw, page, uid())
+
+
+class PersistenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        DBOS(config={'name': APP, 'system_database_url': database_url(), 'application_version': 'engine-v1',
+                     'executor_id': 'tests', 'sys_db_pool_size': 4, 'max_executor_threads': 4})
+        DBOS.listen_queues([])
+        DBOS.launch()
+        migrate()
+        for queue in ('control', 'capture', 'extract', 'delivery'):
+            DBOS.register_queue(queue, worker_concurrency=1, global_concurrency=1)
+
+    @classmethod
+    def tearDownClass(cls):
+        DBOS.destroy()
+
+    def source(self):
+        with connect() as db:
+            return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Test source', url='https://example.org/', scope='website')
+
+    def ready_fact(self):
+        source = self.source()
+        with connect() as db:
+            unit = db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s', (source['id'],)).fetchone()
+            db.execute('INSERT INTO settings(id,configuration) VALUES(1,%s) ON CONFLICT DO NOTHING', (Jsonb({}),))
+        with patch('rockingest_engine.capture.fetch', return_value={'url': source['url'], 'data': b'<p>Moedinhas 7A+</p>', 'media': 'text/html'}):
+            workflows.attempt_unit(str(unit['id']), 0)
+        with connect() as db:
+            extraction = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='extract'", (unit['version_id'],)).fetchone()
+        output = {'facts': [{'subject': 'Moedinhas', 'kind': 'boulder', 'field': 'grade', 'value': '7A+',
+                             'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}
+        with patch('rockingest_engine.extract.agent_request', return_value={'output': output, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(str(extraction['id']), 0)
+        with connect() as db:
+            fact = db.execute('SELECT * FROM facts WHERE version_id=%s', (unit['version_id'],)).fetchone()
+        self.assertIsNotNone(fact)
+        return source, fact
+
+    def test_approval_is_exact_human_bound_and_delivery_is_atomic(self):
+        source, fact = self.ready_fact()
+        body = {'requestId': uid(), 'runId': str(fact['version_id']), 'decisions': [{
+            'subjectKey': fact['subject_key'], 'field': fact['field'], 'factSha256': fact['fact_sha256'],
+            'evidenceSha256': fact['evidence_sha256'], 'decision': 'approved', 'note': ''}]}
+        with connect() as db:
+            prepared = review.prepare(db, ACTOR, str(source['id']), body)
+            self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s', (fact['id'],)).fetchone())
+        authorization = {'schemaVersion': 1, 'contract': 'platform.approved-delivery.v1', 'id': uid(),
+                         'payloadSha256': prepared['payloadSha256'], 'idempotencyKey': body['requestId'],
+                         'approvingUserId': ACTOR, 'destination': 'rockdb', 'applicationKey': 'climbing-ingest'}
+        with self.assertRaises(Exception):
+            with connect() as db:
+                review.commit(db, ACTOR, str(source['id']), body['requestId'], {**authorization, 'approvingUserId': uid()})
+        with connect() as db:
+            receipt = review.commit(db, ACTOR, str(source['id']), body['requestId'], authorization)
+        with connect() as db:
+            replay = review.commit(db, ACTOR, str(source['id']), body['requestId'], authorization)
+            self.assertEqual(receipt, replay)
+            self.assertEqual(len(receipt['decisionIds']), 1)
+            self.assertEqual(receipt['deliveryIds'], [body['requestId']])
+            self.assertTrue(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', ('deliver:' + body['requestId'] + ':0',)).fetchone())
+            proof = review.proof(db, {'idempotencyKey': body['requestId'], 'payloadSha256': prepared['payloadSha256'], 'authorizationId': authorization['id']})
+            self.assertEqual(proof['approvingUserId'], ACTOR)
+            self.assertEqual(proof['factCount'], 1)
+
+    def test_correction_automatically_registers_work_without_approval(self):
+        source, fact = self.ready_fact()
+        body = {'requestId': uid(), 'runId': str(fact['version_id']), 'decisions': [{
+            'subjectKey': fact['subject_key'], 'field': fact['field'], 'factSha256': fact['fact_sha256'],
+            'evidenceSha256': fact['evidence_sha256'], 'decision': 'corrected', 'value': '7A+', 'note': 'Check the grade.'}]}
+        with connect() as db:
+            result = review.prepare(db, ACTOR, str(source['id']), body)
+            self.assertIsNone(result['payload'])
+            review.commit(db, ACTOR, str(source['id']), body['requestId'], None)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind='correct'", (fact['version_id'],)).fetchone()['n'], 1)
+            self.assertIsNone(db.execute('SELECT 1 FROM deliveries WHERE version_id=%s', (fact['version_id'],)).fetchone())
+
+    def test_concurrent_duplicate_intake_creates_one_source_and_workflow(self):
+        identity = 'web:' + uid()
+        def accept(_):
+            with connect() as db:
+                return str(intake.accept(db, ACTOR, identity, 'web', 'Duplicate', url='https://example.org/')['id'])
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            ids = list(executor.map(accept, range(5)))
+        self.assertEqual(len(set(ids)), 1)
+        with connect() as db:
+            rows = db.execute('''SELECT u.workflow_id FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s''', (ids[0],)).fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertTrue(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', (rows[0]['workflow_id'],)).fetchone())
+
+    def test_rollback_does_not_leave_scheduled_work(self):
+        identity = 'web:' + uid()
+        with self.assertRaisesRegex(RuntimeError, 'simulated'):
+            with connect() as db:
+                intake.accept(db, ACTOR, identity, 'web', 'Rolled back', url='https://example.org/')
+                raise RuntimeError('simulated')
+        with connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM sources WHERE identity=%s', (identity,)).fetchone())
+
+    def test_pdf_selection_is_durable_and_download_is_only_registered_once(self):
+        source = self.source()
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE source_id=%s', (source['id'],)).fetchone()
+            workflows.pdf_link(db, source['id'], version['id'], 'https://example.org/guide.pdf', 'Guide', source['url'])
+            link = db.execute('SELECT * FROM discovered_pdfs WHERE source_id=%s', (source['id'],)).fetchone()
+            self.assertIsNone(link['child_id'])
+            intake.choose_pdf(db, ACTOR, link['id'], 'ignore')
+            workflows.pdf_link(db, source['id'], version['id'], link['url'], 'Guide again', source['url'])
+            self.assertEqual(db.execute('SELECT decision FROM discovered_pdfs WHERE id=%s', (link['id'],)).fetchone()['decision'], 'ignore')
+            first = intake.choose_pdf(db, ACTOR, link['id'], 'ingest')
+            second = intake.choose_pdf(db, ACTOR, link['id'], 'ingest')
+            self.assertEqual(first['child_id'], second['child_id'])
+            child = db.execute('SELECT * FROM sources WHERE id=%s', (first['child_id'],)).fetchone()
+            self.assertIsNone(child['monitor_minutes'])
+            self.assertEqual(db.execute('''SELECT count(*) AS n FROM units u JOIN versions v ON v.id=u.version_id
+                WHERE v.source_id=%s AND u.kind='download' ''', (child['id'],)).fetchone()['n'], 1)
+
+    def test_captured_content_precedes_extraction_and_receipt_replay_is_safe(self):
+        source = self.source()
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE source_id=%s', (source['id'],)).fetchone()
+            unit = db.execute('SELECT * FROM units WHERE version_id=%s', (version['id'],)).fetchone()
+        data = b'<h1>Moedinhas 7A+</h1><a href="guide.pdf">Guide</a>'
+        with patch('rockingest_engine.capture.fetch', return_value={'url': source['url'], 'data': data, 'media': 'text/html'}):
+            workflows.attempt_unit(str(unit['id']), 0)
+        with patch('rockingest_engine.capture.fetch', side_effect=AssertionError('repeated fetch')):
+            workflows.attempt_unit(str(unit['id']), 0)
+        with connect() as db:
+            captured = db.execute('SELECT * FROM pages WHERE version_id=%s', (version['id'],)).fetchall()
+            self.assertEqual(len(captured), 1)
+            self.assertIn('Moedinhas', captured[0]['text'])
+            workspace = views.workspace(db, str(source['id']))
+            self.assertTrue(workspace['processing'])
+            self.assertEqual(workspace['subjects'], [])
+            self.assertIn('Moedinhas', workspace['pages'][0]['text'])
+            self.assertEqual(db.execute('SELECT decision FROM discovered_pdfs WHERE source_id=%s', (source['id'],)).fetchone()['decision'], 'pending')
+
+    def test_failure_has_durable_retry_and_does_not_block_other_source(self):
+        source, other = self.source(), self.source()
+        with connect() as db:
+            unit = db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s', (source['id'],)).fetchone()
+        with patch('rockingest_engine.capture.fetch', side_effect=capture.CaptureError('website_rate_limited', 120)):
+            workflows.attempt_unit(str(unit['id']), 0)
+        with connect() as db:
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (unit['id'],)).fetchone()
+            self.assertIsNone(unit['receipt'])
+            self.assertEqual(unit['error_code'], 'website_rate_limited')
+            self.assertEqual(db.execute('SELECT status FROM dbos.workflow_status WHERE workflow_uuid=%s', (unit['workflow_id'],)).fetchone()['status'], 'DELAYED')
+            self.assertEqual(db.execute('''SELECT w.status FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
+                JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s''', (other['id'],)).fetchone()['status'], 'ENQUEUED')
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class ExtendedCaptureTests(unittest.TestCase):
+    def test_blank_page_and_docx_zip_preserve_evidence(self):
+        import io, zipfile
+        from PIL import Image
+        output = io.BytesIO(); Image.new('RGB', (300, 400), 'white').save(output, format='PDF')
+        sha = blobs.put(output.getvalue())
+        page = capture.render_page(sha, 'application/pdf', 1)
+        self.assertTrue(page['blank']); self.assertFalse(page['needs_transcription'])
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, 'w') as archive:
+            archive.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Moedinhas 7A+</w:t></w:r></w:p></w:document>')
+        document = blobs.put(output.getvalue())
+        self.assertEqual(capture.file_info(document, capture.DOCX)['pages'], 1)
+        self.assertIn('Moedinhas', capture.render_page(document, capture.DOCX, 1)['text'])
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, 'w') as archive:
+            archive.writestr('../guide.docx', blobs.read(document))
+        members = capture.file_info(blobs.put(output.getvalue()), 'application/zip')['members']
+        self.assertEqual(members[0]['blob'], document)
+        bundle = blobs.bundle(b'{"source":"fixture"}', [document])
+        self.assertEqual(bundle, blobs.bundle(b'{"source":"fixture"}', [document]))
+        with zipfile.ZipFile(blobs.path(bundle)) as archive:
+            self.assertEqual(archive.read('sha256/' + document), blobs.read(document))
+
+    def test_image_redirect_to_pdf_is_still_a_choice(self):
+        def respond(request):
+            return httpx.Response(200, headers={'content-type': 'application/pdf'}, stream=NoBody())
+        with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+            self.assertEqual(capture.fetch('https://example.org/image', image_only=True, client=client, validate=lambda x: x), {'pdf': 'https://example.org/image'})
+
+
+class ExtendedPersistenceTests(PersistenceTests):
+    def test_same_correction_retains_a_reviewable_replacement(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            feedback = uid()
+            db.execute('INSERT INTO feedback(id,version_id,actor_id,prompt,targets) VALUES(%s,%s,%s,%s,%s)',
+                       (feedback, fact['version_id'], ACTOR, 'Check grade', Jsonb([str(fact['id'])])))
+            identifier = add_unit(db, fact['version_id'], 'correct', feedback, {'pageId': str(fact['page_id']), 'feedbackId': feedback, 'targetIds': [str(fact['id'])]})
+        output = {'facts': [{'subject': 'Moedinhas', 'kind': 'boulder', 'field': 'grade', 'value': '7A+', 'quote': 'Moedinhas 7A+', 'uncertain': False, 'note': ''}]}
+        with patch('rockingest_engine.extract.agent_request', return_value={'output': output, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(identifier, 0)
+        with connect() as db:
+            rows = db.execute('SELECT id FROM facts WHERE version_id=%s AND NOT superseded', (fact['version_id'],)).fetchall()
+            self.assertEqual(len(rows), 1); self.assertNotEqual(rows[0]['id'], fact['id'])
+            self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s', (rows[0]['id'],)).fetchone())
+
+    def test_unchanged_monitor_cycles_keep_increasing_numbers(self):
+        from dbos import SetWorkflowID
+        source, fact = self.ready_fact()
+        for number in (2, 3):
+            workflow_id = 'monitor-test:' + uid()
+            with connect() as db:
+                db.execute('UPDATE sources SET monitor_minutes=5,monitor_workflow_id=%s WHERE id=%s', (workflow_id, source['id']))
+            with SetWorkflowID(workflow_id):
+                workflows.monitor_workflow(str(source['id']), number)
+            with connect() as db:
+                unit = db.execute("SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s AND v.number=%s AND u.kind='capture'", (source['id'], number)).fetchone()
+            with patch('rockingest_engine.capture.fetch', return_value={'url': source['url'], 'data': b'<p>Moedinhas 7A+</p>', 'media': 'text/html'}):
+                workflows.attempt_unit(str(unit['id']), 0)
+        with connect() as db:
+            rows = db.execute('SELECT number,current FROM versions WHERE source_id=%s ORDER BY number', (source['id'],)).fetchall()
+            self.assertEqual([row['number'] for row in rows], [1, 2, 3]); self.assertTrue(rows[0]['current'])
+
+    def test_provider_output_survives_recovery_without_another_call(self):
+        from rockingest_engine import provider
+        source, fact = self.ready_fact()
+        connection = {'id': uid(), 'enabled': True, 'provider': 'openai', 'access_type': 'api', 'credential_file': '/private/test', 'endpoint': None}
+        choice = {'provider': 'openai', 'accessType': 'api', 'model': 'configured-model', 'reasoningSettings': {}}
+        settings = {'revision': 20, 'configuration': {'connections': [connection], 'routing': {'preferredAccountId': None, 'tasks': {'topo_extraction': {'primary': choice, 'fallbacks': []}}}}}
+        with patch('rockingest_engine.provider.native_api', return_value=('{"facts":[]}', {'input_tokens': 42})) as call:
+            identifier = uid()
+            result = provider.invoke('topo_extraction', 'prompt', extract.FACT_SCHEMA, identifier, 0, settings)
+            replay = provider.invoke('topo_extraction', 'prompt', extract.FACT_SCHEMA, identifier, 0, settings)
+            self.assertEqual(result, replay); self.assertEqual(call.call_count, 1)
+
+    def test_delivery_copies_evidence_then_sends_exact_seal(self):
+        from pathlib import Path
+        source, fact = self.ready_fact()
+        body = {'requestId': uid(), 'runId': str(fact['version_id']), 'decisions': [{'subjectKey': fact['subject_key'], 'field': fact['field'],
+            'factSha256': fact['fact_sha256'], 'evidenceSha256': fact['evidence_sha256'], 'decision': 'approved', 'note': ''}]}
+        with connect() as db:
+            prepared = review.prepare(db, ACTOR, str(source['id']), body)
+            authorization = {'schemaVersion': 1, 'contract': 'platform.approved-delivery.v1', 'id': uid(), 'payloadSha256': prepared['payloadSha256'],
+                'idempotencyKey': body['requestId'], 'approvingUserId': ACTOR, 'destination': 'rockdb', 'applicationKey': 'climbing-ingest'}
+            review.commit(db, ACTOR, str(source['id']), body['requestId'], authorization)
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
+        received = bytearray(); sent = []
+        token_path = blobs.root() / 'delivery-test-token'; token_path.write_text('isolated-test')
+        receipt = {'contract': 'topomare.rockdb.source-copy.v1', 'sourceDocumentId': str(version['id']), 'sha256': version['sha256'],
+                   'sizeBytes': blobs.path(version['original_blob']).stat().st_size, 'objectKey': 'source-copies/objects/' + version['sha256'],
+                   'verifiedAt': '2026-10-13T00:00:00Z'}
+        receipt['receiptSha256'] = digest(receipt)
+        def handle(request):
+            import json, hashlib
+            self.assertEqual(request.headers['authorization'], 'Bearer isolated-test')
+            if request.url.path.endswith('/approved-deliveries'):
+                value = json.loads(request.content); self.assertEqual(value['payload'], prepared['payload']); self.assertEqual(value['authorizationId'], authorization['id'])
+                sent.append(value)
+                return httpx.Response(200, json={'id': uid(), 'payloadSha256': prepared['payloadSha256'], 'idempotencyKey': body['requestId']})
+            if '/chunks/' in request.url.path:
+                self.assertEqual(hashlib.sha256(request.content).hexdigest(), request.headers['x-chunk-sha256']); received.extend(request.content)
+            if request.url.path.endswith('/complete'):
+                return httpx.Response(200, json=receipt)
+            return httpx.Response(200, json={'offset': len(received), 'complete': False, 'receipt': None})
+        real_client = httpx.Client
+        def mocked_client(**kwargs): return real_client(transport=httpx.MockTransport(handle), **kwargs)
+        try:
+            with patch.dict(os.environ, {'ROCKDB_SOURCE_COPY_ORIGIN': 'https://media.example', 'ROCKDB_SOURCE_COPY_TOKEN_FILE': str(token_path),
+                'ROCKDB_APPROVED_DELIVERY_ORIGIN': 'https://catalog.example', 'ROCKDB_APPROVED_DELIVERY_TOKEN_FILE': str(token_path)}), patch('rockingest_engine.delivery.httpx.Client', mocked_client):
+                delivery.deliver_once(body['requestId'], 0)
+                self.assertEqual(sent, [])
+                delivery.deliver_once(body['requestId'], 1)
+                delivery.deliver_once(body['requestId'], 2)
+                self.assertEqual(len(sent), 1)
+            self.assertEqual(bytes(received), blobs.read(version['original_blob']))
+        finally:
+            token_path.unlink()

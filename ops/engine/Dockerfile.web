@@ -1,0 +1,15 @@
+# The named context pins the already deployed, reviewed Caddy runtime by OCI
+# digest. Only browser assets change; its server and security patches are kept.
+FROM node@sha256:4d676821dff059fd00d277ee4261ef34ea712317fed0737c03941481b5760c96 AS build
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/core/package.json packages/core/package.json
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/development-mobile/package.json apps/development-mobile/package.json
+RUN npm ci --workspace @topomare/rockingest-web --include-workspace-root
+COPY packages/core packages/core
+COPY apps/web apps/web
+RUN npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-web run build
+FROM rockingest-web-runtime
+COPY --from=build /app/apps/web/dist /srv

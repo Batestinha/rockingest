@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import hashlib
+import os
+
+from dbos import DBOS
+from psycopg.types.json import Jsonb
+
+from . import blobs, capture, extract
+from .db import connect, canonical, digest, uid, stable_id, add_unit, enqueue, schedule_next
+
+
+def pdf_link(db, source_id, version_id, url, label, referrer):
+    pdf_id = stable_id(str(source_id), url)
+    db.execute('''INSERT INTO discovered_pdfs(id,source_id,url,label) VALUES(%s,%s,%s,%s)
+                  ON CONFLICT(source_id,url) DO NOTHING''', (pdf_id, source_id, url, label[:500]))
+    db.execute('''INSERT INTO pdf_referrers(pdf_id,version_id,page_url,label) VALUES(%s,%s,%s,%s)
+                  ON CONFLICT DO NOTHING''', (pdf_id, version_id, referrer, label[:500]))
+
+
+def register_page(db, unit, result):
+    page_id = stable_id(str(unit['id']), 'page')
+    number = unit['input'].get('number') or db.execute('SELECT count(*)+1 AS n FROM pages WHERE version_id=%s',
+                                                     (unit['version_id'],)).fetchone()['n']
+    db.execute('''INSERT INTO pages(id,version_id,unit_id,number,url,title,text,blob,sha256,image_blob,width,height)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+               (page_id, unit['version_id'], unit['id'], number, result.get('url'), result.get('title', f'Page {number}'),
+                result['text'], result['blob'], result['blob'], result.get('image_blob'), result.get('width'), result.get('height')))
+    if result.get('needs_transcription'):
+        add_unit(db, unit['version_id'], 'transcribe', page_id, {'pageId': page_id})
+    elif not result.get('blank') and result['text'].strip():
+        for offset, text in extract.segments(result['text']):
+            add_unit(db, unit['version_id'], 'extract', f'{page_id}:{offset}', {'pageId': page_id, 'offset': offset, 'text': text})
+    return page_id
+
+
+def perform(unit, source, version):
+    kind, data = unit['kind'], unit['input']
+    if kind in ('capture', 'download'):
+        result = capture.fetch(data['url'], pdf_consent=kind == 'download')
+        if 'data' in result:
+            result['blob'] = blobs.put(result.pop('data'))
+            if kind == 'capture':
+                result.update(capture.html_page(blobs.read(result['blob']), result['url']))
+        return result
+    if kind == 'file':
+        return capture.file_info(version['original_blob'], version['media_type'])
+    if kind == 'page':
+        return {'blob': version['original_blob'], **capture.render_page(version['original_blob'], version['media_type'], data['number'])}
+    if kind == 'asset':
+        result = {'blob': data['blob'], 'media': data['media']} if data.get('blob') else capture.fetch(data['url'], image_only=True)
+        if 'data' in result:
+            result['blob'] = blobs.put(result.pop('data'))
+        if 'blob' not in result:
+            return result
+        rendered = capture.render_page(result['blob'], result['media'], 1)
+        return {**result, **rendered, 'title': data.get('title', 'Captured image'), 'url': data.get('url')}
+    if kind in ('extract', 'correct', 'transcribe'):
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
+            settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+        if settings is None:
+            raise RuntimeError('provider_configuration_unavailable')
+        if settings['paused']:
+            raise RuntimeError('processing_paused')
+        if kind == 'transcribe':
+            return extract.transcribe(unit, page, settings)
+        response = extract.agent_request(unit, page, settings)
+        try:
+            facts = extract.verify(response['output'], page, str(unit['id']))
+        except ValueError:
+            text = data.get('text', page['text'])
+            if len(text) > 1500 and kind == 'extract':
+                return {'split': text, 'provider': response['provider'], 'responseBlob': blobs.put(canonical(response['output']))}
+            raise
+        result = {'facts': facts, 'provider': response['provider'], 'responseBlob': blobs.put(canonical(response['output']))}
+        return result
+    raise RuntimeError('unsupported_unit_kind')
+
+
+def commit_result(db, unit, source, version, result):
+    kind, version_id = unit['kind'], unit['version_id']
+    if kind == 'capture':
+        if result.get('pdf'):
+            pdf_link(db, source['id'], version_id, result['pdf'], unit['input'].get('label', result['pdf']),
+                     unit['input'].get('referrer', unit['input']['url']))
+        elif result.get('blob'):
+            register_page(db, unit, result)
+            for link in result['pdfs']:
+                pdf_link(db, source['id'], version_id, link['url'], link['label'], link['referrer'])
+            for url in result['links']:
+                if capture.pdf_url(url):
+                    pdf_link(db, source['id'], version_id, url, url, result['url'])
+                elif capture.in_scope(url, source['url'], source['scope']):
+                    add_unit(db, version_id, 'capture', url, {'url': url, 'referrer': result['url']})
+            for asset in result.get('assets', []):
+                add_unit(db, version_id, 'asset', asset['url'], asset)
+            count = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind='capture'", (version_id,)).fetchone()['n']
+            if count > 2000:
+                raise RuntimeError('website_scope_limit')
+    elif kind == 'download':
+        db.execute('UPDATE versions SET original_blob=%s,sha256=%s,media_type=%s WHERE id=%s',
+                   (result['blob'], result['blob'], 'application/pdf', version_id))
+        add_unit(db, version_id, 'file', 'original', {})
+    elif kind == 'file':
+        if result['pages'] > 3000:
+            raise RuntimeError('document_page_limit')
+        for number in range(1, result['pages'] + 1):
+            add_unit(db, version_id, 'page', str(number), {'number': number})
+        for item in result.get('images', []):
+            add_unit(db, version_id, 'asset', item['blob'], {**item, 'title': item['name']})
+        from .intake import accept
+        for item in result.get('members', []):
+            accept(db, source['actor_id'], 'file:' + item['blob'], 'file', item['name'],
+                   original=item['blob'], media=item['media'], parent=source['id'])
+    elif kind == 'page':
+        register_page(db, unit, result)
+    elif kind == 'asset':
+        if result.get('pdf'):
+            pdf_link(db, source['id'], version_id, result['pdf'], unit['input'].get('title', result['pdf']),
+                     unit['input'].get('referrer', source['url']))
+        elif result.get('blob'):
+            register_page(db, unit, result)
+    elif kind == 'transcribe':
+        db.execute('UPDATE pages SET text=%s WHERE id=%s', (result['text'], unit['input']['pageId']))
+        for offset, text in extract.segments(result['text']) if result['text'].strip() else []:
+            add_unit(db, version_id, 'extract', f"{unit['input']['pageId']}:{offset}",
+                     {'pageId': unit['input']['pageId'], 'offset': offset, 'text': text})
+    elif kind in ('extract', 'correct'):
+        if kind == 'correct':
+            # Reproducing an unchanged supported fact is a valid correction result.
+            # Supersede first so deduplication cannot discard its replacement.
+            db.execute('UPDATE facts SET superseded=true WHERE id=ANY(%s::uuid[])', (unit['input']['targetIds'],))
+        if 'split' in result:
+            for offset, text in extract.segments(result['split'], max(1000, len(result['split']) // 2)):
+                add_unit(db, version_id, 'extract', f"{unit['id']}:repair:{offset}",
+                         {'pageId': unit['input']['pageId'], 'offset': offset, 'text': text, 'recipe': 'smaller-evidence-unit'})
+        for fact in result.get('facts', []):
+            # Overlapping excerpts may produce the same supported fact. Keep one
+            # copy; contradictory values stay visible as distinct evidence.
+            if db.execute('SELECT 1 FROM facts WHERE version_id=%s AND fact_sha256=%s AND NOT superseded',
+                          (version_id, fact['fact_sha256'])).fetchone():
+                continue
+            db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
+                        field,value,citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready)
+                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true) ON CONFLICT DO NOTHING''',
+                       (fact['id'], version_id, unit['input']['pageId'], unit['id'], fact['subject_key'], fact['subject_kind'],
+                        fact['subject_name'], fact['field'], Jsonb(fact['value']), Jsonb(fact['citation']), fact['fact_sha256'],
+                        fact['evidence_sha256'], fact['uncertain'], fact['verification_note']))
+        if kind == 'correct':
+            db.execute("UPDATE feedback SET state='ready_for_review',summary='Evidence checked; resulting facts are ready for review.' WHERE id=%s",
+                       (unit['input']['feedbackId'],))
+    receipt = {key: value for key, value in result.items() if key not in ('text', 'facts', 'links', 'pdfs', 'split', 'assets')}
+    if 'split' in result:
+        receipt['repair'] = 'smaller-evidence-units'
+    receipt['facts'] = len(result.get('facts', []))
+    db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+                  WHERE id=%s''', (Jsonb(receipt), unit['id']))
+    schedule_next(db, version_id)
+    current = db.execute('SELECT capture_closed,sha256 FROM versions WHERE id=%s', (version_id,)).fetchone()
+    if current['capture_closed'] and current['sha256'] is None:
+        rows = db.execute('SELECT id,url,sha256 FROM pages WHERE version_id=%s ORDER BY number', (version_id,)).fetchall()
+        # The manifest is the immutable source binding; raw pages/assets remain
+        # individually addressable by their content hash.
+        manifest = canonical(sorted([{'url': row['url'], 'sha256': row['sha256']} for row in rows], key=lambda row: (row['url'] or '', row['sha256'])))
+        sha = blobs.bundle(manifest, [row['sha256'] for row in rows])
+        db.execute("UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip' WHERE id=%s", (sha, sha, version_id))
+    if current['capture_closed']:
+        latest = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
+        same = db.execute('''SELECT id FROM versions WHERE source_id=%s AND number<%s AND sha256=%s
+                             AND complete_at IS NOT NULL AND reused_version_id IS NULL ORDER BY number DESC LIMIT 1''',
+                          (source['id'], latest['number'], latest['sha256'])).fetchone()
+        if same:
+            db.execute('UPDATE versions SET current=false,complete_at=now(),reused_version_id=%s WHERE id=%s', (same['id'], version_id))
+            db.execute('UPDATE versions SET current=true WHERE id=%s', (same['id'],))
+            db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+                          WHERE version_id=%s AND receipt IS NULL''', (Jsonb({'unchangedVersionId': str(same['id'])}), version_id))
+        elif latest['complete_at']:
+            from .versions import reconcile
+            reconcile(db, latest)
+
+
+@DBOS.step()
+def attempt_unit(unit_id, attempt):
+    with connect() as db:
+        unit = db.execute('SELECT * FROM units WHERE id=%s', (unit_id,)).fetchone()
+        if unit['receipt'] is not None or unit['attempt'] != attempt:
+            return {'alreadyCommitted': True}
+        version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
+        source = db.execute('SELECT * FROM sources WHERE id=%s', (version['source_id'],)).fetchone()
+        if source['retired_at']:
+            return {'retired': True}
+    try:
+        result = perform(unit, source, version)
+        # Simulate a death after durable blob creation and before the receipt.
+        if os.environ.get('ENGINE_FAILPOINT') == 'before_receipt':
+            os._exit(91)
+        with connect() as db:
+            locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
+            if locked['receipt'] is None and locked['attempt'] == attempt:
+                commit_result(db, unit, source, version, result)
+        if os.environ.get('ENGINE_FAILPOINT') == 'after_receipt':
+            os._exit(92)
+        return {'committed': True}
+    except Exception as error:
+        # Record only an allowlisted code, never provider credentials or page text.
+        code = str(getattr(error, 'code', getattr(error, 'error_code', str(error))))
+        if len(code) > 100 or not all(c.isalnum() or c == '_' for c in code):
+            code = 'processing_error'
+        delay = max(1, min(3600, int(getattr(error, 'retry_after', min(3600, 30 * 2 ** min(attempt, 7))))))
+        with connect() as db:
+            locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
+            if locked['receipt'] is not None or locked['attempt'] != attempt:
+                return {'alreadyCommitted': True}
+            key = f'unit:{unit_id}:{attempt + 1}'
+            db.execute('''UPDATE units SET attempt=attempt+1,workflow_id=%s,error_code=%s,
+                          retry_at=now()+make_interval(secs=>%s) WHERE id=%s''', (key, code, delay, unit_id))
+            enqueue(db, 'unit', key, [unit_id, attempt + 1],
+                    queue='extract' if unit['kind'] in ('extract', 'correct', 'transcribe') else 'capture', delay=delay)
+            schedule_next(db, unit['version_id'])
+        return {'waiting': code, 'retryAfter': delay}
+
+
+@DBOS.workflow(name='unit', max_recovery_attempts=None)
+def unit_workflow(unit_id: str, attempt: int):
+    return attempt_unit(unit_id, attempt)
+
+
+@DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
+def monitor_once(source_id, number):
+    with connect() as db:
+        if not db.execute('INSERT INTO control_receipts(workflow_id) VALUES(%s) ON CONFLICT DO NOTHING RETURNING workflow_id',
+                          (DBOS.workflow_id,)).fetchone():
+            return
+        source = db.execute('SELECT * FROM sources WHERE id=%s FOR UPDATE', (source_id,)).fetchone()
+        if not source or source['retired_at'] or not source['monitor_minutes']:
+            return
+        if source['monitor_workflow_id'] and source['monitor_workflow_id'] != DBOS.workflow_id:
+            return
+        current = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (source_id,)).fetchone()
+        maximum = db.execute('SELECT max(number) AS n FROM versions WHERE source_id=%s', (source_id,)).fetchone()['n']
+        number = max(number, maximum + 1)
+        if current['complete_at']:
+            version_id = stable_id(source_id, 'version', number)
+            db.execute('UPDATE versions SET current=false WHERE source_id=%s AND current', (source_id,))
+            db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,%s)', (version_id, source_id, number))
+            add_unit(db, version_id, 'capture' if source['kind'] == 'web' else 'download', source['url'], {'url': source['url']})
+            schedule_next(db, version_id)
+        next_number = number + 1 if current['complete_at'] else number
+        key = 'monitor:' + stable_id(source_id, next_number, DBOS.workflow_id)
+        # Delayed workflows hold no capture/extraction worker slot.
+        enqueue(db, 'monitor', key, [source_id, next_number], delay=source['monitor_minutes'] * 60)
+        db.execute('UPDATE sources SET next_check_at=now()+make_interval(mins=>%s),monitor_workflow_id=%s WHERE id=%s', (source['monitor_minutes'], key, source_id))
+
+
+@DBOS.workflow(name='monitor', max_recovery_attempts=None)
+def monitor_workflow(source_id: str, number: int):
+    monitor_once(source_id, number)
+
+
+@DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
+def maintain_once():
+    with connect() as db:
+        rows = db.execute('''SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+            WHERE u.receipt IS NULL AND w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED')
+            ORDER BY u.ordinal LIMIT 100 FOR UPDATE OF u SKIP LOCKED''').fetchall()
+        for unit in rows:
+            attempt = unit['attempt'] + 1
+            key = f"unit:{unit['id']}:{attempt}"
+            db.execute("UPDATE units SET attempt=%s,workflow_id=%s,error_code='worker_recovery',retry_at=now()+interval '30 seconds' WHERE id=%s",
+                       (attempt, key, unit['id']))
+            enqueue(db, 'unit', key, [str(unit['id']), attempt], queue='extract' if unit['kind'] in ('extract','correct','transcribe') else 'capture', delay=30)
+        deliveries = db.execute('''SELECT d.* FROM deliveries d LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=d.workflow_id
+            WHERE d.state NOT IN ('delivered','revoked') AND (w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED') OR w.workflow_uuid IS NULL)
+            LIMIT 100 FOR UPDATE OF d SKIP LOCKED''').fetchall()
+        for item in deliveries:
+            attempt = item['attempt'] + 1
+            key = f"deliver:{item['id']}:{attempt}"
+            db.execute('UPDATE deliveries SET attempt=%s,workflow_id=%s WHERE id=%s', (attempt, key, item['id']))
+            enqueue(db, 'deliver', key, [str(item['id']), attempt], queue='delivery', delay=30)
+        enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=30)
+
+
+@DBOS.workflow(name='maintain', max_recovery_attempts=None)
+def maintain_workflow():
+    maintain_once()

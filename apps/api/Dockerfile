@@ -60,7 +60,8 @@ COPY --chown=62005:62005 --from=build /app/apps/api/dist apps/api/dist
 COPY --chown=62005:62005 db db
 COPY --chown=62005:62005 ops/database ops/database
 COPY --chown=62005:62005 ops/production/pending-heavy-work.mjs ops/production/pending-heavy-work.mjs
+COPY --chown=62005:62005 ops/production/engine-pending-work.mjs ops/production/pending-heavy-work.mjs
 
 USER 62005:62005
 EXPOSE 4100
-CMD ["node", "apps/api/dist/server.js"]
+CMD ["node", "apps/api/dist/engineServer.js"]

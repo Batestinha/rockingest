@@ -1,0 +1,46 @@
+"""Version comparison is evidence based; inherited approval is a reference.
+
+This module never inserts a human decision. Missing facts become review items
+only after every capture and extraction unit for the new version has a receipt.
+"""
+from psycopg.types.json import Jsonb
+from .db import digest, stable_id
+
+SAFETY = {'access', 'closure', 'approach', 'parking', 'hazard', 'protection', 'bolts'}
+
+
+def reconcile(db, version):
+    prior = db.execute('''SELECT * FROM versions WHERE source_id=%s AND number<%s
+        AND complete_at IS NOT NULL AND reused_version_id IS NULL ORDER BY number DESC LIMIT 1''', (version['source_id'], version['number'])).fetchone()
+    if not prior:
+        return
+    old = db.execute('''SELECT f.*,coalesce(d.id,f.inherited_decision_id) AS approval_id FROM facts f
+        LEFT JOIN LATERAL(SELECT id FROM decisions WHERE fact_id=f.id AND decision='approved' ORDER BY created_at DESC LIMIT 1) d ON true
+        WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed''', (prior['id'],)).fetchall()
+    current = db.execute('SELECT * FROM facts WHERE version_id=%s AND NOT superseded AND NOT removed', (version['id'],)).fetchall()
+    for previous in old:
+        candidates = [fact for fact in current if fact['subject_name'].casefold() == previous['subject_name'].casefold()
+                      and fact['subject_kind'] == previous['subject_kind'] and fact['field'] == previous['field']]
+        for fact in candidates:
+            if previous['approval_id'] and not previous['uncertain'] and not fact['uncertain'] and fact['field'] not in SAFETY \
+                    and fact['value'] == previous['value'] and fact['citation']['sourceText'] == previous['citation']['sourceText'] \
+                    and fact['citation']['locator']['sourceSha256'] == previous['citation']['locator']['sourceSha256']:
+                db.execute('UPDATE facts SET inherited_decision_id=%s WHERE id=%s AND inherited_decision_id IS NULL',
+                           (previous['approval_id'], fact['id']))
+        if candidates or not previous['approval_id']:
+            continue
+        key = stable_id(version['id'], 'removed', previous['id'])
+        subject_key = stable_id(version['id'], previous['subject_kind'], previous['subject_name'].casefold())
+        # Original citation proves what was previously stated. The fully closed
+        # new version proves the comparison was not made from a partial crawl.
+        citation = {**previous['citation'], 'locator': {**previous['citation']['locator'],
+                     'absentFromVersion': str(version['id']), 'completeSourceSha256': version['sha256']}}
+        evidence_sha = digest(citation)
+        citation['evidenceSha256'] = evidence_sha
+        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,
+            citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready,removed)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,%s,true,true) ON CONFLICT DO NOTHING''',
+            (key, version['id'], previous['page_id'], previous['unit_id'], subject_key, previous['subject_kind'],
+             previous['subject_name'], previous['field'], Jsonb(previous['value']), Jsonb(citation),
+             digest({'removed': True, 'value': previous['value'], 'evidenceSha256': evidence_sha}), evidence_sha,
+             'Not found in the completely captured and processed new version. Review this removal against the original citation.'))

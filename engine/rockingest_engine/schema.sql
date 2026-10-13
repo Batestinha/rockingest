@@ -1,0 +1,123 @@
+CREATE TABLE IF NOT EXISTS engine_schema (version integer PRIMARY KEY, installed_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS sources (
+  id uuid PRIMARY KEY, identity text UNIQUE NOT NULL, kind text NOT NULL CHECK(kind IN ('web','file')),
+  display_name text NOT NULL, edition text, url text, scope text NOT NULL DEFAULT 'page',
+  parent_id uuid REFERENCES sources(id), origin_url text, monitor_minutes integer,
+  actor_id uuid, created_at timestamptz NOT NULL DEFAULT now(), retired_at timestamptz,
+  next_check_at timestamptz,
+  CHECK (monitor_minutes IS NULL OR monitor_minutes >= 5)
+);
+CREATE TABLE IF NOT EXISTS versions (
+  id uuid PRIMARY KEY, source_id uuid NOT NULL REFERENCES sources(id), number integer NOT NULL,
+  sha256 text, original_blob text, media_type text, captured_at timestamptz NOT NULL DEFAULT now(),
+  capture_closed boolean NOT NULL DEFAULT false, complete_at timestamptz,
+  current boolean NOT NULL DEFAULT true, updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(source_id,number)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS versions_current ON versions(source_id) WHERE current;
+-- Manifests describe immutable inputs and receipts. Only DBOS owns scheduling,
+-- execution, recovery and delays; there are no domain claim/lease columns.
+CREATE TABLE IF NOT EXISTS units (
+  id uuid PRIMARY KEY, version_id uuid NOT NULL REFERENCES versions(id), kind text NOT NULL,
+  input_key text NOT NULL, input jsonb NOT NULL, ordinal bigserial NOT NULL,
+  receipt jsonb, completed_at timestamptz, attempt integer NOT NULL DEFAULT 0,
+  workflow_id text, error_code text, retry_at timestamptz,
+  UNIQUE(version_id,kind,input_key)
+);
+CREATE TABLE IF NOT EXISTS pages (
+  id uuid PRIMARY KEY, version_id uuid NOT NULL REFERENCES versions(id), unit_id uuid NOT NULL REFERENCES units(id),
+  number integer NOT NULL, url text, title text NOT NULL, text text NOT NULL,
+  blob text NOT NULL, sha256 text NOT NULL, image_blob text, width integer, height integer,
+  captured_at timestamptz NOT NULL DEFAULT now(), UNIQUE(version_id,number), UNIQUE(unit_id)
+);
+CREATE INDEX IF NOT EXISTS pages_search ON pages USING gin(to_tsvector('simple',text));
+CREATE TABLE IF NOT EXISTS discovered_pdfs (
+  id uuid PRIMARY KEY, source_id uuid NOT NULL REFERENCES sources(id), url text NOT NULL,
+  label text NOT NULL, decision text NOT NULL DEFAULT 'pending' CHECK(decision IN ('pending','ingest','ignore')),
+  actor_id uuid, decided_at timestamptz, child_id uuid REFERENCES sources(id),
+  monitor_minutes integer, discovered_at timestamptz NOT NULL DEFAULT now(), UNIQUE(source_id,url)
+);
+CREATE TABLE IF NOT EXISTS pdf_referrers (
+  pdf_id uuid NOT NULL REFERENCES discovered_pdfs(id), version_id uuid NOT NULL REFERENCES versions(id),
+  page_url text NOT NULL, label text NOT NULL, PRIMARY KEY(pdf_id,version_id,page_url,label)
+);
+CREATE TABLE IF NOT EXISTS facts (
+  id uuid PRIMARY KEY, version_id uuid NOT NULL REFERENCES versions(id), page_id uuid NOT NULL REFERENCES pages(id),
+  unit_id uuid NOT NULL REFERENCES units(id), subject_key text NOT NULL, subject_kind text NOT NULL,
+  subject_name text NOT NULL, field text NOT NULL, value jsonb NOT NULL, citation jsonb NOT NULL,
+  fact_sha256 text NOT NULL, evidence_sha256 text NOT NULL, uncertain boolean NOT NULL DEFAULT false,
+  verification_note text, ready boolean NOT NULL, superseded boolean NOT NULL DEFAULT false,
+  removed boolean NOT NULL DEFAULT false, inherited_decision_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(unit_id,subject_key,field)
+);
+CREATE TABLE IF NOT EXISTS decisions (
+  id uuid PRIMARY KEY, request_id uuid NOT NULL, fact_id uuid NOT NULL REFERENCES facts(id),
+  actor_id uuid NOT NULL, decision text NOT NULL CHECK(decision IN ('approved','rejected','corrected')),
+  fact_sha256 text NOT NULL, evidence_sha256 text NOT NULL, value jsonb NOT NULL, note text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(request_id,fact_id)
+);
+CREATE TABLE IF NOT EXISTS decision_requests (
+  id uuid PRIMARY KEY, source_id uuid NOT NULL REFERENCES sources(id), actor_id uuid NOT NULL,
+  input_sha256 text NOT NULL, input jsonb NOT NULL, payload jsonb,
+  payload_sha256 text, authorization_id uuid, state text NOT NULL DEFAULT 'prepared',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+  id uuid PRIMARY KEY REFERENCES decision_requests(id), version_id uuid NOT NULL REFERENCES versions(id),
+  payload jsonb NOT NULL, payload_sha256 text NOT NULL, authorization_id uuid NOT NULL,
+  state text NOT NULL DEFAULT 'pending', receipt jsonb, error_code text, delivered_at timestamptz
+  ,workflow_id text, attempt integer NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS source_copy_receipts (
+  version_id uuid PRIMARY KEY REFERENCES versions(id), receipt jsonb NOT NULL, copied_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS feedback (
+  id uuid PRIMARY KEY, version_id uuid NOT NULL REFERENCES versions(id), actor_id uuid NOT NULL,
+  prompt text NOT NULL, targets jsonb NOT NULL, state text NOT NULL DEFAULT 'processing',
+  summary text, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS settings (
+  id integer PRIMARY KEY CHECK(id=1), revision integer NOT NULL DEFAULT 1,
+  configuration jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+  ,paused boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS agent_attempts (
+  id uuid PRIMARY KEY, unit_id uuid NOT NULL, attempt integer NOT NULL, task text NOT NULL,
+  connection_id uuid NOT NULL, provider text NOT NULL, model text NOT NULL, settings_revision integer NOT NULL,
+  reasoning_settings jsonb NOT NULL, prompt_sha256 text NOT NULL, state text NOT NULL,
+  selection jsonb,
+  output_blob text, usage jsonb, error_code text, created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz,
+  UNIQUE(unit_id,attempt)
+);
+CREATE TABLE IF NOT EXISTS cooldowns (key text PRIMARY KEY, until_at timestamptz NOT NULL, reason text NOT NULL);
+CREATE TABLE IF NOT EXISTS control_receipts (workflow_id text PRIMARY KEY, completed_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS account_tasks (id uuid PRIMARY KEY, connection_id uuid NOT NULL, kind text NOT NULL,
+    input jsonb NOT NULL, state text NOT NULL DEFAULT 'queued', error_code text, public jsonb NOT NULL DEFAULT '{}',
+    login_code text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS audit (
+  id bigserial PRIMARY KEY, actor_id uuid, action text NOT NULL, resource_id uuid,
+  details jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS upload_sessions (
+  id uuid PRIMARY KEY, request_id uuid UNIQUE NOT NULL, actor_id uuid NOT NULL,
+  manifest jsonb NOT NULL, manifest_sha256 text NOT NULL, committed_bytes bigint NOT NULL DEFAULT 0,
+  state text NOT NULL DEFAULT 'active', source_id uuid REFERENCES sources(id),
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS upload_chunks (
+  upload_id uuid NOT NULL REFERENCES upload_sessions(id), offset_bytes bigint NOT NULL,
+  sha256 text NOT NULL, size_bytes integer NOT NULL, PRIMARY KEY(upload_id,offset_bytes)
+);
+INSERT INTO engine_schema(version) VALUES(1) ON CONFLICT DO NOTHING;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS next_check_at timestamptz;
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS reused_version_id uuid REFERENCES versions(id);
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS monitor_workflow_id text;
+ALTER TABLE sources ALTER COLUMN actor_id DROP NOT NULL;
+ALTER TABLE facts ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
+ALTER TABLE facts ADD COLUMN IF NOT EXISTS inherited_decision_id uuid;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS workflow_id text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS attempt integer NOT NULL DEFAULT 0;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS paused boolean NOT NULL DEFAULT false;
+ALTER TABLE agent_attempts ADD COLUMN IF NOT EXISTS selection jsonb;
+
+CREATE TABLE IF NOT EXISTS engine_backups (id text PRIMARY KEY,receipt jsonb NOT NULL,completed_at timestamptz NOT NULL DEFAULT now());

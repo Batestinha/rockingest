@@ -1,0 +1,116 @@
+from collections import OrderedDict
+from datetime import datetime, timezone, timedelta
+
+from .db import digest
+
+
+def iso(value):
+    return value.isoformat() if value is not None else None
+
+
+def source_row(db, source, version):
+    units = db.execute('SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id FROM units WHERE version_id=%s', (version['id'],)).fetchall()
+    counts = db.execute('''SELECT count(*) AS total,
+        count(*) FILTER(WHERE inherited_decision_id IS NULL AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.decision IN ('approved','rejected'))) AS pending
+        FROM facts f WHERE version_id=%s AND NOT superseded''', (version['id'],)).fetchone()
+    pages = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s', (version['id'],)).fetchone()['n']
+    capture = [unit for unit in units if unit['kind'] in ('page', 'capture')]
+    extraction = [unit for unit in units if unit['kind'] in ('extract', 'correct')]
+    completed = sum(unit['receipt'] is not None for unit in extraction)
+    errors = [unit for unit in units if unit['error_code']]
+    pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state<>'delivered'", (version['id'],)).fetchone()['n']
+    complete = version['complete_at'] is not None and pending_deliveries == 0
+    activity = ('Automated processing complete' if complete else 'Delivering approved facts to RockDB' if pending_deliveries else errors[0]['error_code'].replace('_', ' ') if errors else
+                'Capturing source' if not version['capture_closed'] else 'Extracting cited facts')
+    progress = {
+        'capture': {'state': 'complete' if version['capture_closed'] else 'capturing', 'pages': pages,
+                    'totalPages': len(capture) if version['capture_closed'] or source['kind'] == 'file' else None,
+                    'discoveredPages': len(capture), 'bytesReceived': None},
+        'extraction': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
+        'verification': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
+        'presentation': {'completed': pages, 'total': len(capture) if version['capture_closed'] else None},
+        'facts': {'ready': counts['pending'], 'awaitingVerification': 0, 'reviewed': counts['total'] - counts['pending']},
+        'automatedComplete': complete, 'activity': activity, 'lastProgressAt': iso(version['updated_at']),
+        'linkedSources': {'total': 0, 'complete': 0},
+        'remaining': ([{'stage': 'capture' if not version['capture_closed'] else 'extraction',
+                       'count': sum(unit['receipt'] is None for unit in units)}] if any(unit['receipt'] is None for unit in units) else [])
+                      + ([{'stage': 'delivery', 'count': pending_deliveries}] if pending_deliveries else []),
+        'issues': [{'kind': 'external' if any(x in unit['error_code'] for x in ('provider', 'auth', 'rate_limited', 'http_')) else 'defect',
+                    'stage': unit['kind'], 'code': unit['error_code'], 'message': unit['error_code'].replace('_', ' '),
+                    'count': 1, 'retryAt': iso(unit['retry_at'])} for unit in errors[:30]],
+    }
+    return {'sourceId': str(source['id']), 'documentId': str(version['id']), 'displayName': source['display_name'],
+            'sourceKind': source['kind'], 'sourceUrl': source['url'], 'parentSourceId': str(source['parent_id']) if source['parent_id'] else None,
+            'originPageUrl': source['origin_url'], 'status': 'ready_for_review' if counts['pending'] else 'approved' if complete else 'processing',
+            'activity': activity, 'pendingFacts': counts['pending'], 'processing': not complete,
+            'nextCheckAt': iso(source['next_check_at']) if source['monitor_minutes'] else None,
+            'lastApprovedAt': None, 'progress': progress}
+
+
+def overview(db, q='', offset=0):
+    rows = db.execute('''SELECT s.id FROM sources s WHERE retired_at IS NULL AND
+        (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
+          WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s)) ORDER BY created_at DESC LIMIT 30 OFFSET %s''',
+                      (f'%{q}%', f'%{q}%', offset)).fetchall()
+    items = []
+    for row in rows:
+        source = db.execute('SELECT * FROM sources WHERE id=%s', (row['id'],)).fetchone()
+        version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (row['id'],)).fetchone()
+        items.append(source_row(db, source, version))
+    total = db.execute('''SELECT count(*) AS n FROM sources s WHERE retired_at IS NULL AND
+        (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
+          WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s))''', (f'%{q}%', f'%{q}%')).fetchone()['n']
+    now = iso(datetime.now(timezone.utc))
+    paused = (db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused')
+    return {'schemaVersion': 2, 'observedAt': now, 'host': {'state': 'paused' if paused else 'busy' if any(item['processing'] for item in items) else 'idle',
+            'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': 5000}
+
+
+def fact_rows(db, version_id):
+    return db.execute('''SELECT f.*, d.id AS decision_id,d.decision,d.actor_id,d.value AS decision_value,
+        original.version_id AS approval_version_id,d.fact_sha256 AS approved_fact_sha256,d.evidence_sha256 AS approved_evidence_sha256 FROM facts f
+        LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
+        LEFT JOIN facts original ON original.id=d.fact_id
+        WHERE f.version_id=%s AND NOT f.superseded ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id,)).fetchall()
+
+
+def workspace(db, source_id, version_id=None):
+    source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
+    if not source:
+        return None
+    version = db.execute('SELECT * FROM versions WHERE source_id=%s AND ' + ('id=%s' if version_id else 'current'),
+                         (source_id, version_id) if version_id else (source_id,)).fetchone()
+    if not version:
+        return None
+    base = source_row(db, source, version)
+    subjects = OrderedDict()
+    facts = fact_rows(db, version['id'])
+    for fact in facts:
+        key = fact['subject_key']
+        subject = subjects.setdefault(key, {'key': key, 'kind': fact['subject_kind'], 'name': fact['subject_name'],
+                                           'section': fact['subject_kind'], 'facts': [], 'ready': True, 'waitingReason': None})
+        approval = {'id': str(fact['decision_id']), 'actorUserId': str(fact['actor_id']), 'documentId': str(fact['approval_version_id']),
+                    'factSha256': fact['approved_fact_sha256'], 'evidenceSha256': fact['approved_evidence_sha256'], 'kind': 'fact_decision'} if fact['decision'] == 'approved' else None
+        subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
+                                'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
+                                'reviewerUserId': str(fact['actor_id']) if fact['actor_id'] else None, 'approval': approval,
+                                'removed': fact['removed'], 'verificationNote': fact['verification_note'], 'uncertain': fact['uncertain'],
+                                'ready': fact['ready'] and version['sha256'] is not None})
+    pages = db.execute('SELECT id,number,title,left(text,8000) AS text,image_blob,url,width,height FROM pages WHERE version_id=%s OR id=ANY(%s::uuid[]) ORDER BY number',
+                       (version['id'], list({str(fact['page_id']) for fact in facts}))).fetchall()
+    versions = db.execute('SELECT * FROM versions WHERE source_id=%s ORDER BY number DESC', (source_id,)).fetchall()
+    feedback = db.execute('SELECT * FROM feedback WHERE version_id=%s ORDER BY created_at DESC', (version['id'],)).fetchall()
+    deliveries = db.execute('SELECT * FROM deliveries WHERE version_id=%s ORDER BY id', (version['id'],)).fetchall()
+    fields = sorted({row['field'] for row in facts})
+    return {**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
+            'runId': str(version['id']), 'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in facts]),
+            'columns': [{'letter': chr(97 + i), 'field': name} for i, name in enumerate(fields)],
+            'subjects': list(subjects.values()), 'context': [],
+            'pages': [{'id': str(page['id']), 'pageNumber': page['number'], 'title': page['title'], 'text': page['text'],
+                       'imageUrl': f"/api/workspace/v1/pages/{page['id']}/image" if page['image_blob'] else None,
+                       'sourceUrl': page['url'], 'width': page['width'], 'height': page['height']} for page in pages],
+            'versions': [{'documentId': str(row['id']), 'capturedAt': iso(row['captured_at']), 'current': row['current'],
+                          'approvedFacts': db.execute("SELECT count(*) AS n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND d.decision='approved'", (row['id'],)).fetchone()['n']} for row in versions],
+            'feedback': [{'id': str(row['id']), 'prompt': row['prompt'], 'state': row['state'], 'summary': row['summary'],
+                          'createdAt': iso(row['created_at']), 'targetKeys': row['targets']} for row in feedback],
+            'deliveries': [{'id': str(row['id']), 'state': row['state'], 'errorCode': row['error_code'], 'receipt': row['receipt']} for row in deliveries]}

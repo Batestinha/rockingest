@@ -7,7 +7,8 @@ import {SourceOverviewV2Schema,FactWorkspaceSchema,FactDecisionInputSchema,Sourc
   NativeSettingsSchema,AgentConnectionInputSchema} from '@topomare/rockingest-core';
 import { CatalogReferenceCharacteristicSchema } from "./catalogReferences.js";
 
-const WORKSPACE = "/api/workspace/v1";
+export const archiveWorkspace = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('workspace') === 'archive';
+const WORKSPACE = archiveWorkspace ? "/api/archive/v1" : "/api/workspace/v1";
 export const MAX_UPLOAD_BYTES = MAX_SOURCE_UPLOAD_BYTES;
 export const ACCEPTED_UPLOAD_TYPES = [
   "application/pdf",
@@ -659,6 +660,14 @@ const OkSchema = z.object({ ok: z.literal(true) }).passthrough();
 const EntityMutationSchema = z.object({}).passthrough();
 
 export const ingestApi = {
+  capturedPages:(id:string,q='',offset=0)=>requestJson(`${WORKSPACE}/sources/${id}/captured?${queryString({q,offset})}`,
+    z.object({items:z.array(z.object({id:UuidSchema,pageNumber:z.number(),title:z.string(),text:z.string(),sourceUrl:z.string().nullable(),
+      sha256:z.string(),imageUrl:z.string().nullable(),capturedAt:z.string()})),total:z.number()})),
+  discoveredPdfs:(id:string)=>requestJson(`${WORKSPACE}/sources/${id}/pdf-links`,z.object({items:z.array(z.object({id:UuidSchema,url:z.string(),
+    label:z.string(),decision:z.enum(['pending','ingest','ignore']),sourceId:UuidSchema.nullable(),monitorMinutes:z.number().nullable(),
+    referrers:z.array(z.object({url:z.string(),label:z.string()}))}))})),
+  choosePdf:(id:string,decision:'ingest'|'ignore',monitorMinutes:number|null=null)=>mutationJson('POST',`${WORKSPACE}/pdf-links/${id}/decision`,
+    z.object({id:UuidSchema,decision:z.string(),sourceId:UuidSchema.nullable()}),{decision,monitorMinutes}),
   sourcesOverview:(q='',offset=0)=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,imageProgress:1,stageProgress:1,workflowProgress:1})}`,SourceOverviewV2Schema),
   sourceFacts:(id:string,documentId?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId})}`,FactWorkspaceSchema),
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
@@ -694,6 +703,8 @@ export const ingestApi = {
   sourceDetail: (id:string,documentId?:string,cycleId?:string,snapshotOffset=0) => requestJson(`${WORKSPACE}/sources/${encodeURIComponent(id)}/detail?${queryString({documentId,cycleId,snapshotOffset})}`,SourceDetailSchema),
   sourceControl: (id:string,input:{requestId:string;expectedRevision:string;action:"suspend"|"continue"|"end"}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/control`,z.object({state:z.string()}).passthrough(),input),
   removeSource: (id:string,input:{requestId:string;expectedRevision:string;confirmSourceId:string}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/remove`,z.object({id:UuidSchema,sourceId:UuidSchema}).strict(),input),
+  sourceMonitoring:(id:string)=>requestJson(`${WORKSPACE}/sources/${id}/monitoring`,z.object({url:z.string().nullable(),minutes:z.number().nullable(),scope:z.string(),retired:z.boolean()}).strict()),
+  saveSourceMonitoring:(id:string,minutes:number|null)=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/monitoring`,z.object({ok:z.boolean()}).strict(),{minutes}),
   pageDecision: (id:string,pageId:string,input:{requestId:string;expectedRevision:string;evidenceSha256:string;proposedOutputSha256:string;decision:"approved"|"sent_back";feedbackPrompt?:string}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/pages/${encodeURIComponent(pageId)}/decision`,z.object({id:UuidSchema,decision:z.string(),publication:z.object({state:z.string(),code:z.string().optional(),blockers:z.array(z.string()).optional()}).passthrough().optional()}).passthrough(),input),
   retrySourceRuntimeReview:(id:string,pageId:string,input:{requestId:string;expectedRevision:string;jobId:string})=>mutationJson('POST',`${WORKSPACE}/sources/${encodeURIComponent(id)}/pages/${encodeURIComponent(pageId)}/runtime-review-retry`,z.object({jobId:UuidSchema,previousJobId:UuidSchema,pageId:UuidSchema,state:z.literal('queued')}).strict(),input),
   retrySourceBatch: (id:string,batchId:string,expectedRevision:string) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/batches/${encodeURIComponent(batchId)}/retry`,z.object({id:UuidSchema,attempts:z.array(z.unknown())}).passthrough(),{requestId:crypto.randomUUID(),expectedRevision}),

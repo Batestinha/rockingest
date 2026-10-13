@@ -1,0 +1,122 @@
+import type {FastifyInstance, FastifyRequest} from 'fastify';
+import {Readable} from 'node:stream';
+import {z} from 'zod';
+import {ApprovedFactsEnvelopeSchema, FactDecisionInputSchema, CreateSourceUploadSchema,
+  TaskRoutingInputSchema, SourceDefaultsInputSchema, AgentConnectionInputSchema, NativeSettingsSchema} from '@topomare/rockingest-core';
+import {authorizeWorkspaceRequest, type WorkspacePermission} from './workspaceAuthorization.js';
+import {TopomareBrowserError, type TopomareBrowserUpstream} from './topomareBrowser.js';
+import {DeliveryAuthorizationSchema} from './approvedDelivery.js';
+import {evidenceHash} from './evidenceReviewStore.js';
+
+const UUID='[0-9a-fA-F-]{36}';
+const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
+  ['GET', /^\/(workspace-state|sources-overview\/v2|source-defaults)$/, 'read'],
+  ['GET', new RegExp(`^/sources/${UUID}/(facts|captured|pdf-links)$`), 'read'],
+  ['GET', new RegExp(`^/pages/${UUID}/(image|text)$`), 'read'],
+  ['GET', new RegExp(`^/uploads/${UUID}$`), 'operate'],
+  ['POST', /^\/(web-sources|uploads)$/, 'operate'],
+  ['POST', new RegExp(`^/uploads/${UUID}/complete$`), 'operate'],
+  ['PUT', new RegExp(`^/uploads/${UUID}/chunks/[0-9]+$`), 'operate'],
+  ['PATCH', new RegExp(`^/sources/${UUID}/label$`), 'operate'],
+  ['POST', new RegExp(`^/pdf-links/${UUID}/decision$`), 'operate'],
+  ['POST', new RegExp(`^/sources/${UUID}/fact-decisions$`), 'review'],
+  ['GET', /^\/(processing-settings|model-settings|model-results|routing-preview)$/, 'configure'],
+  ['PUT', /^\/(task-routing|source-defaults)$/, 'configure'],
+  ['GET', /^\/automation-control$/, 'configure'],
+  ['POST', /^\/automation-control$/, 'configure'],
+  ['POST', /^\/agent-connections$/, 'configure'],
+  ['PATCH', new RegExp(`^/agent-connections/${UUID}$`), 'configure'],
+  ['POST', new RegExp(`^/agent-connections/${UUID}/(test|disconnect|model-catalog/refresh|login|login/code|login/${UUID}/cancel)$`), 'configure'],
+  ['GET', new RegExp(`^/agent-connections/${UUID}/(login|tests/${UUID})$`), 'configure'],
+  ['POST', new RegExp(`^/sources/${UUID}/remove$`), 'operate'],
+  ['GET', new RegExp(`^/sources/${UUID}/monitoring$`), 'read'],
+  ['PUT', new RegExp(`^/sources/${UUID}/monitoring$`), 'operate'],
+];
+
+export interface EngineTransport {
+  request(path:string, method:string, actor:string, body?:string|Buffer, headers?:Record<string,string>):Promise<Response>;
+}
+
+export function engineTransport(origin:string, token:string):EngineTransport {
+  return {request:async(path,method,actor,body,headers)=>fetch(new URL(path,origin),{
+    method,headers:{'content-type':'application/json',...headers,'x-engine-token':token,'x-engine-actor':actor},
+    ...(body===undefined?{}:{body:Buffer.isBuffer(body)?new Uint8Array(body):body}),redirect:'error',signal:AbortSignal.timeout(300_000)
+  })};
+}
+
+async function json(response:Response) {
+  const body=await response.json() as Record<string,unknown>;
+  if(!response.ok)throw new TopomareBrowserError('central_rejected',String(body.message??body.error??'Engine request failed.'),response.status);
+  return body;
+}
+
+export async function registerEngineFacade(app:FastifyInstance,platform:TopomareBrowserUpstream,engine:EngineTransport,
+  archiveOrigin:string) {
+  app.addContentTypeParser('application/octet-stream',{parseAs:'buffer',bodyLimit:8*1024*1024},(_,body,done)=>done(null,body));
+  app.all('/api/workspace/v1/*',async(request,reply)=>{
+    const raw=request.raw.url!.slice('/api/workspace/v1'.length);
+    const path=raw.split('?')[0]!;
+    const rule=paths.find(([method,pattern])=>method===request.method&&pattern.test(path));
+    if(!rule)return reply.code(404).send({error:'workspace_route_unavailable'});
+    try {
+      const authorization=await authorizeWorkspaceRequest(platform,request.headers,{permission:rule[2],mutation:request.method!=='GET'});
+      const actor=authorization.actor.topomareUserId;
+      if(path.endsWith('/fact-decisions')) {
+        const input=FactDecisionInputSchema.parse(request.body);
+        const base=path.replace(/\/fact-decisions$/u,'/decisions');
+        const prepared=await json(await engine.request(`${base}/prepare`,'POST',actor,JSON.stringify(input)));
+        let approval:unknown=null;
+        if(prepared.payload&&prepared.state!=='committed') {
+          const payload=ApprovedFactsEnvelopeSchema.parse(prepared.payload);
+          if(payload.submittedByUserId!==actor||payload.idempotencyKey!==input.requestId||evidenceHash(payload)!==prepared.payloadSha256)
+            return reply.code(502).send({error:'approval_binding_invalid'});
+          const response=await platform.fetch({method:'POST',pathAndQuery:'/v1/integrations/climbing-ingest/approved-delivery-authorizations',
+            context:authorization.context,contentType:'application/json',body:JSON.stringify({payloadSha256:prepared.payloadSha256,
+              idempotencyKey:input.requestId,destination:'rockdb'})});
+          if(!response.ok)return reply.code(503).send({error:'delivery_authorization_unavailable',message:'Platform approval authorization is temporarily unavailable. The facts remain pending.'});
+          const value=DeliveryAuthorizationSchema.parse(await response.json());
+          if(value.approvingUserId!==actor||value.payloadSha256!==prepared.payloadSha256||value.idempotencyKey!==input.requestId)
+            return reply.code(502).send({error:'approval_authorization_invalid'});
+          approval=value;
+        }
+        return await json(await engine.request(`${base}/commit`,'POST',actor,JSON.stringify({requestId:input.requestId,authorization:approval})));
+      }
+      let body=request.body;
+      if(path==='/uploads'&&request.method==='POST')body=CreateSourceUploadSchema.parse(body);
+      if(path==='/task-routing'&&request.method==='PUT')body=TaskRoutingInputSchema.parse(body);
+      if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
+      if(path==='/agent-connections'&&request.method==='POST')body=AgentConnectionInputSchema.parse(body);
+      if(path.endsWith('/test')&&request.method==='POST')body=z.object({model:z.string().min(1).max(160),reasoningSettings:NativeSettingsSchema,needsVision:z.boolean()}).strict().parse(body);
+      const response=await engine.request(raw,request.method,actor,body===undefined?undefined:Buffer.isBuffer(body)?body:JSON.stringify(body),
+        Buffer.isBuffer(body)?{'content-type':'application/octet-stream','x-upload-sha256':String(request.headers['x-upload-sha256']??'')}:{});
+      reply.code(response.status).header('cache-control',response.headers.get('cache-control')??'no-store');
+      reply.header('content-type',response.headers.get('content-type')??'application/json');
+      return response.body?reply.send(Readable.fromWeb(response.body as never)):reply.send();
+    } catch(error) {
+      if(error instanceof TopomareBrowserError)return reply.code(error.statusCode).send({error:error.code,message:error.message});
+      if(error instanceof z.ZodError)return reply.code(400).send({error:'invalid_workspace_request'});
+      request.log.error({name:error instanceof Error?error.name:'EngineError'},'Engine request unavailable');
+      return reply.code(503).send({error:'engine_unavailable',message:'Processing is temporarily unavailable; saved work will resume automatically.'});
+    }
+  });
+  app.all('/api/archive/v1/*',async(request,reply)=>{
+    if(!['GET','HEAD'].includes(request.method))return reply.code(423).send({error:'workspace_archived'});
+    try {
+      await authorizeWorkspaceRequest(platform,request.headers,{permission:'read',mutation:false});
+      const target=request.raw.url!.replace('/api/archive/v1/','/api/workspace/v1/');
+      const headers:Record<string,string>={host:'rockingest.topomare.de','x-forwarded-proto':'https'};
+      for(const key of ['cookie','origin','referer'])if(typeof request.headers[key]==='string')headers[key]=request.headers[key]! as string;
+      const response=await fetch(new URL(target,archiveOrigin),{method:request.method,headers,redirect:'error',signal:AbortSignal.timeout(30_000)});
+      reply.code(response.status).header('content-type',response.headers.get('content-type')??'application/json').header('cache-control','no-store');
+      if(request.method!=='HEAD'&&response.headers.get('content-type')?.includes('application/json')) {
+        const rewrite=(value:unknown):unknown=>typeof value==='string'?value.replaceAll('/api/workspace/v1/','/api/archive/v1/'):
+          Array.isArray(value)?value.map(rewrite):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,rewrite(v)])):value;
+        return reply.send(rewrite(await response.json()));
+      }
+      return response.body?reply.send(Readable.fromWeb(response.body as never)):reply.send();
+    } catch(error) {
+      if(error instanceof TopomareBrowserError)return reply.code(error.statusCode).send({error:error.code,message:error.message});
+      return reply.code(503).send({error:'archive_unavailable'});
+    }
+  });
+}

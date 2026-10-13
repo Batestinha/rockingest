@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import Fastify from 'fastify';
+import {registerEngineFacade,type EngineTransport} from './engineFacade.js';
+import {TOPOMARE_CSRF_COOKIE,type TopomareBrowserUpstream} from './topomareBrowser.js';
+
+const actor='11111111-1111-4111-8111-111111111111';
+const other='22222222-2222-4222-8222-222222222222';
+function platform(projected=actor):TopomareBrowserUpstream {
+  const projection=async()=>({authorized:true,topomareUserId:projected,accountStatus:'ACTIVE'});
+  return {
+    context:()=>({host:'rockingest.topomare.de',expectedOrigin:'https://rockingest.topomare.de',
+      origin:'https://rockingest.topomare.de',cookie:`${TOPOMARE_CSRF_COOKIE}=test`,csrf:'test',browserAuthorizationPresent:false}),
+    requireSession:async()=>({authenticated:true,user:{id:actor,displayName:'Reviewer'}}),
+    requireViewAuthorization:projection,requireOperationAuthorization:projection,
+    requireReviewAuthorization:projection,requireConfigurationAuthorization:projection
+  } as unknown as TopomareBrowserUpstream;
+}
+
+test('engine mutations derive the actor from Platform and ignore a forged actor header',async()=>{
+  const calls:unknown[][]=[];
+  const engine:EngineTransport={request:async(...args)=>{calls.push(args);return Response.json({ok:true});}};
+  const app=Fastify();
+  await registerEngineFacade(app,platform(),engine,'http://archive.invalid');
+  try{
+    const response=await app.inject({method:'POST',url:'/api/workspace/v1/web-sources',
+      headers:{'x-engine-actor':other},payload:{startUrl:'https://example.org/'}});
+    assert.equal(response.statusCode,200);
+    assert.equal(calls[0]?.[2],actor);
+  }finally{await app.close();}
+});
+
+test('mismatched Platform identity and private commit routes never reach the engine',async()=>{
+  let calls=0;
+  const app=Fastify();
+  await registerEngineFacade(app,platform(other),{request:async()=>{calls++;return Response.json({});}},'http://archive.invalid');
+  try{
+    assert.equal((await app.inject({method:'GET',url:'/api/workspace/v1/sources-overview/v2'})).statusCode,502);
+    assert.equal((await app.inject({method:'POST',url:`/api/workspace/v1/sources/${actor}/decisions/commit`,payload:{}})).statusCode,404);
+    assert.equal(calls,0);
+  }finally{await app.close();}
+});
+
+test('the archive rejects writes before proxying',async()=>{
+  const app=Fastify();
+  await registerEngineFacade(app,platform(),{request:async()=>{throw new Error('Unexpected engine request');}},'http://archive.invalid');
+  try{
+    const response=await app.inject({method:'POST',url:'/api/archive/v1/web-sources',payload:{}});
+    assert.equal(response.statusCode,423);
+    assert.equal(response.json().error,'workspace_archived');
+  }finally{await app.close();}
+});

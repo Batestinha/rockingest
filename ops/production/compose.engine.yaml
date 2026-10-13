@@ -1,0 +1,164 @@
+# Replacement workspace. Applied last; native host admission launches the two
+# bounded worker services below. The API and controller never run extraction.
+services:
+  api:
+    depends_on: !override
+      database: {condition: service_healthy}
+      engine: {condition: service_healthy}
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/api-database-url)"
+        exec node apps/api/dist/engineServer.js
+    environment:
+      ENGINE_ORIGIN: http://engine:4105
+      ENGINE_TOKEN_FILE: /run/secrets/engine-token
+      ARCHIVE_ORIGIN: http://archive:4100
+    secrets:
+      - source: engine_token
+        target: engine-token
+    mem_limit: 256m
+
+  archive:
+    image: "${ROCKINGEST_ARCHIVE_API_IMAGE:?set archived API image}"
+    pull_policy: never
+    restart: on-failure
+    read_only: true
+    init: true
+    user: "62005:62005"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/archive-database-url)"
+        exec node apps/api/dist/archiveServer.js
+    environment:
+      NODE_ENV: production
+      API_HOST: 0.0.0.0
+      API_PORT: "4100"
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      PLATFORM_API_ORIGIN: "${ROCKINGEST_PLATFORM_API_ORIGIN}"
+      ROCKDB_API_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN}"
+      INTERNAL_MUTATION_TOKEN_FILE: /run/secrets/internal-mutation-token
+    secrets:
+      - source: archive_database_url
+        target: archive-database-url
+      - source: internal_mutation_token
+        target: internal-mutation-token
+    volumes:
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+        read_only: true
+    networks: [app, database, providers]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+
+  engine:
+    image: "${ROCKINGEST_ENGINE_IMAGE:?set exact engine image}"
+    pull_policy: never
+    restart: on-failure
+    read_only: true
+    init: true
+    user: "0:62005"
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    environment:
+      ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
+      ENGINE_TOKEN_FILE: /run/secrets/engine-token
+      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
+      ENGINE_EXECUTOR_ID: engine-control
+      ENGINE_QUEUES: control,delivery
+      ROCKDB_APPROVED_DELIVERY_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN}"
+      ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
+      ROCKDB_SOURCE_COPY_ORIGIN: http://rockdb-media:3201
+      ROCKDB_SOURCE_COPY_TOKEN_FILE: /run/secrets/rockdb-source-copy-token
+    secrets:
+      - source: engine_database_url
+        target: engine-database-url
+      - source: engine_token
+        target: engine-token
+      - source: approved_delivery_token
+        target: approved-delivery-token
+      - source: rockdb_source_copy_token
+        target: rockdb-source-copy-token
+    volumes:
+      - type: bind
+        source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
+        target: /var/lib/rockingest/engine
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: {create_host_path: false}
+    networks: [app, database, providers]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"]
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 128
+    healthcheck:
+      test: [CMD, python, -c, "import os,urllib.request,pathlib; r=urllib.request.Request('http://127.0.0.1:4105/health',headers={'x-engine-token':pathlib.Path(os.environ['ENGINE_TOKEN_FILE']).read_text().strip()}); urllib.request.urlopen(r,timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  web-capture:
+    image: "${ROCKINGEST_ENGINE_IMAGE}"
+    entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]
+    command: [--worker]
+    environment:
+      ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
+      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
+      ENGINE_QUEUES: capture
+      ENGINE_EXECUTOR_ID: engine-capture
+      ENGINE_WORKER_SECONDS: "600"
+    secrets: !override
+      - source: engine_database_url
+        target: engine-database-url
+    volumes: !override
+      - type: bind
+        source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
+        target: /var/lib/rockingest/engine
+        bind: {create_host_path: false}
+
+  codex-runtime-review:
+    user: "0:62005"
+    image: "${ROCKINGEST_ENGINE_IMAGE}"
+    entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]
+    command: [--worker]
+    environment:
+      ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
+      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
+      ENGINE_QUEUES: extract
+      ENGINE_EXECUTOR_ID: engine-extract
+      ENGINE_WORKER_SECONDS: "600"
+    secrets: !override
+      - source: engine_database_url
+        target: engine-database-url
+    volumes: !override
+      - type: bind
+        source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
+        target: /var/lib/rockingest/engine
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR}"
+        target: /etc/topomare/rockingest/secrets/codex-subscription
+        bind: {create_host_path: false}
+
+secrets:
+  api_database_url:
+    file: /etc/topomare/rockingest/secrets/engine-database-url
+  archive_database_url:
+    file: "${ROCKINGEST_API_DATABASE_URL_FILE}"
+  engine_database_url:
+    file: /etc/topomare/rockingest/secrets/engine-database-url
+  engine_token:
+    file: /etc/topomare/rockingest/secrets/engine-token

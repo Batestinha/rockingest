@@ -1,0 +1,14 @@
+[Unit]
+Description=Encrypted Rockingest engine backup
+After=docker.service topomare-rockingest.service
+Requires=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/topomare/rockingest/direct-current/ops/engine/backup-host.py
+Restart=on-failure
+RestartSec=15min
+TimeoutStartSec=2h
+Nice=15
+IOSchedulingClass=idle
