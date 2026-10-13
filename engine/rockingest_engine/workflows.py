@@ -43,10 +43,15 @@ def interpret_page(db, page):
         structure = '\n'.join(node.get_text(' | ', strip=True) for node in document.select('h1,h2,h3,h4,h5,h6,tr'))[:60000]
         if document.select_one('tr'):
             maximum = 2500  # Dense table rows produce more structured output than prose.
-    for offset, text in extract.segments(page['text'], maximum):
+    segments = [(offset, text, None) for offset, text in extract.segments(page['text'], maximum)]
+    if page.get('image_blob') and len(page['text'].strip()) < 120:
+        # Sparse native text often means a topo/map embedded as a raster image.
+        # Bounded visual bands avoid truncating dense maps into a single output.
+        segments = [(index, page['text'], dict(x=0, y=index/3, width=1, height=1/3)) for index in range(3)]
+    for offset, text, bounds in segments:
         add_unit(db, page['version_id'], 'extract', f"{semantics.RECIPE}:{page['id']}:{offset}",
                  {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'offset': offset, 'text': text,
-                  'context': context, 'structure': structure})
+                  'context': context, 'structure': structure, **({'visualBounds': bounds} if bounds else {})})
     db.execute('UPDATE pages SET interpretation_recipe=%s WHERE id=%s', (semantics.RECIPE, page['id']))
 
 
@@ -61,7 +66,7 @@ def register_page(db, unit, result):
                 Jsonb(result['geometry']) if result.get('geometry') else None))
     if result.get('needs_transcription'):
         add_unit(db, unit['version_id'], 'transcribe', page_id, {'pageId': page_id})
-    elif not result.get('blank') and result['text'].strip():
+    elif not result.get('blank') and (result['text'].strip() or result.get('image_blob')):
         interpret_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (page_id,)).fetchone())
     return page_id
 
@@ -122,6 +127,27 @@ def perform(unit, source, version):
     raise RuntimeError('unsupported_unit_kind')
 
 
+def schedule_repair(db, unit, data, issues):
+    """Let other pages progress when an interpretation repeats or needs more work.
+
+    Keep an incomplete durable unit and an automatic delayed retry, never a false
+    success receipt or a reviewer-operated repair button.
+    """
+    round_number = data.get('repairRound', 0) + 1
+    history = data.get('repairCandidates', [])
+    candidate = data.get('candidateBlob')
+    repeated = candidate in history
+    repair = {**data, 'issues': issues, 'repairRound': round_number,
+              'repairCandidates': [*history, candidate][-4:]}
+    identifier = add_unit(db, unit['version_id'], 'correct', f"repair:{unit['id']}", repair)
+    if repeated or round_number >= 3:
+        delay = min(3600, 300 * 2**min(round_number-1, 4))
+        key = f'retry:{identifier}:0'
+        db.execute("""UPDATE units SET workflow_id=%s,error_code='interpretation_not_verified',
+            retry_at=now()+make_interval(secs=>%s) WHERE id=%s AND workflow_id IS NULL""", (key, delay, identifier))
+        enqueue(db, 'retry', key, [identifier, 0], delay=delay)
+
+
 def commit_result(db, unit, source, version, result):
     kind, version_id = unit['kind'], unit['version_id']
     if kind == 'capture':
@@ -170,17 +196,17 @@ def commit_result(db, unit, source, version, result):
                    (Jsonb(result['geometry']), unit['input']['pageId']))
     elif kind == 'transcribe':
         db.execute('UPDATE pages SET text=%s WHERE id=%s', (result['text'], unit['input']['pageId']))
-        if result['text'].strip():
+        if result['text'].strip() or db.execute('SELECT image_blob FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()['image_blob']:
             interpret_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone())
     elif kind in ('extract', 'correct'):
         data = {**unit['input'], 'recipe': semantics.RECIPE, 'candidateBlob': result['candidateBlob']}
         if result.get('issues'):
-            add_unit(db, version_id, 'correct', f"repair:{unit['id']}", {**data, 'issues': result['issues']})
+            schedule_repair(db, unit, data, result['issues'])
         else:
             add_unit(db, version_id, 'verify', str(unit['id']), data)
     elif kind == 'verify':
         if not result['assessment']['accepted']:
-            add_unit(db, version_id, 'correct', f"repair:{unit['id']}", {**unit['input'], 'issues': result['assessment']['issues']})
+            schedule_repair(db, unit, unit['input'], result['assessment']['issues'])
         if 'facts' in result and unit['input'].get('targetIds'):
             # A failed repair must never remove the candidate it is repairing.
             db.execute('UPDATE facts SET superseded=true WHERE id=ANY(%s::uuid[])', (unit['input']['targetIds'],))
@@ -339,8 +365,14 @@ def maintain_once():
         legacy = db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id
             JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
             AND (v.media_type IS DISTINCT FROM 'application/pdf' OR v.capture_closed)
-            AND p.text<>'' AND p.interpretation_recipe IS DISTINCT FROM %s
-            ORDER BY p.number,p.captured_at LIMIT 100 FOR UPDATE OF p SKIP LOCKED''', (semantics.RECIPE,)).fetchall()
+            AND (p.text<>'' OR p.image_blob IS NOT NULL) AND
+            (p.interpretation_recipe IS NULL OR NOT (p.interpretation_recipe=ANY(%s)) OR
+             (p.interpretation_recipe<>%s AND ((p.image_blob IS NOT NULL AND length(p.text)<120 AND
+               NOT EXISTS(SELECT 1 FROM facts f WHERE f.page_id=p.id AND f.ready AND NOT f.superseded)) OR
+               EXISTS(SELECT 1 FROM units u WHERE u.version_id=p.version_id AND u.input->>'pageId'=p.id::text
+                 AND u.kind IN ('extract','correct','verify') AND u.receipt IS NULL))))
+            ORDER BY p.number,p.captured_at LIMIT 100 FOR UPDATE OF p SKIP LOCKED''',
+            (semantics.COMPATIBLE_RECIPES, semantics.RECIPE)).fetchall()
         for page in legacy:
             db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
                 WHERE version_id=%s AND input->>'pageId'=%s AND kind IN ('extract','correct','verify')

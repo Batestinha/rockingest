@@ -11,7 +11,7 @@ import {CapturedSource} from './CapturedSource.js';
 import {factReference,promptMentions,reviewPageGroups,withSubjectAncestors} from '@topomare/rockingest-core';
 import {FactSourceEvidence,type EvidenceMemory} from './FactSourceEvidence.js';
 import {FactRows} from './FactRows.js';
-import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields} from './factReviewPresentation.js';
+import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpretationMessage} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
 import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress} from './SourceProgress.js';
@@ -265,6 +265,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     {...(!evidenceOpen?{onExpand:()=>setEvidenceOpen(true)}:{})}/>:null;
   const readyCount=data?.subjects.flatMap(s=>s.facts).filter(reviewable).length??0;
   const pagePending=group?.subjects.flatMap(s=>s.facts).filter(f=>['pending','corrected'].includes(f.decision)).length??0;
+  const pageInterpretation=pageInterpretationMessage(data?.pages.filter(page=>group?.pageIds.includes(page.id))??[]);
   const sourceContext=data?.context?.filter(item=>item.groupKey===group?.key)??[];
   const activeIndex=visible.findIndex(s=>s.key===activeSubject?.key);
   const compactFact=activeFact??(activeSubject?(rowFields(activeSubject).primary.find(f=>['text','description','grade'].includes(f.field))??activeSubject.facts[0]):undefined);
@@ -289,7 +290,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {access.review&&!historical?<Button onClick={()=>toggle(visible.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key)).slice(0,500),true)} disabled={busy}>{t('Select visible facts')}</Button>:null}
       {narrow?<Button onClick={()=>setEvidenceOpen(true)}>{t('View source')}</Button>:null}</div>
       {rowProps?<FactRows {...rowProps} subjects={visible}/>:<Spin/>}
-      {data&&!visible.length?<Empty description={group?.subjects.length?t('No facts match these filters on this page.'):t('No extracted facts on this page.')}/>:null}
+      {pageInterpretation&&visible.length?<Alert type="info" showIcon message={t(pageInterpretation)}/>:null}
+      {data&&!visible.length?<Empty description={pageInterpretation?t(pageInterpretation):group?.subjects.length?t('No facts match these filters on this page.'):t('No extracted facts on this page.')}/>:null}
       {sourceContext.length?<Collapse items={[{key:'source-context',label:t('Description and history'),children:<Space direction="vertical" className="full-width">
         {sourceContext.map(item=><article key={item.key}><Text strong>{item.heading}</Text> <Tag>{data?.pages.find(p=>p.id===item.citation.pageId)?.language?.toUpperCase()}</Tag>
           <Text type="secondary">{t('Page {0}',item.citation.pageNumber)} · {t(item.verified?'Verified context':'Context awaiting verification')}</Text>

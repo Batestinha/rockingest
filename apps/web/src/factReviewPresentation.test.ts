@@ -1,7 +1,14 @@
 import {describe,it,expect} from 'vitest';
-import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes} from './factReviewPresentation.js';
-import type {SourceFactSubject} from '@topomare/rockingest-core';
+import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,pageInterpretationMessage} from './factReviewPresentation.js';
+import type {FactWorkspace,SourceFactSubject} from '@topomare/rockingest-core';
 describe('review presentation',()=>{
+  it('keeps a failed or pending map interpretation distinct from a checked empty page',()=>{
+    const pages=(state:string)=>[{interpretation:{state,pendingUnits:1,issueCount:0,retryAt:null}}] as FactWorkspace['pages'];
+    expect(pageInterpretationMessage(pages('waiting'))).toContain('retry automatically');
+    expect(pageInterpretationMessage(pages('repairing'))).toContain('did not match');
+    expect(pageInterpretationMessage(pages('processing'))).toContain('maps and images');
+    expect(pageInterpretationMessage(pages('complete'))).toBeUndefined();
+  });
   it('removes internal outlines when live entry, grade and description citations overlap',()=>{
     const entry={pageId:'12',x:.549254058983707,y:.06298293988519159,width:.34941400908971065,height:.05693310756272102};
     const description={pageId:'12',x:.5496541306351419,y:.07857070308519688,width:.3490139374382758,height:.041345344362715725};

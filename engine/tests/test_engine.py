@@ -86,6 +86,52 @@ class PersistenceTests(unittest.TestCase):
         with connect() as db:
             return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Test source', url='https://example.org/', scope='website')
 
+    def test_image_with_no_text_is_interpreted_and_empty_page_is_not_shown_as_complete(self):
+        source = self.source()
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE source_id=%s',(source['id'],)).fetchone()
+            identifier = add_unit(db, version['id'], 'asset', uid(), {})
+            unit = db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            image = blobs.put(b'image-fixture')
+            page_id = workflows.register_page(db, unit, {'text':'','blob':image,'image_blob':image})
+            units = db.execute("SELECT input FROM units WHERE input->>'pageId'=%s AND kind='extract'",(page_id,)).fetchall()
+            self.assertEqual(len(units),3)
+            self.assertEqual([round(u['input']['visualBounds']['height'],3) for u in units],[.333]*3)
+            self.assertEqual(views.page_interpretations(db,version['id'])[page_id]['state'],'processing')
+
+    def test_repeated_semantic_failure_yields_with_visible_incomplete_status(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            data={'pageId':str(fact['page_id']),'recipe':semantics.RECIPE,'candidateBlob':'a'*64,'repairCandidates':['a'*64]}
+            identifier = add_unit(db,fact['version_id'],'correct',uid(),data)
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            workflows.schedule_repair(db,unit,data,['visual region identifies the wrong rock'])
+            delayed=db.execute("SELECT * FROM units WHERE input_key=%s",('repair:'+identifier,)).fetchone()
+            self.assertEqual(delayed['error_code'],'interpretation_not_verified')
+            self.assertIsNotNone(delayed['retry_at'])
+            self.assertIsNone(delayed['receipt'])
+            self.assertEqual(views.page_interpretations(db,fact['version_id'])[str(fact['page_id'])]['state'],'waiting')
+
+    def test_visual_upgrade_preserves_accepted_text_facts_and_replaces_failed_map_work(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            db.execute("UPDATE pages SET interpretation_recipe='source-relationships-v3',image_blob=%s WHERE id=%s",('a'*64,fact['page_id']))
+            db.execute("UPDATE units SET input=jsonb_set(input,'{recipe}','\"source-relationships-v3\"') WHERE input->>'pageId'=%s",(str(fact['page_id']),))
+            db.execute("UPDATE facts SET recipe='source-relationships-v3' WHERE page_id=%s",(fact['page_id'],))
+            identifier=add_unit(db,fact['version_id'],'asset',uid(),{})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            map_id=workflows.register_page(db,unit,{'text':'MAP TITLE','blob':'b'*64,'image_blob':'b'*64})
+            db.execute("UPDATE pages SET interpretation_recipe='source-relationships-v3' WHERE id=%s",(map_id,))
+            db.execute("UPDATE units SET id=gen_random_uuid(),input=jsonb_set(input,'{recipe}','\"source-relationships-v3\"'), input_key='old:'||input_key WHERE input->>'pageId'=%s",(map_id,))
+        workflows.maintain_once()
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT interpretation_recipe FROM pages WHERE id=%s',(fact['page_id'],)).fetchone()['interpretation_recipe'],'source-relationships-v3')
+            self.assertFalse(db.execute('SELECT superseded FROM facts WHERE id=%s',(fact['id'],)).fetchone()['superseded'])
+            self.assertEqual(db.execute('SELECT interpretation_recipe FROM pages WHERE id=%s',(map_id,)).fetchone()['interpretation_recipe'],semantics.RECIPE)
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'pageId'=%s AND input->>'recipe'='source-relationships-v3' AND receipt IS NULL",(map_id,)).fetchone())
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM units WHERE input->>'pageId'=%s AND input->>'recipe'=%s AND receipt IS NULL",(map_id,semantics.RECIPE)).fetchone()['n'],3)
+
+
     def test_short_pdf_uses_distant_detail_pages_as_context(self):
         source = self.source()
         with connect() as db:

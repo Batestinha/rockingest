@@ -1,4 +1,13 @@
-import type {ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
+import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
+
+export function pageInterpretationMessage(pages:FactWorkspace['pages']):string|undefined {
+  const states=pages.map(page=>page.interpretation?.state);
+  if(states.includes('waiting'))return 'This page is not fully interpreted. Rockingest will retry automatically.';
+  if(states.includes('repairing'))return 'Correcting an interpretation that did not match this page. Facts are not yet complete.';
+  if(states.includes('verifying'))return 'Checking the extracted meaning against this page. Facts are not yet complete.';
+  if(states.some(state=>state==='pending'||state==='processing'))return 'Reading this page, including its maps and images. Facts are not yet complete.';
+  return undefined;
+}
 
 export const fieldLabel=(value:string)=>value==='parent'?'Belongs to':value==='source_label'?'Source number':value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
 export const factFieldLabel=(fact:ReviewFact)=>typeof fact.citation.locator.sourceField==='string'?fact.citation.locator.sourceField:fieldLabel(fact.field);
@@ -12,7 +21,7 @@ export function subjectTitle(subject:SourceFactSubject):string {
   }
   return subject.name!=='Unnamed subject'?subject.name:`${fieldLabel(subject.kind)} ${subject.rowNumber??''}`.trim();
 }
-const primary=new Set(['name','heading','grade','label','sourceLabel','sitStart','text','description','sectorNumber']);
+const primary=new Set(['name','heading','grade','label','sourceLabel','sitStart','text','description','sectorNumber','map_position','topo_line','visual_description']);
 export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secondary:ReviewFact[]} {
   const main=subject.facts.filter(f=>primary.has(f.field));
   return {primary:main.length?main:subject.facts.slice(0,3),secondary:main.length?subject.facts.filter(f=>!primary.has(f.field)):subject.facts.slice(3)};

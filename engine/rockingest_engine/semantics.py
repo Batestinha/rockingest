@@ -6,6 +6,8 @@ semantic-review receipts are separate durable work, using the configured routes.
 from __future__ import annotations
 
 import json
+import copy
+import math
 import re
 import unicodedata
 
@@ -13,11 +15,15 @@ import jsonschema
 
 from .db import canonical, digest, stable_id
 
-RECIPE = 'source-relationships-v3'
+RECIPE = 'source-relationships-v4'
+# Accepted text interpretations remain valid. Upgrade unfinished work and image
+# pages with little native text; do not discard already checked guide entries.
+COMPATIBLE_RECIPES = ['source-relationships-v3', RECIPE]
 KINDS = ['area', 'sector', 'boulder', 'problem', 'route', 'pitch', 'place']
 FIELDS = ['grade', 'description', 'latitude', 'longitude', 'height', 'elevation',
           'bolts', 'access', 'protection', 'first_ascent', 'hazard', 'history', 'status',
-          'opened_by', 'opened_at', 'rock_type', 'quality', 'source_attribute']
+          'opened_by', 'opened_at', 'rock_type', 'quality', 'source_attribute',
+          'map_position', 'topo_line', 'visual_description']
 
 
 def obj(properties):
@@ -26,9 +32,12 @@ def obj(properties):
 
 
 STRING = {'type': 'string'}
-CITE = obj({'pageNumber': {'type': 'integer'}, 'quote': STRING})
+REGION = {**obj({key: {'type': 'number', 'minimum': 0, 'maximum': 1}
+                for key in ('x', 'y', 'width', 'height')}), 'type': ['object', 'null']}
+CITE = obj({'pageNumber': {'type': 'integer'}, 'quote': STRING, 'region': REGION})
 FIELD = obj({'field': {'type': 'string', 'enum': FIELDS}, 'sourceField': STRING, 'value': STRING,
-             'pageNumber': {'type': 'integer'}, 'quote': STRING, 'uncertain': {'type': 'boolean'}, 'note': STRING})
+             'pageNumber': {'type': 'integer'}, 'quote': STRING, 'region': REGION,
+             'uncertain': {'type': 'boolean'}, 'note': STRING})
 SCHEMA = obj({'entities': {'type': 'array', 'items': obj({
     'ref': STRING, 'kind': {'type': 'string', 'enum': KINDS}, 'name': STRING,
     'label': STRING, 'parentRef': {'type': ['string', 'null']},
@@ -87,6 +96,30 @@ Extract every supported entry beginning in TARGET EXCERPT, completing entries fr
 the FULL PAGE when an excerpt ends mid-entry. Do not discard unnamed but numbered
 entries. Ignore navigation, boilerplate, draft watermarks and meaningless filler.
 uncertain is for genuine source ambiguity or contradiction, not technical failures.
+
+The attached image is ORIGINAL SOURCE EVIDENCE, including text absent from the PDF
+text layer. Inspect maps, photos, numbered topo lines, symbols and sideways labels.
+For a quote in FULL PAGE/context text use region=null. For evidence visible only in
+the TARGET IMAGE supply region={x,y,width,height}, normalized 0..1 against the WHOLE
+unrotated image (origin top left). Enclose the specific supporting feature, including
+its label and enough surrounding context; do not cite the entire page. Copy visible
+words/numbers exactly into quote. NEVER replace an image quote with a nearby heading
+to pass a text check, and never cite unseen context-page image regions.
+Use map_position on each marked physical boulder/place, with value its visible label
+and a region enclosing the marked feature. Use topo_line on clearly legible numbered
+climb markings, value the printed number and region enclosing that marking/line.
+Resolve these to the SAME entity, parent and printed identifier as the guide detail
+pages. Entity citations can come from those detail pages, while map facts cite this
+image. Do not copy context-only attributes onto the map. A map title naming two rocks
+does not establish a sector. Do not introduce a new parent just because it is a title.
+Read geographic coordinates literally and associate them only with the explicitly
+labelled feature. Do not derive geographic coordinates, bearings, distances, climbing
+grades or access permissions from image positions or unlabeled symbols.
+For meaningful non-text visual evidence (for example an explicitly drawn approach
+path), visual_description may describe the observed feature briefly; its region is
+mandatory and quote describes the visible evidence, not an invented quotation.
+All other values must still occur verbatim in their quote. Do not describe decorative
+photos or invent meaning for ambiguous markings. Record genuine ambiguity explicitly.
 '''
 
 
@@ -102,19 +135,39 @@ def placeholder(text):
     return bool(re.fullmatch(r'(?:[?xX.\s-]+|proj(?:ect|eto)?\.?|unknown|unnamed)', text.strip(), re.I))
 
 
-def citation(page, quote):
+def citation(page, quote, region=None):
     quote = quote.strip()
-    if not quote or len(quote) > 24000 or normalize(quote) not in normalize(page['text']):
+    if not quote or len(quote) > 16000:
+        raise ValueError('extraction_invalid_quote')
+    if region is None and normalize(quote) not in normalize(page['text']):
         raise ValueError('extraction_quote_not_in_evidence')
-    return {'sourceDocumentId': str(page['version_id']), 'pageId': str(page['id']),
+    locator = {'sourceSha256': page['sha256'], 'sourceUrl': page.get('url')}
+    if region is not None:
+        if not page.get('image_blob'):
+            raise ValueError('extraction_visual_evidence_missing')
+        x, y, width, height = (region[k] for k in ('x', 'y', 'width', 'height'))
+        if (not all(math.isfinite(v) for v in (x, y, width, height)) or min(x, y) < 0
+                or min(width, height) <= 0 or x+width > 1.000001 or y+height > 1.000001
+                or width*height > .8):
+            raise ValueError('extraction_invalid_visual_region')
+        locator.update(evidenceKind='visual', imageSha256=page['image_blob'], region=region)
+    result = {'sourceDocumentId': str(page['version_id']), 'pageId': str(page['id']),
             'pageNumber': page['number'], 'sourceText': quote,
             'imageUrl': f"/api/workspace/v1/pages/{page['id']}/image" if page.get('image_blob') else None,
-            'locator': {'sourceSha256': page['sha256'], 'sourceUrl': page.get('url')},
-            'evidenceSha256': digest({'pageId': str(page['id']), 'sha256': page['sha256'], 'quote': quote})}
+            'locator': locator}
+    result['evidenceSha256'] = digest(result) if region is not None else digest(
+        {'pageId': str(page['id']), 'sha256': page['sha256'], 'quote': quote})
+    return result
 
 
 def compile_graph(raw, page, unit_id, context=()):
     """Check references, scopes, evidence and field types, without claiming semantics."""
+    # Existing accepted text-only receipts keep their strict quote semantics.
+    raw = copy.deepcopy(raw)
+    for item in raw.get('entities', []):
+        item.get('citation', {}).setdefault('region', None)
+        for attribute in item.get('facts', []):
+            attribute.setdefault('region', None)
     jsonschema.validate(raw, SCHEMA)
     if len(raw['entities']) > 150:
         raise ValueError('extraction_output_too_large')
@@ -138,7 +191,9 @@ def compile_graph(raw, page, unit_id, context=()):
         source_page = pages.get(item['citation']['pageNumber'])
         if source_page is None:
             raise ValueError('extraction_context_page_missing')
-        cite = citation(source_page, item['citation']['quote'])
+        if item['citation'].get('region') is not None and source_page['number'] != page['number']:
+            raise ValueError('extraction_unseen_visual_context')
+        cite = citation(source_page, item['citation']['quote'], item['citation'].get('region'))
         for value in (name, label):
             if value and identity(value) not in identity(cite['sourceText']):
                 raise ValueError('extraction_identity_not_in_quote')
@@ -184,15 +239,24 @@ def compile_graph(raw, page, unit_id, context=()):
                                    quote=item['citation']['quote'], uncertain=False, note=''))
         if any(attribute['pageNumber'] != page['number'] for attribute in item['facts']):
             raise ValueError('extraction_context_attributes')
+        for attribute in attributes:
+            attribute['region'] = item['citation'].get('region')
         seen = set()
         for attribute in [*attributes, *item['facts']]:
             field, value = attribute['field'], attribute['value']
             source_page = pages[attribute.get('pageNumber', item['citation']['pageNumber'])]
             try:
-                cite = citation(source_page, attribute['quote'])
+                cite = citation(source_page, attribute['quote'], attribute.get('region'))
             except ValueError as error:
                 raise ValueError(f'{error}; entity ref={ref!r}, field={field!r}, page={source_page["number"]}') from error
-            if isinstance(value, str) and (not value.strip() or len(value) > 12000 or normalize(value).casefold() not in normalize(cite['sourceText']).casefold()):
+            if field in ('map_position', 'topo_line', 'visual_description') and attribute.get('region') is None:
+                raise ValueError('extraction_visual_region_required')
+            if field == 'topo_line' and entity['kind'] not in ('problem', 'route', 'pitch'):
+                raise ValueError('extraction_topo_line_on_container')
+            if field == 'map_position' and entity['kind'] not in ('area', 'sector', 'boulder', 'place'):
+                raise ValueError('extraction_map_position_on_climb')
+            if isinstance(value, str) and (not value.strip() or len(value) > 12000 or
+                    field != 'visual_description' and normalize(value).casefold() not in normalize(cite['sourceText']).casefold()):
                 raise ValueError(f'extraction_value_not_in_quote; entity ref={ref!r}, field={field!r}, value={value[:160]!r}')
             if field == 'source_attribute':
                 label = attribute['sourceField'].strip()
@@ -231,7 +295,11 @@ def evidence_prompt(unit, page):
     context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')}):\n{p['text']}" for p in data.get('context', []))
     return (f"TARGET PAGE {page['number']} ({page.get('title', '')})\n"
             f"FULL PAGE:\n{page['text']}\n\nTARGET EXCERPT (offset {data.get('offset', 0)}):\n{data.get('text', page['text'])}\n\n{context}"
-            + ('\nHTML HEADINGS AND TABLE ROWS (structure only; quotes still use FULL PAGE):\n' + data['structure'] if data.get('structure') else ''))
+            + ('\nHTML HEADINGS AND TABLE ROWS (structure only; quotes still use FULL PAGE):\n' + data['structure'] if data.get('structure') else '')
+            + ('\nTARGET VISUAL REGION: ' + json.dumps(data['visualBounds']) +
+               '\nExtract image features whose centres fall in this region only. The attachment still shows the WHOLE page. '
+               'Use the whole guide to identify them. Include required context entities, but do not extract features outside this region.'
+               if data.get('visualBounds') else ''))
 
 
 def request(unit, page, settings):
@@ -260,7 +328,11 @@ def review(unit, page, settings):
               'of TARGET EXCERPT are correct. In particular, reject omitted parents, flattened numbered climbs, missing '
               'entries, merged same-name climbs, chopped qualifications, historical claims presented as current, and '
               'unresolved pronouns. Do not accept merely because quotes match. Empty output is valid only when there are '
-              'no supported climbing entities/facts in the target. Give specific actionable issues for automatic repair.\n'
+              'no supported climbing entities/facts in the target. Visually verify EVERY non-null region against the '
+              'attached image: correct feature, position, literal transcription and ownership. Check map positions and '
+              'numbered lines against the detail-page identities; reject invented sectors or duplicate rocks. Check '
+              'coverage of meaningful image evidence even if FULL PAGE contains only a title. Image-region citations '
+              'do not require the quote to occur in the PDF text layer. Give specific actionable issues for automatic repair.\n'
               + evidence_prompt(unit, page) + '\nCANDIDATE:\n' + canonical(raw).decode())
     result = invoke('topo_verification', prompt, REVIEW_SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'))
     jsonschema.validate(result['output'], REVIEW_SCHEMA)

@@ -32,6 +32,34 @@ def boulder_s():
 
 
 class MeaningTests(unittest.TestCase):
+    def test_map_feature_without_native_text_binds_image_region_and_existing_boulder(self):
+        target = {**page(2), 'image_blob': 'a'*64, 'sha256': 'a'*64}
+        raw = {'entities': [entity('j', 'boulder', 'Bikini', 'J', None,
+                                  'Boulder J - Bikini', number=6, facts=[
+            {**field('map_position', 'J', 'J', number=2),
+             'region': dict(x=.50, y=.30, width=.065, height=.04)}])]}
+        result = semantics.compile_graph(raw, target, uid(), [page(6)])
+        existing = semantics.compile_graph({'entities': [entity('j', 'boulder', 'Bikini', 'J', None,
+                                          'Boulder J - Bikini', number=6)]}, page(6), uid())
+        feature = next(f for f in result['facts'] if f['field'] == 'map_position')
+        self.assertEqual(feature['subject_key'], existing['entities'][0]['key'])
+        self.assertEqual(feature['citation']['pageNumber'], 2)
+        self.assertEqual(feature['citation']['locator']['imageSha256'], 'a'*64)
+        self.assertEqual(feature['citation']['locator']['contextCitations'][0]['pageNumber'], 6)
+        raw['entities'][0]['facts'][0]['region']['x'] = .55
+        changed = next(f for f in semantics.compile_graph(raw, target, uid(), [page(6)])['facts'] if f['field'] == 'map_position')
+        self.assertNotEqual(feature['evidence_sha256'], changed['evidence_sha256'])
+
+    def test_visual_citation_requires_an_image_and_bounded_region(self):
+        target = {**page(2), 'image_blob': 'a'*64}
+        for region in [dict(x=.9,y=.1,width=.2,height=.1),dict(x=0,y=0,width=1,height=1),dict(x=0,y=0,width=0,height=.1)]:
+            with self.subTest(region=region), self.assertRaisesRegex(ValueError, 'extraction_invalid_visual_region'):
+                semantics.citation(target, 'A', region)
+        with self.assertRaisesRegex(ValueError, 'extraction_visual_evidence_missing'):
+            semantics.citation({**target,'image_blob':None}, 'A', dict(x=.4,y=.4,width=.1,height=.1))
+        with self.assertRaisesRegex(ValueError, 'extraction_quote_not_in_evidence'):
+            semantics.citation(target, 'Roulote Hot Dogs')
+
     def test_source_table_labels_keep_distinct_meanings_and_multiple_hazards(self):
         source = page(1)
         attributes = []

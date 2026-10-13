@@ -21,6 +21,16 @@ def pdf_fixture(rotation=0):
 
 
 class LocationTests(unittest.TestCase):
+    def test_verified_map_region_is_not_replaced_by_an_unrelated_matching_letter(self):
+        page={'id':'map','number':2,'image_blob':'a'*64,'width':840,'height':1191,'geometry':None}
+        cite={'sourceText':'P','locator':{'evidenceKind':'visual','imageSha256':'a'*64,
+                                        'region':dict(x=.46,y=.20,width=.06,height=.055)}}
+        actual=locations.locate(cite,page)
+        self.assertEqual(len(actual['boxes']),1)
+        self.assertLess(actual['boxes'][0]['x'],.46)
+        self.assertGreater(actual['boxes'][0]['width'],.06)
+        self.assertEqual(locations.locate(cite,{**page,'image_blob':'b'*64})['boxes'],[])
+
     def assert_ink_under_boxes(self, page, located):
         self.assertEqual(len(located['boxes']), 1)
         with Image.open(blobs.path(page['image_blob'])) as image:

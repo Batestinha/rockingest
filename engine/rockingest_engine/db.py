@@ -81,9 +81,11 @@ def schedule_next(db, version_id):
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue=queue)
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
-    from .semantics import RECIPE
-    remaining += db.execute("SELECT count(*) AS n FROM pages WHERE version_id=%s AND text<>'' AND interpretation_recipe IS DISTINCT FROM %s",
-                            (version_id, RECIPE)).fetchone()['n']
+    from .semantics import COMPATIBLE_RECIPES
+    remaining += db.execute("""SELECT count(*) AS n FROM pages WHERE version_id=%s
+        AND (text<>'' OR image_blob IS NOT NULL)
+        AND (interpretation_recipe IS NULL OR NOT (interpretation_recipe=ANY(%s)))""",
+                            (version_id, COMPATIBLE_RECIPES)).fetchone()['n']
     capture_remaining = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL",
                                    (version_id, ['capture', 'file', 'download', 'page', 'asset'])).fetchone()['n']
     db.execute('''UPDATE versions SET capture_closed=%s,

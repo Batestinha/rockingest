@@ -1,4 +1,4 @@
-"""Display coordinates derived from source glyphs, never from model guesses."""
+"""Source glyph locations and separately verified visual-region citations."""
 from __future__ import annotations
 
 from collections import Counter
@@ -177,6 +177,17 @@ def line_boxes(spans, width, height):
 
 def locate(citation, page):
     result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': [], 'order': [1, 0]}
+    locator = citation.get('locator', {})
+    if locator.get('evidenceKind') == 'visual':
+        # These regions passed independent visual verification. Never substitute
+        # a same-letter glyph elsewhere on the page (e.g. parking P vs boulder P).
+        if locator.get('imageSha256') == page.get('image_blob') and locator.get('region'):
+            b = locator['region']
+            px, py = 3/(page.get('width') or 1000), 3/(page.get('height') or 1000)
+            bounds = box([(b['x']-px, b['y']-py), (b['x']+b['width']+px, b['y']+b['height']+py)])
+            if bounds:
+                result.update(boxes=[bounds], order=[b['y'], b['x']])
+        return result
     layout = page.get('geometry') or {}
     if layout.get('imageSha256') != page.get('image_blob'):
         return result

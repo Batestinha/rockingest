@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 
 from .db import digest
 from .locations import locate
-from .semantics import RECIPE
+from .semantics import COMPATIBLE_RECIPES
 
 
 def iso(value):
@@ -30,7 +30,7 @@ def source_row(db, source, version):
     pages = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s', (version['id'],)).fetchone()['n']
     presented = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s AND (image_blob IS NULL OR geometry IS NOT NULL)', (version['id'],)).fetchone()['n']
     capture = [unit for unit in units if unit['kind'] in ('page', 'capture', 'asset')]
-    extraction = [unit for unit in units if unit['kind'] == 'transcribe' or unit['kind'] in ('extract', 'correct') and unit['recipe'] == RECIPE]
+    extraction = [unit for unit in units if unit['kind'] == 'transcribe' or unit['kind'] in ('extract', 'correct') and unit['recipe'] in COMPATIBLE_RECIPES]
     verification = [unit for unit in units if unit['kind'] == 'verify']
     completed = sum(unit['receipt'] is not None for unit in extraction)
     errors = [unit for unit in units if unit['error_code']]
@@ -38,7 +38,8 @@ def source_row(db, source, version):
     awaiting_source = counts['pending'] if version['sha256'] is None else counts['unverified']
     counts['pending'] -= awaiting_source
     complete = version['complete_at'] is not None and pending_deliveries == 0
-    activity = ('Automated processing complete' if complete else 'Delivering approved facts to RockDB' if pending_deliveries else errors[0]['error_code'].replace('_', ' ') if errors else
+    activity = ('Automated processing complete' if complete else 'Delivering approved facts to RockDB' if pending_deliveries else
+                'Some pages need further interpretation; automatic retry is scheduled' if any(u['error_code'] == 'interpretation_not_verified' for u in errors) else errors[0]['error_code'].replace('_', ' ') if errors else
                 'Capturing source' if not version['capture_closed'] else 'Checking source meaning and relationships')
     progress = {
         'capture': {'state': 'complete' if version['capture_closed'] else 'capturing', 'pages': pages,
@@ -95,6 +96,27 @@ def fact_rows(db, version_id):
         WHERE f.version_id=%s AND NOT f.superseded ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id,)).fetchall()
 
 
+def page_interpretations(db, version_id):
+    rows = db.execute('''SELECT p.id,p.interpretation_recipe,
+        count(u.id) FILTER(WHERE u.receipt IS NULL) AS pending,
+        count(u.id) FILTER(WHERE u.receipt IS NULL AND u.kind='correct') AS repairing,
+        count(u.id) FILTER(WHERE u.receipt IS NULL AND u.kind='verify') AS verifying,
+        count(u.id) FILTER(WHERE u.receipt IS NULL AND u.error_code IS NOT NULL) AS issues,
+        min(u.retry_at) FILTER(WHERE u.receipt IS NULL) AS retry_at,
+        bool_or(u.receipt->'assessment'->>'accepted'='true') AS checked
+        FROM pages p LEFT JOIN units u ON u.version_id=p.version_id AND u.input->>'pageId'=p.id::text
+          AND (u.input->>'recipe'=p.interpretation_recipe OR u.kind='transcribe')
+          AND u.kind IN ('extract','correct','verify','transcribe')
+          AND NOT coalesce(u.receipt ? 'replacedByRecipe',false)
+        WHERE p.version_id=%s GROUP BY p.id''', (version_id,)).fetchall()
+    return {str(row['id']): {
+        'state': 'waiting' if row['issues'] else 'repairing' if row['repairing'] else
+                 'verifying' if row['verifying'] else 'processing' if row['pending'] else
+                 'complete' if row['checked'] else 'pending',
+        'pendingUnits': row['pending'], 'issueCount': row['issues'], 'retryAt': iso(row['retry_at'])}
+        for row in rows}
+
+
 def workspace(db, source_id, version_id=None):
     source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
     if not source:
@@ -104,6 +126,7 @@ def workspace(db, source_id, version_id=None):
     if not version:
         return None
     base = source_row(db, source, version)
+    interpretations = page_interpretations(db, version['id'])
     subjects = OrderedDict()
     facts = fact_rows(db, version['id'])
     entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
@@ -172,7 +195,8 @@ def workspace(db, source_id, version_id=None):
             'pages': [{'id': str(page['id']), 'pageNumber': page['number'], 'title': page['title'], 'text': page['text'],
                        'imageUrl': f"/api/workspace/v1/pages/{page['id']}/image" if page['image_blob'] else None,
                        'sourceUrl': page['url'], 'width': page['width'], 'height': page['height'],
-                       'presentation': (page['geometry'] or {}).get('presentation')} for page in pages],
+                       'presentation': (page['geometry'] or {}).get('presentation'),
+                       **({'interpretation': interpretations[str(page['id'])]} if str(page['id']) in interpretations else {})} for page in pages],
             'versions': [{'documentId': str(row['id']), 'capturedAt': iso(row['captured_at']), 'current': row['current'],
                           'approvedFacts': db.execute("SELECT count(*) AS n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND d.decision='approved'", (row['id'],)).fetchone()['n']} for row in versions],
             'feedback': [{'id': str(row['id']), 'prompt': row['prompt'], 'state': row['state'], 'summary': row['summary'],
