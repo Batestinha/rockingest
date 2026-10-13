@@ -17,8 +17,8 @@ def source_row(db, source, version):
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         WHERE f.version_id=%s AND NOT f.superseded''', (version['id'],)).fetchone()
     pages = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s', (version['id'],)).fetchone()['n']
-    capture = [unit for unit in units if unit['kind'] in ('page', 'capture')]
-    extraction = [unit for unit in units if unit['kind'] in ('extract', 'correct')]
+    capture = [unit for unit in units if unit['kind'] in ('page', 'capture', 'asset')]
+    extraction = [unit for unit in units if unit['kind'] in ('extract', 'correct', 'transcribe')]
     completed = sum(unit['receipt'] is not None for unit in extraction)
     errors = [unit for unit in units if unit['error_code']]
     pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')", (version['id'],)).fetchone()['n']
@@ -29,11 +29,11 @@ def source_row(db, source, version):
                 'Capturing source' if not version['capture_closed'] else 'Extracting cited facts')
     progress = {
         'capture': {'state': 'complete' if version['capture_closed'] else 'capturing', 'pages': pages,
-                    'totalPages': len(capture) if version['capture_closed'] or source['kind'] == 'file' else None,
-                    'discoveredPages': len(capture), 'bytesReceived': None},
+                    'totalPages': pages if version['capture_closed'] else len(capture) if source['kind'] == 'file' else None,
+                    'discoveredPages': max(pages, len(capture)), 'bytesReceived': None},
         'extraction': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
         'verification': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
-        'presentation': {'completed': pages, 'total': len(capture) if version['capture_closed'] else None},
+        'presentation': {'completed': pages, 'total': pages if version['capture_closed'] else None},
         'facts': {'ready': counts['pending'], 'awaitingVerification': awaiting_source, 'reviewed': counts['total'] - counts['pending'] - awaiting_source},
         'automatedComplete': complete, 'activity': activity, 'lastProgressAt': iso(version['updated_at']),
         'linkedSources': {'total': 0, 'complete': 0},

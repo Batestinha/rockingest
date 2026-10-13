@@ -205,6 +205,23 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('''SELECT w.status FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
                 JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s''', (other['id'],)).fetchone()['status'], 'ENQUEUED')
 
+    def test_due_retries_share_one_source_slot(self):
+        source = self.source()
+        with connect() as db:
+            first = db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s', (source['id'],)).fetchone()
+            second_id = add_unit(db, first['version_id'], 'capture', '/second', {'url': 'https://example.org/second'})
+        with patch('rockingest_engine.capture.fetch', side_effect=capture.CaptureError('website_rate_limited', 120)):
+            workflows.attempt_unit(str(first['id']), 0)
+            workflows.attempt_unit(second_id, 0)
+        for identifier in (str(first['id']), second_id):
+            with connect() as db:
+                row = db.execute('SELECT workflow_id FROM units WHERE id=%s', (identifier,)).fetchone()
+                self.assertEqual(db.execute('SELECT queue_name FROM dbos.workflow_status WHERE workflow_uuid=%s', (row['workflow_id'],)).fetchone()['queue_name'], 'control')
+            workflows.retry_once(identifier, 1)
+        with connect() as db:
+            self.assertEqual(db.execute('''SELECT count(*) AS n FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                WHERE u.version_id=%s AND w.queue_name='capture' AND w.status IN ('ENQUEUED','PENDING')''', (first['version_id'],)).fetchone()['n'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

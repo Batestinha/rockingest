@@ -205,18 +205,17 @@ def attempt_unit(unit_id, attempt):
     except Exception as error:
         # Record only an allowlisted code, never provider credentials or page text.
         code = str(getattr(error, 'code', getattr(error, 'error_code', str(error))))
-        if len(code) > 100 or not all(c.isalnum() or c == '_' for c in code):
+        if not code or not code[0].isalpha() or len(code) > 100 or not all(c.isalnum() or c == '_' for c in code):
             code = 'processing_error'
         delay = max(1, min(3600, int(getattr(error, 'retry_after', min(3600, 30 * 2 ** min(attempt, 7))))))
         with connect() as db:
             locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
-            key = f'unit:{unit_id}:{attempt + 1}'
+            key = f'retry:{unit_id}:{attempt + 1}'
             db.execute('''UPDATE units SET attempt=attempt+1,workflow_id=%s,error_code=%s,
                           retry_at=now()+make_interval(secs=>%s) WHERE id=%s''', (key, code, delay, unit_id))
-            enqueue(db, 'unit', key, [unit_id, attempt + 1],
-                    queue='extract' if unit['kind'] in ('extract', 'correct', 'transcribe') else 'capture', delay=delay)
+            enqueue(db, 'retry', key, [unit_id, attempt + 1], delay=delay)
             schedule_next(db, unit['version_id'])
         return {'waiting': code, 'retryAfter': delay}
 
@@ -224,6 +223,23 @@ def attempt_unit(unit_id, attempt):
 @DBOS.workflow(name='unit', max_recovery_attempts=None)
 def unit_workflow(unit_id: str, attempt: int):
     return attempt_unit(unit_id, attempt)
+
+
+@DBOS.step()
+def retry_once(unit_id, attempt):
+    with connect() as db:
+        unit = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
+        if unit['receipt'] is not None or unit['attempt'] != attempt or unit['workflow_id'] != f'retry:{unit_id}:{attempt}':
+            return
+        # Delayed retries return to source arbitration. They must not each
+        # enter the resource queue and crowd out other sources when due.
+        db.execute('UPDATE units SET workflow_id=NULL,retry_at=NULL WHERE id=%s', (unit_id,))
+        schedule_next(db, unit['version_id'])
+
+
+@DBOS.workflow(name='retry', max_recovery_attempts=None)
+def retry_workflow(unit_id: str, attempt: int):
+    retry_once(unit_id, attempt)
 
 
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
@@ -268,10 +284,10 @@ def maintain_once():
             ORDER BY u.ordinal LIMIT 100 FOR UPDATE OF u SKIP LOCKED''').fetchall()
         for unit in rows:
             attempt = unit['attempt'] + 1
-            key = f"unit:{unit['id']}:{attempt}"
+            key = f"retry:{unit['id']}:{attempt}"
             db.execute("UPDATE units SET attempt=%s,workflow_id=%s,error_code='worker_recovery',retry_at=now()+interval '30 seconds' WHERE id=%s",
                        (attempt, key, unit['id']))
-            enqueue(db, 'unit', key, [str(unit['id']), attempt], queue='extract' if unit['kind'] in ('extract','correct','transcribe') else 'capture', delay=30)
+            enqueue(db, 'retry', key, [str(unit['id']), attempt], delay=30)
         deliveries = db.execute('''SELECT d.* FROM deliveries d LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=d.workflow_id
             WHERE d.state NOT IN ('delivered','revoked') AND (w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED') OR w.workflow_uuid IS NULL)
             LIMIT 100 FOR UPDATE OF d SKIP LOCKED''').fetchall()
