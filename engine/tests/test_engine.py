@@ -10,7 +10,7 @@ from dbos import DBOS
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import blobs, capture, extract, semantics, intake, review, views, workflows, delivery
-from rockingest_engine.db import APP, connect, database_url, migrate, uid, add_unit, schedule_next, digest
+from rockingest_engine.db import APP, connect, database_url, migrate, uid, add_unit, schedule_next, digest, canonical
 
 ACTOR = '11f039ef-2578-436c-8794-9ce3ce8d2657'
 
@@ -118,6 +118,44 @@ class PersistenceTests(unittest.TestCase):
         with connect() as db:
             self.assertEqual(db.execute('SELECT count(*) AS n FROM facts WHERE version_id=%s',(prior['version_id'],)).fetchone()['n'],before)
 
+    def test_visual_identity_conflict_cannot_pass_even_if_a_model_would_accept_it(self):
+        source,fact=self.ready_fact()
+        raw=interpretation();raw['entities'][0]['name']='Moedinhas 7A+'
+        with connect() as db:
+            identifier=add_unit(db,fact['version_id'],'verify',uid(),{'pageId':str(fact['page_id']),
+                'candidateBlob':blobs.put(canonical(raw)),'evidenceScope':'photo',
+                'visualBounds':dict(x=0,y=0,width=1,height=1)})
+        with patch('rockingest_engine.semantics.review',side_effect=AssertionError('identity conflict needs repair before model verification')):
+            workflows.attempt_unit(identifier,0)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM facts WHERE unit_id=%s',(identifier,)).fetchone()['n'],0)
+            result=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
+            self.assertFalse(result['assessment']['accepted'])
+            self.assertIn('source_identity_conflict',result['assessment']['issues'][0])
+
+    def test_previously_accepted_duplicate_visual_identity_is_repaired_without_erasing_receipts(self):
+        source,fact=self.ready_fact()
+        raw=interpretation();raw['entities'][0]['name']='Moedinhas 7A+'
+        with connect() as db:
+            page=db.execute('SELECT * FROM pages WHERE id=%s',(fact['page_id'],)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()
+            identifier=add_unit(db,fact['version_id'],'verify',uid(),{'pageId':str(fact['page_id']),
+                'candidateBlob':blobs.put(canonical(raw)),'evidenceScope':'photo',
+                'visualBounds':dict(x=0,y=0,width=1,height=1)})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            workflows.commit_result(db,unit,source,version,{'assessment':{'accepted':True,'issues':[]},
+                **semantics.compile_graph(raw,page,identifier)})
+            receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
+            workflows.repair_visual_identities(db)
+            workflows.repair_visual_identities(db)
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt'],receipt)
+            affected=db.execute('SELECT id,ready,superseded FROM facts WHERE unit_id=%s',(identifier,)).fetchall()
+            self.assertTrue(affected)
+            self.assertTrue(all(not f['ready'] and not f['superseded'] for f in affected))
+            self.assertTrue(db.execute('SELECT ready FROM facts WHERE id=%s',(fact['id'],)).fetchone()['ready'])
+            repair=db.execute("SELECT input FROM units WHERE kind='correct' AND input_key=%s",('repair:'+identifier,)).fetchall()
+            self.assertEqual(len(repair),1)
+            self.assertEqual(set(repair[0]['input']['targetIds']),{str(f['id']) for f in affected})
     def test_image_with_no_text_is_interpreted_and_empty_page_is_not_shown_as_complete(self):
         source = self.source()
         with connect() as db:

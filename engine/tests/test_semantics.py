@@ -32,6 +32,21 @@ def boulder_s():
 
 
 class MeaningTests(unittest.TestCase):
+    def test_photo_cannot_duplicate_an_area_by_including_its_column_heading(self):
+        target=page(3)
+        quote=target['text'][target['text'].index('3. Alicate'):target['text'].index('4. travessia')].strip()
+        raw={'entities':[entity('area','area','BAÍA DO MEXILHOEIRO','',None,'AREA BAÍA DO MEXILHOEIRO',1),
+            entity('c','boulder','Boulder C','C','area','Boulder C',3),
+            entity('alicate','problem','Alicate de Crimpar','3','c',quote,3)]}
+        established=semantics.compile_graph(raw,target,uid(),[page(1)])['entities']
+        self.assertEqual(semantics.identity_conflicts({'entities':established},established),[])
+        raw['entities'][0]['name']='AREA BAÍA DO MEXILHOEIRO'
+        wrong=semantics.compile_graph(raw,target,uid(),[page(1)])
+        issues=semantics.identity_conflicts(wrong,established)
+        self.assertEqual(len(issues),3,'the incorrect root would duplicate the boulder and climb too')
+        self.assertIn("name='BAÍA DO MEXILHOEIRO'",issues[0])
+        self.assertNotEqual(wrong['entities'][2]['key'],established[2]['key'])
+
     def test_visual_tiles_preserve_climbs_and_parent_identity_across_a_half_pixel_boundary(self):
         source={**page(12),'image_blob':'a'*64}
         raw=boulder_s()

@@ -7,7 +7,7 @@ from dbos import DBOS
 from psycopg.types.json import Jsonb
 
 from . import blobs, capture, extract, locations, semantics
-from .db import connect, canonical, digest, uid, stable_id, add_unit, enqueue, schedule_next
+from .db import connect, canonical, digest, uid, stable_id, add_unit, enqueue, schedule_next, audit
 
 
 def pdf_link(db, source_id, version_id, url, label, referrer):
@@ -135,6 +135,52 @@ def register_page(db, unit, result):
     return page_id
 
 
+def established_text_identities(db, version_id):
+    return db.execute('''SELECT e.key,e.kind,e.name,e.source_label AS label,e.identity_path AS path,e.citation
+        FROM entities e WHERE e.version_id=%s AND EXISTS(
+            SELECT 1 FROM facts f JOIN units u ON u.id=f.unit_id WHERE f.subject_key=e.key
+            AND f.ready AND NOT f.superseded AND NOT f.removed
+            AND coalesce(u.input->>'evidenceScope','') NOT IN ('photo','image') AND NOT (u.input ? 'visualBounds'))
+        ORDER BY e.key''',(version_id,)).fetchall()
+
+
+def repair_visual_identities(db):
+    """Recheck earlier visual identities when the guide's text becomes ready."""
+    import json
+    versions=db.execute('''SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND s.retired_at IS NULL AND EXISTS(SELECT 1 FROM units u
+            WHERE u.version_id=v.id AND u.kind='verify' AND u.input ? 'visualBounds'
+            AND u.receipt->'assessment'->>'accepted'='true') ORDER BY v.id LIMIT 30''').fetchall()
+    for version in versions:
+        established=established_text_identities(db,version['id'])
+        if not established:
+            continue
+        anchor_hash=digest(established)
+        units=db.execute('''SELECT u.* FROM units u WHERE u.version_id=%s AND u.kind='verify'
+            AND u.input ? 'visualBounds' AND NOT (u.input ? 'feedbackId')
+            AND u.receipt->'assessment'->>'accepted'='true'
+            AND u.receipt->>'identityAnchorsSha256' IS DISTINCT FROM %s
+            AND EXISTS(SELECT 1 FROM facts f WHERE f.unit_id=u.id AND f.ready AND NOT f.superseded)
+            AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.action='visual_identity_checked' AND a.resource_id=u.id
+                AND a.details->>'anchorsSha256'=%s) ORDER BY u.ordinal LIMIT 30''',
+            (version['id'],anchor_hash,anchor_hash)).fetchall()
+        for unit in units:
+            page=db.execute('SELECT * FROM pages WHERE id=%s',(unit['input']['pageId'],)).fetchone()
+            raw=json.loads(blobs.read(unit['input']['candidateBlob']))
+            compiled=semantics.compile_graph(raw,page,str(unit['id']),unit['input'].get('context',[]))
+            issues=semantics.identity_conflicts(compiled,established)
+            targets=[]
+            if issues:
+                targets=[str(f['id']) for f in db.execute('''SELECT f.id FROM facts f WHERE f.unit_id=%s
+                    AND NOT f.superseded AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)''',
+                    (unit['id'],)).fetchall()]
+                if targets:
+                    db.execute('UPDATE facts SET ready=false WHERE id=ANY(%s::uuid[])',(targets,))
+                    schedule_repair(db,unit,{**unit['input'],'targetIds':targets,'repairRound':0,'repairCandidates':[]},issues)
+                    schedule_next(db,unit['version_id'])
+            audit(db,None,'visual_identity_checked',unit['id'],{'anchorsSha256':anchor_hash,'issues':issues,'repairTargets':targets})
+
+
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
     if kind in ('capture', 'download'):
@@ -178,6 +224,7 @@ def perform(unit, source, version):
         with connect() as db:
             page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
             settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+            established=established_text_identities(db,unit['version_id']) if data.get('visualBounds') and not data.get('feedbackId') else []
         if settings is None:
             raise RuntimeError('provider_configuration_unavailable')
         if settings['paused']:
@@ -186,12 +233,22 @@ def perform(unit, source, version):
             return extract.transcribe(unit, page, settings)
         if kind == 'verify':
             import json
+            try:
+                compiled=semantics.compile_graph(json.loads(blobs.read(data['candidateBlob'])),page,str(unit['id']),
+                    data.get('context',[]),overview=bool(data.get('overviewPolicy')))
+            except (ValueError,__import__('jsonschema').ValidationError) as error:
+                return {'assessment':{'accepted':False,'issues':[str(error) if isinstance(error,ValueError) else 'extraction_schema_invalid']},
+                        'check':'source_evidence_structure'}
+            issues=semantics.identity_conflicts(compiled,established)
+            if issues:
+                return {'assessment':{'accepted':False,'issues':issues},'check':'source_identity_consistency'}
             response = semantics.review(unit, page, settings)
             result = {'assessment': response['output'], 'provider': response['provider'],
                       'responseBlob': blobs.put(canonical(response['output']))}
+            if data.get('visualBounds'):
+                result['identityAnchorsSha256']=digest(established)
             if response['output']['accepted']:
-                result.update(semantics.compile_graph(json.loads(blobs.read(data['candidateBlob'])), page,
-                                                       str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy'))))
+                result.update(compiled)
             return result
         if kind == 'correct' and data.get('visualBounds') and not data.get('targetIds'):
             import json
@@ -207,7 +264,10 @@ def perform(unit, source, version):
         response = semantics.request(unit, page, settings)
         candidate = blobs.put(canonical(response['output']))
         try:
-            semantics.compile_graph(response['output'], page, str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy')))
+            compiled=semantics.compile_graph(response['output'], page, str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy')))
+            issues=semantics.identity_conflicts(compiled,established)
+            if issues:
+                return {'candidateBlob':candidate,'provider':response['provider'],'issues':issues}
             if data.get('visualBounds') and not data.get('targetIds'):
                 scoped, removed = semantics.scope_visual_candidate(response['output'], page['number'], data['visualBounds'])
                 if removed:
@@ -494,6 +554,7 @@ def monitor_workflow(source_id: str, number: int):
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
+        repair_visual_identities(db)
         from .web_evidence import schedule as schedule_web
         web_pages=db.execute('''SELECT p.* FROM pages p JOIN units capture ON capture.id=p.unit_id
             JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id

@@ -330,6 +330,31 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
     return {'entities': list(entities.values()), 'facts': facts}
 
 
+def identity_conflicts(compiled, established):
+    """A visual interpretation must reuse an unambiguous, already cited entry.
+
+    This checks source identities, not canonical Catalog data. Ambiguous repeated
+    entries remain for semantic review; exact citations never justify a second
+    area merely because a model included a column heading in its name.
+    """
+    def anchor(entity):
+        cite=entity['citation']
+        return entity['kind'],cite['pageId'],normalize(cite['sourceText'])
+    anchors={}
+    for entity in established:
+        anchors.setdefault(anchor(entity),{})[entity['key']]=entity
+    issues=[]
+    for entity in compiled['entities']:
+        matches=anchors.get(anchor(entity),{})
+        if len(matches)==1 and entity['key'] not in matches:
+            expected=next(iter(matches.values()))
+            issues.append(f"source_identity_conflict: the same cited entry on page {entity['citation']['pageNumber']} "
+                f"already identifies {expected['kind']} name={expected['name']!r}, label={expected['label']!r}, "
+                f"path={expected['path']!r}. Reuse that source name, printed label and parent chain; "
+                "do not create a duplicate identity or include an attribute heading in its name.")
+    return issues
+
+
 def scope_visual_candidate(raw, page_number, bounds):
     """Assign image facts to their tile without changing source interpretation.
 
