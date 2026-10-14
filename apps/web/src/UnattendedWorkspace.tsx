@@ -250,7 +250,17 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   };
   const editFact=(subject:ReviewSubject,fact:ReviewFact)=>{setEdit({subject,fact});setActiveRow(subject.key);setActive(fact.key);setDraft(structuredClone(fact.value));};
   const changePage=(key:string)=>{setPageKey(key);setActiveRow(undefined);setActive(undefined);setDetailOpen(false);};
+  const openReference=(key:string)=>{
+    const target=data?.subjects.find(subject=>subject.key===key);
+    const fact=target?.facts.find(item=>item.field==='description')??target?.facts.find(item=>item.field==='grade')??target?.facts[0];
+    const destination=fact&&groups.find(item=>item.subjects.some(subject=>subject.key===key&&subject.facts.some(candidate=>candidate.key===fact.key)));
+    if(!target||!fact||!destination)return;
+    setQ('');setSection('all');setNeedsReview(false);setPageKey(destination.key);setActiveRow(key);setActive(fact.key);
+    setExpanded(current=>new Set([...current,key]));
+    requestAnimationFrame(()=>factList.current?.querySelector(`[data-row-number="${target.rowNumber}"]`)?.scrollIntoView({block:'nearest'}));
+  };
   const rowProps=data?{workspace:data,selected,activeRow:activeSubject?.key,activeFact:active,busy,canReview:access.review&&!historical,reviewable,onSelect:toggle,onFocus:focusRow,onEdit:editFact,
+    onReference:openReference,
     expanded,onExpand:(key:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;})}:undefined;
   const pageNavigation=<nav className="source-page-navigation" aria-label={t('Source pages')}>
     <Button disabled={groupIndex<=0||Boolean(reject)} onClick={()=>changePage(groups[groupIndex-1]!.key)}>{t('Previous page')}</Button>

@@ -142,3 +142,10 @@ INSERT INTO engine_schema(version) VALUES(2) ON CONFLICT DO NOTHING;
 ALTER TABLE facts DROP CONSTRAINT IF EXISTS facts_unit_id_subject_key_field_key;
 CREATE UNIQUE INDEX IF NOT EXISTS facts_unit_fingerprint ON facts(unit_id,fact_sha256);
 INSERT INTO engine_schema(version) VALUES(3) ON CONFLICT DO NOTHING;
+
+-- Derived website evidence augments a capture; original HTML, image bytes,
+-- previous citations and source manifest hashes are never overwritten.
+ALTER TABLE pages ADD COLUMN IF NOT EXISTS web_evidence jsonb;
+ALTER TABLE pages ADD COLUMN IF NOT EXISTS container_page_id uuid REFERENCES pages(id);
+CREATE INDEX IF NOT EXISTS pages_container ON pages(container_page_id);
+INSERT INTO engine_schema(version) VALUES(4) ON CONFLICT DO NOTHING;

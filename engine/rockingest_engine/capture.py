@@ -159,8 +159,12 @@ def html_page(data, url):
             assets.append({'url': target, 'title': element.get('alt') or 'Captured image', 'referrer': url})
     for element in soup.select('script,style,noscript,template,svg'):
         element.decompose()
-    text = '\n'.join(line.strip() for line in soup.get_text('\n').splitlines() if line.strip())
-    return {'title': title[:500], 'text': text, 'links': sorted(set(links)), 'pdfs': pdfs, 'assets': assets}
+    from .web_evidence import normalized
+    extracted, _, displayed = normalized(data, url)
+    # These are components of the constructed page, not independent documents.
+    assets = [{'url': target, 'title': 'Captured image', 'referrer': url, 'componentOnly': True}
+              for target in displayed]
+    return {'title': title[:500], 'text': extracted.normalized_text, 'links': sorted(set(links)), 'pdfs': pdfs, 'assets': assets}
 
 
 DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -218,8 +222,9 @@ def file_info(blob, media):
     raise CaptureError('unsupported_file_format', 3600)
 
 
-def render_page(blob, media, number):
+def render_page(blob, media, number, *, recognize_text=True):
     layers = []
+    regions = None
     if media == DOCX:
         return {'text': docx_pages(blob)[0][number - 1]}
     if media == 'application/pdf':
@@ -234,6 +239,7 @@ def render_page(blob, media, number):
                 with closing(page.get_textpage()) as textpage:
                     text = textpage.get_text_range()
                     layers.append(locations.native(page, textpage, image.width, image.height))
+                regions = locations.image_regions(page)
     else:
         with Image.open(blobs.path(blob)) as source:
             source.seek(number - 1)
@@ -243,7 +249,7 @@ def render_page(blob, media, number):
     output = io.BytesIO()
     image.save(output, format='PNG')
     image_blob = blobs.put(output.getvalue())
-    if len(text.strip()) < 40:
+    if recognize_text and len(text.strip()) < 40:
         # A blank page is valid evidence. Nonblank images without readable OCR
         # receive a durable vision transcription before extraction.
         layer = locations.ocr(image_blob, image.width, image.height)
@@ -251,6 +257,6 @@ def render_page(blob, media, number):
         text = layer['text'] if len(layer['text'].strip()) > len(text.strip()) else text
     blank = max(ImageStat.Stat(image.convert('L').resize((256, 256))).stddev) < 1.0
     return {'text': text, 'image_blob': image_blob,
-            'geometry': locations.geometry(layers, image_blob),
+            'geometry': {**locations.geometry(layers, image_blob), **({'imageRegions': regions} if regions is not None else {})},
             'width': image.width, 'height': image.height, 'blank': blank,
-            'needs_transcription': not blank and len(text.strip()) < 12}
+            'needs_transcription': recognize_text and not blank and len(text.strip()) < 12}

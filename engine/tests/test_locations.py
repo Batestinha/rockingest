@@ -8,21 +8,38 @@ from PIL import Image
 from rockingest_engine import blobs, capture, locations
 
 
-def pdf_fixture(rotation=0):
+def pdf_fixture(rotation=0, photo=False):
     content = b'BT /F1 18 Tf 1 0 0 1 45 120 Tm (Moedinhas 7A+) Tj ET'
+    if photo:
+        content+=b' q 80 0 0 50 70 40 cm /Im1 Do Q'
+    image_resource=' /XObject << /Im1 6 0 R >>' if photo else ''
     objects = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-               f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 340 250] /CropBox [10 20 310 220] /Rotate {rotation} /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>'.encode(),
+               f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 340 250] /CropBox [10 20 310 220] /Rotate {rotation} /Resources << /Font << /F1 4 0 R >>{image_resource} >> /Contents 5 0 R >>'.encode(),
                b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
                b'<< /Length '+str(len(content)).encode()+b' >>\nstream\n'+content+b'\nendstream']
+    if photo:
+        image=io.BytesIO();Image.new('RGB',(80,50),'red').save(image,format='JPEG');data=image.getvalue()
+        objects.append(f'<< /Type /XObject /Subtype /Image /Width 80 /Height 50 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {len(data)} >>\nstream\n'.encode()+data+b'\nendstream')
     result = b'%PDF-1.7\n'; offsets = [0]
     for number, obj in enumerate(objects, 1):
         offsets.append(len(result)); result += f'{number} 0 obj\n'.encode()+obj+b'\nendobj\n'
     xref = len(result)
-    result += b'xref\n0 6\n0000000000 65535 f \n'+b''.join(f'{n:010d} 00000 n \n'.encode() for n in offsets[1:])
-    return result+f'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n{xref}\n%%EOF'.encode()
+    result += f'xref\n0 {len(objects)+1}\n0000000000 65535 f \n'.encode()+b''.join(f'{n:010d} 00000 n \n'.encode() for n in offsets[1:])
+    return result+f'trailer\n<< /Root 1 0 R /Size {len(objects)+1} >>\nstartxref\n{xref}\n%%EOF'.encode()
 
 
 class LocationTests(unittest.TestCase):
+    def test_photo_regions_follow_actual_pdf_pixels_through_crops_and_rotations(self):
+        for rotation in (0,90,180,270):
+            with self.subTest(rotation=rotation):
+                page=capture.render_page(blobs.put(pdf_fixture(rotation,photo=True)),'application/pdf',1)
+                self.assertEqual(len(page['geometry']['imageRegions']),1)
+                region=page['geometry']['imageRegions'][0]
+                with Image.open(blobs.path(page['image_blob'])) as image:
+                    x=(region['x']+region['width']/2)*image.width;y=(region['y']+region['height']/2)*image.height
+                    red,green,blue=image.convert('RGB').getpixel((int(x),int(y)))
+                    self.assertGreater(red,200);self.assertLess(green,30);self.assertLess(blue,30)
+
     def test_provider_detail_uses_only_the_requested_source_region(self):
         from rockingest_engine.provider import evidence_images
         original=Image.new('RGB',(800,600),'white')

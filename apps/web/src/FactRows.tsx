@@ -8,15 +8,18 @@ import {t} from './i18n.js';
 type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.Key[];activeRow?:string|undefined;activeFact?:string|undefined;
   busy:boolean;canReview:boolean;reviewable:(fact:ReviewFact)=>boolean;onSelect:(keys:string[],checked:boolean)=>void;
   onFocus:(subject:SourceFactSubject,fact?:ReviewFact)=>void;onEdit:(subject:SourceFactSubject,fact:ReviewFact)=>void;
+  onReference?:((subjectKey:string)=>void)|undefined;
   expanded:Set<string>;onExpand:(key:string)=>void;detail?:boolean};
 
-function FactText({fact}:{fact:ReviewFact}){
+function FactText({fact,onReference}:{fact:ReviewFact;onReference?:((key:string)=>void)|undefined}){
   const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
   const long=text.length>180||text.split('\n').length>3;
   return <div className="fact-readable-value">
     <div className={long&&!expanded?'fact-preview':''}>{fact.value!==null&&typeof fact.value==='object'&&!Array.isArray(fact.value)&&!('subjectKey' in fact.value)?
       <dl>{Object.entries(fact.value as Record<string,unknown>).map(([key,value])=><div key={key}><dt>{fieldLabel(key)}</dt><dd>{valueText(value)}</dd></div>)}</dl>:
-      Array.isArray(fact.value)?<ul>{fact.value.map((value,index)=><li key={index}>{valueText(value)}</li>)}</ul>:text}</div>
+      Array.isArray(fact.value)?<ul>{fact.value.map((value,index)=><li key={index}>{valueText(value)}</li>)}</ul>:
+      fact.field==='climb_reference'&&onReference&&fact.value!==null&&typeof fact.value==='object'&&'subjectKey' in fact.value?
+        <Button type="link" onClick={event=>{event.stopPropagation();onReference(String((fact.value as {subjectKey:unknown}).subjectKey));}}>{text}</Button>:text}</div>
     {long?<Button type="link" size="small" aria-expanded={expanded} onClick={event=>{event.stopPropagation();setExpanded(!expanded);}}>{t(expanded?'Show less':'Read more')}</Button>:null}
   </div>;
 }
@@ -33,7 +36,7 @@ export function FactRows(props:Props){
           <span className="fact-reference">{reference}</span>{t(factFieldLabel(fact))}</Button>
       </div>
       <div role="button" tabIndex={0} aria-label={t('Show value and evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}
-        onKeyDown={event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();onFocus(subject,fact);}}}><FactText fact={fact}/></div>
+        onKeyDown={event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();onFocus(subject,fact);}}}><FactText fact={fact} onReference={props.onReference}/></div>
       <div className="fact-state">
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
         {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>

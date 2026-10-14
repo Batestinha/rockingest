@@ -28,7 +28,10 @@ def source_row(db, source, version):
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         WHERE f.version_id=%s AND NOT f.superseded''', (version['id'],)).fetchone()
     pages = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s', (version['id'],)).fetchone()['n']
-    presented = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s AND (image_blob IS NULL OR geometry IS NOT NULL)', (version['id'],)).fetchone()['n']
+    presentation = db.execute('''SELECT count(*) AS total,count(*) FILTER(WHERE
+        (u.kind<>'capture' OR p.web_evidence IS NOT NULL) AND (p.image_blob IS NULL OR p.geometry IS NOT NULL)) AS completed
+        FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.version_id=%s AND p.container_page_id IS NULL''',
+        (version['id'],)).fetchone()
     capture = [unit for unit in units if unit['kind'] in ('page', 'capture', 'asset')]
     extraction = [unit for unit in units if unit['kind'] == 'transcribe' or unit['kind'] in ('extract', 'correct') and unit['recipe'] in COMPATIBLE_RECIPES]
     verification = [unit for unit in units if unit['kind'] == 'verify']
@@ -47,7 +50,7 @@ def source_row(db, source, version):
                     'discoveredPages': max(pages, len(capture)), 'bytesReceived': None},
         'extraction': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
         'verification': {'completed': sum(unit['receipt'] is not None for unit in verification), 'total': len(verification) if complete else None},
-        'presentation': {'completed': presented, 'total': pages if version['capture_closed'] else None},
+        'presentation': {'completed': presentation['completed'], 'total': presentation['total'] if version['capture_closed'] else None},
         'facts': {'ready': counts['pending'], 'awaitingVerification': awaiting_source, 'reviewed': counts['total'] - counts['pending'] - awaiting_source},
         'automatedComplete': complete, 'activity': activity, 'lastProgressAt': iso(version['updated_at']),
         'linkedSources': {'total': 0, 'complete': 0},
@@ -105,8 +108,8 @@ def page_interpretations(db, version_id):
         min(u.retry_at) FILTER(WHERE u.receipt IS NULL) AS retry_at,
         bool_or(u.receipt->'assessment'->>'accepted'='true') AS checked
         FROM pages p LEFT JOIN units u ON u.version_id=p.version_id AND u.input->>'pageId'=p.id::text
-          AND (u.input->>'recipe'=p.interpretation_recipe OR u.kind='transcribe')
-          AND u.kind IN ('extract','correct','verify','transcribe')
+          AND (u.input->>'recipe'=p.interpretation_recipe OR u.kind IN ('transcribe','render_web','image_regions'))
+          AND u.kind IN ('extract','correct','verify','transcribe','render_web','image_regions')
           AND NOT coalesce(u.receipt ? 'replacedByRecipe',false)
         WHERE p.version_id=%s GROUP BY p.id''', (version_id,)).fetchall()
     return {str(row['id']): {
@@ -133,8 +136,13 @@ def workspace(db, source_id, version_id=None):
     cited_ids = {str(fact['page_id']) for fact in facts}
     cited_ids.update(c['pageId'] for fact in facts for c in fact['citation']['locator'].get('contextCitations', []))
     cited_ids.update(e['citation']['pageId'] for e in entities.values())
-    pages = db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry FROM pages WHERE version_id=%s OR id=ANY(%s::uuid[]) ORDER BY number',
+    pages = db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence FROM pages WHERE version_id=%s OR id=ANY(%s::uuid[]) ORDER BY number',
                        (version['id'], list(cited_ids))).fetchall()
+    missing_containers={p['container_page_id'] for p in pages if p['container_page_id']} - {p['id'] for p in pages}
+    if missing_containers:
+        pages+=db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence FROM pages WHERE id=ANY(%s::uuid[])',
+                          (list(missing_containers),)).fetchall()
+        pages.sort(key=lambda p:p['number'])
     by_id = {str(page['id']): page for page in pages}
     for fact in facts:
         key = fact['subject_key']
@@ -179,12 +187,14 @@ def workspace(db, source_id, version_id=None):
                      if row['citation']['locator'].get('sourceField')}
     groups = {}
     if source['kind'] == 'web':
-        groups = {str(page['id']): {'key': str(page['id']), 'title': page['title'], 'pageIds': [str(page['id'])], 'order': page['number']} for page in pages}
+        groups = {str(page['id']): {'key': str(page['id']), 'title': page['title'], 'pageIds': [str(page['id'])], 'order': page['number']}
+                  for page in pages if page['container_page_id'] is None}
         for subject in ordered_subjects:
             locations = sorted(subject['facts'], key=lambda fact: fact['citation']['pageNumber'])
             if not locations:
                 continue
-            subject['groupKey'] = locations[0]['citation']['pageId']
+            origin=by_id[locations[0]['citation']['pageId']]
+            subject['groupKey'] = str(origin['container_page_id'] or origin['id'])
             group = groups[subject['groupKey']]
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     return {**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},

@@ -31,6 +31,18 @@ export function withSubjectAncestors(subjects:SourceFactSubject[],all:SourceFact
 }
 export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:string;pageIds:string[];pageNumbers:number[];subjects:SourceFactSubject[]}[]{
   if(workspace.subjects.some(subject=>subject.parentKey!==undefined)){
+    if(workspace.reviewGroups?.length){
+      // A constructed website page owns its text and captured image components.
+      // Keep its membership explicit instead of flattening it back into assets.
+      return [...workspace.reviewGroups].sort((a,b)=>a.order-b.order).map(group=>{
+        const ids=new Set(group.pageIds);
+        const pageSubjects=workspace.subjects.map(subject=>({...subject,facts:subject.facts.filter(fact=>ids.has(fact.citation.pageId))}));
+        const subjects=withSubjectAncestors(pageSubjects.filter(subject=>subject.facts.length>0),pageSubjects);
+        const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>fact.supportingCitations?.map(cite=>cite.pageId)??[]));
+        return {key:group.key,title:group.title,pageIds:[...new Set([...group.pageIds,...context])],
+          pageNumbers:group.pageIds.map(id=>workspace.pages.find(p=>p.id===id)?.pageNumber).filter((n):n is number=>n!==undefined),subjects};
+      });
+    }
     // An overview can refer to climbs detailed much later in the guide. Keep
     // those pages separate, with only this page's facts and ancestor context.
     return [...workspace.pages].sort((a,b)=>a.pageNumber-b.pageNumber).map(page=>{

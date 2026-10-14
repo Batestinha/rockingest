@@ -70,6 +70,25 @@ def native(page, textpage, width, height):
     return {'text': text, 'spans': spans}
 
 
+def image_regions(page):
+    """Locate embedded photos/maps in the original rendered PDF coordinates."""
+    left,bottom,right,top=page.get_bbox();w,h=right-left,top-bottom
+    result=[]
+    for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE]):
+        points=list(obj.get_quad_points())
+        parent=obj.container
+        while parent is not None:
+            a,b,c,d,e,f=parent.get_matrix().get()
+            points=[(a*x+c*y+e,b*x+d*y+f) for x,y in points]
+            parent=parent.container
+        bounds=box([((x-left)/w,(top-y)/h) for x,y in points])
+        if bounds:
+            bounds=rotate(bounds,page.get_rotation())
+            if bounds['width']*bounds['height']>=.01 and bounds not in result:
+                result.append(bounds)
+    return result
+
+
 def ocr(image_blob, width, height):
     completed = subprocess.run(['tesseract', str(blobs.path(image_blob)), 'stdout', '-l', 'eng+por', 'tsv'],
                                capture_output=True, timeout=90, check=True, text=True)

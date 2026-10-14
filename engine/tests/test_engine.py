@@ -226,6 +226,9 @@ class PersistenceTests(unittest.TestCase):
         with patch('rockingest_engine.capture.fetch', return_value={'url': source['url'], 'data': b'<p>Moedinhas 7A+</p>', 'media': 'text/html'}):
             workflows.attempt_unit(str(unit['id']), 0)
         with connect() as db:
+            presentation=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
+        workflows.attempt_unit(str(presentation['id']),0)
+        with connect() as db:
             extraction = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='extract'", (unit['version_id'],)).fetchone()
         with patch('rockingest_engine.semantics.request', return_value={'output': interpretation(), 'provider': {'fixture': True}}):
             workflows.attempt_unit(str(extraction['id']), 0)
@@ -236,6 +239,78 @@ class PersistenceTests(unittest.TestCase):
             fact = db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade'", (unit['version_id'],)).fetchone()
         self.assertIsNotNone(fact)
         return source, fact
+
+    def test_webpage_waits_for_images_then_interprets_one_coherent_presentation(self):
+        import io
+        from PIL import Image
+        source=self.source()
+        html=b'<main><h1>Boulder C</h1><img src="photo.png"><table><tr><td>3</td><td>Alicate de Crimpar</td><td>6c+</td></tr></table><a href="guide.pdf">Guide</a></main>'
+        with connect() as db:
+            unit=db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s',(source['id'],)).fetchone()
+        with patch('rockingest_engine.capture.fetch',return_value={'url':source['url'],'data':html,'media':'text/html'}):
+            workflows.attempt_unit(str(unit['id']),0)
+        with connect() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='extract'",(unit['version_id'],)).fetchone())
+            renderer=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
+            self.assertIsNone(renderer['workflow_id'])
+            asset=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='asset'",(unit['version_id'],)).fetchone()
+            page=db.execute('SELECT * FROM pages WHERE unit_id=%s',(unit['id'],)).fetchone()
+            self.assertEqual(views.workspace(db,source['id'])['subjects'],[])
+        image=io.BytesIO();Image.new('RGB',(400,250),'blue').save(image,format='PNG')
+        with patch('rockingest_engine.capture.fetch',return_value={'url':asset['input']['url'],'data':image.getvalue(),'media':'image/png'}):
+            workflows.attempt_unit(str(asset['id']),0)
+        workflows.attempt_unit(str(renderer['id']),0)
+        with connect() as db:
+            updated=db.execute('SELECT * FROM pages WHERE id=%s',(page['id'],)).fetchone()
+            self.assertEqual((updated['sha256'],updated['blob'],updated['text']),(page['sha256'],page['blob'],page['text']))
+            self.assertIsNotNone(updated['image_blob'])
+            self.assertEqual(len(updated['web_evidence']['imageRegions']),1)
+            work=db.execute("SELECT input FROM units WHERE version_id=%s AND kind='extract'",(unit['version_id'],)).fetchall()
+            self.assertEqual({u['input']['evidenceScope'] for u in work},{'text','image'})
+            self.assertEqual({u['input']['pageId'] for u in work},{str(page['id'])})
+            self.assertEqual(len(views.workspace(db,source['id'])['reviewGroups']),1)
+            self.assertEqual(db.execute('SELECT decision FROM discovered_pdfs WHERE source_id=%s',(source['id'],)).fetchone()['decision'],'pending')
+            self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='download'",(unit['version_id'],)).fetchone())
+        from rockingest_engine.locations import locate
+        boxes=locate({'sourceText':'Alicate de Crimpar'},updated)['boxes']
+        self.assertEqual(len(boxes),1)
+        photo=updated['web_evidence']['imageRegions'][0]['boundingBox']
+        self.assertGreater(boxes[0]['y'],photo['y']+photo['height'])
+
+    def test_text_rich_pdf_also_schedules_photo_interpretation(self):
+        from test_semantics import page as fixture
+        source=self.source()
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s',(source['id'],)).fetchone()
+            db.execute("UPDATE versions SET media_type='application/pdf',capture_closed=true WHERE id=%s",(version['id'],))
+            identifier=add_unit(db,version['id'],'page','3',{'number':3})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            bounds=dict(x=.1,y=.72,width=.4,height=.23)
+            page_id=workflows.register_page(db,unit,{'text':fixture(3)['text'],'blob':'a'*64,'image_blob':'b'*64,
+                                                   'geometry':{'imageRegions':[bounds]}})
+            photo=db.execute("SELECT input FROM units WHERE input->>'pageId'=%s AND input->>'evidenceScope'='photo'",(page_id,)).fetchone()
+            self.assertEqual(photo['input']['visualBounds'],bounds)
+            self.assertTrue(photo['input']['visualDetail'])
+            self.assertEqual(photo['input']['text'],'')
+
+    def test_pdf_in_an_image_slot_remains_a_choice_and_does_not_block_the_webpage(self):
+        source=self.source()
+        with connect() as db:
+            unit=db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s',(source['id'],)).fetchone()
+        with patch('rockingest_engine.capture.fetch',return_value={'url':source['url'],'data':b'<main><h1>Climbing area</h1><img src="opaque" alt="Topo guide"></main>','media':'text/html'}):
+            workflows.attempt_unit(str(unit['id']),0)
+        with connect() as db:
+            asset=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='asset'",(unit['version_id'],)).fetchone()
+            renderer=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
+        with patch('rockingest_engine.capture.fetch',return_value={'pdf':'https://example.org/guide.pdf'}):
+            workflows.attempt_unit(str(asset['id']),0)
+        workflows.attempt_unit(str(renderer['id']),0)
+        with connect() as db:
+            page=db.execute('SELECT * FROM pages WHERE unit_id=%s',(unit['id'],)).fetchone()
+            self.assertIsNotNone(page['image_blob'])
+            self.assertEqual(page['web_evidence']['omissions'][0]['reason'],'pdf_choice')
+            self.assertEqual(db.execute('SELECT decision FROM discovered_pdfs WHERE source_id=%s',(source['id'],)).fetchone()['decision'],'pending')
+            self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='download'",(unit['version_id'],)).fetchone())
 
     def test_approval_is_exact_human_bound_and_delivery_is_atomic(self):
         source, fact = self.ready_fact()
@@ -385,7 +460,7 @@ class PersistenceTests(unittest.TestCase):
             'box': {'x': .2, 'y': .4, 'width': .3, 'height': .02}, 'rotation': 0, 'textHeight': 14}]}
         geometry = locations.geometry([layer], 'a'*64)
         with connect() as db:
-            db.execute('UPDATE pages SET image_blob=%s,width=1000,height=1000 WHERE id=%s', ('a'*64, fact['page_id']))
+            db.execute('UPDATE pages SET image_blob=%s,width=1000,height=1000,geometry=NULL WHERE id=%s', ('a'*64, fact['page_id']))
         workflows.maintain_once()
         workflows.maintain_once()
         with connect() as db:
@@ -489,6 +564,9 @@ class ExtendedPersistenceTests(PersistenceTests):
                 unit = db.execute("SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s AND v.number=%s AND u.kind='capture'", (source['id'], number)).fetchone()
             with patch('rockingest_engine.capture.fetch', return_value={'url': source['url'], 'data': b'<p>Moedinhas 7A+</p>', 'media': 'text/html'}):
                 workflows.attempt_unit(str(unit['id']), 0)
+            with connect() as db:
+                rendered=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
+            workflows.attempt_unit(str(rendered['id']),0)
         with connect() as db:
             rows = db.execute('SELECT number,current FROM versions WHERE source_id=%s ORDER BY number', (source['id'],)).fetchall()
             self.assertEqual([row['number'] for row in rows], [1, 2, 3]); self.assertTrue(rows[0]['current'])

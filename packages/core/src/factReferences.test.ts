@@ -48,6 +48,20 @@ test('a problem keeps its boulder context when filtered or shown on a continuati
   assert.deepEqual(second.subjects[0]?.facts,[],'ancestor is context, not a duplicate approval target');
   assert.deepEqual(second.pageNumbers,[2]);
 });
+test('hierarchical website entries stay with their constructed page and captured components',()=>{
+  const boulder={...row('Boulder',[1],1),parentKey:null};
+  const problem={...row('Moedinhas',[1,5],2),parentKey:boulder.key};
+  const unrelated={...row('Other',[3],3),parentKey:null};
+  const data=workspace([boulder,problem,unrelated]);
+  data.reviewGroups=[{key:'web',title:'Constructed boulder page',pageIds:['page-1','page-5'],order:1},
+    {key:'other',title:'Other page',pageIds:['page-3'],order:2}];
+  const groups=reviewPageGroups(data);
+  assert.equal(groups.length,2);
+  assert.deepEqual(groups[0]?.subjects.map(s=>s.key),['Boulder','Moedinhas']);
+  assert.equal(groups[0]?.subjects[1]?.facts.length,2);
+  assert.deepEqual(groups[0]?.pageIds,['page-1','page-5']);
+  assert.deepEqual(groups[1]?.subjects.map(s=>s.key),['Other']);
+});
 test('overview and detailed facts for the same climb remain on their own pages',()=>{
   const boulder={...row('S',[1],1),parentKey:null};
   const problem={...row('Logical',[1,5],2),parentKey:boulder.key};

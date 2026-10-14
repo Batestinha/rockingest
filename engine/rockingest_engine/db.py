@@ -66,7 +66,7 @@ def schedule_next(db, version_id):
     # A source contributes at most one eligible unit to each resource queue.
     # The next unit joins its tail after the previous receipt has committed.
     db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
-    for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset', 'locate']),
+    for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset', 'locate', 'render_web','image_regions']),
                          ('extract', ['extract', 'correct', 'verify', 'transcribe'])]:
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
@@ -75,7 +75,11 @@ def schedule_next(db, version_id):
             continue
         row = db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind=ANY(%s)
                             AND receipt IS NULL AND workflow_id IS NULL
-                            ORDER BY CASE WHEN kind IN ('locate','verify','correct') THEN 0 ELSE 1 END,ordinal LIMIT 1''', (version_id, kinds)).fetchone()
+                            AND (kind<>'render_web' OR NOT EXISTS(
+                                SELECT 1 FROM jsonb_array_elements(input->'assets') asset
+                                JOIN units component ON component.id=(asset->>'unitId')::uuid WHERE component.receipt IS NULL))
+                            ORDER BY CASE WHEN kind IN ('locate','image_regions','verify','correct') THEN 0
+                                WHEN input ? 'overviewPolicy' THEN 1 WHEN input->>'evidenceScope'='photo' THEN 2 ELSE 3 END,ordinal LIMIT 1''', (version_id, kinds)).fetchone()
         if row:
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
@@ -84,10 +88,11 @@ def schedule_next(db, version_id):
     from .semantics import COMPATIBLE_RECIPES
     remaining += db.execute("""SELECT count(*) AS n FROM pages WHERE version_id=%s
         AND (text<>'' OR image_blob IS NOT NULL)
+        AND container_page_id IS NULL
         AND (interpretation_recipe IS NULL OR NOT (interpretation_recipe=ANY(%s)))""",
                             (version_id, COMPATIBLE_RECIPES)).fetchone()['n']
     capture_remaining = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL",
-                                   (version_id, ['capture', 'file', 'download', 'page', 'asset'])).fetchone()['n']
+                                   (version_id, ['capture', 'file', 'download', 'page', 'asset', 'render_web'])).fetchone()['n']
     db.execute('''UPDATE versions SET capture_closed=%s,
                  complete_at=CASE WHEN %s=0 THEN COALESCE(complete_at,now()) ELSE NULL END,
                  updated_at=now() WHERE id=%s''', (capture_remaining == 0, remaining, version_id))

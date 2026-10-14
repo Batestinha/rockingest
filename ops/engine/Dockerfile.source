@@ -3,6 +3,7 @@
 # build with the role's original Dockerfile instead.
 FROM rockingest-engine-runtime AS engine
 COPY engine /app/engine
+COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
 
 FROM rockingest-node-toolchain AS build
 WORKDIR /app

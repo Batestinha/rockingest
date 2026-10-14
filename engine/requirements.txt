@@ -8,3 +8,4 @@ beautifulsoup4==4.15.0
 pypdfium2==5.13.0
 Pillow==12.3.0
 jsonschema==4.26.0
+weasyprint==70.0

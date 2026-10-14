@@ -19,6 +19,11 @@ def pdf_link(db, source_id, version_id, url, label, referrer):
 
 
 def interpret_page(db, page):
+    original = db.execute('SELECT kind,input FROM units WHERE id=%s', (page['unit_id'],)).fetchone()
+    if page.get('container_page_id') or (original['kind']=='asset' and original['input'].get('componentOnly')):
+        return
+    if original['kind']=='capture' and not page.get('web_evidence'):
+        return  # The HTML and its captured images must be rendered together first.
     version = db.execute('SELECT media_type,capture_closed FROM versions WHERE id=%s', (page['version_id'],)).fetchone()
     if version['media_type'] == 'application/pdf' and not version['capture_closed']:
         return  # Interpret only after the guide's context is available.
@@ -29,30 +34,62 @@ def interpret_page(db, page):
             AND (%s OR p.number=1 OR p.number BETWEEN %s AND %s) ORDER BY p.number''',
             (page['version_id'], page['number'], text_size <= 60000, page['number']-2, page['number']+1)).fetchall()
     if page.get('url') and page.get('image_blob'):
-        original = db.execute('SELECT input FROM units WHERE id=%s', (page['unit_id'],)).fetchone()
+        original = db.execute('SELECT kind,input FROM units WHERE id=%s', (page['unit_id'],)).fetchone()
         referrer = original['input'].get('referrer')
         if referrer:
             context = db.execute('SELECT * FROM pages WHERE version_id=%s AND url=%s', (page['version_id'], referrer)).fetchall()
     context = [{k: str(p[k]) if k in ('id', 'version_id') else p[k]
                 for k in ('id', 'version_id', 'number', 'text', 'title', 'url', 'sha256', 'image_blob')} for p in context]
     structure = ''
-    maximum = 6000 if len(page['text']) > 9000 else 12000
-    if page.get('url') and page.get('image_blob') is None:
+    web = page.get('web_evidence')
+    evidence_text=' '.join(layer['text'] for layer in page['geometry']['layers']) if web else page['text']
+    maximum = 6000 if len(evidence_text) > 9000 else 12000
+    if original['kind']=='capture':
         from bs4 import BeautifulSoup
-        document = BeautifulSoup(blobs.read(page['blob']), 'html.parser')
+        document = BeautifulSoup(blobs.read(web['normalizedHtmlSha256'] if web else page['blob']), 'html.parser')
         structure = '\n'.join(node.get_text(' | ', strip=True) for node in document.select('h1,h2,h3,h4,h5,h6,tr'))[:60000]
         if document.select_one('tr'):
             maximum = 2500  # Dense table rows produce more structured output than prose.
-    segments = [(offset, text, None) for offset, text in extract.segments(page['text'], maximum)]
-    if page.get('image_blob') and len(page['text'].strip()) < 120:
+    segments = [(offset, text, None) for offset, text in extract.segments(evidence_text, maximum)]
+    if page.get('image_blob') and len(page['text'].strip()) < 120 and not page.get('web_evidence'):
         # Sparse native text often means a topo/map embedded as a raster image.
         # Bounded visual bands avoid truncating dense maps into a single output.
         segments = [(index, page['text'], dict(x=0, y=index/3, width=1, height=1/3)) for index in range(3)]
+    overview = original['kind']!='capture' and __import__('re').search(r'(?im)^\s*(?:CLASSIC\s+PROBLEMS|PROBLEMAS\s+CL[ÁA]SSICOS)\b', page['text']) is not None
+    obsolete = [str(f['id']) for f in db.execute('''SELECT f.id FROM facts f WHERE f.page_id=%s
+        AND f.subject_kind IN ('problem','route','pitch') AND NOT f.superseded
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)''', (page['id'],)).fetchall()] if overview else []
     for offset, text, bounds in segments:
-        add_unit(db, page['version_id'], 'extract', f"{semantics.RECIPE}:{page['id']}:{offset}",
+        add_unit(db, page['version_id'], 'extract', f"{semantics.RECIPE}:{page['id']}:{offset}" + (':'+web['manifestSha256'] if web else '') + (':overview-v1' if overview else ''),
                  {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'offset': offset, 'text': text,
-                  'context': context, 'structure': structure, **({'visualBounds': bounds, 'visualDetail': True} if bounds else {})})
+                  'context': context, 'structure': structure, **({'visualBounds': bounds, 'visualDetail': True} if bounds else {}),
+                  **({'evidenceScope': 'text', 'webEvidence': web['manifestSha256'], 'fullText': evidence_text} if web else {}),
+                  **({'overviewPolicy': 'area-overview-v1', **({'targetIds': obsolete} if obsolete else {})} if overview else {})})
+    if web:
+        for index, image in enumerate(web['imageRegions']):
+            bounds = image['boundingBox']
+            if bounds['width']*page['width'] < 100 or bounds['height']*page['height'] < 100:
+                continue
+            add_unit(db, page['version_id'], 'extract', f"web-image:{page['id']}:{web['manifestSha256']}:{index}",
+                     {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'text': '', 'context': context,
+                      'structure': structure, 'visualBounds': bounds, 'visualDetail': True,
+                      'evidenceScope': 'image', 'webEvidence': web['manifestSha256'], 'fullText': evidence_text})
+    elif version['media_type']=='application/pdf':
+        interpret_photos(db,page,context)
     db.execute('UPDATE pages SET interpretation_recipe=%s WHERE id=%s', (semantics.RECIPE, page['id']))
+
+
+def interpret_photos(db,page,context=None):
+    if len(page['text'].strip())<120:
+        return  # Sparse map pages already have bounded visual interpretation.
+    if context is None:
+        previous=db.execute("SELECT input FROM units WHERE input->>'pageId'=%s AND kind='extract' ORDER BY ordinal DESC LIMIT 1",(str(page['id']),)).fetchone()
+        context=previous['input'].get('context',[]) if previous else []
+    context=[p for p in context if p['number']==1 or abs(p['number']-page['number'])<=1]
+    for index,bounds in enumerate((page.get('geometry') or {}).get('imageRegions',[])):
+        add_unit(db,page['version_id'],'extract',f"photo-topo-v1:{page['id']}:{index}",
+                 {'pageId':str(page['id']),'recipe':semantics.RECIPE,'text':'','context':context,
+                  'visualBounds':bounds,'visualDetail':True,'evidenceScope':'photo'})
 
 
 def register_page(db, unit, result):
@@ -64,7 +101,15 @@ def register_page(db, unit, result):
                (page_id, unit['version_id'], unit['id'], number, result.get('url'), result.get('title', f'Page {number}'),
                 result['text'], result['blob'], result.get('image_blob') or result['blob'], result.get('image_blob'), result.get('width'), result.get('height'),
                 Jsonb(result['geometry']) if result.get('geometry') else None))
-    if result.get('needs_transcription'):
+    if unit['kind']=='capture':
+        from .web_evidence import schedule
+        schedule(db, db.execute('SELECT * FROM pages WHERE id=%s', (page_id,)).fetchone())
+    elif unit['kind']=='asset' and (unit['input'].get('componentOnly') or unit['input'].get('referrer')):
+        parent=db.execute('SELECT id FROM pages WHERE version_id=%s AND url=%s',
+                          (unit['version_id'],unit['input'].get('referrer'))).fetchone()
+        if parent:
+            db.execute('UPDATE pages SET container_page_id=%s WHERE id=%s',(parent['id'],page_id))
+    elif result.get('needs_transcription'):
         add_unit(db, unit['version_id'], 'transcribe', page_id, {'pageId': page_id})
     elif not result.get('blank') and (result['text'].strip() or result.get('image_blob')):
         interpret_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (page_id,)).fetchone())
@@ -89,13 +134,26 @@ def perform(unit, source, version):
             page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
             original = db.execute('SELECT * FROM units WHERE id=%s', (page['unit_id'],)).fetchone()
         return {'geometry': locations.backfill(page, original, version)}
+    if kind == 'render_web':
+        from .web_evidence import perform as construct
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
+            return construct(db, unit, page)
+    if kind == 'image_regions':
+        from contextlib import closing
+        with connect() as db:
+            page=db.execute('SELECT * FROM pages WHERE id=%s',(data['pageId'],)).fetchone()
+        with capture.pdfium.PdfDocument(str(blobs.path(page['blob']))) as document:
+            with closing(document[page['number']-1]) as pdf_page:
+                return {'imageRegions':locations.image_regions(pdf_page)}
     if kind == 'asset':
         result = {'blob': data['blob'], 'media': data['media']} if data.get('blob') else capture.fetch(data['url'], image_only=True)
         if 'data' in result:
             result['blob'] = blobs.put(result.pop('data'))
         if 'blob' not in result:
             return result
-        rendered = capture.render_page(result['blob'], result['media'], 1)
+        rendered = capture.render_page(result['blob'], result['media'], 1,
+                                       recognize_text=not (data.get('componentOnly') or data.get('referrer')))
         return {**result, **rendered, 'title': data.get('title', 'Captured image'), 'url': data.get('url')}
     if kind in ('extract', 'correct', 'verify', 'transcribe'):
         with connect() as db:
@@ -114,12 +172,12 @@ def perform(unit, source, version):
                       'responseBlob': blobs.put(canonical(response['output']))}
             if response['output']['accepted']:
                 result.update(semantics.compile_graph(json.loads(blobs.read(data['candidateBlob'])), page,
-                                                       str(unit['id']), data.get('context', [])))
+                                                       str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy'))))
             return result
         response = semantics.request(unit, page, settings)
         candidate = blobs.put(canonical(response['output']))
         try:
-            semantics.compile_graph(response['output'], page, str(unit['id']), data.get('context', []))
+            semantics.compile_graph(response['output'], page, str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy')))
         except (ValueError, __import__('jsonschema').ValidationError) as error:
             code = str(error) if isinstance(error, ValueError) else 'extraction_schema_invalid'
             return {'candidateBlob': candidate, 'provider': response['provider'], 'issues': [code]}
@@ -187,7 +245,7 @@ def commit_result(db, unit, source, version, result):
                 elif capture.in_scope(url, source['url'], source['scope']):
                     add_unit(db, version_id, 'capture', url, {'url': url, 'referrer': result['url']})
             for asset in result.get('assets', []):
-                add_unit(db, version_id, 'asset', asset['url'], asset)
+                add_unit(db, version_id, 'asset', asset['url'], {**asset, 'componentOnly': True})
             count = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind='capture'", (version_id,)).fetchone()['n']
             if count > 2000:
                 raise RuntimeError('website_scope_limit')
@@ -217,6 +275,13 @@ def commit_result(db, unit, source, version, result):
     elif kind == 'locate':
         db.execute('UPDATE pages SET geometry=%s WHERE id=%s AND geometry IS NULL',
                    (Jsonb(result['geometry']), unit['input']['pageId']))
+    elif kind == 'render_web':
+        from .web_evidence import commit as commit_web
+        commit_web(db, unit, result)
+    elif kind == 'image_regions':
+        db.execute("UPDATE pages SET geometry=jsonb_set(coalesce(geometry,'{}'),'{imageRegions}',%s) WHERE id=%s",
+                   (Jsonb(result['imageRegions']),unit['input']['pageId']))
+        interpret_photos(db,db.execute('SELECT * FROM pages WHERE id=%s',(unit['input']['pageId'],)).fetchone())
     elif kind == 'transcribe':
         db.execute('UPDATE pages SET text=%s WHERE id=%s', (result['text'], unit['input']['pageId']))
         if result['text'].strip() or db.execute('SELECT image_blob FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()['image_blob']:
@@ -245,6 +310,14 @@ def commit_result(db, unit, source, version, result):
             if db.execute('SELECT 1 FROM facts WHERE version_id=%s AND fact_sha256=%s AND NOT superseded',
                           (version_id, fact['fact_sha256'])).fetchone():
                 continue
+            if unit['input'].get('webEvidence') and fact['field'] not in ('topo_line','map_position','visual_description'):
+                same=db.execute('''SELECT f.id,EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id) AS reviewed
+                    FROM facts f WHERE f.version_id=%s AND f.page_id=%s AND f.subject_key=%s
+                    AND f.field=%s AND f.value=%s AND NOT f.superseded''',
+                    (version_id,fact['page_id'],fact['subject_key'],fact['field'],Jsonb(fact['value']))).fetchall()
+                if any(row['reviewed'] for row in same):
+                    continue  # A derived presentation must not replace a human decision.
+                db.execute('UPDATE facts SET superseded=true WHERE id=ANY(%s::uuid[])',([str(row['id']) for row in same],))
             db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
                         field,value,citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe)
                         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,%s) ON CONFLICT DO NOTHING''',
@@ -386,10 +459,37 @@ def monitor_workflow(source_id: str, number: int):
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
+        from .web_evidence import schedule as schedule_web
+        web_pages=db.execute('''SELECT p.* FROM pages p JOIN units capture ON capture.id=p.unit_id
+            JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id
+            WHERE v.current AND s.retired_at IS NULL AND capture.kind='capture' AND p.web_evidence IS NULL
+            AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=p.version_id AND u.kind='render_web' AND u.input_key=p.id::text)
+            ORDER BY p.number LIMIT 20 FOR UPDATE OF p SKIP LOCKED''').fetchall()
+        for page in web_pages:
+            schedule_web(db,page)
+            schedule_next(db,page['version_id'])
+        photos=db.execute('''SELECT p.id,p.version_id FROM pages p JOIN versions v ON v.id=p.version_id
+            JOIN sources s ON s.id=v.source_id WHERE v.current AND v.capture_closed AND s.retired_at IS NULL
+            AND v.media_type='application/pdf' AND NOT coalesce(p.geometry ? 'imageRegions',false)
+            AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=p.version_id AND u.kind='image_regions' AND u.input_key=p.id::text)
+            ORDER BY p.number LIMIT 30''').fetchall()
+        for page in photos:
+            add_unit(db,page['version_id'],'image_regions',str(page['id']),{'pageId':str(page['id'])})
+            schedule_next(db,page['version_id'])
+        overviews=db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id
+            JOIN sources s ON s.id=v.source_id WHERE v.current AND v.capture_closed AND s.retired_at IS NULL
+            AND p.text ~* 'CLASSIC\\s+PROBLEMS|PROBLEMAS\\s+CL[ÁA]SSICOS'
+            AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'pageId'=p.id::text AND u.input ? 'overviewPolicy')
+            ORDER BY p.number LIMIT 10''').fetchall()
+        for page in overviews:
+            interpret_page(db,page)
+            schedule_next(db,page['version_id'])
         # Replace the deficient flat recipe automatically. Keep its immutable
         # records/decisions, but never offer those candidates as review-ready.
-        legacy = db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id
+        legacy = db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id JOIN units capture ON capture.id=p.unit_id
             JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+            AND p.container_page_id IS NULL AND (capture.kind<>'capture' OR p.web_evidence IS NOT NULL)
+            AND NOT (s.kind='web' AND capture.kind='asset' AND capture.input ? 'referrer')
             AND (v.media_type IS DISTINCT FROM 'application/pdf' OR v.capture_closed)
             AND (p.text<>'' OR p.image_blob IS NOT NULL) AND
             (p.interpretation_recipe IS NULL OR NOT (p.interpretation_recipe=ANY(%s)) OR

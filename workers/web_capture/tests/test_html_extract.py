@@ -10,6 +10,10 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class HtmlExtractionTests(unittest.TestCase):
+    def test_inline_words_retain_their_visible_separating_spaces(self):
+        result=extract_html(b'<main><p>Start <strong>with</strong> crimps and <b>straight</b> <em>exit</em></p></main>','https://guide.example/')
+        self.assertIn(b'Start <strong>with</strong> crimps and <b>straight</b> <em>exit</em>',result.normalized_html)
+
     def test_extracts_semantic_content_tables_locales_and_links(self) -> None:
         extracted = extract_html((FIXTURES / "index.html").read_bytes(), "https://guide.example/")
 

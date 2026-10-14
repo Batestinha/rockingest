@@ -44,7 +44,7 @@ def render_bytes(page) -> tuple[bytes, dict]:
         (root/'source.html').write_bytes(html)
         assets={}
         for index,asset in enumerate(page.relevant_assets):
-            if asset.media_type not in {'image/png','image/jpeg','image/webp','image/gif'}:
+            if asset.media_type not in {'image/png','image/jpeg','image/webp','image/gif','image/avif','image/bmp','image/tiff'}:
                 continue
             if asset.size_bytes>MAX_BYTES:
                 continue
@@ -101,10 +101,15 @@ def rendered_locations(html, document, width: int, height: int) -> dict:
             part = f'{tag}:nth-of-type({counts[tag]})'
             visit(child, f'{path} > {part}' if path else part)
     visit(html.etree_element, '')
-    segments = []
+    segments, images = [], []
     top = 0
     for page in document.pages:
         for box in page._page_box.descendants():
+            element = getattr(box, 'element', None)
+            if getattr(element, 'tag', None) == 'img' and type(box).__name__.endswith('ReplacedBox'):
+                images.append({'url': element.get('src'), 'boundingBox': {
+                    'x': box.position_x/width, 'y': (top+box.position_y)/height,
+                    'width': box.width/width, 'height': box.height/height}})
             text = getattr(box, 'text', None)
             path = paths.get(getattr(box, 'element', None))
             if not isinstance(text, str) or not text.strip() or not path:
@@ -120,7 +125,7 @@ def rendered_locations(html, document, width: int, height: int) -> dict:
             if len(segments) > 8192:
                 raise ValueError('Captured HTML location count exceeded bounds')
         top += page.height
-    return {'width': width, 'height': height, 'segments': segments}
+    return {'width': width, 'height': height, 'segments': segments, 'images': images}
 
 
 def main() -> None:

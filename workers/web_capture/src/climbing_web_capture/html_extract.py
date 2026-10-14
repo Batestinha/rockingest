@@ -147,7 +147,7 @@ def _stable_attributes(tag: Tag, base_url: str) -> list[tuple[str, str]]:
         if rel:
             attributes.append(("rel", " ".join(rel)))
     elif tag.name == "img":
-        source = _http_url(base_url, str(tag.get("src") or tag.get("data-src") or ""))
+        source = _http_url(base_url, str(tag.get("data-src") or tag.get("src") or ""))
         if source:
             attributes.append(("src", source))
     return sorted(attributes)
@@ -157,8 +157,14 @@ def _serialize_node(node: Tag | NavigableString, base_url: str) -> str:
     if isinstance(node, Comment):
         return ""
     if isinstance(node, NavigableString):
-        value = normalize_text(str(node))
-        return html.escape(value, quote=False) if value else ""
+        # Inline emphasis must not concatenate adjacent words in the rendered
+        # evidence. Preserve collapsed boundary whitespace as well as the text.
+        value = SPACE_RE.sub(" ", str(node).replace("\xa0", " "))
+        if not value.strip():
+            inline={'a','abbr','b','code','em','i','mark','q','s','small','span','strong','sub','sup','time','u'}
+            neighbours=(node.previous_sibling,node.next_sibling)
+            return ' ' if all(isinstance(item,Tag) and item.name in inline and item.get_text(strip=True) for item in neighbours) else ''
+        return html.escape(value, quote=False)
     if not isinstance(node, Tag):
         return ""
 

@@ -32,6 +32,35 @@ def boulder_s():
 
 
 class MeaningTests(unittest.TestCase):
+    def test_overview_has_area_references_to_detail_entities_without_overview_climb_facts(self):
+        target=page(1)
+        detail={'entities':[entity('area','area','BAÍA DO MEXILHOEIRO','',None,'AREA BAÍA DO MEXILHOEIRO',1),
+                            entity('j','boulder','Bikini','J','area','Boulder J - Bikini',6),
+                            entity('bikini','problem','Bikini','3','j','3. Bikini - 6b ***',6)],
+                'references':[dict(ownerRef='area',targetRef='bikini',citation=dict(pageNumber=1,quote='Bikini 6b',region=None),uncertain=False,note='')]}
+        result=semantics.compile_graph(detail,target,uid(),[page(6)],overview=True)
+        reference=next(f for f in result['facts'] if f['field']=='climb_reference')
+        original=semantics.compile_graph({'entities':detail['entities']},page(6),uid(),[target])
+        self.assertEqual(reference['value']['subjectKey'],original['entities'][2]['key'])
+        self.assertEqual(reference['citation']['locator']['contextCitations'][0]['pageNumber'],6)
+        self.assertFalse(any(f['subject_kind']=='problem' and f['page_id']==target['id'] for f in result['facts']))
+        invalid={'entities':[entity('climb','problem','Bikini','',None,'Bikini 6b',1)]}
+        with self.assertRaisesRegex(ValueError,'overview_requires_climb_references_not_climb_facts'):
+            semantics.compile_graph(invalid,page(1),uid(),overview=True)
+
+    def test_alicate_photo_line_three_uses_the_same_boulder_c_climb_identity(self):
+        source={**page(3),'image_blob':'a'*64}
+        quote=source['text'][source['text'].index('3. Alicate'):source['text'].index('4. travessia')].strip()
+        entities=[entity('c','boulder','Boulder C','C',None,'Boulder C',3),
+                  entity('alicate','problem','Alicate de Crimpar','3','c',quote,3)]
+        text_result=semantics.compile_graph({'entities':entities},source,uid())
+        entities[1]['facts']=[{**field('topo_line','3','3',3),'region':dict(x=.40,y=.72,width=.07,height=.18)}]
+        result=semantics.compile_graph({'entities':entities},source,uid())
+        line=next(f for f in result['facts'] if f['field']=='topo_line')
+        self.assertEqual(line['subject_key'],text_result['entities'][1]['key'])
+        self.assertEqual(line['citation']['locator']['subject']['parent_key'],text_result['entities'][0]['key'])
+        self.assertEqual(line['citation']['locator']['region'],entities[1]['facts'][0]['region'])
+
     def test_map_feature_without_native_text_binds_image_region_and_existing_boulder(self):
         target = {**page(2), 'image_blob': 'a'*64, 'sha256': 'a'*64}
         raw = {'entities': [entity('j', 'boulder', 'Bikini', 'J', None,
