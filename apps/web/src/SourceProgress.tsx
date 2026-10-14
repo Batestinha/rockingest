@@ -38,7 +38,8 @@ export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress
 }
 export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
   return <div className="source-progress-stack">
-    <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} facts ready for human review',p.facts.ready)}</Text>
+    <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} individual facts ready for review',p.facts.ready)}</Text>
+    <Text type="secondary">{t('Grouped by subject and source page.')}</Text>
     <Text>{t('{0} facts awaiting verification',p.facts.awaitingVerification)}</Text>
     <Text type="secondary">{t('{0} facts reviewed by a person',p.facts.reviewed)}</Text>
   </div>;

@@ -4,6 +4,7 @@ import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rocking
 import {useState} from 'react';
 import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
 import {t} from './i18n.js';
+import {rowIdentity,secondaryFacts} from './reviewCounts.js';
 
 type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.Key[];activeRow?:string|undefined;activeFact?:string|undefined;
   busy:boolean;canReview:boolean;reviewable:(fact:ReviewFact)=>boolean;onSelect:(keys:string[],checked:boolean)=>void;
@@ -57,7 +58,7 @@ export function FactRows(props:Props){
     const children=subjects.filter(child=>child.parentKey===subject.key);
     const title=subjectTitle(subject),fields=rowFields(subject),keys=subject.facts.filter(reviewable).map(f=>f.key),checked=keys.filter(key=>selected.includes(key)).length;
     const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)).length;
-    const identity=subject.facts.find(f=>['name','heading','label'].includes(f.field)&&String(f.value)===title&&f.ready&&!f.uncertain&&!f.removed&&!Object.hasOwn(f,'previousValue')&&!f.verificationNote&&['pending','approved'].includes(f.decision));
+    const identity=rowIdentity(subject),secondary=secondaryFacts(subject);
     const identityRef=identity?`${subject.rowNumber}${workspace.columns?.find(c=>c.field===identity.field)?.letter??''}`:'';
     const identityItems=identity?[...(canReview&&reviewable(identity)?[{key:'edit',label:t('Edit'),onClick:()=>onEdit(subject,identity)}]:[]),
       ...(identity.approval?[{key:'history',label:<a href={`?view=source&source=${workspace.sourceId}&document=${identity.approval.documentId}`}>{t('Approval history')}</a>}]:[])]:[];
@@ -69,15 +70,15 @@ export function FactRows(props:Props){
           <strong className="row-number">{subject.rowNumber}</strong><span><span className="fact-reference">{subject.rowNumber}a · {t('Subject')}</span><strong>{title}</strong></span></Button>
         {identity?<div className="row-identity-field" data-fact-key={identity.key}>
           <Checkbox aria-label={t('Select {0} for {1}',fieldLabel(identity.field),title)} checked={selected.includes(identity.key)} disabled={!canReview||busy||!reviewable(identity)} onChange={event=>onSelect([identity.key],event.target.checked)}/>
-          <Button type="text" aria-label={t('Show evidence for {0}',identityRef)} title={`${t(fieldLabel(identity.field))}: ${title}`} onClick={()=>onFocus(subject,identity)}><span className="fact-reference">{identityRef}</span></Button>
+          <Button type="text" aria-label={t('Show evidence for {0}',identityRef)} title={`${t(fieldLabel(identity.field))}: ${title}`} onClick={()=>onFocus(subject,identity)}><span className="fact-reference">{identityRef}</span>{t(fieldLabel(identity.field))}</Button>
           {identityItems.length?<Dropdown menu={{items:identityItems}} trigger={['click']}><Button type="text" aria-label={t('Actions for {0}',identityRef)} icon={<Ellipsis size={16}/>}/></Dropdown>:null}
         </div>:null}
-        <span className="row-review-count">{!subject.facts.length?t('Context'):pending?t('{0} need review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('Reviewed')}</span>
+        <span className="row-review-count">{!subject.facts.length?t('Context'):pending?t('{0} facts to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('Reviewed')}</span>
       </div>
       <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}</div>
-      <div className="adaptive-fields">{fields.primary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact))}{open?fields.secondary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact)):null}</div>
-      {fields.secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
-        {open?t('Fewer fields'):t('More fields ({0})',fields.secondary.length)}</Button>:null}
+      <div className="adaptive-fields">{fields.primary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact))}{open?secondary.map(fact=>renderFact(subject,fact)):null}</div>
+      {secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
+        {open?t('Fewer fields'):t('More fields ({0})',secondary.length)}</Button>:null}
       {children.length?<div className="adaptive-fact-children" role="list" aria-label={t('Entries in {0}',title)}>
         {children.map(child=>renderSubject(child,new Set([...ancestors,subject.key])))}</div>:null}
     </article>;
