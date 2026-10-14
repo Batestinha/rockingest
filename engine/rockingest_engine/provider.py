@@ -37,7 +37,7 @@ def evidence_images(directory, image_blob, region=None):
     return image, detail
 
 
-def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None):
+def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0):
     attempt_id = stable_id(job_id, attempt, 'provider')
     prompt_sha = digest({'prompt': prompt, 'schema': schema, 'image': image_blob,
                          **({'imageRegion': image_region, 'detailRecipe': 'visual-detail-v1'} if image_region else {})})
@@ -58,7 +58,8 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
             choices = [item for item in [policy['primary'], *policy.get('fallbacks', [])] if item]
             if not choices:
                 raise RuntimeError('provider_route_unconfigured')
-            choices = choices[attempt % len(choices):] + choices[:attempt % len(choices)]
+            start = (attempt + route_offset) % len(choices)
+            choices = choices[start:] + choices[:start]
             limited = db.execute('SELECT key,extract(epoch FROM until_at-now())::int AS seconds FROM cooldowns WHERE until_at>now()').fetchall()
             cooldowns = {row['key']: row['seconds'] for row in limited}
             chosen = None

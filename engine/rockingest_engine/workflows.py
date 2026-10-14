@@ -38,11 +38,14 @@ def interpret_page(db, page):
         referrer = original['input'].get('referrer')
         if referrer:
             context = db.execute('SELECT * FROM pages WHERE version_id=%s AND url=%s', (page['version_id'], referrer)).fetchall()
-    context = [{k: str(p[k]) if k in ('id', 'version_id') else p[k]
-                for k in ('id', 'version_id', 'number', 'text', 'title', 'url', 'sha256', 'image_blob')} for p in context]
+    context = [{**{k: str(p[k]) if k in ('id', 'version_id') else p[k]
+                for k in ('id', 'version_id', 'number', 'text', 'title', 'url', 'sha256', 'image_blob')},
+                **({'web_evidence': {'manifestSha256': p['web_evidence']['manifestSha256']},
+                    'geometry': {'layers': [{'text': semantics.evidence_text(p)}]}} if p.get('web_evidence') else {})}
+               for p in context]
     structure = ''
     web = page.get('web_evidence')
-    evidence_text=' '.join(layer['text'] for layer in page['geometry']['layers']) if web else page['text']
+    evidence_text=semantics.evidence_text(page)
     maximum = 6000 if len(evidence_text) > 9000 else 12000
     if original['kind']=='capture':
         from bs4 import BeautifulSoup
@@ -240,6 +243,7 @@ def perform(unit, source, version):
             raise RuntimeError('processing_paused')
         if kind == 'transcribe':
             return extract.transcribe(unit, page, settings)
+        semantics.check_evidence_binding(data, page)
         if kind == 'verify':
             import json
             try:
@@ -259,6 +263,15 @@ def perform(unit, source, version):
             if response['output']['accepted']:
                 result.update(compiled)
             return result
+        if kind == 'correct' and data.get('candidateBlob') and data.get('issues') and all(
+                issue.startswith('extraction_quote_not_in_evidence') for issue in data['issues']):
+            import json
+            try:
+                semantics.compile_graph(json.loads(blobs.read(data['candidateBlob'])), page, str(unit['id']),
+                    data.get('context', []), overview=bool(data.get('overviewPolicy')))
+                return {'candidateBlob': data['candidateBlob'], 'evidenceRevalidated': True}
+            except (ValueError, __import__('jsonschema').ValidationError):
+                pass
         if kind == 'correct' and data.get('visualBounds') and not data.get('targetIds'):
             import json
             previous = json.loads(blobs.read(data['candidateBlob']))
@@ -272,11 +285,15 @@ def perform(unit, source, version):
                 pass  # Invalid source claims still need the normal correction path.
         response = semantics.request(unit, page, settings)
         candidate = blobs.put(canonical(response['output']))
+        amendment = {'amendmentBlob': response['amendmentBlob']} if response.get('amendmentBlob') else {}
+        if response.get('amendmentError'):
+            return {'candidateBlob': candidate, 'provider': response['provider'], **amendment,
+                    'issues': [response['amendmentError']]}
         try:
             compiled=semantics.compile_graph(response['output'], page, str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy')))
             issues=semantics.identity_conflicts(compiled,established)
             if issues:
-                return {'candidateBlob':candidate,'provider':response['provider'],'issues':issues}
+                return {'candidateBlob':candidate,'provider':response['provider'],**amendment,'issues':issues}
             if data.get('visualBounds') and not data.get('targetIds'):
                 scoped, removed = semantics.scope_visual_candidate(response['output'], page['number'], data['visualBounds'])
                 if removed:
@@ -284,8 +301,8 @@ def perform(unit, source, version):
                     return {'candidateBlob': blobs.put(canonical(scoped)), 'provider': response['provider'], 'scopeFilteredFacts': removed}
         except (ValueError, __import__('jsonschema').ValidationError) as error:
             code = str(error) if isinstance(error, ValueError) else 'extraction_schema_invalid'
-            return {'candidateBlob': candidate, 'provider': response['provider'], 'issues': [code]}
-        return {'candidateBlob': candidate, 'provider': response['provider']}
+            return {'candidateBlob': candidate, 'provider': response['provider'], **amendment, 'issues': [code]}
+        return {'candidateBlob': candidate, 'provider': response['provider'], **amendment}
     raise RuntimeError('unsupported_unit_kind')
 
 
@@ -310,6 +327,20 @@ def split_visual_work(db, unit, reason, data=None):
     return True
 
 
+def split_text_work(db, unit, reason, data=None):
+    from .recovery import text_children
+    data = data or unit['input']
+    page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
+    children = text_children(data, semantics.evidence_text(page))
+    if not children:
+        return False
+    identifiers = [add_unit(db, unit['version_id'], 'extract', f"text:{unit['id']}:{i}",
+                           {**child, 'splitReason': reason}) for i, child in enumerate(children)]
+    db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s''',
+               (Jsonb({'splitTextEvidence': True, 'reason': reason, 'childUnits': identifiers}), unit['id']))
+    return True
+
+
 def schedule_repair(db, unit, data, issues):
     """Let other pages progress when an interpretation repeats or needs more work.
 
@@ -319,14 +350,22 @@ def schedule_repair(db, unit, data, issues):
     round_number = data.get('repairRound', 0) + 1
     history = data.get('repairCandidates', [])
     candidate = data.get('candidateBlob')
-    repeated = candidate in history
+    from .recovery import RECIPE
+    issue_hash = digest(issues)
+    repeated = candidate in history or issue_hash in data.get('repairIssueHashes', [])
     repair = {**data, 'issues': issues, 'repairRound': round_number,
-              'repairCandidates': [*history, candidate][-4:]}
+              'repairCandidates': [*history, candidate][-4:], 'recoveryRecipe': RECIPE,
+              'repairIssueHashes': [*data.get('repairIssueHashes', []), issue_hash][-4:],
+              'repairMode': 'amend' if round_number % 3 != 1 and 'extraction_invalid_amendment' not in issues else 'rewrite'}
     if (repeated or round_number >= 3) and split_visual_work(db, unit, 'interpretation_not_verified', repair):
+        return db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']
+    if (repeated or round_number >= 3) and split_text_work(db, unit, 'interpretation_not_verified', repair):
         return db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']
     identifier = add_unit(db, unit['version_id'], 'correct', f"repair:{unit['id']}", repair)
     if repeated or round_number >= 3:
-        delay = min(3600, 300 * 2**min(round_number-1, 4))
+        # Interpretation retries change strategy/model and yield briefly to
+        # other sources. Provider outages retain their separate backoff.
+        delay = 30
         key = f'retry:{identifier}:0'
         db.execute("""UPDATE units SET workflow_id=%s,error_code='interpretation_not_verified',
             retry_at=now()+make_interval(secs=>%s) WHERE id=%s AND workflow_id IS NULL""", (key, delay, identifier))
@@ -500,7 +539,11 @@ def attempt_unit(unit_id, attempt):
             locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
-            if code == 'agent_timeout' and split_visual_work(db, locked, code):
+            from .recovery import COMPLEXITY_ERRORS
+            if code in COMPLEXITY_ERRORS and split_visual_work(db, locked, code):
+                schedule_next(db, unit['version_id'])
+                return {'subdivided': True}
+            if code in COMPLEXITY_ERRORS and split_text_work(db, locked, code):
                 schedule_next(db, unit['version_id'])
                 return {'subdivided': True}
             key = f'retry:{unit_id}:{attempt + 1}'
@@ -565,9 +608,36 @@ def monitor_workflow(source_id: str, number: int):
     monitor_once(source_id, number)
 
 
+def recover_interpretations(db):
+    """Adopt existing failed work without manual retries or mutating its inputs."""
+    from .recovery import RECIPE
+    units = db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
+        JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+        AND u.receipt IS NULL AND u.kind IN ('extract','correct','verify')
+        AND u.error_code IN ('interpretation_not_verified','agent_timeout','provider_input_changed')
+        AND u.input->>'recoveryRecipe' IS DISTINCT FROM %s
+        AND NOT EXISTS(SELECT 1 FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id
+            AND w.status='PENDING' AND w.name='unit')
+        AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.attempt=u.attempt AND a.state='running')
+        ORDER BY u.ordinal LIMIT 20 FOR UPDATE OF u SKIP LOCKED''', (RECIPE,)).fetchall()
+    for unit in units:
+        data = {**unit['input'], 'recoveryRecipe': RECIPE}
+        quote_failure = data.get('issues') and all(issue.startswith('extraction_quote_not_in_evidence') for issue in data['issues'])
+        if not quote_failure and split_text_work(db, unit, 'automatic_text_recovery', data):
+            schedule_next(db, unit['version_id'])
+            continue
+        data['repairMode'] = 'amend' if data.get('candidateBlob') and not quote_failure else 'rewrite'
+        child = add_unit(db, unit['version_id'], 'correct' if data.get('candidateBlob') else unit['kind'],
+                         f"recovery:{unit['id']}:{RECIPE}", data)
+        db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s''',
+                   (Jsonb({'recoveryRecipe': RECIPE, 'childUnits': [child]}), unit['id']))
+        schedule_next(db, unit['version_id'])
+
+
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
+        recover_interpretations(db)
         repair_visual_identities(db)
         from .web_evidence import schedule as schedule_web
         web_pages=db.execute('''SELECT p.* FROM pages p JOIN units capture ON capture.id=p.unit_id

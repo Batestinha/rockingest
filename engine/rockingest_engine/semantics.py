@@ -151,6 +151,24 @@ def normalize(text):
     return ' '.join(text.split())
 
 
+def evidence_text(page):
+    """The same immutable representation used to render, prompt and cite a page."""
+    if page.get('web_evidence'):
+        layers = (page.get('geometry') or {}).get('layers')
+        if layers is None:
+            raise ValueError('constructed_evidence_geometry_missing')
+        return ' '.join(layer['text'] for layer in layers)
+    return page['text']
+
+
+def check_evidence_binding(data, page):
+    if data.get('webEvidence'):
+        if data['webEvidence'] != (page.get('web_evidence') or {}).get('manifestSha256'):
+            raise ValueError('constructed_evidence_binding_changed')
+        if data.get('fullText', evidence_text(page)) != evidence_text(page):
+            raise ValueError('constructed_evidence_text_changed')
+
+
 def identity(text):
     return normalize(unicodedata.normalize('NFKC', text)).casefold().translate(str.maketrans({'’': "'", '‘': "'", '′': "'"}))
 
@@ -163,9 +181,12 @@ def citation(page, quote, region=None):
     quote = quote.strip()
     if not quote or len(quote) > 16000:
         raise ValueError('extraction_invalid_quote')
-    if region is None and normalize(quote) not in normalize(page['text']):
+    if region is None and normalize(quote) not in normalize(evidence_text(page)):
         raise ValueError('extraction_quote_not_in_evidence')
     locator = {'sourceSha256': page['sha256'], 'sourceUrl': page.get('url')}
+    if page.get('web_evidence'):
+        locator.update(webEvidenceSha256=page['web_evidence']['manifestSha256'],
+                       evidenceTextSha256=digest(evidence_text(page)), imageSha256=page.get('image_blob'))
     if region is not None:
         if not page.get('image_blob'):
             raise ValueError('extraction_visual_evidence_missing')
@@ -179,7 +200,7 @@ def citation(page, quote, region=None):
             'pageNumber': page['number'], 'sourceText': quote,
             'imageUrl': f"/api/workspace/v1/pages/{page['id']}/image" if page.get('image_blob') else None,
             'locator': locator}
-    result['evidenceSha256'] = digest(result) if region is not None else digest(
+    result['evidenceSha256'] = digest(result) if region is not None or page.get('web_evidence') else digest(
         {'pageId': str(page['id']), 'sha256': page['sha256'], 'quote': quote})
     return result
 
@@ -398,16 +419,25 @@ def scope_visual_candidate(raw, page_number, bounds):
 
 def evidence_prompt(unit, page):
     data = unit['input']
-    context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')}):\n{p['text']}" for p in data.get('context', []))
+    check_evidence_binding(data, page)
+    context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')}):\n{evidence_text(p)}" for p in data.get('context', []))
     return (f"TARGET PAGE {page['number']} ({page.get('title', '')})\n"
-            f"FULL PAGE:\n{data.get('fullText',page['text'])}\n\nTARGET EXCERPT (offset {data.get('offset', 0)}):\n{data.get('text', page['text'])}\n\n{context}"
+            f"FULL PAGE:\n{evidence_text(page)}\n\nTARGET EXCERPT (offset {data.get('offset', 0)}):\n{data.get('text', evidence_text(page))}\n\n{context}"
             + ('\nHTML HEADINGS AND TABLE ROWS (structure only; quotes still use FULL PAGE):\n' + data['structure'] if data.get('structure') else '')
             + ('\nTARGET VISUAL REGION: ' + json.dumps(data['visualBounds']) +
                '\nExtract image features whose centres fall in this region only. The attachment still shows the WHOLE page. '
                'Use the whole guide to identify them. Include required context entities, but do not extract features outside this region.'
                if data.get('visualBounds') else '')
             + ('\nThis is a subdivision of earlier work. If the previous interpretation or review mentions features outside '
-               'this target region, omit those features from this output; they have separate work.' if data.get('splitReason') else '')
+               'this target region, omit those features from this output; they have separate work.' if data.get('splitReason') and data.get('visualBounds') else '')
+            + ('\nTEXT RECOVERY SCOPE: ' + json.dumps(data['textScope']) +
+               '\nThis is one of contiguous subdivisions covering the original excerpt. Extract ALL supported statements '
+               'in THIS excerpt, including history, access, hazards and printed attributes within a larger article. '
+               'Complete sentences/entries crossing its boundaries using FULL PAGE. Include cited parents and identity '
+               'context. FULL PAGE resolves meaning, attribution and contradictions; it is not an additional coverage '
+               'target. Do not require this child to reproduce passages wholly outside its excerpt: sibling work owns '
+               'them. Review coverage against this excerpt only, even if earlier issues concerned the larger parent.'
+               if data.get('textScope') else '')
             + ('\nThe FIRST attachment is the whole source page. The SECOND is a magnified crop of TARGET VISUAL REGION '
                'to help read small labels. All output regions still use normalized coordinates of the FIRST, whole-page image. '
                'Give each numbered marking its own region; do not reuse a whole-boulder box for every climb.' if data.get('visualDetail') else '')
@@ -434,9 +464,23 @@ def request(unit, page, settings):
         repair += '\nHUMAN CORRECTION TO EVALUATE AGAINST SOURCE:\n' + data['feedback']
     if unit.get('error_code'):
         repair += '\nPREVIOUS CHECK FAILURE: ' + unit['error_code']
-    return invoke('fact_correction' if repair else 'topo_extraction', RULES + (OVERVIEW_RULES if data.get('overviewPolicy') else '') + repair + '\n' + evidence_prompt(unit, page),
-                  OVERVIEW_SCHEMA if data.get('overviewPolicy') else SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
+    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, amend
+    amendment = data.get('repairMode') == 'amend' and data.get('candidateBlob') and not data.get('overviewPolicy')
+    response = invoke('fact_correction' if repair or data.get('recoveryRecipe') else 'topo_extraction', RULES + (OVERVIEW_RULES if data.get('overviewPolicy') else '') + repair
+                  + (AMENDMENT_RULES if amendment else '') + '\n' + evidence_prompt(unit, page),
+                  AMENDMENT_SCHEMA if amendment else OVERVIEW_SCHEMA if data.get('overviewPolicy') else SCHEMA,
+                  str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
+                  route_offset=data.get('modelOffset', 0) + max(0, data.get('repairRound', 0)-1),
                   **({'image_region': data['visualBounds']} if data.get('visualDetail') else {}))
+    if amendment:
+        previous = json.loads(blobs.read(data['candidateBlob']))
+        response['amendmentBlob'] = blobs.put(canonical(response['output']))
+        try:
+            response['output'] = amend(previous, response['output'])
+        except (ValueError, jsonschema.ValidationError):
+            response['output'] = previous
+            response['amendmentError'] = 'extraction_invalid_amendment'
+    return response
 
 
 def review(unit, page, settings):
@@ -457,6 +501,7 @@ def review(unit, page, settings):
               'do not require the quote to occur in the PDF text layer. Give specific actionable issues for automatic repair.\n'
               + evidence_prompt(unit, page) + '\nCANDIDATE:\n' + canonical(raw).decode())
     result = invoke('topo_verification', prompt, REVIEW_SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
+                    route_offset=unit['input'].get('modelOffset', 0) + max(0, unit['input'].get('repairRound', 0)-1),
                     **({'image_region': unit['input']['visualBounds']} if unit['input'].get('visualDetail') else {}))
     jsonschema.validate(result['output'], REVIEW_SCHEMA)
     if not result['output']['accepted'] and not result['output']['issues']:

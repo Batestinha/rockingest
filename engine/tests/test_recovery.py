@@ -1,0 +1,226 @@
+import copy
+import json
+import unittest
+from unittest.mock import patch
+
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import blobs, provider, recovery, semantics, workflows
+from rockingest_engine.db import add_unit, canonical, connect, digest, uid
+import test_engine
+
+
+def constructed_page():
+    return {'id': uid(), 'version_id': uid(), 'number': 1, 'sha256': 'a'*64,
+            'image_blob': 'b'*64, 'url': 'https://example.org/',
+            'text': 'Biscaia\u200b Vale—and beyond.',
+            'geometry': {'layers': [{'text': 'Biscaia Vale— and beyond.'}]},
+            'web_evidence': {'manifestSha256': 'c'*64}}
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_constructed_quotes_use_the_rendered_evidence_and_bind_its_provenance(self):
+        page = constructed_page()
+        original = copy.deepcopy(page)
+        quote = semantics.evidence_text(page)
+        citation = semantics.citation(page, quote)
+        self.assertEqual(citation['locator']['sourceSha256'], page['sha256'])
+        self.assertEqual(citation['locator']['webEvidenceSha256'], 'c'*64)
+        self.assertEqual(citation['locator']['evidenceTextSha256'], digest(quote))
+        changed = {**page, 'web_evidence': {'manifestSha256': 'd'*64}}
+        self.assertNotEqual(citation['evidenceSha256'], semantics.citation(changed, quote)['evidenceSha256'])
+        self.assertEqual(page, original)
+        with self.assertRaisesRegex(ValueError, 'quote_not_in_evidence'):
+            semantics.citation(page, 'Biscaia invented content')
+        with self.assertRaisesRegex(ValueError, 'quote_not_in_evidence'):
+            semantics.citation({**page, 'web_evidence': None}, quote)
+
+    def test_prompt_and_validation_use_identical_context_and_reject_changed_bindings(self):
+        page = constructed_page()
+        unit = {'input': {'webEvidence': 'c'*64, 'fullText': semantics.evidence_text(page), 'context': [page]}}
+        prompt = semantics.evidence_prompt(unit, page)
+        self.assertEqual(prompt.count(semantics.evidence_text(page)), 3)
+        self.assertNotIn(page['text'], prompt)
+        for key, value in [('fullText', 'injected text'), ('webEvidence', 'd'*64)]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'constructed_evidence_.*changed'):
+                semantics.evidence_prompt({'input': {**unit['input'], key: value}}, page)
+
+    def test_amendment_adds_missing_attribute_without_rewriting_existing_facts(self):
+        previous = test_engine.interpretation()
+        saved = copy.deepcopy(previous)
+        fact = dict(field='source_attribute', sourceField='Bibliography', value='Named reference',
+                    pageNumber=1, quote='Bibliography: Named reference', region=None, uncertain=False, note='')
+        amendment = {'removeEntityRefs': [], 'upsertEntities': [],
+                     'factEdits': [{'ref': 'climb', 'removeIndexes': [], 'add': [fact]}]}
+        result = recovery.amend(previous, amendment)
+        self.assertEqual(result['entities'][0]['facts'], [*previous['entities'][0]['facts'], fact])
+        self.assertEqual(previous, saved)
+        amendment['factEdits'][0]['removeIndexes'] = [3]
+        with self.assertRaisesRegex(ValueError, 'invalid_amendment_index'):
+            recovery.amend(previous, amendment)
+        amendment['factEdits'][0].update(ref='invented', removeIndexes=[])
+        with self.assertRaisesRegex(ValueError, 'invalid_amendment_reference'):
+            recovery.amend(previous, amendment)
+
+    def test_text_subdivision_preserves_every_character_and_context(self):
+        full = 'Heading\n' + 'History and hazards belong to this area.\n'*90
+        data = {'text': full[100:2500], 'offset': 100, 'fullText': full, 'context': [{'number': 2}],
+                'candidateBlob': 'a'*64, 'repairRound': 3, 'issues': ['Missing history']}
+        children = recovery.text_children(data, full)
+        self.assertEqual(len(children), 2)
+        self.assertEqual(''.join(c['text'] for c in children), data['text'])
+        self.assertEqual(children[0]['textScope']['start'], 100)
+        self.assertEqual(children[0]['textScope']['end'], children[1]['textScope']['start'])
+        self.assertEqual(children[1]['textScope']['end'], 2500)
+        for child in children:
+            self.assertEqual(child['fullText'], full)
+            self.assertEqual(child['context'], data['context'])
+            self.assertNotIn('candidateBlob', child)
+            self.assertEqual(child['modelOffset'], 2)
+        self.assertEqual(recovery.text_children({**data, 'targetIds': [uid()]}, full), [])
+        self.assertEqual(recovery.text_children({**data, 'offset': 999}, full), [])
+        self.assertEqual(recovery.text_children({**data, 'textDepth': 8}, full), [])
+
+
+class RecoveryPersistenceTests(unittest.TestCase):
+    setUpClass = classmethod(test_engine.PersistenceTests.setUpClass.__func__)
+    tearDownClass = classmethod(test_engine.PersistenceTests.tearDownClass.__func__)
+    source = test_engine.PersistenceTests.source
+    ready_fact = test_engine.PersistenceTests.ready_fact
+
+    def test_quote_recovery_avoids_another_model_rewrite_but_still_requires_review(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            candidate = blobs.put(canonical(test_engine.interpretation()))
+            identifier = add_unit(db, fact['version_id'], 'correct', uid(), {
+                'pageId': str(fact['page_id']), 'candidateBlob': candidate,
+                'issues': ['extraction_quote_not_in_evidence; entity ref=climb']})
+        with patch('rockingest_engine.semantics.request', side_effect=AssertionError('unnecessary AI rewrite')):
+            workflows.attempt_unit(identifier, 0)
+        with connect() as db:
+            self.assertTrue(db.execute('SELECT receipt FROM units WHERE id=%s', (identifier,)).fetchone()['receipt']['evidenceRevalidated'])
+            verification = db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s", (identifier,)).fetchone()
+            self.assertIsNotNone(verification)
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (identifier,)).fetchone())
+        with patch('rockingest_engine.semantics.review', return_value={
+                'output': {'accepted': False, 'issues': ['Missing access context']}, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(str(verification['id']), 0)
+        with connect() as db:
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (verification['id'],)).fetchone())
+            self.assertIsNotNone(db.execute("SELECT id FROM units WHERE input_key=%s", ('repair:'+str(verification['id']),)).fetchone())
+
+    def test_existing_delayed_work_is_adopted_once_and_original_is_not_marked_accepted(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            identifier = add_unit(db, fact['version_id'], 'correct', uid(), {
+                'pageId': str(fact['page_id']), 'candidateBlob': blobs.put(canonical(test_engine.interpretation())),
+                'repairRound': 6, 'issues': ['extraction_quote_not_in_evidence; entity ref=climb']})
+            db.execute("UPDATE units SET error_code='interpretation_not_verified',retry_at=now()+interval '1 hour' WHERE id=%s", (identifier,))
+            workflows.recover_interpretations(db)
+            workflows.recover_interpretations(db)
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (identifier,)).fetchone()['receipt']
+            self.assertNotIn('assessment', receipt)
+            children = db.execute('SELECT * FROM units WHERE id=ANY(%s::uuid[])', (receipt['childUnits'],)).fetchall()
+            self.assertEqual(len(children), 1)
+            self.assertIsNone(children[0]['receipt'])
+            self.assertIsNone(children[0]['retry_at'])
+            self.assertEqual(children[0]['input']['repairRound'], 6)
+            self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()['complete_at'])
+
+    def test_repeated_rejection_and_timeout_create_durable_text_children_without_facts(self):
+        source, fact = self.ready_fact()
+        text = 'History: Early climbers approached by the old path.\n'*50
+        with connect() as db:
+            page_id = fact['page_id']
+            db.execute('UPDATE pages SET text=%s,web_evidence=NULL WHERE id=%s', (text, page_id))
+            data = {'pageId': str(page_id), 'text': text, 'offset': 0, 'repairRound': 2,
+                    'candidateBlob': blobs.put(canonical(test_engine.interpretation()))}
+            identifier = add_unit(db, fact['version_id'], 'correct', uid(), data)
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            receipt = workflows.schedule_repair(db, unit, data, ['Missing history'])
+            self.assertTrue(receipt['splitTextEvidence'])
+            self.assertEqual(len(receipt['childUnits']), 2)
+            children = db.execute('SELECT * FROM units WHERE id=ANY(%s::uuid[]) ORDER BY ordinal', (receipt['childUnits'],)).fetchall()
+            self.assertEqual(''.join(c['input']['text'] for c in children), text)
+            self.assertTrue(all(c['receipt'] is None for c in children))
+            timeout_id = add_unit(db, fact['version_id'], 'extract', uid(), {'pageId': str(page_id), 'text': text})
+        error = RuntimeError('agent_timeout')
+        with patch('rockingest_engine.workflows.perform', side_effect=error):
+            result = workflows.attempt_unit(timeout_id, 0)
+        self.assertTrue(result['subdivided'])
+        with connect() as db:
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (timeout_id,)).fetchone()['receipt']
+            self.assertTrue(receipt['splitTextEvidence'])
+            self.assertEqual(receipt['reason'], 'agent_timeout')
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (timeout_id,)).fetchone())
+
+    def test_semantic_attempt_selects_configured_fallback_without_changing_execution_attempt(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            identifier = add_unit(db, fact['version_id'], 'correct', uid(), {'pageId': str(fact['page_id'])})
+        connection = {'id': uid(), 'provider': 'openai', 'access_type': 'api', 'enabled': True,
+                      'credential_file': '/nonexistent-test-credential'}
+        choices = [{'provider': 'openai', 'accessType': 'api', 'model': name} for name in ('primary-fixture', 'fallback-fixture')]
+        settings = {'revision': 1, 'configuration': {'connections': [connection], 'routing': {
+            'tasks': {'fact_correction': {'primary': choices[0], 'fallbacks': [choices[1]]}}}}}
+        with patch('rockingest_engine.provider.native_api', return_value=('{}', {})) as invoke:
+            response = provider.invoke('fact_correction', 'fixture', {}, identifier, 0, settings, route_offset=1)
+        self.assertEqual(invoke.call_args.args[1], 'fallback-fixture')
+        self.assertEqual(response['provider']['model'], 'fallback-fixture')
+        with connect() as db:
+            attempt = db.execute('SELECT attempt,state FROM agent_attempts WHERE unit_id=%s', (identifier,)).fetchone()
+            self.assertEqual(attempt, {'attempt': 0, 'state': 'succeeded'})
+
+    def test_targeted_amendment_reaches_independent_review_and_keeps_supported_facts(self):
+        source, fact = self.ready_fact()
+        raw = test_engine.interpretation()
+        missing = dict(field='description', sourceField='', value='Moedinhas', pageNumber=1,
+                       quote='Moedinhas 7A+', region=None, uncertain=False, note='')
+        amendment = {'removeEntityRefs': [], 'upsertEntities': [], 'factEdits': [
+            {'ref': 'climb', 'removeIndexes': [], 'add': [missing]}]}
+        with connect() as db:
+            identifier = add_unit(db, fact['version_id'], 'correct', uid(), {
+                'pageId': str(fact['page_id']), 'candidateBlob': blobs.put(canonical(raw)),
+                'repairRound': 2, 'repairMode': 'amend', 'issues': ['Missing the cited description']})
+        with patch('rockingest_engine.provider.invoke', return_value={'output': amendment, 'provider': {'fixture': True}}) as invoke:
+            workflows.attempt_unit(identifier, 0)
+        self.assertEqual(invoke.call_args.kwargs['route_offset'], 1)
+        self.assertEqual(invoke.call_args.args[2], recovery.AMENDMENT_SCHEMA)
+        with connect() as db:
+            verification = db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s", (identifier,)).fetchone()
+            self.assertIsNotNone(verification)
+            candidate = json.loads(blobs.read(verification['input']['candidateBlob']))
+            self.assertEqual(candidate['entities'][0]['facts'], [*raw['entities'][0]['facts'], missing])
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (identifier,)).fetchone())
+        with patch('rockingest_engine.semantics.review', return_value={
+                'output': {'accepted': True, 'issues': []}, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(str(verification['id']), 0)
+        with connect() as db:
+            self.assertIsNotNone(db.execute("SELECT id FROM facts WHERE unit_id=%s AND field='description' AND ready", (verification['id'],)).fetchone())
+
+    def test_child_receipts_keep_parent_source_incomplete_until_every_child_is_verified(self):
+        source, fact = self.ready_fact()
+        text = 'Moedinhas 7A+\n' + 'History text. '*90
+        with connect() as db:
+            db.execute('UPDATE pages SET text=%s,web_evidence=NULL WHERE id=%s', (text, fact['page_id']))
+            parent = add_unit(db, fact['version_id'], 'extract', uid(), {
+                'pageId': str(fact['page_id']), 'recipe': semantics.RECIPE, 'text': text})
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (parent,)).fetchone()
+            workflows.split_text_work(db, unit, 'agent_timeout')
+            children = db.execute('SELECT receipt FROM units WHERE id=%s', (parent,)).fetchone()['receipt']['childUnits']
+        for index, child in enumerate(children):
+            with patch('rockingest_engine.semantics.request', return_value={
+                    'output': test_engine.interpretation(), 'provider': {'fixture': True}}):
+                workflows.attempt_unit(child, 0)
+            with connect() as db:
+                verification = db.execute("SELECT id FROM units WHERE kind='verify' AND input_key=%s", (child,)).fetchone()['id']
+                self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()['complete_at'])
+            with patch('rockingest_engine.semantics.review', return_value={
+                    'output': {'accepted': True, 'issues': []}, 'provider': {'fixture': True}}):
+                workflows.attempt_unit(str(verification), 0)
+            with connect() as db:
+                complete = db.execute('SELECT complete_at FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()['complete_at']
+                if index == 0:
+                    self.assertIsNone(complete)
+                else:
+                    self.assertIsNotNone(complete)

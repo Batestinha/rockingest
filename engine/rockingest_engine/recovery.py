@@ -1,0 +1,90 @@
+"""Bounded interpretation recovery; every resulting candidate is still verified."""
+from __future__ import annotations
+
+import copy
+import re
+
+import jsonschema
+
+from .semantics import FIELD, SCHEMA, STRING, obj
+
+RECIPE = 'interpretation-recovery-v1'
+COMPLEXITY_ERRORS = ('agent_timeout', 'agent_incomplete_output', 'agent_output_too_large', 'agent_invalid_json')
+AMENDMENT_SCHEMA = obj({
+    'removeEntityRefs': {'type': 'array', 'items': STRING},
+    'upsertEntities': SCHEMA['properties']['entities'],
+    'factEdits': {'type': 'array', 'items': obj({
+        'ref': STRING,
+        'removeIndexes': {'type': 'array', 'items': {'type': 'integer', 'minimum': 0}},
+        'add': {'type': 'array', 'items': FIELD}})}})
+AMENDMENT_RULES = '''
+CORRECTION STRATEGY: amend the previous interpretation rather than reproducing it.
+Return only the requested amendment schema. Unmentioned entities and facts are
+preserved exactly. Address EVERY review issue relevant to TARGET EXCERPT.
+For a missing attribute, use factEdits with the existing entity ref, no removals,
+and add the complete cited fact. removeIndexes uses zero-based indexes in that
+entity's previous facts array. Replace an incorrect fact by removing its index
+and adding the corrected fact. Do not remove sound facts to shorten the output.
+Use upsertEntities for new entities or corrected names/containment/citations;
+an upsert replaces that whole entity, so include ALL its retained facts. Use
+removeEntityRefs only for unsupported or duplicate entities, repairing dependent
+parentRef links as needed. Do not both upsert and fact-edit the same ref.
+The complete amended graph will undergo evidence checks and independent semantic
+review. A successful amendment is not approval and cannot bypass either check.
+'''
+
+
+def amend(previous, patch):
+    jsonschema.validate(patch, AMENDMENT_SCHEMA)
+    result = copy.deepcopy(previous)
+    entities = {item['ref']: item for item in result['entities']}
+    removed = patch['removeEntityRefs']
+    replaced = [item['ref'] for item in patch['upsertEntities']]
+    edited = [item['ref'] for item in patch['factEdits']]
+    refs = removed + replaced + edited
+    if len(refs) != len(set(refs)) or any(ref not in entities for ref in removed + edited):
+        raise ValueError('extraction_invalid_amendment_reference')
+    for ref in removed:
+        del entities[ref]
+    for item in patch['upsertEntities']:
+        entities[item['ref']] = copy.deepcopy(item)
+    for edit in patch['factEdits']:
+        facts = entities[edit['ref']]['facts']
+        indexes = edit['removeIndexes']
+        if len(indexes) != len(set(indexes)) or any(i >= len(facts) for i in indexes):
+            raise ValueError('extraction_invalid_amendment_index')
+        entities[edit['ref']]['facts'] = [fact for i, fact in enumerate(facts) if i not in indexes] + copy.deepcopy(edit['add'])
+    result['entities'] = list(entities.values())
+    return result
+
+
+def text_children(data, page_text):
+    """Partition exact character ranges; retain full context separately.
+
+    No overlap or truncation is used to make work disappear. Reviewers complete
+    boundary sentences from the full page and check only their child coverage.
+    """
+    if data.get('visualBounds') or data.get('targetIds') or data.get('overviewPolicy'):
+        return []
+    depth = data.get('textDepth', 0)
+    text = data.get('text', page_text)
+    offset = data.get('offset', 0)
+    if depth >= 8 or len(text) < 800 or page_text[offset:offset+len(text)] != text:
+        return []
+    low, high, middle = len(text)//3, 2*len(text)//3, len(text)//2
+    candidates = [m.end() for m in re.finditer(r'\n+|[.!?]\s+', text) if low <= m.end() <= high]
+    if not candidates:
+        candidates = [m.end() for m in re.finditer(r'\s+', text) if low <= m.end() <= high]
+    if not candidates:
+        return []  # Do not cut a token or invent a source boundary.
+    boundary = min(candidates, key=lambda n: abs(n-middle))
+    children = []
+    for start, end in ((0, boundary), (boundary, len(text))):
+        child = {k: v for k, v in data.items() if k not in (
+            'candidateBlob', 'repairCandidates', 'issues', 'repairMode', 'repairIssueHashes')}
+        child.update(text=text[start:end], offset=offset+start, textDepth=depth+1,
+                     textScope={'start': offset+start, 'end': offset+end},
+                     recoveryRecipe=RECIPE, repairRound=0, repairCandidates=[],
+                     modelOffset=data.get('modelOffset', 0)+max(0, data.get('repairRound', 0)-1))
+        children.append(child)
+    return children
