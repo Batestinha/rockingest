@@ -625,6 +625,9 @@ class PersistenceTests(unittest.TestCase):
             presentation=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
         workflows.attempt_unit(str(presentation['id']),0)
         with connect() as db:
+            seal=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='seal_source'",(unit['version_id'],)).fetchone()
+        workflows.attempt_unit(str(seal['id']),0)
+        with connect() as db:
             from rockingest_engine.source_context import refresh
             refresh(db)
             extraction = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='extract' AND receipt IS NULL", (unit['version_id'],)).fetchone()
@@ -1039,6 +1042,9 @@ class ExtendedPersistenceTests(PersistenceTests):
             with connect() as db:
                 rendered=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
             workflows.attempt_unit(str(rendered['id']),0)
+            with connect() as db:
+                seal=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='seal_source'",(unit['version_id'],)).fetchone()
+            workflows.attempt_unit(str(seal['id']),0)
         with connect() as db:
             rows = db.execute('SELECT number,current FROM versions WHERE source_id=%s ORDER BY number', (source['id'],)).fetchall()
             self.assertEqual([row['number'] for row in rows], [1, 2, 3]); self.assertTrue(rows[0]['current'])

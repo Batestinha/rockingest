@@ -209,6 +209,18 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind == 'seal_source':
+        with connect() as db:
+            rows = db.execute('SELECT id,url,sha256,blob,image_blob FROM pages WHERE version_id=%s ORDER BY number',
+                              (unit['version_id'],)).fetchall()
+            manifest = canonical(sorted([{'url': row['url'], 'sha256': row['sha256'], 'original': row['blob'],
+                'image': row['image_blob']} for row in rows], key=lambda row: (row['url'] or '', row['sha256'])))
+            hashes = [sha for row in rows for sha in (row['blob'], row['image_blob']) if sha]
+            if version.get('web_recipe'):
+                from .web_documents import source_manifest
+                manifest, hashes = source_manifest(db, unit['version_id'], rows)
+        # No open transaction or source lock during streaming/compression/fsync.
+        return {'originalBlob': blobs.bundle(manifest, hashes)}
     if kind=='discover_web':
         from .web_documents import discover
         return discover(data['url'])
@@ -417,7 +429,10 @@ def schedule_repair(db, unit, data, issues):
 
 def commit_result(db, unit, source, version, result):
     kind, version_id = unit['kind'], unit['version_id']
-    if kind=='discover_web':
+    if kind == 'seal_source':
+        db.execute("UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip' WHERE id=%s",
+                   (result['originalBlob'], result['originalBlob'], version_id))
+    elif kind=='discover_web':
         for url in result['links']:
             if capture.in_scope(url,source['url'],source['scope']):
                 if capture.pdf_url(url):pdf_link(db,source['id'],version_id,url,url,source['url'])
@@ -556,17 +571,6 @@ def commit_result(db, unit, source, version, result):
                   WHERE id=%s''', (Jsonb(receipt), unit['id']))
     schedule_next(db, version_id)
     current = db.execute('SELECT capture_closed,sha256 FROM versions WHERE id=%s', (version_id,)).fetchone()
-    if current['capture_closed'] and current['sha256'] is None:
-        rows = db.execute('SELECT id,url,sha256,blob,image_blob FROM pages WHERE version_id=%s ORDER BY number', (version_id,)).fetchall()
-        # The manifest is the immutable source binding; raw pages/assets remain
-        # individually addressable by their content hash.
-        manifest = canonical(sorted([{'url': row['url'], 'sha256': row['sha256'], 'original': row['blob'], 'image': row['image_blob']} for row in rows], key=lambda row: (row['url'] or '', row['sha256'])))
-        hashes=[sha for row in rows for sha in (row['blob'],row['image_blob']) if sha]
-        if version.get('web_recipe'):
-            from .web_documents import source_manifest
-            manifest,hashes=source_manifest(db,version_id,rows)
-        sha = blobs.bundle(manifest, hashes)
-        db.execute("UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip' WHERE id=%s", (sha, sha, version_id))
     if current['capture_closed']:
         latest = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
         same = db.execute('''SELECT id FROM versions WHERE source_id=%s AND number<%s AND sha256=%s

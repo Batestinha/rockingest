@@ -44,6 +44,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
     complete = version['complete_at'] is not None and pending_deliveries == 0
     activity = ('Automated processing complete' if complete else 'Delivering approved facts to RockDB' if pending_deliveries else
                 'Some pages need further interpretation; automatic retry is scheduled' if any(u['error_code'] == 'interpretation_not_verified' for u in errors) else errors[0]['error_code'].replace('_', ' ') if errors else
+                'Sealing captured source' if any(u['kind']=='seal_source' and u['receipt'] is None for u in units) else
                 'Capturing source' if not version['capture_closed'] else 'Checking source meaning and relationships')
     progress = {
         'capture': {'state': 'complete' if version['capture_closed'] else 'capturing', 'pages': pages,

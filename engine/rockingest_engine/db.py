@@ -72,9 +72,17 @@ def schedule_next(db, version_id):
     # A source contributes at most one eligible unit to each resource queue.
     # The next unit joins its tail after the previous receipt has committed.
     db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
+    capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
+    # Packaging a large website is filesystem work, not a database commit.
+    # Persist the final capture before scheduling a separately recoverable seal.
+    if db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.id=%s AND s.kind='web' AND v.sha256 IS NULL
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id
+            AND u.kind=ANY(%s) AND u.receipt IS NULL)''', (version_id, capture_kinds)).fetchone():
+        add_unit(db, version_id, 'seal_source', 'original-v1', {})
     from .web_documents import prepare
     document_complete=prepare(db,version_id)
-    for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset', 'locate', 'render_web','image_regions','discover_web','render_document']),
+    for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document']),
                          ('extract', ['extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
@@ -111,7 +119,7 @@ def schedule_next(db, version_id):
         AND (interpretation_recipe IS NULL OR NOT (interpretation_recipe=ANY(%s)))""",
                             (version_id, document_complete is None, COMPATIBLE_RECIPES)).fetchone()['n']
     capture_remaining = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL",
-                                   (version_id, ['capture', 'file', 'download', 'page', 'asset', 'render_web','discover_web'])).fetchone()['n']
+                                   (version_id, [*capture_kinds, 'seal_source'])).fetchone()['n']
     db.execute('''UPDATE versions SET capture_closed=%s,
                  complete_at=CASE WHEN %s=0 THEN COALESCE(complete_at,now()) ELSE NULL END,
                  updated_at=now() WHERE id=%s''', (capture_remaining == 0, remaining, version_id))

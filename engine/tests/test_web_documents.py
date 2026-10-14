@@ -117,6 +117,51 @@ class GuidebookLifecycleTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):DBOS.destroy()
 
+    def test_packaging_failure_keeps_capture_and_recovers_without_an_open_transaction(self):
+        root='https://seal-'+uid()+'.example.org/'
+        with connect() as db:
+            source=intake.accept(db,'11f039ef-2578-436c-8794-9ce3ce8d2657','web:'+root,'web','Guide',
+                                 url=root,scope='website',web_recipe=web_inventory.RECIPE)
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE version_id=%s AND kind='discover_web'",(version['id'],))
+            capture=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'",(version['id'],)).fetchone()
+            result=web_documents.capture_page({'url':root,'blob':blobs.put(b'<html lang="en"><body><h1>Welcome</h1></body></html>')})
+            with patch('rockingest_engine.blobs.bundle',side_effect=AssertionError('Packaging inside capture commit')):
+                workflows.commit_result(db,capture,source,version,result)
+            seal=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='seal_source'",(version['id'],)).fetchone()
+        with patch('rockingest_engine.blobs.bundle',side_effect=OSError('fixture interrupted write')):
+            workflows.attempt_unit(str(seal['id']),0)
+        with connect() as db:
+            self.assertIsNotNone(db.execute('SELECT receipt FROM units WHERE id=%s',(capture['id'],)).fetchone()['receipt'])
+            self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s',(version['id'],)).fetchone()['complete_at'])
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='plan_web'",(version['id'],)).fetchone())
+            seal=db.execute('SELECT * FROM units WHERE id=%s',(seal['id'],)).fetchone()
+            self.assertEqual(seal['attempt'],1)
+            self.assertIsNone(seal['receipt'])
+        opened=[];native_bundle=blobs.bundle
+        def tracked_connect():
+            connection=connect();opened.append(connection);return connection
+        def independent_bundle(manifest,hashes):
+            self.assertTrue(opened)
+            self.assertTrue(all(c.closed for c in opened),'No database transaction may survive into packaging')
+            with connect() as db:
+                db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE NOWAIT',(version['id'],))
+            return native_bundle(manifest,hashes)
+        with patch('rockingest_engine.workflows.connect',side_effect=tracked_connect), \
+             patch('rockingest_engine.blobs.bundle',side_effect=independent_bundle):
+            first=workflows.perform(seal,source,version)
+            replay=workflows.perform(seal,source,version)
+        self.assertEqual(first,replay,'A crash after blob creation must replay deterministically')
+        with connect() as db:
+            workflows.commit_result(db,seal,source,version,replay)
+            current=db.execute('SELECT * FROM versions WHERE id=%s',(version['id'],)).fetchone()
+            self.assertTrue(current['capture_closed'])
+            self.assertEqual(current['original_blob'],replay['originalBlob'])
+            self.assertIsNone(current['complete_at'])
+            self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='plan_web'",(version['id'],)).fetchone())
+            schedule_next(db,version['id'])
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind='seal_source'",(version['id'],)).fetchone()['n'],1)
+
     def test_two_editions_require_verified_order_and_complete_layout_before_extraction(self):
         root='https://guide-'+uid()+'.example.org/'
         actor='11f039ef-2578-436c-8794-9ce3ce8d2657'
@@ -143,7 +188,7 @@ class GuidebookLifecycleTests(unittest.TestCase):
         for _ in range(50):
             with connect() as db:
                 unit=db.execute("SELECT * FROM units WHERE version_id=%s AND receipt IS NULL AND kind=ANY(%s) ORDER BY ordinal LIMIT 1",
-                    (version['id'],web_documents.DOCUMENT_KINDS)).fetchone()
+                    (version['id'],['seal_source',*web_documents.DOCUMENT_KINDS])).fetchone()
             if not unit:break
             if unit['kind']=='plan_web':
                 with connect() as db:

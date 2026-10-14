@@ -19,7 +19,7 @@ from . import blobs, capture, locations
 from .db import add_unit, audit, canonical, digest, stable_id
 from .web_inventory import RECIPE, inventory, needs_browser, website_root
 
-CAPTURE_KINDS=['capture','asset','discover_web']
+CAPTURE_KINDS=['capture','asset','discover_web','seal_source']
 DOCUMENT_KINDS=['plan_web','verify_web_plan','outline_web','verify_web_outline','render_document']
 ROLES=['welcome','general','area','sector','climbing','gallery','other']
 
