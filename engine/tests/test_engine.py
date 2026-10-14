@@ -1061,6 +1061,32 @@ class ExtendedPersistenceTests(PersistenceTests):
             replay = provider.invoke('topo_extraction', 'prompt', semantics.SCHEMA, identifier, 0, settings)
             self.assertEqual(result, replay); self.assertEqual(call.call_count, 1)
 
+    def test_provider_binds_multiple_saved_images_and_preserves_their_media_types(self):
+        import io
+        from PIL import Image
+        from rockingest_engine import provider
+        from climbing_ingest_worker.agent_runtime import validated_images
+        source, fact = self.ready_fact()
+        connection = {'id': uid(), 'enabled': True, 'provider': 'openai', 'access_type': 'api', 'credential_file': '/private/test', 'endpoint': None}
+        choice = {'provider': 'openai', 'accessType': 'api', 'model': 'configured-model', 'reasoningSettings': {}}
+        settings = {'revision': 20, 'configuration': {'connections': [connection], 'routing': {
+            'preferredAccountId': None, 'tasks': {'topo_extraction': {'primary': choice, 'fallbacks': []}}}}}
+        images=[]
+        for format,color in [('JPEG','red'),('PNG','blue')]:
+            out=io.BytesIO();Image.new('RGB',(30,50),color).save(out,format=format);images.append(blobs.put(out.getvalue()))
+        def native(connection,model,request):
+            checked=validated_images(request)
+            self.assertEqual([media for media,_ in checked],['image/jpeg','image/png'])
+            self.assertEqual([hashlib.sha256(data).hexdigest() for _,data in checked],images)
+            return '{"facts":[]}', {}
+        with patch('rockingest_engine.provider.native_api',side_effect=native) as call:
+            identifier=uid()
+            result=provider.invoke('topo_extraction','prompt',semantics.SCHEMA,identifier,0,settings,image_blobs=images)
+            self.assertEqual(provider.invoke('topo_extraction','prompt',semantics.SCHEMA,identifier,0,settings,image_blobs=images),result)
+            self.assertEqual(call.call_count,1)
+            with self.assertRaisesRegex(RuntimeError,'provider_input_changed'):
+                provider.invoke('topo_extraction','prompt',semantics.SCHEMA,identifier,0,settings,image_blobs=list(reversed(images)))
+
     def test_delivery_copies_evidence_then_sends_exact_seal(self):
         from pathlib import Path
         source, fact = self.ready_fact()

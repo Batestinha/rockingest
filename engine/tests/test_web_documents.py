@@ -117,6 +117,67 @@ class GuidebookLifecycleTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):DBOS.destroy()
 
+    def test_planning_and_verification_receive_saved_images_without_network_access(self):
+        root='https://offline-'+uid()+'.example.org/'
+        with connect() as db:
+            source=intake.accept(db,'11f039ef-2578-436c-8794-9ce3ce8d2657','web:'+root,'web','Images',
+                                 url=root,scope='website',web_recipe=web_inventory.RECIPE)
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE version_id=%s AND kind='discover_web'",(version['id'],))
+            capture=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'",(version['id'],)).fetchone()
+            markup=b'<html lang="en"><body><h1>Welcome</h1><img src="a.jpg"><img src="b.jpg"></body></html>'
+            result=web_documents.capture_page({'url':root,'blob':blobs.put(markup)})
+            workflows.commit_result(db,capture,source,version,result)
+            for asset,color in zip(db.execute("SELECT * FROM units WHERE version_id=%s AND kind='asset' ORDER BY ordinal",(version['id'],)).fetchall(),('red','blue')):
+                data=io.BytesIO();Image.new('RGB',(300,500),color).save(data,format='PNG');sha=blobs.put(data.getvalue())
+                workflows.commit_result(db,asset,source,version,{'url':asset['input']['url'],'blob':sha,'image_blob':sha,
+                    'text':'','width':300,'height':500,'geometry':{'layers':[]}})
+            seal=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='seal_source'",(version['id'],)).fetchone()
+        sealed=workflows.perform(seal,source,version)
+        with connect() as db:
+            workflows.commit_result(db,seal,source,version,sealed)
+            plan=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='plan_web'",(version['id'],)).fetchone()
+        sheets=[]
+        for unit,output in [(plan,{'groups':[{'role':'welcome','path':[],'blocks':['1','2','3']}]})]:
+            with patch('rockingest_engine.provider.invoke',return_value={'output':output,'provider':{'fixture':True}}) as invoke, \
+                 patch('httpx.Client',side_effect=AssertionError('No live image retrieval')):
+                result=workflows.perform(unit,source,version)
+                sheets=invoke.call_args.kwargs['image_blobs']
+                self.assertEqual(len(sheets),1)
+                self.assertEqual([x['blocks'] for x in result['visualContext']['images']],[['2'],['3']])
+                with Image.open(io.BytesIO(blobs.read(sheets[0]))) as image:
+                    self.assertEqual(image.format,'JPEG');self.assertLessEqual(max(image.size),2400)
+                    self.assertGreater(image.getpixel((400,300))[0],200)
+                    self.assertGreater(image.getpixel((1200,300))[2],200)
+            with connect() as db:workflows.commit_result(db,unit,source,version,result)
+        with connect() as db:
+            verifier=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_plan'",(version['id'],)).fetchone()
+        with patch('rockingest_engine.provider.invoke',return_value={'output':{'accepted':True,'issues':[]},'provider':{'fixture':True}}) as invoke:
+            reviewed=workflows.perform(verifier,source,version)
+            self.assertEqual(invoke.call_args.kwargs['image_blobs'],sheets)
+            self.assertEqual(reviewed['evidenceRecipe'],web_documents.PLANNING_EVIDENCE)
+
+    def test_legacy_draft_is_rechecked_without_rewriting_its_attempt_input_or_result(self):
+        root='https://legacy-plan-'+uid()+'.example.org/'
+        with connect() as db:
+            source=intake.accept(db,'11f039ef-2578-436c-8794-9ce3ce8d2657','web:'+root,'web','Old draft',url=root)
+            version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()['id']
+            capture_id=uid();input={'captureId':capture_id,'planBlob':'a'*64}
+            previous=add_unit(db,version,'verify_web_plan','old-accepted',input)
+            receipt={'assessment':{'accepted':True,'issues':[]},'planBlob':'a'*64}
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(receipt),previous))
+            pending=add_unit(db,version,'verify_web_plan','old-pending',input)
+            web_documents.prepare_plans(db,version,[{'id':capture_id}]);web_documents.prepare_plans(db,version,[{'id':capture_id}])
+            self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s',(previous,)).fetchone(),{'input':input,'receipt':receipt})
+            self.assertEqual(db.execute('SELECT input FROM units WHERE id=%s',(pending,)).fetchone()['input'],input)
+            replacement=db.execute("SELECT * FROM units WHERE version_id=%s AND input->>'evidenceRecipe'=%s",(version,web_documents.PLANNING_EVIDENCE)).fetchall()
+            self.assertEqual(len(replacement),1);self.assertEqual(replacement[0]['kind'],'verify_web_plan')
+            self.assertIsNone(replacement[0]['receipt'])
+            self.assertEqual(replacement[0]['input']['planBlob'],'a'*64)
+            from rockingest_engine.processing import history
+            records=history(db,source['id'])
+            self.assertEqual(next(row for row in records['items'] if row['id']==str(pending))['outcome'],'replaced')
+
     def test_guidebook_verification_and_repairs_precede_unchecked_planning_backlog(self):
         for kind in ('verify_web_plan','verify_web_outline','plan_web','outline_web'):
             with self.subTest(kind=kind), connect() as db:

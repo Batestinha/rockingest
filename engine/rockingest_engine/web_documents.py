@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 from . import blobs, capture, locations
 from .db import add_unit, audit, canonical, digest, stable_id
 from .web_inventory import RECIPE, inventory, needs_browser, website_root
+from .web_visual_context import RECIPE as PLANNING_EVIDENCE
 
 CAPTURE_KINDS=['capture','asset','discover_web','seal_source']
 DOCUMENT_KINDS=['plan_web','verify_web_plan','outline_web','verify_web_outline','render_document']
@@ -180,28 +181,38 @@ def perform_plan(db,unit):
         WHERE c.version_id=%s ORDER BY p.number''',(unit['version_id'],)).fetchall()
     source_index=[{'url':d['metadata']['url'],'title':d['metadata']['title'],'language':d['language']} for d in index]
     db.commit()  # Native agent calls must not hold an idle database transaction.
+    from .web_visual_context import build
+    visual = build(db, unit['version_id'], content)
+    proof = {'evidenceRecipe': PLANNING_EVIDENCE, 'visualContext': visual}
     prompt=RULES+'\nWEBSITE INDEX:\n'+json.dumps(source_index,ensure_ascii=False)+'\nCAPTURE:\n'+json.dumps({
         'url':content['url'],'title':content['title'],'language':content['language'],
         'blocks':[{k:b.get(k) for k in ('key','kind','text','headings','assets','headers')} for b in content['blocks']]},ensure_ascii=False)
+    prompt += ('\nCAPTURED IMAGE ATTACHMENTS:\n' + json.dumps(visual, ensure_ascii=False) +
+        '\nThe attached sheets show the saved source images; Image N labels are generated navigation, not source content. '
+        'Use the image-to-block index, original headings and captions to distinguish maps/topos from photographs and '
+        'keep them with their source-supported geographic section. URLs are provenance; do not try to retrieve them. '
+        'This review checks organization, not detailed route-line transcription, which has separate full-resolution '
+        'visual extraction. When a narrower location is unsupported, retain the image at its proven containing '
+        'section without guessing a subsector. PDF choices are not available image evidence.')
     if unit['kind']=='verify_web_plan':
         plan=json.loads(blobs.read(unit['input']['planBlob']))
         issues=validate_plan(plan,content)
-        if issues: return {'assessment':{'accepted':False,'issues':issues},'planBlob':unit['input']['planBlob']}
+        if issues: return {**proof,'assessment':{'accepted':False,'issues':issues},'planBlob':unit['input']['planBlob']}
         response=invoke('topo_verification',prompt+'\nIndependently verify the organization against every captured block. '
             'Reject wrong geography, maps detached from entries, missing context or misleading ordering. '
             'Return accepted and actionable issues.\nPLAN:\n'+json.dumps(plan,ensure_ascii=False),
-            REVIEW_SCHEMA,str(unit['id']),unit['attempt'],settings)
+            REVIEW_SCHEMA,str(unit['id']),unit['attempt'],settings,image_blobs=visual['sheets'])
         jsonschema.validate(response['output'],REVIEW_SCHEMA)
         if response['output']['accepted'] and response['output']['issues']: raise ValueError('guidebook_review_inconsistent')
         if not response['output']['accepted'] and not response['output']['issues']: raise ValueError('guidebook_review_missing_issues')
-        return {'assessment':response['output'],'planBlob':unit['input']['planBlob'],'provider':response['provider']}
+        return {**proof,'assessment':response['output'],'planBlob':unit['input']['planBlob'],'provider':response['provider']}
     if unit['input'].get('issues'):
         prompt+='\nCORRECT THESE ISSUES:\n'+json.dumps(unit['input']['issues'])
         if unit['input'].get('planBlob'): prompt+='\nPREVIOUS PLAN:\n'+blobs.read(unit['input']['planBlob']).decode()
     response=invoke('fact_correction' if unit['input'].get('issues') else 'topo_extraction',prompt,
-        PLAN_SCHEMA,str(unit['id']),unit['attempt'],settings,route_offset=unit['input'].get('round',0))
+        PLAN_SCHEMA,str(unit['id']),unit['attempt'],settings,route_offset=unit['input'].get('round',0),image_blobs=visual['sheets'])
     plan=response['output'];issues=validate_plan(plan,content)
-    return {'planBlob':blobs.put(canonical(plan)),'issues':issues,'provider':response['provider']}
+    return {**proof,'planBlob':blobs.put(canonical(plan)),'issues':issues,'provider':response['provider']}
 
 
 def validate_outline(plan,groups):
@@ -265,6 +276,37 @@ def commit_plan(db,unit,result):
                  {**data,'planBlob':result['planBlob']})
 
 
+def prepare_plans(db, version_id, captures):
+    """Reuse native drafts, but require checks with the actual saved images.
+
+    Versioned replacement units retain old attempts and immutable inputs. An
+    in-flight old attempt cannot commit after its unit receives this receipt.
+    """
+    by_capture = defaultdict(list)
+    for unit in db.execute("SELECT * FROM units WHERE version_id=%s AND kind IN ('plan_web','verify_web_plan') ORDER BY ordinal",
+                           (version_id,)).fetchall():
+        by_capture[unit['input']['captureId']].append(unit)
+    for captured in captures:
+        key = str(captured['id']); history = by_capture[key]
+        if any(u['input'].get('evidenceRecipe') == PLANNING_EVIDENCE for u in history):
+            continue
+        repair = next((u for u in reversed(history) if u['receipt'] is None and u['input'].get('issues')), None)
+        candidate = next((u for u in reversed(history) if (u['receipt'] or {}).get('planBlob') or u['input'].get('planBlob')), None)
+        data = {'captureId': key, 'evidenceRecipe': PLANNING_EVIDENCE}
+        if repair:
+            add_unit(db, version_id, 'plan_web', f'{PLANNING_EVIDENCE}:{key}', {**repair['input'], **data})
+        elif candidate:
+            sha = (candidate['receipt'] or {}).get('planBlob') or candidate['input']['planBlob']
+            add_unit(db, version_id, 'verify_web_plan', f'{PLANNING_EVIDENCE}:{key}', {**data, 'planBlob': sha})
+        else:
+            add_unit(db, version_id, 'plan_web', f'{PLANNING_EVIDENCE}:{key}', data)
+    db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+        WHERE version_id=%s AND kind IN ('plan_web','verify_web_plan') AND receipt IS NULL
+        AND input->>'captureId'=ANY(%s) AND input->>'evidenceRecipe' IS DISTINCT FROM %s''',
+        (Jsonb({'replacedByPlanningEvidence': PLANNING_EVIDENCE}), version_id,
+         [str(c['id']) for c in captures], PLANNING_EVIDENCE))
+
+
 def prepare(db,version_id):
     """Called inside source arbitration; all additions are idempotent."""
     version=db.execute('SELECT * FROM versions WHERE id=%s',(version_id,)).fetchone()
@@ -278,10 +320,10 @@ def prepare(db,version_id):
     if not captures: return False
     for captured in captures:
         if not captured['coverage'].get('complete'): return False
-        add_unit(db,version_id,'plan_web',str(captured['id']),{'captureId':str(captured['id'])})
+    prepare_plans(db,version_id,captures)
     if db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind IN ('plan_web','verify_web_plan') AND receipt IS NULL LIMIT 1",(version_id,)).fetchone():
         return False
-    verified=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_plan' AND receipt->'assessment'->>'accepted'='true' ORDER BY ordinal",(version_id,)).fetchall()
+    verified=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_plan' AND receipt->'assessment'->>'accepted'='true' AND receipt->>'evidenceRecipe'=%s ORDER BY ordinal",(version_id,PLANNING_EVIDENCE)).fetchall()
     accepted={u['input']['captureId']:u for u in verified}
     if set(accepted)!={str(c['id']) for c in captures}: return False
     existing=db.execute('SELECT * FROM review_documents WHERE version_id=%s',(version_id,)).fetchall()

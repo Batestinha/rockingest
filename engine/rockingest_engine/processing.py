@@ -177,7 +177,7 @@ def history_row(db, row):
     error = row['agent_error'] or row['error_code']
     if error:
         issues.append(error)
-    outcome = ('deployed' if row['stage'] == 'patch' else 'replaced' if any(key in receipt for key in ('replacedByRecipe','replacedByPhotoRecipe')) else
+    outcome = ('deployed' if row['stage'] == 'patch' else 'replaced' if any(key in receipt for key in ('replacedByRecipe','replacedByPhotoRecipe','replacedByPlanningEvidence')) else
                'rejected' if receipt.get('assessment', {}).get('accepted') is False else
                'accepted' if receipt.get('assessment', {}).get('accepted') is True else
                'failed' if row['agent_state'] == 'failed' or error else

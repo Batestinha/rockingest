@@ -37,9 +37,10 @@ def evidence_images(directory, image_blob, region=None):
     return image, detail
 
 
-def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0):
+def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
     prompt_sha = digest({'prompt': prompt, 'schema': schema, 'image': image_blob,
+                         **({'images': image_blobs} if image_blobs else {}),
                          **({'imageRegion': image_region, 'detailRecipe': 'visual-detail-v1'} if image_region else {})})
     with connect() as db:
         prior = db.execute('SELECT * FROM agent_attempts WHERE id=%s', (attempt_id,)).fetchone()
@@ -89,6 +90,16 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
             images = ()
             if image_blob:
                 images = evidence_images(directory, image_blob, image_region)
+            if image_blobs:
+                from PIL import Image
+                import io
+                for index, sha in enumerate(image_blobs):
+                    data = blobs.read(sha)
+                    with Image.open(io.BytesIO(data)) as attachment:
+                        suffix = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}[attachment.format]
+                    path = directory / f'context-{index + 1}{suffix}'
+                    path.write_bytes(data)
+                    images += (path,)
             if connection['access_type'] == 'subscription':
                 prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
             request = AgentRequest(task=task, prompt=prompt, job_id=job_id, cwd=directory,
