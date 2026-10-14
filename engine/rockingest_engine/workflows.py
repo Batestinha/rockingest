@@ -222,6 +222,14 @@ def perform(unit, source, version):
         # No open transaction or source lock during streaming/compression/fsync.
         return {'originalBlob': blobs.bundle(manifest, hashes)}
     if kind=='discover_web':
+        if data.get('reuseUnitId'):
+            with connect() as db:
+                saved=db.execute('SELECT u.receipt,u.version_id FROM units u JOIN versions v ON v.id=u.version_id WHERE u.id=%s AND v.source_id=%s',
+                                 (data['reuseUnitId'],source['id'])).fetchone()
+                links=[r['input_key'] for r in db.execute("SELECT input_key FROM units WHERE version_id=%s AND kind='capture' ORDER BY ordinal",
+                       (saved['version_id'],)).fetchall()] if saved else []
+            if saved and saved['receipt'] is not None:
+                return {**saved['receipt'],'links':links,'reusedUnitId':data['reuseUnitId']}
         from .web_documents import discover
         return discover(data['url'])
     if kind in ('plan_web','verify_web_plan','outline_web','verify_web_outline','render_document'):
@@ -236,7 +244,7 @@ def perform(unit, source, version):
         if result.get('blob') and kind=='capture':
             if version.get('web_recipe'):
                 from .web_documents import capture_page
-                result=capture_page(result)
+                result=capture_page(result,prior_inventory=data.get('reuseInventoryBlob'))
             else:
                 result.update(capture.html_page(blobs.read(result['blob']), result['url']))
         return result
@@ -262,6 +270,15 @@ def perform(unit, source, version):
             with closing(document[page['number']-1]) as pdf_page:
                 return {'imageRegions':locations.image_regions(pdf_page)}
     if kind == 'asset':
+        if data.get('reusePageId'):
+            with connect() as db:
+                saved=db.execute('''SELECT p.* FROM pages p JOIN units u ON u.id=p.unit_id JOIN versions v ON v.id=p.version_id
+                    WHERE p.id=%s AND u.kind='asset' AND u.input_key=%s AND v.source_id=%s''',
+                    (data['reusePageId'],data['url'],source['id'])).fetchone()
+            if not saved or not saved['image_blob']:
+                raise ValueError('capture_reuse_asset_mismatch')
+            return {**{k:saved[k] for k in ('url','title','blob','image_blob','text','width','height','geometry')},
+                    'reusedPageId':data['reusePageId']}
         if data.get('reuseBlob'):
             from PIL import Image
             with Image.open(blobs.path(data['reuseBlob'])) as image: media=Image.MIME[image.format]
@@ -468,6 +485,11 @@ def commit_result(db, unit, source, version, result):
                     if not db.execute('SELECT 1 FROM pages WHERE version_id=%s AND url=%s',(version_id,url)).fetchone():
                         add_unit(db, version_id, 'capture', url, {'url': url, 'referrer': result['url']})
             for asset in result.get('assets', []):
+                if unit['input'].get('reuseAssetsFromVersion'):
+                    saved=db.execute('''SELECT p.id FROM pages p JOIN units u ON u.id=p.unit_id JOIN versions v ON v.id=p.version_id
+                        WHERE p.version_id=%s AND v.source_id=%s AND u.kind='asset' AND u.input_key=%s AND p.image_blob IS NOT NULL''',
+                        (unit['input']['reuseAssetsFromVersion'],source['id'],asset['url'])).fetchone()
+                    if saved:asset={**asset,'reusePageId':str(saved['id'])}
                 add_unit(db, version_id, 'asset', asset['url'], {**asset, 'componentOnly': True})
             count = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind='capture'", (version_id,)).fetchone()['n']
             if count > 2000:

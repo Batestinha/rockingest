@@ -14,6 +14,46 @@ from rockingest_engine.db import APP, connect, database_url, migrate, uid, canon
 
 
 class InventoryTests(unittest.TestCase):
+    def test_declared_full_image_replaces_blurred_preview_with_provenance(self):
+        source=b'''<main><h1>Area map</h1><wow-image data-image-info='{"imageData":{"uri":"map~mv2.jpg","width":5450,"height":3106}}'>
+        <picture><img src="https://static.wixstatic.com/media/map~mv2.jpg/v1/fill/w_147,h_84,blur_2/map.jpg" alt="Area"></picture>
+        </wow-image><p>Access from the north.</p></main>'''
+        result=web_inventory.inventory(source,'https://example.org/',original_sha='a'*64)
+        original='https://static.wixstatic.com/media/map~mv2.jpg'
+        self.assertEqual(result['assets'],[original])
+        self.assertEqual(result['coverage']['imagePlacements'],1)
+        self.assertIn('src="'+original+'"',result['blocks'][1]['html'])
+        selection=result['imageSelections'][0]
+        self.assertEqual(selection['width'],5450)
+        self.assertIn('blur_2',selection['original'])
+        self.assertEqual(selection['kind'],'declared_original')
+        self.assertEqual(result['blocks'][1]['sourceSha256'],'a'*64)
+
+    def test_responsive_images_use_declared_rendition_without_inventing_media_urls(self):
+        source=b'''<main><picture><source srcset="/map-800.jpg 800w, /map-2400.jpg 2400w"><img src="/preview.jpg"></picture>
+        <img src="/small.jpg" data-src="/lazy.jpg" data-srcset="/normal.jpg 1x, /large.jpg 2x">
+        <wow-image data-image-info='{"imageData":{"uri":"unrelated.jpg"}}'><img src="https://static.wixstatic.com/media/other.jpg/v1/preview.jpg"></wow-image>
+        <img src="/plain.jpg"></main>'''
+        result=web_inventory.inventory(source,'https://example.org/',original_sha='a'*64)
+        self.assertEqual(result['assets'],['https://example.org/map-2400.jpg','https://example.org/large.jpg',
+            'https://static.wixstatic.com/media/other.jpg/v1/preview.jpg','https://example.org/plain.jpg'])
+
+    def test_inventory_upgrade_reuses_complete_table_snapshots_without_recrawling(self):
+        original=blobs.put(b'<main><table><tr><td>First</td></tr></table><button>Next</button></main>')
+        assembled=blobs.put(b'<main><table><tr><td>First</td></tr><tr data-capture-state-sha="abc" data-capture-row="1"><td>Second</td></tr></table></main>')
+        prior=web_inventory.inventory(blobs.read(assembled),'https://example.org/',original_sha=original,
+            browser={'required':True,'complete':True,'tables':[{'rows':2,'pages':2}],'states':[],'datasets':[]})
+        prior.update(assembledHtmlSha256=assembled,browserPdfChoices=['https://example.org/opaque'])
+        inventory_sha=blobs.put(canonical(prior))
+        with patch('rockingest_engine.browser_capture.capture_document',side_effect=AssertionError('Must reuse saved pagination')), \
+             patch('rockingest_engine.capture.fetch',side_effect=AssertionError('Must not crawl')):
+            result=web_documents.capture_page({'url':'https://example.org/','blob':original},prior_inventory=inventory_sha)
+        self.assertEqual(result['inventory']['coverage']['tableRows'],2)
+        self.assertEqual(result['inventory']['blocks'][1]['stateSha256'],'abc')
+        self.assertEqual(result['reusedInventoryBlob'],inventory_sha)
+        self.assertIn('https://example.org/opaque',[p['url'] for p in result['pdfs']])
+        self.assertEqual(blobs.read(original),b'<main><table><tr><td>First</td></tr></table><button>Next</button></main>')
+
     def test_hidden_gallery_and_table_columns_survive(self):
         source=b'''<html lang="pt"><body><main><h1>Welcome</h1><h2>Moedinhas</h2>
         <div><img src="/a.png"><div aria-hidden="true"><img src="/b.png"></div></div>
@@ -116,6 +156,46 @@ class GuidebookLifecycleTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):DBOS.destroy()
+
+    def test_forward_media_upgrade_reuses_capture_and_asset_bytes_in_new_durable_units(self):
+        root='https://media-upgrade-'+uid()+'.example.org/'
+        with connect() as db:
+            source=intake.accept(db,'11f039ef-2578-436c-8794-9ce3ce8d2657','web:'+root,'web','Media',
+                url=root,scope='website',web_recipe='website-guidebook-v2')
+            old=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            capture=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'",(old['id'],)).fetchone()
+            result=web_documents.capture_page({'url':root,'blob':blobs.put(b'<main><h1>Welcome</h1><img src="/map.png"></main>')})
+            workflows.commit_result(db,capture,source,old,result)
+            asset=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='asset'",(old['id'],)).fetchone()
+            data=io.BytesIO();Image.new('RGB',(400,600),'red').save(data,format='PNG');sha=blobs.put(data.getvalue())
+            workflows.commit_result(db,asset,source,old,{'url':root+'map.png','blob':sha,'image_blob':sha,
+                'text':'','width':400,'height':600,'geometry':{'layers':[]}})
+            db.execute("UPDATE units SET receipt=%s,completed_at=now() WHERE version_id=%s AND kind='discover_web'",
+                (Jsonb({'discoveryRecords':[]}),old['id']))
+            original=db.execute('SELECT id,blob,image_blob FROM pages WHERE unit_id=%s',(asset['id'],)).fetchone()
+            web_documents.upgrade(db,source['id'])
+            new=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            capture=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'",(new['id'],)).fetchone()
+            self.assertEqual(capture['input']['reuseInventoryBlob'],result['inventoryBlob'])
+        with patch('rockingest_engine.capture.fetch',side_effect=AssertionError('Must reuse capture')), \
+             patch('rockingest_engine.browser_capture.capture_document',side_effect=AssertionError('Must reuse browser')):
+            recaptured=workflows.perform(capture,source,new)
+        with connect() as db:
+            workflows.commit_result(db,capture,source,new,recaptured)
+            asset=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='asset'",(new['id'],)).fetchone()
+            self.assertEqual(asset['input']['reusePageId'],str(original['id']))
+            discovery=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='discover_web'",(new['id'],)).fetchone()
+        with patch('rockingest_engine.capture.fetch',side_effect=AssertionError('Must reuse asset')), \
+             patch('rockingest_engine.capture.render_page',side_effect=AssertionError('Must reuse normalization')):
+            reused=workflows.perform(asset,source,new)
+            discovered=workflows.perform(discovery,source,new)
+        self.assertEqual(reused['blob'],sha);self.assertEqual(reused['image_blob'],sha)
+        self.assertIn(root,discovered['links'])
+        with connect() as db:
+            workflows.commit_result(db,asset,source,new,reused)
+            workflows.commit_result(db,discovery,source,new,discovered)
+            self.assertEqual(db.execute('SELECT id,blob,image_blob FROM pages WHERE id=%s',(original['id'],)).fetchone(),original)
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM versions WHERE source_id=%s',(source['id'],)).fetchone()['n'],2)
 
     def test_planning_and_verification_receive_saved_images_without_network_access(self):
         root='https://offline-'+uid()+'.example.org/'

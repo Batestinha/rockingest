@@ -92,12 +92,24 @@ def discover(url):
     return {'links':list(dict.fromkeys([root,*links])),'discoveryRecords':records}
 
 
-def capture_page(result):
+def capture_page(result, *, prior_inventory=None):
     original=blobs.read(result['blob']); data=original; browser=None; choices=[]
-    if needs_browser(original):
+    prior=json.loads(blobs.read(prior_inventory)) if prior_inventory else None
+    if (prior and prior.get('coverage',{}).get('complete') and prior['coverage'].get('browser',{}).get('complete')
+            and (not prior['coverage']['browser'].get('required') or prior.get('assembledHtmlSha256'))):
+        if prior.get('originalSha256', result['blob']) != result['blob'] or any(
+                b['sourceSha256'] != result['blob'] for b in prior['blocks']):
+            raise ValueError('capture_reuse_evidence_mismatch')
+        data=blobs.read(prior['assembledHtmlSha256']) if prior.get('assembledHtmlSha256') else original
+        browser=prior['coverage']['browser']
+        choices=prior.get('browserPdfChoices',[])
+        result['reusedInventoryBlob']=prior_inventory
+    elif needs_browser(original):
         from .browser_capture import capture_document
         data,browser,choices=capture_document(result['url'],original)
     content=inventory(data,result['url'],original_sha=result['blob'],browser=browser)
+    content['originalSha256']=result['blob']
+    content['browserPdfChoices']=choices
     if data!=original: content['assembledHtmlSha256']=blobs.put(data)
     result.update(capture.html_page(data,result['url']))
     result['text']='\n'.join(b['text'] for b in content['blocks'])
@@ -523,13 +535,23 @@ def upgrade(db,source_id=None):
         db.execute('INSERT INTO versions(id,source_id,number,web_recipe) VALUES(%s,%s,%s,%s)',(version_id,source['id'],source['number']+1,RECIPE))
         # Byte reuse does not imply coverage reuse. Every retained HTML document
         # gets the new inventory/browser checks before it can enter a guidebook.
-        prior=db.execute("SELECT p.url,p.blob,u.kind FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.version_id=%s AND u.kind IN ('capture','asset')",(source['version_id'],)).fetchall()
+        prior=db.execute("""SELECT p.url,p.blob,u.kind,c.inventory_blob,u.input_key
+            FROM pages p JOIN units u ON u.id=p.unit_id LEFT JOIN captured_documents c ON c.id=p.id
+            WHERE p.version_id=%s AND u.kind='capture' ORDER BY p.number""",(source['version_id'],)).fetchall()
         for p in prior:
             if not p['url']:continue
-            add_unit(db,version_id,p['kind'],p['url'],{'url':p['url'],'reuseBlob':p['blob'],
-                **({'componentOnly':True,'referrer':root} if p['kind']=='asset' else {})})
+            add_unit(db,version_id,'capture',p['input_key'],{'url':p['url'],'reuseBlob':p['blob'],
+                'reuseAssetsFromVersion':str(source['version_id']),
+                **({'reuseInventoryBlob':p['inventory_blob']} if p['inventory_blob'] else {})})
+        # Retain redirect aliases and their exact original bytes/browser states.
+        for alias in db.execute("SELECT input_key,receipt FROM units WHERE version_id=%s AND kind='capture' AND receipt ? 'aliasOfCaptureId'",(source['version_id'],)).fetchall():
+            r=alias['receipt']
+            add_unit(db,version_id,'capture',alias['input_key'],{'url':r['url'],'reuseBlob':r['blob'],
+                'reuseInventoryBlob':r['inventoryBlob'],'reuseAssetsFromVersion':str(source['version_id'])})
         add_unit(db,version_id,'capture',root,{'url':root})
-        if source['scope']=='website':add_unit(db,version_id,'discover_web',root,{'url':root})
+        if source['scope']=='website':
+            discovery=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='discover_web' AND receipt IS NOT NULL ORDER BY ordinal DESC LIMIT 1",(source['version_id'],)).fetchone()
+            add_unit(db,version_id,'discover_web',root,{'url':root,**({'reuseUnitId':str(discovery['id'])} if discovery else {})})
         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE version_id=%s AND receipt IS NULL',
                    (Jsonb({'supersededBySourceVersion':version_id}),source['version_id']))
         audit(db,None,'source.guidebook_upgrade',source['id'],{'versionId':version_id,'previousVersionId':str(source['version_id']),'root':root,'recipe':RECIPE})

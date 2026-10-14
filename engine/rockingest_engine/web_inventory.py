@@ -10,7 +10,7 @@ from climbing_web_capture.html_extract import extract_html, dom_path, _serialize
 
 from .db import digest
 
-RECIPE = 'website-guidebook-v2'
+RECIPE = 'website-guidebook-v3'
 NOISE = 'script,style,noscript,template,svg,nav,[role=navigation],[role=search],form,button'
 ATOMIC = {'h1','h2','h3','h4','h5','h6','p','li','blockquote','pre','figcaption','img','table'}
 
@@ -29,6 +29,8 @@ def inventory(data, url, *, original_sha, browser=None):
             exclusions.append({'path': dom_path(node), 'reason': 'interface_or_executable',
                                'sha256': digest(str(node))})
             node.decompose()
+    from .web_images import select_images
+    image_selections = select_images(root, url)
     blocks, headings = [], []
     images = [urljoin(url, n.get('data-src') or n.get('src')) for n in root.select('img[src],img[data-src]')]
 
@@ -98,7 +100,7 @@ def inventory(data, url, *, original_sha, browser=None):
     return {'recipe':RECIPE,'url':url,'language':language,'title':metadata.title or url,
             'canonicalUrl':metadata.canonical_url,'alternates':metadata.hreflang,
             'nextLinks':metadata.next_links,'blocks':blocks,'coverage':coverage,
-            'assets':list(dict.fromkeys(images))}
+            'assets':list(dict.fromkeys(images)), 'imageSelections':image_selections}
 
 
 def website_root(url):
