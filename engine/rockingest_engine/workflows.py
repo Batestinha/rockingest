@@ -246,7 +246,10 @@ def perform(unit, source, version):
                 links=[r['input_key'] for r in db.execute("SELECT input_key FROM units WHERE version_id=%s AND kind='capture' ORDER BY ordinal",
                        (saved['version_id'],)).fetchall()] if saved else []
             if saved and saved['receipt'] is not None:
-                return {**saved['receipt'],'links':links,'reusedUnitId':data['reuseUnitId']}
+                # A receipt counts committed facts; it is not a perform result
+                # containing fact objects. Replay only discovery evidence.
+                return {'discoveryRecords':saved['receipt'].get('discoveryRecords',[]),
+                        'links':links,'reusedUnitId':data['reuseUnitId']}
         from .web_documents import discover
         return discover(data['url'])
     if kind in ('plan_web','verify_web_plan','outline_web','verify_web_outline','render_document'):

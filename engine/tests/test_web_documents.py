@@ -14,6 +14,23 @@ from rockingest_engine.db import APP, connect, database_url, migrate, uid, canon
 
 
 class InventoryTests(unittest.TestCase):
+    def test_srcset_preserves_commas_in_complete_cdn_urls(self):
+        from rockingest_engine.web_images import source_candidates
+        low='https://static.wixstatic.com/media/map.jpg/v1/fit/w_1440,h_811,q_90,enc_avif,quality_auto/map.jpg'
+        high='https://static.wixstatic.com/media/map.jpg/v1/fit/w_1806,h_1017,q_90,enc_avif,quality_auto/map.jpg'
+        srcset=f'{low} 1x, {high} 2x,{high} 3x'
+        self.assertEqual([c[2] for c in source_candidates(srcset,'https://example.org/en/boulder')],[low,high,high])
+        markup=f'<picture><source srcset="{srcset}"><img src="{low}"></picture>'.encode()
+        result=web_inventory.inventory(markup,'https://example.org/en/boulder',original_sha='a'*64)
+        self.assertEqual(result['assets'],[high])
+        self.assertIn('src="'+high+'"',result['blocks'][0]['html'])
+        # A descriptorless URL and a data URL cannot turn their comma-separated
+        # suffixes into invented relative image references.
+        self.assertEqual([c[2] for c in source_candidates('/plain.jpg, /wide.jpg 2x','https://example.org/')],
+                         ['https://example.org/plain.jpg','https://example.org/wide.jpg'])
+        self.assertEqual(source_candidates('data:image/png;base64,AAAA 1x, /bad.jpg calc(2, 3)x',
+                                          'https://example.org/'),[])
+
     def test_declared_full_image_replaces_blurred_preview_with_provenance(self):
         source=b'''<main><h1>Area map</h1><wow-image data-image-info='{"imageData":{"uri":"map~mv2.jpg","width":5450,"height":3106}}'>
         <picture><img src="https://static.wixstatic.com/media/map~mv2.jpg/v1/fill/w_147,h_84,blur_2/map.jpg" alt="Area"></picture>
@@ -171,7 +188,7 @@ class GuidebookLifecycleTests(unittest.TestCase):
             workflows.commit_result(db,asset,source,old,{'url':root+'map.png','blob':sha,'image_blob':sha,
                 'text':'','width':400,'height':600,'geometry':{'layers':[]}})
             db.execute("UPDATE units SET receipt=%s,completed_at=now() WHERE version_id=%s AND kind='discover_web'",
-                (Jsonb({'discoveryRecords':[]}),old['id']))
+                (Jsonb({'discoveryRecords':[],'facts':0}),old['id']))
             original=db.execute('SELECT id,blob,image_blob FROM pages WHERE unit_id=%s',(asset['id'],)).fetchone()
             web_documents.upgrade(db,source['id'])
             new=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
@@ -191,11 +208,22 @@ class GuidebookLifecycleTests(unittest.TestCase):
             discovered=workflows.perform(discovery,source,new)
         self.assertEqual(reused['blob'],sha);self.assertEqual(reused['image_blob'],sha)
         self.assertIn(root,discovered['links'])
+        self.assertNotIn('facts',discovered,'A committed receipt count is not a list of extracted facts')
         with connect() as db:
             workflows.commit_result(db,asset,source,new,reused)
             workflows.commit_result(db,discovery,source,new,discovered)
             self.assertEqual(db.execute('SELECT id,blob,image_blob FROM pages WHERE id=%s',(original['id'],)).fetchone(),original)
             self.assertEqual(db.execute('SELECT count(*) AS n FROM versions WHERE source_id=%s',(source['id'],)).fetchone()['n'],2)
+            # A second forward fix can arrive before discovery/assets finish.
+            # It must retain their valid ancestor references, without a recrawl.
+            db.execute("UPDATE versions SET web_recipe='intermediate-recipe' WHERE id=%s",(new['id'],))
+            db.execute('UPDATE units SET receipt=NULL,completed_at=NULL WHERE id=%s',(discovery['id'],))
+            web_documents.upgrade(db,source['id'])
+            latest=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()['id']
+            next_capture=db.execute("SELECT input FROM units WHERE version_id=%s AND kind='capture'",(latest,)).fetchone()['input']
+            next_discovery=db.execute("SELECT input FROM units WHERE version_id=%s AND kind='discover_web'",(latest,)).fetchone()['input']
+            self.assertEqual(next_capture['reuseAssetsFromVersion'],str(old['id']))
+            self.assertEqual(next_discovery['reuseUnitId'],discovery['input']['reuseUnitId'])
 
     def test_planning_and_verification_receive_saved_images_without_network_access(self):
         root='https://offline-'+uid()+'.example.org/'

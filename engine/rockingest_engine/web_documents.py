@@ -535,23 +535,25 @@ def upgrade(db,source_id=None):
         db.execute('INSERT INTO versions(id,source_id,number,web_recipe) VALUES(%s,%s,%s,%s)',(version_id,source['id'],source['number']+1,RECIPE))
         # Byte reuse does not imply coverage reuse. Every retained HTML document
         # gets the new inventory/browser checks before it can enter a guidebook.
-        prior=db.execute("""SELECT p.url,p.blob,u.kind,c.inventory_blob,u.input_key
+        prior=db.execute("""SELECT p.url,p.blob,u.kind,c.inventory_blob,u.input_key,u.input
             FROM pages p JOIN units u ON u.id=p.unit_id LEFT JOIN captured_documents c ON c.id=p.id
             WHERE p.version_id=%s AND u.kind='capture' ORDER BY p.number""",(source['version_id'],)).fetchall()
         for p in prior:
             if not p['url']:continue
             add_unit(db,version_id,'capture',p['input_key'],{'url':p['url'],'reuseBlob':p['blob'],
-                'reuseAssetsFromVersion':str(source['version_id']),
+                'reuseAssetsFromVersion':p['input'].get('reuseAssetsFromVersion') or str(source['version_id']),
                 **({'reuseInventoryBlob':p['inventory_blob']} if p['inventory_blob'] else {})})
         # Retain redirect aliases and their exact original bytes/browser states.
-        for alias in db.execute("SELECT input_key,receipt FROM units WHERE version_id=%s AND kind='capture' AND receipt ? 'aliasOfCaptureId'",(source['version_id'],)).fetchall():
+        for alias in db.execute("SELECT input_key,input,receipt FROM units WHERE version_id=%s AND kind='capture' AND receipt ? 'aliasOfCaptureId'",(source['version_id'],)).fetchall():
             r=alias['receipt']
             add_unit(db,version_id,'capture',alias['input_key'],{'url':r['url'],'reuseBlob':r['blob'],
-                'reuseInventoryBlob':r['inventoryBlob'],'reuseAssetsFromVersion':str(source['version_id'])})
+                'reuseInventoryBlob':r['inventoryBlob'],
+                'reuseAssetsFromVersion':alias['input'].get('reuseAssetsFromVersion') or str(source['version_id'])})
         add_unit(db,version_id,'capture',root,{'url':root})
         if source['scope']=='website':
-            discovery=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='discover_web' AND receipt IS NOT NULL ORDER BY ordinal DESC LIMIT 1",(source['version_id'],)).fetchone()
-            add_unit(db,version_id,'discover_web',root,{'url':root,**({'reuseUnitId':str(discovery['id'])} if discovery else {})})
+            discovery=db.execute("SELECT id,input,receipt FROM units WHERE version_id=%s AND kind='discover_web' ORDER BY ordinal DESC LIMIT 1",(source['version_id'],)).fetchone()
+            reuse_id=(str(discovery['id']) if discovery['receipt'] is not None else discovery['input'].get('reuseUnitId')) if discovery else None
+            add_unit(db,version_id,'discover_web',root,{'url':root,**({'reuseUnitId':reuse_id} if reuse_id else {})})
         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE version_id=%s AND receipt IS NULL',
                    (Jsonb({'supersededBySourceVersion':version_id}),source['version_id']))
         audit(db,None,'source.guidebook_upgrade',source['id'],{'versionId':version_id,'previousVersionId':str(source['version_id']),'root':root,'recipe':RECIPE})

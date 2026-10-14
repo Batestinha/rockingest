@@ -12,6 +12,49 @@ def public_reference(base, value):
     return target if parts.scheme in ('https', 'http') and parts.hostname and not parts.username else None
 
 
+def source_candidates(value, base):
+    """Read URL tokens before descriptor separators, preserving commas in URLs.
+
+    HTML's srcset parser collects each URL up to ASCII whitespace, then reads
+    descriptors up to a comma outside parentheses. Splitting the attribute on
+    commas corrupts CDN transformation paths and data URLs.
+    https://html.spec.whatwg.org/multipage/images.html#parse-a-srcset-attribute
+    """
+    position, result = 0, []
+    whitespace = ' \t\n\r\f'
+    while position < len(value):
+        while position < len(value) and value[position] in whitespace + ',':
+            position += 1
+        start = position
+        while position < len(value) and value[position] not in whitespace:
+            position += 1
+        url = value[start:position]
+        if not url:
+            break
+        descriptor = ''
+        if url.endswith(','):
+            url = url.rstrip(',')
+        else:
+            start, depth = position, 0
+            while position < len(value):
+                char = value[position]
+                if char == ',' and not depth:
+                    break
+                if char == '(': depth += 1
+                if char == ')' and depth: depth -= 1
+                position += 1
+            descriptor = value[start:position].strip()
+            if position < len(value): position += 1
+        match = re.fullmatch(r'(\d+)w|((?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)x', descriptor or '1x')
+        if not match:
+            continue  # Unknown/conflicting descriptors never manufacture a URL.
+        size, family = (float(match[1]), 'w') if match[1] else (float(match[2]), 'x')
+        target = public_reference(base, url)
+        if target and size > 0:
+            result.append((family, size, target, descriptor or '1x'))
+    return result
+
+
 def select_images(root, url):
     """Normalize a derived DOM, retaining each original reference and its selector.
 
@@ -45,15 +88,12 @@ def select_images(root, url):
             if not candidates and node.parent and node.parent.name == 'picture':
                 source = node.parent.find('source', srcset=True)
                 candidates = source.get('srcset', '') if source else ''
-            ranked = []
-            for item in candidates.split(','):
-                match = re.fullmatch(r'\s*(\S+)\s+(\d+(?:\.\d+)?)(w|x)\s*', item)
-                if match:
-                    target = public_reference(url, match[1])
-                    if target:
-                        ranked.append((float(match[2]), target, match[2] + match[3]))
+            ranked = source_candidates(candidates, url)
             if ranked:
-                _, chosen, descriptor = max(ranked)
+                # A valid source set uses a single descriptor family. Prefer
+                # explicit pixel widths if malformed markup mixes the two.
+                family = 'w' if any(c[0] == 'w' for c in ranked) else 'x'
+                _, _, chosen, descriptor = max(c for c in ranked if c[0] == family)
                 evidence = {'kind': 'srcset', 'descriptor': descriptor}
         if chosen:
             selections.append({'domPath': dom_path(node), 'original': original,

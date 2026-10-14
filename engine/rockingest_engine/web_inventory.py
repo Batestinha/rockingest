@@ -10,7 +10,7 @@ from climbing_web_capture.html_extract import extract_html, dom_path, _serialize
 
 from .db import digest
 
-RECIPE = 'website-guidebook-v3'
+RECIPE = 'website-guidebook-v4'
 NOISE = 'script,style,noscript,template,svg,nav,[role=navigation],[role=search],form,button'
 ATOMIC = {'h1','h2','h3','h4','h5','h6','p','li','blockquote','pre','figcaption','img','table'}
 
