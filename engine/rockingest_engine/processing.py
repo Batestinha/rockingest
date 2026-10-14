@@ -42,7 +42,7 @@ def details(db, source, version, progress):
     attempts = db.execute('''SELECT a.unit_id,a.attempt,a.task,a.created_at,a.finished_at,a.state,u.kind FROM agent_attempts a
         JOIN units u ON u.id=a.unit_id WHERE u.version_id=%s''', (version['id'],)).fetchall()
     pages = db.execute('''SELECT p.id,p.unit_id,coalesce(rp.ordinal,p.number) AS number,p.title,jsonb_array_length(p.geometry->'layers') AS text_layers,
-        p.web_evidence IS NOT NULL AS reconstructed,
+        p.web_evidence IS NOT NULL AS reconstructed,rp.document_id IS NOT NULL AS guidebook_page,
         exists(SELECT 1 FROM units t WHERE t.input->>'pageId'=p.id::text AND t.kind='transcribe') AS transcribed,
         exists(SELECT 1 FROM units t WHERE t.input->>'pageId'=p.id::text AND t.kind='transcribe' AND t.receipt IS NULL) AS transcription_pending
         FROM pages p LEFT JOIN review_document_pages rp ON rp.page_id=p.id
@@ -77,7 +77,10 @@ def details(db, source, version, progress):
     total = progress['capture']['totalPages']
     if source['kind'] == 'web':
         count=progress['presentation']
-        stage('conversion', count['completed'], count['total'], count['total'] is not None and count['completed']==count['total'])
+        # Construction advances before an edition is complete and available
+        # to review. Its eventual page count is unknown until layout finishes.
+        constructed=sum(p['guidebook_page'] for p in pages) if version.get('web_recipe') else count['completed']
+        stage('conversion', constructed, count['total'], count['total'] is not None and constructed==count['total'])
     else:
         required, cleaned, unknown = 0, 0, 0
         for page in pages:

@@ -538,7 +538,7 @@ class GuidebookLifecycleTests(unittest.TestCase):
                         web_documents.capture_page({'url':root+path,'blob':alias_blob}))
             self.assertFalse(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='extract'",(version['id'],)).fetchone())
         # These are deterministic provider fixtures, never production agent output.
-        repaired=False;rendered_once=False
+        repaired=False;rendered_once=False;checked_partial=False
         for _ in range(50):
             with connect() as db:
                 unit=db.execute("SELECT * FROM units WHERE version_id=%s AND receipt IS NULL AND kind=ANY(%s) ORDER BY ordinal LIMIT 1",
@@ -571,6 +571,16 @@ class GuidebookLifecycleTests(unittest.TestCase):
                     rendered_once=True
             with connect() as db:
                 workflows.commit_result(db,unit,source,version,result)
+                if unit['kind']=='render_document' and not checked_partial:
+                    current=db.execute('SELECT * FROM versions WHERE id=%s',(version['id'],)).fetchone()
+                    progress=views.source_row(db,source,current,processing_details=True)['progress']
+                    conversion=next(s for s in progress['details']['stages'] if s['key']=='conversion')
+                    self.assertEqual(conversion['completed'],len(result['pages']))
+                    self.assertIsNone(conversion['total'])
+                    self.assertNotEqual(conversion['state'],'complete')
+                    self.assertEqual(progress['presentation'],{'completed':0,'total':None})
+                    self.assertEqual(progress['verification']['completed'],0)
+                    checked_partial=True
         else:self.fail('The fixture pipeline did not finish construction')
         with connect() as db:
             current=db.execute('SELECT * FROM versions WHERE id=%s',(version['id'],)).fetchone()
@@ -591,6 +601,8 @@ class GuidebookLifecycleTests(unittest.TestCase):
             self.assertEqual(progress['capture']['pages'],4)
             self.assertEqual(progress['verification']['completed'],0)
             self.assertFalse(progress['automatedComplete'])
+            conversion=next(s for s in progress['details']['stages'] if s['key']=='conversion')
+            self.assertEqual((conversion['completed'],conversion['total'],conversion['state']),(4,4,'complete'))
             self.assertEqual(len(views.workspace(db,source['id'],language='pt',guidebook=True)['reviewGroups']),2)
             self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='plan_web' AND input ? 'issues'",(version['id'],)).fetchone())
             self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='extract' AND receipt IS NULL",(version['id'],)).fetchone())
