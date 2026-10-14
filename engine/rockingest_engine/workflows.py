@@ -512,17 +512,10 @@ def commit_result(db, unit, source, version, result):
                 SET name=CASE WHEN length(excluded.name)>length(entities.name) THEN excluded.name ELSE entities.name END''',
                 (entity['key'], version_id, entity['kind'], entity['name'], entity['label'], entity['parent_key'],
                  Jsonb(entity['path']), Jsonb(entity['citation'])))
+        from .fact_evidence import reuse
         for fact in result.get('facts', []):
-            if version.get('web_recipe') and fact['field'] not in ('topo_line','map_position','visual_description'):
-                shared=db.execute('''SELECT id FROM facts WHERE version_id=%s AND subject_key=%s
-                    AND field=%s AND value=%s AND uncertain=%s AND ready AND NOT superseded AND NOT removed
-                    ORDER BY created_at,id LIMIT 1''',
-                    (version_id,fact['subject_key'],fact['field'],Jsonb(fact['value']),fact['uncertain'])).fetchone()
-                if shared:
-                    db.execute('''INSERT INTO fact_evidence(fact_id,page_id,unit_id,citation,evidence_sha256)
-                        VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
-                        (shared['id'],fact['page_id'],unit['id'],Jsonb(fact['citation']),fact['evidence_sha256']))
-                    continue
+            if reuse(db, version, fact, unit['id']):
+                continue
             if unit['input'].get('visualBounds') and fact['field'] in ('name','parent','source_label') and db.execute('''
                 SELECT 1 FROM facts WHERE version_id=%s AND subject_key=%s AND field=%s AND value=%s
                 AND ready AND NOT superseded LIMIT 1''',
@@ -737,6 +730,8 @@ def maintain_once():
         refresh(db)
         recover_interpretations(db)
         repair_visual_identities(db)
+        from .fact_evidence import reconcile as reconcile_evidence
+        reconcile_evidence(db)
         from .web_evidence import schedule as schedule_web
         web_pages=db.execute('''SELECT p.* FROM pages p JOIN units capture ON capture.id=p.unit_id
             JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id

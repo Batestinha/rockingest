@@ -345,7 +345,10 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
             cite['locator']['subject'] = {k: entity[k] for k in ('key', 'kind', 'name', 'label', 'parent_key', 'path')}
             cite['locator']['contextCitations'] = list({c['evidenceSha256']: c for c in support}.values())
             cite['evidenceSha256'] = digest(cite)
-            fact_sha = digest({'subjectKey': entity['key'], 'field': field, 'value': value, 'evidenceSha256': cite['evidenceSha256']})
+            # Preserve existing certain-payload hashes; uncertainty is a distinct
+            # reviewable interpretation, even when its value and region match.
+            fact_sha = digest({'subjectKey': entity['key'], 'field': field, 'value': value, 'evidenceSha256': cite['evidenceSha256'],
+                               **({'uncertain': True} if attribute['uncertain'] else {})})
             if fact_sha in seen:
                 continue
             seen.add(fact_sha)
@@ -365,7 +368,8 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
         cite['locator']['contextCitations']=[target['citation'],owner['citation']]
         cite['evidenceSha256']=digest(cite)
         value={'subjectKey':target['key'],'kind':target['kind'],'name':target['name']}
-        fact_sha=digest({'subjectKey':owner['key'],'field':'climb_reference','value':value,'evidenceSha256':cite['evidenceSha256']})
+        fact_sha=digest({'subjectKey':owner['key'],'field':'climb_reference','value':value,'evidenceSha256':cite['evidenceSha256'],
+                         **({'uncertain':True} if reference['uncertain'] else {})})
         facts.append({'id':stable_id(unit_id,owner['key'],'climb_reference',fact_sha),
                       'subject_key':owner['key'],'subject_kind':owner['kind'],'subject_name':owner['name'],
                       'field':'climb_reference','value':value,'page_id':str(page['id']),'citation':cite,

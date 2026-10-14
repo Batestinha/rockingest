@@ -373,6 +373,92 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(line['locator']['subject']['key'],fact['subject_key'])
             self.assertTrue(line['locator']['contextCitations'],'visual fact retains its full supporting identity evidence')
 
+    def add_topo_candidate(self, source, fact, bounds, *, value='3', uncertain=False, legacy=False):
+        raw=interpretation()
+        raw['entities'][0]['facts']=[dict(field='topo_line',sourceField='',value=value,pageNumber=1,
+            quote=value,region=bounds,uncertain=uncertain,note='')]
+        with connect() as db:
+            page=db.execute('SELECT * FROM pages WHERE id=%s',(fact['page_id'],)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()
+            identifier=add_unit(db,fact['version_id'],'verify',uid(),{'pageId':str(page['id']),
+                'candidateBlob':blobs.put(canonical(raw)),'evidenceScope':'photo',
+                'visualBounds':dict(x=0,y=0,width=1,height=1)})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            compiled=semantics.compile_graph(raw,page,identifier)
+            if legacy:
+                with patch('rockingest_engine.fact_evidence.reuse',return_value=None):
+                    workflows.commit_result(db,unit,source,version,{'assessment':{'accepted':True,'issues':[]},**compiled})
+            else:
+                workflows.commit_result(db,unit,source,version,{'assessment':{'accepted':True,'issues':[]},**compiled})
+            return identifier
+
+    def test_overlapping_topo_passes_share_evidence_but_distinct_marks_and_values_do_not(self):
+        source,fact=self.ready_fact()
+        first=self.add_topo_candidate(source,fact,dict(x=.3,y=.4,width=.1,height=.2))
+        self.add_topo_candidate(source,fact,dict(x=.305,y=.405,width=.1,height=.195))
+        self.add_topo_candidate(source,fact,dict(x=.32,y=.55,width=.02,height=.02))
+        self.add_topo_candidate(source,fact,dict(x=.7,y=.4,width=.1,height=.2))
+        self.add_topo_candidate(source,fact,dict(x=.3,y=.4,width=.1,height=.2),value='4')
+        self.add_topo_candidate(source,fact,dict(x=.3,y=.4,width=.1,height=.2),uncertain=True)
+        with connect() as db:
+            lines=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='topo_line' AND NOT superseded",(fact['version_id'],)).fetchall()
+            self.assertEqual(len(lines),4,'Only the same verified marking may share a review checkbox')
+            original=next(f for f in lines if str(f['unit_id'])==first)
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM fact_evidence WHERE fact_id=%s',(original['id'],)).fetchone()['n'],2)
+            workspace=views.workspace(db,source['id'])
+            visible=next(f for s in workspace['subjects'] for f in s['facts'] if f['key']==str(original['id']))
+            self.assertEqual(visible['factSha256'],original['fact_sha256'])
+            self.assertEqual(len(visible['sourceLocations']),3,'All independently checked boxes remain inspectable')
+
+    def test_duplicate_reconciliation_preserves_approval_payload_and_native_receipts(self):
+        from rockingest_engine.fact_evidence import reconcile
+        from rockingest_engine.processing import history
+        source,fact=self.ready_fact()
+        first=self.add_topo_candidate(source,fact,dict(x=.3,y=.4,width=.1,height=.2))
+        with connect() as db:
+            original=db.execute("SELECT * FROM facts WHERE unit_id=%s AND field='topo_line'",(first,)).fetchone()
+            body={'requestId':uid(),'runId':str(fact['version_id']),'decisions':[{
+                'subjectKey':original['subject_key'],'field':'topo_line','factSha256':original['fact_sha256'],
+                'evidenceSha256':original['evidence_sha256'],'decision':'approved','note':''}]}
+            prepared=review.prepare(db,ACTOR,str(source['id']),body)
+            authorization={'schemaVersion':1,'contract':'platform.approved-delivery.v1','id':uid(),
+                'payloadSha256':prepared['payloadSha256'],'idempotencyKey':body['requestId'],
+                'approvingUserId':ACTOR,'destination':'rockdb','applicationKey':'climbing-ingest'}
+            review.commit(db,ACTOR,str(source['id']),body['requestId'],authorization)
+        duplicate=self.add_topo_candidate(source,fact,dict(x=.305,y=.405,width=.1,height=.195),legacy=True)
+        with connect() as db:
+            before=db.execute('SELECT input,receipt FROM units WHERE id=%s',(duplicate,)).fetchone()
+            reconcile(db);reconcile(db)
+            after=db.execute('SELECT * FROM facts WHERE id=%s',(original['id'],)).fetchone()
+            self.assertEqual(after,original,'Sharing supporting evidence must not rewrite an approved payload')
+            self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s',(duplicate,)).fetchone(),before)
+            self.assertTrue(db.execute("SELECT superseded FROM facts WHERE unit_id=%s AND field='topo_line'",(duplicate,)).fetchone()['superseded'])
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM fact_evidence WHERE fact_id=%s',(original['id'],)).fetchone()['n'],1)
+            proof=review.proof(db,{'idempotencyKey':body['requestId'],'payloadSha256':prepared['payloadSha256'],'authorizationId':authorization['id']})
+            self.assertEqual(proof['factCount'],1)
+            records=history(db,source['id'],category='correction')
+            adjustment=next(r for r in records['items'] if r['id'].startswith('evidence:'))
+            self.assertEqual(adjustment['pageNumber'],1)
+            self.assertIn('all citations retained',adjustment['summary'])
+            self.assertEqual(adjustment['outcome'],'completed')
+
+    def test_duplicate_reconciliation_preserves_an_in_progress_human_decision(self):
+        from rockingest_engine.fact_evidence import reconcile
+        source,fact=self.ready_fact()
+        self.add_topo_candidate(source,fact,dict(x=.3,y=.4,width=.1,height=.2))
+        duplicate=self.add_topo_candidate(source,fact,dict(x=.305,y=.405,width=.1,height=.195),legacy=True)
+        with connect() as db:
+            selected=db.execute("SELECT * FROM facts WHERE unit_id=%s AND field='topo_line'",(duplicate,)).fetchone()
+            body={'requestId':uid(),'runId':str(fact['version_id']),'decisions':[{
+                'subjectKey':selected['subject_key'],'field':'topo_line','factSha256':selected['fact_sha256'],
+                'evidenceSha256':selected['evidence_sha256'],'decision':'rejected','note':''}]}
+            review.prepare(db,ACTOR,str(source['id']),body)
+            reconcile(db)
+            self.assertFalse(db.execute('SELECT superseded FROM facts WHERE id=%s',(selected['id'],)).fetchone()['superseded'])
+            review.commit(db,ACTOR,str(source['id']),body['requestId'],None)
+            reconcile(db)
+            self.assertFalse(db.execute('SELECT superseded FROM facts WHERE id=%s',(selected['id'],)).fetchone()['superseded'])
+
     def test_previously_accepted_duplicate_visual_identity_is_repaired_without_erasing_receipts(self):
         source,fact=self.ready_fact()
         raw=interpretation();raw['entities'][0]['name']='Moedinhas 7A+'

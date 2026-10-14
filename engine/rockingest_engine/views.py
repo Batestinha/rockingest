@@ -254,9 +254,9 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False)
     book=guidebook_projection(db,version['id'],language) if guidebook and version.get('web_recipe') else None
     book_pages={p['id']:p for p in ((book or {}).get('document') or {}).get('pages',[])}
     support={}
+    for row in db.execute('SELECT e.* FROM fact_evidence e JOIN facts f ON f.id=e.fact_id WHERE f.version_id=%s AND NOT f.superseded',(version['id'],)).fetchall():
+        support.setdefault(str(row['fact_id']),[]).append(row['citation'])
     if book:
-        for row in db.execute('SELECT e.* FROM fact_evidence e JOIN facts f ON f.id=e.fact_id WHERE f.version_id=%s AND NOT f.superseded',(version['id'],)).fetchall():
-            support.setdefault(str(row['fact_id']),[]).append(row['citation'])
         facts=[f for f in facts if str(f['page_id']) in book_pages or any(c['pageId'] in book_pages for c in support.get(str(f['id']),[]))]
     entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
     cited_ids = {str(fact['page_id']) for fact in facts}

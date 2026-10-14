@@ -148,6 +148,12 @@ HISTORY = '''WITH entries AS (
  UNION ALL
  SELECT 'patch:'||a.id,NULL,'patch','patch',0,NULL,NULL,NULL,a.created_at,a.created_at,NULL,NULL,NULL,NULL,NULL,NULL,a.details
  FROM audit a WHERE a.action='supervision.patch' AND a.resource_id=%s
+ UNION ALL
+ SELECT 'evidence:'||a.id,NULL,'evidence','correction',0,NULL,NULL,NULL,a.created_at,a.created_at,
+   p.id,coalesce(rp.ordinal,p.number),NULL,NULL,NULL,NULL,a.details
+ FROM audit a JOIN facts f ON f.id=a.resource_id JOIN pages p ON p.id=f.page_id
+ LEFT JOIN review_document_pages rp ON rp.page_id=p.id
+ WHERE a.action='fact.evidence_reconciled' AND f.version_id=%s AND a.details->>'sharedFactId' IS NOT NULL
 )'''
 
 
@@ -158,7 +164,7 @@ def history(db, source_id, version_id=None, offset=0, category='all'):
         return None
     category = category if category in ('correction','verification','patch') else 'all'
     where = '' if category == 'all' else ' WHERE stage=%s'
-    args = (version['id'], version['id']) + ((category,) if category != 'all' else ())
+    args = (version['id'], version['id'], version['id']) + ((category,) if category != 'all' else ())
     count = db.execute(HISTORY+' SELECT count(*) AS n FROM entries'+where, args).fetchone()['n']
     rows = db.execute(HISTORY+' SELECT * FROM entries'+where+' ORDER BY started_at DESC,id DESC LIMIT 25 OFFSET %s', args+(max(0,offset),)).fetchall()
     return {'documentId': str(version['id']), 'items': [history_row(db, row) for row in rows], 'total': count}
