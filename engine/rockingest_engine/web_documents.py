@@ -25,6 +25,7 @@ DOCUMENT_KINDS=['plan_web','verify_web_plan','outline_web','verify_web_outline',
 ROLES=['welcome','general','area','sector','climbing','gallery','other']
 ORGANIZATION_POLICY='shared-topo-context-v2'
 OUTLINE_RECIPE='geographic-outline-v2'
+LAYOUT_RECIPE='contiguous-section-flow-v1'
 
 
 def object_schema(properties):
@@ -472,7 +473,7 @@ def prepare(db,version_id):
             outline=json.loads(blobs.read(accepted_outlines[language]['input']['planBlob']))
             by_key={g['key']:g for g in groups}
             groups=[{**by_key[g['key']],**g} for g in outline['groups']]
-            revision=digest(groups);doc_id=stable_id(version_id,language,revision)
+            revision=digest({'groups':groups,'layoutRecipe':LAYOUT_RECIPE});doc_id=stable_id(version_id,language,revision)
             outline=[{'path':g['path'],'role':g['role'],'blocks':[b['id'] for b in g['blocks']]} for g in groups]
             coverage={'expectedBlocks':[b['id'] for g in groups for b in g['blocks']],
                       'sourceDocuments':sum(c['language']==language for c in captures),
@@ -482,14 +483,14 @@ def prepare(db,version_id):
             db.execute('INSERT INTO review_documents(id,version_id,language,recipe,revision,outline,coverage) VALUES(%s,%s,%s,%s,%s,%s,%s)',
                        (doc_id,version_id,language,RECIPE,revision,Jsonb(outline),Jsonb(coverage)))
             batch=0
-            for group in groups:
+            for group in layout_sections(groups):
                 chunk=[];images=0;size=0
                 def submit():
                     nonlocal batch,chunk,images,size
                     if not chunk:return
                     add_unit(db,version_id,'render_document',f'{doc_id}:{batch}',
                         {'documentId':doc_id,'batch':batch,'language':language,'path':group['path'],'role':group['role'],
-                         'blocks':chunk,'recipe':RECIPE})
+                         'blocks':chunk,'recipe':RECIPE,'layoutRecipe':LAYOUT_RECIPE,'groupKeys':group['groupKeys']})
                     batch+=1;chunk=[];images=0;size=0
                 for block in group['blocks']:
                     count=len(block.get('assets',[]))
@@ -511,6 +512,24 @@ def prepare(db,version_id):
         coverage={**document['coverage'],'complete':True,'renderedBlocks':len(represented),'pages':len(pages)}
         db.execute('UPDATE review_documents SET complete=true,coverage=%s WHERE id=%s',(Jsonb(coverage),document['id']))
     return schedule_interpretation(db,version_id)
+
+
+def layout_sections(groups):
+    """Planning boundaries are provenance, not mandatory printed page breaks.
+
+    A map and its table may come from separate captures or native groups. Flow
+    adjacent groups together only when their verified path AND role agree.
+    The immutable outline and individual source blocks keep their identities.
+    """
+    section=None
+    for group in groups:
+        if section is not None and (section['path'],section['role'])==(group['path'],group['role']):
+            section['blocks'].extend(group['blocks']);section['groupKeys'].append(group['key'])
+        else:
+            if section is not None:yield section
+            section={'path':list(group['path']),'role':group['role'],
+                     'blocks':list(group['blocks']),'groupKeys':[group['key']]}
+    if section is not None:yield section
 
 
 def schedule_interpretation(db,version_id):
@@ -564,6 +583,7 @@ def render(db,unit):
         included=list(dict.fromkeys([s['blockId'] for s in [*layout['segments'],*layout['images'],*layout['blocks']] if s.get('blockId')]))
         geometry=locations.geometry([{'text':text,'spans':spans}],image_blob)
         manifest={'recipe':RECIPE,'normalizedHtmlSha256':normalized,'imageSha256':image_blob,
+                  **({'layoutRecipe':data['layoutRecipe'],'sourceGroupKeys':data['groupKeys']} if data.get('layoutRecipe') else {}),
                   'imageRegions':layout['images'],'sourceBlocks':[b for b in blocks if b['id'] in included],
                   'assets':[{'url':u,'blob':a.sha256} for u,a in assets.items()],
                   'omissions':[o for o in omissions if o['blockId'] in included]}

@@ -191,6 +191,18 @@ class OutlineTests(unittest.TestCase):
 
 
 class PaginationTests(unittest.TestCase):
+    def test_adjacent_map_and_route_groups_flow_without_crossing_semantic_boundaries(self):
+        groups=[
+            {'key':'map','role':'climbing','path':['Coast','A'],'blocks':[{'id':'map','kind':'image'}]},
+            {'key':'table','role':'climbing','path':['Coast','A'],'blocks':[{'id':'route','kind':'row'}]},
+            {'key':'photo','role':'gallery','path':['Coast','A'],'blocks':[{'id':'photo','kind':'image'}]},
+            {'key':'next','role':'climbing','path':['Coast','B'],'blocks':[{'id':'next','kind':'row'}]},
+        ]
+        original=canonical(groups);sections=list(web_documents.layout_sections(groups))
+        self.assertEqual([s['groupKeys'] for s in sections],[['map','table'],['photo'],['next']])
+        self.assertEqual([[b['id'] for b in s['blocks']] for s in sections],[['map','route'],['photo'],['next']])
+        self.assertEqual(original,canonical(groups))
+
     def test_print_pages_have_independent_coordinates_and_complete_images(self):
         image=Image.new('RGB',(900,1300),'#d0d8e0');out=io.BytesIO();image.save(out,format='PNG');data=out.getvalue()
         sha=blobs.put(data)
@@ -541,6 +553,10 @@ class GuidebookLifecycleTests(unittest.TestCase):
                 keys=[b['key'] for b in content['blocks']]
                 if not repaired:keys=keys[:-1];repaired=True
                 output={'groups':[{'role':'climbing' if climb else 'welcome','path':['Moedinhas'] if climb else [],'blocks':keys}]}
+                if climb and len(keys)>1:
+                    # Separate native planning groups must not turn a heading
+                    # and its adjacent description into separate printed pages.
+                    output={'groups':[{**output['groups'][0],'blocks':[key]} for key in keys]}
             elif unit['kind']=='outline_web':
                 # Native fixture deliberately returns captures before welcome;
                 # compiler orders them, and a separate native fixture verifies.
