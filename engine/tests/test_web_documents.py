@@ -286,6 +286,66 @@ class GuidebookLifecycleTests(unittest.TestCase):
             records=history(db,source['id'])
             self.assertEqual(next(row for row in records['items'] if row['id']==str(pending))['outcome'],'replaced')
 
+    def test_correction_keeps_prior_reviews_without_later_or_other_capture_feedback(self):
+        root='https://review-history-'+uid()+'.example.org/'
+        with connect() as db:
+            source=intake.accept(db,'11f039ef-2578-436c-8794-9ce3ce8d2657','web:'+root,'web','History',
+                                 url=root,scope='website',web_recipe=web_inventory.RECIPE)
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            capture=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'",(version['id'],)).fetchone()
+            result=web_documents.capture_page({'url':root,'blob':blobs.put(b'<main><h1>Welcome</h1><p>Source context.</p></main>')})
+            workflows.commit_result(db,capture,source,version,result)
+            document=db.execute('SELECT id FROM captured_documents WHERE version_id=%s',(version['id'],)).fetchone()['id']
+            output={'groups':[{'role':'welcome','path':[],'blocks':['1','2']}]}
+            plan_blob=blobs.put(canonical(output));past=[]
+            for index,issue in enumerate(('Shared topos must stay climbing material.','Keep the distinct subsection identities.')):
+                identifier=add_unit(db,version['id'],'verify_web_plan','past:'+str(index),{'captureId':str(document),'planBlob':plan_blob})
+                db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb({'assessment':{'accepted':False,'issues':[issue]}}),identifier))
+                past.append(identifier)
+            foreign=add_unit(db,version['id'],'verify_web_plan','other-capture',{'captureId':uid(),'planBlob':plan_blob})
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb({'assessment':{'accepted':False,'issues':['UNRELATED REVIEW']}}),foreign))
+            repair_id=add_unit(db,version['id'],'plan_web','repair-history',{'captureId':str(document),'planBlob':plan_blob,
+                'issues':['Keep the distinct subsection identities.'],'round':2})
+            repair=db.execute('SELECT * FROM units WHERE id=%s',(repair_id,)).fetchone()
+            original=repair['input'].copy()
+        with patch('rockingest_engine.provider.invoke',return_value={'output':output,'provider':{'fixture':True}}) as invoke:
+            result=workflows.perform(repair,source,version)
+            prompt=invoke.call_args.args[1]
+        self.assertEqual(result['reviewHistoryUnits'],past)
+        self.assertIn('Shared topos must stay climbing material.',prompt)
+        self.assertIn('Keep the distinct subsection identities.',prompt)
+        self.assertNotIn('UNRELATED REVIEW',prompt)
+        self.assertEqual(result['organizationPolicy'],web_documents.ORGANIZATION_POLICY)
+        with connect() as db:
+            later=add_unit(db,version['id'],'verify_web_plan','later-review',{'captureId':str(document),'planBlob':plan_blob})
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb({'assessment':{'accepted':False,'issues':['LATER REVIEW']}}),later))
+            self.assertEqual(db.execute('SELECT input FROM units WHERE id=%s',(repair_id,)).fetchone()['input'],original)
+        with patch('rockingest_engine.provider.invoke',return_value={'output':output,'provider':{'fixture':True}}) as invoke:
+            replay=workflows.perform(repair,source,version)
+            self.assertEqual(invoke.call_args.args[1],prompt,'A replay must not acquire feedback created after its durable input')
+            self.assertEqual(replay['reviewHistoryUnits'],past)
+        with connect() as db:
+            workflows.commit_result(db,repair,source,version,result)
+            verifier=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_plan' AND input_key=%s",
+                                (version['id'],repair_id)).fetchone()
+        with patch('rockingest_engine.provider.invoke',return_value={'output':{'accepted':True,'issues':[]},'provider':{'fixture':True}}) as invoke:
+            checked=workflows.perform(verifier,source,version)
+            self.assertEqual(checked['reviewHistoryUnits'],[],'Independent verification judges source and current plan')
+            self.assertNotIn('PRIOR REVIEW FEEDBACK',invoke.call_args.args[1])
+        with connect() as db:
+            outlines=[]
+            for index in range(8):
+                identifier=add_unit(db,version['id'],'verify_web_outline','history:'+str(index),{'language':'en'})
+                db.execute('UPDATE units SET receipt=%s WHERE id=%s',
+                    (Jsonb({'assessment':{'accepted':False,'issues':['English outline '+str(index)]}}),identifier))
+                outlines.append(identifier)
+            other=add_unit(db,version['id'],'verify_web_outline','history:pt',{'language':'pt'})
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',
+                (Jsonb({'assessment':{'accepted':False,'issues':['Portuguese outline']}}),other))
+            identifier=add_unit(db,version['id'],'outline_web','history-repair',{'language':'en','issues':['Current issue']})
+            outline=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual([r['unitId'] for r in web_documents.correction_history(db,outline)],outlines[-6:])
+
     def test_guidebook_verification_and_repairs_precede_unchecked_planning_backlog(self):
         for kind in ('verify_web_plan','verify_web_outline','plan_web','outline_web'):
             with self.subTest(kind=kind), connect() as db:

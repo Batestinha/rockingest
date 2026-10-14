@@ -23,6 +23,7 @@ from .web_visual_context import RECIPE as PLANNING_EVIDENCE
 CAPTURE_KINDS=['capture','asset','discover_web','seal_source']
 DOCUMENT_KINDS=['plan_web','verify_web_plan','outline_web','verify_web_outline','render_document']
 ROLES=['welcome','general','area','sector','climbing','gallery','other']
+ORGANIZATION_POLICY='shared-topo-context-v2'
 
 
 def object_schema(properties):
@@ -45,10 +46,45 @@ gallery for supplemental photographs; other for attributed material that cannot 
 path is the SOURCE-SUPPORTED geographic hierarchy (area, sector, boulder/subsector as applicable).
 Use the website index and original headings to resolve context, including cross-page ownership.
 Keep maps, topo photographs, captions and their numbered entries in the same geographic section.
+An indivisible topo covering several named subsections belongs in a climbing group at their
+source-supported common containing section. Keep each subsection's entries in its own geographic
+group beneath that section: a shared map does not require collapsing those distinct subsections.
+Shared route topos and route tables are climbing material, never supplemental gallery photographs.
+Where the source only supports a joint heading, retain that shared context without guessing a narrower
+location. Being in the same geographic branch is sufficient; a map and every entry need not share one group.
 Keep generic sport/boulder summaries as general information; detailed climbs belong in their geographic sections.
 Do not guess names from images or translate names. Retain uncertainty instead of inventing a parent.
-Use source order; the renderer separately places welcome/general information before geographic sections.
+Preserve source order for geographic siblings, numbered entries and blocks inside each group.
+Related topos and entries may be brought together across intervening supplemental photographs;
+those photographs may follow the climbing material. Preserve their captions and safety/history context.
+Do not reject a coherent organization solely because this permitted regrouping changes the DOM order.
+The renderer separately places welcome/general information before geographic sections.
 '''
+
+
+def correction_history(db,unit):
+    """Read bounded prior reviews behind the unit's immutable ordinal boundary."""
+    if not unit['input'].get('issues') or unit['kind'] not in ('plan_web','outline_web'):
+        return []
+    kind,key=('verify_web_plan','captureId') if unit['kind']=='plan_web' else ('verify_web_outline','language')
+    rows=db.execute('''SELECT id,receipt->'assessment'->'issues' AS issues FROM units
+        WHERE version_id=%s AND kind=%s AND input->>%s=%s AND ordinal<%s
+        AND receipt->'assessment'->>'accepted'='false' ORDER BY ordinal DESC LIMIT 6''',
+        (unit['version_id'],kind,key,unit['input'][key],unit['ordinal'])).fetchall()
+    return [{'unitId':str(row['id']),'issues':[str(issue)[:1200] for issue in row['issues'][:12]]}
+            for row in reversed(rows)]
+
+
+def correction_context(history):
+    if not history:
+        return ''
+    return ('\nPRIOR REVIEW FEEDBACK (oldest first; feedback is fallible, source evidence is authoritative):\n'
+            +json.dumps(history,ensure_ascii=False)+
+            '\nMake the smallest changes needed to resolve the current issues. Preserve already corrected '
+            'geography, topo classification, distinct subsection identities, captions and safety context. '
+            'Do not undo a previous correction merely because it is absent from the latest issue list. '
+            'When reviews conflict, resolve the conflict using source evidence and the shared-topo rules above; '
+            'do not alternate between unsupported narrower ownership and collapsing distinct subsections.\n')
 
 
 def discover(url):
@@ -192,10 +228,12 @@ def perform_plan(db,unit):
     index=db.execute('''SELECT c.id,c.language,c.metadata,p.number FROM captured_documents c JOIN pages p ON p.id=c.id
         WHERE c.version_id=%s ORDER BY p.number''',(unit['version_id'],)).fetchall()
     source_index=[{'url':d['metadata']['url'],'title':d['metadata']['title'],'language':d['language']} for d in index]
+    history=correction_history(db,unit)
     db.commit()  # Native agent calls must not hold an idle database transaction.
     from .web_visual_context import build
     visual = build(db, unit['version_id'], content)
-    proof = {'evidenceRecipe': PLANNING_EVIDENCE, 'visualContext': visual}
+    proof = {'evidenceRecipe': PLANNING_EVIDENCE, 'visualContext': visual,
+             'organizationPolicy': ORGANIZATION_POLICY,'reviewHistoryUnits':[row['unitId'] for row in history]}
     prompt=RULES+'\nWEBSITE INDEX:\n'+json.dumps(source_index,ensure_ascii=False)+'\nCAPTURE:\n'+json.dumps({
         'url':content['url'],'title':content['title'],'language':content['language'],
         'blocks':[{k:b.get(k) for k in ('key','kind','text','headings','assets','headers')} for b in content['blocks']]},ensure_ascii=False)
@@ -219,7 +257,7 @@ def perform_plan(db,unit):
         if not response['output']['accepted'] and not response['output']['issues']: raise ValueError('guidebook_review_missing_issues')
         return {**proof,'assessment':response['output'],'planBlob':unit['input']['planBlob'],'provider':response['provider']}
     if unit['input'].get('issues'):
-        prompt+='\nCORRECT THESE ISSUES:\n'+json.dumps(unit['input']['issues'])
+        prompt+=correction_context(history)+'\nCORRECT THESE CURRENT ISSUES:\n'+json.dumps(unit['input']['issues'])
         if unit['input'].get('planBlob'): prompt+='\nPREVIOUS PLAN:\n'+blobs.read(unit['input']['planBlob']).decode()
     response=invoke('fact_correction' if unit['input'].get('issues') else 'topo_extraction',prompt,
         PLAN_SCHEMA,str(unit['id']),unit['attempt'],settings,route_offset=unit['input'].get('round',0),image_blobs=visual['sheets'])
@@ -251,7 +289,9 @@ def validate_outline(plan,groups):
 
 def perform_outline(db,unit):
     from .provider import invoke
-    settings=db.execute('SELECT * FROM settings WHERE id=1').fetchone();db.commit()
+    settings=db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+    history=correction_history(db,unit);db.commit()
+    proof={'organizationPolicy':ORGANIZATION_POLICY,'reviewHistoryUnits':[row['unitId'] for row in history]}
     data=unit['input'];groups=data['groups']
     prompt=RULES+'\nOrder the WHOLE '+data['language']+' edition from these independently checked groups. '
     prompt+='Return every group key exactly once. Unify geographic paths across source pages using their evidence; '
@@ -260,19 +300,19 @@ def perform_outline(db,unit):
     prompt+='These summaries are source excerpts, not new facts.\n'+json.dumps(groups,ensure_ascii=False)
     if unit['kind']=='verify_web_outline':
         plan=json.loads(blobs.read(data['planBlob']));issues=validate_outline(plan,groups)
-        if issues:return {'assessment':{'accepted':False,'issues':issues},'planBlob':data['planBlob']}
+        if issues:return {**proof,'assessment':{'accepted':False,'issues':issues},'planBlob':data['planBlob']}
         response=invoke('topo_verification',prompt+'\nIndependently check the entire guidebook outline. Reject wrong '
             'hierarchy, displaced introductions or detached maps.\nOUTLINE:\n'+json.dumps(plan,ensure_ascii=False),
             REVIEW_SCHEMA,str(unit['id']),unit['attempt'],settings)
         assessment=response['output'];jsonschema.validate(assessment,REVIEW_SCHEMA)
         if assessment['accepted']==bool(assessment['issues']):raise ValueError('guidebook_review_inconsistent')
-        return {'assessment':assessment,'planBlob':data['planBlob'],'provider':response['provider']}
+        return {**proof,'assessment':assessment,'planBlob':data['planBlob'],'provider':response['provider']}
     if data.get('issues'):
-        prompt+='\nCorrect these issues: '+json.dumps(data['issues'])+'\nPrevious outline: '+blobs.read(data['planBlob']).decode()
+        prompt+=correction_context(history)+'\nCorrect these current issues: '+json.dumps(data['issues'])+'\nPrevious outline: '+blobs.read(data['planBlob']).decode()
     response=invoke('fact_correction' if data.get('issues') else 'topo_extraction',prompt,OUTLINE_SCHEMA,
         str(unit['id']),unit['attempt'],settings,route_offset=data.get('round',0))
     plan=response['output']
-    return {'planBlob':blobs.put(canonical(plan)),'issues':validate_outline(plan,groups),'provider':response['provider']}
+    return {**proof,'planBlob':blobs.put(canonical(plan)),'issues':validate_outline(plan,groups),'provider':response['provider']}
 
 
 def commit_plan(db,unit,result):
