@@ -272,6 +272,71 @@ class GuidebookLifecycleTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):DBOS.destroy()
 
+    def test_sparse_layout_reflows_before_interpretation_and_retains_original_evidence(self):
+        import json
+        root='https://reflow-'+uid()+'.example.org/'
+        with connect() as db:
+            source=intake.accept(db,'11f039ef-2578-436c-8794-9ce3ce8d2657','web:'+root,'web','Reflow',
+                url=root,scope='website',web_recipe=web_inventory.RECIPE)
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            capture=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'",(version['id'],)).fetchone()
+            result=web_documents.capture_page({'url':root,'blob':blobs.put(
+                '<main><h2>Boulder A</h2><img src="map.png"><p>\u200b</p><h2>Another geographic section</h2></main>'.encode())})
+            workflows.commit_result(db,capture,source,version,result)
+            asset=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='asset'",(version['id'],)).fetchone()
+            output=io.BytesIO();Image.new('RGB',(900,700),'#d0d8e0').save(output,format='PNG');sha=blobs.put(output.getvalue())
+            workflows.commit_result(db,asset,source,version,{'url':asset['input']['url'],'blob':sha,'image_blob':sha,
+                'text':'','width':900,'height':700,'geometry':{'layers':[]}})
+            rows=db.execute('''SELECT b.* FROM web_blocks b JOIN captured_documents c ON c.id=b.document_id
+                WHERE c.version_id=%s ORDER BY b.ordinal''',(version['id'],)).fetchall()
+            self.assertEqual(len(rows),4)
+            blocks=[{**b['block'],'id':str(b['id']),'captureId':str(b['document_id'])} for b in rows]
+            document_id=uid();outline=[{'path':['A'],'role':'sector'},{'path':['A'],'role':'climbing'},{'path':['A'],'role':'other'},{'path':['B'],'role':'sector'}]
+            db.execute('''INSERT INTO review_documents(id,version_id,language,recipe,revision,outline,coverage)
+                VALUES(%s,%s,'en',%s,'fixture',%s,%s)''',(document_id,version['id'],web_inventory.RECIPE,
+                    Jsonb(outline),Jsonb({'expectedBlocks':[b['id'] for b in blocks]})))
+            for index,block in enumerate(blocks):
+                unit_id=add_unit(db,version['id'],'render_document','fixture:'+str(index),
+                    {'documentId':document_id,'language':'en','batch':index,'path':outline[index]['path'],
+                     'role':outline[index]['role'],'blocks':[block]})
+                unit=db.execute('SELECT * FROM units WHERE id=%s',(unit_id,)).fetchone()
+                # Reproduce the old renderer's whitespace-only page, using real
+                # rendering. This fixture never calls a provider or the live DB.
+                visible=web_documents.visible_text
+                with patch.object(web_documents,'visible_text',side_effect=lambda b:visible(b) or 'legacy empty markup'):
+                    rendered=web_documents.render(db,unit)
+                web_documents.commit_render(db,unit,rendered)
+                db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(unit_id,))
+            original=db.execute('SELECT r.page_id,p.image_blob FROM review_document_pages r JOIN pages p ON p.id=r.page_id WHERE r.document_id=%s ORDER BY r.ordinal',(document_id,)).fetchall()
+            self.assertEqual(len(original),4)
+            document=db.execute('SELECT * FROM review_documents WHERE id=%s',(document_id,)).fetchone()
+            with patch('rockingest_engine.provider.invoke',side_effect=AssertionError('Layout must not author facts')):
+                for _ in range(2):
+                    self.assertTrue(web_documents.prepare_reflow(db,document))
+                    repair=db.execute("SELECT * FROM units WHERE version_id=%s AND input ? 'layoutReflow' AND receipt IS NULL",(version['id'],)).fetchone()
+                    rendered=web_documents.render(db,repair)
+                    web_documents.commit_render(db,repair,rendered)
+                    db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s',(Jsonb({'before':rendered['layoutReflowBeforeBlob']}),repair['id']))
+                self.assertFalse(web_documents.prepare_reflow(db,document))
+            current=sorted(db.execute('''SELECT r.*,p.text,p.web_evidence FROM review_document_pages r
+                JOIN pages p ON p.id=r.page_id WHERE r.document_id=%s''',(document_id,)).fetchall(),key=web_documents.page_order)
+            self.assertEqual(len(current),2)
+            self.assertIn('Boulder A',current[0]['text'])
+            self.assertEqual(len(current[0]['web_evidence']['imageRegions']),1)
+            self.assertEqual(current[0]['section']['roles'],['sector','climbing'])
+            self.assertEqual(current[1]['page_id'],original[-1]['page_id'],'Do not cross geographic boundaries')
+            coverage=db.execute('SELECT coverage,outline FROM review_documents WHERE id=%s',(document_id,)).fetchone()
+            self.assertEqual(coverage['outline'],outline)
+            self.assertEqual(set(coverage['coverage']['nonVisualBlocks']),{blocks[2]['id']})
+            represented={b for page in current for b in page['source_blocks']}|set(coverage['coverage']['nonVisualBlocks'])
+            self.assertEqual(represented,set(coverage['coverage']['expectedBlocks']))
+            retained=db.execute('SELECT id AS page_id,image_blob FROM pages WHERE id=ANY(%s::uuid[])',([str(p['page_id']) for p in original],)).fetchall()
+            self.assertEqual({str(p['page_id']):p['image_blob'] for p in original},{str(p['page_id']):p['image_blob'] for p in retained})
+            receipts=db.execute("SELECT receipt FROM units WHERE version_id=%s AND input ? 'layoutReflow'",(version['id'],)).fetchall()
+            self.assertEqual(sum(len(json.loads(blobs.read(r['receipt']['before']))) for r in receipts),3)
+            self.assertFalse(db.execute('SELECT 1 FROM facts WHERE version_id=%s',(version['id'],)).fetchone())
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='extract'",(version['id'],)).fetchone())
+
     def test_forward_media_upgrade_reuses_capture_and_asset_bytes_in_new_durable_units(self):
         root='https://media-upgrade-'+uid()+'.example.org/'
         with connect() as db:
@@ -527,7 +592,7 @@ class GuidebookLifecycleTests(unittest.TestCase):
             for path,language in [('boulder','pt'),('en/boulder','en'),('','pt'),('en','en')]:
                 unit_id=add_unit(db,version['id'],'capture',root+path,{'url':root+path})
                 unit=db.execute('SELECT * FROM units WHERE id=%s',(unit_id,)).fetchone()
-                markup=f'<html lang="{language}"><body><main><h1>{"Moedinhas" if "boulder" in path else "Welcome"}</h1><p>Access and history.</p></main></body></html>'.encode()
+                markup=f'<html lang="{language}"><body><main><h1>{"Moedinhas" if "boulder" in path else "Welcome"}</h1><p>Access and history.</p><p>\u200b</p></main></body></html>'.encode()
                 result=web_documents.capture_page({'url':root+path,'blob':blobs.put(markup)})
                 workflows.commit_result(db,unit,source,version,result)
                 if path=='boulder':
@@ -596,7 +661,8 @@ class GuidebookLifecycleTests(unittest.TestCase):
                 self.assertEqual([p['ordinal'] for p in pages],list(range(1,len(pages)+1)))
                 self.assertEqual(pages[0]['role'],'welcome')
                 self.assertEqual(pages[-1]['path'],['Moedinhas'])
-                self.assertEqual(book['document']['coverage']['renderedBlocks'],4)
+                self.assertEqual(book['document']['coverage']['renderedBlocks'],6)
+                self.assertEqual(len(book['document']['coverage']['nonVisualBlocks']),2)
             progress=views.source_row(db,source,current,processing_details=True)['progress']
             self.assertEqual(progress['capture']['pages'],4)
             self.assertEqual(progress['verification']['completed'],0)

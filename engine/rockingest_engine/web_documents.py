@@ -26,6 +26,7 @@ ROLES=['welcome','general','area','sector','climbing','gallery','other']
 ORGANIZATION_POLICY='shared-topo-context-v2'
 OUTLINE_RECIPE='geographic-outline-v2'
 LAYOUT_RECIPE='contiguous-section-flow-v1'
+REFLOW_RECIPE='sparse-page-flow-v1'
 
 
 def object_schema(properties):
@@ -499,10 +500,12 @@ def prepare(db,version_id):
                 submit()
         return False
     if db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='render_document' AND receipt IS NULL LIMIT 1",(version_id,)).fetchone(): return False
+    if any(prepare_reflow(db,document) for document in existing if not document['complete']):return False
     for document in existing:
         if document['complete']:continue
-        pages=db.execute("SELECT * FROM review_document_pages WHERE document_id=%s ORDER BY (section->>'batch')::int,section->'part',(section->>'index')::int",(document['id'],)).fetchall()
+        pages=sorted(db.execute('SELECT * FROM review_document_pages WHERE document_id=%s',(document['id'],)).fetchall(),key=page_order)
         represented={b for p in pages for b in p['source_blocks']}
+        represented.update(document['coverage'].get('nonVisualBlocks',[]))
         if represented!=set(document['coverage']['expectedBlocks']): raise ValueError('guidebook_block_coverage')
         # Existing receipt ordinals are unique staging positions. Move them out
         # of the final range before assigning the public contiguous sequence.
@@ -532,6 +535,63 @@ def layout_sections(groups):
     if section is not None:yield section
 
 
+def page_order(page):
+    section=page['section']
+    return section.get('order',[section['batch'],*section.get('part',[]),section['index']])
+
+
+def visible_text(block):
+    text=BeautifulSoup(block['html'],'html.parser').get_text(' ',strip=True)
+    return ''.join(c for c in text if c not in '\u00ad\u200b\ufeff').strip()
+
+
+def prepare_reflow(db,document):
+    """Join sparse print pages without changing verified geography or content.
+
+    Work stays bounded and durable. Replacements publish atomically only after
+    rendering passes the normal text/image coverage checks. Old pages and the
+    previous membership snapshot remain immutable evidence.
+    """
+    pages=sorted(db.execute('''SELECT r.*,p.text,p.web_evidence FROM review_document_pages r
+        JOIN pages p ON p.id=r.page_id WHERE r.document_id=%s''',(document['id'],)).fetchall(),key=page_order)
+    owners=defaultdict(set)
+    for index,page in enumerate(pages):
+        for block in page['source_blocks']:owners[block].add(index)
+    def boundary(page):
+        section=page['section'];role=section['role']
+        return section['path'],role if role in ('welcome','general') else 'geographic'
+    for index,page in enumerate(pages):
+        if page['web_evidence']['imageRegions'] or len(page['text'].strip())>=120:continue
+        blank=all(not b.get('assets') and not visible_text(b) for b in page['web_evidence']['sourceBlocks'])
+        for neighbour in ([index] if blank else [index+1,index-1]):
+            if neighbour<0 or neighbour>=len(pages) or boundary(pages[neighbour])!=boundary(page):continue
+            selected={index,neighbour}
+            while True:
+                expanded=selected|{owner for i in selected for b in pages[i]['source_blocks'] for owner in owners[b]}
+                if expanded==selected:break
+                selected=expanded
+            indices=sorted(selected)
+            if len(indices)>4 or indices!=list(range(indices[0],indices[-1]+1)) or any(boundary(pages[i])!=boundary(page) for i in indices):continue
+            ids=list(dict.fromkeys(b for i in indices for b in pages[i]['source_blocks']))
+            originals=db.execute('SELECT id,document_id,block FROM web_blocks WHERE id=ANY(%s::uuid[])',(ids,)).fetchall()
+            by_id={str(b['id']):{**b['block'],'id':str(b['id']),'captureId':str(b['document_id'])} for b in originals}
+            if set(by_id)!=set(ids):continue
+            blocks=[by_id[b] for b in ids]
+            if len(blocks)>48 or sum(len(b['html']) for b in blocks)>24000 or sum(len(b.get('assets',[])) for b in blocks)>2:continue
+            key=REFLOW_RECIPE+':'+digest({'document':str(document['id']),'path':page['section']['path'],'blocks':blocks})
+            if db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',(document['version_id'],'render_document',key)).fetchone():continue
+            first=pages[indices[0]]
+            add_unit(db,document['version_id'],'render_document',key,{
+                'documentId':str(document['id']),'language':document['language'],'batch':first['section']['batch'],
+                'path':first['section']['path'],'role':first['section']['role'],'blocks':blocks,'recipe':RECIPE,
+                'layoutRecipe':LAYOUT_RECIPE,'layoutReflow':REFLOW_RECIPE,'pageOrder':page_order(first),
+                'replacePages':[str(pages[i]['page_id']) for i in indices],
+                'blockRoles':{b:pages[i]['section']['role'] for i in indices for b in pages[i]['source_blocks']},
+                'groupKeys':list(dict.fromkeys(g for i in indices for g in pages[i]['web_evidence'].get('sourceGroupKeys',[])))})
+            return True
+    return False
+
+
 def schedule_interpretation(db,version_id):
     from .workflows import interpret_page
     for page in db.execute('''SELECT p.* FROM pages p JOIN review_document_pages r ON r.page_id=p.id
@@ -544,6 +604,10 @@ def schedule_interpretation(db,version_id):
 def render(db,unit):
     from climbing_web_capture.visual_evidence import render_pages
     data=unit['input'];blocks=data['blocks'];assets={};omissions=[]
+    visible=[b for b in blocks if b.get('assets') or visible_text(b)]
+    visible_ids={b['id'] for b in visible}
+    nonvisual=list(dict.fromkeys(b['id'] for b in blocks if b['id'] not in visible_ids))
+    if not visible:return {'pages':[],'renderedBlocks':[b['id'] for b in blocks],'nonVisualBlocks':nonvisual}
     for block in blocks:
         for url in block.get('assets',[]):
             row=db.execute('SELECT p.blob FROM pages p JOIN units u ON u.id=p.unit_id WHERE u.version_id=%s AND u.kind=\'asset\' AND u.input_key=%s',
@@ -559,8 +623,14 @@ def render(db,unit):
             assets[url]=SimpleNamespace(url=url,final_url=url,sha256=row['blob'],storage_path=blobs.path(row['blob']),media_type=media,size_bytes=len(content))
     db.commit()  # Browser layout and evidence writes must not hold an idle transaction.
     title=' / '.join(data['path'])
+    def article(index,block):
+        keep=''
+        if not block.get('assets') and len(visible_text(block))<120:
+            direction='after' if index<len(visible)-1 and (index==0 or block['kind']=='heading') else 'before'
+            keep=f' style="break-{direction}:avoid"'
+        return '<article data-source-block="'+block['id']+'"'+keep+'>'+block['html']+'</article>'
     markup='<html><body><header data-generated="true">'+html.escape(title)+'</header>'+''.join(
-        '<article data-source-block="'+b['id']+'">'+b['html']+'</article>' for b in blocks)+'</body></html>'
+        article(index,b) for index,b in enumerate(visible))+'</body></html>'
     if omissions:
         parsed=BeautifulSoup(markup,'html.parser');urls={o['url'] for o in omissions}
         for node in parsed.select('img[src]'):
@@ -582,7 +652,7 @@ def render(db,unit):
         text=''.join(parts)
         included=list(dict.fromkeys([s['blockId'] for s in [*layout['segments'],*layout['images'],*layout['blocks']] if s.get('blockId')]))
         geometry=locations.geometry([{'text':text,'spans':spans}],image_blob)
-        manifest={'recipe':RECIPE,'normalizedHtmlSha256':normalized,'imageSha256':image_blob,
+        manifest={'recipe':RECIPE,'paginationRecipe':REFLOW_RECIPE,'normalizedHtmlSha256':normalized,'imageSha256':image_blob,
                   **({'layoutRecipe':data['layoutRecipe'],'sourceGroupKeys':data['groupKeys']} if data.get('layoutRecipe') else {}),
                   'imageRegions':layout['images'],'sourceBlocks':[b for b in blocks if b['id'] in included],
                   'assets':[{'url':u,'blob':a.sha256} for u,a in assets.items()],
@@ -593,18 +663,35 @@ def render(db,unit):
     expected=Counter(a for b in blocks for a in b.get('assets',[]))
     actual=Counter(i['url'] for p in pages for i in p['web_evidence']['imageRegions'])
     if expected!=actual+Counter(o['url'] for o in omissions):raise ValueError('guidebook_render_image_coverage')
-    if {b['id'] for b in blocks}!={b for p in pages for b in p['blocks']}:raise ValueError('guidebook_render_block_coverage')
+    if {b['id'] for b in blocks}!={b for p in pages for b in p['blocks']}|set(nonvisual):raise ValueError('guidebook_render_block_coverage')
     import unicodedata
-    def letters(value):return Counter(c for c in unicodedata.normalize('NFKC',value) if not c.isspace() and c not in '\u00ad\u200b')
+    def letters(value):return Counter(c for c in unicodedata.normalize('NFKC',value) if not c.isspace() and c not in '\u00ad\u200b\ufeff')
     for block in blocks:
         expected_text=BeautifulSoup(block['html'],'html.parser').get_text(' ',strip=True)
         actual_text=' '.join(s['text'] for _,layout in rendered for s in layout['segments'] if s.get('blockId')==block['id'])
         if letters(expected_text)-letters(actual_text):raise ValueError('guidebook_render_text_coverage')
-    return {'pages':pages,'renderedBlocks':[b['id'] for b in blocks]}
+    return {'pages':pages,'renderedBlocks':[b['id'] for b in blocks],'nonVisualBlocks':nonvisual}
 
 
 def commit_render(db,unit,result):
     data=unit['input']
+    if result.get('nonVisualBlocks'):
+        document=db.execute('SELECT coverage FROM review_documents WHERE id=%s FOR UPDATE',(data['documentId'],)).fetchone()
+        coverage={**document['coverage'],'nonVisualBlocks':list(dict.fromkeys([*document['coverage'].get('nonVisualBlocks',[]),*result['nonVisualBlocks']]))}
+        db.execute('UPDATE review_documents SET coverage=%s WHERE id=%s',(Jsonb(coverage),data['documentId']))
+    if data.get('replacePages'):
+        document=db.execute('SELECT complete FROM review_documents WHERE id=%s FOR UPDATE',(data['documentId'],)).fetchone()
+        if document['complete']:raise ValueError('guidebook_reflow_already_published')
+        previous=db.execute('SELECT * FROM review_document_pages WHERE document_id=%s AND page_id=ANY(%s::uuid[])',
+                            (data['documentId'],data['replacePages'])).fetchall()
+        if len(previous)!=len(data['replacePages']):raise ValueError('guidebook_reflow_stale_pages')
+        if db.execute('SELECT 1 FROM pages WHERE id=ANY(%s::uuid[]) AND interpretation_recipe IS NOT NULL LIMIT 1',(data['replacePages'],)).fetchone():
+            raise ValueError('guidebook_reflow_already_interpreted')
+        snapshot=[{**p,'document_id':str(p['document_id']),'page_id':str(p['page_id'])} for p in previous]
+        result['layoutReflowBeforeBlob']=blobs.put(canonical(snapshot))
+        db.execute('DELETE FROM review_document_pages WHERE document_id=%s AND page_id=ANY(%s::uuid[])',(data['documentId'],data['replacePages']))
+        audit(db,None,'guidebook.layout_reflow',unit['id'],{'recipe':REFLOW_RECIPE,'replacedPageIds':data['replacePages'],
+            'previousMembershipBlob':result['layoutReflowBeforeBlob'],'replacementPages':len(result['pages']),'nativePlanChanged':False})
     for index,page in enumerate(result['pages']):
         page_unit=add_unit(db,unit['version_id'],'document_page',f'{unit["id"]}:{index}',{'documentId':data['documentId']})
         page_id=stable_id(page_unit,'page')
@@ -614,14 +701,24 @@ def commit_render(db,unit,result):
             (page_id,unit['version_id'],page_unit,number,' / '.join(data['path']) or data['role'],page['text'],page['blob'],page['image_blob'],
              page['image_blob'],page['width'],page['height'],Jsonb(page['geometry']),Jsonb(page['web_evidence'])))
         position=db.execute('SELECT coalesce(max(ordinal),0)+1 AS n FROM review_document_pages WHERE document_id=%s',(data['documentId'],)).fetchone()['n']
+        section={'path':data['path'],'role':data['role'],'batch':data['batch'],'part':data.get('part',[]),'index':index}
+        if data.get('layoutReflow'):
+            roles=list(dict.fromkeys(data['blockRoles'][b] for b in page['blocks']))
+            section.update(order=[*data['pageOrder'],index],roles=roles,role=roles[0] if roles else data['role'],layoutReflow=REFLOW_RECIPE)
         db.execute('INSERT INTO review_document_pages(document_id,page_id,ordinal,section,source_blocks) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',
-            (data['documentId'],page_id,position,Jsonb({'path':data['path'],'role':data['role'],'batch':data['batch'],'part':data.get('part',[]),'index':index}),Jsonb(page['blocks'])))
+            (data['documentId'],page_id,position,Jsonb(section),Jsonb(page['blocks'])))
         db.execute('UPDATE pages SET url=%s WHERE id=%s',(data['blocks'][0]['sourceUrl'],page_id))
         db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s',(Jsonb({'constructedBy':str(unit['id'])}),page_unit))
 
 
 def recover_render(db,unit,code):
     if unit['kind']!='render_document':return False
+    if unit['input'].get('layoutReflow'):
+        # The original coverage-checked rendering remains intact if bounded reflow
+        # cannot improve it. Never let two subdivisions replace the same pages.
+        db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
+                   (Jsonb({'layoutReflowNotApplied':code,'preservedPages':unit['input']['replacePages']}),unit['id']))
+        return True
     data=unit['input']
     if len(data['blocks'])<2:
         block=data['blocks'][0];parsed=BeautifulSoup(block['html'],'html.parser')
