@@ -1,4 +1,4 @@
-import {Button,Drawer,Dropdown,Empty,Space,Typography} from 'antd';
+import {Button,Drawer,Dropdown,Empty,Typography} from 'antd';
 import {ZoomIn,ZoomOut,ScanLine,RotateCcw,RotateCw,Focus,Maximize,FileText,Ellipsis} from 'lucide-react';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
@@ -67,7 +67,8 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const passageOverlay=Boolean(page?.imageUrl&&!boxes.length&&activePassages.length);
   const hasTextHighlight=textHasHighlight||(!page?.imageUrl&&activePassages.length>0)||passageOverlay;
   const viewReady=useRef(false);
-  const root=useRef<HTMLDivElement>(null),[textOpen,setTextOpen]=useState(false),[,render]=useState(0);
+  const root=useRef<HTMLDivElement>(null),[textOpen,setTextOpen]=useState(false),[smallToolbar,setSmallToolbar]=useState(true),[,render]=useState(0);
+  const compactControls=compact||smallToolbar;
   const gestures=useRef(new Map<number,{x:number;y:number}>());
   const drag=useRef<{left:number;top:number;x:number;y:number;distance:number;scale:number}|undefined>(undefined);
   const saved=page?memory.views.get(page.id):undefined;
@@ -119,6 +120,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
     const viewport=root.current;if(!viewport)return;
     viewReady.current=false;
     const restore=()=>{if(!viewport.clientWidth||!viewport.clientHeight)return;
+      setSmallToolbar(viewport.clientWidth<1000);
       if(!viewReady.current){viewReady.current=true;
         if(pendingScroll.current){update();return;}
         if(!view.initialized||view.focusKey!==current.current.focusKey)focus();else viewport.scrollTo({left:view.left,top:view.top});
@@ -167,29 +169,30 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const fitWidth=()=>{view.manual=true;view.scale=Math.max(.1,(root.current?.clientWidth??800)/displayWidth);pendingScroll.current='evidence';update();};
   const wholePage=()=>{view.manual=true;view.scale=Math.max(.1,Math.min((root.current?.clientWidth??800)/displayWidth,(root.current?.clientHeight??600)/displayHeight));pendingScroll.current={left:0,top:0};update();};
   return <aside className="review-evidence" aria-label={t('Source evidence')}>
-    <div className="evidence-heading"><Typography.Text strong>{t('Source evidence')}</Typography.Text><Space size={4}>
-      {onExpand?<Button aria-label={t('Expand source')} title={t('Expand source')} icon={<Maximize size={18}/>} onClick={onExpand}/>:null}</Space></div>
+    <div className="evidence-controls">
     <div className="evidence-toolbar" role="toolbar" aria-label={t('Source view controls')}>
+      <Typography.Text className="evidence-title" strong>{t('Source evidence')}</Typography.Text>
       {page?.imageUrl?<>
-      {!compact?<><Button aria-label={t('Rotate left')} title={t('Rotate left')} icon={<RotateCcw size={18}/>} onClick={()=>rotate(-90)}/>
+      {!compactControls?<><Button aria-label={t('Rotate left')} title={t('Rotate left')} icon={<RotateCcw size={18}/>} onClick={()=>rotate(-90)}/>
       <Button aria-label={t('Rotate right')} title={t('Rotate right')} icon={<RotateCw size={18}/>} onClick={()=>rotate(90)}/></>:null}
       <Button aria-label={t('Zoom out')} icon={<ZoomOut size={18}/>} onClick={()=>zoom(view.scale/1.25)}/><span className="source-zoom" aria-live="polite">{Math.round(view.scale*100)}%</span>
       <Button aria-label={t('Zoom in')} icon={<ZoomIn size={18}/>} onClick={()=>zoom(view.scale*1.25)}/>
-      <Button className="source-focus-button" aria-label={t('Focus on evidence')} title={t('Focus on evidence')} icon={<Focus size={17}/>} onClick={()=>focus(true)}>{compact?null:t('Focus on evidence')}</Button>
-      {!compact?<><Button icon={<ScanLine size={17}/>} onClick={fitWidth}>{t('Fit width')}</Button>
-      <Button onClick={wholePage}>{t('Whole page')}</Button></>:<Dropdown trigger={['click']} menu={{items:[
-        {key:'width',label:t('Fit width'),icon:<ScanLine size={17}/>,onClick:fitWidth},
+      <Button className="source-focus-button" aria-label={t('Focus on evidence')} title={t('Focus on evidence')} icon={<Focus size={17}/>} onClick={()=>focus(true)}>{compactControls?null:t('Focus on evidence')}</Button>
+      <Button aria-label={t('Fit width')} title={t('Fit width')} icon={<ScanLine size={17}/>} onClick={fitWidth}>{compactControls?null:t('Fit width')}</Button>
+      {!compactControls?<Button onClick={wholePage}>{t('Whole page')}</Button>:<Dropdown trigger={['click']} menu={{items:[
         {key:'whole',label:t('Whole page'),onClick:wholePage},
         {key:'left',label:t('Rotate left'),icon:<RotateCcw size={17}/>,onClick:()=>rotate(-90)},
         {key:'right',label:t('Rotate right'),icon:<RotateCw size={17}/>,onClick:()=>rotate(90)},
         {key:'text',label:t('Captured text'),icon:<FileText size={17}/>,onClick:()=>setTextOpen(true)}
       ]}}><Button aria-label={t('More source controls')} icon={<Ellipsis size={20}/>}/></Dropdown>}
       </>:null}
-      {(!compact||!page?.imageUrl)&&(pages.some(item=>item.text)||passages.length)?<Button title={t('Captured text')} aria-label={t('Captured text')} icon={<FileText size={18}/>} onClick={()=>setTextOpen(true)}/>:null}
+      {(!compactControls||!page?.imageUrl)&&(pages.some(item=>item.text)||passages.length)?<Button title={t('Captured text')} aria-label={t('Captured text')} icon={<FileText size={18}/>} onClick={()=>setTextOpen(true)}/>:null}
+      {onExpand?<Button className="source-expand-button" aria-label={t('Expand source')} title={t('Expand source')} icon={<Maximize size={18}/>} onClick={onExpand}/>:null}
     </div>
     <nav className="evidence-pages" aria-label={t('Evidence pages')}>{pages.map(item=>{const metadata=workspace.pages.find(p=>p.id===item.id);return <Button key={item.id} type={item.id===page?.id?'primary':'text'} aria-current={item.id===page?.id?'page':undefined} onClick={()=>setPageId(item.id)}>{metadata?.language?`${metadata.language.toUpperCase()} · ${t(metadata.role??'context')} · `:''}{t('Page {0}',workspace.pages.find(p=>p.id===item.id)?.reviewOrder??item.pageNumber)}</Button>;})}
       {page?.sourceUrl?<><a href={page.sourceUrl} target="_blank" rel="noreferrer">{t('Open original source')}</a>
         {workspace.guidebook?<a href={`/api/workspace/v1/pages/${page.id}/original`} download>{t('Download captured original')}</a>:null}</>:null}</nav>
+    </div>
     <div className={`source-page-viewport ${page?.imageUrl?'':'textual-source'}`} ref={root} tabIndex={0} aria-label={page?.imageUrl?t('Pan source page'):t('Captured source text')}
       onPointerDown={page?.imageUrl?pointerStart:undefined} onPointerMove={page?.imageUrl?pointerMove:undefined} onPointerUp={page?.imageUrl?pointerEnd:undefined} onPointerCancel={page?.imageUrl?pointerEnd:undefined}
       onScroll={event=>{if(viewReady.current&&event.currentTarget.clientWidth&&event.currentTarget.clientHeight){view.left=event.currentTarget.scrollLeft;view.top=event.currentTarget.scrollTop;}}} onWheel={page?.imageUrl?()=>{view.manual=true;}:undefined}

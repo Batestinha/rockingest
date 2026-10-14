@@ -167,12 +167,11 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const desiredFactScroll=useRef(0),restoringFactScroll=useRef(false);
   const evidenceMemory=useRef<EvidenceMemory>({views:new Map(),pages:new Map()});
   useEffect(()=>{const element=screen.current;if(!element)return;
-    const style=document.documentElement.style,oldHeight=style.getPropertyValue('--review-visual-height'),oldTop=style.getPropertyValue('--review-visual-top'),oldPaneHeight=style.getPropertyValue('--review-pane-height');
+    const style=document.documentElement.style,oldHeight=style.getPropertyValue('--review-visual-height'),oldTop=style.getPropertyValue('--review-visual-top');
     const measure=()=>{const height=window.visualViewport?.height??window.innerHeight;setNarrow(element.clientWidth<960);
-      style.setProperty('--review-visual-height',`${height}px`);style.setProperty('--review-visual-top',`${window.visualViewport?.offsetTop??0}px`);
-      if(layout.current)style.setProperty('--review-pane-height',`${Math.max(320,height-layout.current.getBoundingClientRect().top-window.scrollY-16)}px`);};
-    const observer=new ResizeObserver(measure);observer.observe(element);window.addEventListener('resize',measure);window.addEventListener('scroll',measure,{passive:true});window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);measure();
-    return()=>{observer.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);style.setProperty('--review-visual-height',oldHeight);style.setProperty('--review-visual-top',oldTop);style.setProperty('--review-pane-height',oldPaneHeight);};
+      style.setProperty('--review-visual-height',`${height}px`);style.setProperty('--review-visual-top',`${window.visualViewport?.offsetTop??0}px`);};
+    const observer=new ResizeObserver(measure);observer.observe(element);window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);measure();
+    return()=>{observer.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);style.setProperty('--review-visual-height',oldHeight);style.setProperty('--review-visual-top',oldTop);};
   },[]);
   const frozen=useRef(false);frozen.current=Boolean(reject);
   const generation=useRef(0);
@@ -248,7 +247,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   };
   const editFact=(subject:ReviewSubject,fact:ReviewFact)=>{setEdit({subject,fact});setActiveRow(subject.key);setActive(fact.key);setDraft(structuredClone(fact.value));};
   const changePage=(key:string)=>{setPageKey(key);setActiveRow(undefined);setActive(undefined);setDetailOpen(false);desiredFactScroll.current=0;
-    requestAnimationFrame(()=>{if(factList.current)factList.current.scrollTop=0;if(narrow&&!evidenceOpen)screen.current?.querySelector('.review-navigation-bar')?.scrollIntoView({block:'start'});});};
+    requestAnimationFrame(()=>{if(factList.current)factList.current.scrollTop=0;});};
   const openReference=(key:string)=>{
     const target=data?.subjects.find(subject=>subject.key===key);
     const fact=target?.facts.find(item=>item.field==='description')??target?.facts.find(item=>item.field==='grade')??target?.facts[0];
@@ -283,6 +282,10 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const factSequence=visible.flatMap(subject=>{const fields=rowFields(subject);return [...fields.primary,...fields.secondary].map(fact=>({subject,fact}));});
   const activeIndex=factSequence.findIndex(item=>item.fact.key===compactFact?.key);
   const informationOptions=[...new Map((data?.subjects.flatMap(subject=>subject.facts)??[]).map(fact=>[fact.field,{value:fact.field,label:t(factFieldLabel(fact))}])).values()].sort((a,b)=>a.label.localeCompare(b.label));
+  const filters=<div className="review-filters"><Input aria-label={t('Search facts')} prefix={<Search size={16}/>} placeholder={t('Search subjects and facts')} value={q} onChange={event=>setQ(event.target.value)}/>
+    <Select aria-label={t('Source section')} value={section} onChange={setSection} options={[{value:'all',label:t('All sections')},...[...new Set(data?.subjects.map(subject=>subject.section)??[])].map(value=>({value,label:t(fieldLabel(value))}))]}/>
+    <Select aria-label={t('Information type')} value={information} onChange={setInformation} options={[{value:'all',label:t('All information')},...informationOptions]}/>
+    <Checkbox checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Needs review')}</Checkbox></div>;
   const documentPages=data?.guidebook?.document?.pages??[];
   const currentDocumentPage=documentPages.find(item=>item.id===group?.key);
   const contents=useMemo(()=>{
@@ -293,7 +296,11 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       children.push({key:page.id,title:`${page.ordinal} · ${page.title}`,selectable:true});}
     return roots;
   },[documentPages]);
-  return <div className="fact-workspace" ref={screen}><div className="review-topbar"><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
+  return <div className="fact-workspace" ref={screen}>
+    <div className={`review-layout ${narrow?'narrow-review':''}`} ref={layout} style={narrow?{}:{gridTemplateColumns:`minmax(360px,${factWidth}fr) 12px minmax(480px,${100-factWidth}fr)`}}>
+    <section className="review-facts-pane" aria-label={t('Facts')}>
+    <header className="review-controls">
+    <div className="review-topbar"><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
     <Button type="text" onClick={()=>setSourceDetailsOpen(true)}>{t('Source details')}</Button></div>
     <Drawer title={t('Source details')} open={sourceDetailsOpen} onClose={()=>setSourceDetailsOpen(false)} width="min(440px,100vw)">
       <Paragraph>{data?.displayName}</Paragraph><Paragraph>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Paragraph>
@@ -324,13 +331,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     </Drawer>
     {data?.nextCheckAt?<Paragraph type="secondary">{t("Next scheduled check:")}{" "}{date(data.nextCheckAt)}</Paragraph>:null}
     <div className="review-navigation-bar">{groups.length?pageNavigation:null}{narrow?<>
-      <Button aria-expanded={filtersOpen} icon={<SlidersHorizontal size={17}/>} onClick={()=>{setFiltersOpen(!filtersOpen);if(!filtersOpen)requestAnimationFrame(()=>window.scrollTo({top:0}));}}>{t('Filters')}{q||section!=='all'||information!=='all'?' ·':''}</Button>
+      <Button aria-expanded={filtersOpen} icon={<SlidersHorizontal size={17}/>} onClick={()=>setFiltersOpen(!filtersOpen)}>{t('Filters')}{q||section!=='all'||information!=='all'?' ·':''}</Button>
       <Button onClick={()=>setEvidenceOpen(true)}>{t('View source')}</Button></>:null}</div>
-    <div className={`review-layout ${narrow?'narrow-review':''}`} ref={layout} style={narrow?{}:{gridTemplateColumns:`minmax(360px,${factWidth}fr) 12px minmax(480px,${100-factWidth}fr)`}}>
-      <main className="review-grid" ref={factList} onScroll={event=>{if(!restoringFactScroll.current)desiredFactScroll.current=event.currentTarget.scrollTop;}}><div className="review-list-content"><div className={`review-filters ${narrow&&!filtersOpen?'collapsed-filters':''}`}><Input aria-label={t('Search facts')} prefix={<Search size={16}/>} placeholder={t('Search subjects and facts')} value={q} onChange={event=>setQ(event.target.value)}/>
-      <Select aria-label={t('Source section')} value={section} onChange={setSection} options={[{value:'all',label:t('All sections')},...[...new Set(data?.subjects.map(subject=>subject.section)??[])].map(value=>({value,label:t(fieldLabel(value))}))]}/>
-      <Select aria-label={t('Information type')} value={information} onChange={setInformation} options={[{value:'all',label:t('All information')},...informationOptions]}/>
-      <Checkbox checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Needs review')}</Checkbox></div>
+      {!narrow?filters:null}
       <div className="review-list-summary"><div className="review-page-counts" aria-live="polite">
         <Text>{t('This page: {0} in {1}',factCountLabel(pageCounts.facts),subjectCountLabel(pageCounts.subjects))}</Text>
         {shownCounts.facts!==pageCounts.facts?<Text type="secondary">{t('After filters: {0} in {1}',factCountLabel(shownCounts.facts),subjectCountLabel(shownCounts.subjects))}</Text>:null}
@@ -342,6 +345,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {access.review&&!historical?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...visible.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
         {t('Select {0} facts',Math.min(500,selectable.length))}</Button>:null}</div>
       </div>
+    </header>
+      <main className="review-grid" ref={factList} tabIndex={0} aria-label={t('Facts')}
+        onScroll={event=>{if(!restoringFactScroll.current)desiredFactScroll.current=event.currentTarget.scrollTop;}}><div className="review-list-content">
       {rowProps?<FactRows {...rowProps} subjects={visible}/>:<Spin/>}
       {pageInterpretation&&visible.length?<Alert type="info" showIcon message={t(pageInterpretation)}/>:null}
       {data&&!visible.length?<Empty description={pageInterpretation?t(pageInterpretation):group?.subjects.length?t('No facts match these filters on this page.'):t('No extracted facts on this page.')}/>:null}
@@ -354,12 +360,16 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
         <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}
-    </div>{!evidenceOpen?reviewActions:null}</main>
+    </div></main>{!evidenceOpen?reviewActions:null}</section>
       {!narrow?<><div className="review-divider" role="separator" aria-label={t('Resize review panes')} aria-orientation="vertical" aria-valuemin={30} aria-valuemax={55} aria-valuenow={factWidth} tabIndex={0}
         onKeyDown={event=>{if(['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();setFactWidth(value=>Math.max(30,Math.min(55,value+(event.key==='ArrowLeft'?-2:2))));}}}
         onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);}}
         onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)&&layout.current){const rect=layout.current.getBoundingClientRect();setFactWidth(Math.max(30,Math.min(55,(event.clientX-rect.left)/rect.width*100)));}}}/>{!evidenceOpen?evidence:<div/>}</>:null}
     </div>
+    <Drawer rootClassName="review-filters-drawer" title={t('Filters')} placement="bottom" height="auto" open={narrow&&filtersOpen} onClose={()=>setFiltersOpen(false)}
+      footer={<Button type="primary" block onClick={()=>setFiltersOpen(false)}>{t('Done')}</Button>}>
+      {filters}
+    </Drawer>
     <Drawer rootClassName="focused-source" placement="bottom" height="100dvh" open={evidenceOpen} onClose={()=>setEvidenceOpen(false)} destroyOnClose
       title={<span className="focused-source-title">{data?.displayName}</span>} closeIcon={<ArrowLeft size={20}/>}>
       {pageNavigation}{evidence}

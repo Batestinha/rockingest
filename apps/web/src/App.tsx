@@ -67,7 +67,8 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   const sessionActions=<Space wrap className="session-actions"><WorkspacePreferences /><Text className="signed-in-user">{session.user.displayName}</Text>
         <Button icon={<Home size={16}/>} href="/api/v1/auth/hub">{authCopy().hub}</Button>
         <Button icon={<LogOut size={16}/>} onClick={()=>void logout()}>{authCopy().logout}</Button></Space>;
-  return <Layout className="app-shell">
+  const reviewing=(visibleView==='source'||visibleView==='document')&&Boolean(location.sourceId||location.documentId);
+  return <Layout className={`app-shell${reviewing?' review-shell':''}`}>
     <Header className="app-header">
       <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div>
       {navigation}{sessionActions}
