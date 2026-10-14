@@ -157,3 +157,73 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
   .adaptive-row-heading .adaptive-row-title{grid-column:2;width:100%}
   .row-identity-field,.row-review-count{grid-column:2;justify-self:start;max-width:none}
 }
+
+/* Keep the document and its evidence usable at phone sizes. */
+.mobile-menu-button.ant-btn{display:none}
+.review-topbar{display:flex;align-items:center;justify-content:space-between}
+.review-navigation-bar{display:flex;gap:8px;align-items:center;background:var(--workspace-f7f8fa)}
+.review-navigation-bar .source-page-navigation{flex:1}
+.source-page-navigation>.ant-btn{width:44px;min-width:44px;padding:0}
+.collapsed-filters{display:none!important}
+.evidence-pages .ant-btn{flex-shrink:0;white-space:nowrap}
+.review-filters .ant-select-selector{min-height:44px;align-items:center}
+.context-only{border:0;padding:0;background:transparent}
+.context-only>.adaptive-row-heading>.ant-checkbox-wrapper{display:none}
+.context-only>.adaptive-row-heading .adaptive-row-title{font-size:14px}
+.context-only>.adaptive-row-context,.context-only>.adaptive-row-heading .row-review-count{display:none}
+.context-only>.adaptive-fact-children{margin:4px 0 0;padding-left:0;border:0}
+.focused-source .ant-drawer-content-wrapper{height:var(--review-visual-height,100dvh)!important;top:var(--review-visual-top,0px);bottom:auto}
+.focused-fact-heading{flex-wrap:wrap}
+.focused-fact-controls{margin-left:auto}
+@media(min-width:601px) and (max-width:1000px){
+  .app-header{display:flex;justify-content:space-between;gap:8px;padding:8px 16px}
+  .app-header>.workspace-nav,.app-header>.session-actions,.app-header .eyebrow{display:none}
+  .app-header .brand-lockup h3{margin:0;font-size:20px}
+  .mobile-menu-button.ant-btn{display:inline-flex;width:44px;height:44px;align-items:center;justify-content:center}
+  .mobile-workspace-menu .workspace-nav{display:flex;flex-direction:column;gap:10px;margin-bottom:24px}
+  .mobile-workspace-menu .session-actions{display:flex;gap:12px}
+  .mobile-workspace-menu .ant-btn{min-height:44px}
+}
+@media(max-width:600px){
+  .app-header{display:flex;justify-content:space-between;gap:8px;padding:8px 12px}
+  .app-header>.workspace-nav,.app-header>.session-actions,.app-header .eyebrow{display:none}
+  .app-header .brand-lockup h3{margin:0;font-size:20px}
+  .mobile-menu-button.ant-btn{display:inline-flex;width:44px;height:44px;align-items:center;justify-content:center}
+  .mobile-workspace-menu .workspace-nav{display:flex;flex-direction:column;gap:10px;margin-bottom:24px}
+  .mobile-workspace-menu .session-actions{display:flex;gap:12px}
+  .mobile-workspace-menu .ant-btn{min-height:44px}
+  .workspace-content{padding:8px 10px 24px}
+  .fact-workspace .review-heading{margin:4px 0 8px}
+  .review-status{gap:4px 8px;font-size:13px}
+  .background-review-status{flex-basis:100%}
+  .review-navigation-bar{position:sticky;top:0;z-index:6;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid var(--review-border)}
+  .review-navigation-bar .source-page-navigation{margin:0;flex-basis:100%}
+  .review-navigation-bar>.ant-btn{flex:1}
+  .review-filters{padding-top:8px}
+  .review-filters .ant-input-affix-wrapper{min-height:44px}
+  .review-list-summary{gap:4px;margin-block:6px}
+  .review-list-summary>.ant-typography{font-size:12px}
+  .review-list-summary>.ant-btn{font-size:12px;padding-inline:8px}
+  .adaptive-row-heading{grid-template-columns:28px minmax(0,1fr)}
+  .adaptive-row-heading .adaptive-row-title{gap:8px}
+  .adaptive-row-title .fact-reference{display:none}
+  .row-identity-field{grid-column:1/3;grid-row:2;justify-self:start}
+  .adaptive-row-heading .row-review-count{grid-column:2;grid-row:2;justify-self:end;align-self:center}
+  .adaptive-row-heading>.ant-checkbox-wrapper{padding:12px 0}
+  .context-only>.adaptive-row-heading{display:flex}
+  .adaptive-fact-children{margin:8px 0 0 2px;padding-left:6px;gap:8px}
+  .adaptive-fields{grid-template-columns:minmax(0,1fr)}
+  .adaptive-fact{padding-inline:2px}
+  .fact-evidence-link .fact-reference{flex-shrink:0;white-space:nowrap}
+  .focused-source .evidence-toolbar{flex-wrap:nowrap;justify-content:center;gap:8px}
+  .focused-source .focused-fact-panel{max-height:36dvh;padding:4px 0 0}
+  .focused-source .focused-fact-panel.expanded{max-height:55dvh}
+  .focused-fact-heading{gap:0}
+  .focused-fact-heading>div:first-child{flex-basis:100%}
+  .focused-fact-controls{justify-content:flex-end;width:100%}
+  .focused-fact-heading strong{font-size:13px;-webkit-line-clamp:1}
+  .focused-fact-preview{font-size:14px}
+  .focused-source .evidence-pages .ant-btn{min-height:36px}
+  .focused-source .review-actions{padding-bottom:max(6px,env(safe-area-inset-bottom))}
+  .review-actions .ant-btn{white-space:nowrap;font-size:12px}
+}

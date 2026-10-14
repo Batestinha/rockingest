@@ -20,6 +20,7 @@ export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress
   const c=p.capture;
   return <div className="source-progress-stack">
     <div>{kind==='file'?<><Text strong>{t('File received')}</Text>{c.bytesReceived!==null?<Text> · {(c.bytesReceived/1048576).toLocaleString(undefined,{maximumFractionDigits:1})} MiB</Text>:null}
+      <Text className="source-progress-line">{t('{0} source pages',c.pages??0)}</Text>
       {c.state!=='complete'?<Text className="source-progress-line" type={c.state==='failed'?'danger':'secondary'}>{t(c.state==='failed'?'Preparation failed':'Preparation pending')}</Text>:null}</>:
       <><Text>{t('Captured')}: <strong>{c.pages??0}</strong>{c.totalPages!==null?<> / {c.totalPages} {t('pages')}</>:<> {t('pages')} · {t('scope still being discovered')}</>}</Text>
         {c.totalPages===null&&c.discoveredPages!==null?<Text className="source-progress-line" type="secondary">{t('{0} discovered pages still to capture',Math.max(0,c.discoveredPages-(c.pages??0)))}</Text>:null}</>}
@@ -37,9 +38,9 @@ export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress
 }
 export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
   return <div className="source-progress-stack">
-    <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} ready for human review',p.facts.ready)}</Text>
-    <Text>{t('{0} awaiting verification',p.facts.awaitingVerification)}</Text>
-    <Text type="secondary">{t('{0} reviewed by a person',p.facts.reviewed)}</Text>
+    <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} facts ready for human review',p.facts.ready)}</Text>
+    <Text>{t('{0} facts awaiting verification',p.facts.awaitingVerification)}</Text>
+    <Text type="secondary">{t('{0} facts reviewed by a person',p.facts.reviewed)}</Text>
   </div>;
 }
 const issueLabels={defect:'Processing failure',external:'External blocker',wait:'Expected wait',paused:'Paused'} as const;

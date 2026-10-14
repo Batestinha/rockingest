@@ -2,6 +2,16 @@ import {describe,it,expect} from 'vitest';
 import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,pageInterpretationMessage} from './factReviewPresentation.js';
 import type {FactWorkspace,SourceFactSubject} from '@topomare/rockingest-core';
 describe('review presentation',()=>{
+  it('shows area information before classic links and never hides access, hazards or history',()=>{
+    const row={kind:'area',facts:[{field:'name',value:'Bay'}, {field:'climb_reference',value:'Classic'},
+      {field:'access',value:'Use the north stairs'}, {field:'hazard',value:'Unstable cliffs at high tide'},
+      {field:'history',value:'The area was developed in 1995'}, {field:'source_drying_time',value:'2 days'},
+      {field:'rock_type',value:'Limestone'}, {field:'parent',value:'Coast'}]} as SourceFactSubject;
+    const fields=rowFields(row);
+    expect(fields.primary.map(f=>f.field)).toEqual(['name','access','hazard','history','source_drying_time','rock_type','climb_reference']);
+    expect(fields.secondary.map(f=>f.field)).toEqual(['parent']);
+    expect(rowFields({...row,kind:'problem'}).primary.map(f=>f.field)).toEqual(['name','access','hazard','history','climb_reference']);
+  });
   it('keeps a failed or pending map interpretation distinct from a checked empty page',()=>{
     const pages=(state:string)=>[{interpretation:{state,pendingUnits:1,issueCount:0,retryAt:null}}] as FactWorkspace['pages'];
     expect(pageInterpretationMessage(pages('waiting'))).toContain('retry automatically');

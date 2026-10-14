@@ -636,5 +636,21 @@
   "Belongs to": "Pertence a",
   "Source number": "Número na fonte",
   "Entries in {0}": "Entradas em {0}",
-  "Context": "Contexto"
+  "Context": "Contexto",
+  "{0} source pages": "{0} páginas da fonte",
+  "{0} facts awaiting verification": "{0} factos a aguardar verificação",
+  "{0} facts reviewed by a person": "{0} factos revistos por uma pessoa",
+  "Page {0} of {1}": "Página {0} de {1}",
+  "Source details": "Detalhes da fonte",
+  "Captured pages and PDF choices": "Páginas capturadas e seleção de PDFs",
+  "Still processing · facts are incomplete": "Em processamento · os factos estão incompletos",
+  "Filters": "Filtros",
+  "Information type": "Tipo de informação",
+  "All information": "Todas as informações",
+  "Open menu": "Abrir menu",
+  "More source controls": "Mais controlos da fonte",
+  "Previous fact": "Facto anterior",
+  "Next fact": "Facto seguinte",
+  "Hazard": "Perigo",
+  "History": "História"
 }

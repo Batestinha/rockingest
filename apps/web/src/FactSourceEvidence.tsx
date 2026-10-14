@@ -1,5 +1,5 @@
-import {Button,Drawer,Empty,Space,Typography} from 'antd';
-import {ZoomIn,ZoomOut,ScanLine,RotateCcw,RotateCw,Focus,Maximize,FileText} from 'lucide-react';
+import {Button,Drawer,Dropdown,Empty,Space,Typography} from 'antd';
+import {ZoomIn,ZoomOut,ScanLine,RotateCcw,RotateCw,Focus,Maximize,FileText,Ellipsis} from 'lucide-react';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 import {imageTransform,readableScale,rotatedBox,mergedEvidenceBoxes,type Box} from './factReviewPresentation.js';
@@ -8,7 +8,7 @@ import {t} from './i18n.js';
 
 export type EvidenceView={scale:number;rotation:number;manual:boolean;left:number;top:number;initialized:boolean;focusKey?:string;presentationVersion?:string|undefined};
 export type EvidenceMemory={views:Map<string,EvidenceView>;pages:Map<string,string>};
-type Props={workspace:FactWorkspace;pageIds:string[];subject:SourceFactSubject|undefined;fact?:ReviewFact|undefined;memory:EvidenceMemory;onExpand?:()=>void};
+type Props={workspace:FactWorkspace;pageIds:string[];subject:SourceFactSubject|undefined;fact?:ReviewFact|undefined;memory:EvidenceMemory;onExpand?:()=>void;compact?:boolean};
 type SourcePassage={key:string;text:string;heading?:string;active:boolean};
 const overlap=(a:Box,b:Box)=>Math.max(0,Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y));
 const storedRotation=(id:string):number|null=>{try{const value=localStorage.getItem(`rockingest:page-rotation:${id}`);return value!==null&&[0,90,180,270].includes(Number(value))?Number(value):null;}catch{return null;}};
@@ -42,10 +42,13 @@ function HighlightedText({text,quotes}:{text:string;quotes:string[]}){
   return <>{content}</>;
 }
 
-export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpand}:Props){
+export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpand,compact=false}:Props){
   // Ancestor evidence is available after the group's own pages. It must not
   // turn "Page 12" into page 1 merely because the area heading is cited there.
-  const currentPages=workspace.pages.filter(page=>pageIds.includes(page.id)).sort((a,b)=>(a.reviewOrder??pageIds.indexOf(a.id))-(b.reviewOrder??pageIds.indexOf(b.id)));
+  const selectedFacts=fact?[fact]:subject?.facts??[];
+  const selectedIds=selectedFacts.length?new Set([pageIds[0],...selectedFacts.flatMap(item=>[item.citation.pageId,...item.supportingCitations?.map(c=>c.pageId)??[]])]):null;
+  const currentPages=workspace.pages.filter(page=>pageIds.includes(page.id)&&(!selectedIds||selectedIds.has(page.id))).sort((a,b)=>
+    Number(b.id===pageIds[0])-Number(a.id===pageIds[0])||(a.reviewOrder??a.pageNumber)-(b.reviewOrder??b.pageNumber));
   const pages=currentPages.length?currentPages:[...new Map((subject?.facts??[]).map(item=>[item.citation.pageId,{
     id:item.citation.pageId,pageNumber:item.citation.pageNumber,imageUrl:item.citation.imageUrl,
     text:item.citation.sourceText,sourceUrl:null,width:null,height:null,textHeight:null,presentation:null}])).values()].sort((a,b)=>a.pageNumber-b.pageNumber);
@@ -152,20 +155,28 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   };
   const pointerEnd=(event:React.PointerEvent<HTMLDivElement>)=>{gestures.current.delete(event.pointerId);drag.current=undefined;if(gestures.current.size){const first=[...gestures.current.values()][0]!;
     drag.current={left:event.currentTarget.scrollLeft,top:event.currentTarget.scrollTop,x:first.x,y:first.y,distance:0,scale:view.scale};}};
+  const fitWidth=()=>{view.manual=true;view.scale=Math.max(.1,(root.current?.clientWidth??800)/displayWidth);pendingScroll.current='evidence';update();};
+  const wholePage=()=>{view.manual=true;view.scale=Math.max(.1,Math.min((root.current?.clientWidth??800)/displayWidth,(root.current?.clientHeight??600)/displayHeight));pendingScroll.current={left:0,top:0};update();};
   return <aside className="review-evidence" aria-label={t('Source evidence')}>
     <div className="evidence-heading"><Typography.Text strong>{t('Source evidence')}</Typography.Text><Space size={4}>
       {onExpand?<Button aria-label={t('Expand source')} title={t('Expand source')} icon={<Maximize size={18}/>} onClick={onExpand}/>:null}</Space></div>
     <div className="evidence-toolbar" role="toolbar" aria-label={t('Source view controls')}>
       {page?.imageUrl?<>
-      <Button aria-label={t('Rotate left')} title={t('Rotate left')} icon={<RotateCcw size={18}/>} onClick={()=>rotate(-90)}/>
-      <Button aria-label={t('Rotate right')} title={t('Rotate right')} icon={<RotateCw size={18}/>} onClick={()=>rotate(90)}/>
+      {!compact?<><Button aria-label={t('Rotate left')} title={t('Rotate left')} icon={<RotateCcw size={18}/>} onClick={()=>rotate(-90)}/>
+      <Button aria-label={t('Rotate right')} title={t('Rotate right')} icon={<RotateCw size={18}/>} onClick={()=>rotate(90)}/></>:null}
       <Button aria-label={t('Zoom out')} icon={<ZoomOut size={18}/>} onClick={()=>zoom(view.scale/1.25)}/><span className="source-zoom" aria-live="polite">{Math.round(view.scale*100)}%</span>
       <Button aria-label={t('Zoom in')} icon={<ZoomIn size={18}/>} onClick={()=>zoom(view.scale*1.25)}/>
-      <Button className="source-focus-button" aria-label={t('Focus on evidence')} title={t('Focus on evidence')} icon={<Focus size={17}/>} onClick={()=>focus(true)}>{t('Focus on evidence')}</Button>
-      <Button icon={<ScanLine size={17}/>} onClick={()=>{view.manual=true;view.scale=Math.max(.1,(root.current?.clientWidth??800)/displayWidth);pendingScroll.current='evidence';update();}}>{t('Fit width')}</Button>
-      <Button onClick={()=>{view.manual=true;view.scale=Math.max(.1,Math.min((root.current?.clientWidth??800)/displayWidth,(root.current?.clientHeight??600)/displayHeight));pendingScroll.current={left:0,top:0};update();}}>{t('Whole page')}</Button>
+      <Button className="source-focus-button" aria-label={t('Focus on evidence')} title={t('Focus on evidence')} icon={<Focus size={17}/>} onClick={()=>focus(true)}>{compact?null:t('Focus on evidence')}</Button>
+      {!compact?<><Button icon={<ScanLine size={17}/>} onClick={fitWidth}>{t('Fit width')}</Button>
+      <Button onClick={wholePage}>{t('Whole page')}</Button></>:<Dropdown trigger={['click']} menu={{items:[
+        {key:'width',label:t('Fit width'),icon:<ScanLine size={17}/>,onClick:fitWidth},
+        {key:'whole',label:t('Whole page'),onClick:wholePage},
+        {key:'left',label:t('Rotate left'),icon:<RotateCcw size={17}/>,onClick:()=>rotate(-90)},
+        {key:'right',label:t('Rotate right'),icon:<RotateCw size={17}/>,onClick:()=>rotate(90)},
+        {key:'text',label:t('Captured text'),icon:<FileText size={17}/>,onClick:()=>setTextOpen(true)}
+      ]}}><Button aria-label={t('More source controls')} icon={<Ellipsis size={20}/>}/></Dropdown>}
       </>:null}
-      {pages.some(item=>item.text)||passages.length?<Button title={t('Captured text')} aria-label={t('Captured text')} icon={<FileText size={18}/>} onClick={()=>setTextOpen(true)}/>:null}
+      {(!compact||!page?.imageUrl)&&(pages.some(item=>item.text)||passages.length)?<Button title={t('Captured text')} aria-label={t('Captured text')} icon={<FileText size={18}/>} onClick={()=>setTextOpen(true)}/>:null}
     </div>
     <nav className="evidence-pages" aria-label={t('Evidence pages')}>{pages.map(item=>{const metadata=workspace.pages.find(p=>p.id===item.id);return <Button key={item.id} type={item.id===page?.id?'primary':'text'} aria-current={item.id===page?.id?'page':undefined} onClick={()=>setPageId(item.id)}>{metadata?.language?`${metadata.language.toUpperCase()} · ${t(metadata.role??'context')} · `:''}{t('Page {0}',item.pageNumber)}</Button>;})}
       {page?.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">{t('Open original source')}</a>:null}</nav>
@@ -190,7 +201,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       </div>:page?<div className="evidence-empty-text">{t('Captured text is unavailable. Open the original source to inspect this page.')}</div>:<Empty description={t('Historical or unlocated evidence')}/>}
     </div>
     {subject&&!unique.length&&!hasTextHighlight?<div className="evidence-notice">{t('An exact highlight is unavailable for this row.')}</div>:null}
-    <Drawer title={t('Captured text')} open={textOpen} onClose={()=>setTextOpen(false)} width="min(600px, 100vw)">{pages.map(item=>{const itemPassages=citedPassages(workspace,item.id,subject,fact);return <section key={item.id}><Typography.Title level={5}>{t('Page {0}',item.pageNumber)}</Typography.Title>
+    <Drawer title={t('Captured text')} zIndex={1300} open={textOpen} onClose={()=>setTextOpen(false)} width="min(600px, 100vw)">{pages.map(item=>{const itemPassages=citedPassages(workspace,item.id,subject,fact);return <section key={item.id}><Typography.Title level={5}>{t('Page {0}',item.pageNumber)}</Typography.Title>
       {item.text?<pre className="evidence-text"><HighlightedText text={item.text} quotes={itemPassages.filter(passage=>passage.active).map(passage=>passage.text)}/></pre>:<div className="evidence-text evidence-passages">{itemPassages.map(passage=><p key={passage.key}>{passage.text}</p>)}</div>}</section>;})}</Drawer>
   </aside>;
 }

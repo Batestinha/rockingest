@@ -2,7 +2,7 @@ import {Button,Checkbox,Dropdown,Tag,Typography} from 'antd';
 import {ChevronDown,ChevronUp,Ellipsis} from 'lucide-react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 import {useState} from 'react';
-import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText} from './factReviewPresentation.js';
+import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
 import {t} from './i18n.js';
 
 type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.Key[];activeRow?:string|undefined;activeFact?:string|undefined;
@@ -28,7 +28,7 @@ export function FactRows(props:Props){
   const {workspace,subjects,selected,busy,canReview,reviewable,onSelect,onFocus,onEdit,expanded,onExpand}=props;
   const renderFact=(subject:SourceFactSubject,fact:ReviewFact)=>{
     const reference=`${subject.rowNumber}${workspace.columns?.find(c=>c.field===fact.field)?.letter??''}`;
-    return <div key={fact.key} data-fact-key={fact.key} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${['text','description'].includes(fact.field)?'narrative-fact':''}`}>
+    return <div key={fact.key} data-fact-key={fact.key} data-field={fact.field} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${narrativeField(fact.field)?'narrative-fact':''}`}>
       <div className="adaptive-fact-label">
         <Checkbox aria-label={t('Select {0} for {1}',factFieldLabel(fact),subjectTitle(subject))} checked={selected.includes(fact.key)} disabled={!canReview||busy||!reviewable(fact)}
           onChange={event=>onSelect([fact.key],event.target.checked)}/>
@@ -61,7 +61,7 @@ export function FactRows(props:Props){
     const identityRef=identity?`${subject.rowNumber}${workspace.columns?.find(c=>c.field===identity.field)?.letter??''}`:'';
     const identityItems=identity?[...(canReview&&reviewable(identity)?[{key:'edit',label:t('Edit'),onClick:()=>onEdit(subject,identity)}]:[]),
       ...(identity.approval?[{key:'history',label:<a href={`?view=source&source=${workspace.sourceId}&document=${identity.approval.documentId}`}>{t('Approval history')}</a>}]:[])]:[];
-    return <article key={subject.key} role="listitem" className={`adaptive-fact-row ${props.activeRow===subject.key?'active-row':''}`} data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber} onClick={event=>{if((event.target as HTMLElement).closest('article')===event.currentTarget&&!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
+    return <article key={subject.key} role="listitem" className={`adaptive-fact-row ${!subject.facts.length?'context-only':''} ${props.activeRow===subject.key?'active-row':''}`} data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber} onClick={event=>{if((event.target as HTMLElement).closest('article')===event.currentTarget&&!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
       <div className="adaptive-row-heading">
         {canReview?<Checkbox aria-label={t('Select facts for {0}',title)} checked={keys.length>0&&checked===keys.length} indeterminate={checked>0&&checked<keys.length} disabled={busy||!keys.length}
           onChange={event=>onSelect(keys,event.target.checked)}/>:null}

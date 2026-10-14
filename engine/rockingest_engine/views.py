@@ -27,15 +27,13 @@ def source_row(db, source, version):
             ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         WHERE f.version_id=%s AND NOT f.superseded''', (version['id'],)).fetchone()
-    pages = db.execute('SELECT count(*) AS n FROM pages WHERE version_id=%s', (version['id'],)).fetchone()['n']
+    stages = page_status_rows(db, version['id'])
+    pages = len(stages)
     presentation = db.execute('''SELECT count(*) AS total,count(*) FILTER(WHERE
         (u.kind<>'capture' OR p.web_evidence IS NOT NULL) AND (p.image_blob IS NULL OR p.geometry IS NOT NULL)) AS completed
         FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.version_id=%s AND p.container_page_id IS NULL''',
         (version['id'],)).fetchone()
-    capture = [unit for unit in units if unit['kind'] in ('page', 'capture', 'asset')]
-    extraction = [unit for unit in units if unit['kind'] == 'transcribe' or unit['kind'] in ('extract', 'correct') and unit['recipe'] in COMPATIBLE_RECIPES]
-    verification = [unit for unit in units if unit['kind'] == 'verify']
-    completed = sum(unit['receipt'] is not None for unit in extraction)
+    capture = [unit for unit in units if unit['kind'] in ('page', 'capture')]
     errors = [unit for unit in units if unit['error_code']]
     pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')", (version['id'],)).fetchone()['n']
     awaiting_source = counts['pending'] if version['sha256'] is None else counts['unverified']
@@ -48,8 +46,10 @@ def source_row(db, source, version):
         'capture': {'state': 'complete' if version['capture_closed'] else 'capturing', 'pages': pages,
                     'totalPages': pages if version['capture_closed'] else len(capture) if source['kind'] == 'file' else None,
                     'discoveredPages': max(pages, len(capture)), 'bytesReceived': None},
-        'extraction': {'completed': completed, 'total': len(extraction) if version['capture_closed'] else None},
-        'verification': {'completed': sum(unit['receipt'] is not None for unit in verification), 'total': len(verification) if complete else None},
+        'extraction': {'completed': sum(bool(p['extracted']) and not p['extracting'] for p in stages),
+                       'total': pages if version['capture_closed'] else None},
+        'verification': {'completed': sum(bool(p['checked']) and not p['pending'] for p in stages),
+                         'total': pages if version['capture_closed'] else None},
         'presentation': {'completed': presentation['completed'], 'total': presentation['total'] if version['capture_closed'] else None},
         'facts': {'ready': counts['pending'], 'awaitingVerification': awaiting_source, 'reviewed': counts['total'] - counts['pending'] - awaiting_source},
         'automatedComplete': complete, 'activity': activity, 'lastProgressAt': iso(version['updated_at']),
@@ -99,25 +99,91 @@ def fact_rows(db, version_id):
         WHERE f.version_id=%s AND NOT f.superseded ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id,)).fetchall()
 
 
-def page_interpretations(db, version_id):
-    rows = db.execute('''SELECT p.id,p.interpretation_recipe,
+def page_status_rows(db, version_id):
+    # Jobs are attempts and image/text chunks, never document pages. Count each
+    # review page once, including any captured components it owns.
+    return db.execute('''SELECT p.id,
         count(u.id) FILTER(WHERE u.receipt IS NULL) AS pending,
+        count(u.id) FILTER(WHERE u.receipt IS NULL AND u.kind<>'verify') AS extracting,
+        bool_or(u.receipt IS NOT NULL AND u.kind IN ('extract','correct')) AS extracted,
         count(u.id) FILTER(WHERE u.receipt IS NULL AND u.kind='correct') AS repairing,
         count(u.id) FILTER(WHERE u.receipt IS NULL AND u.kind='verify') AS verifying,
         count(u.id) FILTER(WHERE u.receipt IS NULL AND u.error_code IS NOT NULL) AS issues,
         min(u.retry_at) FILTER(WHERE u.receipt IS NULL) AS retry_at,
         bool_or(u.receipt->'assessment'->>'accepted'='true') AS checked
-        FROM pages p LEFT JOIN units u ON u.version_id=p.version_id AND u.input->>'pageId'=p.id::text
-          AND (u.input->>'recipe'=p.interpretation_recipe OR u.kind IN ('transcribe','render_web','image_regions'))
+        FROM pages p JOIN pages component ON coalesce(component.container_page_id,component.id)=p.id
+        LEFT JOIN units u ON u.version_id=p.version_id AND u.input->>'pageId'=component.id::text
+          AND (u.input->>'recipe'=ANY(%s) OR u.kind IN ('transcribe','render_web','image_regions'))
           AND u.kind IN ('extract','correct','verify','transcribe','render_web','image_regions')
-          AND NOT coalesce(u.receipt ? 'replacedByRecipe',false)
-        WHERE p.version_id=%s AND p.container_page_id IS NULL GROUP BY p.id''', (version_id,)).fetchall()
+          AND NOT coalesce(u.receipt ?| array['replacedByRecipe','replacedByPhotoRecipe'],false)
+        WHERE p.version_id=%s AND p.container_page_id IS NULL GROUP BY p.id''', (COMPATIBLE_RECIPES, version_id)).fetchall()
+
+
+def page_interpretations(db, version_id):
+    rows = page_status_rows(db, version_id)
     return {str(row['id']): {
         'state': 'waiting' if row['issues'] else 'repairing' if row['repairing'] else
                  'verifying' if row['verifying'] else 'processing' if row['pending'] else
                  'complete' if row['checked'] else 'pending',
         'pendingUnits': row['pending'], 'issueCount': row['issues'], 'retryAt': iso(row['retry_at'])}
         for row in rows}
+
+
+def document_subject_order(subjects, entities, pages):
+    """Order the hierarchy by its printed entries, not by incidental map facts."""
+    from .semantics import normalize
+    import re
+
+    def position(subject):
+        entity = entities.get(subject['key'], {})
+        citations = [entity['citation']] if entity.get('citation') else []
+        citations += [f['citation'] for f in subject['facts'] if f['field'] in ('name', 'source_label', 'parent')]
+        # Historical flat candidates may lack an entity/identity claim.
+        if not citations:
+            citations = [f['citation'] for f in subject['facts']]
+        text_positions, visual_positions = [], []
+        for cite in citations:
+            page = pages.get(cite['pageId'])
+            if not page:
+                continue
+            locator = cite.get('locator', {})
+            if locator.get('evidenceKind') == 'visual':
+                region = locator.get('region')
+                if region:
+                    visual_positions.append((page['number'], region['y'], region['x']))
+                continue
+            quote = normalize(cite['sourceText'])
+            texts = [page['text'], *[layer['text'] for layer in (page.get('geometry') or {}).get('layers', [])]]
+            offsets = [normalize(text).find(quote) for text in texts] if quote else []
+            offsets = [offset for offset in offsets if offset >= 0]
+            if offsets:
+                text_positions.append((page['number'], min(offsets), 0))
+        # Never sort an unfound quote at -1, or use a UUID as reading order.
+        anchor = min(text_positions or visual_positions or [(float('inf'), 0, 0)])
+        label = subject.get('sourceLabel') or subject['name']
+        natural = tuple((0, int(part)) if part.isdigit() else (1, normalize(part))
+                        for part in re.split(r'(\d+)', label))
+        return (*anchor, natural, subject['key'])
+
+    children = {}
+    for subject in subjects.values():
+        children.setdefault(subject.get('parentKey'), []).append(subject)
+    ordered, visited = [], set()
+
+    def visit(subject):
+        if subject['key'] in visited:
+            return
+        visited.add(subject['key'])
+        ordered.append(subject)
+        for child in sorted(children.get(subject['key'], []), key=position):
+            visit(child)
+
+    for subject in sorted(subjects.values(), key=position):
+        if subject.get('parentKey') not in subjects:
+            visit(subject)
+    for subject in sorted(subjects.values(), key=position):
+        visit(subject)  # Preserve malformed historical rows without looping.
+    return ordered
 
 
 def workspace(db, source_id, version_id=None):
@@ -172,12 +238,7 @@ def workspace(db, source_id, version_id=None):
     versions = db.execute('SELECT * FROM versions WHERE source_id=%s ORDER BY number DESC', (source_id,)).fetchall()
     feedback = db.execute('SELECT * FROM feedback WHERE version_id=%s ORDER BY created_at DESC', (version['id'],)).fetchall()
     deliveries = db.execute('SELECT * FROM deliveries WHERE version_id=%s ORDER BY id', (version['id'],)).fetchall()
-    def position(subject):
-        from .semantics import normalize
-        citations = [fact['citation'] for fact in subject['facts']] or [entities[subject['key']]['citation']]
-        positions = [(c['pageNumber'], normalize(by_id[c['pageId']]['text']).find(normalize(c['sourceText']))) for c in citations]
-        return (*min(positions), subject['key'])
-    ordered_subjects = sorted(subjects.values(), key=position)
+    ordered_subjects = document_subject_order(subjects, entities, by_id)
     for number, subject in enumerate(ordered_subjects, 1):
         subject['rowNumber'] = number
     fields = sorted({row['field'] for row in facts})

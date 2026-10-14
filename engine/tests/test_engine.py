@@ -36,6 +36,29 @@ class NoBody(httpx.SyncByteStream):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_review_order_follows_printed_hierarchy_despite_earlier_map_citations(self):
+        pages = {'map': {'number': 2, 'text': 'MAP'},
+                 'detail': {'number': 3, 'text': 'Boulder A\n1. First\n2. Second\nBoulder B\nBoulder C\n3. Alicate'}}
+        def cite(text, page='detail', visual=False):
+            return {'pageId': page, 'pageNumber': pages[page]['number'], 'sourceText': text,
+                    'locator': {'evidenceKind': 'visual', 'region': {'x': .4, 'y': .1}} if visual else {}}
+        subjects, entities = {}, {}
+        # Deliberately reverse insertion/UUID order, as with completed async jobs.
+        for key, name, parent, quote in [('a', 'Boulder C', None, 'Boulder C'),
+                                        ('b', 'Second', 'z', '2. Second'),
+                                        ('c', 'Alicate', 'a', '3. Alicate'),
+                                        ('d', 'Boulder B', None, 'Boulder B'),
+                                        ('y', 'First', 'z', '1. First'),
+                                        ('z', 'Boulder A', None, 'Boulder A')]:
+            subjects[key] = {'key': key, 'name': name, 'parentKey': parent,
+                             'facts': [{'field': 'topo_line', 'citation': cite(name, 'map', True)}]}
+            entities[key] = {'citation': cite(quote)}
+        self.assertEqual([s['name'] for s in views.document_subject_order(subjects, entities, pages)],
+                         ['Boulder A', 'First', 'Second', 'Boulder B', 'Boulder C', 'Alicate'])
+        # A missing source quote must never precede a located entry at offset -1.
+        entities['z']['citation'] = cite('Missing heading')
+        self.assertEqual(views.document_subject_order(subjects, entities, pages)[0]['name'], 'Boulder B')
+
     def test_pdf_url_makes_no_request(self):
         client = httpx.Client(transport=httpx.MockTransport(lambda _: self.fail('PDF request')))
         self.assertEqual(capture.fetch('https://example.org/guide.pdf', client=client, validate=lambda x: x),
@@ -573,6 +596,33 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(workspace['reviewGroups'][0]['pageIds'], [str(fact['page_id'])])
         self.assertEqual(workspace['subjects'][0]['facts'][0]['sourceLocations'][0]['pageId'], str(fact['page_id']))
         self.assertEqual(views.column_letter(26), 'aa')
+
+    def test_progress_counts_pages_not_attempts_and_waits_for_all_page_components(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
+            db.execute('UPDATE versions SET capture_closed=true WHERE id=%s', (version['id'],))
+            version['capture_closed'] = True
+            for index in range(205):
+                identifier = add_unit(db, version['id'], 'correct', uid(),
+                                      {'pageId': str(fact['page_id']), 'recipe': semantics.RECIPE})
+                db.execute("UPDATE units SET receipt=%s WHERE id=%s", (Jsonb({'corrected': True}), identifier))
+            progress = views.source_row(db, source, version)['progress']
+            self.assertEqual(progress['capture']['pages'], 1)
+            self.assertEqual(progress['extraction'], {'completed': 1, 'total': 1})
+            self.assertEqual(progress['verification'], {'completed': 1, 'total': 1})
+            pending = add_unit(db, version['id'], 'extract', uid(),
+                               {'pageId': str(fact['page_id']), 'recipe': semantics.RECIPE, 'evidenceScope': 'photo'})
+            progress = views.source_row(db, source, version)['progress']
+            self.assertEqual(progress['extraction'], {'completed': 0, 'total': 1})
+            self.assertEqual(progress['verification'], {'completed': 0, 'total': 1})
+            db.execute("UPDATE units SET receipt=%s WHERE id=%s", (Jsonb({'replacedByPhotoRecipe': 'new'}), pending))
+            component = add_unit(db, version['id'], 'asset', uid(), {'componentOnly': True})
+            db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,container_page_id)
+                SELECT %s,version_id,%s,2,'Image component','',blob,sha256,id FROM pages WHERE id=%s''', (uid(), component, fact['page_id']))
+            progress = views.source_row(db, source, version)['progress']
+            self.assertEqual(progress['capture']['pages'], 1, 'an image component is not a second website page')
+            self.assertEqual(progress['verification'], {'completed': 1, 'total': 1})
 
     def test_geometry_backfill_is_durable_and_preserves_fact_authority(self):
         from rockingest_engine import locations

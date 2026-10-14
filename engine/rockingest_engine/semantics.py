@@ -98,6 +98,12 @@ as its name. Do not create entities with neither a source name nor a printed lab
 Historical equipment is not current protection; altitude is
 elevation, not climb height. Keep historical narratives as history of their actual
 named subject with dates/context intact. Do not present historical access as current.
+Area information is required even when a page has no climb entries. Record access,
+approach and parking, restrictions, hazards, tides and seasonal conditions, ethics,
+history and other supported source attributes on the area or place they describe.
+Do not let a classic-climbs list replace the surrounding area information. A missing
+history passage is not a reason to invent one. Keep distinct hazards separate and
+retain their full qualifications; do not reduce them to generic climbing advice.
 Descriptions must include the WHOLE entry description, including qualifications,
 exceptions, changed starts and hazards. Never keep a convenient first sentence and
 silently discard the rest. Preserve original spelling, language, grades and units.
@@ -442,9 +448,9 @@ def review(unit, page, settings):
     prompt = (RULES + (OVERVIEW_RULES if unit['input'].get('overviewPolicy') else '') + '\nIndependently check this candidate against the original source. Return accepted=true only if '
               'entity types, all parent relationships, scoped identities, field meanings, complete descriptions and coverage '
               'of TARGET EXCERPT are correct. In particular, reject omitted parents, flattened numbered climbs, missing '
-              'entries, merged same-name climbs, chopped qualifications, historical claims presented as current, and '
+              'entries, omitted access/hazards/history/area attributes, merged same-name climbs, chopped qualifications, historical claims presented as current, and '
               'unresolved pronouns. Do not accept merely because quotes match. Empty output is valid only when there are '
-              'no supported climbing entities/facts in the target. Visually verify EVERY non-null region against the '
+              'no supported source information in the target, including area information without climbs. Visually verify EVERY non-null region against the '
               'attached image: correct feature, position, literal transcription and ownership. Check map positions and '
               'numbered lines against the detail-page identities; reject invented sectors or duplicate rocks. Check '
               'coverage of meaningful image evidence even if FULL PAGE contains only a title. Image-region citations '

@@ -21,10 +21,15 @@ export function subjectTitle(subject:SourceFactSubject):string {
   }
   return subject.name!=='Unnamed subject'?subject.name:`${fieldLabel(subject.kind)} ${subject.rowNumber??''}`.trim();
 }
-const primary=new Set(['name','heading','grade','label','sourceLabel','sitStart','text','description','sectorNumber','map_position','topo_line','visual_description','climb_reference']);
+const primary=new Set(['name','heading','grade','label','sourceLabel','sitStart','text','description','sectorNumber','map_position','topo_line','visual_description','climb_reference','access','hazard','history','protection','first_ascent']);
+const areaKinds=new Set(['area','sector','place']);
+const identity=new Set(['name','parent','source_label']);
+export const narrativeField=(field:string)=>['text','description','access','hazard','history','protection','first_ascent','visual_description'].includes(field)||field.startsWith('source_')&&field!=='source_label';
 export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secondary:ReviewFact[]} {
-  const main=subject.facts.filter(f=>primary.has(f.field));
-  return {primary:main.length?main:subject.facts.slice(0,3),secondary:main.length?subject.facts.filter(f=>!primary.has(f.field)):subject.facts.slice(3)};
+  const prominent=(fact:ReviewFact)=>primary.has(fact.field)||areaKinds.has(subject.kind)&&!identity.has(fact.field);
+  const priority=(fact:ReviewFact)=>fact.field==='name'?0:fact.field==='access'?1:fact.field==='hazard'?2:fact.field==='history'?3:fact.field==='climb_reference'?6:4;
+  const main=subject.facts.filter(prominent).sort((a,b)=>priority(a)-priority(b));
+  return {primary:main.length?main:subject.facts.slice(0,3),secondary:main.length?subject.facts.filter(f=>!prominent(f)):subject.facts.slice(3)};
 }
 export type QuarterTurn=0|90|180|270;
 export type Box={x:number;y:number;width:number;height:number};

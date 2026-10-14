@@ -6,8 +6,8 @@ import { theme as antTheme } from "antd";
 import enUS from "antd/locale/en_US.js";
 import ptPT from "antd/locale/pt_PT.js";
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, authCopy, autoSignIn, resetLoginAttempt } from "./browser-auth.js";
-import { Alert, App as AntApp, Button, Card, ConfigProvider, Layout, Space, Spin, Typography } from "antd";
-import { Home, LogIn, LogOut, Settings2, ListFilter } from "lucide-react";
+import { Alert, App as AntApp, Button, Card, ConfigProvider, Drawer, Layout, Space, Spin, Typography } from "antd";
+import { Home, LogIn, LogOut, Settings2, ListFilter, Menu } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, beginLogin, ingestApi, archiveWorkspace, type Session, type WorkspaceAccess } from "./api.js";
 import {SourcesHome,FactReviewScreen} from "./UnattendedWorkspace.js";
@@ -43,9 +43,11 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   useWorkspacePreferences();
   const {message}=AntApp.useApp();
   const [location,setLocation]=useState<Location>(currentLocation);
+  const [menuOpen,setMenuOpen]=useState(false);
   const visibleView=location.view==="reconciliation"||location.view==="settings"&&!access.configure?"queue":location.view;
   useEffect(()=>{const pop=()=>setLocation(currentLocation());window.addEventListener("popstate",pop);return()=>window.removeEventListener("popstate",pop);},[]);
   const navigate=(next:Location)=>{
+    setMenuOpen(false);
     const query=new URLSearchParams({view:next.view});if(next.sourceId)query.set("source",next.sourceId);
     if(archiveWorkspace)query.set('workspace','archive');
     if(next.documentId)query.set("document",next.documentId);
@@ -57,17 +59,22 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
     window.history.pushState({},"",`?${query}`);setLocation(next);
   };
   const logout=async()=>{try{await ingestApi.logout();}catch(reason){void message.error(reason instanceof Error?reason.message:"Logout failed.");}};
-  return <Layout className="app-shell">
-    <Header className="app-header">
-      <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div>
-      <nav className="workspace-nav" aria-label={t("Rockingest workspace")}>
+  const navigation=<nav className="workspace-nav" aria-label={t("Rockingest workspace")}>
         <Button href={archiveWorkspace?'?view=queue':'?workspace=archive&view=queue'}>{archiveWorkspace?'Active workspace':'Archive'}</Button>
         <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>{t("Sources")}</Button>
         {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>{t("Settings")}</Button>:null}
-      </nav>
-      <Space wrap className="session-actions"><WorkspacePreferences /><Text className="signed-in-user">{session.user.displayName}</Text>
+      </nav>;
+  const sessionActions=<Space wrap className="session-actions"><WorkspacePreferences /><Text className="signed-in-user">{session.user.displayName}</Text>
         <Button icon={<Home size={16}/>} href="/api/v1/auth/hub">{authCopy().hub}</Button>
-        <Button icon={<LogOut size={16}/>} onClick={()=>void logout()}>{authCopy().logout}</Button></Space>
+        <Button icon={<LogOut size={16}/>} onClick={()=>void logout()}>{authCopy().logout}</Button></Space>;
+  return <Layout className="app-shell">
+    <Header className="app-header">
+      <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div>
+      {navigation}{sessionActions}
+      <Button className="mobile-menu-button" aria-label={t('Open menu')} icon={<Menu size={22}/>} onClick={()=>setMenuOpen(true)}/>
+      <Drawer rootClassName="mobile-workspace-menu" title="Rockingest" open={menuOpen} onClose={()=>setMenuOpen(false)} width="min(360px,100vw)">
+        {navigation}{sessionActions}
+      </Drawer>
     </Header>
     <Content className="workspace-content">
       {archiveWorkspace?<Alert type="info" showIcon message="Read-only archive" description="These sources and results belong to the previous engine. Processing and review changes are disabled."/>:null}
