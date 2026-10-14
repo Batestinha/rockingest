@@ -84,10 +84,6 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       return;
     }
     const behavior=animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'instant';
-    if(viewport.closest('.fact-workspace')){
-      const highlighted=viewport.querySelector<HTMLElement>('.source-fact-highlight');
-      if(highlighted){highlighted.scrollIntoView({block:'center',inline:'nearest',behavior});return;}
-    }
     const box=rotatedBox(target,view.rotation),swap=view.rotation===90||view.rotation===270;
     const w=(swap?page.height:page.width)??1191,h=(swap?page.width:page.height)??1684;
     // Keep the start of a long passage visible instead of centering its middle.

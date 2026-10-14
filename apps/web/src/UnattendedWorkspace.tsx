@@ -169,11 +169,12 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const desiredFactScroll=useRef(0),restoringFactScroll=useRef(false);
   const evidenceMemory=useRef<EvidenceMemory>({views:new Map(),pages:new Map()});
   useEffect(()=>{const element=screen.current;if(!element)return;
-    const style=document.documentElement.style,oldHeight=style.getPropertyValue('--review-visual-height'),oldTop=style.getPropertyValue('--review-visual-top');
+    const style=document.documentElement.style,oldHeight=style.getPropertyValue('--review-visual-height'),oldTop=style.getPropertyValue('--review-visual-top'),oldPaneHeight=style.getPropertyValue('--review-pane-height');
     const measure=()=>{const height=window.visualViewport?.height??window.innerHeight;setNarrow(element.clientWidth<960);
-      style.setProperty('--review-visual-height',`${height}px`);style.setProperty('--review-visual-top',`${window.visualViewport?.offsetTop??0}px`);};
+      style.setProperty('--review-visual-height',`${height}px`);style.setProperty('--review-visual-top',`${window.visualViewport?.offsetTop??0}px`);
+      if(layout.current)style.setProperty('--review-pane-height',`${Math.max(320,height-layout.current.getBoundingClientRect().top-window.scrollY-16)}px`);};
     const observer=new ResizeObserver(measure);observer.observe(element);window.addEventListener('resize',measure);window.addEventListener('scroll',measure,{passive:true});window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);measure();
-    return()=>{observer.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);style.setProperty('--review-visual-height',oldHeight);style.setProperty('--review-visual-top',oldTop);};
+    return()=>{observer.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);style.setProperty('--review-visual-height',oldHeight);style.setProperty('--review-visual-top',oldTop);style.setProperty('--review-pane-height',oldPaneHeight);};
   },[]);
   const frozen=useRef(false);frozen.current=Boolean(reject);
   const generation=useRef(0);
