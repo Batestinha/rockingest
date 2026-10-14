@@ -22,6 +22,7 @@ import pypdfium2 as pdfium
 from . import blobs, locations
 
 MAX_HTML = 12 * 1024 * 1024
+MAX_IMAGE = 32 * 1024 * 1024
 MAX_DOWNLOAD = 128 * 1024 * 1024
 
 
@@ -101,7 +102,7 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
                 allowed = media.startswith('image/') if image_only else media in ('text/html', 'application/xhtml+xml', '')
                 if not pdf_consent and not allowed:
                     return {'skipped': 'non_html_download', 'url': url}
-                limit = MAX_DOWNLOAD if pdf_consent else MAX_HTML
+                limit = MAX_DOWNLOAD if pdf_consent else MAX_IMAGE if image_only else MAX_HTML
                 length = response.headers.get('content-length', '')
                 if length.isdigit() and int(length) > limit:
                     raise CaptureError('source_response_too_large', 3600)

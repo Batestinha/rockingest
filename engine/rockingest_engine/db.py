@@ -112,6 +112,8 @@ def schedule_next(db, version_id):
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
     from .source_context import pending_refresh
     remaining += pending_refresh(db, version_id)
+    from .identity_quality import pending_count as pending_identity_checks
+    remaining += pending_identity_checks(db, version_id)
     from .semantics import COMPATIBLE_RECIPES
     remaining += int(document_complete is False)
     remaining += db.execute("""SELECT count(*) AS n FROM pages WHERE version_id=%s

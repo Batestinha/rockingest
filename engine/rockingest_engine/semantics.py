@@ -445,6 +445,13 @@ def evidence_prompt(unit, page):
     return (f"TARGET PAGE {page['number']} ({page.get('title', '')})\n"
             f"FULL PAGE:\n{evidence_text(page)}\n\nTARGET EXCERPT (offset {data.get('offset', 0)}):\n{data.get('text', evidence_text(page))}\n\n{context}"
             + ('\nHTML HEADINGS AND TABLE ROWS (structure only; quotes still use FULL PAGE):\n' + data['structure'] if data.get('structure') else '')
+            + ('\nGEOGRAPHIC IDENTITY CHECK: Independently distinguish a physical place from headings naming its '
+               'attributes. A coordinates/latitude/longitude heading normally describes an existing place; it is not '
+               'a second place. Check the entire page and context for the physical location owning those coordinates '
+               'and other attributes. Preserve literal values and source citations. Reject a heading-as-place '
+               'interpretation or a duplicate location when the source supports one location. A genuinely named '
+               'place may still be accepted when the source establishes that name; do not merge distinct places '
+               'merely because they share words.' if data.get('identityHeadingCheck') else '')
             + ('\nTARGET VISUAL REGION: ' + json.dumps(data['visualBounds']) +
                '\nExtract image features whose centres fall in this region only. The attachment still shows the WHOLE page. '
                'Use the whole guide to identify them. Include required context entities, but do not extract features outside this region.'

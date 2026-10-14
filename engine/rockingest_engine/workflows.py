@@ -466,6 +466,12 @@ def schedule_repair(db, unit, data, issues):
 
 def commit_result(db, unit, source, version, result):
     kind, version_id = unit['kind'], unit['version_id']
+    if kind=='verify':
+        from .identity_quality import defer_incoming
+        check=defer_incoming(db,unit,result)
+        if check:
+            result={k:v for k,v in result.items() if k not in ('entities','facts')}
+            result['identityHeadingCheckPending']=check
     if kind == 'seal_source':
         db.execute("UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip' WHERE id=%s",
                    (result['originalBlob'], result['originalBlob'], version_id))
@@ -557,6 +563,8 @@ def commit_result(db, unit, source, version, result):
             result.update(schedule_repair(db, unit, data, result['issues']) or {})
         else:
             add_unit(db, version_id, 'verify', str(unit['id']), data)
+    elif kind == 'verify' and result.get('identityHeadingCheckPending'):
+        pass  # Preserve the first assessment; its focused native check is pending.
     elif kind == 'verify':
         if not result['assessment']['accepted']:
             result.update(schedule_repair(db, unit, unit['input'], result['assessment']['issues']) or {})
@@ -767,6 +775,25 @@ def recover_interpretations(db):
         schedule_next(db, unit['version_id'])
 
 
+def recover_image_limits(db):
+    """A larger image budget admits a bounded recheck of previously oversized assets.
+
+    Keep the original unit inputs and old retry records. Advancing the attempt
+    fences an obsolete delayed retry; later failures retain normal backoff.
+    """
+    rows=db.execute('''SELECT u.id,u.version_id,u.attempt FROM units u JOIN versions v ON v.id=u.version_id
+        JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+        AND u.kind='asset' AND u.receipt IS NULL AND u.error_code='source_response_too_large'
+        AND (u.workflow_id IS NULL OR u.workflow_id LIKE 'retry:%%')
+        AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.action='capture.limit_recheck' AND a.resource_id=u.id
+            AND (a.details->>'maximumBytes')::bigint >= %s)
+        ORDER BY u.ordinal LIMIT 8 FOR UPDATE OF u SKIP LOCKED''',(capture.MAX_IMAGE,)).fetchall()
+    for unit in rows:
+        db.execute('UPDATE units SET attempt=attempt+1,workflow_id=NULL,retry_at=NULL WHERE id=%s',(unit['id'],))
+        audit(db,None,'capture.limit_recheck',unit['id'],{'maximumBytes':capture.MAX_IMAGE,'previousAttempt':unit['attempt']})
+        schedule_next(db,unit['version_id'])
+
+
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
@@ -775,9 +802,12 @@ def maintain_once():
         from .source_context import refresh
         refresh(db)
         recover_interpretations(db)
+        recover_image_limits(db)
         repair_visual_identities(db)
         from .fact_evidence import reconcile as reconcile_evidence
         reconcile_evidence(db)
+        from .identity_quality import schedule as schedule_identity_checks
+        schedule_identity_checks(db)
         from .web_evidence import schedule as schedule_web
         web_pages=db.execute('''SELECT p.* FROM pages p JOIN units capture ON capture.id=p.unit_id
             JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id

@@ -36,6 +36,27 @@ class NoBody(httpx.SyncByteStream):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_image_response_budget_is_separate_from_html_and_pdf_consent(self):
+        payload=b'abcdefghijk'
+        with patch.object(capture,'MAX_HTML',10),patch.object(capture,'MAX_IMAGE',20):
+            with httpx.Client(transport=httpx.MockTransport(lambda _:httpx.Response(200,
+                    headers={'content-type':'image/png'},content=payload))) as client:
+                result=capture.fetch('https://example.org/map.png',image_only=True,client=client,validate=lambda x:x)
+                self.assertEqual(result['data'],payload)
+            for media,length,image_only in [('text/html',11,False),('image/png',21,True)]:
+                with httpx.Client(transport=httpx.MockTransport(lambda _:httpx.Response(200,
+                        headers={'content-type':media,'content-length':str(length)},stream=NoBody()))) as client:
+                    with self.assertRaisesRegex(capture.CaptureError,'source_response_too_large'):
+                        capture.fetch('https://example.org/large',image_only=image_only,client=client,validate=lambda x:x)
+            with httpx.Client(transport=httpx.MockTransport(lambda _:httpx.Response(200,
+                    headers={'content-type':'application/pdf'},stream=NoBody()))) as client:
+                self.assertEqual(capture.fetch('https://example.org/opaque',image_only=True,client=client,validate=lambda x:x),
+                                 {'pdf':'https://example.org/opaque'})
+            with httpx.Client(transport=httpx.MockTransport(lambda _:httpx.Response(200,
+                    headers={'content-type':'image/png'},content=b'x'*21))) as client:
+                with self.assertRaisesRegex(capture.CaptureError,'source_response_too_large'):
+                    capture.fetch('https://example.org/oversized',image_only=True,client=client,validate=lambda x:x)
+
     def test_review_order_follows_printed_hierarchy_despite_earlier_map_citations(self):
         pages = {'map': {'number': 2, 'text': 'MAP'},
                  'detail': {'number': 3, 'text': 'Boulder A\n1. First\n2. Second\nBoulder B\nBoulder C\n3. Alicate'}}
@@ -114,6 +135,83 @@ class PersistenceTests(unittest.TestCase):
     def source(self):
         with connect() as db:
             return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Test source', url='https://example.org/', scope='website')
+
+    def test_image_limit_upgrade_rechecks_once_without_mutating_original_inputs(self):
+        source=self.source()
+        with connect() as db:
+            version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()['id']
+            data={'url':'https://example.org/large-map.png','componentOnly':True}
+            identifier=add_unit(db,version,'asset',data['url'],data)
+        with patch('rockingest_engine.capture.fetch',side_effect=capture.CaptureError('source_response_too_large',3600)):
+            workflows.attempt_unit(identifier,0)
+        with connect() as db:
+            before=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(before['attempt'],1)
+            workflows.recover_image_limits(db)
+            after=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(after['input'],data)
+            self.assertEqual(after['attempt'],2)
+            self.assertIsNone(after['retry_at'])
+            self.assertIsNotNone(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s',(before['workflow_id'],)).fetchone())
+        workflows.retry_once(identifier,1)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone(),after)
+        with patch('rockingest_engine.capture.fetch',side_effect=capture.CaptureError('source_response_too_large',3600)):
+            workflows.attempt_unit(identifier,2)
+        with connect() as db:
+            before=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            workflows.recover_image_limits(db)
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone(),before)
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM audit WHERE resource_id=%s AND action='capture.limit_recheck'",(identifier,)).fetchone()['n'],1)
+
+    def test_metadata_heading_is_checked_by_native_agents_before_review_and_retrofitted(self):
+        import copy
+        from rockingest_engine import identity_quality
+        for legacy in (False,True):
+            with self.subTest(legacy=legacy):
+                source=self.source();text='PARKING COORD. 38.694108, -9.435589'
+                raw={'entities':[{'ref':'parking','kind':'place','name':'PARKING COORD.','label':'','parentRef':None,
+                    'citation':{'pageNumber':1,'quote':text,'region':None},'facts':[
+                        {'field':'latitude','sourceField':'','value':'38.694108','pageNumber':1,'quote':text,
+                         'region':None,'uncertain':False,'note':''}]}]}
+                with connect() as db:
+                    version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+                    page_unit=add_unit(db,version['id'],'page','heading-fixture',{'number':1})
+                    unit=db.execute('SELECT * FROM units WHERE id=%s',(page_unit,)).fetchone()
+                    page_id=workflows.register_page(db,unit,{'blob':blobs.put(text.encode()),'text':text})
+                    page=db.execute('SELECT * FROM pages WHERE id=%s',(page_id,)).fetchone()
+                    identifier=add_unit(db,version['id'],'verify','original-heading',{'pageId':str(page_id),'candidateBlob':blobs.put(canonical(raw))})
+                    original=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                    result={'assessment':{'accepted':True,'issues':[]},**semantics.compile_graph(raw,page,identifier)}
+                    if legacy:
+                        with patch('rockingest_engine.identity_quality.defer_incoming',return_value=None):
+                            workflows.commit_result(db,original,source,version,result)
+                        self.assertEqual(identity_quality.pending_count(db,version['id']),1)
+                    else:
+                        workflows.commit_result(db,original,source,version,result)
+                        self.assertFalse(db.execute('SELECT 1 FROM facts WHERE unit_id=%s',(identifier,)).fetchone())
+                    before=db.execute('SELECT input,receipt FROM units WHERE id=%s',(identifier,)).fetchone()
+                    identity_quality.schedule(db);identity_quality.schedule(db)
+                    children=db.execute("SELECT * FROM units WHERE version_id=%s AND input->>'identityHeadingCheck'=%s",(version['id'],identity_quality.RECIPE)).fetchall()
+                    self.assertEqual(len(children),1);child=children[0]
+                    self.assertEqual(child['input']['candidateBlob'],original['input']['candidateBlob'])
+                    self.assertFalse(db.execute('SELECT 1 FROM facts WHERE unit_id=%s AND ready AND NOT superseded',(identifier,)).fetchone())
+                with patch('rockingest_engine.semantics.review',return_value={'output':{'accepted':False,'issues':['Coordinates heading is an attribute of PARKING, not a separate place.']},'provider':{'fixture':True}}):
+                    workflows.attempt_unit(str(child['id']),0)
+                with connect() as db:
+                    repair=db.execute("SELECT * FROM units WHERE input_key=%s",('repair:'+str(child['id']),)).fetchone()
+                    self.assertEqual(repair['kind'],'correct')
+                    self.assertEqual(repair['input']['identityHeadingCheck'],identity_quality.RECIPE)
+                corrected=copy.deepcopy(raw);corrected['entities'][0]['name']='PARKING'
+                with patch('rockingest_engine.semantics.request',return_value={'output':corrected,'provider':{'fixture':True}}):
+                    workflows.attempt_unit(str(repair['id']),0)
+                finish_review(version['id'])
+                with connect() as db:
+                    current=db.execute('SELECT subject_name,field,value FROM facts WHERE version_id=%s AND ready AND NOT superseded',(version['id'],)).fetchall()
+                    self.assertTrue(current);self.assertEqual({f['subject_name'] for f in current},{'PARKING'})
+                    self.assertEqual(next(f['value'] for f in current if f['field']=='latitude'),'38.694108')
+                    self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s',(identifier,)).fetchone(),before)
+                    self.assertEqual(identity_quality.pending_count(db,version['id']),0)
 
     def test_context_upgrade_rechecks_existing_candidates_and_never_copies_them_as_ready(self):
         from rockingest_engine import source_context
@@ -497,6 +595,39 @@ class PersistenceTests(unittest.TestCase):
             review.commit(db,ACTOR,str(source['id']),body['requestId'],None)
             reconcile(db)
             self.assertFalse(db.execute('SELECT superseded FROM facts WHERE id=%s',(selected['id'],)).fetchone()['superseded'])
+
+    def test_prose_formatting_and_parent_aliases_share_exact_unchanged_primary_payloads(self):
+        from rockingest_engine.fact_evidence import reconcile
+        source,fact=self.ready_fact()
+        parent_key=uid()
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()
+            cases=[('description','Moedinhas\n7A+','Moedinhas 7A+', 'Moedinhas 8A'),
+                   ('parent',{'kind':'boulder','name':'Muro dos Fetiches','subjectKey':parent_key},
+                    {'kind':'boulder','name':'Boulder S - Muro dos Fetiches','subjectKey':parent_key},
+                    {'kind':'boulder','name':'Muro dos Fetiches','subjectKey':uid()})]
+            for field,first_value,equivalent,distinct in cases:
+                primary=None;created=[]
+                for value in (first_value,equivalent,distinct):
+                    identifier=add_unit(db,fact['version_id'],'verify',uid(),{})
+                    unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                    # Fixture for already verified output at the commit boundary.
+                    candidate={**fact,'id':uid(),'field':field,'value':value,
+                               'fact_sha256':digest([field,value,identifier]),
+                               'citation':{**fact['citation'],'sourceText':'Moedinhas 7A+ ' if value==equivalent else 'Moedinhas 7A+'}}
+                    candidate['evidence_sha256']=digest(candidate['citation'])
+                    with patch('rockingest_engine.fact_evidence.reuse',return_value=None):
+                        workflows.commit_result(db,unit,source,version,{'assessment':{'accepted':True,'issues':[]},'facts':[candidate]})
+                    # Historical passes arrived in separate transactions; give
+                    # their fixture rows that same unambiguous arrival order.
+                    db.execute('UPDATE facts SET created_at=clock_timestamp() WHERE id=%s',(candidate['id'],))
+                    created.append(candidate['id'])
+                    if primary is None:primary=db.execute('SELECT * FROM facts WHERE id=%s',(candidate['id'],)).fetchone()
+                reconcile(db)
+                self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(primary['id'],)).fetchone(),primary)
+                self.assertTrue(db.execute('SELECT superseded FROM facts WHERE id=%s',(created[1],)).fetchone()['superseded'])
+                self.assertFalse(db.execute('SELECT superseded FROM facts WHERE id=%s',(created[2],)).fetchone()['superseded'])
+                self.assertEqual(db.execute('SELECT count(*) AS n FROM fact_evidence WHERE fact_id=%s',(primary['id'],)).fetchone()['n'],1)
 
     def test_previously_accepted_duplicate_visual_identity_is_repaired_without_erasing_receipts(self):
         source,fact=self.ready_fact()
