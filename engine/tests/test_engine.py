@@ -326,6 +326,36 @@ class PersistenceTests(unittest.TestCase):
             self.assertTrue(photo['input']['visualDetail'])
             self.assertEqual(photo['input']['text'],'')
 
+    def test_photo_retrofit_reads_guide_context_instead_of_legacy_job_context(self):
+        from test_semantics import page as fixture
+        source=self.source()
+        bounds=dict(x=.1,y=.72,width=.4,height=.23)
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s',(source['id'],)).fetchone()
+            db.execute("UPDATE versions SET media_type='application/pdf',capture_closed=true WHERE id=%s",(version['id'],))
+            # Reproduce an already captured guide and its old context-free jobs.
+            with patch('rockingest_engine.workflows.interpret_page'):
+                for number,text in [(1,'AREA BAÍA DO MEXILHOEIRO'),(3,fixture(3)['text'])]:
+                    identifier=add_unit(db,version['id'],'page',str(number),{'number':number})
+                    unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                    page_id=workflows.register_page(db,unit,{'text':text,'blob':'a'*64,'image_blob':'b'*64,
+                        'geometry':{'imageRegions':[bounds] if number==3 else []}})
+            legacy=add_unit(db,version['id'],'extract','legacy-photo',{'pageId':page_id,
+                'evidenceScope':'photo','visualBounds':bounds,'context':[]})
+            db.execute("UPDATE units SET receipt='{}'::jsonb WHERE version_id=%s AND kind IN ('capture','page')",(version['id'],))
+        workflows.maintain_once()
+        workflows.maintain_once()
+        with connect() as db:
+            photos=db.execute("SELECT input FROM units WHERE input->>'pageId'=%s AND input->>'photoRecipe'=%s",
+                              (page_id,workflows.PHOTO_RECIPE)).fetchall()
+            self.assertEqual(len(photos),1)
+            self.assertEqual([p['number'] for p in photos[0]['input']['context']],[1])
+            self.assertEqual(photos[0]['input']['context'][0]['text'],'AREA BAÍA DO MEXILHOEIRO')
+            self.assertEqual(photos[0]['input']['visualBounds'],bounds)
+            old=db.execute('SELECT input,receipt FROM units WHERE id=%s',(legacy,)).fetchone()
+            self.assertEqual(old['input']['context'],[],'original attempt input stays immutable')
+            self.assertEqual(old['receipt']['replacedByPhotoRecipe'],workflows.PHOTO_RECIPE)
+
     def test_pdf_in_an_image_slot_remains_a_choice_and_does_not_block_the_webpage(self):
         source=self.source()
         with connect() as db:

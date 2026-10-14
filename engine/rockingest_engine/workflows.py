@@ -75,21 +75,40 @@ def interpret_page(db, page):
                       'structure': structure, 'visualBounds': bounds, 'visualDetail': True,
                       'evidenceScope': 'image', 'webEvidence': web['manifestSha256'], 'fullText': evidence_text})
     elif version['media_type']=='application/pdf':
-        interpret_photos(db,page,context)
+        interpret_photos(db,page)
     db.execute('UPDATE pages SET interpretation_recipe=%s WHERE id=%s', (semantics.RECIPE, page['id']))
 
 
-def interpret_photos(db,page,context=None):
+PHOTO_RECIPE = 'photo-topo-v2'
+
+
+def interpret_photos(db,page):
     if len(page['text'].strip())<120:
         return  # Sparse map pages already have bounded visual interpretation.
-    if context is None:
-        previous=db.execute("SELECT input FROM units WHERE input->>'pageId'=%s AND kind='extract' ORDER BY ordinal DESC LIMIT 1",(str(page['id']),)).fetchone()
-        context=previous['input'].get('context',[]) if previous else []
-    context=[p for p in context if p['number']==1 or abs(p['number']-page['number'])<=1]
+    # Retrofitted pages may only have legacy extraction jobs without context.
+    # Read captured guide pages directly, exactly as for a newly captured PDF.
+    context=db.execute('''SELECT id,version_id,number,text,title,url,sha256,image_blob FROM pages
+        WHERE version_id=%s AND number<>%s AND (number=1 OR number BETWEEN %s AND %s)
+        ORDER BY number''',(page['version_id'],page['number'],page['number']-1,page['number']+1)).fetchall()
+    context=[{k:str(v) if k in ('id','version_id') else v for k,v in p.items()} for p in context]
     for index,bounds in enumerate((page.get('geometry') or {}).get('imageRegions',[])):
-        add_unit(db,page['version_id'],'extract',f"photo-topo-v1:{page['id']}:{index}",
+        obsolete=[str(f['id']) for f in db.execute('''SELECT f.id FROM facts f JOIN units u ON u.id=f.unit_id
+            WHERE f.page_id=%s AND u.input->>'evidenceScope'='photo'
+            AND u.input->>'photoRecipe' IS DISTINCT FROM %s AND u.input->'visualBounds'=%s
+            AND NOT f.superseded AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)''',
+            (page['id'],PHOTO_RECIPE,Jsonb(bounds))).fetchall()]
+        add_unit(db,page['version_id'],'extract',f"{PHOTO_RECIPE}:{page['id']}:{index}",
                  {'pageId':str(page['id']),'recipe':semantics.RECIPE,'text':'','context':context,
-                  'visualBounds':bounds,'visualDetail':True,'evidenceScope':'photo'})
+                  'visualBounds':bounds,'visualDetail':True,'evidenceScope':'photo','photoRecipe':PHOTO_RECIPE,
+                  **({'targetIds':obsolete} if obsolete else {})})
+        if obsolete:
+            db.execute('UPDATE facts SET ready=false WHERE id=ANY(%s::uuid[])',(obsolete,))
+    # The replacement is durable before unfinished jobs lose eligibility.
+    # attempt_unit checks this receipt again before committing provider output.
+    db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+        WHERE version_id=%s AND input->>'pageId'=%s AND input->>'evidenceScope'='photo'
+        AND input->>'photoRecipe' IS DISTINCT FROM %s AND receipt IS NULL''',
+        (Jsonb({'replacedByPhotoRecipe':PHOTO_RECIPE}),page['version_id'],str(page['id']),PHOTO_RECIPE))
 
 
 def register_page(db, unit, result):
@@ -491,6 +510,15 @@ def maintain_once():
             ORDER BY p.number LIMIT 30''').fetchall()
         for page in photos:
             add_unit(db,page['version_id'],'image_regions',str(page['id']),{'pageId':str(page['id'])})
+            schedule_next(db,page['version_id'])
+        photo_context=db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id
+            JOIN sources s ON s.id=v.source_id WHERE v.current AND v.capture_closed AND s.retired_at IS NULL
+            AND v.media_type='application/pdf' AND length(trim(p.text))>=120
+            AND jsonb_array_length(coalesce(p.geometry->'imageRegions','[]'::jsonb))>0
+            AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'pageId'=p.id::text AND u.input->>'photoRecipe'=%s)
+            ORDER BY p.number LIMIT 30''',(PHOTO_RECIPE,)).fetchall()
+        for page in photo_context:
+            interpret_photos(db,page)
             schedule_next(db,page['version_id'])
         overviews=db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id
             JOIN sources s ON s.id=v.source_id WHERE v.current AND v.capture_closed AND s.retired_at IS NULL
