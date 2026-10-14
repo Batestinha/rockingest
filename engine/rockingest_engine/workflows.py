@@ -45,6 +45,9 @@ def interpret_page(db, page):
                for p in context]
     structure = ''
     web = page.get('web_evidence')
+    if web:
+        from .source_context import RECIPE as CONTEXT_RECIPE, website_context
+        context = website_context(db, page)
     evidence_text=semantics.evidence_text(page)
     maximum = 6000 if len(evidence_text) > 9000 else 12000
     if original['kind']=='capture':
@@ -66,7 +69,9 @@ def interpret_page(db, page):
         add_unit(db, page['version_id'], 'extract', f"{semantics.RECIPE}:{page['id']}:{offset}" + (':'+web['manifestSha256'] if web else '') + (':overview-v1' if overview else ''),
                  {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'offset': offset, 'text': text,
                   'context': context, 'structure': structure, **({'visualBounds': bounds, 'visualDetail': True} if bounds else {}),
-                  **({'evidenceScope': 'text', 'webEvidence': web['manifestSha256'], 'fullText': evidence_text} if web else {}),
+                  **({'evidenceScope': 'text', 'webEvidence': web['manifestSha256'], 'fullText': evidence_text,
+                      **({'sourceContextRecipe': CONTEXT_RECIPE}
+                         if version['capture_closed'] else {})} if web else {}),
                   **({'overviewPolicy': 'area-overview-v1', **({'targetIds': obsolete} if obsolete else {})} if overview else {})})
     if web:
         for index, image in enumerate(web['imageRegions']):
@@ -76,7 +81,9 @@ def interpret_page(db, page):
             add_unit(db, page['version_id'], 'extract', f"web-image:{page['id']}:{web['manifestSha256']}:{index}",
                      {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'text': '', 'context': context,
                       'structure': structure, 'visualBounds': bounds, 'visualDetail': True,
-                      'evidenceScope': 'image', 'webEvidence': web['manifestSha256'], 'fullText': evidence_text})
+                      'evidenceScope': 'image', 'webEvidence': web['manifestSha256'], 'fullText': evidence_text,
+                      **({'sourceContextRecipe': CONTEXT_RECIPE}
+                         if version['capture_closed'] else {})})
     elif version['media_type']=='application/pdf':
         interpret_photos(db,page)
     db.execute('UPDATE pages SET interpretation_recipe=%s WHERE id=%s', (semantics.RECIPE, page['id']))
@@ -241,6 +248,12 @@ def perform(unit, source, version):
             raise RuntimeError('provider_configuration_unavailable')
         if settings['paused']:
             raise RuntimeError('processing_paused')
+        if data.get('webEvidence') and data.get('evidenceScope') == 'image':
+            with connect() as db:
+                if db.execute('''SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL
+                    AND input->>'pageId'=%s AND input->>'evidenceScope'='text' LIMIT 1''',
+                    (unit['version_id'], data['pageId'])).fetchone():
+                    raise RuntimeError('source_text_pending')
         if kind == 'transcribe':
             return extract.transcribe(unit, page, settings)
         semantics.check_evidence_binding(data, page)
@@ -257,7 +270,8 @@ def perform(unit, source, version):
                 return {'assessment':{'accepted':False,'issues':issues},'check':'source_identity_consistency'}
             response = semantics.review(unit, page, settings)
             result = {'assessment': response['output'], 'provider': response['provider'],
-                      'responseBlob': blobs.put(canonical(response['output']))}
+                      'responseBlob': blobs.put(canonical(response['output'])),
+                      'semanticReviewRecipe': semantics.REVIEW_RECIPE}
             if data.get('visualBounds'):
                 result['identityAnchorsSha256']=digest(established)
             if response['output']['accepted']:
@@ -637,6 +651,8 @@ def recover_interpretations(db):
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
+        from .source_context import refresh
+        refresh(db)
         recover_interpretations(db)
         repair_visual_identities(db)
         from .web_evidence import schedule as schedule_web

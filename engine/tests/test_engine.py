@@ -109,6 +109,69 @@ class PersistenceTests(unittest.TestCase):
         with connect() as db:
             return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Test source', url='https://example.org/', scope='website')
 
+    def test_context_upgrade_rechecks_existing_candidates_and_never_copies_them_as_ready(self):
+        from rockingest_engine import source_context
+        source, fact = self.ready_fact()
+        with connect() as db:
+            old = db.execute('SELECT * FROM units WHERE id=%s', (fact['unit_id'],)).fetchone()
+            db.execute("UPDATE units SET receipt=receipt-'semanticReviewRecipe' WHERE id=%s", (old['id'],))
+            old_receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (old['id'],)).fetchone()['receipt']
+            schedule_next(db, fact['version_id'])
+            self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()['complete_at'],
+                              'the source cannot be complete before maintenance registers its required revalidation')
+            source_context.refresh(db)
+            source_context.refresh(db)
+            children = db.execute('SELECT * FROM units WHERE version_id=%s AND input_key=%s',
+                (fact['version_id'], f"context:{old['id']}:{source_context.RECIPE}")).fetchall()
+            self.assertEqual(len(children), 1)
+            child = children[0]
+            self.assertEqual(child['kind'], 'verify')
+            self.assertEqual(child['input']['candidateBlob'], old['input']['candidateBlob'])
+            self.assertIsNone(child['receipt'])
+            self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()['complete_at'])
+            self.assertEqual(db.execute('SELECT ready,superseded FROM facts WHERE id=%s', (fact['id'],)).fetchone(),
+                             {'ready': False, 'superseded': True})
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s', (old['id'],)).fetchone()['receipt'], old_receipt)
+        with patch('rockingest_engine.semantics.review', return_value={'output': {
+                'accepted': False, 'issues': ['The article heading is not a physical area.']}, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(str(child['id']), 0)
+        with connect() as db:
+            repair = db.execute("SELECT * FROM units WHERE input_key=%s AND kind='correct'", ('repair:'+str(child['id']),)).fetchone()
+            self.assertEqual(repair['input']['issues'], ['The article heading is not a physical area.'])
+            self.assertIsNone(db.execute('SELECT 1 FROM facts WHERE unit_id=%s', (child['id'],)).fetchone())
+
+    def test_constructed_page_retires_disconnected_proposals_but_preserves_human_decisions(self):
+        from rockingest_engine import source_context
+        source, fact = self.ready_fact()
+        with connect() as db:
+            db.execute("UPDATE units SET input=input-'webEvidence' WHERE id=%s", (fact['unit_id'],))
+            name = db.execute("SELECT * FROM facts WHERE unit_id=%s AND field='name'", (fact['unit_id'],)).fetchone()
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                (uid(), uid(), name['id'], ACTOR, name['fact_sha256'], name['evidence_sha256'], Jsonb(name['value'])))
+            source_context.refresh(db)
+            self.assertEqual(db.execute('SELECT ready,superseded FROM facts WHERE id=%s', (fact['id'],)).fetchone(),
+                             {'ready': False, 'superseded': True})
+            self.assertEqual(db.execute('SELECT ready,superseded FROM facts WHERE id=%s', (name['id'],)).fetchone(),
+                             {'ready': True, 'superseded': False})
+            self.assertIsNotNone(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='source_context.retire_disconnected'", (fact['unit_id'],)).fetchone())
+
+    def test_web_image_waits_for_text_identity_work_and_other_text_can_progress(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
+            base = {'pageId': str(page['id']), 'webEvidence': page['web_evidence']['manifestSha256']}
+            visual = add_unit(db, fact['version_id'], 'extract', 'image-before-text', {**base, 'evidenceScope': 'image'})
+            written = add_unit(db, fact['version_id'], 'extract', 'text-after-image', {**base, 'evidenceScope': 'text'})
+            schedule_next(db, fact['version_id'])
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s', (visual,)).fetchone()['workflow_id'])
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s', (written,)).fetchone()['workflow_id'])
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (visual,)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
+        with patch('rockingest_engine.semantics.request', side_effect=AssertionError('no image agent before written identity context')):
+            with self.assertRaisesRegex(RuntimeError, 'source_text_pending'):
+                workflows.perform(unit, source, version)
+
     def test_visual_scope_correction_still_requires_independent_semantic_verification(self):
         import json
         from test_semantics import boulder_s,page
@@ -342,7 +405,9 @@ class PersistenceTests(unittest.TestCase):
             presentation=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
         workflows.attempt_unit(str(presentation['id']),0)
         with connect() as db:
-            extraction = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='extract'", (unit['version_id'],)).fetchone()
+            from rockingest_engine.source_context import refresh
+            refresh(db)
+            extraction = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='extract' AND receipt IS NULL", (unit['version_id'],)).fetchone()
         with patch('rockingest_engine.semantics.request', return_value={'output': interpretation(), 'provider': {'fixture': True}}):
             workflows.attempt_unit(str(extraction['id']), 0)
         with connect() as db:

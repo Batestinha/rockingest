@@ -16,6 +16,7 @@ import jsonschema
 from .db import canonical, digest, stable_id
 
 RECIPE = 'source-relationships-v4'
+REVIEW_RECIPE = 'physical-source-meaning-v1'
 # Accepted text interpretations remain valid. Upgrade unfinished work and image
 # pages with little native text; do not discard already checked guide entries.
 COMPATIBLE_RECIPES = ['source-relationships-v3', RECIPE]
@@ -72,6 +73,9 @@ Document structure is not physical containment. Article titles, captions and top
 headings (for example "Another account of Ursa's first ascent" or "Rock types along
 Cabo da Roca") are NOT extra places or parents. Preserve their information as cited
 attributes/history of the named real subjects; do not create a heading entity.
+A heading such as "Climbing at Example Valley" names the real area "Example Valley";
+the activity phrase is not part of its geographic name. Use captured context pages
+to identify that same area and physical subjects across articles and image captions.
 A place name may be the exact literal span within a longer article title: it does
 not have to equal the whole title. parentRef requires supported actual containment,
 not simply discussion in a guide about that area. Do not force every historical or

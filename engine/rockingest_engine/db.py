@@ -75,6 +75,10 @@ def schedule_next(db, version_id):
             continue
         row = db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind=ANY(%s)
                             AND receipt IS NULL AND workflow_id IS NULL
+                            AND (input->>'evidenceScope' IS DISTINCT FROM 'image' OR NOT (input ? 'webEvidence') OR NOT EXISTS(
+                                SELECT 1 FROM units written WHERE written.version_id=units.version_id
+                                AND written.input->>'pageId'=units.input->>'pageId'
+                                AND written.input->>'evidenceScope'='text' AND written.receipt IS NULL))
                             AND (kind<>'render_web' OR NOT EXISTS(
                                 SELECT 1 FROM jsonb_array_elements(input->'assets') asset
                                 JOIN units component ON component.id=(asset->>'unitId')::uuid WHERE component.receipt IS NULL))
@@ -88,6 +92,8 @@ def schedule_next(db, version_id):
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue=queue)
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
+    from .source_context import pending_refresh
+    remaining += pending_refresh(db, version_id)
     from .semantics import COMPATIBLE_RECIPES
     remaining += db.execute("""SELECT count(*) AS n FROM pages WHERE version_id=%s
         AND (text<>'' OR image_blob IS NOT NULL)

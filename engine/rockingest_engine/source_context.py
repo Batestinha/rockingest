@@ -1,0 +1,131 @@
+"""Bind interpretation to a captured website and retire replaced proposals.
+
+This module schedules native interpretation/review work. It never assigns a
+subject name, parent, attribute or approval on behalf of an agent or reviewer.
+"""
+from __future__ import annotations
+
+from urllib.parse import urlsplit
+
+from psycopg.types.json import Jsonb
+
+from . import semantics
+from .db import add_unit, audit, digest, schedule_next
+
+RECIPE = 'captured-source-context-v1'
+
+
+def snapshot(page):
+    result = {key: str(page[key]) if key in ('id', 'version_id') else page[key]
+              for key in ('id', 'version_id', 'number', 'text', 'title', 'url', 'sha256', 'image_blob')}
+    if page.get('web_evidence'):
+        result.update(web_evidence={'manifestSha256': page['web_evidence']['manifestSha256']},
+                      geometry={'layers': [{'text': semantics.evidence_text(page)}]})
+    return result
+
+
+def website_context(db, page):
+    """Bounded, immutable neighbouring evidence, with named pages preferred.
+
+    A single article must not invent a different root or lose the enclosing
+    geography merely because its extract starts below the site navigation.
+    Names here select evidence only; agents still determine all relationships.
+    """
+    pages = db.execute('''SELECT p.* FROM pages p WHERE p.version_id=%s AND p.id<>%s
+        AND p.container_page_id IS NULL AND p.web_evidence IS NOT NULL AND p.geometry ? 'layers'
+        ORDER BY p.number LIMIT 100''', (page['version_id'], page['id'])).fetchall()
+    target = semantics.identity(semantics.evidence_text(page))
+
+    def priority(other):
+        title = semantics.identity(other['title'].split('|', 1)[0].strip())
+        path = urlsplit(other.get('url') or '').path.strip('/').split('/')
+        home = len(path) <= 1 or title in ('home', 'inicio', 'início')
+        mentioned = len(title) >= 4 and title in target
+        return (0 if home else 1 if mentioned else 2, len(semantics.evidence_text(other)), other['number'])
+
+    selected, budget = [], 32000
+    for other in sorted(pages, key=priority):
+        size = len(semantics.evidence_text(other))
+        if size <= budget:
+            selected.append(snapshot(other))
+            budget -= size
+    return selected
+
+
+def retire_unreviewed(db, unit_id):
+    return [str(row['id']) for row in db.execute('''UPDATE facts f SET ready=false,superseded=true
+        WHERE f.unit_id=%s AND NOT f.superseded AND NOT f.removed
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)
+        RETURNING f.id''', (unit_id,)).fetchall()]
+
+
+def pending_refresh(db, version_id):
+    # A completed old verifier is not completion of the new source-context
+    # contract. Count the replacement obligation even between maintenance ticks.
+    return db.execute('''SELECT count(*) AS n FROM units u JOIN pages p ON p.id::text=u.input->>'pageId'
+        WHERE u.version_id=%s AND p.web_evidence IS NOT NULL AND u.kind='verify'
+        AND u.input->>'webEvidence'=p.web_evidence->>'manifestSha256'
+        AND u.receipt->'assessment'->>'accepted'='true' AND NOT (u.input ? 'feedbackId')
+        AND (u.input->>'sourceContextRecipe' IS DISTINCT FROM %s
+             OR u.receipt->>'semanticReviewRecipe' IS DISTINCT FROM %s)
+        AND NOT EXISTS(SELECT 1 FROM units replacement WHERE replacement.version_id=u.version_id
+            AND replacement.input_key='context:'||u.id::text||':'||%s)''',
+        (version_id, RECIPE, semantics.REVIEW_RECIPE, RECIPE)).fetchone()['n']
+
+
+def refresh(db):
+    """Upgrade old website work once, with replacement work in the same commit.
+
+    Legacy disconnected facts are superseded only after the constructed page
+    has durable interpretation work. Accepted current candidates are sent back
+    to independent review; rejected candidates follow the ordinary correction
+    and subdivision machinery. Original candidates and receipts remain intact.
+    """
+    legacy = db.execute('''SELECT DISTINCT u.id,p.id AS page_id,p.version_id,p.web_evidence
+        FROM facts f JOIN units u ON u.id=f.unit_id JOIN pages original ON original.id=f.page_id
+        JOIN pages p ON p.id=coalesce(original.container_page_id,original.id)
+        JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND v.capture_closed AND s.retired_at IS NULL AND p.web_evidence IS NOT NULL
+        AND f.ready AND NOT f.superseded AND NOT f.removed
+        AND u.input->>'webEvidence' IS DISTINCT FROM p.web_evidence->>'manifestSha256'
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)
+        AND EXISTS(SELECT 1 FROM units current WHERE current.version_id=p.version_id
+            AND current.input->>'pageId'=p.id::text
+            AND current.input->>'webEvidence'=p.web_evidence->>'manifestSha256')
+        ORDER BY u.id LIMIT 30''').fetchall()
+    for unit in legacy:
+        retired = retire_unreviewed(db, unit['id'])
+        audit(db, None, 'source_context.retire_disconnected', unit['id'],
+              {'recipe': RECIPE, 'pageId': str(unit['page_id']),
+               'manifestSha256': unit['web_evidence']['manifestSha256'], 'facts': retired})
+
+    units = db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
+        JOIN sources s ON s.id=v.source_id JOIN pages p ON p.id::text=u.input->>'pageId'
+        WHERE v.current AND v.capture_closed AND s.retired_at IS NULL
+        AND p.web_evidence IS NOT NULL AND p.geometry ? 'layers'
+        AND u.input->>'webEvidence'=p.web_evidence->>'manifestSha256'
+        AND u.kind IN ('extract','correct','verify') AND NOT (u.input ? 'feedbackId')
+        AND (u.receipt IS NULL OR (u.kind='verify' AND u.receipt->'assessment'->>'accepted'='true'))
+        AND (u.input->>'sourceContextRecipe' IS DISTINCT FROM %s OR
+            (u.receipt IS NOT NULL AND u.receipt->>'semanticReviewRecipe' IS DISTINCT FROM %s))
+        AND NOT EXISTS(SELECT 1 FROM units replacement WHERE replacement.version_id=u.version_id
+            AND replacement.input_key='context:'||u.id::text||':'||%s)
+        AND NOT EXISTS(SELECT 1 FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id AND w.status='PENDING')
+        AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.attempt=u.attempt AND a.state='running')
+        ORDER BY CASE WHEN u.input->>'evidenceScope'='text' THEN 0 ELSE 1 END,u.ordinal
+        LIMIT 30 FOR UPDATE OF u SKIP LOCKED''', (RECIPE, semantics.REVIEW_RECIPE, RECIPE)).fetchall()
+    for unit in units:
+        page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
+        data = {**unit['input'], 'context': website_context(db, page), 'sourceContextRecipe': RECIPE}
+        # This is an interpretation upgrade, not a user correction. Retired
+        # proposals remain in history while each replacement scope is verified.
+        if unit['receipt'] is not None:
+            data.pop('targetIds', None)
+        child = add_unit(db, unit['version_id'], unit['kind'], f"context:{unit['id']}:{RECIPE}", data)
+        retired = retire_unreviewed(db, unit['id'])
+        if unit['receipt'] is None:
+            db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s''',
+                       (Jsonb({'replacedBySourceContext': RECIPE, 'childUnits': [child]}), unit['id']))
+        audit(db, None, 'source_context.revalidate', unit['id'],
+              {'recipe': RECIPE, 'childUnit': child, 'facts': retired, 'contextSha256': digest(data['context'])})
+        schedule_next(db, unit['version_id'])
