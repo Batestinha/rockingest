@@ -462,6 +462,9 @@ def evidence_prompt(unit, page):
             + ('\nThe FIRST attachment is the whole source page. The SECOND is a magnified crop of TARGET VISUAL REGION '
                'to help read small labels. All output regions still use normalized coordinates of the FIRST, whole-page image. '
                'Give each numbered marking its own region; do not reuse a whole-boulder box for every climb.' if data.get('visualDetail') else '')
+            + ('\nThe detail attachment reads pixels from the captured original image before review-page resizing. '
+               'It covers exactly TARGET VISUAL REGION in the FIRST attachment; all output coordinates still refer '
+               'to that first, whole-page image.' if visual_arguments(unit, page).get('image_detail') else '')
             + ('\nThis unit covers the written webpage entries only. Use the constructed page layout for context. '
                'Embedded image features have separate visual work; do not extract them in this text unit.' if data.get('evidenceScope')=='text' else '')
             + ('\nThis image belongs to the supplied constructed webpage. Resolve its marks using that page’s headings, '
@@ -472,6 +475,15 @@ def evidence_prompt(unit, page):
                'regions enclosing the corresponding drawn line and number. Use full entry citations for identity '
                'and containment. Do not recopy text-only grades or descriptions into this visual unit. Photos '
                'without interpretable topo markings may have no visual facts.' if data.get('evidenceScope')=='photo' else ''))
+
+
+def visual_arguments(unit, page):
+    if not unit['input'].get('visualDetail'):
+        return {}
+    from .web_images import detail_reference
+    bounds = unit['input']['visualBounds']
+    original = detail_reference(page, bounds)
+    return {'image_region': bounds, **({'image_detail': original} if original else {})}
 
 
 def request(unit, page, settings):
@@ -492,7 +504,7 @@ def request(unit, page, settings):
                   AMENDMENT_SCHEMA if amendment else OVERVIEW_SCHEMA if data.get('overviewPolicy') else SCHEMA,
                   str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
                   route_offset=data.get('modelOffset', 0) + max(0, data.get('repairRound', 0)-1),
-                  **({'image_region': data['visualBounds']} if data.get('visualDetail') else {}))
+                  **visual_arguments(unit, page))
     if amendment:
         previous = json.loads(blobs.read(data['candidateBlob']))
         response['amendmentBlob'] = blobs.put(canonical(response['output']))
@@ -522,7 +534,7 @@ def review(unit, page, settings):
               'do not require the quote to occur in the PDF text layer. Give specific actionable issues for automatic repair.\n'
               + evidence_prompt(unit, page) + '\nCANDIDATE:\n' + canonical(raw).decode())
     result = invoke('topo_verification', prompt, REVIEW_SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
-                    **({'image_region': unit['input']['visualBounds']} if unit['input'].get('visualDetail') else {}))
+                    **visual_arguments(unit, page))
     jsonschema.validate(result['output'], REVIEW_SCHEMA)
     if not result['output']['accepted'] and not result['output']['issues']:
         raise ValueError('semantic_review_missing_issues')

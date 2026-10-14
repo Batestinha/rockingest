@@ -55,6 +55,34 @@ def source_candidates(value, base):
     return result
 
 
+def detail_reference(page, region):
+    """Project a review-page crop into its immutable original image.
+
+    Review pagination may shrink a map substantially. Coordinates remain in
+    the review-page frame, while the detail attachment uses source pixels.
+    A crop crossing image boundaries keeps the ordinary page detail instead.
+    """
+    web = page.get('web_evidence') or {}
+    assets = {a['url']: a['blob'] for a in web.get('assets', [])}
+    for image in web.get('imageRegions', []):
+        bounds = image['boundingBox']
+        if image['url'] not in assets or min(bounds['width'], bounds['height']) <= 0:
+            continue
+        if all(bounds[axis] - 1e-7 <= region[axis] and
+               region[axis] + region[size] <= bounds[axis] + bounds[size] + 1e-7
+               for axis, size in (('x', 'width'), ('y', 'height'))):
+            source_region = {}
+            for axis, size in (('x', 'width'), ('y', 'height')):
+                start = max(0, (region[axis] - bounds[axis]) / bounds[size])
+                end = min(1, (region[axis] + region[size] - bounds[axis]) / bounds[size])
+                if end <= start:
+                    raise ValueError('invalid_source_image_region')
+                source_region.update({axis: start, size: end - start})
+            return {'recipe': 'original-image-detail-v1', 'blob': assets[image['url']],
+                    'url': image['url'], 'sourceRegion': source_region, 'pageRegion': region}
+    return None
+
+
 def select_images(root, url):
     """Normalize a derived DOM, retaining each original reference and its selector.
 

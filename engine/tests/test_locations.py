@@ -53,6 +53,49 @@ class LocationTests(unittest.TestCase):
                 self.assertEqual(image.getpixel((800,600)),(0,0,255))
             self.assertEqual(evidence_images(Path(root),sha),(full,))
 
+    def test_website_detail_reads_original_pixels_and_preserves_review_coordinates(self):
+        from rockingest_engine.provider import evidence_images
+        from rockingest_engine.web_images import detail_reference
+        from rockingest_engine.semantics import visual_arguments
+        original=Image.new('RGB',(4800,2400),'red')
+        original.paste('blue',(2400,1200,4800,2400))
+        data=io.BytesIO();original.save(data,format='PNG');source=blobs.put(data.getvalue())
+        # Detail lost from a downscaled page cannot be recovered by enlargement.
+        preview=io.BytesIO();Image.new('RGB',(1200,1700),'gray').save(preview,format='PNG')
+        sha=blobs.put(preview.getvalue())
+        placement=dict(x=.1,y=.2,width=.8,height=.4)
+        page={'image_blob':sha,'web_evidence':{'assets':[{'url':'https://example.org/map.png','blob':source}],
+            'imageRegions':[{'url':'https://example.org/map.png','boundingBox':placement}]}}
+        region=dict(x=.5,y=.4,width=.4,height=.2)
+        reference=detail_reference(page,region)
+        self.assertEqual(reference['blob'],source)
+        self.assertEqual(reference['pageRegion'],region)
+        self.assertEqual(reference,visual_arguments({'input':{'visualDetail':True,'visualBounds':region}},page)['image_detail'])
+        for key,expected in dict(x=.5,y=.5,width=.5,height=.5).items():
+            self.assertAlmostEqual(reference['sourceRegion'][key],expected)
+        with tempfile.TemporaryDirectory() as root:
+            full,detail=evidence_images(Path(root),sha,region,reference)
+            self.assertEqual(full.read_bytes(),preview.getvalue())
+            with Image.open(detail) as image:
+                self.assertEqual(image.size,(2400,1200))
+                self.assertEqual(image.getpixel((1200,600)),(0,0,255))
+        self.assertIsNone(detail_reference(page,dict(x=.05,y=.2,width=.9,height=.5)))
+        self.assertIsNone(detail_reference({'web_evidence':{'assets':[],'imageRegions':page['web_evidence']['imageRegions']}},region))
+
+    def test_original_image_detail_obeys_the_orientation_used_by_the_browser(self):
+        from rockingest_engine.provider import evidence_images
+        original=Image.new('RGB',(200,100),'red');original.paste('blue',(100,0,200,100))
+        exif=Image.Exif();exif[274]=6
+        data=io.BytesIO();original.save(data,format='JPEG',exif=exif);source=blobs.put(data.getvalue())
+        page=io.BytesIO();Image.new('RGB',(600,800),'white').save(page,format='PNG');sha=blobs.put(page.getvalue())
+        region=dict(x=0,y=.5,width=1,height=.5)
+        with tempfile.TemporaryDirectory() as root:
+            _,detail=evidence_images(Path(root),sha,region,{'blob':source,'sourceRegion':region})
+            with Image.open(detail) as image:
+                self.assertEqual(image.size,(400,400))
+                red,green,blue=image.getpixel((200,200))
+                self.assertLess(red,10);self.assertLess(green,10);self.assertGreater(blue,245)
+
     def test_verified_map_region_is_not_replaced_by_an_unrelated_matching_letter(self):
         page={'id':'map','number':2,'image_blob':'a'*64,'width':840,'height':1191,'geometry':None}
         cite={'sourceText':'P','locator':{'evidenceKind':'visual','imageSha256':'a'*64,

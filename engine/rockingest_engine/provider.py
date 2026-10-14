@@ -20,15 +20,19 @@ def endpoint(provider, access, value):
     return (value or defaults[provider]['endpoint']).rstrip('/')
 
 
-def evidence_images(directory, image_blob, region=None):
+def evidence_images(directory, image_blob, region=None, original_detail=None):
     image = directory / 'evidence.png'
     image.write_bytes(blobs.read(image_blob))
     if region is None:
         return (image,)
-    from PIL import Image
-    with Image.open(image) as original:
+    from PIL import Image, ImageOps
+    import io
+    source = io.BytesIO(blobs.read(original_detail['blob'])) if original_detail else image
+    crop_region = original_detail['sourceRegion'] if original_detail else region
+    with Image.open(source) as saved:
+        original = ImageOps.exif_transpose(saved) if original_detail else saved
         width, height = original.size
-        x, y, w, h = (region[key] for key in ('x', 'y', 'width', 'height'))
+        x, y, w, h = (crop_region[key] for key in ('x', 'y', 'width', 'height'))
         crop = original.crop((int(x*width), int(y*height), min(width, round((x+w)*width)), min(height, round((y+h)*height))))
         scale = min(4, 2400/max(crop.size))
         crop = crop.resize((max(1, round(crop.width*scale)), max(1, round(crop.height*scale))), Image.Resampling.LANCZOS)
@@ -37,10 +41,11 @@ def evidence_images(directory, image_blob, region=None):
     return image, detail
 
 
-def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None):
+def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
     prompt_sha = digest({'prompt': prompt, 'schema': schema, 'image': image_blob,
                          **({'images': image_blobs} if image_blobs else {}),
+                         **({'imageDetail': image_detail} if image_detail else {}),
                          **({'imageRegion': image_region, 'detailRecipe': 'visual-detail-v1'} if image_region else {})})
     with connect() as db:
         prior = db.execute('SELECT * FROM agent_attempts WHERE id=%s', (attempt_id,)).fetchone()
@@ -89,7 +94,7 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
         with disposable_codex_directory(prefix='engine-extraction-') as directory:
             images = ()
             if image_blob:
-                images = evidence_images(directory, image_blob, image_region)
+                images = evidence_images(directory, image_blob, image_region, image_detail)
             if image_blobs:
                 from PIL import Image
                 import io
