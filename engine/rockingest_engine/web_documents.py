@@ -373,6 +373,7 @@ def render(db,unit):
             content=blobs.read(row['blob'])
             with Image.open(io.BytesIO(content)) as image: media=Image.MIME[image.format]
             assets[url]=SimpleNamespace(url=url,final_url=url,sha256=row['blob'],storage_path=blobs.path(row['blob']),media_type=media,size_bytes=len(content))
+    db.commit()  # Browser layout and evidence writes must not hold an idle transaction.
     title=' / '.join(data['path'])
     markup='<html><body><header data-generated="true">'+html.escape(title)+'</header>'+''.join(
         '<article data-source-block="'+b['id']+'">'+b['html']+'</article>' for b in blocks)+'</body></html>'

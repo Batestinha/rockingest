@@ -117,6 +117,33 @@ class GuidebookLifecycleTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):DBOS.destroy()
 
+    def test_guidebook_verification_and_repairs_precede_unchecked_planning_backlog(self):
+        for kind in ('verify_web_plan','verify_web_outline','plan_web','outline_web'):
+            with self.subTest(kind=kind), connect() as db:
+                root='https://priority-'+uid()+'.example.org/'
+                source=intake.accept(db,'11f039ef-2578-436c-8794-9ce3ce8d2657','web:'+root,'web','Queue fixture',url=root)
+                version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()['id']
+                backlog=[add_unit(db,version,'plan_web','draft:'+str(i),{}) for i in range(3)]
+                priority=add_unit(db,version,kind,'check-or-repair',{'issues':['Wrong geographic grouping'],'round':1}
+                                  if kind in ('plan_web','outline_web') else {})
+                schedule_next(db,version)
+                self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(priority,)).fetchone()['workflow_id'])
+                self.assertFalse(db.execute('SELECT 1 FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',(backlog,)).fetchone())
+
+    def test_rendering_releases_the_database_before_browser_layout(self):
+        from psycopg.pq import TransactionStatus
+        with connect() as db:
+            db.execute("SET idle_in_transaction_session_timeout='1s'")
+            def checked_render(document):
+                self.assertEqual(db.info.transaction_status,TransactionStatus.IDLE)
+                return render_pages(document)
+            unit={'version_id':uid(),'input':{'path':['Welcome'],'blocks':[
+                {'id':uid(),'kind':'paragraph','html':'<p>Access and history.</p>','assets':[]}]}}
+            with patch('climbing_web_capture.visual_evidence.render_pages',side_effect=checked_render):
+                result=web_documents.render(db,unit)
+            self.assertEqual(len(result['pages']),1)
+            self.assertTrue(db.execute('SELECT true AS alive').fetchone()['alive'])
+
     def test_packaging_failure_keeps_capture_and_recovers_without_an_open_transaction(self):
         root='https://seal-'+uid()+'.example.org/'
         with connect() as db:
