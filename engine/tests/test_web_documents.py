@@ -104,6 +104,92 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result['alternates'][0]['url'],'https://example.org/')
 
 
+class OutlineTests(unittest.TestCase):
+    def test_compiler_preserves_native_meaning_and_coverage_with_contiguous_chapters(self):
+        groups=[
+            {'key':'a-map','role':'climbing','path':['Coast','A']},
+            {'key':'b-route','role':'climbing','path':['Coast','B','Problem 1']},
+            {'key':'a-photo','role':'gallery','path':['Coast','A']},
+            {'key':'a-route','role':'climbing','path':['Coast','A','Problem 2']},
+            {'key':'welcome','role':'welcome','path':[]},
+            {'key':'b-intro','role':'sector','path':['Coast','B']},
+            {'key':'general','role':'general','path':['Coast']},
+            {'key':'coast-intro','role':'area','path':['Coast']},
+            {'key':'a-intro','role':'sector','path':['Coast','A']},
+            {'key':'end','role':'other','path':[]},
+        ]
+        original=canonical(groups)
+        self.assertTrue(web_documents.validate_outline({'groups':groups},groups))
+        plan,issues=web_documents.order_outline({'groups':groups},groups)
+        self.assertEqual(issues,[])
+        self.assertEqual([g['key'] for g in plan['groups']],
+            ['welcome','general','coast-intro','a-intro','a-map','a-route','a-photo','b-intro','b-route','end'])
+        self.assertEqual({g['key']:g for g in groups},{g['key']:g for g in plan['groups']})
+        self.assertEqual(canonical(groups),original,'Compilation cannot mutate native evidence')
+        self.assertEqual(web_documents.order_outline(plan,groups),(plan,[]),'Compilation is idempotent')
+
+    def test_compiler_rejects_missing_repeated_unknown_and_invalid_groups(self):
+        groups=[{'key':'root','role':'welcome','path':[]},{'key':'area','role':'area','path':['Coast']}]
+        for candidate in [groups[:1],[groups[0],groups[0]],
+                          [groups[0],{**groups[1],'key':'invented'}],
+                          [{**groups[0],'role':'general'},groups[1]],
+                          [groups[0],{**groups[1],'path':[' ']}],
+                          [groups[0],{**groups[1],'path':['x']*9}]]:
+            original={'groups':candidate}
+            with self.subTest(candidate=candidate):
+                plan,issues=web_documents.order_outline(original,groups)
+                self.assertTrue(issues)
+                self.assertEqual(plan,original,'Invalid candidates cannot be silently repaired or reduced')
+        issues=web_documents.validate_outline({'groups':[groups[0],groups[0]]},groups)
+        self.assertIn('area',issues[0]);self.assertIn('root',issues[0])
+
+    def test_short_references_are_bound_and_compiled_before_independent_native_review(self):
+        from unittest.mock import MagicMock
+        import json
+        groups=[{'key':'long-immutable-source-id:0','role':'climbing','path':['Coast','A']},
+                {'key':'another-long-source-id:0','role':'welcome','path':[]}]
+        native={'groups':[{'key':'g1','role':'climbing','path':['Coast','A']},
+                          {'key':'g2','role':'welcome','path':[]}]}
+        unit={'id':uid(),'kind':'outline_web','attempt':1,'input':{'groups':groups,'language':'en'}}
+        db=MagicMock();db.execute.return_value.fetchone.return_value={}
+        with patch('rockingest_engine.provider.invoke',return_value={'output':native,'provider':{'fixture':True}}) as invoke:
+            result=web_documents.perform_outline(db,unit)
+        self.assertNotIn(groups[0]['key'],invoke.call_args.args[1])
+        self.assertIn('g1',invoke.call_args.args[1])
+        self.assertNotIn('assessment',result,'Mechanical ordering must still require native verification')
+        self.assertEqual(result['issues'],[])
+        self.assertTrue(result['orderingChanged'])
+        self.assertEqual(json.loads(blobs.read(result['nativePlanBlob'])),native)
+        self.assertEqual(json.loads(blobs.read(result['groupBindingsBlob'])),
+                         {'g1':groups[0]['key'],'g2':groups[1]['key']})
+        compiled=json.loads(blobs.read(result['planBlob']))
+        self.assertEqual([g['key'] for g in compiled['groups']],[groups[1]['key'],groups[0]['key']])
+        verifier={**unit,'id':uid(),'kind':'verify_web_outline',
+                  'input':{**unit['input'],'planBlob':result['planBlob']}}
+        with patch('rockingest_engine.provider.invoke',return_value={
+                'output':{'accepted':False,'issues':['g1 belongs to a different source-supported region']},
+                'provider':{'fixture':True}}) as invoke:
+            checked=web_documents.perform_outline(db,verifier)
+        self.assertEqual(invoke.call_args.args[0],'topo_verification')
+        self.assertFalse(checked['assessment']['accepted'])
+        self.assertEqual(checked['planBlob'],result['planBlob'])
+        prompt=invoke.call_args.args[1].split('OUTLINE:\n')[1]
+        self.assertEqual([g['key'] for g in json.loads(prompt)['groups']],['g2','g1'])
+
+    def test_short_references_do_not_confuse_numeric_key_prefixes(self):
+        from unittest.mock import MagicMock
+        import json
+        groups=[{'key':f'one-immutable-source:{n}','role':'climbing','path':['Coast']} for n in (1,10,100,2)]
+        unit={'id':uid(),'kind':'outline_web','attempt':1,'input':{'groups':groups,'language':'en'}}
+        native={'groups':[{**g,'key':f'g{i+1}'} for i,g in enumerate(groups)]}
+        db=MagicMock();db.execute.return_value.fetchone.return_value={}
+        with patch('rockingest_engine.provider.invoke',return_value={'output':native,'provider':{}}) as invoke:
+            result=web_documents.perform_outline(db,unit)
+        sent=json.loads(invoke.call_args.args[1].split('EDITION:\n')[1])
+        self.assertEqual([g['key'] for g in sent],['g1','g2','g3','g4'])
+        self.assertEqual(json.loads(blobs.read(result['planBlob'])),{'groups':groups})
+
+
 class PaginationTests(unittest.TestCase):
     def test_print_pages_have_independent_coordinates_and_complete_images(self):
         image=Image.new('RGB',(900,1300),'#d0d8e0');out=io.BytesIO();image.save(out,format='PNG');data=out.getvalue()
@@ -456,7 +542,10 @@ class GuidebookLifecycleTests(unittest.TestCase):
                 if not repaired:keys=keys[:-1];repaired=True
                 output={'groups':[{'role':'climbing' if climb else 'welcome','path':['Moedinhas'] if climb else [],'blocks':keys}]}
             elif unit['kind']=='outline_web':
-                output={'groups':[{k:g[k] for k in ('key','role','path')} for g in sorted(unit['input']['groups'],key=lambda g:g['role']!='welcome')]}
+                # Native fixture deliberately returns captures before welcome;
+                # compiler orders them, and a separate native fixture verifies.
+                output={'groups':[{'key':f'g{index+1}','role':g['role'],'path':g['path']}
+                                  for index,g in enumerate(unit['input']['groups'])]}
             else:output={'accepted':True,'issues':[]}
             with patch('rockingest_engine.provider.invoke',return_value={'output':output,'provider':{'fixture':True}}):
                 result=workflows.perform(unit,source,version)
