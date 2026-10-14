@@ -111,7 +111,7 @@ def page_interpretations(db, version_id):
           AND (u.input->>'recipe'=p.interpretation_recipe OR u.kind IN ('transcribe','render_web','image_regions'))
           AND u.kind IN ('extract','correct','verify','transcribe','render_web','image_regions')
           AND NOT coalesce(u.receipt ? 'replacedByRecipe',false)
-        WHERE p.version_id=%s GROUP BY p.id''', (version_id,)).fetchall()
+        WHERE p.version_id=%s AND p.container_page_id IS NULL GROUP BY p.id''', (version_id,)).fetchall()
     return {str(row['id']): {
         'state': 'waiting' if row['issues'] else 'repairing' if row['repairing'] else
                  'verifying' if row['verifying'] else 'processing' if row['pending'] else

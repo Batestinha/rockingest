@@ -269,6 +269,7 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual({u['input']['evidenceScope'] for u in work},{'text','image'})
             self.assertEqual({u['input']['pageId'] for u in work},{str(page['id'])})
             self.assertEqual(len(views.workspace(db,source['id'])['reviewGroups']),1)
+            self.assertEqual(set(views.page_interpretations(db,unit['version_id'])),{str(page['id'])})
             self.assertEqual(db.execute('SELECT decision FROM discovered_pdfs WHERE source_id=%s',(source['id'],)).fetchone()['decision'],'pending')
             self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='download'",(unit['version_id'],)).fetchone())
         from rockingest_engine.locations import locate
