@@ -201,6 +201,9 @@ def citation(page, quote, region=None):
     if page.get('web_evidence'):
         locator.update(webEvidenceSha256=page['web_evidence']['manifestSha256'],
                        evidenceTextSha256=digest(evidence_text(page)), imageSha256=page.get('image_blob'))
+        if page['web_evidence'].get('sourceBlocks'):
+            locator['sourceBlocks']=[{k:b[k] for k in ('id','captureId','sourceUrl','sourceSha256','domPath','stateSha256','stateRow') if k in b}
+                                     for b in page['web_evidence']['sourceBlocks']]
     if region is not None:
         if not page.get('image_blob'):
             raise ValueError('extraction_visual_evidence_missing')

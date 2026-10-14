@@ -77,3 +77,15 @@ test('ancestor traversal terminates on malformed historical relationships',()=>{
   const a={...row('a',[1],1),parentKey:'b'},b={...row('b',[1],2),parentKey:'a'};
   assert.deepEqual(withSubjectAncestors([a],[a,b]).map(s=>s.key),['a','b']);
 });
+test('a shared fact is shown on its selected edition page without changing approved primary evidence',()=>{
+  const subject={...row('Moedinhas',[5],1),parentKey:null};
+  subject.facts[0]!.reviewPageIds=['page-2'];
+  subject.facts[0]!.supportingCitations=[{pageId:'page-2'} as typeof subject.facts[number]['citation']];
+  const data=workspace([subject]);
+  data.pages.find(p=>p.id==='page-2')!.reviewOrder=1;
+  data.reviewGroups=[{key:'pt-page',title:'1 · Moedinhas',pageIds:['page-2'],order:1}];
+  const [group]=reviewPageGroups(data);
+  assert.deepEqual(group?.pageNumbers,[1]);
+  assert.equal(group?.subjects[0]?.facts[0]?.citation.pageId,'page-5');
+  assert.deepEqual(group?.pageIds,['page-2','page-5']);
+});

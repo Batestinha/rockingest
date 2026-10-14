@@ -18,7 +18,7 @@ def column_letter(index):
     return result
 
 
-def source_row(db, source, version, *, review_page_progress=False):
+def source_row(db, source, version, *, review_page_progress=False, processing_details=False):
     units = db.execute("SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
         count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,
@@ -64,9 +64,24 @@ def source_row(db, source, version, *, review_page_progress=False):
                     'stage': unit['kind'], 'code': unit['error_code'], 'message': unit['error_code'].replace('_', ' '),
                     'count': 1, 'retryAt': iso(unit['retry_at'])} for unit in errors[:30]],
     }
-    if review_page_progress:
+    if review_page_progress or processing_details:
         # Opt in so already-loaded clients with a strict schema keep working.
         progress['facts']['pagesWithReady'] = counts['ready_pages'] if version['sha256'] is not None else 0
+    if version.get('web_recipe'):
+        book=guidebook_projection(db,version['id'])
+        captured=db.execute('SELECT count(*) AS n FROM captured_documents WHERE version_id=%s',(version['id'],)).fetchone()['n']
+        progress['capture'].update(pages=captured,totalPages=captured if version['capture_closed'] else None,discoveredPages=len(capture))
+        built=sum(e['pages'] or 0 for e in book['editions'])
+        constructed=bool(book['editions']) and all(e['constructed'] for e in book['editions'])
+        progress['presentation']={'completed':built,'total':built if constructed else None}
+        progress['extraction']['total']=built if constructed else None
+        progress['verification']['total']=built if constructed else None
+        if version['capture_closed'] and not constructed:
+            activity=progress['activity']='Organizing and checking guidebook pages'
+        if processing_details:progress['website']={**book,'document':None}
+    if processing_details:
+        from .processing import details
+        progress['details'] = details(db, source, version, progress)
     return {'sourceId': str(source['id']), 'documentId': str(version['id']), 'displayName': source['display_name'],
             'sourceKind': source['kind'], 'sourceUrl': source['url'], 'parentSourceId': str(source['parent_id']) if source['parent_id'] else None,
             'originPageUrl': source['origin_url'], 'status': 'ready_for_review' if counts['pending'] else 'approved' if complete else 'processing',
@@ -75,7 +90,7 @@ def source_row(db, source, version, *, review_page_progress=False):
             'lastApprovedAt': None, 'progress': progress}
 
 
-def overview(db, q='', offset=0, *, review_page_progress=False):
+def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False):
     rows = db.execute('''SELECT s.id FROM sources s WHERE retired_at IS NULL AND
         (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s)) ORDER BY created_at DESC LIMIT 30 OFFSET %s''',
@@ -84,13 +99,15 @@ def overview(db, q='', offset=0, *, review_page_progress=False):
     for row in rows:
         source = db.execute('SELECT * FROM sources WHERE id=%s', (row['id'],)).fetchone()
         version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (row['id'],)).fetchone()
-        items.append(source_row(db, source, version, review_page_progress=review_page_progress))
+        items.append(source_row(db, source, version, review_page_progress=review_page_progress, processing_details=processing_details))
     total = db.execute('''SELECT count(*) AS n FROM sources s WHERE retired_at IS NULL AND
         (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s))''', (f'%{q}%', f'%{q}%')).fetchone()['n']
     now = iso(datetime.now(timezone.utc))
     paused = (db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused')
-    return {'schemaVersion': 2, 'observedAt': now, 'host': {'state': 'paused' if paused else 'busy' if any(item['processing'] for item in items) else 'idle',
+    busy = any(item['progress'].get('details', {}).get('current') for item in items) if processing_details else any(item['processing'] for item in items)
+    waiting = processing_details and any(item['processing'] for item in items)
+    return {'schemaVersion': 2, 'observedAt': now, 'host': {'state': 'paused' if paused else 'busy' if busy else 'unknown' if waiting else 'idle',
             'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': 5000}
 
 
@@ -122,7 +139,34 @@ def page_status_rows(db, version_id):
           AND (u.input->>'recipe'=ANY(%s) OR u.kind IN ('transcribe','render_web','image_regions'))
           AND u.kind IN ('extract','correct','verify','transcribe','render_web','image_regions')
           AND NOT coalesce(u.receipt ?| array['replacedByRecipe','replacedByPhotoRecipe'],false)
-        WHERE p.version_id=%s AND p.container_page_id IS NULL GROUP BY p.id''', (COMPATIBLE_RECIPES, version_id)).fetchall()
+        WHERE p.version_id=%s AND p.container_page_id IS NULL
+        AND (NOT EXISTS(SELECT 1 FROM versions v WHERE v.id=p.version_id AND v.web_recipe IS NOT NULL)
+             OR EXISTS(SELECT 1 FROM review_document_pages r WHERE r.page_id=p.id))
+        GROUP BY p.id''', (COMPATIBLE_RECIPES, version_id)).fetchall()
+
+
+def guidebook_projection(db,version_id,language=None):
+    documents=db.execute('SELECT * FROM review_documents WHERE version_id=%s ORDER BY language,created_at DESC',(version_id,)).fetchall()
+    languages=[r['language'] for r in db.execute('SELECT DISTINCT language FROM captured_documents WHERE version_id=%s ORDER BY language',(version_id,)).fetchall()]
+    selected=language if language in languages else 'pt' if 'pt' in languages else languages[0] if languages else None
+    states={str(p['id']):p for p in page_status_rows(db,version_id)}
+    editions=[]; chosen=None
+    for lang in languages:
+        document=next((d for d in documents if d['language']==lang),None)
+        if not document:
+            editions.append({'language':lang,'documentId':None,'revision':None,'constructed':False,'pages':None,'readyPages':0});continue
+        rows=db.execute('''SELECT r.*,p.title,p.image_blob,p.width,p.height FROM review_document_pages r JOIN pages p ON p.id=r.page_id
+            WHERE r.document_id=%s ORDER BY r.ordinal''',(document['id'],)).fetchall()
+        ready=sum(bool(states.get(str(r['page_id']),{}).get('checked')) and not states.get(str(r['page_id']),{}).get('pending',1) for r in rows)
+        editions.append({'language':lang,'documentId':str(document['id']),'revision':document['revision'],'constructed':document['complete'],
+                         'pages':len(rows) if document['complete'] else None,'readyPages':ready})
+        if lang==selected:
+            chosen={'id':str(document['id']),'revision':document['revision'],'constructed':document['complete'],
+                    'outline':document['outline'],'coverage':document['coverage'],
+                    'pages':[{'id':str(r['page_id']),'ordinal':r['ordinal'],'title':r['title'],'path':r['section']['path'],
+                              'role':r['section']['role'],'sourceBlocks':r['source_blocks'],
+                              'imageUrl':f"/api/workspace/v1/pages/{r['page_id']}/image"} for r in rows] if document['complete'] else []}
+    return {'schemaVersion':1,'sourceVersionId':str(version_id),'language':selected,'editions':editions,'document':chosen}
 
 
 def page_interpretations(db, version_id):
@@ -147,6 +191,9 @@ def document_subject_order(subjects, entities, pages):
         # Historical flat candidates may lack an entity/identity claim.
         if not citations:
             citations = [f['citation'] for f in subject['facts']]
+        edition_citations=[c for f in subject['facts'] for c in [f['citation'],*f.get('supportingCitations',[])]
+                           if c['pageId'] in f.get('reviewPageIds',[])]
+        if edition_citations:citations=edition_citations
         text_positions, visual_positions = [], []
         for cite in citations:
             page = pages.get(cite['pageId'])
@@ -156,14 +203,14 @@ def document_subject_order(subjects, entities, pages):
             if locator.get('evidenceKind') == 'visual':
                 region = locator.get('region')
                 if region:
-                    visual_positions.append((page['number'], region['y'], region['x']))
+                    visual_positions.append((page.get('reviewOrder',page['number']), region['y'], region['x']))
                 continue
             quote = normalize(cite['sourceText'])
             texts = [page['text'], *[layer['text'] for layer in (page.get('geometry') or {}).get('layers', [])]]
             offsets = [normalize(text).find(quote) for text in texts] if quote else []
             offsets = [offset for offset in offsets if offset >= 0]
             if offsets:
-                text_positions.append((page['number'], min(offsets), 0))
+                text_positions.append((page.get('reviewOrder',page['number']), min(offsets), 0))
         # Never sort an unfound quote at -1, or use a UUID as reading order.
         anchor = min(text_positions or visual_positions or [(float('inf'), 0, 0)])
         label = subject.get('sourceLabel') or subject['name']
@@ -192,7 +239,7 @@ def document_subject_order(subjects, entities, pages):
     return ordered
 
 
-def workspace(db, source_id, version_id=None):
+def workspace(db, source_id, version_id=None, *, language=None, guidebook=False):
     source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
     if not source:
         return None
@@ -204,19 +251,43 @@ def workspace(db, source_id, version_id=None):
     interpretations = page_interpretations(db, version['id'])
     subjects = OrderedDict()
     facts = fact_rows(db, version['id'])
+    book=guidebook_projection(db,version['id'],language) if guidebook and version.get('web_recipe') else None
+    book_pages={p['id']:p for p in ((book or {}).get('document') or {}).get('pages',[])}
+    support={}
+    if book:
+        for row in db.execute('SELECT e.* FROM fact_evidence e JOIN facts f ON f.id=e.fact_id WHERE f.version_id=%s AND NOT f.superseded',(version['id'],)).fetchall():
+            support.setdefault(str(row['fact_id']),[]).append(row['citation'])
+        facts=[f for f in facts if str(f['page_id']) in book_pages or any(c['pageId'] in book_pages for c in support.get(str(f['id']),[]))]
     entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
     cited_ids = {str(fact['page_id']) for fact in facts}
     cited_ids.update(c['pageId'] for fact in facts for c in fact['citation']['locator'].get('contextCitations', []))
-    cited_ids.update(e['citation']['pageId'] for e in entities.values())
-    pages = db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence FROM pages WHERE version_id=%s OR id=ANY(%s::uuid[]) ORDER BY number',
-                       (version['id'], list(cited_ids))).fetchall()
+    cited_ids.update(c['pageId'] for fact in facts for c in support.get(str(fact['id']),[]))
+    needed={f['subject_key'] for f in facts}
+    pending=list(needed)
+    while pending:
+        parent=entities.get(pending.pop(),{}).get('parent_key')
+        if parent and parent not in needed:needed.add(parent);pending.append(parent)
+    cited_ids.update(entities[key]['citation']['pageId'] for key in needed if key in entities)
+    pages = db.execute('''SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence
+        FROM pages WHERE (%s AND version_id=%s) OR id=ANY(%s::uuid[]) ORDER BY number''',
+        (not bool(book),version['id'],list(cited_ids|set(book_pages)))).fetchall()
     missing_containers={p['container_page_id'] for p in pages if p['container_page_id']} - {p['id'] for p in pages}
     if missing_containers:
         pages+=db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence FROM pages WHERE id=ANY(%s::uuid[])',
                           (list(missing_containers),)).fetchall()
         pages.sort(key=lambda p:p['number'])
     by_id = {str(page['id']): page for page in pages}
+    if book:
+        pages=[p for p in pages if str(p['id']) in book_pages or str(p['id']) in cited_ids]
+        metadata={str(r['page_id']):r for r in db.execute('''SELECT r.page_id,r.ordinal,r.section,d.language
+            FROM review_document_pages r JOIN review_documents d ON d.id=r.document_id WHERE d.version_id=%s''',(version['id'],)).fetchall()}
+        for p in pages:
+            if str(p['id']) in metadata:
+                m=metadata[str(p['id'])];p.update(reviewOrder=m['ordinal'],language=m['language'],role=m['section']['role'])
     for fact in facts:
+        extra=support.get(str(fact['id']),[])
+        citations=[fact['citation'],*extra]
+        review_ids=[c['pageId'] for c in citations if c['pageId'] in book_pages] if book else []
         key = fact['subject_key']
         subject = subjects.setdefault(key, {'key': key, 'kind': fact['subject_kind'], 'name': fact['entity_name'] or fact['subject_name'],
                                            'section': fact['subject_kind'], 'facts': [], 'ready': True, 'waitingReason': None})
@@ -226,10 +297,11 @@ def workspace(db, source_id, version_id=None):
                     'factSha256': fact['approved_fact_sha256'], 'evidenceSha256': fact['approved_evidence_sha256'], 'kind': 'fact_decision'} if fact['decision'] == 'approved' else None
         subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
+                                **({'reviewPageIds':list(dict.fromkeys(review_ids))} if book else {}),
                                 'sourceLocations': [locate(cite, by_id[cite['pageId']]) for cite in
-                                    [fact['citation'], *fact['citation']['locator'].get('contextCitations', [])]
-                                    if cite['pageId'] in by_id and (cite is fact['citation'] or fact['field'] == 'parent')],
-                                'supportingCitations': fact['citation']['locator'].get('contextCitations', []),
+                                    [*citations, *fact['citation']['locator'].get('contextCitations', [])]
+                                    if cite['pageId'] in by_id and (cite in citations or fact['field'] == 'parent')],
+                                'supportingCitations': [*extra,*fact['citation']['locator'].get('contextCitations', [])],
                                 'reviewerUserId': str(fact['actor_id']) if fact['actor_id'] else None, 'approval': approval,
                                 'removed': fact['removed'], 'verificationNote': fact['verification_note'], 'uncertain': fact['uncertain'],
                                 'ready': fact['ready'] and version['sha256'] is not None})
@@ -256,16 +328,21 @@ def workspace(db, source_id, version_id=None):
     if source['kind'] == 'web':
         groups = {str(page['id']): {'key': str(page['id']), 'title': page['title'], 'pageIds': [str(page['id'])], 'order': page['number']}
                   for page in pages if page['container_page_id'] is None}
+        if book:
+            groups={p['id']:{'key':p['id'],'title':f"{p['ordinal']} · {p['title']}",'pageIds':[p['id']],'order':p['ordinal']}
+                    for p in book_pages.values()}
         for subject in ordered_subjects:
             locations = sorted(subject['facts'], key=lambda fact: fact['citation']['pageNumber'])
             if not locations:
                 continue
             origin=by_id[locations[0]['citation']['pageId']]
             subject['groupKey'] = str(origin['container_page_id'] or origin['id'])
-            group = groups[subject['groupKey']]
+            group = groups.get(subject['groupKey'])
+            if group is None:continue
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     return {**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
-            'runId': str(version['id']), 'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in facts]),
+            'runId': str(version['id']), **({'guidebook':book} if guidebook and book else {}),
+            'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in fact_rows(db,version['id'])]),
             'columns': [{'letter': column_letter(i), 'field': name, **({'label': source_labels[name]} if name in source_labels else {})}
                         for i, name in enumerate(fields)],
             'subjects': ordered_subjects, 'context': [], **({'reviewGroups': list(groups.values())} if groups else {}),
@@ -273,6 +350,7 @@ def workspace(db, source_id, version_id=None):
                        'imageUrl': f"/api/workspace/v1/pages/{page['id']}/image" if page['image_blob'] else None,
                        'sourceUrl': page['url'], 'width': page['width'], 'height': page['height'],
                        'presentation': (page['geometry'] or {}).get('presentation'),
+                       **({k:page[k] for k in ('reviewOrder','language','role')} if 'reviewOrder' in page else {}),
                        **({'interpretation': interpretations[str(page['id'])]} if str(page['id']) in interpretations else {})} for page in pages],
             'versions': [{'documentId': str(row['id']), 'capturedAt': iso(row['captured_at']), 'current': row['current'],
                           'approvedFacts': db.execute("SELECT count(*) AS n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND d.decision='approved'", (row['id'],)).fetchone()['n']} for row in versions],

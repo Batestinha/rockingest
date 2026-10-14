@@ -1,7 +1,15 @@
-# Source-only release. Each named context is an existing retained runtime/toolchain
-# supplied by OCI digest in the release receipt. Dependency changes require a full
-# build with the role's original Dockerfile instead.
-FROM rockingest-engine-runtime AS engine
+# Each runtime/toolchain context is supplied by OCI digest in the release receipt.
+# Reconcile the complete dependency lock before copying application code.
+FROM rockingest-engine-runtime AS engine-dependencies
+USER 0:0
+RUN apt-get update && apt-get install -y --no-install-recommends chromium && rm -rf /var/lib/apt/lists/*
+COPY engine/requirements.txt /app/requirements.txt
+RUN python -m pip install --no-cache-dir -r /app/requirements.txt
+USER 62005:62005
+
+FROM engine-dependencies AS engine
+ARG RELEASE_COMMIT
+ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
 COPY engine /app/engine
 COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
 

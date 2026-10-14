@@ -1,0 +1,243 @@
+import io
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image
+
+from rockingest_engine import blobs, web_inventory, web_documents
+from climbing_web_capture.visual_evidence import render_pages
+from dbos import DBOS
+from psycopg.types.json import Jsonb
+from rockingest_engine import intake, workflows, views, semantics
+from rockingest_engine.db import APP, connect, database_url, migrate, uid, canonical, add_unit, schedule_next
+
+
+class InventoryTests(unittest.TestCase):
+    def test_hidden_gallery_and_table_columns_survive(self):
+        source=b'''<html lang="pt"><body><main><h1>Welcome</h1><h2>Moedinhas</h2>
+        <div><img src="/a.png"><div aria-hidden="true"><img src="/b.png"></div></div>
+        <table><thead><tr><th>#</th><th>Route</th><th>Hazard</th></tr></thead><tbody>
+        <tr><td>1</td><td>Unknown</td><td>Loose rock</td></tr>
+        <tr><td>1</td><td>Unknown</td><td>Loose rock</td></tr></tbody></table>
+        <p>History and access.</p></main><nav>Menu</nav></body></html>'''
+        result=web_inventory.inventory(source,'https://example.org/',original_sha='a'*64)
+        self.assertEqual(result['language'],'pt')
+        self.assertEqual(result['coverage']['imagePlacements'],2)
+        self.assertEqual(result['coverage']['tableRows'],2)
+        self.assertEqual(len([b for b in result['blocks'] if b['kind']=='row']),2,
+                         'Identical-looking entries are not evidence of duplicate identities')
+        self.assertIn('Loose rock',' '.join(b['text'] for b in result['blocks']))
+        self.assertIn('History and access.',' '.join(b['text'] for b in result['blocks']))
+        self.assertNotIn('Menu',' '.join(b['text'] for b in result['blocks']))
+
+    def test_plan_cannot_drop_or_duplicate_content(self):
+        content=web_inventory.inventory(b'<h1>Welcome</h1><p>Access</p>','https://example.org/',original_sha='a'*64)
+        self.assertTrue(web_documents.validate_plan({'groups':[{'role':'welcome','path':[],'blocks':['1']}]},content))
+        self.assertTrue(web_documents.validate_plan({'groups':[{'role':'welcome','path':[],'blocks':['1','1','2']}]},content))
+        self.assertTrue(web_documents.validate_plan({'groups':[{'role':'climbing','path':[],'blocks':['1','2']}]},content))
+        self.assertEqual(web_documents.validate_plan({'groups':[{'role':'welcome','path':[],'blocks':['1','2']}]},content),[])
+
+    def test_state_provenance_and_language_alternatives(self):
+        source=b'<html lang="en"><head><link rel="alternate" hreflang="pt" href="/"/><link rel="next" href="?page=2"/></head><body><table><tr data-capture-state-sha="abc" data-capture-row="7"><td>8</td><td>Route</td></tr></table></body></html>'
+        result=web_inventory.inventory(source,'https://example.org/en/',original_sha='a'*64)
+        self.assertEqual(result['blocks'][0]['stateSha256'],'abc')
+        self.assertEqual(result['blocks'][0]['stateRow'],7)
+        self.assertEqual(result['nextLinks'],['https://example.org/en/?page=2'])
+        self.assertEqual(result['alternates'][0]['url'],'https://example.org/')
+
+
+class PaginationTests(unittest.TestCase):
+    def test_print_pages_have_independent_coordinates_and_complete_images(self):
+        image=Image.new('RGB',(900,1300),'#d0d8e0');out=io.BytesIO();image.save(out,format='PNG');data=out.getvalue()
+        sha=blobs.put(data)
+        assets=[SimpleNamespace(url=f'https://example.org/{i}.png',final_url=f'https://example.org/{i}.png',
+            sha256=sha,storage_path=blobs.path(sha),media_type='image/png',size_bytes=len(data)) for i in range(3)]
+        markup='<html><body><header data-generated="true">Generated navigation</header>'+''.join(
+            f'<article data-source-block="block-{i}"><p>Evidence {i}</p><img src="{asset.url}"></article>' for i,asset in enumerate(assets))+'</body></html>'
+        normalized=blobs.put(markup.encode())
+        pages=render_pages(SimpleNamespace(normalized_storage_path=blobs.path(normalized),normalized_sha256=normalized,relevant_assets=assets))
+        self.assertGreaterEqual(len(pages),3)
+        self.assertEqual(sum(len(layout['images']) for _,layout in pages),3)
+        self.assertEqual({s['blockId'] for _,layout in pages for s in layout['segments']},{'block-0','block-1','block-2'})
+        for png,layout in pages:
+            with Image.open(io.BytesIO(png)) as actual:self.assertEqual(actual.size,(1200,1700))
+            for fragment in [*layout['segments'],*layout['images']]:
+                b=fragment['boundingBox'];self.assertGreaterEqual(b['y'],0);self.assertLessEqual(b['y']+b['height'],1.00001)
+            self.assertNotIn('Generated navigation',' '.join(s['text'] for s in layout['segments']))
+
+
+class BrowserCaptureTests(unittest.TestCase):
+    def test_portuguese_pagination_is_enumerated_and_pdf_responses_are_choices(self):
+        from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+        from threading import Thread
+        from rockingest_engine.browser_capture import capture_document
+        import hashlib
+        pdf=b'%PDF-test-body-must-not-be-evidence'
+        markup='''<html lang="pt"><body><main><section><table><thead><tr><th>Name</th></tr></thead>
+          <tbody><tr><td>First</td></tr></tbody></table><span id="counter">Página 1 de 3</span>
+          <button aria-label="Próxima" data-testid="page-next">Next</button></section>
+          <a href="/guide.pdf">Choose PDF</a></main><script>
+          fetch('/opaque').catch(()=>{});let i=0;
+          document.querySelector('button').onclick=()=>{i++;document.querySelector('td').textContent=['First','Second','Third'][i];
+            document.querySelector('#counter').textContent=`Página ${i+1} de 3`;if(i===2)document.querySelector('button').disabled=true;};
+          </script></body></html>'''.encode()
+        requests=[]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def do_GET(self):
+                requests.append(self.path);data=pdf if self.path=='/opaque' else markup
+                self.send_response(200);self.send_header('Content-Type','application/pdf' if self.path=='/opaque' else 'text/html; charset=utf-8')
+                self.send_header('Content-Length',str(len(data)));self.end_headers()
+                try:self.wfile.write(data)
+                except BrokenPipeError:pass
+        server=ThreadingHTTPServer(('127.0.0.1',0),Handler);worker=Thread(target=server.serve_forever,daemon=True);worker.start()
+        url=f'http://127.0.0.1:{server.server_port}/'
+        try:
+            with patch('rockingest_engine.capture.public_url',side_effect=lambda url:url):
+                rendered,coverage,pdfs=capture_document(url,markup)
+            self.assertEqual(coverage['tables'][0]['rows'],3)
+            self.assertEqual(coverage['tables'][0]['pages'],3)
+            self.assertEqual(coverage['tables'][0]['declaredPages'],3)
+            self.assertIn(b'Third',rendered)
+            self.assertIn(url+'opaque',pdfs)
+            self.assertNotIn('/guide.pdf',requests)
+            self.assertFalse(blobs.path(hashlib.sha256(pdf).hexdigest()).exists())
+        finally:server.shutdown();server.server_close();worker.join(timeout=2)
+
+
+class GuidebookLifecycleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        DBOS(config={'name':APP,'system_database_url':database_url(),'application_version':'engine-v1',
+                     'executor_id':'guidebook-tests','sys_db_pool_size':4,'max_executor_threads':4})
+        DBOS.listen_queues([]);DBOS.launch();migrate()
+        for queue in ('control','capture','extract','delivery'):DBOS.register_queue(queue,worker_concurrency=1,global_concurrency=1)
+
+    @classmethod
+    def tearDownClass(cls):DBOS.destroy()
+
+    def test_two_editions_require_verified_order_and_complete_layout_before_extraction(self):
+        root='https://guide-'+uid()+'.example.org/'
+        actor='11f039ef-2578-436c-8794-9ce3ce8d2657'
+        with connect() as db:
+            source=intake.accept(db,actor,'web:'+root+':website','web','Guide',url=root,scope='website',web_recipe=web_inventory.RECIPE)
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE version_id=%s AND kind='discover_web'",(version['id'],))
+            # Deliberately construct climb captures before the welcome captures.
+            for path,language in [('boulder','pt'),('en/boulder','en'),('','pt'),('en','en')]:
+                unit_id=add_unit(db,version['id'],'capture',root+path,{'url':root+path})
+                unit=db.execute('SELECT * FROM units WHERE id=%s',(unit_id,)).fetchone()
+                markup=f'<html lang="{language}"><body><main><h1>{"Moedinhas" if "boulder" in path else "Welcome"}</h1><p>Access and history.</p></main></body></html>'.encode()
+                result=web_documents.capture_page({'url':root+path,'blob':blobs.put(markup)})
+                workflows.commit_result(db,unit,source,version,result)
+                if path=='boulder':
+                    alias_blob=blobs.put(markup+b'<!-- distinct immutable redirect response -->')
+                    alias_id=add_unit(db,version['id'],'capture',root+'alias',{'url':root+'alias'})
+                    alias=db.execute('SELECT * FROM units WHERE id=%s',(alias_id,)).fetchone()
+                    workflows.commit_result(db,alias,source,version,
+                        web_documents.capture_page({'url':root+path,'blob':alias_blob}))
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='extract'",(version['id'],)).fetchone())
+        # These are deterministic provider fixtures, never production agent output.
+        repaired=False;rendered_once=False
+        for _ in range(50):
+            with connect() as db:
+                unit=db.execute("SELECT * FROM units WHERE version_id=%s AND receipt IS NULL AND kind=ANY(%s) ORDER BY ordinal LIMIT 1",
+                    (version['id'],web_documents.DOCUMENT_KINDS)).fetchone()
+            if not unit:break
+            if unit['kind']=='plan_web':
+                with connect() as db:
+                    doc=db.execute('SELECT * FROM captured_documents WHERE id=%s',(unit['input']['captureId'],)).fetchone()
+                import json
+                content=json.loads(blobs.read(doc['inventory_blob']))
+                climb='boulder' in content['url']
+                keys=[b['key'] for b in content['blocks']]
+                if not repaired:keys=keys[:-1];repaired=True
+                output={'groups':[{'role':'climbing' if climb else 'welcome','path':['Moedinhas'] if climb else [],'blocks':keys}]}
+            elif unit['kind']=='outline_web':
+                output={'groups':[{k:g[k] for k in ('key','role','path')} for g in sorted(unit['input']['groups'],key=lambda g:g['role']!='welcome')]}
+            else:output={'accepted':True,'issues':[]}
+            with patch('rockingest_engine.provider.invoke',return_value={'output':output,'provider':{'fixture':True}}):
+                result=workflows.perform(unit,source,version)
+                if unit['kind']=='render_document' and not rendered_once:
+                    replay=workflows.perform(unit,source,version)
+                    self.assertEqual([p['image_blob'] for p in result['pages']],[p['image_blob'] for p in replay['pages']])
+                    rendered_once=True
+            with connect() as db:
+                workflows.commit_result(db,unit,source,version,result)
+        else:self.fail('The fixture pipeline did not finish construction')
+        with connect() as db:
+            current=db.execute('SELECT * FROM versions WHERE id=%s',(version['id'],)).fetchone()
+            self.assertIsNone(current['complete_at'],'Document construction alone must not imply completed ingestion')
+            self.assertIsNotNone(current['original_blob'])
+            import io,zipfile
+            with zipfile.ZipFile(io.BytesIO(blobs.read(current['original_blob']))) as archive:
+                self.assertEqual(archive.read('sha256/'+alias_blob),blobs.read(alias_blob))
+            for language in ('pt','en'):
+                book=views.guidebook_projection(db,version['id'],language)
+                self.assertTrue(book['document']['constructed'])
+                pages=book['document']['pages']
+                self.assertEqual([p['ordinal'] for p in pages],list(range(1,len(pages)+1)))
+                self.assertEqual(pages[0]['role'],'welcome')
+                self.assertEqual(pages[-1]['path'],['Moedinhas'])
+                self.assertEqual(book['document']['coverage']['renderedBlocks'],4)
+            progress=views.source_row(db,source,current,processing_details=True)['progress']
+            self.assertEqual(progress['capture']['pages'],4)
+            self.assertEqual(progress['verification']['completed'],0)
+            self.assertFalse(progress['automatedComplete'])
+            self.assertEqual(len(views.workspace(db,source['id'],language='pt',guidebook=True)['reviewGroups']),2)
+            self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='plan_web' AND input ? 'issues'",(version['id'],)).fetchone())
+            self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='extract' AND receipt IS NULL",(version['id'],)).fetchone())
+            self.assertFalse(db.execute('SELECT 1 FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',(version['id'],)).fetchone())
+            original=None
+            for language in ('pt','en'):
+                book=views.guidebook_projection(db,version['id'],language)
+                page=db.execute('SELECT * FROM pages WHERE id=%s',(book['document']['pages'][0]['id'],)).fetchone()
+                identifier=add_unit(db,version['id'],'verify','shared-fixture:'+language,
+                    {'pageId':str(page['id']),'recipe':semantics.RECIPE,'webEvidence':page['web_evidence']['manifestSha256']})
+                unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                raw={'entities':[{'ref':'area','kind':'area','name':'Welcome','label':'','parentRef':None,
+                    'citation':{'pageNumber':page['number'],'quote':'Welcome'},'facts':[
+                        {'field':'history','sourceField':'','value':'Access and history.','pageNumber':page['number'],
+                         'quote':'Access and history.','uncertain':False,'note':''}]}]}
+                compiled=semantics.compile_graph(raw,page,identifier)
+                workflows.commit_result(db,unit,source,current,{**compiled,'assessment':{'accepted':True,'issues':[]},'provider':{'fixture':True}})
+                facts=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='history' AND NOT superseded",(version['id'],)).fetchall()
+                self.assertEqual(len(facts),1,'Identical checked evidence in another language shares the same fact')
+                if original:self.assertEqual((facts[0]['id'],facts[0]['fact_sha256'],facts[0]['citation']),original)
+                else:original=(facts[0]['id'],facts[0]['fact_sha256'],facts[0]['citation'])
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM fact_evidence WHERE fact_id=%s',(original[0],)).fetchone()['n'],1)
+            # Export the isolated fixture for read-only browser qualification.
+            import base64,json
+            from pathlib import Path
+            for language in ('pt','en'):
+                workspace=views.workspace(db,source['id'],language=language,guidebook=True)
+                history=next(f for s in workspace['subjects'] for f in s['facts'] if f['field']=='history')
+                self.assertEqual(history['factSha256'],original[1])
+                self.assertEqual(len(history['reviewPageIds']),1)
+                for p in workspace['pages']:
+                    image=db.execute('SELECT image_blob FROM pages WHERE id=%s',(p['id'],)).fetchone()['image_blob']
+                    p['imageUrl']='data:image/png;base64,'+base64.b64encode(blobs.read(image)).decode()
+                Path('/tmp/guidebook-workspace-'+language+'.json').write_text(json.dumps(workspace))
+
+    def test_forward_upgrade_retains_originals_and_pdf_choices_and_enqueues_itself(self):
+        actor='11f039ef-2578-436c-8794-9ce3ce8d2657';host='forward-'+uid()+'.example.org'
+        with connect() as db:
+            source=intake.accept(db,actor,'web:'+uid(),'web','Legacy',url='https://www.'+host+'/en/boulder',scope='website')
+            old=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            unit=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'",(old['id'],)).fetchone()
+            blob=blobs.put(b'<html lang="en"><body>Captured original</body></html>')
+            workflows.register_page(db,unit,{'blob':blob,'text':'Captured original','title':'Boulder','url':source['url']})
+            workflows.pdf_link(db,source['id'],old['id'],'https://'+host+'/guide.pdf','Guide',source['url'])
+            web_documents.upgrade(db,source['id']);web_documents.upgrade(db,source['id'])
+            new=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            self.assertNotEqual(new['id'],old['id']);self.assertEqual(new['number'],old['number']+1)
+            changed=db.execute('SELECT * FROM sources WHERE id=%s',(source['id'],)).fetchone()
+            self.assertEqual(changed['url'],'https://'+host+'/');self.assertIn(source['url'],changed['url_aliases'])
+            self.assertEqual(db.execute('SELECT blob FROM pages WHERE version_id=%s',(old['id'],)).fetchone()['blob'],blob)
+            self.assertEqual(db.execute('SELECT decision FROM discovered_pdfs WHERE source_id=%s',(source['id'],)).fetchone()['decision'],'pending')
+            self.assertFalse(db.execute('SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL',(old['id'],)).fetchone())
+            self.assertTrue(db.execute('SELECT 1 FROM units WHERE version_id=%s AND workflow_id IS NOT NULL',(new['id'],)).fetchone())
+            self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND input->>'reuseBlob'=%s",(new['id'],blob)).fetchone())
+            duplicate=intake.accept(db,actor,'web:'+changed['url']+':website','web','Again',url=changed['url'],scope='website',web_recipe=web_inventory.RECIPE)
+            self.assertEqual(duplicate['id'],source['id'])

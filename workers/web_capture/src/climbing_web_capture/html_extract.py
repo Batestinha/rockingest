@@ -92,8 +92,8 @@ NOISE_SELECTORS = (
     "form",
     "[role='navigation']",
     "[role='search']",
-    "[aria-hidden='true']",
-    "[hidden]",
+    # Hidden carousel slides and collapsed sections are source content. Their
+    # visibility is an interaction state, not permission to discard evidence.
 )
 
 

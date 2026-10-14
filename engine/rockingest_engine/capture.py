@@ -164,7 +164,7 @@ def html_page(data, url):
     # These are components of the constructed page, not independent documents.
     assets = [{'url': target, 'title': 'Captured image', 'referrer': url, 'componentOnly': True}
               for target in displayed]
-    return {'title': title[:500], 'text': extracted.normalized_text, 'links': sorted(set(links)), 'pdfs': pdfs, 'assets': assets}
+    return {'title': title[:500], 'text': extracted.normalized_text, 'links': list(dict.fromkeys(links)), 'pdfs': pdfs, 'assets': assets}
 
 
 DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -225,8 +225,9 @@ def file_info(blob, media):
 def render_page(blob, media, number, *, recognize_text=True):
     layers = []
     regions = None
+    ocr_performed = False
     if media == DOCX:
-        return {'text': docx_pages(blob)[0][number - 1]}
+        return {'text': docx_pages(blob)[0][number - 1], 'textPreparation': {'ocrPerformed': False}}
     if media == 'application/pdf':
         with pdfium.PdfDocument(str(blobs.path(blob))) as document:
             with closing(document[number - 1]) as page:
@@ -252,11 +253,15 @@ def render_page(blob, media, number, *, recognize_text=True):
     if recognize_text and len(text.strip()) < 40:
         # A blank page is valid evidence. Nonblank images without readable OCR
         # receive a durable vision transcription before extraction.
-        layer = locations.ocr(image_blob, image.width, image.height)
+        from .timing import phase
+        with phase('ocr'):
+            layer = locations.ocr(image_blob, image.width, image.height)
+        ocr_performed = True
         layers.append(layer)
         text = layer['text'] if len(layer['text'].strip()) > len(text.strip()) else text
     blank = max(ImageStat.Stat(image.convert('L').resize((256, 256))).stddev) < 1.0
     return {'text': text, 'image_blob': image_blob,
             'geometry': {**locations.geometry(layers, image_blob), **({'imageRegions': regions} if regions is not None else {})},
             'width': image.width, 'height': image.height, 'blank': blank,
+            'textPreparation': {'ocrPerformed': ocr_performed},
             'needs_transcription': recognize_text and not blank and len(text.strip()) < 12}

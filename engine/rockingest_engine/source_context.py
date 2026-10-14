@@ -32,6 +32,21 @@ def website_context(db, page):
     geography merely because its extract starts below the site navigation.
     Names here select evidence only; agents still determine all relationships.
     """
+    document=db.execute('SELECT document_id,section,ordinal FROM review_document_pages WHERE page_id=%s',(page['id'],)).fetchone()
+    if document:
+        pages=db.execute('''SELECT p.id,p.version_id,p.number,p.text,p.title,p.url,p.sha256,p.image_blob,
+            jsonb_build_object('manifestSha256',p.web_evidence->>'manifestSha256') AS web_evidence,
+            jsonb_build_object('layers',jsonb_build_array(jsonb_build_object('text',p.text))) AS geometry
+            FROM review_document_pages r JOIN pages p ON p.id=r.page_id
+            WHERE r.document_id=%s AND p.id<>%s
+            ORDER BY CASE WHEN r.section->'path'=%s THEN 0 WHEN r.section->>'role'='welcome' THEN 1 ELSE 2 END,
+                     abs(r.ordinal-%s) LIMIT 80''',
+            (document['document_id'],page['id'],Jsonb(document['section']['path']),document['ordinal'])).fetchall()
+        selected=[];budget=48000
+        for other in pages:
+            size=len(semantics.evidence_text(other))
+            if size<=budget:selected.append(snapshot(other));budget-=size
+        return selected
     pages = db.execute('''SELECT p.* FROM pages p WHERE p.version_id=%s AND p.id<>%s
         AND p.container_page_id IS NULL AND p.web_evidence IS NOT NULL AND p.geometry ? 'layers'
         ORDER BY p.number LIMIT 100''', (page['version_id'], page['id'])).fetchall()

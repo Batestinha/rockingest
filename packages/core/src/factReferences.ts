@@ -36,11 +36,12 @@ export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:str
       // Keep its membership explicit instead of flattening it back into assets.
       return [...workspace.reviewGroups].sort((a,b)=>a.order-b.order).map(group=>{
         const ids=new Set(group.pageIds);
-        const pageSubjects=workspace.subjects.map(subject=>({...subject,facts:subject.facts.filter(fact=>ids.has(fact.citation.pageId))}));
+        const pageSubjects=workspace.subjects.map(subject=>({...subject,facts:subject.facts.filter(fact=>
+          (fact.reviewPageIds??[fact.citation.pageId]).some(id=>ids.has(id)))}));
         const subjects=withSubjectAncestors(pageSubjects.filter(subject=>subject.facts.length>0),pageSubjects);
-        const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>fact.supportingCitations?.map(cite=>cite.pageId)??[]));
+        const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>[fact.citation.pageId,...fact.supportingCitations?.map(cite=>cite.pageId)??[]]));
         return {key:group.key,title:group.title,pageIds:[...new Set([...group.pageIds,...context])],
-          pageNumbers:group.pageIds.map(id=>workspace.pages.find(p=>p.id===id)?.pageNumber).filter((n):n is number=>n!==undefined),subjects};
+          pageNumbers:group.pageIds.map(id=>{const p=workspace.pages.find(p=>p.id===id);return p?.reviewOrder??p?.pageNumber;}).filter((n):n is number=>n!==undefined),subjects};
       });
     }
     // An overview can refer to climbs detailed much later in the guide. Keep

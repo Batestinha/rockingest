@@ -19,6 +19,11 @@ def pdf_link(db, source_id, version_id, url, label, referrer):
 
 
 def interpret_page(db, page):
+    from .web_inventory import RECIPE as WEB_RECIPE
+    web_version=db.execute('SELECT web_recipe FROM versions WHERE id=%s',(page['version_id'],)).fetchone()
+    if web_version.get('web_recipe')==WEB_RECIPE and not db.execute('''SELECT 1 FROM review_document_pages p
+        JOIN review_documents d ON d.id=p.document_id WHERE p.page_id=%s AND d.complete''',(page['id'],)).fetchone():
+        return
     original = db.execute('SELECT kind,input FROM units WHERE id=%s', (page['unit_id'],)).fetchone()
     if page.get('container_page_id') or (original['kind']=='asset' and original['input'].get('componentOnly')):
         return
@@ -50,13 +55,15 @@ def interpret_page(db, page):
         context = website_context(db, page)
     evidence_text=semantics.evidence_text(page)
     maximum = 6000 if len(evidence_text) > 9000 else 12000
-    if original['kind']=='capture':
+    if original['kind'] in ('capture','document_page'):
         from bs4 import BeautifulSoup
         document = BeautifulSoup(blobs.read(web['normalizedHtmlSha256'] if web else page['blob']), 'html.parser')
         structure = '\n'.join(node.get_text(' | ', strip=True) for node in document.select('h1,h2,h3,h4,h5,h6,tr'))[:60000]
         if document.select_one('tr'):
             maximum = 2500  # Dense table rows produce more structured output than prose.
     segments = [(offset, text, None) for offset, text in extract.segments(evidence_text, maximum)]
+    if web and not segments and not web['imageRegions']:
+        segments=[(0,'',None)]  # Independently check an empty/link-only page too.
     if page.get('image_blob') and len(page['text'].strip()) < 120 and not page.get('web_evidence'):
         # Sparse native text often means a topo/map embedded as a raster image.
         # Bounded visual bands avoid truncating dense maps into a single output.
@@ -130,7 +137,7 @@ def register_page(db, unit, result):
                (page_id, unit['version_id'], unit['id'], number, result.get('url'), result.get('title', f'Page {number}'),
                 result['text'], result['blob'], result.get('image_blob') or result['blob'], result.get('image_blob'), result.get('width'), result.get('height'),
                 Jsonb(result['geometry']) if result.get('geometry') else None))
-    if unit['kind']=='capture':
+    if unit['kind']=='capture' and not result.get('inventoryBlob'):
         from .web_evidence import schedule
         schedule(db, db.execute('SELECT * FROM pages WHERE id=%s', (page_id,)).fetchone())
     elif unit['kind']=='asset' and (unit['input'].get('componentOnly') or unit['input'].get('referrer')):
@@ -202,11 +209,23 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind=='discover_web':
+        from .web_documents import discover
+        return discover(data['url'])
+    if kind in ('plan_web','verify_web_plan','outline_web','verify_web_outline','render_document'):
+        from .web_documents import perform_plan, perform_outline, render
+        with connect() as db:
+            handler=render if kind=='render_document' else perform_outline if kind in ('outline_web','verify_web_outline') else perform_plan
+            return handler(db,unit)
     if kind in ('capture', 'download'):
-        result = capture.fetch(data['url'], pdf_consent=kind == 'download')
+        result = {'url':data['url'],'blob':data['reuseBlob'],'media':'text/html'} if data.get('reuseBlob') else capture.fetch(data['url'], pdf_consent=kind == 'download')
         if 'data' in result:
             result['blob'] = blobs.put(result.pop('data'))
-            if kind == 'capture':
+        if result.get('blob') and kind=='capture':
+            if version.get('web_recipe'):
+                from .web_documents import capture_page
+                result=capture_page(result)
+            else:
                 result.update(capture.html_page(blobs.read(result['blob']), result['url']))
         return result
     if kind == 'file':
@@ -231,7 +250,12 @@ def perform(unit, source, version):
             with closing(document[page['number']-1]) as pdf_page:
                 return {'imageRegions':locations.image_regions(pdf_page)}
     if kind == 'asset':
-        result = {'blob': data['blob'], 'media': data['media']} if data.get('blob') else capture.fetch(data['url'], image_only=True)
+        if data.get('reuseBlob'):
+            from PIL import Image
+            with Image.open(blobs.path(data['reuseBlob'])) as image: media=Image.MIME[image.format]
+            result={'blob':data['reuseBlob'],'media':media}
+        else:
+            result = {'blob': data['blob'], 'media': data['media']} if data.get('blob') else capture.fetch(data['url'], image_only=True)
         if 'data' in result:
             result['blob'] = blobs.put(result.pop('data'))
         if 'blob' not in result:
@@ -393,19 +417,41 @@ def schedule_repair(db, unit, data, issues):
 
 def commit_result(db, unit, source, version, result):
     kind, version_id = unit['kind'], unit['version_id']
-    if kind == 'capture':
+    if kind=='discover_web':
+        for url in result['links']:
+            if capture.in_scope(url,source['url'],source['scope']):
+                if capture.pdf_url(url):pdf_link(db,source['id'],version_id,url,url,source['url'])
+                else:add_unit(db,version_id,'capture',url,{'url':url,'referrer':source['url']})
+    elif kind in ('plan_web','verify_web_plan','outline_web','verify_web_outline'):
+        from .web_documents import commit_plan
+        commit_plan(db,unit,result)
+    elif kind=='render_document':
+        from .web_documents import commit_render
+        commit_render(db,unit,result)
+    elif kind == 'capture':
         if result.get('pdf'):
             pdf_link(db, source['id'], version_id, result['pdf'], unit['input'].get('label', result['pdf']),
                      unit['input'].get('referrer', unit['input']['url']))
         elif result.get('blob'):
-            register_page(db, unit, result)
+            duplicate=None
+            if result.get('inventoryBlob'):
+                from .web_documents import content_fingerprint
+                duplicate=db.execute('''SELECT c.id FROM captured_documents c WHERE c.version_id=%s AND c.language=%s
+                    AND c.metadata->>'url'=%s AND c.metadata->>'contentSha256'=%s LIMIT 1''',
+                    (version_id,result['inventory']['language'],result['url'],content_fingerprint(result['inventory']))).fetchone()
+            page_id=str(duplicate['id']) if duplicate else register_page(db, unit, result)
+            if duplicate:result['aliasOfCaptureId']=page_id
+            if result.get('inventoryBlob'):
+                from .web_documents import register_capture
+                register_capture(db,unit,page_id,result)
             for link in result['pdfs']:
                 pdf_link(db, source['id'], version_id, link['url'], link['label'], link['referrer'])
             for url in result['links']:
                 if capture.pdf_url(url):
                     pdf_link(db, source['id'], version_id, url, url, result['url'])
                 elif capture.in_scope(url, source['url'], source['scope']):
-                    add_unit(db, version_id, 'capture', url, {'url': url, 'referrer': result['url']})
+                    if not db.execute('SELECT 1 FROM pages WHERE version_id=%s AND url=%s',(version_id,url)).fetchone():
+                        add_unit(db, version_id, 'capture', url, {'url': url, 'referrer': result['url']})
             for asset in result.get('assets', []):
                 add_unit(db, version_id, 'asset', asset['url'], {**asset, 'componentOnly': True})
             count = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind='capture'", (version_id,)).fetchone()['n']
@@ -467,6 +513,16 @@ def commit_result(db, unit, source, version, result):
                 (entity['key'], version_id, entity['kind'], entity['name'], entity['label'], entity['parent_key'],
                  Jsonb(entity['path']), Jsonb(entity['citation'])))
         for fact in result.get('facts', []):
+            if version.get('web_recipe') and fact['field'] not in ('topo_line','map_position','visual_description'):
+                shared=db.execute('''SELECT id FROM facts WHERE version_id=%s AND subject_key=%s
+                    AND field=%s AND value=%s AND uncertain=%s AND ready AND NOT superseded AND NOT removed
+                    ORDER BY created_at,id LIMIT 1''',
+                    (version_id,fact['subject_key'],fact['field'],Jsonb(fact['value']),fact['uncertain'])).fetchone()
+                if shared:
+                    db.execute('''INSERT INTO fact_evidence(fact_id,page_id,unit_id,citation,evidence_sha256)
+                        VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+                        (shared['id'],fact['page_id'],unit['id'],Jsonb(fact['citation']),fact['evidence_sha256']))
+                    continue
             if unit['input'].get('visualBounds') and fact['field'] in ('name','parent','source_label') and db.execute('''
                 SELECT 1 FROM facts WHERE version_id=%s AND subject_key=%s AND field=%s AND value=%s
                 AND ready AND NOT superseded LIMIT 1''',
@@ -494,7 +550,7 @@ def commit_result(db, unit, source, version, result):
         if 'facts' in result and unit['input'].get('feedbackId'):
             db.execute("UPDATE feedback SET state='ready_for_review',summary='Source meaning, relationships and evidence checked; resulting facts are ready for review.' WHERE id=%s",
                        (unit['input']['feedbackId'],))
-    receipt = {key: value for key, value in result.items() if key not in ('text', 'facts', 'entities', 'links', 'pdfs', 'split', 'assets', 'geometry')}
+    receipt = {key: value for key, value in result.items() if key not in ('text', 'facts', 'entities', 'links', 'pdfs', 'split', 'assets', 'geometry','inventory','pages')}
     if unit['input'].get('resolvedContextPages'):
         receipt.update(resolvedContextPages=unit['input']['resolvedContextPages'],
                        resolvedContextSha256=unit['input']['resolvedContextSha256'])
@@ -512,7 +568,11 @@ def commit_result(db, unit, source, version, result):
         # The manifest is the immutable source binding; raw pages/assets remain
         # individually addressable by their content hash.
         manifest = canonical(sorted([{'url': row['url'], 'sha256': row['sha256'], 'original': row['blob'], 'image': row['image_blob']} for row in rows], key=lambda row: (row['url'] or '', row['sha256'])))
-        sha = blobs.bundle(manifest, [sha for row in rows for sha in (row['blob'], row['image_blob']) if sha])
+        hashes=[sha for row in rows for sha in (row['blob'],row['image_blob']) if sha]
+        if version.get('web_recipe'):
+            from .web_documents import source_manifest
+            manifest,hashes=source_manifest(db,version_id,rows)
+        sha = blobs.bundle(manifest, hashes)
         db.execute("UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip' WHERE id=%s", (sha, sha, version_id))
     if current['capture_closed']:
         latest = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
@@ -543,7 +603,9 @@ def attempt_unit(unit_id, attempt):
         from .source_context import bind_cited_context
         with connect() as db:
             unit = bind_cited_context(db, unit)
-        result = perform(unit, source, version)
+        from .timing import execution
+        with execution(unit):
+            result = perform(unit, source, version)
         # Simulate a death after durable blob creation and before the receipt.
         if os.environ.get('ENGINE_FAILPOINT') == 'before_receipt':
             os._exit(91)
@@ -565,10 +627,14 @@ def attempt_unit(unit_id, attempt):
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
             from .recovery import COMPLEXITY_ERRORS
-            if code in COMPLEXITY_ERRORS and split_visual_work(db, locked, code):
+            from .web_documents import recover_render
+            if recover_render(db,locked,code):
+                schedule_next(db,unit['version_id'])
+                return {'subdivided':True}
+            if code in COMPLEXITY_ERRORS and 'pageId' in locked['input'] and split_visual_work(db, locked, code):
                 schedule_next(db, unit['version_id'])
                 return {'subdivided': True}
-            if code in COMPLEXITY_ERRORS and split_text_work(db, locked, code):
+            if code in COMPLEXITY_ERRORS and 'pageId' in locked['input'] and split_text_work(db, locked, code):
                 schedule_next(db, unit['version_id'])
                 return {'subdivided': True}
             key = f'retry:{unit_id}:{attempt + 1}'
@@ -619,6 +685,9 @@ def monitor_once(source_id, number):
             version_id = stable_id(source_id, 'version', number)
             db.execute('UPDATE versions SET current=false WHERE source_id=%s AND current', (source_id,))
             db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,%s)', (version_id, source_id, number))
+            if source['kind']=='web' and current.get('web_recipe'):
+                db.execute('UPDATE versions SET web_recipe=%s WHERE id=%s',(current['web_recipe'],version_id))
+                if source['scope']=='website':add_unit(db,version_id,'discover_web',source['url'],{'url':source['url']})
             add_unit(db, version_id, 'capture' if source['kind'] == 'web' else 'download', source['url'], {'url': source['url']})
             schedule_next(db, version_id)
         next_number = number + 1 if current['complete_at'] else number
@@ -662,6 +731,8 @@ def recover_interpretations(db):
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
+        from .web_documents import upgrade
+        upgrade(db)
         from .source_context import refresh
         refresh(db)
         recover_interpretations(db)
@@ -669,7 +740,7 @@ def maintain_once():
         from .web_evidence import schedule as schedule_web
         web_pages=db.execute('''SELECT p.* FROM pages p JOIN units capture ON capture.id=p.unit_id
             JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id
-            WHERE v.current AND s.retired_at IS NULL AND capture.kind='capture' AND p.web_evidence IS NULL
+            WHERE v.current AND v.web_recipe IS NULL AND s.retired_at IS NULL AND capture.kind='capture' AND p.web_evidence IS NULL
             AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=p.version_id AND u.kind='render_web' AND u.input_key=p.id::text)
             ORDER BY p.number LIMIT 20 FOR UPDATE OF p SKIP LOCKED''').fetchall()
         for page in web_pages:
@@ -705,6 +776,7 @@ def maintain_once():
         legacy = db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id JOIN units capture ON capture.id=p.unit_id
             JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
             AND p.container_page_id IS NULL AND (capture.kind<>'capture' OR p.web_evidence IS NOT NULL)
+            AND (v.web_recipe IS NULL OR EXISTS(SELECT 1 FROM review_document_pages r WHERE r.page_id=p.id))
             AND NOT (s.kind='web' AND capture.kind='asset' AND capture.input ? 'referrer')
             AND (v.media_type IS DISTINCT FROM 'application/pdf' OR v.capture_closed)
             AND (p.text<>'' OR p.image_blob IS NOT NULL) AND

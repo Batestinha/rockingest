@@ -84,6 +84,7 @@ export const FactApprovalSchema=z.object({id:z.string().uuid(),actorUserId:z.str
 export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:FactValueSchema,
   factSha256:z.string().regex(/^[a-f0-9]{64}$/u),citation:FactCitationSchema,
   supportingCitations:z.array(FactCitationSchema).max(500).optional(),
+  reviewPageIds:z.array(z.string().uuid()).optional(),
   alternatives:z.array(z.object({value:FactValueSchema,citation:FactCitationSchema}).strict()).max(100).optional(),
   decision:z.enum(['pending','approved','rejected','corrected']),reviewerUserId:z.string().uuid().nullable(),
   approval:FactApprovalSchema.nullable(),removed:z.boolean().default(false),verificationNote:z.string().nullable().default(null),
@@ -102,7 +103,17 @@ export const PagePresentationSchema=z.object({version:z.literal('review-page-pre
   regions:z.array(z.object({box:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().positive().max(1),height:z.number().positive().max(1)}).strict(),
     rotation:z.union([z.literal(0),z.literal(90),z.literal(180),z.literal(270)]),textHeight:z.number().positive().finite()}).strict()).max(1024)
 }).strict();
+export const ReviewDocumentSchema=z.object({schemaVersion:z.literal(1),sourceVersionId:z.string().uuid(),language:z.string().nullable(),
+  editions:z.array(z.object({language:z.string(),documentId:z.string().uuid().nullable(),revision:z.string().nullable(),
+    constructed:z.boolean(),pages:z.number().int().nonnegative().nullable(),readyPages:z.number().int().nonnegative()}).strict()),
+  document:z.object({id:z.string().uuid(),revision:z.string(),constructed:z.boolean(),coverage:z.record(z.unknown()),
+    outline:z.array(z.object({path:z.array(z.string()),role:z.string(),blocks:z.array(z.string().uuid())}).strict()),
+    pages:z.array(z.object({id:z.string().uuid(),ordinal:z.number().int().positive(),title:z.string(),path:z.array(z.string()),
+      role:z.string(),sourceBlocks:z.array(z.string().uuid()),imageUrl:z.string()}).strict())}).strict().nullable()
+}).strict();
+export type ReviewDocument=z.infer<typeof ReviewDocumentSchema>;
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
+  guidebook:ReviewDocumentSchema.optional(),
   runId:z.string().uuid().nullable(),displayName:z.string(),status:z.enum(['ready_for_review','processing','approved']),
   activity:z.string(),processing:z.boolean(),pendingFacts:z.number().int(),nextCheckAt:z.string().datetime({offset:true}).nullable(),
   reviewRevision:z.string().optional(),columns:z.array(z.object({letter:z.string(),field:z.string(),label:z.string().optional()}).strict()).optional(),
@@ -135,7 +146,33 @@ export const SourceOverviewSchema=z.object({items:z.array(z.object({sourceId:z.s
   processing:z.boolean(),nextCheckAt:z.string().datetime({offset:true}).nullable(),lastApprovedAt:z.string().datetime({offset:true}).nullable()}).strict()),
   total:z.number().int(),pollAfterMs:z.number().int()}).strict();
 const PageCountSchema=z.object({completed:z.number().int().nonnegative(),total:z.number().int().nonnegative().nullable()}).strict();
+const ProcessingStageKeySchema=z.enum(['ocr','conversion','capture','extraction','verification','correction']);
+const ProcessingTimingSchema=z.object({startedAt:z.string().datetime({offset:true}).nullable(),
+  elapsedSeconds:z.number().int().nonnegative().nullable(),activeSeconds:z.number().int().nonnegative().nullable(),
+  activeCoverage:z.enum(['recorded','partial','unavailable'])}).strict();
+export const ProcessingDetailsSchema=z.object({observedAt:z.string().datetime({offset:true}),
+  stages:z.array(PageCountSchema.extend({key:ProcessingStageKeySchema,state:z.enum(['pending','running','complete','not_needed','unrecorded']),
+    timing:ProcessingTimingSchema,unrecordedPages:z.number().int().nonnegative().optional()})),
+  current:z.array(z.object({stage:ProcessingStageKeySchema,pageId:z.string().uuid().nullable(),pageNumber:z.number().int().nullable(),
+    attempt:z.number().int().positive(),elapsedSeconds:z.number().int().nonnegative()}).strict()),
+  verificationAttempts:z.number().int().nonnegative(),correctionAttempts:z.number().int().nonnegative(),
+  reviewTiming:ProcessingTimingSchema,totalTiming:ProcessingTimingSchema,fullyProcessedPages:z.number().int().nonnegative()}).strict();
+export const ProcessingHistorySchema=z.object({documentId:z.string().uuid(),total:z.number().int().nonnegative(),items:z.array(z.object({
+  id:z.string(),stage:z.enum(['ocr','conversion','capture','extraction','verification','correction','patch']),attempt:z.number().int().positive(),
+  pageId:z.string().uuid().nullable(),pageNumber:z.number().int().nullable(),startedAt:z.string().datetime({offset:true}).nullable(),
+  finishedAt:z.string().datetime({offset:true}).nullable(),elapsedSeconds:z.number().int().nonnegative().nullable(),
+  activeSeconds:z.number().int().nonnegative().nullable(),
+  outcome:z.enum(['deployed','replaced','rejected','accepted','failed','completed','in_progress','awaiting_worker']),
+  issues:z.array(z.string()),model:z.string().nullable(),hasChanges:z.boolean(),summary:z.string().nullable(),commit:z.string().nullable()
+}).strict())}).strict();
+export const ProcessingChangesSchema=z.object({items:z.array(z.object({subject:z.string(),field:z.string(),before:z.unknown(),after:z.unknown()}).strict()),
+  amendment:z.unknown().nullable(),available:z.boolean()}).strict();
+export type ProcessingDetails=z.infer<typeof ProcessingDetailsSchema>;
+export type ProcessingHistory=z.infer<typeof ProcessingHistorySchema>;
+export type ProcessingChanges=z.infer<typeof ProcessingChangesSchema>;
 export const SourceProgressSchema=z.object({
+  website:ReviewDocumentSchema.optional(),
+  details:ProcessingDetailsSchema.optional(),
   workflow:z.object({runId:z.string().uuid(),state:z.enum(['active','suspended','completed','superseded']),
     discoveryClosed:z.boolean(),acceptedAt:z.string().datetime({offset:true}),startedAt:z.string().datetime({offset:true}),
     completedAt:z.string().datetime({offset:true}).nullable(),remainingTasks:z.number().int().nonnegative(),

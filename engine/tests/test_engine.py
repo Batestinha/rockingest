@@ -101,6 +101,12 @@ class PersistenceTests(unittest.TestCase):
         for queue in ('control', 'capture', 'extract', 'delivery'):
             DBOS.register_queue(queue, worker_concurrency=1, global_concurrency=1)
 
+    def setUp(self):
+        # These fixtures exercise the historical capture recipe. Forward migration
+        # is qualified independently by the guidebook integration tests.
+        patcher=patch('rockingest_engine.web_documents.upgrade')
+        patcher.start();self.addCleanup(patcher.stop)
+
     @classmethod
     def tearDownClass(cls):
         DBOS.destroy()

@@ -83,6 +83,29 @@ def render_bytes(page) -> tuple[bytes, dict]:
                       'imageSha256': hashlib.sha256(data).hexdigest()}
 
 
+def render_pages(page):
+    """Emit real print pages; the legacy concatenated representation stays readable."""
+    data, layout = render_bytes(page)
+    result = []
+    with Image.open(io.BytesIO(data)) as source:
+        for top in range(0, source.height, 1700):
+            height = min(1700, source.height-top)
+            output = io.BytesIO()
+            source.crop((0,top,source.width,top+height)).save(output,format='PNG')
+            def fragments(values):
+                selected=[]
+                for item in values:
+                    box=item['boundingBox']; y=box['y']*layout['height']; bottom=y+box['height']*layout['height']
+                    if bottom<=top or y>=top+height: continue
+                    selected.append({**item,'boundingBox':{**box,'y':(max(y,top)-top)/height,
+                        'height':(min(bottom,top+height)-max(y,top))/height}})
+                return selected
+            result.append((output.getvalue(),{'width':source.width,'height':height,
+                'segments':fragments(layout['segments']),'images':fragments(layout['images']),
+                'blocks':fragments(layout.get('blocks',[]))}))
+    return result
+
+
 def rendered_locations(html, document, width: int, height: int) -> dict:
     """Read actual layout rectangles from the pinned WeasyPrint 70 renderer.
 
@@ -101,13 +124,27 @@ def rendered_locations(html, document, width: int, height: int) -> dict:
             part = f'{tag}:nth-of-type({counts[tag]})'
             visit(child, f'{path} > {part}' if path else part)
     visit(html.etree_element, '')
-    segments, images = [], []
+    segments, images, blocks = [], [], []
+    parents = {child: parent for parent in html.etree_element.iter() for child in parent}
+    def provenance(element):
+        block = None
+        while element is not None:
+            if element.get('data-generated') == 'true': return None, True
+            block = block or element.get('data-source-block')
+            element = parents.get(element)
+        return block, False
     top = 0
     for page in document.pages:
         for box in page._page_box.descendants():
             element = getattr(box, 'element', None)
+            block_id, generated = provenance(element) if element is not None else (None,False)
+            if element is not None and element.get('data-source-block') and type(box).__name__=='BlockBox':
+                blocks.append({'blockId':element.get('data-source-block'),'boundingBox':{
+                    'x':max(0,box.position_x)/width,'y':(top+max(0,box.position_y))/height,
+                    'width':min(box.width,width)/width,'height':min(box.height,page.height-max(0,box.position_y))/height}})
+            if generated: continue
             if getattr(element, 'tag', None) == 'img' and type(box).__name__.endswith('ReplacedBox'):
-                images.append({'url': element.get('src'), 'boundingBox': {
+                images.append({'url': element.get('src'), 'blockId': block_id, 'boundingBox': {
                     'x': box.position_x/width, 'y': (top+box.position_y)/height,
                     'width': box.width/width, 'height': box.height/height}})
             text = getattr(box, 'text', None)
@@ -119,13 +156,13 @@ def rendered_locations(html, document, width: int, height: int) -> dict:
             bottom = min(page.height, box.position_y + box.height)
             if right <= left or bottom <= y:
                 continue
-            segments.append({'domPath': path, 'text': text, 'boundingBox': {
+            segments.append({'domPath': path, 'text': text, 'blockId': block_id, 'boundingBox': {
                 'x': left/width, 'y': (top+y)/height,
                 'width': (right-left)/width, 'height': (bottom-y)/height}})
             if len(segments) > 8192:
                 raise ValueError('Captured HTML location count exceeded bounds')
         top += page.height
-    return {'width': width, 'height': height, 'segments': segments, 'images': images}
+    return {'width': width, 'height': height, 'segments': segments, 'images': images, 'blocks':blocks}
 
 
 def main() -> None:
@@ -146,6 +183,11 @@ def main() -> None:
       @page {size:1200px 1700px;margin:32px;} body {font-family:DejaVu Sans;font-size:16px;}
       table {border-collapse:collapse;} th,td {border:1px solid #bbb;padding:5px;}
       img {max-width:100%;height:auto;} pre {white-space:pre-wrap;}
+      article {margin:0 0 18px;} article img {max-height:1500px;object-fit:contain;}
+      h1,h2,h3,h4,h5,h6 {break-after:avoid;} tr,figure {break-inside:avoid;}
+      dl {display:grid;grid-template-columns:minmax(100px,24%) 1fr;gap:4px 12px;break-inside:avoid;}
+      dt {font-weight:bold;} dd {margin:0;overflow-wrap:anywhere;} thead {display:table-header-group;}
+      header {font-size:14px;color:#555;margin-bottom:16px;} a {overflow-wrap:anywhere;}
     ''')])
     if not 1<=len(document.pages)<=10:raise ValueError('Rendered HTML exceeds page bound')
     document.write_pdf(root/'source.pdf')

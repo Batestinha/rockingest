@@ -14,12 +14,13 @@ def main():
     os.umask(0o007)
     worker = '--worker' in sys.argv
     queues = os.environ.get('ENGINE_QUEUES', 'control' if not worker else 'capture').split(',')
+    # Recovered workflows must not race schema DDL on the same tables.
+    migrate()
     DBOS(config={'name': APP, 'system_database_url': database_url(), 'application_version': 'engine-v1',
                  'executor_id': os.environ.get('ENGINE_EXECUTOR_ID', 'engine-control'),
                  'sys_db_pool_size': 8, 'max_executor_threads': 8, 'enable_otlp': False})
     DBOS.listen_queues(queues)
     DBOS.launch()
-    migrate()
     DBOS.register_queue('control', worker_concurrency=3, global_concurrency=3)
     DBOS.register_queue('capture', worker_concurrency=1, global_concurrency=1)
     DBOS.register_queue('extract', worker_concurrency=1, global_concurrency=1)

@@ -11,6 +11,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
+SCHEMA_VERSION = 7
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -42,6 +43,11 @@ def connect():
 
 def migrate():
     with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(hashtext('rockingest-engine-schema'))")
+        if db.execute("SELECT to_regclass('engine_schema') AS name").fetchone()['name']:
+            installed = db.execute('SELECT max(version) AS version FROM engine_schema').fetchone()['version']
+            if installed is not None and installed >= SCHEMA_VERSION:
+                return
         db.execute(Path(__file__).with_name('schema.sql').read_text())
 
 
@@ -66,8 +72,10 @@ def schedule_next(db, version_id):
     # A source contributes at most one eligible unit to each resource queue.
     # The next unit joins its tail after the previous receipt has committed.
     db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
-    for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset', 'locate', 'render_web','image_regions']),
-                         ('extract', ['extract', 'correct', 'verify', 'transcribe'])]:
+    from .web_documents import prepare
+    document_complete=prepare(db,version_id)
+    for queue, kinds in [('capture', ['capture', 'file', 'download', 'page', 'asset', 'locate', 'render_web','image_regions','discover_web','render_document']),
+                         ('extract', ['extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
                          AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',
@@ -95,13 +103,15 @@ def schedule_next(db, version_id):
     from .source_context import pending_refresh
     remaining += pending_refresh(db, version_id)
     from .semantics import COMPATIBLE_RECIPES
+    remaining += int(document_complete is False)
     remaining += db.execute("""SELECT count(*) AS n FROM pages WHERE version_id=%s
         AND (text<>'' OR image_blob IS NOT NULL)
         AND container_page_id IS NULL
+        AND (%s OR EXISTS(SELECT 1 FROM review_document_pages d WHERE d.page_id=pages.id))
         AND (interpretation_recipe IS NULL OR NOT (interpretation_recipe=ANY(%s)))""",
-                            (version_id, COMPATIBLE_RECIPES)).fetchone()['n']
+                            (version_id, document_complete is None, COMPATIBLE_RECIPES)).fetchone()['n']
     capture_remaining = db.execute("SELECT count(*) AS n FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL",
-                                   (version_id, ['capture', 'file', 'download', 'page', 'asset', 'render_web'])).fetchone()['n']
+                                   (version_id, ['capture', 'file', 'download', 'page', 'asset', 'render_web','discover_web'])).fetchone()['n']
     db.execute('''UPDATE versions SET capture_closed=%s,
                  complete_at=CASE WHEN %s=0 THEN COALESCE(complete_at,now()) ELSE NULL END,
                  updated_at=now() WHERE id=%s''', (capture_remaining == 0, remaining, version_id))

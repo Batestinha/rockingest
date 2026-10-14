@@ -66,28 +66,57 @@ def state():
 
 
 @app.get('/sources-overview/v2')
-def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False):
+def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False):
     with connect() as db:
-        return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress)
+        return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress, processing_details=processingDetails)
 
 
-@app.get('/sources/{source_id}/facts')
-def facts(source_id: UUID, documentId: UUID | None = None):
+@app.get('/sources/{source_id}/processing-history')
+def processing_history(source_id: UUID, documentId: UUID | None = None, offset: int = 0, category: str = 'all'):
+    from .processing import history
     with connect() as db:
-        result = views.workspace(db, source_id, documentId)
+        result = history(db, source_id, documentId, max(0, offset), category)
         if result is None:
             intake.fail('source_not_found', 404)
         return result
+
+
+@app.get('/sources/{source_id}/processing-history/{entry_id}')
+def processing_changes(source_id: UUID, entry_id: UUID):
+    from .processing import changes
+    with connect() as db:
+        result = changes(db, source_id, entry_id)
+        if result is None:
+            intake.fail('processing_entry_not_found', 404)
+        return result
+
+
+@app.get('/sources/{source_id}/facts')
+def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False):
+    with connect() as db:
+        result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook)
+        if result is None:
+            intake.fail('source_not_found', 404)
+        return result
+
+
+@app.get('/sources/{source_id}/review-document')
+def review_document(source_id: UUID, documentId: UUID | None = None, language: str | None = None):
+    with connect() as db:
+        version=db.execute('SELECT id FROM versions WHERE source_id=%s AND '+('id=%s' if documentId else 'current'),
+                           (source_id,documentId) if documentId else (source_id,)).fetchone()
+        if not version:intake.fail('source_not_found',404)
+        return views.guidebook_projection(db,version['id'],language)
 
 
 @app.get('/sources/{source_id}/captured')
 def captured(source_id: UUID, q: str = '', offset: int = 0):
     with connect() as db:
         rows = db.execute('''SELECT p.id,p.number,p.title,p.url,p.sha256,p.image_blob,p.captured_at,left(p.text,16000) AS text FROM pages p JOIN versions v ON v.id=p.version_id
-            WHERE v.source_id=%s AND v.current AND (p.text ILIKE %s OR p.title ILIKE %s)
+            WHERE v.source_id=%s AND v.current AND (v.web_recipe IS NULL OR EXISTS(SELECT 1 FROM captured_documents c WHERE c.id=p.id)) AND (p.text ILIKE %s OR p.title ILIKE %s)
             ORDER BY p.number LIMIT 30 OFFSET %s''', (source_id, f'%{q[:200]}%', f'%{q[:200]}%', max(0, offset))).fetchall()
         total = db.execute('''SELECT count(*) AS n FROM pages p JOIN versions v ON v.id=p.version_id
-            WHERE v.source_id=%s AND v.current AND (p.text ILIKE %s OR p.title ILIKE %s)''', (source_id, f'%{q[:200]}%', f'%{q[:200]}%')).fetchone()['n']
+            WHERE v.source_id=%s AND v.current AND (v.web_recipe IS NULL OR EXISTS(SELECT 1 FROM captured_documents c WHERE c.id=p.id)) AND (p.text ILIKE %s OR p.title ILIKE %s)''', (source_id, f'%{q[:200]}%', f'%{q[:200]}%')).fetchone()['n']
         return {'items': [{'id': str(row['id']), 'pageNumber': row['number'], 'title': row['title'],
                            'text': row['text'], 'sourceUrl': row['url'], 'sha256': row['sha256'],
                            'imageUrl': f"/api/workspace/v1/pages/{row['id']}/image" if row['image_blob'] else None,
@@ -131,6 +160,18 @@ def page_text(page_id: UUID):
                                                   'X-Content-Type-Options': 'nosniff'})
 
 
+@app.get('/pages/{page_id}/original')
+def captured_original(page_id: UUID):
+    with connect() as db:
+        row=db.execute('SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id WHERE p.id=%s AND s.kind=\'web\'',(page_id,)).fetchone()
+        if not row:intake.fail('original_not_found',404)
+        refs=(row['web_evidence'] or {}).get('sourceBlocks',[])
+        if refs:
+            row=db.execute('SELECT blob,id FROM pages WHERE id=%s',(refs[0]['captureId'],)).fetchone()
+        return FileResponse(blobs.path(row['blob']),media_type='text/plain',filename=f'captured-{row["id"]}.html',
+            headers={'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'})
+
+
 @app.patch('/sources/{source_id}/label')
 async def label(source_id: UUID, request: Request):
     body = await request.json()
@@ -153,9 +194,11 @@ async def web_source(request: Request):
     interval = body.get('checkIntervalMinutes', 43200)
     if scope not in ('page', 'section', 'website') or type(interval) is not int or not 5 <= interval <= 525600:
         intake.fail('invalid_monitoring_options', 400)
+    from .web_inventory import RECIPE, website_root
+    if scope=='website':url=website_root(url)
     with connect() as db:
         source = intake.accept(db, request.headers['x-engine-actor'], f'web:{url}:{scope}', 'web', body.get('displayName') or url,
-                               url=url, scope=scope, monitoring=interval)
+                               url=url, scope=scope, monitoring=interval, web_recipe=RECIPE)
     now = views.iso(source['created_at'])
     return {'webSource': {'id': str(source['id']), 'displayName': source['display_name'], 'startUrl': url,
                           'normalizedUrl': url, 'monitoringStatus': 'active', 'checkIntervalMinutes': interval,

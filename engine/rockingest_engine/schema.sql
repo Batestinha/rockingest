@@ -149,3 +149,53 @@ ALTER TABLE pages ADD COLUMN IF NOT EXISTS web_evidence jsonb;
 ALTER TABLE pages ADD COLUMN IF NOT EXISTS container_page_id uuid REFERENCES pages(id);
 CREATE INDEX IF NOT EXISTS pages_container ON pages(container_page_id);
 INSERT INTO engine_schema(version) VALUES(4) ON CONFLICT DO NOTHING;
+
+-- Worker heartbeats bound active time across interruption and durable recovery.
+-- These are execution records, not leases or a second scheduler.
+CREATE TABLE IF NOT EXISTS execution_spans (
+  id uuid PRIMARY KEY, unit_id uuid NOT NULL REFERENCES units(id), version_id uuid NOT NULL REFERENCES versions(id),
+  attempt integer NOT NULL, stage text NOT NULL CHECK(stage IN ('capture','ocr','conversion','extraction','verification','correction')),
+  revision text, started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  heartbeat_at timestamptz NOT NULL DEFAULT clock_timestamp(), finished_at timestamptz,
+  outcome text NOT NULL DEFAULT 'running' CHECK(outcome IN ('running','completed','failed'))
+);
+CREATE INDEX IF NOT EXISTS execution_spans_version ON execution_spans(version_id,started_at);
+CREATE INDEX IF NOT EXISTS execution_spans_unit ON execution_spans(unit_id,attempt);
+INSERT INTO engine_schema(version) VALUES(5) ON CONFLICT DO NOTHING;
+
+-- Website originals and generated document pages have separate identities.
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS web_recipe text;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS url_aliases jsonb NOT NULL DEFAULT '[]';
+CREATE TABLE IF NOT EXISTS captured_documents (
+  id uuid PRIMARY KEY REFERENCES pages(id), version_id uuid NOT NULL REFERENCES versions(id),
+  language text NOT NULL, inventory_blob text NOT NULL, coverage jsonb NOT NULL,
+  metadata jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS review_documents (
+  id uuid PRIMARY KEY, version_id uuid NOT NULL REFERENCES versions(id), language text NOT NULL,
+  recipe text NOT NULL, revision text NOT NULL, outline jsonb NOT NULL, coverage jsonb NOT NULL,
+  complete boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(version_id,language,revision)
+);
+CREATE TABLE IF NOT EXISTS review_document_pages (
+  document_id uuid NOT NULL REFERENCES review_documents(id), page_id uuid UNIQUE NOT NULL REFERENCES pages(id),
+  ordinal integer NOT NULL, section jsonb NOT NULL, source_blocks jsonb NOT NULL,
+  PRIMARY KEY(document_id,ordinal)
+);
+CREATE TABLE IF NOT EXISTS web_blocks (
+  id uuid PRIMARY KEY, document_id uuid NOT NULL REFERENCES captured_documents(id),
+  ordinal integer NOT NULL, block jsonb NOT NULL, UNIQUE(document_id,ordinal)
+);
+CREATE INDEX IF NOT EXISTS captured_documents_version ON captured_documents(version_id);
+INSERT INTO engine_schema(version) VALUES(6) ON CONFLICT DO NOTHING;
+
+-- Additional independently verified evidence never changes the exact primary
+-- payload already reviewed by a person. Identical facts can serve both editions.
+CREATE TABLE IF NOT EXISTS fact_evidence (
+  fact_id uuid NOT NULL REFERENCES facts(id), page_id uuid NOT NULL REFERENCES pages(id),
+  unit_id uuid NOT NULL REFERENCES units(id), citation jsonb NOT NULL,
+  evidence_sha256 text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(fact_id,evidence_sha256)
+);
+CREATE INDEX IF NOT EXISTS fact_evidence_page ON fact_evidence(page_id);
+INSERT INTO engine_schema(version) VALUES(7) ON CONFLICT DO NOTHING;

@@ -69,6 +69,7 @@ services:
   web-capture:
     profiles: [heavy]
     restart: "no"
+    pids_limit: 256
     image: "${ROCKINGEST_ENGINE_IMAGE}"
     entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]
     command: [--worker]

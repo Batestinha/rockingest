@@ -16,10 +16,13 @@ def fail(code, status=409):
 
 
 def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitoring=None,
-           original=None, media=None, parent=None, origin=None):
+           original=None, media=None, parent=None, origin=None, web_recipe=None):
     # Serialize duplicate concurrent intake before publishing any workflow.
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', (identity,))
     prior = db.execute('SELECT * FROM sources WHERE identity=%s', (identity,)).fetchone()
+    if not prior and kind=='web' and web_recipe:
+        prior=db.execute('SELECT * FROM sources WHERE kind=\'web\' AND scope=%s AND (url=%s OR url_aliases ? %s) ORDER BY created_at LIMIT 1',
+                         (scope,url,url)).fetchone()
     if prior:
         return prior
     source_id, version_id = uid(), uid()
@@ -28,6 +31,9 @@ def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitorin
         (source_id, identity, kind, name, url, scope, monitoring, actor, parent, origin)).fetchone()
     db.execute('''INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type)
         VALUES(%s,%s,1,%s,%s,%s)''', (version_id, source_id, original, original, media))
+    if web_recipe:
+        db.execute('UPDATE versions SET web_recipe=%s WHERE id=%s',(web_recipe,version_id))
+        if scope=='website':add_unit(db,version_id,'discover_web',url,{'url':url})
     if original:
         add_unit(db, version_id, 'file', 'original', {})
     else:

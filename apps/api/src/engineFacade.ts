@@ -11,8 +11,9 @@ import {evidenceHash} from './evidenceReviewStore.js';
 const UUID='[0-9a-fA-F-]{36}';
 const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['GET', /^\/(workspace-state|sources-overview\/v2|source-defaults)$/, 'read'],
-  ['GET', new RegExp(`^/sources/${UUID}/(facts|captured|pdf-links)$`), 'read'],
-  ['GET', new RegExp(`^/pages/${UUID}/(image|text)$`), 'read'],
+  ['GET', new RegExp(`^/sources/${UUID}/(facts|captured|pdf-links|processing-history|review-document)$`), 'read'],
+  ['GET', new RegExp(`^/sources/${UUID}/processing-history/${UUID}$`), 'read'],
+  ['GET', new RegExp(`^/pages/${UUID}/(image|text|original)$`), 'read'],
   ['GET', new RegExp(`^/uploads/${UUID}$`), 'operate'],
   ['POST', /^\/(web-sources|uploads)$/, 'operate'],
   ['POST', new RegExp(`^/uploads/${UUID}/complete$`), 'operate'],
@@ -91,6 +92,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         Buffer.isBuffer(body)?{'content-type':'application/octet-stream','x-upload-sha256':String(request.headers['x-upload-sha256']??'')}:{});
       reply.code(response.status).header('cache-control',response.headers.get('cache-control')??'no-store');
       reply.header('content-type',response.headers.get('content-type')??'application/json');
+      if(path.endsWith('/original'))reply.header('content-disposition',response.headers.get('content-disposition')??'attachment').header('x-content-type-options','nosniff');
       return response.body?reply.send(Readable.fromWeb(response.body as never)):reply.send();
     } catch(error) {
       if(error instanceof TopomareBrowserError)return reply.code(error.statusCode).send({error:error.code,message:error.message});
