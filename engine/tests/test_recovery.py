@@ -6,7 +6,7 @@ from unittest.mock import patch
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import blobs, provider, recovery, semantics, workflows
-from rockingest_engine.db import add_unit, canonical, connect, digest, uid
+from rockingest_engine.db import add_unit, canonical, connect, digest, uid, schedule_next
 import test_engine
 
 
@@ -87,6 +87,20 @@ class RecoveryPersistenceTests(unittest.TestCase):
     tearDownClass = classmethod(test_engine.PersistenceTests.tearDownClass.__func__)
     source = test_engine.PersistenceTests.source
     ready_fact = test_engine.PersistenceTests.ready_fact
+
+    def test_recovery_gets_a_prompt_turn_and_repeated_failure_cannot_starve_fresh_work(self):
+        source, fact = self.ready_fact()
+        with connect() as db:
+            data = {'pageId': str(fact['page_id'])}
+            fresh = add_unit(db, fact['version_id'], 'extract', uid(), data)
+            repeated = add_unit(db, fact['version_id'], 'correct', uid(), {**data, 'repairRound': 6})
+            scoped = add_unit(db, fact['version_id'], 'extract', uid(), {**data, 'textScope': {'start': 0, 'end': 10}})
+            adopted = add_unit(db, fact['version_id'], 'correct', 'recovery:'+uid(), {**data, 'repairRound': 9})
+            for expected in (adopted, scoped, fresh, repeated):
+                schedule_next(db, fact['version_id'])
+                active = db.execute('SELECT id FROM units WHERE version_id=%s AND receipt IS NULL AND workflow_id IS NOT NULL', (fact['version_id'],)).fetchall()
+                self.assertEqual([str(row['id']) for row in active], [expected])
+                db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (expected,))
 
     def test_quote_recovery_avoids_another_model_rewrite_but_still_requires_review(self):
         source, fact = self.ready_fact()

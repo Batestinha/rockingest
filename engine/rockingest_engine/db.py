@@ -78,8 +78,11 @@ def schedule_next(db, version_id):
                             AND (kind<>'render_web' OR NOT EXISTS(
                                 SELECT 1 FROM jsonb_array_elements(input->'assets') asset
                                 JOIN units component ON component.id=(asset->>'unitId')::uuid WHERE component.receipt IS NULL))
-                            ORDER BY CASE WHEN kind IN ('locate','image_regions','verify','correct') THEN 0
-                                WHEN input ? 'overviewPolicy' THEN 1 WHEN input->>'evidenceScope'='photo' THEN 2 ELSE 3 END,ordinal LIMIT 1''', (version_id, kinds)).fetchone()
+                            ORDER BY CASE WHEN kind IN ('locate','image_regions','verify') THEN 0
+                                WHEN kind='correct' AND input_key LIKE 'recovery:%%' THEN 0
+                                WHEN kind='correct' AND coalesce((input->>'repairRound')::int,0)>=3 THEN 3
+                                WHEN kind='correct' OR input ? 'overviewPolicy' OR input ? 'textScope' THEN 1
+                                WHEN input->>'evidenceScope'='photo' THEN 2 ELSE 3 END,ordinal LIMIT 1''', (version_id, kinds)).fetchone()
         if row:
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
