@@ -278,14 +278,19 @@ def perform(unit, source, version):
                 result.update(compiled)
             return result
         if kind == 'correct' and data.get('candidateBlob') and data.get('issues') and all(
-                issue.startswith('extraction_quote_not_in_evidence') for issue in data['issues']):
+                issue.startswith(('extraction_quote_not_in_evidence', 'extraction_context_page_missing')) for issue in data['issues']):
             import json
             try:
                 semantics.compile_graph(json.loads(blobs.read(data['candidateBlob'])), page, str(unit['id']),
                     data.get('context', []), overview=bool(data.get('overviewPolicy')))
                 return {'candidateBlob': data['candidateBlob'], 'evidenceRevalidated': True}
-            except (ValueError, __import__('jsonschema').ValidationError):
-                pass
+            except (ValueError, __import__('jsonschema').ValidationError) as error:
+                # Retrieval may clear the missing-page error but reveal a
+                # different evidence error. Give the correcting agent that
+                # current diagnostic instead of asking it to fix a cleared one.
+                issue = str(error) if isinstance(error, ValueError) else 'extraction_schema_invalid'
+                data = {**data, 'issues': [issue]}
+                unit = {**unit, 'input': data}
         if kind == 'correct' and data.get('visualBounds') and not data.get('targetIds'):
             import json
             previous = json.loads(blobs.read(data['candidateBlob']))
@@ -490,6 +495,9 @@ def commit_result(db, unit, source, version, result):
             db.execute("UPDATE feedback SET state='ready_for_review',summary='Source meaning, relationships and evidence checked; resulting facts are ready for review.' WHERE id=%s",
                        (unit['input']['feedbackId'],))
     receipt = {key: value for key, value in result.items() if key not in ('text', 'facts', 'entities', 'links', 'pdfs', 'split', 'assets', 'geometry')}
+    if unit['input'].get('resolvedContextPages'):
+        receipt.update(resolvedContextPages=unit['input']['resolvedContextPages'],
+                       resolvedContextSha256=unit['input']['resolvedContextSha256'])
     if result.get('geometry'):
         receipt['geometrySha256'] = digest(result['geometry'])
     if 'split' in result:
@@ -532,6 +540,9 @@ def attempt_unit(unit_id, attempt):
         if source['retired_at']:
             return {'retired': True}
     try:
+        from .source_context import bind_cited_context
+        with connect() as db:
+            unit = bind_cited_context(db, unit)
         result = perform(unit, source, version)
         # Simulate a death after durable blob creation and before the receipt.
         if os.environ.get('ENGINE_FAILPOINT') == 'before_receipt':

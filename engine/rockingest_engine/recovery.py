@@ -9,7 +9,7 @@ import jsonschema
 from .semantics import FIELD, SCHEMA, STRING, obj
 
 RECIPE = 'interpretation-recovery-v1'
-COMPLEXITY_ERRORS = ('agent_timeout', 'agent_incomplete_output', 'agent_output_too_large', 'agent_invalid_json')
+COMPLEXITY_ERRORS = ('agent_timeout', 'agent_incomplete_output', 'agent_output_too_large', 'agent_invalid_json', 'agent_context_too_large')
 AMENDMENT_SCHEMA = obj({
     'removeEntityRefs': {'type': 'array', 'items': STRING},
     'upsertEntities': SCHEMA['properties']['entities'],

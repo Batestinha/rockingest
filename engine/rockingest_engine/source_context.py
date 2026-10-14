@@ -5,11 +5,12 @@ subject name, parent, attribute or approval on behalf of an agent or reviewer.
 """
 from __future__ import annotations
 
+import json
 from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
 
-from . import semantics
+from . import blobs, semantics
 from .db import add_unit, audit, digest, schedule_next
 
 RECIPE = 'captured-source-context-v1'
@@ -57,6 +58,52 @@ def retire_unreviewed(db, unit_id):
         WHERE f.unit_id=%s AND NOT f.superseded AND NOT f.removed
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)
         RETURNING f.id''', (unit_id,)).fetchall()]
+
+
+def bind_cited_context(db, unit):
+    """Resolve candidate citations only within this immutable captured version.
+
+    Required evidence outranks optional neighbouring pages in the size budget.
+    This derives a prompt input without changing the stored unit, candidate or
+    source. It cannot make a claim ready: compilation and independent semantic
+    review still have to succeed with the actual retrieved evidence.
+    """
+    data = unit['input']
+    if not data.get('webEvidence') or not data.get('candidateBlob'):
+        return unit
+    raw = json.loads(blobs.read(data['candidateBlob']))
+    if not isinstance(raw, dict):
+        return unit
+    needed = set()
+    for key in ('entities', 'references'):
+        for item in raw.get(key, []) if isinstance(raw.get(key, []), list) else []:
+            cite = item.get('citation') if isinstance(item, dict) else None
+            number = cite.get('pageNumber') if isinstance(cite, dict) else None
+            if type(number) is int and number > 0:
+                needed.add(number)
+    target = db.execute('SELECT number FROM pages WHERE id=%s AND version_id=%s',
+                        (data['pageId'], unit['version_id'])).fetchone()
+    if target:
+        needed.discard(target['number'])
+    context = data.get('context', [])
+    missing = needed - {page['number'] for page in context}
+    if not missing:
+        return unit
+    captured = db.execute('''SELECT * FROM pages WHERE version_id=%s AND number=ANY(%s)
+        ORDER BY number''', (unit['version_id'], sorted(missing))).fetchall()
+    if not captured:
+        return unit  # The normal check rejects nonexistent citation pages.
+    required = [page for page in context if page['number'] in needed] + [snapshot(page) for page in captured]
+    size = sum(len(semantics.evidence_text(page)) for page in required)
+    if size > 120000:
+        raise RuntimeError('agent_context_too_large')
+    result = list(required)
+    for page in context:
+        if page['number'] not in needed and size + len(semantics.evidence_text(page)) <= 32000:
+            result.append(page)
+            size += len(semantics.evidence_text(page))
+    return {**unit, 'input': {**data, 'context': result,
+        'resolvedContextPages': [str(page['id']) for page in captured], 'resolvedContextSha256': digest(result)}}
 
 
 def pending_refresh(db, version_id):
@@ -121,6 +168,13 @@ def refresh(db):
         # proposals remain in history while each replacement scope is verified.
         if unit['receipt'] is not None:
             data.pop('targetIds', None)
+        try:
+            data = bind_cited_context(db, {**unit, 'input': data})['input']
+        except RuntimeError as error:
+            if str(error) != 'agent_context_too_large':
+                raise
+            # The queued attempt owns subdivision. A large candidate must not
+            # prevent maintenance of unrelated sources.
         child = add_unit(db, unit['version_id'], unit['kind'], f"context:{unit['id']}:{RECIPE}", data)
         retired = retire_unreviewed(db, unit['id'])
         if unit['receipt'] is None:

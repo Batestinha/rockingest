@@ -172,6 +172,76 @@ class PersistenceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'source_text_pending'):
                 workflows.perform(unit, source, version)
 
+    def test_missing_cited_context_is_retrieved_before_reusing_and_reviewing_candidate(self):
+        source, fact = self.ready_fact()
+        raw = interpretation()
+        raw['entities'][0]['parentRef'] = 'area'
+        raw['entities'].insert(0, {'ref': 'area', 'kind': 'area', 'name': 'Example Valley', 'label': '',
+            'parentRef': None, 'citation': {'pageNumber': 2, 'quote': 'Example Valley', 'region': None}, 'facts': []})
+        candidate = blobs.put(canonical(raw))
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
+            context_id = uid()
+            captured = add_unit(db, fact['version_id'], 'page', 'context-page', {})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (captured,))
+            db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+                VALUES(%s,%s,%s,2,'Area','Example Valley',%s,%s)''',
+                (context_id, fact['version_id'], captured, 'a'*64, 'a'*64))
+            optional = {'number': 3, 'text': 'x'*32000}
+            data = {'pageId': str(page['id']), 'webEvidence': page['web_evidence']['manifestSha256'],
+                'candidateBlob': candidate, 'context': [optional], 'evidenceScope': 'text',
+                'sourceContextRecipe': 'captured-source-context-v1', 'issues': ['extraction_context_page_missing']}
+            identifier = add_unit(db, fact['version_id'], 'correct', 'missing-context', data)
+        with patch('rockingest_engine.semantics.request', side_effect=AssertionError('retrieving evidence does not require rewriting facts')):
+            workflows.attempt_unit(identifier, 0)
+        with connect() as db:
+            original = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(original['input'], data, 'stored input is immutable')
+            self.assertEqual(original['receipt']['resolvedContextPages'], [context_id])
+            self.assertTrue(original['receipt']['evidenceRevalidated'])
+            verifier = db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s", (identifier,)).fetchone()
+            self.assertEqual([p['number'] for p in verifier['input']['context']], [2], 'required page outranks optional context in the budget')
+            self.assertEqual(verifier['input']['candidateBlob'], candidate)
+            self.assertIsNone(db.execute('SELECT 1 FROM facts WHERE unit_id=%s', (identifier,)).fetchone())
+        with patch('rockingest_engine.semantics.review', return_value={'output': {
+                'accepted': False, 'issues': ['The exact quote does not establish physical containment.']}, 'provider': {'fixture': True}}) as reviewer:
+            workflows.attempt_unit(str(verifier['id']), 0)
+        reviewer.assert_called_once()
+        with connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM facts WHERE unit_id=%s', (verifier['id'],)).fetchone())
+
+    def test_context_resolution_cannot_read_a_citation_from_another_source_version(self):
+        from rockingest_engine.source_context import bind_cited_context
+        source, fact = self.ready_fact()
+        other, foreign = self.ready_fact()
+        with connect() as db:
+            db.execute('UPDATE pages SET number=900 WHERE id=%s', (foreign['page_id'],))
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
+            raw = interpretation()
+            raw['entities'][0]['citation']['pageNumber'] = 900
+            unit = {'id': uid(), 'version_id': fact['version_id'], 'input': {'pageId': str(page['id']),
+                'webEvidence': page['web_evidence']['manifestSha256'], 'context': [], 'candidateBlob': blobs.put(canonical(raw))}}
+            self.assertEqual(bind_cited_context(db, unit), unit)
+            with self.assertRaisesRegex(ValueError, 'extraction_context_page_missing'):
+                semantics.compile_graph(raw, page, unit['id'])
+
+    def test_technical_recovery_feeds_the_current_evidence_error_to_the_agent(self):
+        source, fact = self.ready_fact()
+        invalid = interpretation()
+        invalid['entities'][0]['facts'][0]['quote'] = 'This quote is not present'
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (fact['page_id'],)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
+        unit = {'id': uid(), 'version_id': fact['version_id'], 'kind': 'correct', 'attempt': 0,
+            'input': {'pageId': str(page['id']), 'webEvidence': page['web_evidence']['manifestSha256'],
+                'candidateBlob': blobs.put(canonical(invalid)), 'context': [], 'issues': ['extraction_context_page_missing']}}
+        with patch('rockingest_engine.semantics.request', return_value={'output': interpretation(), 'provider': {'fixture': True}}) as agent:
+            result = workflows.perform(unit, source, version)
+        self.assertTrue(agent.call_args.args[0]['input']['issues'][0].startswith('extraction_quote_not_in_evidence'))
+        self.assertEqual(unit['input']['issues'], ['extraction_context_page_missing'], 'stored input and prior diagnostic remain unchanged')
+        self.assertIn('candidateBlob', result)
+        self.assertNotIn('assessment', result, 'correction still requires a separate semantic review')
+
     def test_visual_scope_correction_still_requires_independent_semantic_verification(self):
         import json
         from test_semantics import boulder_s,page
