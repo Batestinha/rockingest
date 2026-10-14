@@ -133,6 +133,26 @@ class PersistenceTests(unittest.TestCase):
             self.assertFalse(result['assessment']['accepted'])
             self.assertIn('source_identity_conflict',result['assessment']['issues'][0])
 
+    def test_photo_adds_visual_evidence_without_duplicate_identity_checkboxes(self):
+        source,fact=self.ready_fact()
+        raw=interpretation();raw['entities'][0]['citation']['quote']='Moedinhas\n7A+'
+        raw['entities'][0]['facts']=[dict(field='topo_line',sourceField='',value='3',pageNumber=1,
+            quote='3',region=dict(x=.3,y=.4,width=.1,height=.2),uncertain=False,note='')]
+        with connect() as db:
+            page=db.execute('SELECT * FROM pages WHERE id=%s',(fact['page_id'],)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()
+            identifier=add_unit(db,fact['version_id'],'verify',uid(),{'pageId':str(fact['page_id']),
+                'candidateBlob':blobs.put(canonical(raw)),'evidenceScope':'photo',
+                'visualBounds':dict(x=0,y=0,width=1,height=1)})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            workflows.commit_result(db,unit,source,version,{'assessment':{'accepted':True,'issues':[]},
+                **semantics.compile_graph(raw,page,identifier)})
+            fields=db.execute('SELECT field FROM facts WHERE unit_id=%s',(identifier,)).fetchall()
+            self.assertEqual([f['field'] for f in fields],['topo_line'])
+            line=db.execute('SELECT citation FROM facts WHERE unit_id=%s',(identifier,)).fetchone()['citation']
+            self.assertEqual(line['locator']['subject']['key'],fact['subject_key'])
+            self.assertTrue(line['locator']['contextCitations'],'visual fact retains its full supporting identity evidence')
+
     def test_previously_accepted_duplicate_visual_identity_is_repaired_without_erasing_receipts(self):
         source,fact=self.ready_fact()
         raw=interpretation();raw['entities'][0]['name']='Moedinhas 7A+'

@@ -147,6 +147,15 @@ def established_text_identities(db, version_id):
 def repair_visual_identities(db):
     """Recheck earlier visual identities when the guide's text becomes ready."""
     import json
+    # A new visual fact carries its own complete identity evidence. Repeating an
+    # unchanged name/parent/number as another review checkbox adds no claim.
+    db.execute('''UPDATE facts f SET superseded=true FROM units u WHERE u.id=f.unit_id
+        AND u.input ? 'visualBounds' AND f.field IN ('name','parent','source_label') AND NOT f.superseded
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)
+        AND EXISTS(SELECT 1 FROM facts original JOIN units origin ON origin.id=original.unit_id
+            WHERE original.version_id=f.version_id AND original.subject_key=f.subject_key
+            AND original.field=f.field AND original.value=f.value AND original.ready AND NOT original.superseded
+            AND NOT (origin.input ? 'visualBounds'))''')
     versions=db.execute('''SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL AND EXISTS(SELECT 1 FROM units u
             WHERE u.version_id=v.id AND u.kind='verify' AND u.input ? 'visualBounds'
@@ -400,6 +409,11 @@ def commit_result(db, unit, source, version, result):
                 (entity['key'], version_id, entity['kind'], entity['name'], entity['label'], entity['parent_key'],
                  Jsonb(entity['path']), Jsonb(entity['citation'])))
         for fact in result.get('facts', []):
+            if unit['input'].get('visualBounds') and fact['field'] in ('name','parent','source_label') and db.execute('''
+                SELECT 1 FROM facts WHERE version_id=%s AND subject_key=%s AND field=%s AND value=%s
+                AND ready AND NOT superseded LIMIT 1''',
+                (version_id,fact['subject_key'],fact['field'],Jsonb(fact['value']))).fetchone():
+                continue
             # Overlapping excerpts may produce the same supported fact. Keep one
             # copy; contradictory values stay visible as distinct evidence.
             if db.execute('SELECT 1 FROM facts WHERE version_id=%s AND fact_sha256=%s AND NOT superseded',
