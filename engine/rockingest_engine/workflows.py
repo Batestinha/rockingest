@@ -174,10 +174,26 @@ def perform(unit, source, version):
                 result.update(semantics.compile_graph(json.loads(blobs.read(data['candidateBlob'])), page,
                                                        str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy'))))
             return result
+        if kind == 'correct' and data.get('visualBounds') and not data.get('targetIds'):
+            import json
+            previous = json.loads(blobs.read(data['candidateBlob']))
+            try:
+                semantics.compile_graph(previous, page, str(unit['id']), data.get('context', []))
+                scoped, removed = semantics.scope_visual_candidate(previous, page['number'], data['visualBounds'])
+                if removed:
+                    semantics.compile_graph(scoped, page, str(unit['id']), data.get('context', []))
+                    return {'candidateBlob': blobs.put(canonical(scoped)), 'scopeFilteredFacts': removed}
+            except (ValueError, __import__('jsonschema').ValidationError):
+                pass  # Invalid source claims still need the normal correction path.
         response = semantics.request(unit, page, settings)
         candidate = blobs.put(canonical(response['output']))
         try:
             semantics.compile_graph(response['output'], page, str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy')))
+            if data.get('visualBounds') and not data.get('targetIds'):
+                scoped, removed = semantics.scope_visual_candidate(response['output'], page['number'], data['visualBounds'])
+                if removed:
+                    semantics.compile_graph(scoped, page, str(unit['id']), data.get('context', []))
+                    return {'candidateBlob': blobs.put(canonical(scoped)), 'provider': response['provider'], 'scopeFilteredFacts': removed}
         except (ValueError, __import__('jsonschema').ValidationError) as error:
             code = str(error) if isinstance(error, ValueError) else 'extraction_schema_invalid'
             return {'candidateBlob': candidate, 'provider': response['provider'], 'issues': [code]}

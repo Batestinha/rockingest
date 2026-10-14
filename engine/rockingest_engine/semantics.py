@@ -330,6 +330,41 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
     return {'entities': list(entities.values()), 'facts': facts}
 
 
+def scope_visual_candidate(raw, page_number, bounds):
+    """Assign image facts to their tile without changing source interpretation.
+
+    The provider output remains immutable. Neighbouring tiles own excluded
+    features; the scoped candidate still requires independent verification.
+    Call only after compile_graph has validated the original candidate.
+    """
+    if not bounds:
+        return raw, 0
+    result = copy.deepcopy(raw)
+    removed, excluded = 0, set()
+    def belongs(fact):
+        region = fact.get('region')
+        if region is None or fact['pageNumber'] != page_number:
+            return True
+        return all(bounds[axis] <= region[axis] + region[size]/2 <= bounds[axis] + bounds[size]
+                   for axis, size in (('x', 'width'), ('y', 'height')))
+    for entity in result['entities']:
+        original = entity['facts']
+        entity['facts'] = [fact for fact in original if belongs(fact)]
+        removed += len(original) - len(entity['facts'])
+        if original and not entity['facts']:
+            excluded.add(entity['ref'])
+    # An out-of-tile boulder may still be a required parent of an in-tile climb.
+    by_ref = {entity['ref']: entity for entity in result['entities']}
+    kept = set(by_ref) - excluded
+    for ref in tuple(kept):
+        parent = by_ref[ref]['parentRef']
+        while parent is not None and parent not in kept:
+            kept.add(parent)
+            parent = by_ref[parent]['parentRef']
+    result['entities'] = [entity for entity in result['entities'] if entity['ref'] in kept]
+    return result, removed
+
+
 def evidence_prompt(unit, page):
     data = unit['input']
     context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')}):\n{p['text']}" for p in data.get('context', []))

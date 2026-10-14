@@ -86,6 +86,38 @@ class PersistenceTests(unittest.TestCase):
         with connect() as db:
             return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Test source', url='https://example.org/', scope='website')
 
+    def test_visual_scope_correction_still_requires_independent_semantic_verification(self):
+        import json
+        from test_semantics import boulder_s,page
+        source,prior=self.ready_fact()
+        raw=boulder_s()
+        for item,value,x in [(raw['entities'][1],'5',.49),(raw['entities'][2],'6',.59)]:
+            item['facts']=[dict(field='topo_line',sourceField='',value=value,pageNumber=12,quote=value,
+                region=dict(x=x,y=.4,width=.01881,height=.02),uncertain=False,note='')]
+        with connect() as db:
+            original=add_unit(db,prior['version_id'],'asset',uid(),{'number':12})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(original,)).fetchone()
+            image=blobs.put(b'visual-scope-test')
+            page_id=workflows.register_page(db,unit,{'text':page(12)['text'],'blob':image,'image_blob':image})
+            candidate=blobs.put(json.dumps(raw).encode())
+            identifier=add_unit(db,prior['version_id'],'correct',uid(),{'pageId':page_id,'recipe':semantics.RECIPE,
+                'candidateBlob':candidate,'visualBounds':dict(x=.5,y=0,width=.5,height=1),
+                'issues':['A neighbouring tile owns problem 5.']})
+            before=db.execute('SELECT count(*) AS n FROM facts WHERE version_id=%s',(prior['version_id'],)).fetchone()['n']
+        with patch('rockingest_engine.semantics.request',side_effect=AssertionError('scope does not need a model correction')):
+            workflows.attempt_unit(identifier,0)
+        with connect() as db:
+            receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
+            self.assertEqual(receipt['scopeFilteredFacts'],1)
+            verification=db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s",(identifier,)).fetchone()
+            self.assertEqual([e['ref'] for e in json.loads(blobs.read(verification['input']['candidateBlob']))['entities']],['s','six'])
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM facts WHERE version_id=%s',(prior['version_id'],)).fetchone()['n'],before)
+        with patch('rockingest_engine.semantics.review',return_value={'output':{'accepted':False,'issues':['The line identifies the wrong climb.']},'provider':{'fixture':True}}) as verifier:
+            workflows.attempt_unit(str(verification['id']),0)
+        verifier.assert_called_once()
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM facts WHERE version_id=%s',(prior['version_id'],)).fetchone()['n'],before)
+
     def test_image_with_no_text_is_interpreted_and_empty_page_is_not_shown_as_complete(self):
         source = self.source()
         with connect() as db:

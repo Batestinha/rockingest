@@ -32,6 +32,28 @@ def boulder_s():
 
 
 class MeaningTests(unittest.TestCase):
+    def test_visual_tiles_preserve_climbs_and_parent_identity_across_a_half_pixel_boundary(self):
+        source={**page(12),'image_blob':'a'*64}
+        raw=boulder_s()
+        for item,value,x,width,kind in [(raw['entities'][0],'S',.43,.04,'map_position'),
+                                       (raw['entities'][1],'5',.49,.01881,'topo_line'),
+                                       (raw['entities'][2],'6',.59,.02,'topo_line')]:
+            item['facts']=[{**field(kind,value,value),'region':dict(x=x,y=.4,width=width,height=.02)}]
+        original=json.dumps(raw)
+        compiled=semantics.compile_graph(raw,source,uid())
+        right,removed=semantics.scope_visual_candidate(raw,12,dict(x=.5,y=0,width=.5,height=1))
+        left,_=semantics.scope_visual_candidate(raw,12,dict(x=0,y=0,width=.5,height=1))
+        self.assertEqual(removed,2)
+        self.assertEqual([item['ref'] for item in right['entities']],['s','six'])
+        self.assertEqual(right['entities'][0]['facts'],[],'the parent remains as identity context')
+        self.assertEqual(json.dumps(raw),original,'raw provider evidence is immutable')
+        partitions=[semantics.compile_graph(part,source,uid()) for part in (left,right)]
+        lines=[fact for part in partitions for fact in part['facts'] if fact['field']=='topo_line']
+        expected=[fact for fact in compiled['facts'] if fact['field']=='topo_line']
+        self.assertEqual({fact['fact_sha256'] for fact in lines},{fact['fact_sha256'] for fact in expected})
+        self.assertEqual(len(lines),2,'tiling does not lose or duplicate the two climbs')
+        self.assertEqual(partitions[1]['entities'][1]['parent_key'],compiled['entities'][0]['key'])
+
     def test_overview_has_area_references_to_detail_entities_without_overview_climb_facts(self):
         target=page(1)
         detail={'entities':[entity('area','area','BAÍA DO MEXILHOEIRO','',None,'AREA BAÍA DO MEXILHOEIRO',1),
