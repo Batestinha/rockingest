@@ -68,6 +68,16 @@ a problem is a climb on that rock. A route is a roped climb; a pitch belongs to 
 Use parentRef for the actual area/sector/boulder/route containing an entity. Preserve
 all such headings, including continued headings and parents with no other attributes.
 Do not flatten problems into sibling boulders, or treat every heading as a sector.
+Document structure is not physical containment. Article titles, captions and topic
+headings (for example "Another account of Ursa's first ascent" or "Rock types along
+Cabo da Roca") are NOT extra places or parents. Preserve their information as cited
+attributes/history of the named real subjects; do not create a heading entity.
+A place name may be the exact literal span within a longer article title: it does
+not have to equal the whole title. parentRef requires supported actual containment,
+not simply discussion in a guide about that area. Do not force every historical or
+geological subject beneath the guide area merely because it appears in that guide.
+Evaluate previous review issues against these rules and the source: a reviewer
+request for an invented entity or unsupported relationship must not be followed.
 Use an internal ref for each entity and include its parent entity in this output.
 Include the named guide area as the root when the source establishes it. Use the
 complete supplied guide context to resolve overview references to the SAME numbered
@@ -501,7 +511,6 @@ def review(unit, page, settings):
               'do not require the quote to occur in the PDF text layer. Give specific actionable issues for automatic repair.\n'
               + evidence_prompt(unit, page) + '\nCANDIDATE:\n' + canonical(raw).decode())
     result = invoke('topo_verification', prompt, REVIEW_SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
-                    route_offset=unit['input'].get('modelOffset', 0) + max(0, unit['input'].get('repairRound', 0)-1),
                     **({'image_region': unit['input']['visualBounds']} if unit['input'].get('visualDetail') else {}))
     jsonschema.validate(result['output'], REVIEW_SCHEMA)
     if not result['output']['accepted'] and not result['output']['issues']:

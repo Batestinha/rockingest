@@ -19,6 +19,16 @@ def constructed_page():
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_semantic_rejection_does_not_rotate_verification_away_from_its_primary_route(self):
+        page = constructed_page()
+        unit = {'id': uid(), 'attempt': 0, 'input': {'candidateBlob': 'a'*64, 'repairRound': 9, 'modelOffset': 3}}
+        with patch('rockingest_engine.blobs.read', return_value=canonical({'entities': []})), patch(
+                'rockingest_engine.provider.invoke', return_value={'output': {'accepted': False, 'issues': ['Missing history']}}) as invoke:
+            semantics.review(unit, page, {})
+        self.assertEqual(invoke.call_args.args[0], 'topo_verification')
+        self.assertEqual(invoke.call_args.args[4], 0)
+        self.assertEqual(invoke.call_args.kwargs.get('route_offset', 0), 0)
+
     def test_constructed_quotes_use_the_rendered_evidence_and_bind_its_provenance(self):
         page = constructed_page()
         original = copy.deepcopy(page)
