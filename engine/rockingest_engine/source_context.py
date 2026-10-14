@@ -106,10 +106,33 @@ def bind_cited_context(db, unit):
         'resolvedContextPages': [str(page['id']) for page in captured], 'resolvedContextSha256': digest(result)}}
 
 
+def misretired_citation_units(db, version_id=None):
+    """Locate current verified work retired by the former citation-page join.
+
+    Recovery schedules a new native verification, never reinstates fact values
+    or changes a human decision. The original retirement receipt stays intact.
+    """
+    return db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
+        JOIN sources s ON s.id=v.source_id JOIN pages p ON p.id::text=u.input->>'pageId'
+        WHERE v.current AND s.retired_at IS NULL AND (%s::uuid IS NULL OR u.version_id=%s)
+        AND u.kind='verify' AND u.receipt->'assessment'->>'accepted'='true'
+        AND u.input->>'sourceContextRecipe'=%s AND u.receipt->>'semanticReviewRecipe'=%s
+        AND u.input->>'webEvidence'=p.web_evidence->>'manifestSha256' AND NOT (u.input ? 'feedbackId')
+        AND EXISTS(SELECT 1 FROM audit a JOIN facts f ON f.unit_id=u.id
+            AND a.details->'facts' ? f.id::text
+            WHERE a.resource_id=u.id AND a.action='source_context.retire_disconnected'
+            AND a.details->>'pageId'<>u.input->>'pageId' AND f.superseded AND NOT f.ready)
+        AND NOT EXISTS(SELECT 1 FROM facts f JOIN decisions d ON d.fact_id=f.id OR d.id=f.inherited_decision_id
+            WHERE f.unit_id=u.id)
+        AND NOT EXISTS(SELECT 1 FROM units replacement WHERE replacement.version_id=u.version_id
+            AND replacement.input_key='citation-recovery:'||u.id::text||':owned-page-v1')
+        ORDER BY u.ordinal LIMIT 30''', (version_id, version_id, RECIPE, semantics.REVIEW_RECIPE)).fetchall()
+
+
 def pending_refresh(db, version_id):
     # A completed old verifier is not completion of the new source-context
     # contract. Count the replacement obligation even between maintenance ticks.
-    return db.execute('''SELECT count(*) AS n FROM units u JOIN pages p ON p.id::text=u.input->>'pageId'
+    return len(misretired_citation_units(db, version_id)) + db.execute('''SELECT count(*) AS n FROM units u JOIN pages p ON p.id::text=u.input->>'pageId'
         WHERE u.version_id=%s AND p.web_evidence IS NOT NULL AND u.kind='verify'
         AND u.input->>'webEvidence'=p.web_evidence->>'manifestSha256'
         AND u.receipt->'assessment'->>'accepted'='true' AND NOT (u.input ? 'feedbackId')
@@ -128,8 +151,16 @@ def refresh(db):
     to independent review; rejected candidates follow the ordinary correction
     and subdivision machinery. Original candidates and receipts remain intact.
     """
+    for unit in misretired_citation_units(db):
+        data = {key: value for key, value in unit['input'].items() if key != 'targetIds'}
+        child = add_unit(db, unit['version_id'], 'verify', f"citation-recovery:{unit['id']}:owned-page-v1", data)
+        audit(db, None, 'source_context.recover_citations', unit['id'], {'childUnit': child})
+        schedule_next(db, unit['version_id'])
+
+    # Compare the presentation processed by the unit, not each fact's citation.
+    # A valid result can cite identity/parent evidence on other captured pages.
     legacy = db.execute('''SELECT DISTINCT u.id,p.id AS page_id,p.version_id,p.web_evidence
-        FROM facts f JOIN units u ON u.id=f.unit_id JOIN pages original ON original.id=f.page_id
+        FROM facts f JOIN units u ON u.id=f.unit_id JOIN pages original ON original.id::text=u.input->>'pageId'
         JOIN pages p ON p.id=coalesce(original.container_page_id,original.id)
         JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id
         WHERE v.current AND v.capture_closed AND s.retired_at IS NULL AND p.web_evidence IS NOT NULL

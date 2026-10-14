@@ -13,7 +13,7 @@ export function progressAge(value:string|null,now=Date.now()){
 }
 function PageStage({label,stage}:{label:string;stage:SourceProgress['extraction']}){
   return <div className="source-page-stage"><Text>{t(label)}: <strong>{stage.completed}</strong>{stage.total===null?
-    <> · {t('total not known yet')}</>:<> / {stage.total} {t('pages')}</>}</Text>
+    <> · {t('total not known yet')}</>:<> / {stage.total}</>}</Text>
     {stage.total!==null&&stage.total>0?<Progress size="small" percent={Math.min(100,stage.completed/stage.total*100)} showInfo={false}/>:null}</div>;
 }
 export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress;kind:'file'|'web'}){
@@ -25,20 +25,25 @@ export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress
       <><Text>{t('Captured')}: <strong>{c.pages??0}</strong>{c.totalPages!==null?<> / {c.totalPages} {t('pages')}</>:<> {t('pages')} · {t('scope still being discovered')}</>}</Text>
         {c.totalPages===null&&c.discoveredPages!==null?<Text className="source-progress-line" type="secondary">{t('{0} discovered pages still to capture',Math.max(0,c.discoveredPages-(c.pages??0)))}</Text>:null}</>}
     </div>
-    <PageStage label="Extracted" stage={p.extraction}/>
+    <PageStage label="Pages fully extracted" stage={p.extraction}/>
     {p.sourceImages&&(p.sourceImages.saved>0||p.sourceImages.currentPage!==null)?<div>
       <Text>{t('Source image regions saved: {0}',p.sourceImages.saved)}</Text>
       {p.sourceImages.currentPage!==null?<Text className="source-progress-line" type="secondary">
         {t('Page {0} in progress · {1} image regions saved',p.sourceImages.currentPage,p.sourceImages.savedOnCurrentPage)}
       </Text>:null}
     </div>:null}
-    <PageStage label="Page checks complete" stage={p.verification}/>
-    <PageStage label="Evidence display ready" stage={p.presentation}/>
+    <PageStage label="Pages fully checked" stage={p.verification}/>
+    <PageStage label="Pages available to view" stage={p.presentation}/>
   </div>;
 }
 export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
   return <div className="source-progress-stack">
     <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} individual facts ready for review',p.facts.ready)}</Text>
+    {p.facts.pagesWithReady!==undefined?<>
+      <Text>{t('Pages with facts ready to review')}: <strong>{p.facts.pagesWithReady}</strong>
+        {p.capture.totalPages!==null?` / ${p.capture.totalPages}`:null}</Text>
+      <Text type="secondary">{t('A page can have reviewable facts while other content is still being processed.')}</Text>
+    </>:null}
     <Text type="secondary">{t('Grouped by subject and source page.')}</Text>
     <Text>{t('{0} facts awaiting verification',p.facts.awaitingVerification)}</Text>
     <Text type="secondary">{t('{0} facts reviewed by a person',p.facts.reviewed)}</Text>

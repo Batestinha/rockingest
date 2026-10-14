@@ -18,12 +18,15 @@ def column_letter(index):
     return result
 
 
-def source_row(db, source, version):
+def source_row(db, source, version, *, review_page_progress=False):
     units = db.execute("SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
         count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,
-        count(*) FILTER(WHERE NOT f.ready) AS unverified
-        FROM facts f LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id
+        count(*) FILTER(WHERE NOT f.ready) AS unverified,
+        count(DISTINCT coalesce(p.container_page_id,p.id)) FILTER(WHERE f.ready AND
+            (d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked'))) AS ready_pages
+        FROM facts f JOIN pages p ON p.id=f.page_id
+        LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id
             ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         WHERE f.version_id=%s AND NOT f.superseded''', (version['id'],)).fetchone()
@@ -61,6 +64,9 @@ def source_row(db, source, version):
                     'stage': unit['kind'], 'code': unit['error_code'], 'message': unit['error_code'].replace('_', ' '),
                     'count': 1, 'retryAt': iso(unit['retry_at'])} for unit in errors[:30]],
     }
+    if review_page_progress:
+        # Opt in so already-loaded clients with a strict schema keep working.
+        progress['facts']['pagesWithReady'] = counts['ready_pages'] if version['sha256'] is not None else 0
     return {'sourceId': str(source['id']), 'documentId': str(version['id']), 'displayName': source['display_name'],
             'sourceKind': source['kind'], 'sourceUrl': source['url'], 'parentSourceId': str(source['parent_id']) if source['parent_id'] else None,
             'originPageUrl': source['origin_url'], 'status': 'ready_for_review' if counts['pending'] else 'approved' if complete else 'processing',
@@ -69,7 +75,7 @@ def source_row(db, source, version):
             'lastApprovedAt': None, 'progress': progress}
 
 
-def overview(db, q='', offset=0):
+def overview(db, q='', offset=0, *, review_page_progress=False):
     rows = db.execute('''SELECT s.id FROM sources s WHERE retired_at IS NULL AND
         (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s)) ORDER BY created_at DESC LIMIT 30 OFFSET %s''',
@@ -78,7 +84,7 @@ def overview(db, q='', offset=0):
     for row in rows:
         source = db.execute('SELECT * FROM sources WHERE id=%s', (row['id'],)).fetchone()
         version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (row['id'],)).fetchone()
-        items.append(source_row(db, source, version))
+        items.append(source_row(db, source, version, review_page_progress=review_page_progress))
     total = db.execute('''SELECT count(*) AS n FROM sources s WHERE retired_at IS NULL AND
         (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s))''', (f'%{q}%', f'%{q}%')).fetchone()['n']

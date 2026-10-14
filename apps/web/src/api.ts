@@ -668,7 +668,7 @@ export const ingestApi = {
     referrers:z.array(z.object({url:z.string(),label:z.string()}))}))})),
   choosePdf:(id:string,decision:'ingest'|'ignore',monitorMinutes:number|null=null)=>mutationJson('POST',`${WORKSPACE}/pdf-links/${id}/decision`,
     z.object({id:UuidSchema,decision:z.string(),sourceId:UuidSchema.nullable()}),{decision,monitorMinutes}),
-  sourcesOverview:(q='',offset=0)=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,imageProgress:1,stageProgress:1,workflowProgress:1})}`,SourceOverviewV2Schema),
+  sourcesOverview:(q='',offset=0)=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,imageProgress:1,stageProgress:1,workflowProgress:1,reviewPageProgress:1})}`,SourceOverviewV2Schema),
   sourceFacts:(id:string,documentId?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId})}`,FactWorkspaceSchema),
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
     z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema),feedbackId:UuidSchema.nullable().optional()}).strict(),input),

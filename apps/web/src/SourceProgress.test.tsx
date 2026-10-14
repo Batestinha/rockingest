@@ -1,10 +1,22 @@
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach,expect,it} from 'vitest';
 import type {SourceProgress} from '@topomare/rockingest-core';
-import {SourceActivityProgress} from './SourceProgress.js';
+import {SourceActivityProgress,SourceCaptureProgress,SourceReviewProgress} from './SourceProgress.js';
 import {publishPreferences} from './workspace-preferences.js';
 
 afterEach(()=>publishPreferences({language:'pt'}));
+it('separates pages containing reviewable facts from fully processed pages and individual fact counts',()=>{
+  publishPreferences({language:'en'});
+  const progress={capture:{state:'complete',pages:20,totalPages:20,bytesReceived:null},
+    extraction:{completed:1,total:20},verification:{completed:1,total:20},presentation:{completed:20,total:20},
+    facts:{ready:822,awaitingVerification:0,reviewed:0,pagesWithReady:18}} as SourceProgress;
+  const render=()=>renderToStaticMarkup(<><SourceCaptureProgress progress={progress} kind="file"/>
+    <SourceReviewProgress progress={progress}/></>).replace(/<[^>]+>/g,'');
+  for(const label of ['Pages fully extracted: 1 / 20','Pages fully checked: 1 / 20','Pages available to view: 20 / 20',
+    'Pages with facts ready to review: 18 / 20','822 individual facts ready for review'])expect(render()).toContain(label);
+  delete progress.facts.pagesWithReady;
+  expect(render()).not.toContain('Pages with facts ready to review');
+});
 it('shows durable work, the physical admission reason and required memory without claiming a finished page',()=>{
   publishPreferences({language:'en'});
   const progress={activity:'Queued for processing',automatedComplete:false,

@@ -172,6 +172,64 @@ class PersistenceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'source_text_pending'):
                 workflows.perform(unit, source, version)
 
+    def test_current_cross_page_citations_survive_cleanup_and_prior_retirements_reverify_once(self):
+        from rockingest_engine import source_context
+        from rockingest_engine.web_evidence import construct
+        from rockingest_engine.db import audit
+        source, fact = self.ready_fact()
+        with connect() as db:
+            old = db.execute('SELECT * FROM units WHERE id=%s', (fact['unit_id'],)).fetchone()
+            context_id, context_unit = uid(), add_unit(db, fact['version_id'], 'capture', 'context-page', {})
+            context_html = blobs.put(b'<p>Test area</p>')
+            rendered = construct({'blob': context_html}, context_html, [])
+            db.execute('''INSERT INTO pages(id,version_id,unit_id,number,url,title,text,blob,sha256,
+                    image_blob,width,height,geometry,web_evidence)
+                VALUES(%s,%s,%s,2,'https://example.org/context','Test area','Test area',%s,%s,%s,%s,%s,%s,%s)''',
+                (context_id, fact['version_id'], context_unit, context_html, rendered['image_blob'],
+                 rendered['image_blob'], rendered['width'], rendered['height'], Jsonb(rendered['geometry']),
+                 Jsonb(rendered['webEvidence'])))
+            context = db.execute('SELECT * FROM pages WHERE id=%s', (context_id,)).fetchone()
+            add_unit(db, fact['version_id'], 'extract', 'context-evidence',
+                     {'pageId': context_id, 'webEvidence': rendered['webEvidence']['manifestSha256']})
+            candidate = interpretation()
+            candidate['entities'][0]['parentRef'] = 'area'
+            candidate['entities'].append({'ref': 'area', 'kind': 'area', 'name': 'Test area', 'label': '',
+                'parentRef': None, 'citation': {'pageNumber': 2, 'quote': 'Test area'}, 'facts': []})
+            identifier = add_unit(db, fact['version_id'], 'verify', 'cross-page-citations',
+                {**old['input'], 'candidateBlob': blobs.put(canonical(candidate)),
+                 'sourceContextRecipe': source_context.RECIPE, 'context': [source_context.snapshot(context)]})
+        accepted_fixture = {'output': {'accepted': True, 'issues': []}, 'provider': {'fixture': True}}
+        with patch('rockingest_engine.semantics.review', return_value=accepted_fixture):
+            workflows.attempt_unit(identifier, 0)
+        with connect() as db:
+            source_context.refresh(db)
+            facts = db.execute('SELECT * FROM facts WHERE unit_id=%s', (identifier,)).fetchall()
+            self.assertTrue(any(str(f['page_id']) == context_id for f in facts))
+            self.assertTrue(all(f['ready'] and not f['superseded'] for f in facts),
+                            'other-page identity citations do not make the owning presentation obsolete')
+            retired = source_context.retire_unreviewed(db, identifier)
+            audit(db, None, 'source_context.retire_disconnected', identifier,
+                  {'pageId': context_id, 'facts': retired})  # Reproduce the former maintenance defect.
+            self.assertEqual(len(source_context.misretired_citation_units(db, fact['version_id'])), 1)
+            self.assertGreater(source_context.pending_refresh(db, fact['version_id']), 0)
+            source_context.refresh(db)
+            source_context.refresh(db)
+            children = db.execute('SELECT * FROM units WHERE input_key=%s',
+                ('citation-recovery:'+identifier+':owned-page-v1',)).fetchall()
+            self.assertEqual(len(children), 1)
+            child = children[0]
+            self.assertEqual(child['kind'], 'verify')
+            self.assertIsNone(child['receipt'])
+            self.assertFalse(db.execute('SELECT 1 FROM facts WHERE unit_id=%s AND ready', (identifier,)).fetchone(),
+                             'maintenance cannot reinstate facts without native verification')
+        with patch('rockingest_engine.semantics.review', return_value=accepted_fixture):
+            workflows.attempt_unit(str(child['id']), 0)
+        with connect() as db:
+            source_context.refresh(db)
+            self.assertTrue(db.execute('SELECT 1 FROM facts WHERE unit_id=%s AND ready AND NOT superseded',
+                                       (child['id'],)).fetchone())
+            self.assertEqual(source_context.misretired_citation_units(db, fact['version_id']), [])
+
     def test_missing_cited_context_is_retrieved_before_reusing_and_reviewing_candidate(self):
         source, fact = self.ready_fact()
         raw = interpretation()
@@ -743,6 +801,7 @@ class PersistenceTests(unittest.TestCase):
                                       {'pageId': str(fact['page_id']), 'recipe': semantics.RECIPE})
                 db.execute("UPDATE units SET receipt=%s WHERE id=%s", (Jsonb({'corrected': True}), identifier))
             progress = views.source_row(db, source, version)['progress']
+            self.assertNotIn('pagesWithReady', progress['facts'], 'old strict clients keep the old projection')
             self.assertEqual(progress['capture']['pages'], 1)
             self.assertEqual(progress['extraction'], {'completed': 1, 'total': 1})
             self.assertEqual(progress['verification'], {'completed': 1, 'total': 1})
@@ -751,13 +810,28 @@ class PersistenceTests(unittest.TestCase):
             progress = views.source_row(db, source, version)['progress']
             self.assertEqual(progress['extraction'], {'completed': 0, 'total': 1})
             self.assertEqual(progress['verification'], {'completed': 0, 'total': 1})
+            progress = views.source_row(db, source, version, review_page_progress=True)['progress']
+            self.assertEqual(progress['facts']['pagesWithReady'], 1, 'partial work does not hide existing reviewable facts')
             db.execute("UPDATE units SET receipt=%s WHERE id=%s", (Jsonb({'replacedByPhotoRecipe': 'new'}), pending))
             component = add_unit(db, version['id'], 'asset', uid(), {'componentOnly': True})
+            component_page = uid()
             db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,container_page_id)
-                SELECT %s,version_id,%s,2,'Image component','',blob,sha256,id FROM pages WHERE id=%s''', (uid(), component, fact['page_id']))
-            progress = views.source_row(db, source, version)['progress']
+                SELECT %s,version_id,%s,2,'Image component','',blob,sha256,id FROM pages WHERE id=%s''', (component_page, component, fact['page_id']))
+            db.execute('UPDATE facts SET page_id=%s WHERE id=%s', (component_page, fact['id']))
+            progress = views.source_row(db, source, version, review_page_progress=True)['progress']
             self.assertEqual(progress['capture']['pages'], 1, 'an image component is not a second website page')
             self.assertEqual(progress['verification'], {'completed': 1, 'total': 1})
+            self.assertEqual(progress['facts']['pagesWithReady'], 1, 'facts on a component belong to its review page')
+            self.assertEqual(views.source_row(db, source, {**version, 'sha256': None},
+                review_page_progress=True)['progress']['facts']['pagesWithReady'], 0)
+            db.execute('UPDATE facts SET ready=false WHERE version_id=%s', (version['id'],))
+            self.assertEqual(views.source_row(db, source, version, review_page_progress=True)['progress']['facts']['pagesWithReady'], 0)
+            db.execute('UPDATE facts SET ready=true WHERE version_id=%s', (version['id'],))
+            for row in db.execute('SELECT * FROM facts WHERE version_id=%s', (version['id'],)).fetchall():
+                db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                    VALUES(%s,%s,%s,%s,'rejected',%s,%s,%s)''',
+                    (uid(), uid(), row['id'], ACTOR, row['fact_sha256'], row['evidence_sha256'], Jsonb(row['value'])))
+            self.assertEqual(views.source_row(db, source, version, review_page_progress=True)['progress']['facts']['pagesWithReady'], 0)
 
     def test_geometry_backfill_is_durable_and_preserves_fact_authority(self):
         from rockingest_engine import locations

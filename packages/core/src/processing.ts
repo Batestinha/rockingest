@@ -158,7 +158,7 @@ export const SourceProgressSchema=z.object({
     capacity:z.object({availableMiB:z.number().nonnegative(),requiredMiB:z.number().nonnegative(),workerMiB:z.number().nonnegative(),
       hostReserveMiB:z.number().nonnegative(),unusedActiveReservationMiB:z.number().nonnegative()}).strict().nullable()}).strict()).optional(),
   facts:z.object({ready:z.number().int().nonnegative(),awaitingVerification:z.number().int().nonnegative(),
-    reviewed:z.number().int().nonnegative()}).strict(),
+    reviewed:z.number().int().nonnegative(),pagesWithReady:z.number().int().nonnegative().optional()}).strict(),
   automatedComplete:z.boolean(),activity:z.string(),lastProgressAt:z.string().datetime({offset:true}).nullable(),
   linkedSources:z.object({total:z.number().int().nonnegative(),complete:z.number().int().nonnegative()}).strict().default({total:0,complete:0}),
   remaining:z.array(z.object({stage:z.string(),count:z.number().int().positive()}).strict()),
