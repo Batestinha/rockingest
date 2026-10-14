@@ -373,6 +373,45 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(line['locator']['subject']['key'],fact['subject_key'])
             self.assertTrue(line['locator']['contextCitations'],'visual fact retains its full supporting identity evidence')
 
+    def test_visual_identity_scan_advances_past_a_full_batch_and_rechecks_changed_anchors(self):
+        candidates=[]
+        for _ in range(31):
+            source=self.source()
+            with connect() as db:
+                version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+                asset_id=add_unit(db,version['id'],'asset',uid(),{})
+                asset=db.execute('SELECT * FROM units WHERE id=%s',(asset_id,)).fetchone()
+                image=blobs.put(b'identity-archive-fixture')
+                page_id=workflows.register_page(db,asset,{'blob':image,'image_blob':image,'text':'Moedinhas 7A+'})
+                page=db.execute('SELECT * FROM pages WHERE id=%s',(page_id,)).fetchone()
+                identifier=add_unit(db,version['id'],'verify',uid(),{'pageId':page_id})
+                unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                workflows.commit_result(db,unit,source,version,{'assessment':{'accepted':True,'issues':[]},
+                    **semantics.compile_graph(interpretation(),page,identifier)})
+                fact=db.execute("SELECT * FROM facts WHERE unit_id=%s AND field='grade'",(identifier,)).fetchone()
+            candidates.append((fact,self.add_topo_candidate(source,fact,dict(x=.3,y=.4,width=.1,height=.2))))
+        identifiers=[identifier for _,identifier in candidates]
+        with connect() as db:
+            # More than one batch must complete even while already checked
+            # versions remain active in the archive.
+            for _ in range(10):workflows.repair_visual_identities(db)
+            checked=db.execute("SELECT DISTINCT resource_id FROM audit WHERE action='visual_identity_checked' AND resource_id=ANY(%s::uuid[])",
+                (identifiers,)).fetchall()
+            self.assertEqual({str(r['resource_id']) for r in checked},set(identifiers))
+            before=db.execute("SELECT count(*) AS n FROM audit WHERE action='visual_identity_checked' AND resource_id=ANY(%s::uuid[])",
+                (identifiers,)).fetchone()['n']
+            workflows.repair_visual_identities(db)
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM audit WHERE action='visual_identity_checked' AND resource_id=ANY(%s::uuid[])",
+                (identifiers,)).fetchone()['n'],before,'An unchanged archive must not generate idle audit rows')
+            fact,identifier=candidates[-1]
+            receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
+            db.execute("UPDATE entities SET citation=citation || %s WHERE version_id=%s AND key=%s",
+                (Jsonb({'fixtureNewCitation':True}),fact['version_id'],fact['subject_key']))
+            workflows.repair_visual_identities(db)
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM audit WHERE action='visual_identity_checked' AND resource_id=ANY(%s::uuid[])",
+                (identifiers,)).fetchone()['n'],before+1)
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt'],receipt)
+
     def add_topo_candidate(self, source, fact, bounds, *, value='3', uncertain=False, legacy=False):
         raw=interpretation()
         raw['entities'][0]['facts']=[dict(field='topo_line',sourceField='',value=value,pageNumber=1,
