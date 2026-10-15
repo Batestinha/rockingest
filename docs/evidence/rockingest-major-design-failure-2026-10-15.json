@@ -1,0 +1,40 @@
+{
+  "windowStart": "2026-10-15 16:20:42+00:00",
+  "windowEnd": "2026-10-15 19:20:42+00:00",
+  "completedPagesBefore": 13,
+  "completedPagesAfter": 15,
+  "readyFactsBefore": 258,
+  "readyFactsAfter": 402,
+  "agentCallsStarted": 96,
+  "firstDraftsCompleted": 19,
+  "compilerRejected": 15,
+  "firstReviewAccepted": 1,
+  "firstReviewRejected": 3,
+  "activeMinutes": 108.2,
+  "stageMinutes": {
+    "correction": 35.6,
+    "extraction": 6.7,
+    "verification": 65.8
+  },
+  "mainBottleneck": {
+    "id": "def48bcb-51c4-56bb-9d1f-756ef9376415",
+    "number": 1638,
+    "title": "Forte do Espinhaço / Espinhaço",
+    "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "agentCalls": 55,
+    "activeSeconds": 5250,
+    "kinds": {
+      "correct": 29,
+      "verify": 26
+    }
+  },
+  "evidence": "throughput-20261015T1920.json",
+  "goalStatus": "paused",
+  "pendingReleaseActivated": false,
+  "sourceOfBaseline": "monitor-1288.log snapshot1396 at16:20:30UTC",
+  "classification": "major design failure",
+  "qualification": "unattended ingestion unqualified",
+  "historicalMeasurement": true,
+  "evidenceSha256": "9438361d5ec6fa093dc231a3fa84634b2636233e8d6e430c8812b17098d4f139",
+  "summarySha256": "e13eb2f679058bfe7583be8237e9fc74234bafb83da3c709a00fa00326caa750"
+}
