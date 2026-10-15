@@ -913,6 +913,92 @@ class PersistenceTests(unittest.TestCase):
         self.assertIsNotNone(fact)
         return source, fact
 
+    def web_image_page(self, text='', image_size=.8):
+        source=self.source()
+        with connect() as db:
+            db.execute("INSERT INTO settings(id,configuration) VALUES(1,'{}') ON CONFLICT DO NOTHING")
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s',(source['id'],)).fetchone()
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE version_id=%s",(version['id'],))
+            html=blobs.put(b'<main><img src="topo.png"></main>')
+            db.execute("UPDATE versions SET capture_closed=true,sha256=%s,media_type='text/html' WHERE id=%s",(html,version['id']))
+            identifier=add_unit(db,version['id'],'page',uid(),{})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            with patch('rockingest_engine.workflows.interpret_page'):
+                page_id=workflows.register_page(db,unit,{'text':text,'blob':html,'image_blob':html,'width':1000,'height':1400})
+            web={'manifestSha256':digest(page_id),'normalizedHtmlSha256':html,
+                 'imageRegions':[{'boundingBox':dict(x=.1,y=.1,width=image_size,height=image_size)}]}
+            db.execute("UPDATE pages SET web_evidence=%s,geometry=%s WHERE id=%s",
+                       (Jsonb(web),Jsonb({'layers':[{'text':text,'spans':[]}]}),page_id))
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(identifier,))
+            return source,db.execute('SELECT * FROM pages WHERE id=%s',(page_id,)).fetchone()
+
+    def test_image_only_webpage_uses_visual_agents_without_empty_text_work(self):
+        for text,size,scopes in [('',.8,{'image'}),('  \n ',.8,{'image'}),
+                                 ('Boulder A',.8,{'text','image'}),('',.04,{'text'})]:
+            with self.subTest(text=text,image_size=size):
+                source,page=self.web_image_page(text,size)
+                with connect() as db:
+                    workflows.interpret_page(db,page)
+                    work=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='extract'",(page['version_id'],)).fetchall()
+                    self.assertEqual({u['input']['evidenceScope'] for u in work},scopes)
+                    self.assertTrue(all(u['receipt'] is None for u in work),'native interpretation and review are still required')
+
+    def test_empty_web_text_retrofit_preserves_started_work_and_requires_image_review(self):
+        from rockingest_engine import empty_web_text
+        for protection in ('none','queued','attempted','receipt','fact','feedback','missing_image','changed_evidence'):
+            with self.subTest(protection=protection):
+                source,page=self.web_image_page()
+                with connect() as db:
+                    workflows.interpret_page(db,page)
+                    image=db.execute("SELECT * FROM units WHERE version_id=%s AND input->>'evidenceScope'='image'",(page['version_id'],)).fetchone()
+                    data={'pageId':str(page['id']),'recipe':semantics.RECIPE,'evidenceScope':'text',
+                          'webEvidence':page['web_evidence']['manifestSha256'],'fullText':'','text':''}
+                    if protection=='feedback':data['feedbackId']=uid()
+                    if protection=='changed_evidence':data['webEvidence']='b'*64
+                    identifier=add_unit(db,page['version_id'],'extract',uid(),data)
+                    if protection=='queued':db.execute("UPDATE units SET workflow_id='reserved-fixture' WHERE id=%s",(identifier,))
+                    if protection=='attempted':
+                        db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                            settings_revision,reasoning_settings,prompt_sha256,state) VALUES(%s,%s,0,'topo_extraction',%s,
+                            'fixture','fixture',1,'{}',%s,'failed')''',(uid(),identifier,uid(),'a'*64))
+                    if protection=='receipt':db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(identifier,))
+                    if protection=='fact':
+                        fact_id=uid()
+                        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
+                            field,value,citation,fact_sha256,evidence_sha256,ready) VALUES(%s,%s,%s,%s,%s,'area','Fixture',
+                            'name','"Fixture"','{}',%s,%s,true)''',(fact_id,page['version_id'],page['id'],identifier,uid(),'a'*64,'b'*64))
+                        db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                            VALUES(%s,%s,%s,%s,'approved',%s,%s,'"Fixture"')''',(uid(),uid(),fact_id,ACTOR,'a'*64,'b'*64))
+                        prior_fact=db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone()
+                    if protection=='missing_image':db.execute('DELETE FROM units WHERE id=%s',(image['id'],))
+                    before=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                    empty_web_text.retire_pending(db)
+                    after=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                    if protection!='none':
+                        self.assertEqual(after,before)
+                        if protection=='fact':self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone(),prior_fact)
+                        continue
+                    self.assertEqual(after['input'],before['input'])
+                    self.assertEqual(after['receipt']['skippedEmptyText'],empty_web_text.RECIPE)
+                    self.assertEqual(after['receipt']['imageUnits'],[str(image['id'])])
+                    self.assertNotIn('assessment',after['receipt'])
+                    status=views.page_status_rows(db,page['version_id'])[0]
+                    self.assertEqual(status['pending'],1)
+                    self.assertFalse(status['extracted']);self.assertFalse(status['checked'])
+                    self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s',(image['id'],)).fetchone(),{'receipt':None})
+                with patch('rockingest_engine.semantics.request',return_value={'output':{'entities':[]},'provider':{'fixture':True}}) as agent:
+                    workflows.attempt_unit(str(image['id']),0)
+                    agent.assert_called_once()
+                with connect() as db:
+                    status=views.page_status_rows(db,page['version_id'])[0]
+                    self.assertEqual(status['pending'],1);self.assertTrue(status['extracted']);self.assertFalse(status['checked'])
+                finish_review(page['version_id'])
+                with connect() as db:
+                    status=views.page_status_rows(db,page['version_id'])[0]
+                    self.assertEqual(status['pending'],0);self.assertTrue(status['checked'])
+                    empty_web_text.retire_pending(db)
+                    self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='interpretation.empty_text_skipped' AND resource_id=%s",(identifier,)).fetchone()['n'],1)
+
     def test_webpage_waits_for_images_then_interprets_one_coherent_presentation(self):
         import io
         from PIL import Image

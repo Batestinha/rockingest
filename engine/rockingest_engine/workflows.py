@@ -61,7 +61,10 @@ def interpret_page(db, page):
         structure = '\n'.join(node.get_text(' | ', strip=True) for node in document.select('h1,h2,h3,h4,h5,h6,tr'))[:60000]
         if document.select_one('tr'):
             maximum = 2500  # Dense table rows produce more structured output than prose.
-    segments = [(offset, text, None) for offset, text in extract.segments(evidence_text, maximum)]
+    from .empty_web_text import image_regions
+    images = image_regions(page) if web else []
+    segments = [] if images and not evidence_text.strip() else [
+        (offset, text, None) for offset, text in extract.segments(evidence_text, maximum)]
     if web and not segments and not web['imageRegions']:
         segments=[(0,'',None)]  # Independently check an empty/link-only page too.
     if page.get('image_blob') and len(page['text'].strip()) < 120 and not page.get('web_evidence'):
@@ -81,10 +84,8 @@ def interpret_page(db, page):
                          if version['capture_closed'] else {})} if web else {}),
                   **({'overviewPolicy': 'area-overview-v1', **({'targetIds': obsolete} if obsolete else {})} if overview else {})})
     if web:
-        for index, image in enumerate(web['imageRegions']):
+        for index, image in images:
             bounds = image['boundingBox']
-            if bounds['width']*page['width'] < 100 or bounds['height']*page['height'] < 100:
-                continue
             add_unit(db, page['version_id'], 'extract', f"web-image:{page['id']}:{web['manifestSha256']}:{index}",
                      {'pageId': str(page['id']), 'recipe': semantics.RECIPE, 'text': '', 'context': context,
                       'structure': structure, 'visualBounds': bounds, 'visualDetail': True,
@@ -830,6 +831,8 @@ def maintain_once():
         refresh(db)
         recover_interpretations(db)
         recover_image_limits(db)
+        from .empty_web_text import retire_pending as retire_empty_text
+        retire_empty_text(db)
         repair_visual_identities(db)
         from .fact_evidence import reconcile as reconcile_evidence
         reconcile_evidence(db)
