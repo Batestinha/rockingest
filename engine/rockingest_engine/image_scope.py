@@ -1,4 +1,6 @@
 """Keep webpage image interpretation separate from its written-entry work."""
+import copy
+
 from .db import add_unit, audit, schedule_next
 
 RECIPE = 'web-image-evidence-scope-v1'
@@ -17,13 +19,61 @@ ELIGIBLE = '''u.kind='verify' AND u.receipt->'assessment'->>'accepted'='true'
         AND a.resource_id=u.id AND a.details->>'recipe'=%s)'''
 
 
-def validate(raw, data):
-    """Reject copied prose; the correcting agent chooses the revised candidate.
+def text_only(data):
+    return data.get('evidenceScope') == 'text' and bool(data.get('webEvidence'))
 
-    Entity citations remain available for identity and containment. Attribute
-    facts in an image unit must instead identify supporting image pixels, even
+
+def output_schema(schema, data):
+    """A text task cannot request image citations, including in amendments."""
+    if not text_only(data):
+        return schema
+    result = copy.deepcopy(schema)
+
+    def narrow(node):
+        if isinstance(node, dict):
+            properties = node.get('properties', {})
+            if 'region' in properties:
+                properties['region'] = {'type': 'null'}
+            if 'field' in properties:
+                field = properties['field']
+                field['enum'] = [value for value in field['enum']
+                                 if value not in ('map_position', 'topo_line', 'visual_description')]
+            for value in node.values():
+                narrow(value)
+        elif isinstance(node, list):
+            for value in node:
+                narrow(value)
+
+    narrow(result)
+    return result
+
+
+def validate(raw, data):
+    """Enforce the evidence boundary; the agent chooses the revised candidate.
+
+    Text jobs cite only original written evidence. In image jobs, text entity
+    citations remain available for identity and containment, but attributes
+    must identify supporting image pixels, even
     when their words also occur in the page's text layer.
     """
+    if text_only(data):
+        visual = []
+        for entity in raw['entities']:
+            if entity['citation'].get('region') is not None:
+                visual.append(f"{entity['ref']} citation")
+            for index, fact in enumerate(entity['facts']):
+                if fact.get('region') is not None or fact['field'] in ('map_position', 'topo_line', 'visual_description'):
+                    visual.append(f"{entity['ref']} facts[{index}] ({fact['field']})")
+        for index, reference in enumerate(raw.get('references', [])):
+            if reference['citation'].get('region') is not None:
+                visual.append(f'references[{index}] citation')
+        if visual:
+            raise ValueError('extraction_text_scope: image evidence in written-entry work: ' + ', '.join(visual[:12]) +
+                             '. Use complete original FULL PAGE/context text citations with region=null. '
+                             'Remove image-derived attributes from this text candidate; separate image work owns them. '
+                             'Do not relabel image facts or invent text quotes to pass this check. '
+                             'Retain supported written facts and their complete cited parent chain.')
+        return
     if data.get('evidenceScope') != 'image' or not data.get('webEvidence'):
         return
     copied = [f"{entity['ref']} facts[{index}] ({fact['field']})"
