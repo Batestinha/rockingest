@@ -164,6 +164,45 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone(),before)
             self.assertEqual(db.execute("SELECT count(*) AS n FROM audit WHERE resource_id=%s AND action='capture.limit_recheck'",(identifier,)).fetchone()['n'],1)
 
+    def test_concurrent_child_inserts_do_not_deadlock_source_arbitration(self):
+        from threading import Barrier
+        source=self.source()
+        with connect() as db:
+            version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()['id']
+        inserted=Barrier(2)
+        def submit(index):
+            with connect() as db:
+                identifier=add_unit(db,version,'asset','concurrent:'+str(index),{'url':f'https://example.org/{index}.png'})
+                inserted.wait(timeout=10)  # Both transactions now hold FK key-share locks on this version.
+                schedule_next(db,version)
+            return identifier
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ids=list(pool.map(submit,range(2)))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) n FROM units WHERE id=ANY(%s::uuid[])',(ids,)).fetchone()['n'],2)
+            self.assertEqual(db.execute('''SELECT count(*) n FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                WHERE u.version_id=%s AND w.queue_name='capture' AND w.status IN ('ENQUEUED','PENDING')''',(version,)).fetchone()['n'],1)
+
+    def test_fresh_guidebook_pages_have_one_preparation_owner_and_old_recipes_still_upgrade(self):
+        from rockingest_engine import web_documents
+        source,fact=self.ready_fact()
+        with connect() as db:
+            document=uid()
+            db.execute('UPDATE versions SET web_recipe=%s WHERE id=%s',(web_documents.RECIPE,fact['version_id']))
+            db.execute('''INSERT INTO review_documents(id,version_id,language,recipe,revision,outline,coverage,complete)
+                VALUES(%s,%s,'en',%s,%s,'[]','{}',true)''',(document,fact['version_id'],web_documents.RECIPE,uid()))
+            db.execute('''INSERT INTO review_document_pages(document_id,page_id,ordinal,section,source_blocks)
+                VALUES(%s,%s,1,%s,'[]')''',(document,fact['page_id'],Jsonb({'path':[],'role':'welcome'})))
+            db.execute('UPDATE pages SET interpretation_recipe=NULL WHERE id=%s',(fact['page_id'],))
+            self.assertNotIn(fact['page_id'],[p['id'] for p in workflows.legacy_interpretation_pages(db)],
+                             'Fresh guidebook pages belong to source arbitration, not legacy backfill')
+            with patch('rockingest_engine.workflows.interpret_page') as native:
+                web_documents.schedule_interpretation(db,fact['version_id'])
+                native.assert_called_once()
+                self.assertEqual(native.call_args.args[1]['id'],fact['page_id'])
+            db.execute("UPDATE pages SET interpretation_recipe='obsolete-test-recipe' WHERE id=%s",(fact['page_id'],))
+            self.assertIn(fact['page_id'],[p['id'] for p in workflows.legacy_interpretation_pages(db)])
+
     def test_metadata_heading_is_checked_by_native_agents_before_review_and_retrofitted(self):
         import copy
         from rockingest_engine import identity_quality

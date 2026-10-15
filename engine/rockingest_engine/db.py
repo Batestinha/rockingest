@@ -71,7 +71,10 @@ def add_unit(db, version_id, kind, key, data):
 def schedule_next(db, version_id):
     # A source contributes at most one eligible unit to each resource queue.
     # The next unit joins its tail after the previous receipt has committed.
-    db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
+    # Child inserts already hold FK key-share locks. NO KEY UPDATE still
+    # serializes source arbitration, without making concurrent insertions
+    # deadlock while both try to upgrade those locks to FOR UPDATE.
+    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
     capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
     # Packaging a large website is filesystem work, not a database commit.
     # Persist the final capture before scheduling a separately recoverable seal.

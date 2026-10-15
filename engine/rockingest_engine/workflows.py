@@ -798,6 +798,29 @@ def recover_image_limits(db):
         schedule_next(db,unit['version_id'])
 
 
+def legacy_interpretation_pages(db):
+    """Upgrade older interpretations; guidebook arbitration owns fresh pages.
+
+    Preparing those pages here too takes page locks before source arbitration,
+    reversing the guidebook scheduler's order and allowing mutual deadlocks.
+    """
+    return db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id JOIN units capture ON capture.id=p.unit_id
+        JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+        AND p.container_page_id IS NULL AND (capture.kind<>'capture' OR p.web_evidence IS NOT NULL)
+        AND (v.web_recipe IS NULL OR EXISTS(SELECT 1 FROM review_document_pages r WHERE r.page_id=p.id))
+        AND (v.web_recipe IS NULL OR p.interpretation_recipe IS NOT NULL)
+        AND NOT (s.kind='web' AND capture.kind='asset' AND capture.input ? 'referrer')
+        AND (v.media_type IS DISTINCT FROM 'application/pdf' OR v.capture_closed)
+        AND (p.text<>'' OR p.image_blob IS NOT NULL) AND
+        (p.interpretation_recipe IS NULL OR NOT (p.interpretation_recipe=ANY(%s)) OR
+         (p.interpretation_recipe<>%s AND ((p.image_blob IS NOT NULL AND length(p.text)<120 AND
+           NOT EXISTS(SELECT 1 FROM facts f WHERE f.page_id=p.id AND f.ready AND NOT f.superseded)) OR
+           EXISTS(SELECT 1 FROM units u WHERE u.version_id=p.version_id AND u.input->>'pageId'=p.id::text
+             AND u.kind IN ('extract','correct','verify') AND u.receipt IS NULL))))
+        ORDER BY p.number,p.captured_at LIMIT 20 FOR UPDATE OF p SKIP LOCKED''',
+        (semantics.COMPATIBLE_RECIPES, semantics.RECIPE)).fetchall()
+
+
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
@@ -850,20 +873,7 @@ def maintain_once():
             schedule_next(db,page['version_id'])
         # Replace the deficient flat recipe automatically. Keep its immutable
         # records/decisions, but never offer those candidates as review-ready.
-        legacy = db.execute('''SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id JOIN units capture ON capture.id=p.unit_id
-            JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
-            AND p.container_page_id IS NULL AND (capture.kind<>'capture' OR p.web_evidence IS NOT NULL)
-            AND (v.web_recipe IS NULL OR EXISTS(SELECT 1 FROM review_document_pages r WHERE r.page_id=p.id))
-            AND NOT (s.kind='web' AND capture.kind='asset' AND capture.input ? 'referrer')
-            AND (v.media_type IS DISTINCT FROM 'application/pdf' OR v.capture_closed)
-            AND (p.text<>'' OR p.image_blob IS NOT NULL) AND
-            (p.interpretation_recipe IS NULL OR NOT (p.interpretation_recipe=ANY(%s)) OR
-             (p.interpretation_recipe<>%s AND ((p.image_blob IS NOT NULL AND length(p.text)<120 AND
-               NOT EXISTS(SELECT 1 FROM facts f WHERE f.page_id=p.id AND f.ready AND NOT f.superseded)) OR
-               EXISTS(SELECT 1 FROM units u WHERE u.version_id=p.version_id AND u.input->>'pageId'=p.id::text
-                 AND u.kind IN ('extract','correct','verify') AND u.receipt IS NULL))))
-            ORDER BY p.number,p.captured_at LIMIT 100 FOR UPDATE OF p SKIP LOCKED''',
-            (semantics.COMPATIBLE_RECIPES, semantics.RECIPE)).fetchall()
+        legacy = legacy_interpretation_pages(db)
         for page in legacy:
             db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
                 WHERE version_id=%s AND input->>'pageId'=%s AND kind IN ('extract','correct','verify')
