@@ -43,13 +43,15 @@ def validate(assessment):
 
 # Finished sources retain their existing qualification. In-progress sources
 # must close old visual checks under the current contract before completion.
-# V1 already checked every category. Recheck those receipts only when an active
-# evidence box crossed the old detail crop, now supplied with reading context.
+# V1 already checked every category. Subdivisions need the expanded reading
+# context even when every selected box fits inside: a neighbouring line or label
+# can establish ownership. Also recheck boxes crossing a full region's boundary.
 ELIGIBLE = '''v.current AND v.complete_at IS NULL AND s.retired_at IS NULL
     AND u.kind='verify' AND u.input ? 'visualBounds' AND u.input ? 'candidateBlob'
     AND u.receipt->'assessment'->>'accepted'='true'
     AND u.receipt->>'visualCoverageRecipe' IS DISTINCT FROM %s
     AND (u.receipt->>'visualCoverageRecipe' IS DISTINCT FROM 'visual-feature-coverage-v1'
+        OR coalesce((u.input->>'visualDepth')::int,0)>0
         OR EXISTS(SELECT 1 FROM facts f WHERE f.unit_id=u.id AND NOT f.superseded AND NOT f.removed AND (
             (f.citation#>>'{locator,region,x}')::float < (u.input#>>'{visualBounds,x}')::float - 1e-7
             OR (f.citation#>>'{locator,region,y}')::float < (u.input#>>'{visualBounds,y}')::float - 1e-7

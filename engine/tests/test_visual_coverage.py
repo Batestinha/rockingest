@@ -95,24 +95,24 @@ class VisualCoveragePersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(original['id'],)).fetchone(),original)
             self.assertIsNone(db.execute("SELECT id FROM units WHERE version_id=%s AND input ? 'visualCoverageCheck'",(fact['version_id'],)).fetchone())
 
-    def test_context_upgrade_only_rechecks_prior_coverage_with_clipped_feature_boxes(self):
-        for x,crosses in ((.2,False),(.48,True)):
-            with self.subTest(crosses=crosses):
+    def test_context_upgrade_rechecks_subdivisions_and_crossing_feature_boxes(self):
+        for x,depth,recheck in ((.2,0,False),(.48,0,True),(.2,1,True)):
+            with self.subTest(depth=depth,recheck=recheck):
                 _,fact=self.ready_fact()
                 with connect() as db:
                     self.legacy_image(db,fact)
-                    db.execute("UPDATE units SET input=jsonb_set(input,'{visualBounds}',%s),receipt=jsonb_set(receipt,'{visualCoverageRecipe}',%s) WHERE id=%s",
-                        (Jsonb(dict(x=0,y=0,width=.5,height=1)),Jsonb('visual-feature-coverage-v1'),fact['unit_id']))
+                    db.execute("UPDATE units SET input=jsonb_set(input,'{visualBounds}',%s)||%s,receipt=jsonb_set(receipt,'{visualCoverageRecipe}',%s) WHERE id=%s",
+                        (Jsonb(dict(x=0,y=0,width=.5,height=1)),Jsonb({'visualDepth':depth}),Jsonb('visual-feature-coverage-v1'),fact['unit_id']))
                     db.execute("UPDATE facts SET citation=jsonb_set(citation,'{locator,region}',%s) WHERE id=%s",
                         (Jsonb(dict(x=x,y=.4,width=.03,height=.03)),fact['id']))
                     original=db.execute('SELECT * FROM units WHERE id=%s',(fact['unit_id'],)).fetchone()
-                    self.assertEqual(visual_coverage.pending_count(db,fact['version_id']),int(crosses))
+                    self.assertEqual(visual_coverage.pending_count(db,fact['version_id']),int(recheck))
                     visual_coverage.schedule(db);visual_coverage.schedule(db)
                     checks=db.execute("SELECT input FROM units WHERE version_id=%s AND input ? 'visualCoverageCheck'",(fact['version_id'],)).fetchall()
-                    self.assertEqual(len(checks),int(crosses))
+                    self.assertEqual(len(checks),int(recheck))
                     self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(fact['unit_id'],)).fetchone(),original)
-                    self.assertEqual(db.execute('SELECT ready FROM facts WHERE id=%s',(fact['id'],)).fetchone()['ready'],not crosses)
-                    if crosses:
+                    self.assertEqual(db.execute('SELECT ready FROM facts WHERE id=%s',(fact['id'],)).fetchone()['ready'],not recheck)
+                    if recheck:
                         self.assertTrue(checks[0]['input']['visualDetail'])
                         self.assertEqual(checks[0]['input']['candidateBlob'],original['input']['candidateBlob'])
 
