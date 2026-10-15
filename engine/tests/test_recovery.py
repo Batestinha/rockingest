@@ -289,6 +289,60 @@ class RecoveryPersistenceTests(unittest.TestCase):
             attempt = db.execute('SELECT attempt,state FROM agent_attempts WHERE unit_id=%s', (identifier,)).fetchone()
             self.assertEqual(attempt, {'attempt': 0, 'state': 'succeeded'})
 
+    def test_recorded_provider_failure_replays_into_recovery_without_repeating_the_call(self):
+        for visual in (False, True):
+            with self.subTest(visual=visual):
+                _, fact = self.ready_fact()
+                data = {'pageId':str(fact['page_id'])}
+                if visual:data['visualBounds']=dict(x=0,y=0,width=1,height=1)
+                with connect() as db:
+                    identifier=add_unit(db,fact['version_id'],'extract',uid(),data)
+                connection={'id':uid(),'provider':'openai','access_type':'api','enabled':True,
+                            'credential_file':'/nonexistent-test-credential'}
+                choices=[{'provider':'openai','accessType':'api','model':name}
+                         for name in ('primary-fixture','fallback-fixture')]
+                settings={'revision':1,'configuration':{'connections':[connection],'routing':{
+                    'tasks':{'topo_extraction':{'primary':choices[0],'fallbacks':[choices[1]]}}}}}
+                failure=RuntimeError('fixture timeout');failure.error_code='agent_timeout'
+                # Fault boundary: provider failure is durable, unit recovery is not.
+                with patch('rockingest_engine.provider.native_api',side_effect=failure) as native:
+                    with self.assertRaisesRegex(RuntimeError,'fixture timeout'):
+                        provider.invoke('topo_extraction','fixture',{},identifier,0,settings)
+                native.assert_called_once()
+                with connect() as db:
+                    original=db.execute('SELECT * FROM agent_attempts WHERE unit_id=%s',(identifier,)).fetchone()
+                    if not visual:
+                        db.execute("INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+interval '180 seconds','fixture')",
+                                   ('provider:'+connection['id'],))
+                def replay(*_):
+                    return provider.invoke('topo_extraction','fixture',{},identifier,0,settings)
+                with patch('rockingest_engine.provider.native_api',side_effect=AssertionError('failed call replayed')) as native, patch(
+                        'rockingest_engine.workflows.perform',side_effect=replay):
+                    result=workflows.attempt_unit(identifier,0)
+                native.assert_not_called()
+                with connect() as db:
+                    self.assertEqual(db.execute('SELECT * FROM agent_attempts WHERE unit_id=%s',(identifier,)).fetchone(),original)
+                    unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                    self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s',(identifier,)).fetchone())
+                    if visual:
+                        self.assertTrue(result['subdivided'])
+                        self.assertEqual(unit['receipt']['reason'],'agent_timeout')
+                        self.assertEqual(len(unit['receipt']['childUnits']),2)
+                    else:
+                        self.assertEqual(result['waiting'],'agent_timeout')
+                        self.assertGreater(result['retryAfter'],160)
+                        self.assertEqual(unit['attempt'],1)
+                        self.assertIsNotNone(unit['retry_at'])
+                if not visual:
+                    with connect() as db:
+                        db.execute('DELETE FROM cooldowns WHERE key=%s',('provider:'+connection['id'],))
+                    with patch('rockingest_engine.provider.native_api',return_value=('{}',{})) as native:
+                        provider.invoke('topo_extraction','fixture',{},identifier,1,settings)
+                    self.assertEqual(native.call_args.args[1],'fallback-fixture')
+                    with connect() as db:
+                        self.assertEqual(db.execute('SELECT * FROM agent_attempts WHERE unit_id=%s AND attempt=0',(identifier,)).fetchone(),original)
+                        self.assertEqual(db.execute('SELECT state FROM agent_attempts WHERE unit_id=%s AND attempt=1',(identifier,)).fetchone()['state'],'succeeded')
+
     def test_targeted_amendment_reaches_independent_review_and_keeps_supported_facts(self):
         source, fact = self.ready_fact()
         raw = test_engine.interpretation()

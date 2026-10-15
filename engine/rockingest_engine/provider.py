@@ -55,6 +55,16 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
             return {'output': json.loads(blobs.read(prior['output_blob'])), 'provider': {
                 'connectionId': str(prior['connection_id']), 'provider': prior['provider'], 'model': prior['model'],
                 'settingsRevision': prior['settings_revision'], 'reasoningSettings': prior['reasoning_settings'], 'usage': prior['usage']}}
+        if prior and prior['state'] == 'failed':
+            # A worker may die after recording this failure but before its unit
+            # schedules recovery. Replay the durable outcome; another provider
+            # call must have its own attempt, routing choice and activity record.
+            error = RuntimeError(prior['error_code'] or 'provider_execution_failed')
+            cooldown = db.execute('''SELECT extract(epoch FROM until_at-now())::int AS seconds
+                FROM cooldowns WHERE key=%s AND until_at>now()''',
+                ('provider:' + str(prior['connection_id']),)).fetchone()
+            error.retry_after = max(1, cooldown['seconds']) if cooldown else 60
+            raise error
         if prior and prior['selection']:
             connection, choice, revision = prior['selection']['connection'], prior['selection']['choice'], prior['settings_revision']
         else:
