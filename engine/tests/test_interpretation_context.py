@@ -125,6 +125,7 @@ class InterpretationContextPersistenceTests(unittest.TestCase):
             self.native_review(db, unit, 'A later review must not change a saved attempt.')
             replay = context.attach(db, unit)
             self.assertEqual(replay, first)
+            self.assertEqual(context.prompt(replay['input']), context.prompt(first['input']))
             self.assertEqual(unit, before)
             self.assertEqual(db.execute('SELECT input FROM units WHERE id=%s', (unit['id'],)).fetchone()['input'], before['input'])
             self.assertEqual(db.execute('SELECT count(*) AS n FROM audit WHERE action=%s AND resource_id=%s',
@@ -205,6 +206,7 @@ class InterpretationContextPersistenceTests(unittest.TestCase):
                 results = list(executor.map(attach, range(2)))
             collect.assert_called_once()
         self.assertEqual(results[0], results[1])
+        self.assertEqual(context.prompt(results[0]['input']), context.prompt(results[1]['input']))
         with connect() as db:
             self.assertEqual(db.execute('SELECT count(*) AS n FROM audit WHERE action=%s AND resource_id=%s',
                                        (context.ACTION, unit['id'])).fetchone()['n'], 1)
@@ -224,3 +226,27 @@ class InterpretationContextPersistenceTests(unittest.TestCase):
             self.assertEqual(result['identities'][0]['name'], 'Moedinhas')
             self.assertEqual(result['reviewFindings'], [])
             self.assertEqual(result['validationFindings'], [])
+
+    def test_provider_request_survives_snapshot_storage_and_inherited_corrections(self):
+        _, existing = self.ready_fact()
+        with connect() as db:
+            unit = self.fresh(db, existing)
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (existing['page_id'],)).fetchone()
+            self.native_review(db, unit, 'Retain the supported parent.')
+            parent = known(page, name='Moedinhas')
+            with patch('rockingest_engine.workflows.established_text_identities', return_value=[parent]):
+                first = context.attach(db, unit)
+            replay = context.attach(db, unit)
+            calls = []
+            for request in (first, replay):
+                with patch('rockingest_engine.provider.invoke', return_value={'output': {'entities': []}}) as invoke:
+                    semantics.request(request, page, {})
+                calls.append(invoke.call_args)
+            self.assertEqual(calls[0], calls[1], 'Replay must preserve the exact prompt, not only equal JSON values')
+            # Existing children already received JSONB ordering on their first
+            # call. Preserve that input instead of changing their request hash.
+            child_id = add_unit(db, unit['version_id'], 'correct', uid(), first['input'])
+            child = db.execute('SELECT * FROM units WHERE id=%s', (child_id,)).fetchone()
+            original_prompt = context.prompt(child['input'])
+            self.assertEqual(context.prompt(context.attach(db, child)['input']), original_prompt)
+            self.assertIn(json.dumps(child['input']['sourceInterpretationContext'], ensure_ascii=False), original_prompt)

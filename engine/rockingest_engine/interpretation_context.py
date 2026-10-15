@@ -94,6 +94,30 @@ def collect(db, unit):
     return select(page, data, established, reviews, validations)
 
 
+def restore_snapshot(context):
+    """Restore the original v1 request order after JSONB reorders object keys.
+
+    Keep the first deployed request byte-for-byte reproducible. Sorting all
+    keys now would change already recorded native request hashes instead.
+    """
+    def ordered(value, keys):
+        return {key: value[key] for key in (*keys, *sorted(set(value) - set(keys))) if key in value}
+
+    restored = ordered(context, ('recipe', 'identities', 'reviewFindings', 'validationFindings'))
+    if 'identities' in restored:
+        identities = []
+        for entity in restored['identities']:
+            item = ordered(entity, ('key', 'kind', 'name', 'label', 'path', 'citation'))
+            if 'citation' in item:
+                item['citation'] = ordered(item['citation'], ('pageNumber', 'quote'))
+            identities.append(item)
+        restored['identities'] = identities
+    for key, identifier in (('reviewFindings', 'reviewId'), ('validationFindings', 'unitId')):
+        if key in restored:
+            restored[key] = [ordered(item, (identifier, 'pageNumber', 'issues')) for item in restored[key]]
+    return restored
+
+
 def attach(db, unit):
     data = unit['input']
     if ('sourceInterpretationContext' in data or unit['kind'] != 'extract' or not data.get('webEvidence')
@@ -111,7 +135,9 @@ def attach(db, unit):
             return unit
         context = collect(db, unit)
         audit(db, None, ACTION, unit['id'], {'recipe': RECIPE, 'context': context, 'sha256': digest(context)})
-    return {**unit, 'input': {**data, 'sourceInterpretationContext': context}}
+    # Inherited child inputs returned above already used database ordering on
+    # their first request. Only newly attached snapshots need v1 restoration.
+    return {**unit, 'input': {**data, 'sourceInterpretationContext': restore_snapshot(context)}}
 
 
 def prompt(data):
