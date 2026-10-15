@@ -84,6 +84,24 @@ class MeaningTests(unittest.TestCase):
         established.append(subject('also-right','root','Boulder B'))
         self.assertEqual(semantics.identity_repair_scope(compiled,established),{'issues':[],'subjectKeys':[]})
 
+    def test_repeated_container_heading_requires_the_same_printed_label_across_pages(self):
+        def subject(key,label,parent,page,quote):
+            return dict(key=key,kind='sector',name='Bloco Superior',label=label,path=[parent,'sector:'+key],
+                parent_key=parent,citation=dict(pageId=str(page),pageNumber=page,sourceText=quote))
+        candidate=subject('unlabelled','','espinhaco',20,'Sub Sector Bloco Superior')
+        known=subject('b','B','espinhaco',4,'B / Bloco Superior')
+        scope=semantics.identity_repair_scope({'entities':[candidate]},[candidate,known])
+        self.assertEqual(scope['subjectKeys'],['unlabelled'])
+        self.assertIn('page 4',scope['issues'][0])
+        self.assertEqual(semantics.identity_matches({'entities':[candidate]},[known])[candidate['key']],known)
+        for other in (subject('b','B','other-area',4,'B / Bloco Superior'),
+                      subject('none','','espinhaco',4,'Bloco Superior')):
+            self.assertEqual(semantics.identity_conflicts({'entities':[candidate]},[other]),[])
+        ambiguous=[known,subject('c','C','espinhaco',5,'C / Bloco Superior')]
+        self.assertEqual(semantics.identity_conflicts({'entities':[candidate]},ambiguous),[])
+        labelled=subject('c','C','espinhaco',20,'C / Bloco Superior')
+        self.assertEqual(semantics.identity_conflicts({'entities':[labelled]},[known]),[])
+
     def test_visual_tiles_preserve_climbs_and_parent_identity_across_a_half_pixel_boundary(self):
         source={**page(12),'image_blob':'a'*64}
         raw=boulder_s()

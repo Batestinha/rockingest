@@ -416,28 +416,46 @@ def identity_conflicts(compiled, established):
     return identity_repair_scope(compiled, established)['issues']
 
 
-def identity_repair_scope(compiled, established):
-    """Identify the conflicting branches without holding independent subjects.
+def identity_matches(compiled, established):
+    """Find unambiguous cited identities, including repeated container headings.
 
-    Descendants also depend on the changed parent, even if they have no text
-    anchor yet. Callers must include facts referring to these subjects as well.
+    A table may repeat a container name without its printed letter. Match that
+    omission only under the exact same parent path, against one labelled entry.
+    Different nonempty labels and repeated names under other parents stay apart.
+    These matches are fallible and may be challenged by a native reviewer.
     """
     def anchor(entity):
         cite=entity['citation']
         return entity['kind'],cite['pageId'],normalize(cite['sourceText'])
     anchors={}
+    named={}
     for entity in established:
         anchors.setdefault(anchor(entity),{})[entity['key']]=entity
+        if entity['kind'] in ('area','sector','boulder','place') and entity['label']:
+            key=entity['kind'],identity(entity['name']),tuple(entity['path'][:-1])
+            named.setdefault(key,{})[entity['key']]=entity
+    result={}
+    for entity in compiled['entities']:
+        same_name=named.get((entity['kind'],identity(entity['name']),tuple(entity['path'][:-1])),{})
+        matches=same_name if not entity['label'] and len(same_name)==1 else anchors.get(anchor(entity),{})
+        if len(matches)==1:
+            result[entity['key']]=next(iter(matches.values()))
+    return result
+
+
+def identity_repair_scope(compiled, established):
+    """Scope identity repairs to conflicting subjects and all their descendants."""
+    matches=identity_matches(compiled,established)
     issues=[]
     affected=set()
     for entity in compiled['entities']:
-        matches=anchors.get(anchor(entity),{})
-        if len(matches)==1 and entity['key'] not in matches:
+        expected=matches.get(entity['key'])
+        if expected and entity['key']!=expected['key']:
             affected.add(entity['key'])
-            expected=next(iter(matches.values()))
-            issues.append(f"source_identity_conflict: the same cited entry on page {entity['citation']['pageNumber']} "
+            issues.append(f"source_identity_conflict: the source entry on page {expected['citation']['pageNumber']} "
                 f"already identifies {expected['kind']} name={expected['name']!r}, label={expected['label']!r}, "
-                f"path={expected['path']!r}. Reuse that source name, printed label and parent chain; "
+                f"path={expected['path']!r}, source excerpt={expected['citation']['sourceText'][:400]!r}. "
+                "Reuse that source name, printed label and parent chain; "
                 "do not create a duplicate identity or include an attribute heading in its name.")
     children={}
     for entity in compiled['entities']:

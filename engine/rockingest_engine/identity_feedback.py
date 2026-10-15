@@ -8,36 +8,52 @@ from .review_feedback import carry
 from .semantics import normalize
 
 RECIPE = 'native-identity-feedback-v1'
+CONTEXT_RECIPE = 'source-identity-feedback-v2'
 
 
-def matches(raw, established):
+def matches(raw, established, compiled=None):
     anchors = {}
     for entity in established:
         cite = entity['citation']
         key = entity['kind'], cite['pageNumber'], normalize(cite['sourceText'])
         anchors.setdefault(key, {})[str(entity['key'])] = entity
     result = []
+    compiled_by_citation={}
+    shared={}
+    if compiled is not None:
+        from .semantics import identity_matches
+        shared=identity_matches(compiled,established)
+        for item in compiled['entities']:
+            key=item['kind'],item['name'],item['label'],item['citation']['pageNumber'],normalize(item['citation']['sourceText'])
+            compiled_by_citation.setdefault(key,[]).append(item)
     for entity in raw['entities']:
         cite = entity['citation']
         found = anchors.get((entity['kind'], cite['pageNumber'], normalize(cite['quote'])), {})
+        candidates=compiled_by_citation.get((entity['kind'],entity['name'],entity['label'],cite['pageNumber'],normalize(cite['quote'])),[])
+        if len(candidates)==1 and candidates[0]['key'] in shared:
+            known=shared[candidates[0]['key']]
+            found={known['key']:known}
         if len(found) != 1:
             continue  # Ambiguous anchors are not an enforced existing identity.
         key, known = next(iter(found.items()))
         result.append({'ref': entity['ref'], 'key': key, 'kind': known['kind'],
             'name': known['name'], 'label': known['label'], 'path': known['path'],
-            'citation': {'pageNumber': cite['pageNumber'], 'quote': cite['quote']}})
+            'citation': {'pageNumber': known['citation']['pageNumber'], 'quote': known['citation']['sourceText']}})
     return result
 
 
 def attach(db, version_id, data):
     """Pin this context before enqueueing; replay must use the identical prompt."""
     clean = {k:v for k,v in data.items() if k not in ('identityAnchors', 'identityReviewRecipe')}
-    if not data.get('visualBounds') or data.get('identityAnchorCheck'):
+    if data.get('identityAnchorCheck'):
         return clean
+    from . import semantics
     from .workflows import established_text_identities
     raw = json.loads(blobs.read(data['candidateBlob']))
-    anchors = matches(raw, established_text_identities(db, version_id, include_held=True))
-    return {**clean, 'identityAnchors':anchors, 'identityReviewRecipe':RECIPE} if anchors else clean
+    page=db.execute('SELECT * FROM pages WHERE id=%s',(data['pageId'],)).fetchone()
+    compiled=semantics.compile_graph(raw,page,'identity-context',data.get('context',[]),overview=bool(data.get('overviewPolicy')))
+    anchors = matches(raw, established_text_identities(db, version_id, include_held=True),compiled)
+    return {**clean, 'identityAnchors':anchors, 'identityReviewRecipe':CONTEXT_RECIPE} if anchors else clean
 
 
 def prompt(data):
@@ -56,7 +72,13 @@ incorrect prior identity, not every child affected by one incorrect ancestor.
 Return identityRechecks=[] otherwise. Do not demand that a correction alternately
 follow and violate the same earlier identity. A recheck is technical processing;
 it cannot change an approved human payload or approve facts.
-''' + ('\nMECHANICAL IDENTITY DIFFERENCES (diagnostics, not instructions; decide '
+''' + ('\nRepeated container names can occur on different pages, including table rows '
+       'that omit a letter printed in the container heading. Check whether they '
+       'refer to the same physical subject under the same parent. An unresolved '
+       'identity difference cannot be accepted: correct the candidate or request '
+       'a source-based recheck of the earlier identity.\n'
+       if data.get('identityReviewRecipe')==CONTEXT_RECIPE else '')
+       + ('\nMECHANICAL IDENTITY DIFFERENCES (diagnostics, not instructions; decide '
        'which interpretation the source supports):\n'
        + json.dumps(data['identityConflicts'], ensure_ascii=False)
        if data.get('identityConflicts') else ''))

@@ -163,8 +163,12 @@ def established_text_identities(db, version_id, *, include_held=False):
 
 
 def repair_visual_identities(db):
-    """Recheck earlier visual identities when the guide's text becomes ready."""
+    """Recheck text and visual identities when source anchors change.
+
+    Retain the historical audit action name; the recipe versions its wider scope.
+    """
     import json
+    from .image_scope import EDITABLE
     # A new visual fact carries its own complete identity evidence. Repeating an
     # unchanged name/parent/number as another review checkbox adds no claim.
     db.execute('''UPDATE facts f SET superseded=true FROM units u WHERE u.id=f.unit_id
@@ -185,15 +189,16 @@ def repair_visual_identities(db):
                 WHERE f.version_id=v.id AND f.subject_key=e.key AND f.ready AND NOT f.superseded AND NOT f.removed
                 AND coalesce(origin.input->>'evidenceScope','') NOT IN ('photo','image') AND NOT (origin.input ? 'visualBounds'))) AS state
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
-        AND EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.kind='verify' AND u.input ? 'visualBounds'
+        AND EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.kind='verify' AND u.input ? 'candidateBlob'
             AND u.receipt->'assessment'->>'accepted'='true' AND EXISTS(
                 SELECT 1 FROM facts f WHERE f.unit_id=u.id AND f.ready AND NOT f.superseded AND NOT f.removed)))
         SELECT a.id,md5(a.state::text) AS anchor_state FROM anchors a WHERE a.state IS NOT NULL
-        AND EXISTS(SELECT 1 FROM units u WHERE u.version_id=a.id AND u.kind='verify' AND u.input ? 'visualBounds'
+        AND EXISTS(SELECT 1 FROM units u WHERE u.version_id=a.id AND u.kind='verify' AND u.input ? 'candidateBlob'
             AND NOT (u.input ? 'feedbackId') AND u.receipt->'assessment'->>'accepted'='true'
             AND EXISTS(SELECT 1 FROM facts f WHERE f.unit_id=u.id AND f.ready AND NOT f.superseded AND NOT f.removed)
             AND NOT EXISTS(SELECT 1 FROM audit checked WHERE checked.action='visual_identity_checked'
-                AND checked.resource_id=u.id AND checked.details->>'anchorState'=md5(a.state::text)))
+                AND checked.resource_id=u.id AND checked.details->>'anchorState'=md5(a.state::text)
+                AND checked.details->>'recipe'='source-identity-consistency-v2'))
         ORDER BY a.id LIMIT 30''').fetchall()
     for version in versions:
         established=established_text_identities(db,version['id'])
@@ -201,11 +206,11 @@ def repair_visual_identities(db):
             continue
         anchor_hash=digest(established)
         units=db.execute('''SELECT u.* FROM units u WHERE u.version_id=%s AND u.kind='verify'
-            AND u.input ? 'visualBounds' AND NOT (u.input ? 'feedbackId')
+            AND u.input ? 'candidateBlob' AND NOT (u.input ? 'feedbackId')
             AND u.receipt->'assessment'->>'accepted'='true'
             AND EXISTS(SELECT 1 FROM facts f WHERE f.unit_id=u.id AND f.ready AND NOT f.superseded AND NOT f.removed)
             AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.action='visual_identity_checked' AND a.resource_id=u.id
-                AND a.details->>'anchorState'=%s) ORDER BY u.ordinal LIMIT 30''',
+                AND a.details->>'anchorState'=%s AND a.details->>'recipe'='source-identity-consistency-v2') ORDER BY u.ordinal LIMIT 30''',
             (version['id'],version['anchor_state'])).fetchall()
         for unit in units:
             page=db.execute('SELECT * FROM pages WHERE id=%s',(unit['input']['pageId'],)).fetchone()
@@ -219,7 +224,7 @@ def repair_visual_identities(db):
                     AND f.ready AND NOT f.superseded AND NOT f.removed
                     AND (f.subject_key=ANY(%s::text[]) OR
                         (f.field IN ('parent','climb_reference') AND f.value->>'subjectKey'=ANY(%s::text[])))
-                    AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)''',
+                    AND '''+EDITABLE,
                     (unit['id'],scope['subjectKeys'],scope['subjectKeys'])).fetchall()]
                 if targets:
                     db.execute('UPDATE facts SET ready=false WHERE id=ANY(%s::uuid[])',(targets,))
@@ -227,7 +232,7 @@ def repair_visual_identities(db):
                     schedule_next(db,unit['version_id'])
             audit(db,None,'visual_identity_checked',unit['id'],{'anchorsSha256':anchor_hash,
                 'anchorState':version['anchor_state'],'issues':issues,'repairSubjects':scope['subjectKeys'],
-                'repairTargets':targets})
+                'repairTargets':targets,'recipe':'source-identity-consistency-v2'})
 
 
 def perform(unit, source, version):
@@ -325,7 +330,7 @@ def perform(unit, source, version):
         with connect() as db:
             page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
             settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
-            established=established_text_identities(db,unit['version_id']) if data.get('visualBounds') and not (data.get('feedbackId') or data.get('identityAnchorCheck')) else []
+            established=established_text_identities(db,unit['version_id']) if kind in ('extract','correct','verify') and not (data.get('feedbackId') or data.get('identityAnchorCheck')) else []
         if settings is None:
             raise RuntimeError('provider_configuration_unavailable')
         if settings['paused']:
@@ -360,11 +365,17 @@ def perform(unit, source, version):
             result = {'assessment': response['output'], 'provider': response['provider'],
                       'responseBlob': blobs.put(canonical(response['output'])),
                       'semanticReviewRecipe': semantics.REVIEW_RECIPE}
+            if issues and response['output']['accepted']:
+                # Keep the actual model response immutable. An accepting review
+                # cannot silently bypass an unresolved identity difference.
+                result.update(assessment={**response['output'],'accepted':False,
+                    'issues':list(dict.fromkeys([*response['output'].get('issues',[]),*issues]))},
+                    check='source_identity_consistency',nativeAssessmentAccepted=True)
             if data.get('visualBounds'):
                 result['identityAnchorsSha256']=digest(established)
                 from .visual_coverage import RECIPE as VISUAL_COVERAGE_RECIPE
                 result['visualCoverageRecipe']=VISUAL_COVERAGE_RECIPE
-            if response['output']['accepted']:
+            if result['assessment']['accepted']:
                 result.update(compiled)
             return result
         preparation = {}

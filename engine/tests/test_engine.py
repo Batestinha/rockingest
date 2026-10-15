@@ -797,12 +797,18 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(len(repair),1)
             self.assertEqual(set(repair[0]['input']['targetIds']),{str(f['id']) for f in affected})
     def test_identity_recheck_holds_only_changed_branch_and_references_preserving_decisions(self):
+        self.check_identity_recheck_scope(visual=True)
+
+    def test_text_identity_recheck_preserves_unrelated_facts_and_human_decisions(self):
+        self.check_identity_recheck_scope(visual=False)
+
+    def check_identity_recheck_scope(self,*,visual):
         from copy import deepcopy
         from test_semantics import entity,field
         source=self.source()
         raw={'entities':[
             entity('area','area','Test cliff','',None,'Test cliff',1),
-            entity('b','sector','Bloco Superior','','area','B / Bloco Superior',1),
+            entity('b','sector','Bloco Superior','','area','Bloco Superior',1),
             entity('climb','problem','First','1','b','1. First 6b',1,
                    [field('grade','6b','1. First 6b',1)]),
             entity('other','boulder','Boulder C','C','area','Boulder C',1),
@@ -819,8 +825,8 @@ class PersistenceTests(unittest.TestCase):
                 'text':'Test cliff\nB / Bloco Superior\n1. First 6b\nBoulder C\n2. Second 6a'})
             page=db.execute('SELECT * FROM pages WHERE id=%s',(page_id,)).fetchone()
             identifier=add_unit(db,version['id'],'verify',uid(),{'pageId':page_id,
-                'candidateBlob':blobs.put(canonical(raw)),'evidenceScope':'photo',
-                'visualBounds':dict(x=0,y=0,width=1,height=1)})
+                'candidateBlob':blobs.put(canonical(raw)),'evidenceScope':'photo' if visual else 'text',
+                **({'visualBounds':dict(x=0,y=0,width=1,height=1)} if visual else {})})
             unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
             workflows.commit_result(db,unit,source,version,{'assessment':{'accepted':True,'issues':[]},
                 **semantics.compile_graph(raw,page,identifier)})
@@ -834,6 +840,7 @@ class PersistenceTests(unittest.TestCase):
             # depends on that parent; the sibling and human decision do not.
             text=deepcopy(raw);text['entities']=text['entities'][:2];text['references']=[]
             text['entities'][1]['label']='B'
+            text['entities'][1]['citation']['quote']='B / Bloco Superior'
             text_id=add_unit(db,version['id'],'verify',uid(),{'pageId':page_id,'evidenceScope':'text'})
             text_unit=db.execute('SELECT * FROM units WHERE id=%s',(text_id,)).fetchone()
             workflows.commit_result(db,text_unit,source,version,{'assessment':{'accepted':True,'issues':[]},
@@ -842,13 +849,17 @@ class PersistenceTests(unittest.TestCase):
             inherited=next(f for f in facts if f['subject_name']=='First' and f['field']=='source_label')
             decision=db.execute('SELECT id FROM decisions WHERE fact_id=%s',(reviewed['id'],)).fetchone()['id']
             db.execute('UPDATE facts SET inherited_decision_id=%s WHERE id=%s',(decision,inherited['id']))
+            prepared=next(f for f in facts if f['subject_name']=='First' and f['field']=='name')
+            db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input)
+                VALUES(%s,%s,%s,%s,%s)''',(uid(),source['id'],ACTOR,'a'*64,
+                    Jsonb({'body':{'runId':str(version['id']),'decisions':[{'factSha256':prepared['fact_sha256']}]}})))
             before=db.execute('SELECT * FROM facts WHERE unit_id=%s ORDER BY id',(identifier,)).fetchall()
             workflows.repair_visual_identities(db)
             workflows.repair_visual_identities(db)
             after=db.execute('SELECT * FROM facts WHERE unit_id=%s ORDER BY id',(identifier,)).fetchall()
             expected={str(f['id']) for f in before if
                 (f['subject_name'] in ('Bloco Superior','First') or f['field']=='climb_reference')
-                and f['id'] not in (reviewed['id'],inherited['id']) and not f['superseded']}
+                and f['id'] not in (reviewed['id'],inherited['id'],prepared['id']) and not f['superseded']}
             self.assertTrue(expected)
             for old,new in zip(before,after):
                 if str(old['id']) in expected:
@@ -860,6 +871,29 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(len(repairs),1)
             self.assertEqual(set(repairs[0]['input']['targetIds']),expected)
             self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt'],original)
+
+    def test_accepting_native_text_review_cannot_bypass_identity_consistency(self):
+        import json
+        from rockingest_engine.identity_feedback import attach
+        source,fact=self.ready_fact()
+        raw=interpretation();raw['entities'][0]['name']='Moedinhas 7A+'
+        with connect() as db:
+            data=attach(db,fact['version_id'],{'pageId':str(fact['page_id']),
+                'candidateBlob':blobs.put(canonical(raw)),'evidenceScope':'text'})
+            self.assertTrue(data['identityAnchors'])
+            identifier=add_unit(db,fact['version_id'],'verify',uid(),data)
+        native={'accepted':True,'issues':[],'identityRechecks':[]}
+        with patch('rockingest_engine.semantics.review',return_value={'output':native,'provider':{'fixture':True}}) as reviewer:
+            workflows.attempt_unit(identifier,0)
+        reviewer.assert_called_once()
+        with connect() as db:
+            receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
+            self.assertFalse(receipt['assessment']['accepted'])
+            self.assertTrue(receipt['nativeAssessmentAccepted'])
+            self.assertEqual(json.loads(blobs.read(receipt['responseBlob'])),native,'preserve the actual native response')
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM facts WHERE unit_id=%s',(identifier,)).fetchone()['n'],0)
+            self.assertTrue(db.execute('SELECT ready FROM facts WHERE id=%s',(fact['id'],)).fetchone()['ready'])
+            self.assertTrue(db.execute("SELECT 1 FROM units WHERE kind='correct' AND input_key=%s",('repair:'+identifier,)).fetchone())
 
     def test_image_with_no_text_is_interpreted_and_empty_page_is_not_shown_as_complete(self):
         source = self.source()
