@@ -281,7 +281,7 @@ class GuidebookLifecycleTests(unittest.TestCase):
             version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
             capture=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'",(version['id'],)).fetchone()
             result=web_documents.capture_page({'url':root,'blob':blobs.put(
-                '<main><h2>Boulder A</h2><img src="map.png"><p>\u200b</p><h2>Another geographic section</h2></main>'.encode())})
+                '<main><h2>Boulder A</h2><img src="map.png"><p>Caption below the map</p><p>\u200b</p><h2>Another geographic section</h2></main>'.encode())})
             workflows.commit_result(db,capture,source,version,result)
             asset=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='asset'",(version['id'],)).fetchone()
             output=io.BytesIO();Image.new('RGB',(900,700),'#d0d8e0').save(output,format='PNG');sha=blobs.put(output.getvalue())
@@ -289,16 +289,17 @@ class GuidebookLifecycleTests(unittest.TestCase):
                 'text':'','width':900,'height':700,'geometry':{'layers':[]}})
             rows=db.execute('''SELECT b.* FROM web_blocks b JOIN captured_documents c ON c.id=b.document_id
                 WHERE c.version_id=%s ORDER BY b.ordinal''',(version['id'],)).fetchall()
-            self.assertEqual(len(rows),4)
+            self.assertEqual(len(rows),5)
             blocks=[{**b['block'],'id':str(b['id']),'captureId':str(b['document_id'])} for b in rows]
             document_id=uid();outline=[{'path':['A'],'role':'sector'},{'path':['A'],'role':'climbing'},{'path':['A'],'role':'other'},{'path':['B'],'role':'sector'}]
             db.execute('''INSERT INTO review_documents(id,version_id,language,recipe,revision,outline,coverage)
                 VALUES(%s,%s,'en',%s,'fixture',%s,%s)''',(document_id,version['id'],web_inventory.RECIPE,
                     Jsonb(outline),Jsonb({'expectedBlocks':[b['id'] for b in blocks]})))
-            for index,block in enumerate(blocks):
+            batches=[[blocks[0]],blocks[1:3],[blocks[3]],[blocks[4]]]
+            for index,batch in enumerate(batches):
                 unit_id=add_unit(db,version['id'],'render_document','fixture:'+str(index),
                     {'documentId':document_id,'language':'en','batch':index,'path':outline[index]['path'],
-                     'role':outline[index]['role'],'blocks':[block]})
+                     'role':outline[index]['role'],'blocks':batch})
                 unit=db.execute('SELECT * FROM units WHERE id=%s',(unit_id,)).fetchone()
                 # Reproduce the old renderer's whitespace-only page, using real
                 # rendering. This fixture never calls a provider or the live DB.
@@ -309,6 +310,8 @@ class GuidebookLifecycleTests(unittest.TestCase):
                 db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(unit_id,))
             original=db.execute('SELECT r.page_id,p.image_blob FROM review_document_pages r JOIN pages p ON p.id=r.page_id WHERE r.document_id=%s ORDER BY r.ordinal',(document_id,)).fetchall()
             self.assertEqual(len(original),4)
+            mixed=db.execute('SELECT source_blocks FROM review_document_pages WHERE page_id=%s',(original[1]['page_id'],)).fetchone()
+            self.assertEqual(mixed['source_blocks'],[blocks[2]['id'],blocks[1]['id']],'Text/image indexes deliberately differ from source order')
             document=db.execute('SELECT * FROM review_documents WHERE id=%s',(document_id,)).fetchone()
             with patch('rockingest_engine.provider.invoke',side_effect=AssertionError('Layout must not author facts')):
                 for _ in range(2):
@@ -323,11 +326,14 @@ class GuidebookLifecycleTests(unittest.TestCase):
             self.assertEqual(len(current),2)
             self.assertIn('Boulder A',current[0]['text'])
             self.assertEqual(len(current[0]['web_evidence']['imageRegions']),1)
+            self.assertEqual([b['id'] for b in current[0]['web_evidence']['sourceBlocks']],[b['id'] for b in blocks[:3]])
+            normalized=blobs.read(current[0]['web_evidence']['normalizedHtmlSha256']).decode()
+            self.assertLess(normalized.index('<img'),normalized.index('Caption below the map'))
             self.assertEqual(current[0]['section']['roles'],['sector','climbing'])
             self.assertEqual(current[1]['page_id'],original[-1]['page_id'],'Do not cross geographic boundaries')
             coverage=db.execute('SELECT coverage,outline FROM review_documents WHERE id=%s',(document_id,)).fetchone()
             self.assertEqual(coverage['outline'],outline)
-            self.assertEqual(set(coverage['coverage']['nonVisualBlocks']),{blocks[2]['id']})
+            self.assertEqual(set(coverage['coverage']['nonVisualBlocks']),{blocks[3]['id']})
             represented={b for page in current for b in page['source_blocks']}|set(coverage['coverage']['nonVisualBlocks'])
             self.assertEqual(represented,set(coverage['coverage']['expectedBlocks']))
             retained=db.execute('SELECT id AS page_id,image_blob FROM pages WHERE id=ANY(%s::uuid[])',([str(p['page_id']) for p in original],)).fetchall()

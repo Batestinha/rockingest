@@ -572,7 +572,10 @@ def prepare_reflow(db,document):
                 selected=expanded
             indices=sorted(selected)
             if len(indices)>4 or indices!=list(range(indices[0],indices[-1]+1)) or any(boundary(pages[i])!=boundary(page) for i in indices):continue
-            ids=list(dict.fromkeys(b for i in indices for b in pages[i]['source_blocks']))
+            # The membership list is assembled from text and image indexes,
+            # so its order need not be DOM order. The manifest retains the
+            # actual verified block sequence, including images before captions.
+            ids=list(dict.fromkeys(b['id'] for i in indices for b in pages[i]['web_evidence']['sourceBlocks']))
             originals=db.execute('SELECT id,document_id,block FROM web_blocks WHERE id=ANY(%s::uuid[])',(ids,)).fetchall()
             by_id={str(b['id']):{**b['block'],'id':str(b['id']),'captureId':str(b['document_id'])} for b in originals}
             if set(by_id)!=set(ids):continue
@@ -703,7 +706,7 @@ def commit_render(db,unit,result):
         position=db.execute('SELECT coalesce(max(ordinal),0)+1 AS n FROM review_document_pages WHERE document_id=%s',(data['documentId'],)).fetchone()['n']
         section={'path':data['path'],'role':data['role'],'batch':data['batch'],'part':data.get('part',[]),'index':index}
         if data.get('layoutReflow'):
-            roles=list(dict.fromkeys(data['blockRoles'][b] for b in page['blocks']))
+            roles=list(dict.fromkeys(data['blockRoles'][b['id']] for b in page['web_evidence']['sourceBlocks']))
             section.update(order=[*data['pageOrder'],index],roles=roles,role=roles[0] if roles else data['role'],layoutReflow=REFLOW_RECIPE)
         db.execute('INSERT INTO review_document_pages(document_id,page_id,ordinal,section,source_blocks) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',
             (data['documentId'],page_id,position,Jsonb(section),Jsonb(page['blocks'])))
