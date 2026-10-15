@@ -415,11 +415,22 @@ def scope_visual_candidate(raw, page_number, bounds):
 
     The provider output remains immutable. Neighbouring tiles own excluded
     features; the scoped candidate still requires independent verification.
-    Call only after compile_graph has validated the original candidate.
+    Validate the shape here; the caller must compile the scoped graph before
+    using it. A bad quote owned solely by a sibling must not block this tile.
     """
     if not bounds:
         return raw, 0
     result = copy.deepcopy(raw)
+    for entity in result.get('entities', []):
+        entity.get('citation', {}).setdefault('region', None)
+        for fact in entity.get('facts', []):
+            fact.setdefault('region', None)
+    jsonschema.validate({k:v for k,v in result.items() if k!='references'}, SCHEMA)
+    refs = {entity['ref'] for entity in result['entities']}
+    if len(refs) != len(result['entities']) or '' in refs:
+        raise ValueError('extraction_duplicate_reference')
+    if any(entity['parentRef'] is not None and entity['parentRef'] not in refs for entity in result['entities']):
+        raise ValueError('extraction_invalid_parent')
     removed, excluded = 0, set()
     def belongs(fact):
         region = fact.get('region')
@@ -530,8 +541,8 @@ def request(unit, page, settings):
         repair += '\nHUMAN CORRECTION TO EVALUATE AGAINST SOURCE:\n' + data['feedback']
     if unit.get('error_code'):
         repair += '\nPREVIOUS CHECK FAILURE: ' + unit['error_code']
-    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, amend
-    amendment = data.get('repairMode') == 'amend' and data.get('candidateBlob') and not data.get('overviewPolicy')
+    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, amend, citation_amendment
+    amendment = (data.get('repairMode') == 'amend' or citation_amendment(data)) and data.get('candidateBlob') and not data.get('overviewPolicy')
     response = invoke('fact_correction' if repair or data.get('recoveryRecipe') else 'topo_extraction', RULES + (OVERVIEW_RULES if data.get('overviewPolicy') else '') + repair
                   + (AMENDMENT_RULES if amendment else '') + '\n' + evidence_prompt(unit, page),
                   AMENDMENT_SCHEMA if amendment else OVERVIEW_SCHEMA if data.get('overviewPolicy') else SCHEMA,

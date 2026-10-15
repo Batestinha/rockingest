@@ -378,7 +378,6 @@ def perform(unit, source, version):
             import json
             previous = json.loads(blobs.read(data['candidateBlob']))
             try:
-                semantics.compile_graph(previous, page, str(unit['id']), data.get('context', []))
                 scoped, removed = semantics.scope_visual_candidate(previous, page['number'], data['visualBounds'])
                 if removed:
                     semantics.compile_graph(scoped, page, str(unit['id']), data.get('context', []))

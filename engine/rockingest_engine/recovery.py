@@ -10,6 +10,17 @@ from .semantics import FIELD, SCHEMA, STRING, obj
 
 RECIPE = 'interpretation-recovery-v1'
 COMPLEXITY_ERRORS = ('agent_timeout', 'agent_incomplete_output', 'agent_output_too_large', 'agent_invalid_json', 'agent_context_too_large')
+CITATION_ERRORS = ('extraction_quote_not_in_evidence', 'extraction_context_page_missing',
+                   'extraction_identity_not_in_quote', 'extraction_value_not_in_quote',
+                   'extraction_field_not_in_quote')
+
+
+def citation_amendment(data):
+    """A local evidence diagnostic need not regenerate every mapped line."""
+    issues = data.get('issues', [])
+    return bool(issues) and all(issue.startswith(CITATION_ERRORS) for issue in issues)
+
+
 AMENDMENT_SCHEMA = obj({
     'removeEntityRefs': {'type': 'array', 'items': STRING},
     'upsertEntities': SCHEMA['properties']['entities'],

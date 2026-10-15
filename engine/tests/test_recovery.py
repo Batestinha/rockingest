@@ -19,6 +19,21 @@ def constructed_page():
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_first_citation_repair_requests_an_amendment_instead_of_rewriting_all_facts(self):
+        previous = test_engine.interpretation()
+        patch_output = {'removeEntityRefs': [], 'upsertEntities': [], 'factEdits': []}
+        unit = {'id': uid(), 'attempt': 0, 'input': {'candidateBlob': 'a'*64, 'repairMode': 'rewrite',
+            'repairRound': 1, 'issues': ["extraction_quote_not_in_evidence; entity ref='climb'"]}}
+        with patch('rockingest_engine.blobs.read', return_value=canonical(previous)), patch(
+                'rockingest_engine.blobs.put', return_value='b'*64), patch(
+                'rockingest_engine.provider.invoke', return_value={'output': patch_output, 'provider': {'fixture': True}}) as invoke:
+            result = semantics.request(unit, constructed_page(), {})
+        self.assertEqual(invoke.call_args.args[2], recovery.AMENDMENT_SCHEMA)
+        self.assertEqual(result['output'], previous)
+        self.assertEqual(result['amendmentBlob'], 'b'*64)
+        self.assertFalse(recovery.citation_amendment({'issues': ['extraction_invalid_amendment']}))
+        self.assertFalse(recovery.citation_amendment({'issues': ['extraction_quote_not_in_evidence', 'Missing a boulder']}))
+
     def test_semantic_rejection_does_not_rotate_verification_away_from_its_primary_route(self):
         page = constructed_page()
         unit = {'id': uid(), 'attempt': 0, 'input': {'candidateBlob': 'a'*64, 'repairRound': 9, 'modelOffset': 3}}
@@ -97,6 +112,40 @@ class RecoveryPersistenceTests(unittest.TestCase):
     tearDownClass = classmethod(test_engine.PersistenceTests.tearDownClass.__func__)
     source = test_engine.PersistenceTests.source
     ready_fact = test_engine.PersistenceTests.ready_fact
+
+    def test_sibling_quote_failure_does_not_block_scoped_candidate_or_bypass_review(self):
+        source, fact = self.ready_fact()
+        raw = test_engine.interpretation()
+        first = raw['entities'][0]
+        first['facts'] = [dict(field='topo_line', sourceField='', value='1', pageNumber=1,
+            quote='1', region=dict(x=.1,y=.1,width=.1,height=.1), uncertain=False, note='')]
+        other = copy.deepcopy(first)
+        other.update(ref='outside', name='Other route', citation={'pageNumber':1,'quote':'Unsupported sibling quote'})
+        other['facts'][0].update(value='2',quote='2',region=dict(x=.7,y=.1,width=.1,height=.1))
+        raw['entities'].append(other)
+        candidate = blobs.put(canonical(raw))
+        with connect() as db:
+            identifier = add_unit(db, fact['version_id'], 'correct', uid(), {
+                'pageId':str(fact['page_id']), 'candidateBlob':candidate,
+                'visualBounds':dict(x=0,y=0,width=.5,height=1),
+                'issues':['extraction_quote_not_in_evidence; entity ref=outside']})
+        with patch('rockingest_engine.semantics.request', side_effect=AssertionError('Sibling-owned failure should be scoped first')):
+            workflows.attempt_unit(identifier, 0)
+        with connect() as db:
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (identifier,)).fetchone()['receipt']
+            self.assertEqual(receipt['scopeFilteredFacts'], 1)
+            scoped = json.loads(blobs.read(receipt['candidateBlob']))
+            self.assertEqual([e['ref'] for e in scoped['entities']], ['climb'])
+            self.assertEqual(json.loads(blobs.read(candidate)), raw)
+            verification = db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s", (identifier,)).fetchone()
+            self.assertIsNotNone(verification)
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (identifier,)).fetchone())
+        with patch('rockingest_engine.semantics.review', return_value={'output': {
+                'accepted':False,'issues':['A marking in this tile remains missing']},'provider':{'fixture':True}}):
+            workflows.attempt_unit(str(verification['id']),0)
+        with connect() as db:
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (verification['id'],)).fetchone())
+            self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()['complete_at'])
 
     def test_recovery_gets_a_prompt_turn_and_repeated_failure_cannot_starve_fresh_work(self):
         source, fact = self.ready_fact()
