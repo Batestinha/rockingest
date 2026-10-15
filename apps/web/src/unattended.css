@@ -196,6 +196,8 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .source-page-navigation>.ant-btn{width:44px;min-width:44px;padding:0}
 .collapsed-filters{display:none!important}
 .evidence-pages .ant-btn{flex-shrink:0;white-space:nowrap}
+.review-filters>.ant-select{height:44px}
+.review-filters>.ant-input-affix-wrapper{min-height:44px}
 .review-filters .ant-select-selector{min-height:44px;align-items:center}
 .review-filters-drawer .ant-drawer-body{max-height:calc(var(--review-visual-height,100dvh) - 160px);overflow:auto}
 .review-filters-drawer .review-filters{flex-direction:column;align-items:stretch;margin:0}
