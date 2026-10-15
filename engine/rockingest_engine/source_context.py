@@ -15,6 +15,51 @@ from .db import add_unit, audit, digest, schedule_next
 
 RECIPE = 'captured-source-context-v1'
 
+# Materialization is intentional: only units owning live unreviewed facts can
+# need retirement. Do not compare every constructed page with the entire work
+# backlog (whose inputs include large, immutable context snapshots).
+DISCONNECTED = '''WITH live_units AS MATERIALIZED (
+        SELECT DISTINCT f.unit_id FROM facts f JOIN versions v ON v.id=f.version_id
+        JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND v.capture_closed AND s.retired_at IS NULL
+        AND f.ready AND NOT f.superseded AND NOT f.removed
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)
+    ), unit_pages AS MATERIALIZED (
+        SELECT u.id,u.input->>'pageId' AS page_id,u.input->>'webEvidence' AS manifest
+        FROM live_units l JOIN units u ON u.id=l.unit_id
+    ), disconnected AS MATERIALIZED (
+        SELECT u.id,p.id AS page_id,p.version_id,p.web_evidence->>'manifestSha256' AS manifest
+        FROM unit_pages u JOIN pages original ON original.id=u.page_id::uuid
+        JOIN pages p ON p.id=coalesce(original.container_page_id,original.id)
+        WHERE p.web_evidence IS NOT NULL
+        AND u.manifest IS DISTINCT FROM p.web_evidence->>'manifestSha256'
+    )
+    SELECT d.* FROM disconnected d WHERE EXISTS(
+        SELECT 1 FROM units current WHERE current.version_id=d.version_id
+        AND current.input->>'pageId'=d.page_id::text
+        AND current.input->>'webEvidence'=d.manifest)
+    ORDER BY d.id LIMIT 30'''
+
+CONTEXT_UPGRADES = '''WITH candidates AS MATERIALIZED (
+        SELECT u.id,u.ordinal,u.input->>'pageId' AS page_id,u.input->>'webEvidence' AS manifest,
+            u.input->>'evidenceScope' AS scope
+        FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND v.capture_closed AND s.retired_at IS NULL
+        AND u.kind IN ('extract','correct','verify') AND NOT (u.input ? 'feedbackId')
+        AND (u.receipt IS NULL OR (u.kind='verify' AND u.receipt->'assessment'->>'accepted'='true'))
+        AND (u.input->>'sourceContextRecipe' IS DISTINCT FROM %s OR
+            (u.receipt IS NOT NULL AND u.receipt->>'semanticReviewRecipe' IS DISTINCT FROM %s))
+        AND NOT EXISTS(SELECT 1 FROM units replacement WHERE replacement.version_id=u.version_id
+            AND replacement.input_key='context:'||u.id::text||':'||%s)
+        AND NOT EXISTS(SELECT 1 FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id AND w.status='PENDING')
+        AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.attempt=u.attempt AND a.state='running')
+    )
+    SELECT u.* FROM candidates c JOIN pages p ON p.id=c.page_id::uuid JOIN units u ON u.id=c.id
+    WHERE p.web_evidence IS NOT NULL AND p.geometry ? 'layers'
+    AND c.manifest=p.web_evidence->>'manifestSha256'
+    ORDER BY CASE WHEN c.scope='text' THEN 0 ELSE 1 END,c.ordinal
+    LIMIT 30 FOR UPDATE OF u SKIP LOCKED'''
+
 
 def snapshot(page):
     result = {key: str(page[key]) if key in ('id', 'version_id') else page[key]
@@ -174,39 +219,14 @@ def refresh(db):
 
     # Compare the presentation processed by the unit, not each fact's citation.
     # A valid result can cite identity/parent evidence on other captured pages.
-    legacy = db.execute('''SELECT DISTINCT u.id,p.id AS page_id,p.version_id,p.web_evidence
-        FROM facts f JOIN units u ON u.id=f.unit_id JOIN pages original ON original.id::text=u.input->>'pageId'
-        JOIN pages p ON p.id=coalesce(original.container_page_id,original.id)
-        JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id
-        WHERE v.current AND v.capture_closed AND s.retired_at IS NULL AND p.web_evidence IS NOT NULL
-        AND f.ready AND NOT f.superseded AND NOT f.removed
-        AND u.input->>'webEvidence' IS DISTINCT FROM p.web_evidence->>'manifestSha256'
-        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)
-        AND EXISTS(SELECT 1 FROM units current WHERE current.version_id=p.version_id
-            AND current.input->>'pageId'=p.id::text
-            AND current.input->>'webEvidence'=p.web_evidence->>'manifestSha256')
-        ORDER BY u.id LIMIT 30''').fetchall()
+    legacy = db.execute(DISCONNECTED).fetchall()
     for unit in legacy:
         retired = retire_unreviewed(db, unit['id'])
         audit(db, None, 'source_context.retire_disconnected', unit['id'],
               {'recipe': RECIPE, 'pageId': str(unit['page_id']),
-               'manifestSha256': unit['web_evidence']['manifestSha256'], 'facts': retired})
+               'manifestSha256': unit['manifest'], 'facts': retired})
 
-    units = db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
-        JOIN sources s ON s.id=v.source_id JOIN pages p ON p.id::text=u.input->>'pageId'
-        WHERE v.current AND v.capture_closed AND s.retired_at IS NULL
-        AND p.web_evidence IS NOT NULL AND p.geometry ? 'layers'
-        AND u.input->>'webEvidence'=p.web_evidence->>'manifestSha256'
-        AND u.kind IN ('extract','correct','verify') AND NOT (u.input ? 'feedbackId')
-        AND (u.receipt IS NULL OR (u.kind='verify' AND u.receipt->'assessment'->>'accepted'='true'))
-        AND (u.input->>'sourceContextRecipe' IS DISTINCT FROM %s OR
-            (u.receipt IS NOT NULL AND u.receipt->>'semanticReviewRecipe' IS DISTINCT FROM %s))
-        AND NOT EXISTS(SELECT 1 FROM units replacement WHERE replacement.version_id=u.version_id
-            AND replacement.input_key='context:'||u.id::text||':'||%s)
-        AND NOT EXISTS(SELECT 1 FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id AND w.status='PENDING')
-        AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.attempt=u.attempt AND a.state='running')
-        ORDER BY CASE WHEN u.input->>'evidenceScope'='text' THEN 0 ELSE 1 END,u.ordinal
-        LIMIT 30 FOR UPDATE OF u SKIP LOCKED''', (RECIPE, semantics.REVIEW_RECIPE, RECIPE)).fetchall()
+    units = db.execute(CONTEXT_UPGRADES, (RECIPE, semantics.REVIEW_RECIPE, RECIPE)).fetchall()
     for unit in units:
         page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
         data = {**unit['input'], 'context': website_context(db, page), 'sourceContextRecipe': RECIPE}
