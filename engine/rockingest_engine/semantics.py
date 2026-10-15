@@ -472,10 +472,16 @@ def evidence_prompt(unit, page):
     data = unit['input']
     detail = visual_arguments(unit, page)
     check_evidence_binding(data, page)
-    context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')})"
-        + ('\nREVIEWED GUIDEBOOK SECTION (retrieval context): ' + json.dumps(p['guidebookSection'], ensure_ascii=False)
-           if p.get('guidebookSection') is not None else '')
-        + f":\n{evidence_text(p)}" for p in data.get('context', []))
+    def context_page(p):
+        return (f"CONTEXT PAGE {p['number']} ({p.get('title', '')})"
+                + ('\nREVIEWED GUIDEBOOK SECTION (retrieval context): ' + json.dumps(p['guidebookSection'], ensure_ascii=False)
+                   if p.get('guidebookSection') is not None else '')
+                + f":\n{evidence_text(p)}")
+    introductions, neighbouring = [], []
+    for p in data.get('context', []):
+        destination = introductions if (p.get('guidebookSection') or {}).get('role') == 'welcome' else neighbouring
+        destination.append(context_page(p))
+    context = '\n\n'.join(neighbouring)
     return (feedback_prompt(data) + f"TARGET PAGE {page['number']} ({page.get('title', '')})\n"
             f"FULL PAGE:\n{evidence_text(page)}\n\nTARGET EXCERPT (offset {data.get('offset', 0)}):\n{data.get('text', evidence_text(page))}\n\n{context}"
             + ('\nHTML HEADINGS AND TABLE ROWS (structure only; quotes still use FULL PAGE):\n' + data['structure'] if data.get('structure') else '')
@@ -536,7 +542,17 @@ def evidence_prompt(unit, page):
                'same numbered climb, not to a same-numbered climb on another rock. Extract topo_line facts with '
                'regions enclosing the corresponding drawn line and number. Use full entry citations for identity '
                'and containment. Do not recopy text-only grades or descriptions into this visual unit. Photos '
-               'without interpretable topo markings may have no visual facts.' if data.get('evidenceScope')=='photo' else ''))
+               'without interpretable topo markings may have no visual facts.' if data.get('evidenceScope')=='photo' else '')
+            + ('\nGUIDE INTRODUCTION — ORIGINAL CONTEXT, NOT ADDITIONAL EXTRACTION COVERAGE:\n'
+               + '\n\n'.join(introductions)
+               + '\nIDENTITY COMPLETENESS: Before returning target climbing entries, trace their complete supported '
+               'parent chain back through the containing places to the named geographic area established by the '
+               'source introduction and location passages. A local section title does not replace that enclosing '
+               'area. Include each supported parent with its original heading citation, even when it has no '
+               'attributes on the target page. The introduction alone does not establish containment: check the '
+               'location passages too. A publisher, website title or editorial heading is not a geographic '
+               'parent, and unrelated places mentioned in an article must not be forced beneath the guide area.'
+               if introductions else ''))
 
 
 def visual_arguments(unit, page):

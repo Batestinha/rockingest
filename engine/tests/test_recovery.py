@@ -129,6 +129,23 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'constructed_evidence_.*changed'):
                 semantics.evidence_prompt({'input': {**unit['input'], key: value}}, page)
 
+    def test_source_introduction_remains_cited_and_visible_after_detailed_context(self):
+        intro = {'number': 11, 'title': 'welcome', 'text': 'Seaward Coast is the guide area.',
+                 'guidebookSection': {'role': 'welcome', 'path': []}}
+        neighbour = {'number': 12, 'title': 'North Wall', 'text': 'North Wall stands on Seaward Coast.',
+                     'guidebookSection': {'role': 'area', 'path': ['North Wall']}}
+        unit = {'input': {'context': [intro, neighbour], 'evidenceScope': 'text'}}
+        original = copy.deepcopy(unit)
+        prompt = semantics.evidence_prompt(unit, constructed_page())
+        for item in (intro, neighbour):
+            self.assertEqual(prompt.count(item['text']), 1)
+            self.assertIn(f"CONTEXT PAGE {item['number']} ({item['title']})", prompt)
+        self.assertGreater(prompt.index(intro['text']), prompt.index(neighbour['text']))
+        self.assertGreater(prompt.index(intro['text']), prompt.index('written webpage entries only'))
+        self.assertIn('location passages too', prompt)
+        self.assertIn('unrelated places', prompt)
+        self.assertEqual(unit, original)
+
     def test_amendment_adds_missing_attribute_without_rewriting_existing_facts(self):
         previous = test_engine.interpretation()
         saved = copy.deepcopy(previous)
