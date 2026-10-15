@@ -463,7 +463,12 @@ def prepare_plans(db, version_id, captures):
             sha = (candidate['receipt'] or {}).get('planBlob') or candidate['input']['planBlob']
             add_unit(db, version_id, 'verify_web_plan', f'{PLANNING_EVIDENCE}:{key}', {**data, 'planBlob': sha})
         else:
-            add_unit(db, version_id, 'plan_web', f'{PLANNING_EVIDENCE}:{key}', data)
+            from .web_reuse import plan_draft
+            draft=plan_draft(db,captured)
+            if draft:
+                verifier=add_unit(db,version_id,'verify_web_plan',f'{PLANNING_EVIDENCE}:{key}',{**data,**draft})
+                audit(db,None,'guidebook.draft_reused',verifier,{'captureId':key,**draft,'requiresIndependentReview':True})
+            else:add_unit(db, version_id, 'plan_web', f'{PLANNING_EVIDENCE}:{key}', data)
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind IN ('plan_web','verify_web_plan') AND receipt IS NULL
         AND input->>'captureId'=ANY(%s) AND input->>'evidenceRecipe' IS DISTINCT FROM %s''',
@@ -506,10 +511,18 @@ def prepare(db,version_id):
         outlines=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_outline' AND receipt->'assessment'->>'accepted'='true' ORDER BY ordinal",(version_id,)).fetchall()
         accepted_outlines={u['input']['language']:u for u in outlines}
         for language,groups in by_language.items():
-            add_unit(db,version_id,'outline_web',language,{'language':language,'groups':[
+            data={'language':language,'groups':[
                 {k:g[k] for k in ('key','url','title','path','role')}|{
                     'evidence':[{'kind':b['kind'],'headings':b['headings'],'text':b['text'][:600]} for b in g['blocks'][:12]],
-                    'blocks':len(g['blocks'])} for g in groups]})
+                    'blocks':len(g['blocks'])} for g in groups]}
+            if not db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind IN ('outline_web','verify_web_outline') AND input->>'language'=%s LIMIT 1",
+                              (version_id,language)).fetchone():
+                from .web_reuse import outline_draft
+                draft=outline_draft(db,version_id,language,groups)
+                if draft:
+                    verifier=add_unit(db,version_id,'verify_web_outline',language,{**data,**draft})
+                    audit(db,None,'guidebook.outline_draft_reused',verifier,{**draft,'language':language,'requiresIndependentReview':True})
+                else:add_unit(db,version_id,'outline_web',language,data)
         if set(accepted_outlines)!=set(by_language):return False
         for language,groups in sorted(by_language.items()):
             outline=json.loads(blobs.read(accepted_outlines[language]['input']['planBlob']))
@@ -816,14 +829,14 @@ def upgrade(db,source_id=None, *, rebuild_version=None, reason=None):
         for p in prior:
             if not p['url']:continue
             add_unit(db,version_id,'capture',p['input_key'],{'url':p['url'],'reuseBlob':p['blob'],
-                'reuseAssetsFromVersion':p['input'].get('reuseAssetsFromVersion') or str(source['version_id']),
+                'reuseAssetsFromVersion':str(source['version_id']),
                 **({'reuseInventoryBlob':p['inventory_blob']} if p['inventory_blob'] else {})})
         # Retain redirect aliases and their exact original bytes/browser states.
         for alias in db.execute("SELECT input_key,input,receipt FROM units WHERE version_id=%s AND kind='capture' AND receipt ? 'aliasOfCaptureId'",(source['version_id'],)).fetchall():
             r=alias['receipt']
             add_unit(db,version_id,'capture',alias['input_key'],{'url':r['url'],'reuseBlob':r['blob'],
                 'reuseInventoryBlob':r['inventoryBlob'],
-                'reuseAssetsFromVersion':alias['input'].get('reuseAssetsFromVersion') or str(source['version_id'])})
+                'reuseAssetsFromVersion':str(source['version_id'])})
         add_unit(db,version_id,'capture',root,{'url':root})
         if source['scope']=='website':
             discovery=db.execute("SELECT id,input,receipt FROM units WHERE version_id=%s AND kind='discover_web' ORDER BY ordinal DESC LIMIT 1",(source['version_id'],)).fetchone()

@@ -430,7 +430,7 @@ class GuidebookLifecycleTests(unittest.TestCase):
             latest=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()['id']
             next_capture=db.execute("SELECT input FROM units WHERE version_id=%s AND kind='capture'",(latest,)).fetchone()['input']
             next_discovery=db.execute("SELECT input FROM units WHERE version_id=%s AND kind='discover_web'",(latest,)).fetchone()['input']
-            self.assertEqual(next_capture['reuseAssetsFromVersion'],str(old['id']))
+            self.assertEqual(next_capture['reuseAssetsFromVersion'],str(new['id']))
             self.assertEqual(next_discovery['reuseUnitId'],discovery['input']['reuseUnitId'])
 
     def test_planning_and_verification_receive_saved_images_without_network_access(self):

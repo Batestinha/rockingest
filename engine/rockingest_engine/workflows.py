@@ -291,15 +291,18 @@ def perform(unit, source, version):
             with closing(document[page['number']-1]) as pdf_page:
                 return {'imageRegions':locations.image_regions(pdf_page)}
     if kind == 'asset':
-        if data.get('reusePageId'):
-            with connect() as db:
+        with connect() as db:
+            from .web_reuse import saved_asset
+            saved=saved_asset(db,unit['version_id'],data) if not data.get('reusePageId') else None
+            if data.get('reusePageId'):
                 saved=db.execute('''SELECT p.* FROM pages p JOIN units u ON u.id=p.unit_id JOIN versions v ON v.id=p.version_id
                     WHERE p.id=%s AND u.kind='asset' AND u.input_key=%s AND v.source_id=%s''',
                     (data['reusePageId'],data['url'],source['id'])).fetchone()
-            if not saved or not saved['image_blob']:
+            if data.get('reusePageId') and (not saved or not saved['image_blob']):
                 raise ValueError('capture_reuse_asset_mismatch')
+        if saved:
             return {**{k:saved[k] for k in ('url','title','blob','image_blob','text','width','height','geometry')},
-                    'reusedPageId':data['reusePageId']}
+                    'reusedPageId':str(saved['id'])}
         if data.get('reuseBlob'):
             from PIL import Image
             with Image.open(blobs.path(data['reuseBlob'])) as image: media=Image.MIME[image.format]
@@ -520,7 +523,9 @@ def commit_result(db, unit, source, version, result):
                         add_unit(db, version_id, 'capture', url, {'url': url, 'referrer': result['url']})
             for asset in result.get('assets', []):
                 if unit['input'].get('reuseAssetsFromVersion'):
-                    saved=db.execute('''SELECT p.id FROM pages p JOIN units u ON u.id=p.unit_id JOIN versions v ON v.id=p.version_id
+                    from .web_reuse import saved_asset
+                    saved=saved_asset(db,version_id,asset)
+                    if not saved:saved=db.execute('''SELECT p.id FROM pages p JOIN units u ON u.id=p.unit_id JOIN versions v ON v.id=p.version_id
                         WHERE p.version_id=%s AND v.source_id=%s AND u.kind='asset' AND u.input_key=%s AND p.image_blob IS NOT NULL''',
                         (unit['input']['reuseAssetsFromVersion'],source['id'],asset['url'])).fetchone()
                     if saved:asset={**asset,'reusePageId':str(saved['id'])}
