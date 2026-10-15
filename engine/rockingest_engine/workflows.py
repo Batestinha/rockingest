@@ -580,7 +580,9 @@ def commit_result(db, unit, source, version, result):
         pass  # Preserve the first assessment; its focused native check is pending.
     elif kind == 'verify':
         if not result['assessment']['accepted']:
-            result.update(schedule_repair(db, unit, unit['input'], result['assessment']['issues']) or {})
+            from .review_feedback import carry
+            repair_data = carry(unit['input'], result['assessment']) if result.get('responseBlob') else unit['input']
+            result.update(schedule_repair(db, unit, repair_data, result['assessment']['issues']) or {})
         if 'facts' in result and unit['input'].get('targetIds'):
             # A failed repair must never remove the candidate it is repairing.
             db.execute('UPDATE facts SET superseded=true WHERE id=ANY(%s::uuid[])', (unit['input']['targetIds'],))

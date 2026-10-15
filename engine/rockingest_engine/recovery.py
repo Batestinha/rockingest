@@ -63,6 +63,8 @@ def text_children(data, page_text):
 
     No overlap or truncation is used to make work disappear. Reviewers complete
     boundary sentences from the full page and check only their child coverage.
+    reviewObligations survives: child review must account for applicable prior
+    objections even though the previous whole-page candidate is not reused.
     """
     if data.get('visualBounds') or data.get('targetIds') or data.get('overviewPolicy'):
         return []

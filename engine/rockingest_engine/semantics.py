@@ -44,6 +44,9 @@ SCHEMA = obj({'entities': {'type': 'array', 'items': obj({
     'label': STRING, 'parentRef': {'type': ['string', 'null']},
     'citation': CITE, 'facts': {'type': 'array', 'items': FIELD}})}})
 REVIEW_SCHEMA = obj({'accepted': {'type': 'boolean'}, 'issues': {'type': 'array', 'items': STRING}})
+FEEDBACK_REVIEW_SCHEMA = obj({**REVIEW_SCHEMA['properties'], 'reviewedIssues': {
+    'type': 'array', 'items': obj({'id': STRING, 'status': {
+        'type': 'string', 'enum': ['resolved', 'not_applicable', 'unresolved']}, 'reason': STRING})}})
 REFERENCE = obj({'ownerRef': STRING, 'targetRef': STRING, 'citation': CITE,
                  'uncertain': {'type': 'boolean'}, 'note': STRING})
 OVERVIEW_SCHEMA = obj({**SCHEMA['properties'], 'references': {'type': 'array', 'items': REFERENCE}})
@@ -115,6 +118,8 @@ named subject with dates/context intact. Do not present historical access as cur
 Area information is required even when a page has no climb entries. Record access,
 approach and parking, restrictions, hazards, tides and seasonal conditions, ethics,
 history and other supported source attributes on the area or place they describe.
+An overview's conditions about a named sector/place also belong to that subject;
+do not leave its attributes empty while storing everything only on the guide area.
 Do not let a classic-climbs list replace the surrounding area information. A missing
 history passage is not a reason to invent one. Keep distinct hazards separate and
 retain their full qualifications; do not reduce them to generic climbing advice.
@@ -441,13 +446,14 @@ def scope_visual_candidate(raw, page_number, bounds):
 
 
 def evidence_prompt(unit, page):
+    from .review_feedback import prompt as feedback_prompt
     data = unit['input']
     check_evidence_binding(data, page)
     context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')})"
         + ('\nREVIEWED GUIDEBOOK SECTION (retrieval context): ' + json.dumps(p['guidebookSection'], ensure_ascii=False)
            if p.get('guidebookSection') is not None else '')
         + f":\n{evidence_text(p)}" for p in data.get('context', []))
-    return (f"TARGET PAGE {page['number']} ({page.get('title', '')})\n"
+    return (feedback_prompt(data) + f"TARGET PAGE {page['number']} ({page.get('title', '')})\n"
             f"FULL PAGE:\n{evidence_text(page)}\n\nTARGET EXCERPT (offset {data.get('offset', 0)}):\n{data.get('text', evidence_text(page))}\n\n{context}"
             + ('\nHTML HEADINGS AND TABLE ROWS (structure only; quotes still use FULL PAGE):\n' + data['structure'] if data.get('structure') else '')
             + ('\nGEOGRAPHIC CONTEXT: Resolve overview mentions against the supplied detailed sections and their '
@@ -547,6 +553,9 @@ def review(unit, page, settings):
     from .provider import invoke
     from . import blobs
     raw = json.loads(blobs.read(unit['input']['candidateBlob']))
+    from .review_feedback import REVIEW_RULES, validate as validate_feedback
+    pending_feedback = bool(unit['input'].get('reviewObligations'))
+    schema = FEEDBACK_REVIEW_SCHEMA if pending_feedback else REVIEW_SCHEMA
     # The reviewer sees the original whole page/heading context, not only the
     # extractor's selected quotes. An empty interpretation also needs review.
     prompt = (RULES + (OVERVIEW_RULES if unit['input'].get('overviewPolicy') else '') + '\nIndependently check this candidate against the original source. Return accepted=true only if '
@@ -559,10 +568,12 @@ def review(unit, page, settings):
               'numbered lines against the detail-page identities; reject invented sectors or duplicate rocks. Check '
               'coverage of meaningful image evidence even if FULL PAGE contains only a title. Image-region citations '
               'do not require the quote to occur in the PDF text layer. Give specific actionable issues for automatic repair.\n'
+              + (REVIEW_RULES if pending_feedback else '')
               + evidence_prompt(unit, page) + '\nCANDIDATE:\n' + canonical(raw).decode())
-    result = invoke('topo_verification', prompt, REVIEW_SCHEMA, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
+    result = invoke('topo_verification', prompt, schema, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
                     **visual_arguments(unit, page))
-    jsonschema.validate(result['output'], REVIEW_SCHEMA)
+    jsonschema.validate(result['output'], schema)
+    validate_feedback(unit['input'], result['output'])
     if not result['output']['accepted'] and not result['output']['issues']:
         raise ValueError('semantic_review_missing_issues')
     if result['output']['accepted'] and result['output']['issues']:
