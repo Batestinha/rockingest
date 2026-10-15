@@ -69,6 +69,7 @@ services:
   web-capture:
     profiles: [heavy]
     restart: "no"
+    stop_grace_period: 1890s
     pids_limit: 256
     image: "${ROCKINGEST_ENGINE_IMAGE}"
     entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]
@@ -91,6 +92,7 @@ services:
   codex-runtime-review:
     profiles: [heavy]
     restart: "no"
+    stop_grace_period: 1890s
     user: "0:62005"
     image: "${ROCKINGEST_ENGINE_IMAGE}"
     entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]

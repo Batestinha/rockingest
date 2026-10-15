@@ -21,6 +21,7 @@ def main():
     receipt = {'owner': OWNER, 'id': identifier, 'container': name, 'scratch': str(work), 'state': 'started',
                'retention': 'Encrypted backup and receipt retained for recovery; native retention policy applies'}
     receipt_file.write_text(json.dumps(receipt)); work.mkdir(mode=0o700)
+    print(json.dumps({'state':'started','receipt':str(receipt_file),'container':name,'scratch':str(work)}),flush=True)
     env = {}
     for filename in ('/etc/topomare/rockingest/runtime.env', '/etc/topomare/rockingest/direct-releases/current.env'):
         for line in Path(filename).read_text().splitlines():

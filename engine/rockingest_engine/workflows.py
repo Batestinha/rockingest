@@ -19,6 +19,8 @@ def pdf_link(db, source_id, version_id, url, label, referrer):
 
 
 def interpret_page(db, page):
+    from .interpretation import enabled
+    if enabled(db): return  # Source manifest owns interpretation, not layout.
     from .web_inventory import RECIPE as WEB_RECIPE
     web_version=db.execute('SELECT web_recipe FROM versions WHERE id=%s',(page['version_id'],)).fetchone()
     if web_version.get('web_recipe')==WEB_RECIPE and not db.execute('''SELECT 1 FROM review_document_pages p
@@ -101,6 +103,8 @@ PHOTO_RECIPE = 'photo-topo-v2'
 
 
 def interpret_photos(db,page):
+    from .interpretation import enabled
+    if enabled(db): return
     if len(page['text'].strip())<120:
         return  # Sparse map pages already have bounded visual interpretation.
     # Retrofitted pages may only have legacy extraction jobs without context.
@@ -237,6 +241,10 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    from .interpretation import KINDS as INTERPRETATION_KINDS, perform as understand
+    if kind in INTERPRETATION_KINDS:
+        with connect() as db: settings=db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+        return understand(unit,settings)
     if kind == 'seal_source':
         with connect() as db:
             rows = db.execute('SELECT id,url,sha256,blob,image_blob FROM pages WHERE version_id=%s ORDER BY number',
@@ -518,6 +526,9 @@ def schedule_repair(db, unit, data, issues):
 
 def commit_result(db, unit, source, version, result):
     kind, version_id = unit['kind'], unit['version_id']
+    from .interpretation import KINDS as INTERPRETATION_KINDS, commit as commit_interpretation
+    if kind in INTERPRETATION_KINDS:
+        commit_interpretation(db,unit,version,result)
     if kind=='verify':
         from .identity_quality import defer_incoming
         check=defer_incoming(db,unit,result)
@@ -679,7 +690,7 @@ def commit_result(db, unit, source, version, result):
         receipt['geometrySha256'] = digest(result['geometry'])
     if 'split' in result:
         receipt['repair'] = 'smaller-evidence-units'
-    receipt['facts'] = len(result.get('facts', []))
+    receipt['facts'] = result.get('published',len(result.get('facts', [])))
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
                   WHERE id=%s''', (Jsonb(receipt), unit['id']))
     schedule_next(db, version_id)
@@ -737,6 +748,10 @@ def attempt_unit(unit_id, attempt):
             locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
+            from .interpretation import recover_technical_failure
+            if recover_technical_failure(db,locked,code):
+                schedule_next(db,unit['version_id'])
+                return {'replanned':True}
             from .recovery import COMPLEXITY_ERRORS
             from .web_documents import recover_render
             if recover_render(db,locked,code):
@@ -888,6 +903,12 @@ def maintain_once():
         upgrade(db)
         from .web_order import maintain as maintain_order
         maintain_order(db)
+        from .interpretation import enabled
+        if enabled(db):
+            maintain_interpretations(db)
+            recover_jobs(db)
+            enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=30)
+            return
         from .source_context import refresh
         refresh(db)
         recover_interpretations(db)
@@ -979,28 +1000,41 @@ def maintain_once():
             add_unit(db, page['version_id'], 'locate', str(page['id']), {'pageId': str(page['id'])})
         for version_id in {page['version_id'] for page in missing}:
             schedule_next(db, version_id)
-        db.execute("""UPDATE agent_attempts a SET state='failed',error_code='worker_interrupted',finished_at=now()
-            FROM units u WHERE u.id=a.unit_id AND a.state='running' AND a.attempt<u.attempt""")
-        rows = db.execute('''SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
-            WHERE u.receipt IS NULL AND w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED')
-            ORDER BY u.ordinal LIMIT 100 FOR UPDATE OF u SKIP LOCKED''').fetchall()
-        for unit in rows:
-            attempt = unit['attempt'] + 1
-            key = f"retry:{unit['id']}:{attempt}"
-            db.execute("UPDATE units SET attempt=%s,workflow_id=%s,error_code='worker_recovery',retry_at=now()+interval '30 seconds' WHERE id=%s",
-                       (attempt, key, unit['id']))
-            enqueue(db, 'retry', key, [str(unit['id']), attempt], delay=30)
-        deliveries = db.execute('''SELECT d.* FROM deliveries d LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=d.workflow_id
-            WHERE d.state NOT IN ('delivered','revoked') AND (w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED') OR w.workflow_uuid IS NULL)
-            LIMIT 100 FOR UPDATE OF d SKIP LOCKED''').fetchall()
-        for item in deliveries:
-            attempt = item['attempt'] + 1
-            key = f"deliver:{item['id']}:{attempt}"
-            db.execute('UPDATE deliveries SET attempt=%s,workflow_id=%s WHERE id=%s', (attempt, key, item['id']))
-            enqueue(db, 'deliver', key, [str(item['id']), attempt], queue='delivery', delay=30)
+        recover_jobs(db)
         enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=30)
 
 
 @DBOS.workflow(name='maintain', max_recovery_attempts=None)
 def maintain_workflow():
     maintain_once()
+
+
+def recover_jobs(db):
+    db.execute("""UPDATE agent_attempts a SET state='failed',error_code='worker_interrupted',finished_at=now()
+        FROM units u WHERE u.id=a.unit_id AND a.state='running' AND a.attempt<u.attempt""")
+    rows = db.execute('''SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        WHERE u.receipt IS NULL AND w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED')
+        ORDER BY u.ordinal LIMIT 100 FOR UPDATE OF u SKIP LOCKED''').fetchall()
+    for unit in rows:
+        attempt = unit['attempt'] + 1
+        key = f"retry:{unit['id']}:{attempt}"
+        db.execute("UPDATE units SET attempt=%s,workflow_id=%s,error_code='worker_recovery',retry_at=now()+interval '30 seconds' WHERE id=%s",
+                   (attempt, key, unit['id']))
+        enqueue(db, 'retry', key, [str(unit['id']), attempt], delay=30)
+    deliveries = db.execute('''SELECT d.* FROM deliveries d LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=d.workflow_id
+        WHERE d.state NOT IN ('delivered','revoked') AND (w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED') OR w.workflow_uuid IS NULL)
+        LIMIT 100 FOR UPDATE OF d SKIP LOCKED''').fetchall()
+    for item in deliveries:
+        attempt = item['attempt'] + 1
+        key = f"deliver:{item['id']}:{attempt}"
+        db.execute('UPDATE deliveries SET attempt=%s,workflow_id=%s WHERE id=%s', (attempt, key, item['id']))
+        enqueue(db, 'deliver', key, [str(item['id']), attempt], queue='delivery', delay=30)
+
+
+def maintain_interpretations(db):
+    # Capture and document construction keep their existing durable workflow.
+    # V2 owns every subsequent interpretation/recovery obligation.
+    versions=db.execute("""SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND s.retired_at IS NULL ORDER BY v.captured_at""").fetchall()
+    for version in versions:
+        schedule_next(db,version['id'])

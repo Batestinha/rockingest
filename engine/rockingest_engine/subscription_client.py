@@ -2,12 +2,70 @@
 import os
 import signal
 import subprocess
+import selectors
+import time
 from pathlib import Path
 from climbing_ingest_worker.codex_environment import (
     codex_review_exec_args, codex_child_process_config, codex_popen_kwargs,
     create_child_handoff_file, disposable_codex_directory, read_child_handoff_file,
     require_child_uid_reaped, stage_codex_home, synchronize_refreshed_codex_auth,
+    prepare_codex_workspace,
 )
+
+IMAGE_INSPECTION_POLICY = '''Image inspection runtime v1: source files are read-only. A separate disposable
+image scratch directory is provided below. When magnification or rotation is needed, use Python/Pillow
+to save a crop there and inspect that file with view_image. Do not print base64 image bytes into command
+output. Keep final geometry in the original image coordinate frame. Use non-login shell commands.
+'''
+
+
+def capture_communicate(process, prompt, timeout_seconds):
+    """Spool official-client events while the call runs, not after JSON parsing.
+
+    Buffer writes for two seconds or 32 KiB to avoid a database write per token.
+    Stderr stays bounded and private to the adapter; it is never persisted.
+    """
+    from .inference_capture import event
+    output, error, checkpoint = bytearray(), bytearray(), bytearray()
+    payload = memoryview(prompt.encode())
+    deadline = time.monotonic() + timeout_seconds
+    flushed = time.monotonic()
+    with selectors.DefaultSelector() as selector:
+        for stream in (process.stdout, process.stderr):
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ)
+        os.set_blocking(process.stdin.fileno(), False)
+        selector.register(process.stdin, selectors.EVENT_WRITE)
+        try:
+            while selector.get_map():
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(process.args, timeout_seconds)
+                for key, _ in selector.select(min(1, max(0, deadline-time.monotonic()))):
+                    stream = key.fileobj
+                    if stream is process.stdin:
+                        if payload:
+                            size = os.write(stream.fileno(), payload[:65536])
+                            payload = payload[size:]
+                        if not payload:
+                            selector.unregister(stream)
+                            stream.close()
+                    else:
+                        chunk = os.read(stream.fileno(), 65536)
+                        if not chunk:
+                            selector.unregister(stream)
+                            continue
+                        (output if stream is process.stdout else error).extend(chunk)
+                        if stream is process.stdout:
+                            checkpoint.extend(chunk)
+                        if len(output)+len(error) > 4*1024*1024:
+                            raise RuntimeError('provider_response_too_large')
+                if checkpoint and (len(checkpoint) >= 32768 or time.monotonic()-flushed >= 2):
+                    event(bytes(checkpoint)); checkpoint.clear(); flushed = time.monotonic()
+            process.wait(timeout=max(.1, deadline-time.monotonic()))
+        finally:
+            if checkpoint:
+                event(bytes(checkpoint))
+    return output.decode('utf-8', errors='replace'), error.decode('utf-8', errors='replace')
 
 def openai_subscription(
     prompt: str, *, timeout_seconds: int, cwd: Path | None, run_id: str,
@@ -19,8 +77,10 @@ def openai_subscription(
     command = ["codex"]
     model = model_override
     child = codex_child_process_config()
-    with disposable_codex_directory(prefix="codex-runtime-review-") as isolated_root:
+    with disposable_codex_directory(prefix="codex-runtime-review-") as isolated_root, \
+         disposable_codex_directory(prefix="codex-image-scratch-") as scratch:
         isolated_root.chmod(0o711)
+        prepare_codex_workspace(scratch, child, writable=True)
         runtime_root = isolated_root / "runtime"
         child_environment = stage_codex_home(child, runtime_root, canonical_auth_path=Path(credential_file))
         output_path = create_child_handoff_file(isolated_root, child)
@@ -34,7 +94,10 @@ def openai_subscription(
             output_schema=output_schema,
             images=images,
             canonical_auth_path=Path(credential_file),
+            scratch=scratch,
         )
+        if images:
+            prompt = IMAGE_INSPECTION_POLICY + f"Image scratch directory: {scratch}\n\n" + prompt
         process: subprocess.Popen[str] | None = None
         try:
             popen_kwargs = codex_popen_kwargs(child)
@@ -50,8 +113,7 @@ def openai_subscription(
                 **popen_kwargs,
             )
             try:
-                from climbing_ingest_worker.agent_runtime import bounded_communicate
-                stdout, stderr = bounded_communicate(process, prompt, timeout_seconds)
+                stdout, stderr = capture_communicate(process, prompt, timeout_seconds)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -59,10 +121,8 @@ def openai_subscription(
                     pass
                 process.wait(timeout=10)
                 stdout, stderr = '', ''
-                details = stderr or stdout or f"codex exec timed out after {timeout_seconds}s"
-                if len(details) > 4000:
-                    details = "[truncated]\n" + details[-4000:]
-                raise RuntimeError(f"codex exec timed out after {timeout_seconds}s\n{details}")
+                from climbing_ingest_worker.agent_runtime import AgentError
+                raise AgentError('agent_timeout')
         finally:
             try:
                 if process is not None:

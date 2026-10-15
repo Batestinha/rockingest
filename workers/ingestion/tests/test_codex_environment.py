@@ -19,6 +19,7 @@ from climbing_ingest_worker.codex_environment import (
     codex_child_process_config,
     codex_popen_kwargs,
     codex_review_exec_args,
+    codex_review_permission_profile_override,
     copy_storage_file_into_workspace,
     create_child_handoff_file,
     disposable_codex_directory,
@@ -197,6 +198,19 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             self.assertFalse((staged_home / "config.toml").exists())
             self.assertNotIn("OPENAI_API_KEY", environment)
 
+    def test_image_scratch_cannot_overlap_auth_or_follow_a_symlink(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            home = root / "private" / "runtime" / "home" / ".codex"
+            home.mkdir(parents=True)
+            scratch = root / "scratch"
+            scratch.mkdir()
+            linked = root / "linked"
+            linked.symlink_to(scratch, target_is_directory=True)
+            for invalid in (root, home, root / "private", linked):
+                with self.subTest(path=invalid), self.assertRaisesRegex(RuntimeError, "separate from protected"):
+                    codex_review_permission_profile_override(home, scratch=invalid)
+
     def test_auth_validation_rejects_symlinks_ownership_modes_links_size_and_malformed_caches(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -367,7 +381,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                          "requires the Codex sandbox executable and distinct child UID/GID")
     def test_permission_profile_denies_recursive_tool_reads_of_codex_home(self) -> None:
         with disposable_codex_directory(prefix="codex-boundary-auth-") as auth_root, \
-             disposable_codex_directory(prefix="codex-boundary-evidence-") as workspace:
+             disposable_codex_directory(prefix="codex-boundary-evidence-") as workspace, \
+             disposable_codex_directory(prefix="codex-boundary-image-scratch-") as scratch:
             codex_home = auth_root / "runtime" / "home" / ".codex"
             nested = codex_home / "nested"
             nested.mkdir(parents=True)
@@ -382,6 +397,7 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                     output_path=workspace / "output.txt",
                     codex_home=codex_home,
                     model="gpt-5.6-luna",
+                    scratch=scratch,
                 )
                 if value.startswith(f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}=")
             )
@@ -389,6 +405,7 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             child = codex_child_process_config()
             prepare_codex_workspace(auth_root, child, writable=True)
             prepare_codex_workspace(workspace, child, writable=False)
+            prepare_codex_workspace(scratch, child, writable=True)
             environment = {**child.environment, "HOME": str(auth_root),
                            "CODEX_HOME": str(codex_home)}
             sandbox = [
@@ -411,6 +428,12 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             )
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
             self.assertEqual(allowed.stdout.strip(), "public evidence")
+            crop = subprocess.run(
+                [*sandbox, "/bin/sh", "-c", 'printf crop > "$1/crop.txt" && cat "$1/crop.txt"', "probe", str(scratch)],
+                text=True, capture_output=True, timeout=20, **kwargs,
+            )
+            self.assertEqual(crop.returncode, 0, crop.stderr)
+            self.assertEqual(crop.stdout, "crop")
             result = subprocess.run(
                 [*sandbox, "/bin/sh", "-c", 'cat "$CODEX_HOME/nested/auth-copy.json"'],
                 text=True,
@@ -422,6 +445,13 @@ class CodexChildEnvironmentTest(unittest.TestCase):
 
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("must-not-be-readable-by-tools", result.stdout)
+            escaped = subprocess.run(
+                [*sandbox, "/bin/sh", "-c", 'ln -s "$2" "$1/auth-link" && cat "$1/auth-link"',
+                 "probe", str(scratch), str(secret)],
+                text=True, capture_output=True, timeout=20, **kwargs,
+            )
+            self.assertNotEqual(escaped.returncode, 0)
+            self.assertNotIn("must-not-be-readable-by-tools", escaped.stdout)
             denied_write = subprocess.run(
                 [*sandbox, "/bin/sh", "-c", 'printf altered > "$1/evidence.txt"', "probe", str(workspace)],
                 text=True, capture_output=True, timeout=20, **kwargs,

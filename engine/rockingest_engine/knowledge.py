@@ -1,0 +1,364 @@
+"""Versioned source interpretations and dependency-bound checks.
+
+These are candidate records, never canonical Catalog data or human approvals.
+Identifiers survive changes to values, wording, parents and presentation pages.
+"""
+from __future__ import annotations
+
+import copy
+import math
+from collections import defaultdict
+
+import jsonschema
+
+from .db import digest, stable_id
+from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder
+
+RECIPE = 'source-understanding-v2'
+STRINGS = {'type': 'array', 'items': STRING}
+POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
+GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
+                'points': {'type': 'array', 'items': POINT}})
+ENTITY = obj({'id': STRING, 'kind': {'type': 'string', 'enum': KINDS}, 'name': STRING,
+              'label': STRING, 'parentId': {'type': ['string','null']},
+              'existingKey': {'type': ['string','null']}, 'evidence': STRINGS})
+ALTERNATIVE = obj({'value': {'type': ['string','null']}, 'evidence': STRINGS})
+CLAIM = obj({'id': STRING, 'subjectId': STRING, 'field': {'type': 'string', 'enum': [*FIELDS,'climb_reference']},
+             'sourceField': STRING, 'value': {'type': ['string','null']},
+             'targetId': {'type': ['string','null']}, 'evidence': STRINGS,
+             'featureId': {'type': ['string','null']},
+             'uncertain': {'type': 'boolean'}, 'note': STRING,
+             'alternatives': {'type': 'array', 'items': ALTERNATIVE}})
+FEATURE = obj({'id': STRING, 'anchorId': STRING,
+               'kind': {'type': 'string','enum': ['route_line','map_marker','access_path','boundary','symbol','legend','annotation']},
+               'label': STRING, 'geometry': GEOMETRY, 'subjectIds': STRINGS,
+               'relatedFeatures': STRINGS, 'meaning': STRING})
+COVERAGE = obj({'anchorId': STRING, 'claimIds': STRINGS, 'featureIds': STRINGS,
+                'classification': {'type': 'string', 'enum': ['represented','non_factual','source_ambiguous']},
+                'reason': STRING})
+COLLECTIONS = ('entities','claims','features','coverage')
+LITERAL_FIELDS = {'grade','latitude','longitude','height','elevation','bolts','opened_at','quality'}
+GRAPH_SCHEMA = obj({key: {'type': 'array','items': schema} for key,schema in
+                    zip(COLLECTIONS, (ENTITY,CLAIM,FEATURE,COVERAGE))})
+PATCH_SCHEMA = obj({'baseRevision': STRING,
+    **{'upsert'+key.title(): {'type':'array','items': schema} for key,schema in
+       zip(COLLECTIONS,(ENTITY,CLAIM,FEATURE,COVERAGE))},
+    **{'remove'+key.title(): STRINGS for key in COLLECTIONS}})
+FINDING = obj({'target': STRING, 'property': {'type':'string','enum':['name','kind','parentId','value','evidence','geometry','subjectIds','classification','relationships','record']},
+               'code': {'type':'string','enum':['identity','containment','unsupported_value','missing_information','source_conflict','wrong_relationship','geometry','coverage','other']}, 'evidence': STRINGS,
+               'reason': STRING, 'resolution': STRING})
+CHECK = obj({'target': STRING, 'status': {'type':'string','enum':['accepted','rejected']}, 'reason': STRING})
+REVIEW_SCHEMA = obj({'checks': {'type':'array','items': CHECK},
+                     'findings': {'type':'array','items': FINDING},
+                     'dispositions': {'type':'array','items': obj({'id':STRING,
+                         'status':{'type':'string','enum':['resolved','not_applicable','unresolved']},'reason':STRING})}})
+
+
+def empty_graph():
+    return {key: [] for key in COLLECTIONS}
+
+
+def item_key(collection, item):
+    return item['anchorId'] if collection == 'coverage' else item['id']
+
+
+def index_graph(graph):
+    return {key: {item_key(key,item):item for item in graph.get(key,[])} for key in COLLECTIONS}
+
+
+def apply_patch(graph, patch, revision):
+    jsonschema.validate(patch, PATCH_SCHEMA)
+    if patch['baseRevision'] != revision:
+        raise ValueError('interpretation_patch_stale_revision')
+    result = copy.deepcopy(graph)
+    for collection in COLLECTIONS:
+        current = {item_key(collection,item):item for item in result[collection]}
+        if len(current) != len(result[collection]):
+            raise ValueError('interpretation_duplicate_base_identifier')
+        updates = patch['upsert'+collection.title()]
+        ids = [item_key(collection,item) for item in updates]
+        removed = patch['remove'+collection.title()]
+        if len(set(ids)) != len(ids) or len(set(removed)) != len(removed) or set(ids)&set(removed):
+            raise ValueError('interpretation_patch_conflicting_operations')
+        if set(removed)-set(current):
+            raise ValueError('interpretation_patch_unknown_identifier')
+        for key in removed:
+            del current[key]
+        for item in updates:
+            current[item_key(collection,item)] = copy.deepcopy(item)
+        result[collection] = list(current.values())
+    return result
+
+
+def finding(target, property, code, reason, evidence=(), resolution='Correct the cited claim or relationship.'):
+    return {'target':target,'property':property,'code':code,'reason':reason,
+            'evidence':list(evidence),'resolution':resolution}
+
+
+def finding_id(unit_id, issue):
+    return stable_id(unit_id, 'finding', issue['target'], issue['property'], issue['code'])
+
+
+def geometry_bounds(geometry):
+    points = geometry['points']
+    counts = {'point':(1,1),'box':(2,2),'polyline':(2,500),'polygon':(3,500)}
+    minimum, maximum = counts[geometry['type']]
+    if not minimum <= len(points) <= maximum or any(
+            not isinstance(p[k], (int,float)) or isinstance(p[k], bool) or not math.isfinite(p[k])
+            or not 0 <= p[k] <= 1 for p in points for k in ('x','y')):
+        raise ValueError('invalid_geometry')
+    left, right = min(p['x'] for p in points), max(p['x'] for p in points)
+    top, bottom = min(p['y'] for p in points), max(p['y'] for p in points)
+    # A visible padded highlight, without changing the source feature itself.
+    pad = .004
+    left, top, right, bottom = max(0,left-pad), max(0,top-pad), min(1,right+pad), min(1,bottom+pad)
+    return dict(x=left,y=top,width=right-left,height=bottom-top)
+
+
+def validate(graph, bundle):
+    """Return all independent defects; one invalid claim cannot erase siblings."""
+    try:
+        jsonschema.validate(graph, GRAPH_SCHEMA)
+    except jsonschema.ValidationError as error:
+        return [finding('graph', '/'.join(map(str,error.absolute_path)), 'schema', error.message)]
+    issues = []
+    index = index_graph(graph)
+    anchors = {a['id']:a for a in bundle['anchors']}
+    targets = set(bundle['targets'])
+    existing = {e['key']:e for e in bundle.get('identities',[])}
+    for collection in COLLECTIONS:
+        seen = set()
+        for item in graph[collection]:
+            identifier = item_key(collection,item)
+            if not identifier or identifier in seen:
+                issues.append(finding(collection+':'+identifier,'id','duplicate_identifier','Every declaration needs one stable, unique identifier.'))
+            seen.add(identifier)
+
+    def evidence(owner, refs):
+        if not refs or set(refs)-set(anchors):
+            issues.append(finding(owner,'evidence','unknown_evidence','Cite supplied evidence identifiers.',refs))
+            return ''
+        return ' '.join(anchors[ref].get('text','') for ref in refs)
+
+    for entity in graph['entities']:
+        key = 'entity:'+entity['id']
+        source = evidence(key,entity['evidence'])
+        if not (entity['name'].strip() or entity['label'].strip()) or entity['name'] and placeholder(entity['name']):
+            issues.append(finding(key,'name','invalid_identity','Use a source name or printed identifier, not a placeholder.',entity['evidence']))
+        if entity['parentId'] is not None and entity['parentId'] not in index['entities']:
+            issues.append(finding(key,'parentId','unknown_parent','Include the referenced physical parent.',entity['evidence']))
+        visited, current = {entity['id']}, entity['parentId']
+        while current in index['entities']:
+            if current in visited:
+                issues.append(finding(key,'parentId','containment_cycle','Physical containment must be acyclic.',entity['evidence'])); break
+            visited.add(current); current = index['entities'][current]['parentId']
+        parent = index['entities'].get(entity['parentId'])
+        if parent and ((entity['kind'] in ('area','sector','boulder','place') and parent['kind'] in ('problem','route','pitch'))
+                       or entity['kind']=='boulder' and parent['kind']=='boulder'
+                       or entity['kind']=='pitch' and parent['kind']!='route'):
+            issues.append(finding(key,'parentId','invalid_containment','Use the actual supported physical hierarchy.',entity['evidence']))
+        if entity['existingKey'] is not None and entity['existingKey'] not in existing:
+            issues.append(finding(key,'existingKey','unknown_existing_identity','Reuse only supplied existing source identities.',entity['evidence']))
+        known=existing.get(entity['existingKey'])
+        if known and (known['kind']!=entity['kind'] or known.get('parent_key') and (
+                not parent or parent['existingKey']!=known['parent_key'])):
+            issues.append(finding(key,'existingKey','conflicting_existing_identity','An existing key must retain its verified physical type and parent; declare a distinct identity if the source differs.',entity['evidence']))
+        if source and all(anchors.get(ref,{}).get('kind')=='text' for ref in entity['evidence']):
+            for name in ('name','label'):
+                if entity[name] and normalize(entity[name]).casefold() not in normalize(source).casefold():
+                    issues.append(finding(key,name,'identity_not_in_evidence','The source citation does not contain this identity.',entity['evidence']))
+    for claim in graph['claims']:
+        key = 'claim:'+claim['id']
+        source = evidence(key,claim['evidence'])
+        subject = index['entities'].get(claim['subjectId'])
+        if subject is None:
+            issues.append(finding(key,'subjectId','unknown_subject','Include the subject declaration.',claim['evidence']))
+        if not set(claim['evidence'])&targets:
+            issues.append(finding(key,'evidence','context_only_attribute','Read-only context does not add extraction targets.',claim['evidence']))
+        if claim['field']=='grade' and subject and subject['kind'] not in ('problem','route','pitch'):
+            issues.append(finding(key,'field','grade_on_container','A climb grade belongs to a climb.',claim['evidence']))
+        if claim['field']=='grade' and claim['value'] and placeholder(claim['value']):
+            issues.append(finding(key,'value','placeholder_grade','Preserve an unreadable grade as uncertainty, not a grade.',claim['evidence']))
+        if claim['field']=='climb_reference' and claim['targetId'] not in index['entities']:
+            issues.append(finding(key,'targetId','unknown_reference','Link the summary to its detailed climb.',claim['evidence']))
+        if claim['featureId'] is not None and claim['featureId'] not in index['features']:
+            issues.append(finding(key,'featureId','unknown_feature','Bind visual attributes to their source feature.',claim['evidence']))
+        if any(anchors.get(ref,{}).get('kind')=='image' for ref in claim['evidence']) and claim['featureId'] is None:
+            issues.append(finding(key,'featureId','unlocated_visual_attribute','Identify the source feature supporting this image attribute.',claim['evidence']))
+        if claim['field']=='source_attribute' and not claim['sourceField'].strip():
+            issues.append(finding(key,'sourceField','missing_heading','Retain the original source attribute heading.',claim['evidence']))
+        if claim['value'] is None and not claim['uncertain'] and claim['field']!='climb_reference':
+            issues.append(finding(key,'value','missing_value','A missing reading requires explicit source uncertainty.',claim['evidence']))
+        if claim['alternatives'] and (not claim['uncertain'] or claim['value'] is not None):
+            issues.append(finding(key,'alternatives','invented_preference','Preserve source alternatives without choosing a definitive value.',claim['evidence']))
+        for alternative in claim['alternatives']:
+            quoted=evidence(key,alternative['evidence'])
+            if claim['field'] in LITERAL_FIELDS and alternative['value'] and all(anchors.get(ref,{}).get('kind')=='text' for ref in alternative['evidence']) and normalize(alternative['value']).casefold() not in normalize(quoted).casefold():
+                issues.append(finding(key,'alternatives','unsupported_alternative','Each alternative must occur in its own source evidence.',alternative['evidence']))
+        if source and claim['value'] and claim['field'] in LITERAL_FIELDS and all(
+                anchors.get(ref,{}).get('kind')=='text' for ref in claim['evidence']) and normalize(claim['value']).casefold() not in normalize(source).casefold():
+            issues.append(finding(key,'value','value_not_in_evidence','Preserve the exact supported value and its qualifications.',claim['evidence']))
+    for feature in graph['features']:
+        key = 'feature:'+feature['id']
+        anchor = anchors.get(feature['anchorId'])
+        if not anchor or anchor['kind']!='image' or feature['anchorId'] not in targets:
+            issues.append(finding(key,'anchorId','invalid_image_anchor','A feature belongs to a target original image.',[feature['anchorId']]))
+        try:
+            geometry_bounds(feature['geometry'])
+        except (ValueError,KeyError,TypeError):
+            issues.append(finding(key,'geometry','invalid_geometry','Use normalized original-image coordinates.',[feature['anchorId']]))
+        if set(feature['subjectIds'])-set(index['entities']):
+            issues.append(finding(key,'subjectIds','unknown_subject','Include the linked source subjects.',[feature['anchorId']]))
+        if set(feature['relatedFeatures'])-set(index['features']):
+            issues.append(finding(key,'relatedFeatures','unknown_feature','Include the related line, symbol or legend.',[feature['anchorId']]))
+    for coverage in graph['coverage']:
+        key = 'coverage:'+coverage['anchorId']
+        if coverage['anchorId'] not in targets or not coverage['reason'].strip():
+            issues.append(finding(key,'classification','invalid_coverage','Account for a target anchor with a concrete source-based reason.'))
+        if set(coverage['claimIds'])-set(index['claims']) or set(coverage['featureIds'])-set(index['features']):
+            issues.append(finding(key,'references','invalid_coverage_reference','Reference only retained claims and features.'))
+        elif any(coverage['anchorId'] not in index['claims'][c]['evidence'] for c in coverage['claimIds']) or any(
+                coverage['anchorId'] != index['features'][f]['anchorId'] for f in coverage['featureIds']):
+            issues.append(finding(key,'references','unrelated_coverage_reference','Coverage must reference records actually supported by this anchor.'))
+        if coverage['classification']=='represented' and not (coverage['claimIds'] or coverage['featureIds'] or any(
+                coverage['anchorId'] in e['evidence'] for e in graph['entities'])):
+            issues.append(finding(key,'classification','empty_coverage','Represented evidence must identify its interpreted records.'))
+        if coverage['classification']=='source_ambiguous' and not any(
+                c['uncertain'] and coverage['anchorId'] in c['evidence'] for c in graph['claims']):
+            issues.append(finding(key,'classification','unrepresented_source_ambiguity',
+                'Expose the unreadable/conflicting reading as an explicit uncertain claim for human review.',[coverage['anchorId']]))
+    for missing in sorted(targets-set(index['coverage'])):
+        issues.append(finding('coverage:'+missing,'classification','missing_coverage','Account for this source evidence.',[missing]))
+    return issues
+
+
+def salvage(value):
+    """Retain every schema-valid record; keep rejected bytes in the attempt log.
+
+    Semantic defects remain in the graph for targeted repair. This function
+    does not interpret, approve, fill defaults, or manufacture source content.
+    """
+    result=empty_graph()
+    if not isinstance(value,dict): return result
+    for collection,schema in zip(COLLECTIONS,(ENTITY,CLAIM,FEATURE,COVERAGE)):
+        items=value.get(collection)
+        if not isinstance(items,list): continue
+        seen=set()
+        for item in items:
+            try: jsonschema.validate(item,schema)
+            except jsonschema.ValidationError: continue
+            key=item_key(collection,item)
+            if key in seen: continue
+            result[collection].append(item);seen.add(key)
+    return result
+
+
+def bind_coverage(graph):
+    """Compile coverage edges from the agent's explicit evidence citations.
+
+This is an index, not a second interpretation. Never infer a new claim, source
+anchor, feature or classification. Keeping a redundant handwritten edge list
+in sync must not require another paid semantic repair.
+"""
+    result=copy.deepcopy(graph)
+    for entry in result['coverage']:
+        anchor=entry['anchorId']
+        entry['claimIds']=[c['id'] for c in result['claims'] if anchor in c['evidence']]
+        entry['featureIds']=[f['id'] for f in result['features'] if anchor==f['anchorId']]
+    return result
+
+
+def salvage_json(text, collections=COLLECTIONS):
+    """Recover complete array members from a truncated JSON graph response."""
+    import json
+    import re
+    decoder=json.JSONDecoder()
+    try: return json.loads(text)
+    except ValueError: pass
+    result={}
+    for key in collections:
+        match=re.search(r'"'+key+r'"\s*:\s*\[',text)
+        if not match: continue
+        items=[];position=match.end()
+        while position < len(text):
+            while position<len(text) and text[position] in ' \r\n\t,': position+=1
+            try: item,end=decoder.raw_decode(text,position)
+            except ValueError: break
+            items.append(item);position=end
+        result[key]=items
+    return result
+
+
+def salvage_review(value):
+    """Keep complete verifier records; absent checks remain unverified."""
+    result={key:[] for key in REVIEW_SCHEMA['properties']}
+    if not isinstance(value,dict): return result
+    for key,items in result.items():
+        schema=REVIEW_SCHEMA['properties'][key]['items']
+        for item in value.get(key,[]) if isinstance(value.get(key),list) else []:
+            try: jsonschema.validate(item,schema)
+            except jsonschema.ValidationError: continue
+            items.append(item)
+    return result
+
+
+def dependencies(graph, bundle):
+    """A check depends on the source and transitive physical/feature relations."""
+    index = index_graph(graph)
+    anchors = {a['id']:a for a in bundle['anchors']}
+    identities = {e['key']:e for e in bundle.get('identities',[])}
+    nodes = {prefix+':'+key: item for prefix,collection in
+             (('entity','entities'),('claim','claims'),('feature','features'),('coverage','coverage'))
+             for key,item in index[collection].items()}
+    for anchor in bundle['targets']:
+        nodes.setdefault('coverage:'+anchor,{'anchorId':anchor,'classification':'unaccounted','claimIds':[],'featureIds':[]})
+    links = defaultdict(set)
+    for key,item in nodes.items():
+        kind = key.split(':',1)[0]
+        if kind=='entity' and item['parentId']:
+            links[key].add('entity:'+item['parentId'])
+        elif kind=='claim':
+            links[key].add('entity:'+item['subjectId'])
+            if item['targetId']: links[key].add('entity:'+item['targetId'])
+            if item['featureId']: links[key].add('feature:'+item['featureId'])
+        elif kind=='feature':
+            links[key].update('entity:'+s for s in item['subjectIds'])
+            links[key].update('feature:'+f for f in item['relatedFeatures'])
+        elif kind=='coverage':
+            links[key].update('claim:'+c for c in item['claimIds'])
+            links[key].update('feature:'+f for f in item['featureIds'])
+            links[key].update('entity:'+e['id'] for e in graph['entities'] if item['anchorId'] in e['evidence'])
+            # Completeness depends on everything attributed to this evidence,
+            # including records omitted from the model's coverage list.
+            links[key].update('claim:'+c['id'] for c in graph['claims'] if item['anchorId'] in c['evidence'])
+            links[key].update('feature:'+f['id'] for f in graph['features'] if item['anchorId']==f['anchorId'])
+    result = {}
+    for target in nodes:
+        seen, pending = set(), [target]
+        while pending:
+            current = pending.pop()
+            if current in seen: continue
+            seen.add(current); pending.extend(links[current]-seen)
+        selected = {key:nodes.get(key) for key in sorted(seen)}
+        refs = set()
+        for item in selected.values():
+            if item:
+                refs.update(item.get('evidence',[]))
+                if item.get('anchorId'): refs.add(item['anchorId'])
+                for alternative in item.get('alternatives',[]): refs.update(alternative['evidence'])
+        result[target] = digest({'recipe':RECIPE,'records':selected,
+            'evidence':{key:anchors.get(key) for key in sorted(refs)},
+            'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
+                        if item and item.get('existingKey')}})
+    return result
+
+
+def progress(previous_checks, current_checks, previous_findings, current_findings):
+    """Word changes and candidate hash changes are not semantic progress."""
+    accepted_before = {k for k,v in previous_checks.items() if v=='accepted'}
+    accepted_after = {k for k,v in current_checks.items() if v=='accepted'}
+    resolved = set(previous_findings)-set(current_findings)
+    regressed = accepted_before-accepted_after
+    return {'resolved':len(resolved),'newlyVerified':len(accepted_after-accepted_before),
+            'regressions':len(regressed),
+            'advanced':bool(resolved or accepted_after-accepted_before) and not regressed}

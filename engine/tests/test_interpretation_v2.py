@@ -1,0 +1,390 @@
+import copy
+import json
+import unittest
+from unittest.mock import patch
+
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import blobs, interpretation as engine, knowledge as k, interpretation_evidence as evidence
+from rockingest_engine.db import canonical,connect,digest,uid,add_unit
+from rockingest_engine.interpretation_schedule import choose
+from test_engine import PersistenceTests as DatabaseFixture
+
+
+def sample():
+    text='Boulder C. 3. Alicate de Crimpar - 6c+. Sit start from pinch and undercling and exit a bit to the left.'
+    packet={'targets':['t1'],'anchors':[{'id':'t1','kind':'text','text':text,'pageId':uid(),'sourceSha256':'a'*64}],
+            'identities':[],'recipe':k.RECIPE,'path':[],'title':'Test source','role':'source_page','language':'en'}
+    graph={'entities':[
+        {'id':'c','kind':'boulder','name':'Boulder C','label':'C','parentId':None,'existingKey':None,'evidence':['t1']},
+        {'id':'3','kind':'problem','name':'Alicate de Crimpar','label':'3','parentId':'c','existingKey':None,'evidence':['t1']}],
+        'claims':[{'id':'grade3','subjectId':'3','field':'grade','sourceField':'','value':'6c+','targetId':None,
+            'evidence':['t1'],'featureId':None,'uncertain':False,'note':'','alternatives':[]}],
+        'features':[],'coverage':[{'anchorId':'t1','classification':'represented','claimIds':['grade3'],'featureIds':[],
+            'reason':'Physical boulder, numbered climb and printed grade.'}]}
+    return packet,graph
+
+
+class KnowledgeTests(unittest.TestCase):
+    def test_patch_keeps_valid_siblings_and_invalidates_only_dependencies(self):
+        packet,graph=sample();before=k.dependencies(graph,packet)
+        change={**graph['claims'][0],'value':'6b+'}
+        delta={'baseRevision':'r1',**{'upsert'+key.title():[] for key in k.COLLECTIONS},
+            **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        delta['upsertClaims']=[change]
+        revised=k.apply_patch(graph,delta,'r1');after=k.dependencies(revised,packet)
+        self.assertEqual(graph['claims'][0]['value'],'6c+')
+        self.assertEqual(before['entity:c'],after['entity:c'])
+        self.assertNotEqual(before['claim:grade3'],after['claim:grade3'])
+        self.assertNotEqual(before['coverage:t1'],after['coverage:t1'])
+        self.assertTrue(any(i['code']=='value_not_in_evidence' for i in k.validate(revised,packet)))
+        with self.assertRaisesRegex(ValueError,'stale_revision'): k.apply_patch(graph,delta,'r2')
+
+    def test_parent_change_invalidates_dependent_climb_and_grade(self):
+        packet,graph=sample();before=k.dependencies(graph,packet)
+        graph['entities'][0]['name']='Boulder wrong'
+        after=k.dependencies(graph,packet)
+        self.assertNotEqual(before['entity:3'],after['entity:3'])
+        self.assertNotEqual(before['claim:grade3'],after['claim:grade3'])
+
+    def test_stable_findings_ignore_wording_but_not_target_or_defect(self):
+        issue=k.finding('claim:3','value','unsupported_value','First wording')
+        self.assertEqual(k.finding_id('unit',issue),k.finding_id('unit',{**issue,'reason':'Another wording'}))
+        self.assertNotEqual(k.finding_id('unit',issue),k.finding_id('unit',{**issue,'target':'claim:4'}))
+        self.assertFalse(k.progress({'a':'accepted'},{'a':'accepted'},['issue'],['issue'])['advanced'])
+        self.assertFalse(k.progress({'a':'accepted'},{'a':'rejected'},['issue'],[])['advanced'])
+
+    def test_coverage_cannot_borrow_an_unrelated_claim(self):
+        packet,graph=sample();packet['anchors'].append({**packet['anchors'][0],'id':'t2'})
+        packet['targets'].append('t2')
+        graph['coverage'].append({**graph['coverage'][0],'anchorId':'t2'})
+        self.assertIn('unrelated_coverage_reference',[i['code'] for i in k.validate(graph,packet)])
+
+    def test_partial_json_keeps_complete_records_without_fabricating_tail(self):
+        _,graph=sample()
+        partial='{"entities":'+json.dumps(graph['entities'])+',"claims":['+json.dumps(graph['claims'][0])+', {"id":"unfinished'
+        restored=k.salvage(k.salvage_json(partial))
+        self.assertEqual(restored['entities'],graph['entities']);self.assertEqual(restored['claims'],graph['claims'])
+        self.assertEqual(restored['coverage'],[])
+
+    def test_overview_references_need_a_target_but_not_an_invented_scalar_value(self):
+        packet,graph=sample()
+        graph['claims'][0].update(field='climb_reference',targetId='3',value=None)
+        self.assertNotIn('missing_value',[f['code'] for f in k.validate(graph,packet)])
+
+    def test_narrative_paraphrases_require_semantic_review_not_verbatim_substrings(self):
+        packet,graph=sample()
+        graph['claims'][0].update(field='description',value='Sit-start using pinch and undercling holds; exit slightly left.')
+        self.assertNotIn('value_not_in_evidence',{f['code'] for f in k.validate(graph,packet)})
+        graph['claims'][0].update(field='grade',value='7a')
+        self.assertIn('value_not_in_evidence',{f['code'] for f in k.validate(graph,packet)})
+
+    def test_coverage_changes_when_an_unlisted_claim_changes(self):
+        packet,graph=sample();graph['coverage'][0]['claimIds']=[]
+        before=k.dependencies(graph,packet)
+        graph['claims'][0]['value']='6b+'
+        self.assertNotEqual(before['coverage:t1'],k.dependencies(graph,packet)['coverage:t1'])
+
+    def test_partial_review_retains_only_complete_schema_valid_checks(self):
+        text='{"checks":[{"target":"entity:c","status":"accepted","reason":"Source checked"},{"target":"unfinished'
+        result=k.salvage_review(k.salvage_json(text,k.REVIEW_SCHEMA['properties']))
+        self.assertEqual(len(result['checks']),1);self.assertEqual(result['findings'],[])
+
+    def test_coverage_edges_are_derived_without_reinterpreting_claims(self):
+        packet,graph=sample();graph['coverage'][0]['claimIds']=[]
+        compiled=k.bind_coverage(graph)
+        self.assertEqual(compiled['coverage'][0]['claimIds'],['grade3'])
+        self.assertEqual(compiled['claims'],graph['claims'])
+        self.assertEqual(graph['coverage'][0]['claimIds'],[])
+
+    def test_prompt_preserves_all_source_text_but_omits_internal_locator_payloads(self):
+        packet,_=sample();packet['anchors'][0]['domPath']='body > irrelevant bookkeeping'
+        packet['anchors'][0]['rowHtml']='<tr><td>Exact table cell</td></tr>'
+        prompt=engine.prompt_packet(packet,False)
+        self.assertEqual(prompt['targets'],packet['targets'])
+        self.assertEqual(prompt['anchors'][0]['text'],packet['anchors'][0]['text'])
+        self.assertEqual(prompt['anchors'][0]['rowHtml'],packet['anchors'][0]['rowHtml'])
+        self.assertNotIn('domPath',prompt['anchors'][0])
+
+    def test_complete_rows_and_source_spans_survive_partitioning(self):
+        block={'id':'block','sourceSha256':'a'*64,'html':'<table><tr><th>Name</th><th>Grade</th></tr><tr><td>Alicate</td><td>6c+</td></tr></table>','text':''}
+        anchors=evidence.block_anchors(block,'page')
+        self.assertEqual([a['text'] for a in anchors],['Name Grade','Alicate 6c+'])
+        text='A long sentence.\n'*2000
+        self.assertEqual(''.join(piece for _,_,piece in evidence.text_spans(text)),text)
+        self.assertEqual(sum(len(c) for c in evidence.chunks(anchors,5)),len(anchors))
+
+    def test_scheduler_charges_time_to_original_root_and_reserves_fresh_coverage(self):
+        def candidate(source,root,lane,ordinal):
+            return {'version_id':source,'kind':'understand' if lane=='advance' else 'repair_interpretation',
+                    'input':{'rootId':root,'lane':lane},'ordinal':ordinal}
+        a=candidate('a','a1','recovery',1);b=candidate('a','a2','advance',2);c=candidate('b','b1','advance',3)
+        self.assertEqual(choose([a,b,c],{('a','a1','recovery'):120,('a','a2','advance'):60}),c)
+        self.assertEqual(choose([a],{('a','a1','recovery'):120}),a)
+
+
+class InterpretationPersistenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls): DatabaseFixture.setUpClass.__func__(cls)
+    @classmethod
+    def tearDownClass(cls): DatabaseFixture.tearDownClass.__func__(cls)
+
+    def setUp(self):
+        with connect() as db:
+            db.execute("INSERT INTO settings(id,configuration,paused) VALUES(1,'{}',true) ON CONFLICT(id) DO UPDATE SET paused=true,interpretation_recipe=NULL")
+
+    def tearDown(self):
+        with connect() as db: db.execute('UPDATE settings SET paused=false,interpretation_recipe=NULL WHERE id=1')
+
+    def fixture(self):
+        packet,graph=sample();version,source,unit=uid(),uid(),uid();page=packet['anchors'][0]['pageId']
+        sha=blobs.put(packet['anchors'][0]['text'].encode());packet['anchors'][0]['sourceSha256']=sha
+        packet.update(sourceKey='fixture',ordinal=1)
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Fixture')",(source,source))
+            db.execute("INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type,capture_closed) VALUES(%s,%s,1,%s,%s,'text/plain',true)",(version,source,sha,sha))
+            capture=add_unit(db,version,'page','1',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+                VALUES(%s,%s,%s,1,'Fixture',%s,%s,%s)''',(page,version,capture,packet['anchors'][0]['text'],sha,sha))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,%s,'active')",(version,k.RECIPE))
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,'fixture',%s,%s,1)''',(unit,version,blobs.put(canonical(packet)),Jsonb([page])))
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(unit,)).fetchone()
+            work=engine.work(db,row,'understand',packet)
+        return unit,work,packet,graph
+
+    def execute(self,work,output):
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(unit['version_id'],)).fetchone()
+        with patch('rockingest_engine.provider.invoke',return_value={'output':output,'provider':{'attemptId':uid()}}):
+            result=engine.perform(unit,{'configuration':{}})
+        with connect() as db:
+            engine.commit(db,unit,version,result)
+            db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s',(Jsonb(result),work))
+        return result
+
+    def next_work(self,identifier):
+        with connect() as db:
+            return db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY ordinal LIMIT 1",(identifier,)).fetchone()
+
+    def accepted(self,work,dispositions=()):
+        return {'checks':[{'target':t,'status':'accepted','reason':'Checked directly against original source.'} for t in work['input']['targets']],
+                'findings':[],'dispositions':list(dispositions)}
+
+    def test_independent_review_required_then_publishes_exact_nested_facts(self):
+        identifier,work,packet,graph=self.fixture()
+        result=self.execute(work,graph);self.assertEqual(result['validation'],[])
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=(SELECT version_id FROM interpretation_units WHERE id=%s)',(identifier,)).fetchone()['n'],0)
+        review=self.next_work(identifier);self.assertEqual(review['kind'],'review_interpretation')
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            grade=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade'",(row['version_id'],)).fetchone()
+            self.assertEqual(grade['value'],'6c+')
+            entity=db.execute('SELECT * FROM entities WHERE key=%s',(grade['subject_key'],)).fetchone()
+            self.assertIsNotNone(entity['parent_key'])
+            self.assertTrue(grade['ready'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions WHERE fact_id=%s',(grade['id'],)).fetchone()['n'],0)
+
+    def test_bad_claim_retains_good_checks_and_delta_review_does_not_repeat_them(self):
+        identifier,work,packet,graph=self.fixture();graph['claims'][0]['value']='wrong'
+        self.execute(work,graph);review=self.next_work(identifier)
+        assessment=self.accepted(review)
+        for check in assessment['checks']:
+            if check['target'] in ('claim:grade3','coverage:t1'): check['status']='rejected'
+        assessment['findings']=[{'target':'claim:grade3','property':'value','code':'unsupported_value','evidence':['t1'],
+                                'reason':'Source says 6c+.','resolution':'Restore the printed grade.'}]
+        self.execute(str(review['id']),assessment)
+        repair=self.next_work(identifier);self.assertEqual(repair['kind'],'repair_interpretation')
+        patch_output={'baseRevision':repair['input']['revisionId'],**{'upsert'+key.title():[] for key in k.COLLECTIONS},
+                      **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        patch_output['upsertClaims']=[{**graph['claims'][0],'value':'6c+'}]
+        self.execute(str(repair['id']),patch_output)
+        delta=self.next_work(identifier)
+        self.assertNotIn('entity:c',delta['input']['targets']);self.assertNotIn('entity:3',delta['input']['targets'])
+        dispositions=[{'id':f['id'],'status':'resolved','reason':'Printed grade restored; coverage now supported.'} for f in delta['input']['findings']]
+        self.execute(str(delta['id']),self.accepted(delta,dispositions))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+
+    def test_paid_response_references_are_retrieved_only_from_its_source_version(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['version_id']
+            known={e['source_label']:e['key'] for e in db.execute('SELECT key,source_label FROM entities WHERE version_id=%s',(version,)).fetchall()}
+            for item in graph['entities']:item['existingKey']=known[item['label']]
+            supplied=engine.resolve_existing_references(db,version,packet,graph)
+            self.assertEqual({e['key'] for e in supplied['identities']},set(known.values()))
+            self.assertEqual(k.validate(graph,supplied),[])
+            other=engine.resolve_existing_references(db,uid(),packet,graph)
+            self.assertEqual(other['identities'],[])
+            self.assertIn('unknown_existing_identity',{f['code'] for f in k.validate(graph,other)})
+
+    def test_two_stagnant_rounds_change_strategy_without_manual_job(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            row={**row,'strategy':0,'stagnant_rounds':2}
+            engine.queue_repair(db,row,packet,graph,cycle='context-change')
+            actual=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(actual['strategy'],1)
+            engine.queue_repair(db,{**actual,'stagnant_rounds':2},packet,graph,cycle='diagnosis')
+            diagnostic=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND kind='diagnose_interpretation'",(identifier,)).fetchone()
+            self.assertIsNotNone(diagnostic)
+
+    def test_repeated_empty_timeouts_request_native_diagnosis_without_accepting_coverage(self):
+        identifier,work,packet,_=self.fixture()
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+            self.assertFalse(engine.recover_technical_failure(db,unit,'agent_timeout'))
+            self.assertTrue(engine.recover_technical_failure(db,{**unit,'attempt':1,'error_code':'agent_timeout'},'agent_timeout'))
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'diagnosing')
+            self.assertEqual(engine.graph_for(db,row),k.empty_graph())
+            self.assertFalse(engine.completion(db,row['version_id']))
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s',(row['version_id'],)).fetchone()['n'],0)
+        self.assertEqual(self.next_work(identifier)['kind'],'diagnose_interpretation')
+
+    def test_review_capacity_failure_reduces_checks_and_keeps_the_candidate(self):
+        identifier,work,_,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        with connect() as db:
+            self.assertTrue(engine.recover_technical_failure(db,{**review,'attempt':1,'error_code':'agent_timeout'},'agent_timeout'))
+        smaller=self.next_work(identifier)
+        self.assertEqual(smaller['kind'],'review_interpretation')
+        self.assertEqual(smaller['input']['revisionId'],review['input']['revisionId'])
+        self.assertLess(len(smaller['input']['targets']),len(review['input']['targets']))
+        self.execute(str(smaller['id']),self.accepted(smaller))
+        remaining=self.next_work(identifier)
+        self.assertEqual(set(remaining['input']['targets']),set(review['input']['targets'])-set(smaller['input']['targets']))
+
+    def test_scoped_plan_cannot_complete_before_remaining_steps_execute(self):
+        identifier,work,_,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        with connect() as db:
+            data={**review['input'],'repairPlan':[{'targets':['claim:grade3'],'evidence':['t1'],'instructions':'Verify the remaining qualifier.'}]}
+            db.execute('UPDATE units SET input=%s WHERE id=%s',(Jsonb(data),review['id']))
+        self.execute(str(review['id']),self.accepted(review))
+        next_step=self.next_work(identifier)
+        self.assertEqual(next_step['kind'],'repair_interpretation')
+        self.assertEqual(next_step['input']['instructions'],'Verify the remaining qualifier.')
+
+    def test_partial_verification_rechecks_remainder_without_rewriting_candidate(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);assessment=self.accepted(review)
+        retained=assessment['checks'][:2];assessment['checks']=retained
+        self.execute(str(review['id']),assessment)
+        remainder=self.next_work(identifier)
+        self.assertEqual(remainder['kind'],'review_interpretation')
+        self.assertFalse(set(c['target'] for c in retained)&set(remainder['input']['targets']))
+        self.assertEqual(review['input']['revisionId'],remainder['input']['revisionId'])
+        with connect() as db:self.assertEqual(engine.findings(db,identifier),[])
+
+    def test_repeated_format_failure_moves_to_native_diagnosis(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        for _ in range(2):
+            unit=self.next_work(identifier)
+            with connect() as db:
+                version=db.execute('SELECT * FROM versions WHERE id=%s',(unit['version_id'],)).fetchone()
+                result={'formatFailure':True,'rawResponseBlob':blobs.put(b'incomplete response'),
+                    'responseSchema':k.REVIEW_SCHEMA,'responseKind':'review_interpretation'}
+                engine.commit(db,unit,version,result)
+                db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s',(Jsonb(result),unit['id']))
+        self.assertEqual(self.next_work(identifier)['kind'],'diagnose_interpretation')
+
+    def test_conflicting_verified_readings_require_reconciliation_before_completion(self):
+        from rockingest_engine import interpretation_reconcile
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        second=uid();page=uid();other=copy.deepcopy(packet)
+        other['anchors'][0].update(id='t2',pageId=page,text='Boulder C. 3. Alicate de Crimpar - 6b+.')
+        sha=blobs.put(other['anchors'][0]['text'].encode());other['anchors'][0]['sourceSha256']=sha
+        other['targets']=['t2'];other['sourceKey']='second-edition'
+        alternate=copy.deepcopy(graph)
+        for entity in alternate['entities']:entity['evidence']=['t2']
+        alternate['claims'][0].update(evidence=['t2'],value='6b+')
+        alternate['coverage'][0]['anchorId']='t2'
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            capture=add_unit(db,row['version_id'],'page','second-edition',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,2,%s,%s,%s,%s)',
+                       (page,row['version_id'],capture,'Second edition',other['anchors'][0]['text'],sha,sha))
+            db.execute('INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal) VALUES(%s,%s,%s,%s,%s,2)',
+                (second,row['version_id'],'second-edition',blobs.put(canonical(other)),Jsonb([page])))
+            second_row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            second_work=engine.work(db,second_row,'understand',other)
+        self.execute(second_work,alternate)
+        review=self.next_work(second);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            self.assertTrue(interpretation_reconcile.prepare(db,row['version_id']))
+            self.assertFalse(engine.completion(db,row['version_id']))
+            reconciliation=db.execute('SELECT * FROM interpretation_reconciliations WHERE version_id=%s',(row['version_id'],)).fetchone()
+            self.assertEqual(len(reconciliation['input_fact_ids']),2)
+            self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
+            resolution=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(reconciliation['interpretation_id'],)).fetchone()
+            bundled=json.loads(blobs.read(resolution['evidence_blob']))
+            self.assertEqual({r['value'] for r in bundled['reconciliation']['readings']},{'6c+','6b+'})
+            self.assertEqual(set(bundled['targets']),{'t1','t2'})
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE id=ANY(%s::uuid[]) AND ready',
+                (reconciliation['input_fact_ids'],)).fetchone()['n'],0)
+            engine.activate(db,resolution)
+        combined=copy.deepcopy(graph)
+        for entity in combined['entities']:entity['evidence']=['t1','t2']
+        combined['claims'][0].update(value=None,evidence=['t1','t2'],uncertain=True,
+            note='The two source editions give different grades.',alternatives=[
+                {'value':'6c+','evidence':['t1']},{'value':'6b+','evidence':['t2']}])
+        combined['coverage']=[{**graph['coverage'][0],'anchorId':anchor} for anchor in ('t1','t2')]
+        pending=self.next_work(str(resolution['id']));self.execute(str(pending['id']),combined)
+        review=self.next_work(str(resolution['id']));self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
+            self.assertTrue(engine.completion(db,row['version_id']))
+            facts=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(row['version_id'],)).fetchall()
+            self.assertEqual(len(facts),1)
+            self.assertTrue(facts[0]['uncertain'])
+            self.assertIsNone(facts[0]['value']['value'])
+            self.assertEqual({a['value'] for a in facts[0]['value']['alternatives']},{'6c+','6b+'})
+
+    def test_manifest_activation_retains_originals_and_page_progress_is_not_job_count(self):
+        from rockingest_engine import views
+        from rockingest_engine.db import schedule_next
+        identifier,work,packet,graph=self.fixture()
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=(SELECT version_id FROM interpretation_units WHERE id=%s)',(identifier,)).fetchone()
+            original=version['original_blob']
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(k.RECIPE,))
+            schedule_next(db,version['id'])
+            status=views.page_status_rows(db,version['id'])
+            self.assertEqual(len(status),1);self.assertEqual(status[0]['pending'],1)
+            self.assertFalse(status[0]['checked'])
+            source=db.execute('SELECT * FROM sources WHERE id=%s',(version['source_id'],)).fetchone()
+            progress=views.source_row(db,source,version,processing_details=True,interpretation=True)['progress']
+            self.assertEqual(progress['interpretation']['units']['total'],1)
+            self.assertEqual(progress['extraction']['completed'],0)
+        self.execute(work,graph);review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            schedule_next(db,version['id'])
+            workspace=views.workspace(db,source['id'],interpretation=True)
+            self.assertEqual(workspace['interpretation']['progress']['units']['complete'],1)
+            self.assertTrue(views.page_status_rows(db,version['id'])[0]['checked'])
+            self.assertEqual(db.execute('SELECT original_blob FROM versions WHERE id=%s',(version['id'],)).fetchone()['original_blob'],original)
+            db.execute('UPDATE settings SET interpretation_recipe=NULL WHERE id=1')
+
+    def test_completed_subset_cannot_claim_a_whole_source_complete(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertTrue(engine.completion(db,row['version_id']))
+            capture=add_unit(db,row['version_id'],'page','not-yet-interpreted',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            page=db.execute('SELECT * FROM pages WHERE id=%s',(packet['anchors'][0]['pageId'],)).fetchone()
+            db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,2,%s,%s,%s,%s)',
+                (uid(),row['version_id'],capture,'Unowned page',page['text'],page['blob'],page['sha256']))
+            self.assertFalse(engine.completion(db,row['version_id']))

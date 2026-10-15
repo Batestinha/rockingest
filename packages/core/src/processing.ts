@@ -112,7 +112,23 @@ export const ReviewDocumentSchema=z.object({schemaVersion:z.literal(1),sourceVer
       role:z.string(),sourceBlocks:z.array(z.string().uuid()),imageUrl:z.string()}).strict())}).strict().nullable()
 }).strict();
 export type ReviewDocument=z.infer<typeof ReviewDocumentSchema>;
+export const TopoGeometrySchema=z.object({type:z.enum(['point','box','polyline','polygon']),
+  points:z.array(z.object({x:z.number().finite().min(0).max(1),y:z.number().finite().min(0).max(1)}).strict()).min(1).max(500)}).strict()
+  .refine(shape=>shape.type==='point'?shape.points.length===1:shape.type==='box'?shape.points.length===2:
+    shape.points.length>=(shape.type==='polygon'?3:2),'Geometry needs the points required by its shape.');
+export const InterpretationProgressSchema=z.object({schemaVersion:z.literal(2),
+  units:z.object({total:z.number().int().nonnegative(),started:z.number().int().nonnegative(),complete:z.number().int().nonnegative()}).strict(),
+  findings:z.object({open:z.number().int().nonnegative(),resolved:z.number().int().nonnegative()}).strict(),
+  independentReviews:z.number().int().nonnegative(),corrections:z.number().int().nonnegative(),
+  providerCalls:z.object({paid:z.number().int().nonnegative(),reused:z.number().int().nonnegative(),invalidFormat:z.number().int().nonnegative()}).strict(),
+  firstPass:z.object({total:z.number().int().nonnegative(),accepted:z.number().int().nonnegative()}).strict(),
+  activeSeconds:z.number().int().nonnegative(),readyFeatures:z.number().int().nonnegative()}).strict();
+export const InterpretationTopoFeatureSchema=z.object({id:z.string().uuid(),key:z.string(),
+  kind:z.enum(['route_line','map_marker','access_path','boundary','symbol','legend','annotation']),label:z.string(),
+  imageSha256:z.string(),geometry:TopoGeometrySchema,subjectKeys:z.array(z.string()),featureKeys:z.array(z.string()),
+  citation:FactCitationSchema}).strict();
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
+  interpretation:z.object({progress:InterpretationProgressSchema,features:z.array(InterpretationTopoFeatureSchema)}).strict().optional(),
   guidebook:ReviewDocumentSchema.optional(),
   runId:z.string().uuid().nullable(),displayName:z.string(),status:z.enum(['ready_for_review','processing','approved']),
   activity:z.string(),processing:z.boolean(),pendingFacts:z.number().int(),nextCheckAt:z.string().datetime({offset:true}).nullable(),
@@ -171,6 +187,7 @@ export type ProcessingDetails=z.infer<typeof ProcessingDetailsSchema>;
 export type ProcessingHistory=z.infer<typeof ProcessingHistorySchema>;
 export type ProcessingChanges=z.infer<typeof ProcessingChangesSchema>;
 export const SourceProgressSchema=z.object({
+  interpretation:InterpretationProgressSchema.optional(),
   website:ReviewDocumentSchema.optional(),
   details:ProcessingDetailsSchema.optional(),
   workflow:z.object({runId:z.string().uuid(),state:z.enum(['active','suspended','completed','superseded']),

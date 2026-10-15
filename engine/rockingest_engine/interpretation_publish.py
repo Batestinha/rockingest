@@ -1,0 +1,196 @@
+"""Project verified candidate records into the existing exact-fact review contract."""
+import re
+
+from psycopg.types.json import Jsonb
+
+from . import knowledge as k, semantics
+from .db import digest, stable_id
+
+
+def protected_sql(alias='f'):
+    return f'''EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id={alias}.id OR d.id={alias}.inherited_decision_id)
+        OR EXISTS(SELECT 1 FROM decision_requests r WHERE r.state='prepared'
+            AND r.input->'body'->>'runId'={alias}.version_id::text AND EXISTS(
+                SELECT 1 FROM jsonb_array_elements(r.input->'body'->'decisions') decision
+                WHERE decision->>'factSha256'={alias}.fact_sha256))'''
+
+
+def source_citation(version_id,anchor,page,quote,feature=None):
+    locator={'sourceSha256':anchor['sourceSha256'],'sourceUrl':anchor.get('sourceUrl'),
+             'anchorId':anchor['id'],'sourceBlock':anchor.get('sourceBlock'),'sourcePart':anchor.get('sourcePart')}
+    if anchor['kind']=='image':
+        locator.update(evidenceKind='visual',imageSha256=anchor['imageSha256'])
+        if feature:
+            locator.update(region=k.geometry_bounds(feature['geometry']),featureGeometry=feature['geometry'])
+    cite={'sourceDocumentId':str(version_id),'pageId':str(page['id']),'pageNumber':page['number'],
+          'sourceText':quote or anchor.get('text','') or (feature or {}).get('label') or (feature or {}).get('meaning') or page['title'],
+          'imageUrl':f"/api/workspace/v1/pages/{page['id']}/image" if page.get('image_blob') else None,'locator':locator}
+    cite['evidenceSha256']=digest(cite)
+    return cite
+
+
+def projected_citations(db,version_id,anchor,original):
+    """Bind presentation locations to the original anchor and image transform."""
+    blocks=anchor.get('sourceBlocks',[anchor.get('sourceBlock')])
+    if not any(blocks): return []
+    rows=db.execute('''SELECT p.* FROM pages p JOIN review_document_pages rp ON rp.page_id=p.id
+        JOIN (SELECT DISTINCT ON(language) id FROM review_documents WHERE version_id=%s AND complete
+              ORDER BY language,created_at DESC) d ON d.id=rp.document_id
+        WHERE rp.source_blocks ?| %s ORDER BY rp.ordinal''',(version_id,[b for b in blocks if b])).fetchall()
+    result=[]
+    for page in rows:
+        web=page['web_evidence'] or {};region=None;geometry=None
+        if anchor['kind']=='image':
+            urls={a['url'] for a in web.get('assets',[]) if a.get('blob') in (anchor['imageSha256'],anchor.get('originalImageSha256'))}
+            urls.update(anchor.get('sourceUrls',[]))
+            if anchor.get('sourceUrl'): urls.add(anchor['sourceUrl'])
+            placed=next((i['boundingBox'] for i in web.get('imageRegions',[]) if i['url'] in urls),None)
+            if not placed: continue
+            raw=original['locator'].get('region',dict(x=0,y=0,width=1,height=1))
+            region={axis:placed[axis]+raw[axis]*placed[size] for axis,size in (('x','width'),('y','height'))}
+            region.update({size:raw[size]*placed[size] for size in ('width','height')})
+            if original['locator'].get('featureGeometry'):
+                geometry={**original['locator']['featureGeometry'],'points':[
+                    {'x':placed['x']+point['x']*placed['width'],'y':placed['y']+point['y']*placed['height']}
+                    for point in original['locator']['featureGeometry']['points']]}
+        elif semantics.normalize(original['sourceText']) not in semantics.normalize(semantics.evidence_text(page)):
+            continue
+        locator={**original['locator'],'originalCitation':original,'webEvidenceSha256':web.get('manifestSha256'),
+                 'imageSha256':page['image_blob'],'sourceSha256':page['sha256']}
+        if region: locator['region']=region
+        if geometry: locator['featureGeometry']=geometry
+        cite={**original,'pageId':str(page['id']),'pageNumber':page['number'],
+              'imageUrl':f"/api/workspace/v1/pages/{page['id']}/image",'locator':locator}
+        cite.pop('evidenceSha256',None);cite['evidenceSha256']=digest(cite);result.append(cite)
+    return result
+
+
+def publish(db,row,graph,packet,checks,deps,work_id,blocked):
+    version_id=row['version_id'];index=k.index_graph(graph)
+    anchors={a['id']:a for a in packet['anchors']}
+    pages={str(p['id']):p for p in db.execute('SELECT * FROM pages WHERE id=ANY(%s::uuid[])',
+        (list({a['pageId'] for a in packet['anchors']}),)).fetchall()}
+    entities={};resolving=set()
+
+    def entity(ref):
+        if ref in entities: return entities[ref]
+        if ref in resolving or ref not in index['entities']: return None
+        resolving.add(ref);item=index['entities'][ref]
+        parent=entity(item['parentId']) if item['parentId'] else None
+        if item['parentId'] and not parent: return None
+        token=semantics.identity(item['label'] or item['name'])
+        if item['label'] and item['kind'] in ('problem','route','pitch'): token+=':'+semantics.identity(item['name'])
+        if item['kind']=='boulder' and not item['label']: token=re.sub(r'^boulder\s+','',token)
+        path=[*(parent['path'] if parent else []),item['kind']+':'+token]
+        key=item['existingKey'] or stable_id(version_id,'entity',*path)
+        selected=next((anchors[r] for r in item['evidence'] if r in anchors),None)
+        if not selected: return None
+        feature=next((f for f in graph['features'] if f['anchorId']==selected['id'] and ref in f['subjectIds']),None)
+        cite=source_citation(version_id,selected,pages[selected['pageId']],item['name'] or item['label'],feature)
+        entities[ref]={'key':key,'kind':item['kind'],'name':item['name'] or f"{item['kind'].title()} {item['label']}",
+                       'label':item['label'],'parent_key':parent['key'] if parent else None,'path':path,'citation':cite}
+        resolving.remove(ref);return entities[ref]
+
+    def accepted(target): return checks.get(target)=='accepted' and target not in blocked and 'graph' not in blocked
+
+    def entity_accepted(ref,seen=None):
+        seen=set() if seen is None else seen
+        if ref in seen or not accepted('entity:'+ref): return False
+        seen.add(ref);item=index['entities'].get(ref)
+        return bool(item and (not item['parentId'] or entity_accepted(item['parentId'],seen)))
+
+    def feature_accepted(ref,seen=None):
+        seen=set() if seen is None else seen
+        if ref in seen: return True  # Linked legends/lines may be reciprocal.
+        if not accepted('feature:'+ref): return False
+        seen.add(ref);item=index['features'].get(ref)
+        return bool(item and all(entity_accepted(s) for s in item['subjectIds'])
+                    and all(feature_accepted(f,seen) for f in item['relatedFeatures']))
+
+    for ref in index['entities']: entity(ref)
+    for ref,item in entities.items():
+        if not entity_accepted(ref): continue
+        db.execute('''INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+            (item['key'],version_id,item['kind'],item['name'],item['label'],item['parent_key'],Jsonb(item['path']),Jsonb(item['citation'])))
+    count=0
+
+    def emit(target,subject,field,value,refs,*,feature=None,uncertain=False,note=''):
+        nonlocal count
+        if not refs: return
+        # Stable record dependencies, not changing revision numbers, identify
+        # exact approval payloads. An unrelated patch cannot replace this fact.
+        citations=[]
+        for ref in refs:
+            anchor=anchors[ref]
+            quote=value if isinstance(value,str) and anchor['kind']=='text' and semantics.normalize(value).casefold() in semantics.normalize(anchor['text']).casefold() else anchor.get('text','')
+            cite=source_citation(version_id,anchor,pages[anchor['pageId']],quote,feature)
+            cite['locator'].update(subject=subject,interpretationId=str(row['id']),target=target,dependencySha256=deps[target])
+            cite.pop('evidenceSha256',None);cite['evidenceSha256']=digest(cite)
+            citations.extend(projected_citations(db,version_id,anchor,cite));citations.append(cite)
+        primary=citations[0]
+        fingerprint=digest({'subjectKey':subject['key'],'field':field,'value':value,
+            'evidenceSha256':primary['evidenceSha256'],**({'uncertain':True} if uncertain else {})})
+        fact_id=stable_id(row['id'],target,fingerprint)
+        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
+            field,value,citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,%s) ON CONFLICT DO NOTHING''',
+            (fact_id,version_id,primary['pageId'],work_id,subject['key'],subject['kind'],subject['name'],field,
+             Jsonb(value),Jsonb(primary),fingerprint,primary['evidenceSha256'],uncertain,note or None,k.RECIPE))
+        db.execute('''INSERT INTO interpretation_publications(interpretation_id,target,dependency_sha256,fact_id,revision_id)
+            VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',(row['id'],target,deps[target],fact_id,row['revision_id']))
+        for cite in citations[1:]:
+            if cite['evidenceSha256']==primary['evidenceSha256']: continue
+            db.execute('''INSERT INTO fact_evidence(fact_id,page_id,unit_id,citation,evidence_sha256)
+                VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',(fact_id,cite['pageId'],work_id,Jsonb(cite),cite['evidenceSha256']))
+        count+=1
+
+    for ref,item in index['entities'].items():
+        if not entity_accepted(ref) or not set(item['evidence'])&set(packet['targets']): continue
+        subject=entities[ref];target='entity:'+ref
+        refs=[r for r in item['evidence'] if r in packet['targets']]
+        if item['name']: emit(target,subject,'name',item['name'],refs)
+        if item['label']: emit(target,subject,'source_label',item['label'],refs)
+        if item['parentId']:
+            parent=entities[item['parentId']]
+            emit(target,subject,'parent',{'subjectKey':parent['key'],'kind':parent['kind'],'name':parent['name']},refs)
+    for item in graph['claims']:
+        target='claim:'+item['id']
+        if not accepted(target) or not entity_accepted(item['subjectId']): continue
+        if item['targetId'] and not entity_accepted(item['targetId']): continue
+        if item['featureId'] and not feature_accepted(item['featureId']): continue
+        value=item['value'];field=item['field']
+        if field=='climb_reference':
+            linked=entities[item['targetId']];value={'subjectKey':linked['key'],'kind':linked['kind'],'name':linked['name']}
+        elif item['uncertain']:
+            value={'type':'source_alternatives','value':value,'alternatives':item['alternatives'],'explanation':item['note']}
+        if field=='source_attribute': field='source_'+re.sub(r'[^\w]+','_',semantics.identity(item['sourceField'])).strip('_')
+        emit(target,entities[item['subjectId']],field,value,item['evidence'],feature=index['features'].get(item['featureId']),
+             uncertain=item['uncertain'],note=item['note'])
+    for item in graph['features']:
+        target='feature:'+item['id']
+        if not feature_accepted(item['id']): continue
+        anchor=anchors[item['anchorId']];identifier=stable_id(row['id'],item['id'],deps[target])
+        links={'subjectKeys':[entities[s]['key'] for s in item['subjectIds']],
+               'featureKeys':[stable_id(row['id'],f) for f in item['relatedFeatures']]}
+        cite=source_citation(version_id,anchor,pages[anchor['pageId']],item['label'] or item['meaning'],item)
+        db.execute('''INSERT INTO topo_features(id,interpretation_id,revision_id,feature_key,image_sha256,kind,label,geometry,relationships,citation,ready)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true) ON CONFLICT DO NOTHING''',
+            (identifier,row['id'],row['revision_id'],stable_id(row['id'],item['id']),anchor['imageSha256'],item['kind'],item['label'],
+             Jsonb(item['geometry']),Jsonb(links),Jsonb(cite)))
+        if item['subjectIds']:
+            subject=entities[item['subjectIds'][0]]
+            field='topo_line' if item['kind']=='route_line' else 'map_position' if item['kind']=='map_marker' else 'topo_feature'
+            value={'type':'topo_feature','featureId':identifier,'kind':item['kind'],'label':item['label'],
+                   'meaning':item['meaning'],'imageSha256':anchor['imageSha256'],'geometry':item['geometry'],**links}
+            emit(target,subject,field,value,[item['anchorId']],feature=item)
+    # Retain decisions and prepared exact payloads. Supersede only this unit's
+    # obsolete unapproved projections, never unrelated facts or source bytes.
+    for saved in db.execute('''SELECT p.target,p.dependency_sha256,f.id FROM interpretation_publications p
+        JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND NOT f.superseded''',(row['id'],)).fetchall():
+        if deps.get(saved['target'])!=saved['dependency_sha256'] or not accepted(saved['target']):
+            db.execute(f'UPDATE facts f SET superseded=true,ready=false WHERE id=%s AND NOT ({protected_sql()})',(saved['id'],))
+    current_features=[stable_id(row['id'],item['id'],deps['feature:'+item['id']]) for item in graph['features'] if feature_accepted(item['id'])]
+    db.execute('''UPDATE topo_features SET superseded=true,ready=false WHERE interpretation_id=%s
+        AND NOT(id=ANY(%s::uuid[])) AND NOT superseded''',(row['id'],current_features))
+    return count

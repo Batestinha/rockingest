@@ -14,6 +14,9 @@ current_unit = ContextVar('processing_unit', default=None)
 
 def stage_for(unit):
     kind, data = unit['kind'], unit['input']
+    if kind=='understand': return 'extraction'
+    if kind=='review_interpretation': return 'verification'
+    if kind in ('repair_interpretation','diagnose_interpretation','format_interpretation'): return 'correction'
     if kind == 'transcribe':
         return 'ocr'
     if kind in ('plan_web','outline_web') and data.get('issues'):

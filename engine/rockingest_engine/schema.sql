@@ -199,3 +199,100 @@ CREATE TABLE IF NOT EXISTS fact_evidence (
 );
 CREATE INDEX IF NOT EXISTS fact_evidence_page ON fact_evidence(page_id);
 INSERT INTO engine_schema(version) VALUES(7) ON CONFLICT DO NOTHING;
+
+-- Preserve paid native responses before parsing, independently of candidate validity.
+ALTER TABLE agent_attempts ADD COLUMN IF NOT EXISTS request_blob text;
+ALTER TABLE agent_attempts ADD COLUMN IF NOT EXISTS request_fingerprint text;
+ALTER TABLE agent_attempts ADD COLUMN IF NOT EXISTS raw_output_blob text;
+ALTER TABLE agent_attempts ADD COLUMN IF NOT EXISTS reused_from_id uuid REFERENCES agent_attempts(id);
+CREATE INDEX IF NOT EXISTS agent_attempts_request ON agent_attempts(request_fingerprint)
+  WHERE raw_output_blob IS NOT NULL;
+CREATE TABLE IF NOT EXISTS inference_events (
+  attempt_id uuid NOT NULL REFERENCES agent_attempts(id), ordinal integer NOT NULL,
+  blob text NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(attempt_id,ordinal)
+);
+
+-- Interpretation work is source-bound, not a side effect of document pagination.
+-- DBOS remains the sole executor; these tables describe evidence and progress.
+CREATE TABLE IF NOT EXISTS interpretation_runs (
+  version_id uuid PRIMARY KEY REFERENCES versions(id), recipe text NOT NULL,
+  state text NOT NULL DEFAULT 'preparing' CHECK(state IN ('preparing','active','complete')),
+  inventory_sha256 text, created_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS interpretation_units (
+  id uuid PRIMARY KEY, version_id uuid NOT NULL REFERENCES interpretation_runs(version_id),
+  source_key text NOT NULL, evidence_blob text NOT NULL, page_ids jsonb NOT NULL,
+  ordinal integer NOT NULL, state text NOT NULL DEFAULT 'pending', revision_id uuid,
+  strategy integer NOT NULL DEFAULT 0, stagnant_rounds integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz,
+  UNIQUE(version_id,source_key)
+);
+CREATE TABLE IF NOT EXISTS evidence_anchors (
+  id text NOT NULL, interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  page_id uuid NOT NULL REFERENCES pages(id), content_sha256 text NOT NULL,
+  kind text NOT NULL, data jsonb NOT NULL, PRIMARY KEY(interpretation_id,id)
+);
+CREATE TABLE IF NOT EXISTS interpretation_revisions (
+  id uuid PRIMARY KEY, interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  parent_id uuid REFERENCES interpretation_revisions(id), work_id uuid NOT NULL REFERENCES units(id),
+  graph_blob text NOT NULL, validation jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(interpretation_id,work_id)
+);
+CREATE TABLE IF NOT EXISTS interpretation_findings (
+  id uuid PRIMARY KEY, interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  target text NOT NULL, property text NOT NULL, code text NOT NULL,
+  details jsonb NOT NULL, state text NOT NULL CHECK(state IN ('open','resolved','not_applicable')),
+  first_revision_id uuid NOT NULL REFERENCES interpretation_revisions(id),
+  last_revision_id uuid NOT NULL REFERENCES interpretation_revisions(id),
+  resolved_revision_id uuid REFERENCES interpretation_revisions(id),
+  UNIQUE(interpretation_id,target,property,code)
+);
+CREATE TABLE IF NOT EXISTS interpretation_checks (
+  interpretation_id uuid NOT NULL REFERENCES interpretation_units(id), target text NOT NULL,
+  dependency_sha256 text NOT NULL, revision_id uuid NOT NULL REFERENCES interpretation_revisions(id),
+  work_id uuid NOT NULL REFERENCES units(id), status text NOT NULL,
+  evidence jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(interpretation_id,target,dependency_sha256)
+);
+CREATE TABLE IF NOT EXISTS topo_features (
+  id uuid PRIMARY KEY, interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  revision_id uuid NOT NULL REFERENCES interpretation_revisions(id), feature_key text NOT NULL,
+  image_sha256 text NOT NULL, kind text NOT NULL, label text NOT NULL,
+  geometry jsonb NOT NULL, relationships jsonb NOT NULL, citation jsonb NOT NULL,
+  ready boolean NOT NULL DEFAULT false, superseded boolean NOT NULL DEFAULT false,
+  UNIQUE(interpretation_id,revision_id,feature_key)
+);
+CREATE INDEX IF NOT EXISTS interpretation_units_version ON interpretation_units(version_id,state,ordinal);
+CREATE INDEX IF NOT EXISTS interpretation_findings_open ON interpretation_findings(interpretation_id) WHERE state='open';
+INSERT INTO engine_schema(version) VALUES(8) ON CONFLICT DO NOTHING;
+
+-- V2 rollout state is independent of account/routing settings edited in the UI.
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS interpretation_recipe text;
+ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS activated_at timestamptz;
+CREATE TABLE IF NOT EXISTS interpretation_publications (
+  interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  target text NOT NULL, dependency_sha256 text NOT NULL, fact_id uuid NOT NULL REFERENCES facts(id),
+  revision_id uuid NOT NULL REFERENCES interpretation_revisions(id),
+  PRIMARY KEY(interpretation_id,target,dependency_sha256,fact_id)
+);
+CREATE TABLE IF NOT EXISTS interpretation_recipes (
+  id uuid PRIMARY KEY, version_id uuid NOT NULL REFERENCES versions(id),
+  interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  work_id uuid NOT NULL REFERENCES units(id), evidence_sha256 text NOT NULL,
+  instructions jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO engine_schema(version) VALUES(9) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS interpretation_reconciliations (
+  interpretation_id uuid PRIMARY KEY REFERENCES interpretation_units(id),
+  version_id uuid NOT NULL REFERENCES versions(id), subject_key text NOT NULL, field text NOT NULL,
+  input_sha256 text NOT NULL, input_fact_ids jsonb NOT NULL, output_sha256 text,
+  created_at timestamptz NOT NULL DEFAULT now(), resolved_at timestamptz,
+  UNIQUE(version_id,input_sha256)
+);
+INSERT INTO engine_schema(version) VALUES(10) ON CONFLICT DO NOTHING;
+
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS interpretation_limits jsonb NOT NULL
+  DEFAULT '{"callSeconds":1200,"outputTokens":32768}';
+INSERT INTO engine_schema(version) VALUES(11) ON CONFLICT DO NOTHING;

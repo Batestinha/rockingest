@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 11
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -103,8 +103,11 @@ def schedule_next(db, version_id):
         return  # A forward reconstruction has already scheduled its successor.
     from .web_order import pending as order_pending
     ordering=order_pending(db,version_id)
+    from .interpretation import enabled as v2_enabled
+    v2=v2_enabled(db)
     for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document']),
                          ('extract', ['extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
+        if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]
         if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
@@ -137,6 +140,23 @@ def schedule_next(db, version_id):
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue=queue)
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
+    if v2:
+        capture_remaining=db.execute('''SELECT count(*) n FROM units WHERE version_id=%s AND kind=ANY(%s)
+            AND receipt IS NULL''',(version_id,[*capture_kinds,'seal_source'])).fetchone()['n']
+        db.execute('''UPDATE versions SET capture_closed=%s,updated_at=greatest(captured_at,
+            coalesce((SELECT max(completed_at) FROM units WHERE version_id=versions.id),captured_at)) WHERE id=%s''',
+                   (capture_remaining==0,version_id))
+        from .interpretation import prepare as prepare_interpretations,completion
+        version=db.execute('SELECT * FROM versions WHERE id=%s',(version_id,)).fetchone()
+        if not ordering and document_complete is not False:
+            prepare_interpretations(db,version)
+        from .interpretation_schedule import schedule
+        schedule(db)
+        if completion(db,version_id):
+            db.execute('UPDATE versions SET complete_at=coalesce(complete_at,now()) WHERE id=%s',(version_id,))
+        else:
+            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+        return
     from .source_context import pending_refresh
     remaining += pending_refresh(db, version_id)
     from .identity_quality import pending_count as pending_identity_checks

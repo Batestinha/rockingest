@@ -9,7 +9,8 @@ from climbing_ingest_worker.codex_environment import (
 )
 
 from . import blobs
-from .subscription_client import openai_subscription
+from .subscription_client import openai_subscription, IMAGE_INSPECTION_POLICY
+from . import inference_capture
 from .db import connect, stable_id, digest, canonical
 
 
@@ -41,21 +42,100 @@ def evidence_images(directory, image_blob, region=None, original_detail=None):
     return image, detail
 
 
-def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None):
+def parsed_response(attempt_id, text, usage, connection, choice, revision, *, reused_from=None):
+    """Parsing failure does not discard a paid response or its reported usage."""
+    with connect() as db:
+        partial=db.execute("SELECT state='partial' AS partial FROM agent_attempts WHERE id=%s",(attempt_id,)).fetchone()['partial']
+    if partial:
+        failure=RuntimeError('provider_output_incomplete');failure.raw_output=text;failure.attempt_id=str(attempt_id)
+        raise failure
+    try:
+        output = strict_json(text)
+    except Exception as error:
+        with connect() as db:
+            db.execute("UPDATE agent_attempts SET state='failed',error_code='provider_output_invalid_json' WHERE id=%s", (attempt_id,))
+        failure = RuntimeError('provider_output_invalid_json')
+        failure.raw_output = text
+        failure.attempt_id = str(attempt_id)
+        failure.retry_after = 1
+        raise failure from error
+    blob = blobs.put(canonical(output))
+    with connect() as db:
+        db.execute("UPDATE agent_attempts SET state='succeeded',output_blob=%s,error_code=NULL WHERE id=%s", (blob, attempt_id))
+    return {'output': output, 'provider': {
+        'attemptId': str(attempt_id), 'connectionId': str(connection['id']),
+        'provider': connection['provider'], 'model': choice['model'],
+        'reasoningSettings': choice.get('reasoningSettings', {}), 'settingsRevision': revision,
+        'usage': usage, **({'reusedFromAttemptId': str(reused_from)} if reused_from else {})}}
+
+
+def retained_response(job_id,attempt):
+    """Replay the result of an immutable work item across engine upgrades.
+
+The v2 caller validates the retained candidate with its current contract. A
+changed implementation prompt never discards a completed response for the same
+immutable work input, nor silently issues a replacement paid call.
+"""
+    identifier=stable_id(job_id,attempt,'provider')
+    with connect() as db:
+        row=db.execute('SELECT * FROM agent_attempts WHERE id=%s',(identifier,)).fetchone()
+        if not row:return None
+        if not row.get('raw_output_blob'):
+            recovered=inference_capture.recover_response(db,identifier)
+            if recovered:row={**row,**recovered}
+        if not row.get('raw_output_blob'):return None
+    return parsed_response(identifier,blobs.read(row['raw_output_blob']).decode(),row['usage'],
+        row['selection']['connection'],row['selection']['choice'],row['settings_revision'],
+        reused_from=row.get('reused_from_id'))
+
+
+def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False):
+    # Session lock only; no transaction/source lock is held across inference.
+    # Duplicate DBOS deliveries and different jobs with identical inputs share
+    # the first durable response instead of paying for simultaneous calls.
+    key=digest({'task':task,'prompt':prompt,'schema':schema,'image':image_blob,
+                'images':image_blobs,'region':image_region,'detail':image_detail})
+    with connect() as lock:
+        lock.autocommit=True
+        lock.execute('SELECT pg_advisory_lock(hashtextextended(%s,0))',(key,))
+        try:
+            return _invoke(task,prompt,schema,job_id,attempt,settings,image_blob,image_region,
+                route_offset=route_offset,image_blobs=image_blobs,image_detail=image_detail,quality_first=quality_first)
+        finally:
+            lock.execute('SELECT pg_advisory_unlock(hashtextextended(%s,0))',(key,))
+
+
+def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False):
     attempt_id = stable_id(job_id, attempt, 'provider')
-    prompt_sha = digest({'prompt': prompt, 'schema': schema, 'image': image_blob,
+    limits=settings.get('interpretation_limits') or {'callSeconds':1200,'outputTokens':32768}
+    limits={'callSeconds':max(30,min(1800,int(limits['callSeconds']))),
+            'outputTokens':max(1024,min(65536,int(limits['outputTokens'])))} if quality_first else {'callSeconds':240,'outputTokens':12000}
+    request_data = {'prompt': prompt, 'schema': schema, 'image': image_blob,
+                         **({'execution':limits} if quality_first else {}),
+                         **({'imageInspectionPolicy':IMAGE_INSPECTION_POLICY} if quality_first and (image_blob or image_blobs) else {}),
                          **({'images': image_blobs} if image_blobs else {}),
                          **({'imageDetail': image_detail} if image_detail else {}),
-                         **({'imageRegion': image_region, 'detailRecipe': 'visual-detail-v1'} if image_region else {})})
+                         **({'imageRegion': image_region, 'detailRecipe': 'visual-detail-v1'} if image_region else {})}
+    prompt_sha = digest(request_data)
+    restored = None
     with connect() as db:
         prior = db.execute('SELECT * FROM agent_attempts WHERE id=%s', (attempt_id,)).fetchone()
         if prior and prior['prompt_sha256'] != prompt_sha:
             raise RuntimeError('provider_input_changed')
         if prior and prior['output_blob']:
             return {'output': json.loads(blobs.read(prior['output_blob'])), 'provider': {
-                'connectionId': str(prior['connection_id']), 'provider': prior['provider'], 'model': prior['model'],
-                'settingsRevision': prior['settings_revision'], 'reasoningSettings': prior['reasoning_settings'], 'usage': prior['usage']}}
-        if prior and prior['state'] == 'failed':
+                'attemptId': str(attempt_id), 'connectionId': str(prior['connection_id']), 'provider': prior['provider'], 'model': prior['model'],
+                'settingsRevision': prior['settings_revision'], 'reasoningSettings': prior['reasoning_settings'], 'usage': prior['usage'],
+                **({'reusedFromAttemptId':str(prior['reused_from_id'])} if prior.get('reused_from_id') else {})}}
+        if prior and not prior.get('raw_output_blob'):
+            recovered = inference_capture.recover_response(db, attempt_id)
+            if recovered:
+                prior = {**prior,**recovered}
+        if prior and prior.get('raw_output_blob'):
+            connection, choice = prior['selection']['connection'], prior['selection']['choice']
+            restored = (blobs.read(prior['raw_output_blob']).decode(), prior['usage'], connection,
+                        choice, prior['settings_revision'], prior.get('reused_from_id'))
+        if prior and prior['state'] == 'failed' and restored is None:
             # A worker may die after recording this failure but before its unit
             # schedules recovery. Replay the durable outcome; another provider
             # call must have its own attempt, routing choice and activity record.
@@ -74,7 +154,7 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
             choices = [item for item in [policy['primary'], *policy.get('fallbacks', [])] if item]
             if not choices:
                 raise RuntimeError('provider_route_unconfigured')
-            start = (attempt + route_offset) % len(choices)
+            start = 0 if quality_first else (attempt + route_offset) % len(choices)
             choices = choices[start:] + choices[:start]
             limited = db.execute('SELECT key,extract(epoch FROM until_at-now())::int AS seconds FROM cooldowns WHERE until_at>now()').fetchall()
             cooldowns = {row['key']: row['seconds'] for row in limited}
@@ -94,48 +174,89 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
                 error.retry_after = max(1, min(cooldowns.values(), default=60))
                 raise error
             connection, choice = chosen
-        if not any(item['id'] == connection['id'] and item['enabled'] and item.get('credential_file') == connection.get('credential_file') for item in settings['configuration']['connections']):
+        if restored is None and not any(item['id'] == connection['id'] and item['enabled'] and item.get('credential_file') == connection.get('credential_file') for item in settings['configuration']['connections']):
             raise RuntimeError('provider_account_unavailable')
         db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,settings_revision,
                       reasoning_settings,prompt_sha256,state,selection) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'running',%s) ON CONFLICT DO NOTHING''',
                    (attempt_id, job_id, attempt, task, connection['id'], connection['provider'], choice['model'], revision,
                     Jsonb(choice.get('reasoningSettings', {})), prompt_sha, Jsonb({'connection': connection, 'choice': choice})))
+        fingerprint = digest({'task': task, 'request': request_data, 'route': {
+            key: choice.get(key) for key in ('provider','model','accessType','endpoint','reasoningSettings')},
+            'account': str(connection['id'])})
+        db.execute('''UPDATE agent_attempts SET request_blob=coalesce(request_blob,%s),
+            request_fingerprint=coalesce(request_fingerprint,%s) WHERE id=%s''',
+                   (blobs.put(canonical(request_data)), fingerprint, attempt_id))
+        if restored is None:
+            # Recovery can advance a DBOS attempt after the old worker saved a
+            # successful turn event but before it saved raw_output_blob. Recover
+            # that response across attempts/jobs before making another call.
+            for interrupted in db.execute('''SELECT id FROM agent_attempts a
+                WHERE request_fingerprint=%s AND id<>%s AND raw_output_blob IS NULL
+                AND EXISTS(SELECT 1 FROM inference_events e WHERE e.attempt_id=a.id)
+                ORDER BY created_at''',(fingerprint,attempt_id)).fetchall():
+                inference_capture.recover_response(db,interrupted['id'])
+            saved = db.execute('''SELECT id,raw_output_blob,usage,state FROM agent_attempts
+                WHERE request_fingerprint=%s AND id<>%s AND raw_output_blob IS NOT NULL
+                ORDER BY created_at LIMIT 1''', (fingerprint, attempt_id)).fetchone()
+            if saved:
+                text = blobs.read(saved['raw_output_blob']).decode()
+                inference_capture.store_response(db, attempt_id, text, saved['usage'], reused_from=saved['id'])
+                if saved['state']=='partial': db.execute("UPDATE agent_attempts SET state='partial' WHERE id=%s",(attempt_id,))
+                restored = (text, saved['usage'], connection, choice, revision, saved['id'])
+    if restored is not None:
+        text, usage, connection, choice, revision, reused_from = restored
+        return parsed_response(attempt_id, text, usage, connection, choice, revision, reused_from=reused_from)
     try:
         with disposable_codex_directory(prefix='engine-extraction-') as directory:
             images = ()
             if image_blob:
                 images = evidence_images(directory, image_blob, image_region, image_detail)
             if image_blobs:
-                from PIL import Image
+                from PIL import Image, ImageOps
                 import io
                 for index, sha in enumerate(image_blobs):
                     data = blobs.read(sha)
                     with Image.open(io.BytesIO(data)) as attachment:
-                        suffix = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}[attachment.format]
+                        suffix = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}.get(attachment.format)
+                        if suffix is None or attachment.getexif().get(274,1)!=1:
+                            encoded=io.BytesIO()
+                            ImageOps.exif_transpose(attachment).convert('RGB').save(encoded,format='PNG')
+                            data=encoded.getvalue();suffix='.png'
                     path = directory / f'context-{index + 1}{suffix}'
                     path.write_bytes(data)
                     images += (path,)
             if connection['access_type'] == 'subscription':
                 prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
             request = AgentRequest(task=task, prompt=prompt, job_id=job_id, cwd=directory,
-                                   timeout_seconds=240, images=images, output_schema=schema,
-                                   reasoning_settings=choice.get('reasoningSettings', {}), max_output_tokens=12000)
-            if connection['access_type'] == 'api':
-                text, usage = native_api(connection, choice['model'], request)
-            else:
-                text, usage = subscription(connection, choice['model'], request, openai_subscription)
-            output = strict_json(text)
-            blob = blobs.put(canonical(output))
+                                   timeout_seconds=limits['callSeconds'], images=images, output_schema=schema,
+                                   reasoning_settings=choice.get('reasoningSettings', {}), max_output_tokens=limits['outputTokens'],
+                                   response_observer=inference_capture.api_response)
+            with inference_capture.capture(str(attempt_id)):
+                if connection['access_type'] == 'api':
+                    text, usage = native_api(connection, choice['model'], request)
+                else:
+                    text, usage = subscription(connection, choice['model'], request, openai_subscription)
             with connect() as db:
-                db.execute("UPDATE agent_attempts SET state='succeeded',output_blob=%s,usage=%s,finished_at=now() WHERE id=%s",
-                           (blob, Jsonb(usage), attempt_id))
+                completed=inference_capture.completed_message(db,attempt_id)
+                if completed and not usage: usage=completed[1]
+                inference_capture.store_response(db, attempt_id, text, usage)
     except Exception as error:
+        # The official client can finish its turn before a wrapper/process
+        # teardown fails. Recover that completion before considering a retry.
+        with connect() as db:
+            completed=inference_capture.completed_message(db,attempt_id)
+            inference_capture.recover_response(db,attempt_id)
+        if completed:
+            return parsed_response(attempt_id,*completed,connection,choice,revision)
         code = str(getattr(error, 'error_code', 'provider_execution_failed'))
         if len(code) > 100 or not all(c.isalnum() or c == '_' for c in code):
             code = 'provider_execution_failed'
         delay = int(getattr(error, 'retry_after_seconds', 0) or 0)
         with connect() as db:
-            db.execute("UPDATE agent_attempts SET state='failed',error_code=%s,finished_at=now() WHERE id=%s", (code, attempt_id))
+            partial=db.execute("SELECT raw_output_blob FROM agent_attempts WHERE id=%s AND state='partial'",(attempt_id,)).fetchone()
+            if partial:
+                error.raw_output=blobs.read(partial['raw_output_blob']).decode();error.attempt_id=str(attempt_id)
+            db.execute("UPDATE agent_attempts SET state=CASE WHEN state='partial' THEN state ELSE 'failed' END,error_code=%s,finished_at=now() WHERE id=%s", (code, attempt_id))
             if delay or 'rate_limit' in code:
                 delay = max(60, delay)
                 db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)
@@ -143,6 +264,4 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
                            ('provider:' + connection['id'], delay, code))
         error.retry_after = delay or 60
         raise
-    return {'output': output, 'provider': {
-        'connectionId': connection['id'], 'provider': connection['provider'], 'model': choice['model'],
-        'reasoningSettings': choice.get('reasoningSettings', {}), 'settingsRevision': revision, 'usage': usage}}
+    return parsed_response(attempt_id, text, usage, connection, choice, revision)

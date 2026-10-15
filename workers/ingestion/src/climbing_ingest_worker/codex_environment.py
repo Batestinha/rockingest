@@ -522,6 +522,7 @@ def copy_storage_file_into_workspace(
 def codex_review_permission_profile_override(
     codex_home: Path,
     canonical_auth_path: Path = CANONICAL_CODEX_AUTH_FILE,
+    scratch: Path | None = None,
 ) -> str:
     resolved_home = codex_home.resolve(strict=True)
     # bwrap cannot create a mount point below the root-owned staged home.
@@ -529,11 +530,19 @@ def codex_review_permission_profile_override(
     # the sandbox initialize while the Codex process can still authenticate.
     isolated_auth_root = resolved_home.parents[2]
     canonical_parent = Path(os.path.abspath(canonical_auth_path.parent))
+    grants = {str(isolated_auth_root): "deny", str(canonical_parent): "deny"}
+    if scratch is not None:
+        resolved_scratch = scratch.resolve(strict=True)
+        if (resolved_scratch != Path(os.path.abspath(scratch)) or not scratch.is_dir()
+                or any(resolved_scratch.is_relative_to(root) or root.is_relative_to(resolved_scratch)
+                       for root in (isolated_auth_root, canonical_parent))):
+            raise RuntimeError("Codex image scratch must be separate from protected auth roots")
+        grants[str(resolved_scratch)] = "write"
+    filesystem = ", ".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in grants.items())
     return (
         f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}="
         "{ extends=\":read-only\", "
-        f"filesystem={{ {json.dumps(str(isolated_auth_root))}=\"deny\", "
-        f"{json.dumps(str(canonical_parent))}=\"deny\" }}, "
+        f"filesystem={{ {filesystem} }}, "
         "network={ enabled=false } }"
     )
 
@@ -549,6 +558,7 @@ def codex_review_exec_args(
     canonical_auth_path: Path = CANONICAL_CODEX_AUTH_FILE,
     output_schema: Path | None = None,
     images: tuple[Path, ...] = (),
+    scratch: Path | None = None,
 ) -> list[str]:
     args = [
         *command,
@@ -565,7 +575,7 @@ def codex_review_exec_args(
         "-c",
         f'default_permissions="{CODEX_REVIEW_PERMISSION_PROFILE}"',
         "-c",
-        codex_review_permission_profile_override(codex_home, canonical_auth_path),
+        codex_review_permission_profile_override(codex_home, canonical_auth_path, scratch),
         "--ephemeral",
         "--skip-git-repo-check",
         "-C",

@@ -720,5 +720,16 @@
   "sector": "setor",
   "climbing": "escalada",
   "gallery": "galeria",
-  "other": "outro"
+  "other": "outro",
+  "Source understanding": "Interpretação da fonte",
+  "{0} / {1} source sections and images verified": "{0} / {1} secções e imagens da fonte verificadas",
+  "{0} findings resolved · {1} under automatic repair": "{0} problemas resolvidos · {1} em correção automática",
+  "{0} linked topo features ready": "{0} elementos do topo associados e prontos",
+  "Source sections and original images are interpreted together. Review pages show the resulting evidence; page layout does not create extra interpretation work.": "As secções e imagens originais são interpretadas em conjunto. As páginas de revisão apresentam as evidências; a paginação não cria trabalho adicional de interpretação.",
+  "{0} / {1} interpretations passed their first independent review": "{0} / {1} interpretações passaram a primeira verificação independente",
+  "{0} provider responses reused · {1} new calls": "{0} respostas do fornecedor reutilizadas · {1} novas chamadas",
+  "Linked subjects": "Elementos associados",
+  "Select to inspect the marking on the source image.": "Selecione para inspecionar a marcação na imagem original.",
+  "Source uncertainty": "Incerteza na fonte",
+  "Linked topo markings": "Marcações do topo associadas"
 }

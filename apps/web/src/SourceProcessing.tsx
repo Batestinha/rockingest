@@ -58,6 +58,11 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         </div>
       </li>
     </ol>
+    {p.interpretation?<div className="processing-review-summary" aria-label={t('Source understanding')}>
+      <div><Text strong>{t('{0} / {1} source sections and images verified',p.interpretation.units.complete,p.interpretation.units.total)}</Text>
+        <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} under automatic repair',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
+        <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',p.interpretation.readyFeatures)}</Text>
+      </div></div>:null}
     {p.website?<div className="guidebook-editions" aria-label={t('Guidebook editions')}>
       <Text type="secondary">{t('{0} website documents captured',p.capture.pages??0)}</Text>
       {p.website.editions.map(edition=><div key={edition.language}><Text strong>{edition.language==='pt'?'Português':edition.language==='en'?'English':edition.language.toUpperCase()}</Text>
@@ -76,6 +81,11 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
     <Collapse ghost className="processing-explanation" items={[{key:'timing',label:t('Timing and page-count details'),children:<>
       <Paragraph>{t('Pages fully processed have completed all automated checks. Individual facts may become available earlier.')}</Paragraph>
       <Paragraph>{t('{0} pages fully processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewed)}</Paragraph>
+      {p.interpretation?<>
+        <Paragraph>{t('Source sections and original images are interpreted together. Review pages show the resulting evidence; page layout does not create extra interpretation work.')}</Paragraph>
+        <Paragraph>{t('{0} / {1} interpretations passed their first independent review',p.interpretation.firstPass.accepted,p.interpretation.firstPass.total)}</Paragraph>
+        <Paragraph>{t('{0} provider responses reused · {1} new calls',p.interpretation.providerCalls.reused,p.interpretation.providerCalls.paid)}</Paragraph>
+      </>:null}
       <dl className="processing-time-details">{d.stages.map(stage=><div key={stage.key}><dt>{t(labels[stage.key])}</dt><dd><Timing value={stage.timing}/></dd></div>)}
         <div><dt>{t('All checks and corrections')}</dt><dd><Timing value={d.reviewTiming}/></dd></div>
         <div><dt>{t('Total ingestion')}</dt><dd><Timing value={d.totalTiming}/></dd></div></dl>

@@ -18,7 +18,7 @@ def column_letter(index):
     return result
 
 
-def source_row(db, source, version, *, review_page_progress=False, processing_details=False):
+def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False):
     units = db.execute("SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
         count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,
@@ -83,6 +83,10 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         if order_pending(db,version['id']):
             activity=progress['activity']='Checking guidebook page order'
         if processing_details:progress['website']={**book,'document':None}
+    if interpretation:
+        from .interpretation_views import progress as interpretation_progress
+        current=interpretation_progress(db,version['id'])
+        if current is not None: progress['interpretation']=current
     if processing_details:
         from .processing import details
         progress['details'] = details(db, source, version, progress)
@@ -94,7 +98,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
             'lastApprovedAt': None, 'progress': progress}
 
 
-def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False):
+def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False):
     rows = db.execute('''SELECT s.id FROM sources s WHERE retired_at IS NULL AND
         (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s)) ORDER BY created_at DESC LIMIT 30 OFFSET %s''',
@@ -103,7 +107,7 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
     for row in rows:
         source = db.execute('SELECT * FROM sources WHERE id=%s', (row['id'],)).fetchone()
         version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (row['id'],)).fetchone()
-        items.append(source_row(db, source, version, review_page_progress=review_page_progress, processing_details=processing_details))
+        items.append(source_row(db, source, version, review_page_progress=review_page_progress, processing_details=processing_details, interpretation=interpretation))
     total = db.execute('''SELECT count(*) AS n FROM sources s WHERE retired_at IS NULL AND
         (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s))''', (f'%{q}%', f'%{q}%')).fetchone()['n']
@@ -127,6 +131,9 @@ def fact_rows(db, version_id):
 
 
 def page_status_rows(db, version_id):
+    from .interpretation_views import page_status
+    current=page_status(db,version_id)
+    if current is not None: return current
     # Jobs are attempts and image/text chunks, never document pages. Count each
     # review page once, including any captured components it owns.
     return db.execute('''SELECT p.id,
@@ -243,7 +250,7 @@ def document_subject_order(subjects, entities, pages):
     return ordered
 
 
-def workspace(db, source_id, version_id=None, *, language=None, guidebook=False):
+def workspace(db, source_id, version_id=None, *, language=None, guidebook=False, interpretation=False):
     source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
     if not source:
         return None
@@ -344,7 +351,9 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False)
             group = groups.get(subject['groupKey'])
             if group is None:continue
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
-    return {**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
+    from .interpretation_views import workspace as interpretation_workspace
+    understanding=interpretation_workspace(db,version['id']) if interpretation else None
+    return {**({'interpretation':understanding} if understanding else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
             'runId': str(version['id']), **({'guidebook':book} if guidebook and book else {}),
             'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in fact_rows(db,version['id'])]),
             'columns': [{'letter': column_letter(i), 'field': name, **({'label': source_labels[name]} if name in source_labels else {})}

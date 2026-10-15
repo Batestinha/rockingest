@@ -118,7 +118,7 @@ def details(db, source, version, progress):
     reviewing = groups['verification']+groups['correction']
     review_spans = [s for s in spans if s['stage'] in ('verification','correction')]
     return {'observedAt': iso(now), 'stages': stages, 'current': current,
-            'verificationAttempts': sum(a['kind'] in ('verify','verify_web_plan','verify_web_outline') for a in attempts),
+            'verificationAttempts': sum(a['kind'] in ('verify','verify_web_plan','verify_web_outline','review_interpretation') for a in attempts),
             'correctionAttempts': sum(a['task'] == 'fact_correction' for a in attempts),
             'reviewTiming': measured_time(reviewing, review_spans, now, progress['automatedComplete']),
             'totalTiming': {**measured_time(units+historical, spans, now, progress['automatedComplete']),
@@ -131,9 +131,9 @@ def details(db, source, version, progress):
 # connection data never leave the private engine through this projection.
 HISTORY = '''WITH entries AS (
  SELECT coalesce(a.id,u.id)::text AS id,u.id AS unit_id,u.kind,
-   CASE WHEN u.kind='correct' OR a.task='fact_correction' THEN 'correction'
-        WHEN u.kind IN ('verify','verify_web_plan','verify_web_outline') THEN 'verification' WHEN u.kind='transcribe' THEN 'ocr'
-        WHEN u.kind IN ('render_web','render_document','plan_web','outline_web') THEN 'conversion' WHEN u.kind='extract' THEN 'extraction' ELSE 'capture' END AS stage,
+   CASE WHEN u.kind IN ('correct','repair_interpretation','diagnose_interpretation','format_interpretation') OR a.task='fact_correction' THEN 'correction'
+        WHEN u.kind IN ('verify','verify_web_plan','verify_web_outline','review_interpretation') THEN 'verification' WHEN u.kind='transcribe' THEN 'ocr'
+        WHEN u.kind IN ('render_web','render_document','plan_web','outline_web') THEN 'conversion' WHEN u.kind IN ('extract','understand') THEN 'extraction' ELSE 'capture' END AS stage,
    coalesce(a.attempt,u.attempt) AS attempt,a.model,a.state AS agent_state,a.error_code AS agent_error,
    coalesce(a.created_at,to_timestamp(w.started_at_epoch_ms/1000.0),u.completed_at) AS started_at,
    coalesce(a.finished_at,u.completed_at) AS finished_at,
@@ -177,6 +177,8 @@ def history_row(db, row):
     receipt, patch = row['receipt'] or {}, row['patch'] or {}
     issues = list(dict.fromkeys([*(row['issues'] or []), *receipt.get('issues', []),
                                 *receipt.get('assessment', {}).get('issues', [])]))
+    issues.extend(f['reason'] for f in receipt.get('assessment',{}).get('findings',[]))
+    issues.extend(f['reason'] for f in receipt.get('validation',[]))
     error = row['agent_error'] or row['error_code']
     if error:
         issues.append(error)
@@ -195,8 +197,8 @@ def history_row(db, row):
             'elapsedSeconds': elapsed(row['started_at'], row['finished_at'] or now),
             'activeSeconds': timing.active_seconds(spans, now) if spans else None,
             'outcome': outcome, 'issues': [str(i)[:4000] for i in issues[:40]], 'model': row['model'],
-            'hasChanges': bool(row['before_blob'] and (receipt.get('candidateBlob') or receipt.get('planBlob'))),
-            'summary': str(patch.get('summary',''))[:4000] or None,
+            'hasChanges': bool(receipt.get('patch')) or bool(row['before_blob'] and (receipt.get('candidateBlob') or receipt.get('planBlob'))),
+            'summary': str(patch.get('summary',''))[:4000] or ('Verified changes; unaffected checks retained.' if receipt.get('progress',{}).get('advanced') else 'Repair strategy changed after no semantic progress.' if receipt.get('diagnosis') else None),
             'commit': str(patch.get('commit',''))[:40] or None}
 
 
@@ -221,6 +223,11 @@ def candidate_fields(candidate):
 
 
 def changes(db, source_id, entry_id):
+    current=db.execute('''SELECT u.receipt FROM units u JOIN versions v ON v.id=u.version_id LEFT JOIN agent_attempts a ON a.unit_id=u.id
+        WHERE v.source_id=%s AND (a.id=%s OR u.id=%s) AND u.input ? 'interpretationId' ''',(source_id,entry_id,entry_id)).fetchone()
+    if current:
+        receipt=current['receipt'] or {}
+        return {'items':[], 'amendment':receipt.get('patch') or receipt.get('diagnosis'), 'available':bool(receipt.get('patch') or receipt.get('diagnosis'))}
     row = db.execute('''SELECT coalesce(u.input->>'candidateBlob',u.input->>'planBlob') AS before_blob,
         coalesce(u.receipt->>'candidateBlob',u.receipt->>'planBlob') AS after_blob,
         u.receipt->>'amendmentBlob' AS amendment_blob,u.attempt,a.attempt AS agent_attempt

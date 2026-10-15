@@ -40,7 +40,9 @@ def main():
             idle_since = None if pending else (idle_since or time.monotonic())
             if idle_since and time.monotonic() - idle_since > 5:
                 break
-        DBOS.destroy()
+        # Stop claiming work, then allow already-paid provider calls and their
+        # result commits to drain. A source has no overall processing deadline.
+        DBOS.destroy(workflow_completion_timeout_sec=1860)
     else:
         with connect() as db:
             prior = db.execute("SELECT 1 FROM dbos.workflow_status WHERE name='maintain' AND status IN ('ENQUEUED','PENDING','DELAYED') LIMIT 1").fetchone()

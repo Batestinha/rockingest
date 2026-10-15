@@ -2,6 +2,7 @@ import {Button,Drawer,Dropdown,Empty,Typography} from 'antd';
 import {ZoomIn,ZoomOut,ScanLine,RotateCcw,RotateCw,Focus,Maximize,FileText,Ellipsis} from 'lucide-react';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
+import {TopoGeometrySchema} from '@topomare/rockingest-core';
 import {imageTransform,readableScale,rotatedBox,mergedEvidenceBoxes,type Box} from './factReviewPresentation.js';
 import {sourceTextRanges} from './sourceText.js';
 import {t} from './i18n.js';
@@ -61,6 +62,10 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const groupKey=`${workspace.documentId}:${pageIds.join(',')}`;
   const [pageId,setPageId]=useState(()=>memory.pages.get(groupKey)??primaryPages[0]??pages[0]?.id);
   const page=pages.find(item=>item.id===pageId)??pages[0];
+  const featureGeometry=selectedFacts.flatMap(item=>[item.citation,...item.supportingCitations??[]])
+    .filter(citation=>citation.pageId===page?.id).flatMap(citation=>{
+      const result=TopoGeometrySchema.safeParse(citation.locator.featureGeometry);return result.success?[result.data]:[];
+    });
   const boxes=unique.filter(box=>box.pageId===page?.id),target=boxes[0];
   const passages=citedPassages(workspace,page?.id,subject,fact),activePassages=passages.filter(passage=>passage.active);
   const activeQuotes=activePassages.map(passage=>passage.text),textHasHighlight=Boolean(page?.text&&sourceTextRanges(page.text,activeQuotes).length);
@@ -206,6 +211,19 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
           <div className="source-page-coordinate-plane" style={{width,height,transform:imageTransform(width,height,view.rotation),transformOrigin:'0 0'}}>
             <img src={page.imageUrl} width={width} height={height} alt={t('Captured source page {0}',workspace.pages.find(p=>p.id===page.id)?.reviewOrder??page.pageNumber)} draggable={false} onLoad={()=>{if(!view.initialized)focus();}}/>
             {boxes.map((box,index)=><div key={index} className="source-fact-highlight" aria-label={t('Highlighted source region')} style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}/>)}
+            {featureGeometry.length?<svg aria-label={t('Linked topo markings')} role="img" viewBox="0 0 1000 1000" preserveAspectRatio="none"
+              style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',overflow:'visible'}}>
+              <title>{t('Linked topo markings')}</title>{featureGeometry.map((geometry,index)=>{
+                const points=geometry.points.map(point=>`${point.x*1000},${point.y*1000}`).join(' ');
+                const start=geometry.points[0]!;
+                const shape=geometry.type==='point'?<circle cx={start.x*1000} cy={start.y*1000} r={6}/>:
+                  geometry.type==='box'?<rect x={Math.max(0,Math.min(start.x,geometry.points[1]!.x)*1000-4)} y={Math.max(0,Math.min(start.y,geometry.points[1]!.y)*1000-4)}
+                    width={Math.min(1000,Math.max(start.x,geometry.points[1]!.x)*1000+4)-Math.max(0,Math.min(start.x,geometry.points[1]!.x)*1000-4)}
+                    height={Math.min(1000,Math.max(start.y,geometry.points[1]!.y)*1000+4)-Math.max(0,Math.min(start.y,geometry.points[1]!.y)*1000-4)}/>:
+                  geometry.type==='polygon'?<polygon points={points}/>:<polyline points={points}/>;
+                return <g key={index} fill="none" stroke="#00a86b" strokeWidth={3} strokeLinejoin="round" strokeLinecap="round"
+                  style={{filter:'drop-shadow(0 0 1px white)'}}>{shape}</g>;
+              })}</svg>:null}
           </div>
         </div>
       </div>:page?.text?<pre className="evidence-text"><HighlightedText text={page.text} quotes={activeQuotes}/></pre>:passages.length?<div className="evidence-text evidence-passages" aria-label={t('Captured source passages')}>

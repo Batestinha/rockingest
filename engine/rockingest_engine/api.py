@@ -66,9 +66,9 @@ def state():
 
 
 @app.get('/sources-overview/v2')
-def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False):
+def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False, interpretation: str | None = None):
     with connect() as db:
-        return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress, processing_details=processingDetails)
+        return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress, processing_details=processingDetails, interpretation=interpretation=='v2')
 
 
 @app.get('/sources/{source_id}/processing-history')
@@ -92,9 +92,9 @@ def processing_changes(source_id: UUID, entry_id: UUID):
 
 
 @app.get('/sources/{source_id}/facts')
-def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False):
+def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False, interpretation: str | None = None):
     with connect() as db:
-        result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook)
+        result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook, interpretation=interpretation=='v2')
         if result is None:
             intake.fail('source_not_found', 404)
         return result

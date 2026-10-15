@@ -117,6 +117,7 @@ class AgentRequest:
     reasoning_settings: dict[str, Any] | None = None
     max_output_tokens: int = 16384
     expect_json: bool = True
+    response_observer: Callable[[dict[str, Any]], None] | None = dataclasses.field(default=None,repr=False,compare=False)
 
 
 @dataclass(frozen=True)
@@ -259,6 +260,10 @@ def request_settings(connection:dict[str,Any],model:str,request:AgentRequest)->d
 
 
 def native_api(connection: dict[str, Any], model: str, request: AgentRequest) -> tuple[str, dict[str, Any]]:
+    def observed_post(*args, **kwargs):
+        value=api_post(*args, **kwargs)
+        if request.response_observer is not None: request.response_observer(value)
+        return value
     parameters=native_reasoning.expand(request_settings(connection,model,request))
     credential = load_credential(connection["credential_file"]) if connection.get("credential_file") else {}
     key = credential.get("apiKey", "")
@@ -282,7 +287,7 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
             payload["text"] = {"format": {"type": "json_schema", "name": "rockingest_result",
                                            "schema": request.output_schema, "strict": True}}
         payload.update(parameters)
-        value = api_post((endpoint or "https://api.openai.com/v1").rstrip("/") + "/responses",
+        value = observed_post((endpoint or "https://api.openai.com/v1").rstrip("/") + "/responses",
                          {"Authorization": f"Bearer {key}"}, payload, request.timeout_seconds)
         if value.get("status") != "completed":
             raise AgentError("agent_incomplete_output", retryable=True)
@@ -302,7 +307,7 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
         output_config.update(parameters.pop('output_config',{}))
         if output_config:payload["output_config"]=output_config
         payload.update(parameters)
-        value = api_post((endpoint or "https://api.anthropic.com/v1").rstrip("/") + "/messages",
+        value = observed_post((endpoint or "https://api.anthropic.com/v1").rstrip("/") + "/messages",
                          {"x-api-key": key, "anthropic-version": "2023-06-01"}, payload, request.timeout_seconds)
         if value.get("stop_reason") != "end_turn":
             raise AgentError("agent_incomplete_output", retryable=True)
@@ -313,7 +318,7 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
         generation.update(parameters)
         if request.output_schema:
             generation.update(responseMimeType="application/json", responseJsonSchema=request.output_schema)
-        value = api_post((endpoint or "https://generativelanguage.googleapis.com/v1beta").rstrip("/") +
+        value = observed_post((endpoint or "https://generativelanguage.googleapis.com/v1beta").rstrip("/") +
                          "/models/" + urllib.parse.quote(model.removeprefix("models/"), safe="") + ":generateContent",
                          {"x-goog-api-key": key}, {"contents": [{"role": "user", "parts": parts}],
                          "generationConfig": generation}, request.timeout_seconds)
@@ -326,7 +331,7 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
         payload={'model':model,'messages':[{'role':'user','content':content}],'max_tokens':request.max_output_tokens}
         if request.output_schema:payload['response_format']={'type':'json_object','schema':request.output_schema}
         payload.update(parameters)
-        value=api_post((endpoint or task_routing.registry()['providers'][provider]['endpoint']).rstrip('/')+'/v2/chat',
+        value=observed_post((endpoint or task_routing.registry()['providers'][provider]['endpoint']).rstrip('/')+'/v2/chat',
             {'Authorization':f'Bearer {key}'},payload,request.timeout_seconds)
         if value.get('finish_reason') not in {'COMPLETE','STOP_SEQUENCE'}:raise AgentError('agent_incomplete_output',retryable=True)
         return ''.join(v.get('text','') for v in value.get('message',{}).get('content',[]) if v.get('type')=='text'),value.get('usage',{}).get('tokens',{})
@@ -343,7 +348,7 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
                 payload["response_format"] = {"type": "json_schema", "json_schema": {
                     "name": "rockingest_result", "strict": True, "schema": request.output_schema}}
             elif provider in {'deepseek','kimi','zai'}:payload['response_format']={'type':'json_object'}
-        value = api_post((endpoint or task_routing.registry()['providers'][provider]['endpoint']).rstrip("/") + "/chat/completions", {"Authorization": f"Bearer {key}"} if key else {},
+        value = observed_post((endpoint or task_routing.registry()['providers'][provider]['endpoint']).rstrip("/") + "/chat/completions", {"Authorization": f"Bearer {key}"} if key else {},
                          payload, request.timeout_seconds)
         choices = value.get("choices", [])
         if not choices or choices[0].get("finish_reason") != "stop":

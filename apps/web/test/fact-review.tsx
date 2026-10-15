@@ -1,5 +1,5 @@
 import {createRoot} from 'react-dom/client';
-import {App,ConfigProvider,theme} from 'antd';
+import {App,ConfigProvider,Layout,theme} from 'antd';
 import type {FactWorkspace,ReviewFact} from '@topomare/rockingest-core';
 import {FactReviewScreen} from '../src/UnattendedWorkspace.js';
 import {ingestApi} from '../src/api.js';
@@ -39,6 +39,17 @@ if(query.get('fixture')==='web'){
       blockKey:`route-${row.rowNumber}`,normalizedHtmlDomPath:`main > table > tr:nth-of-type(${row.rowNumber})`}};item.sourceLocations=item.sourceLocations?.map(location=>({...location,boxes:[]}));}
   }
 }
+if(query.get('fixture')==='topo'){
+  const geometry={type:'polyline',points:[{x:.3,y:.8},{x:.35,y:.5},{x:.4,y:.2}]};
+  const topo=fact('trikini','topo_line','Printed line 3',[2],.2);
+  topo.value={type:'topo_feature',featureId:id(120),kind:'route_line',label:'3',meaning:'Printed line 3',imageSha256:hash,geometry,subjectKeys:['trikini'],featureKeys:[]};
+  topo.citation.locator={featureGeometry:geometry,region:{x:.29,y:.19,width:.12,height:.62}};
+  topo.sourceLocations=[{pageId:id(2),pageNumber:2,boxes:[{x:.29,y:.19,width:.12,height:.62}],order:[.19,.29]}];
+  const uncertain=fact('trikini','height','Conflicting source readings',[2],.3);
+  uncertain.value={type:'source_alternatives',value:null,alternatives:[{value:'12 m',evidence:['a']},{value:'15 m',evidence:['b']}],explanation:'Two source editions give different heights.'};
+  uncertain.uncertain=true;
+  data.subjects[1]!.facts.push(topo,uncertain);data.columns!.push({field:'topo_line',letter:'d'},{field:'height',letter:'e'});
+}
 (window as unknown as {reviewFixture:FactWorkspace}).reviewFixture=data;
 ingestApi.sourceFacts=async()=>structuredClone(data);
 ingestApi.factDecisions=async(_source,input)=>{
@@ -48,5 +59,5 @@ ingestApi.factDecisions=async(_source,input)=>{
   return {decisionIds:[id(99)],feedbackId:id(98),deliveryIds:[]};
 };
 createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:query.get('theme')==='light'?theme.defaultAlgorithm:theme.darkAlgorithm}}><App>
-  <div className="workspace-content"><FactReviewScreen sourceId={sourceId} access={{view:true,review:true,submit:true,operate:true,configure:true}} onBack={()=>{}}/></div>
+  <Layout className="app-shell review-shell"><Layout.Content className="workspace-content"><FactReviewScreen sourceId={sourceId} access={{view:true,review:true,submit:true,operate:true,configure:true}} onBack={()=>{}}/></Layout.Content></Layout>
 </App></ConfigProvider>);

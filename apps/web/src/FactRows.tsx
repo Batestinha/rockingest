@@ -12,8 +12,17 @@ type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.
   onReference?:((subjectKey:string)=>void)|undefined;
   expanded:Set<string>;onExpand:(key:string)=>void;detail?:boolean};
 
-function FactText({fact,onReference}:{fact:ReviewFact;onReference?:((key:string)=>void)|undefined}){
+function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWorkspace;onReference?:((key:string)=>void)|undefined}){
   const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
+  const record=fact.value&&typeof fact.value==='object'&&!Array.isArray(fact.value)?fact.value as Record<string,unknown>:undefined;
+  if(record?.type==='topo_feature')return <div className="fact-readable-value"><p>{text}</p>
+    <div className="topo-subject-links" aria-label={t('Linked subjects')}>{(Array.isArray(record.subjectKeys)?record.subjectKeys:[]).map(key=>{
+      const linked=workspace.subjects.find(subject=>subject.key===key);return linked?<Button key={String(key)} type="link" size="small"
+        onClick={event=>{event.stopPropagation();onReference?.(String(key));}}>{subjectTitle(linked)}</Button>:null;
+    })}</div><Typography.Text type="secondary">{t('Select to inspect the marking on the source image.')}</Typography.Text></div>;
+  if(record?.type==='source_alternatives')return <div className="fact-readable-value"><Tag color="orange">{t('Source uncertainty')}</Tag>
+    {Array.isArray(record.alternatives)&&record.alternatives.length?<ul>{record.alternatives.map((item,index)=><li key={index}>{valueText((item as {value:unknown}).value)}</li>)}</ul>:null}
+    <p>{typeof record.explanation==='string'?record.explanation:text}</p></div>;
   const long=text.length>180||text.split('\n').length>3;
   return <div className="fact-readable-value">
     <div className={long&&!expanded?'fact-preview':''}>{fact.value!==null&&typeof fact.value==='object'&&!Array.isArray(fact.value)&&!('subjectKey' in fact.value)?
@@ -37,7 +46,7 @@ export function FactRows(props:Props){
           <span className="fact-reference">{reference}</span>{t(factFieldLabel(fact))}</Button>
       </div>
       <div role="button" tabIndex={0} aria-label={t('Show value and evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}
-        onKeyDown={event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();onFocus(subject,fact);}}}><FactText fact={fact} onReference={props.onReference}/></div>
+        onKeyDown={event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();onFocus(subject,fact);}}}><FactText fact={fact} workspace={workspace} onReference={props.onReference}/></div>
       <div className="fact-state">
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
         {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>

@@ -11,7 +11,12 @@ export function pageInterpretationMessage(pages:FactWorkspace['pages']):string|u
 
 export const fieldLabel=(value:string)=>value==='parent'?'Belongs to':value==='source_label'?'Source number':value==='climb_reference'?'Classic problem':value==='topo_line'?'Topo line':value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
 export const factFieldLabel=(fact:ReviewFact)=>typeof fact.citation.locator.sourceField==='string'?fact.citation.locator.sourceField:fieldLabel(fact.field);
-export const valueText=(value:unknown):string=>value===null?'—':typeof value==='object'&&'subjectKey' in value&&'name' in value?String(value.name):typeof value==='object'?Array.isArray(value)?value.map(valueText).join(', '):
+export const valueText=(value:unknown):string=>value===null?'—':typeof value==='object'&&'type' in value&&value.type==='topo_feature'?
+  [String((value as Record<string,unknown>).label??''),String((value as Record<string,unknown>).meaning??'')].filter(Boolean).join(' · '):
+  typeof value==='object'&&'type' in value&&value.type==='source_alternatives'?
+    [...(Array.isArray((value as Record<string,unknown>).alternatives)?((value as Record<string,unknown>).alternatives as {value:unknown}[]).map(item=>valueText(item.value)):[]),
+      String((value as Record<string,unknown>).explanation??'')].filter(Boolean).join(' · '):
+  typeof value==='object'&&'subjectKey' in value&&'name' in value?String(value.name):typeof value==='object'?Array.isArray(value)?value.map(valueText).join(', '):
   Object.entries(value as Record<string,unknown>).map(([key,item])=>`${fieldLabel(key)}: ${valueText(item)}`).join('; '):String(value);
 export function subjectTitle(subject:SourceFactSubject):string {
   if(subject.sourceLabel!==undefined)return subject.name;
