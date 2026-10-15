@@ -432,3 +432,16 @@ class InterpretationPersistenceTests(unittest.TestCase):
             db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,2,%s,%s,%s,%s)',
                 (uid(),row['version_id'],capture,'Unowned page',page['text'],page['blob'],page['sha256']))
             self.assertFalse(engine.completion(db,row['version_id']))
+
+    def test_same_source_bytes_cannot_reuse_legacy_interpretation_completion(self):
+        from rockingest_engine.versions import previous_identical
+        identifier,work,_,_=self.fixture()
+        with connect() as db:
+            row=db.execute('SELECT * FROM versions WHERE id=(SELECT version_id FROM interpretation_units WHERE id=%s)',(identifier,)).fetchone()
+            db.execute('UPDATE versions SET complete_at=now() WHERE id=%s',(row['id'],))
+            next_version={**row,'id':uid(),'number':row['number']+1}
+            self.assertIsNotNone(previous_identical(db,next_version))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(k.RECIPE,))
+            self.assertIsNone(previous_identical(db,next_version))
+            db.execute("UPDATE interpretation_runs SET state='complete' WHERE version_id=%s",(row['id'],))
+            self.assertEqual(previous_identical(db,next_version)['id'],row['id'])

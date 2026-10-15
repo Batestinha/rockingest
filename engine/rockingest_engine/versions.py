@@ -14,14 +14,18 @@ def previous_identical(db, version):
     # In particular, automatic forward reconstruction must not reactivate the
     # older completed version that triggered it.
     from .web_documents import OUTLINE_RECIPE
+    from .interpretation import enabled
+    from .knowledge import RECIPE
     return db.execute('''SELECT v.id FROM versions v WHERE source_id=%s AND number<%s AND sha256=%s
         AND complete_at IS NOT NULL AND reused_version_id IS NULL
         AND web_recipe IS NOT DISTINCT FROM %s
+        AND (NOT %s OR EXISTS(SELECT 1 FROM interpretation_runs r WHERE r.version_id=v.id
+            AND r.recipe=%s AND r.state='complete'))
         AND (web_recipe IS NULL OR (EXISTS(SELECT 1 FROM review_documents d WHERE d.version_id=v.id)
             AND NOT EXISTS(SELECT 1 FROM review_documents d WHERE d.version_id=v.id
                 AND (NOT d.complete OR d.coverage->>'orderingRecipe' IS DISTINCT FROM %s))))
         ORDER BY number DESC LIMIT 1''',
-        (version['source_id'],version['number'],version['sha256'],version['web_recipe'],OUTLINE_RECIPE)).fetchone()
+        (version['source_id'],version['number'],version['sha256'],version['web_recipe'],enabled(db),RECIPE,OUTLINE_RECIPE)).fetchone()
 
 
 def identity(fact):
