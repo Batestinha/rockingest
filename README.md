@@ -6,6 +6,11 @@ recovery and verified parser improvement run unattended. Once a human approves
 facts, Rockingest delivers exactly those approved values and their source
 evidence to RockDB automatically, including after the browser closes.
 
+**Qualification status: major design failure, open.** Cabo da Roca's ingestion
+does not reliably converge without engineering intervention. Unattended
+ingestion remains unqualified until the requirements in the
+[major design failure escalation](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md) are proven.
+
 ## Product promise
 
 Add supported files or monitored URLs. Rockingest processes each accepted source
