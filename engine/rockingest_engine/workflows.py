@@ -211,18 +211,23 @@ def repair_visual_identities(db):
             page=db.execute('SELECT * FROM pages WHERE id=%s',(unit['input']['pageId'],)).fetchone()
             raw=json.loads(blobs.read(unit['input']['candidateBlob']))
             compiled=semantics.compile_graph(raw,page,str(unit['id']),unit['input'].get('context',[]))
-            issues=semantics.identity_conflicts(compiled,established)
+            scope=semantics.identity_repair_scope(compiled,established)
+            issues=scope['issues']
             targets=[]
             if issues:
                 targets=[str(f['id']) for f in db.execute('''SELECT f.id FROM facts f WHERE f.unit_id=%s
-                    AND NOT f.superseded AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)''',
-                    (unit['id'],)).fetchall()]
+                    AND f.ready AND NOT f.superseded AND NOT f.removed
+                    AND (f.subject_key=ANY(%s::text[]) OR
+                        (f.field IN ('parent','climb_reference') AND f.value->>'subjectKey'=ANY(%s::text[])))
+                    AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id)''',
+                    (unit['id'],scope['subjectKeys'],scope['subjectKeys'])).fetchall()]
                 if targets:
                     db.execute('UPDATE facts SET ready=false WHERE id=ANY(%s::uuid[])',(targets,))
                     schedule_repair(db,unit,{**unit['input'],'targetIds':targets,'repairRound':0,'repairCandidates':[]},issues)
                     schedule_next(db,unit['version_id'])
             audit(db,None,'visual_identity_checked',unit['id'],{'anchorsSha256':anchor_hash,
-                'anchorState':version['anchor_state'],'issues':issues,'repairTargets':targets})
+                'anchorState':version['anchor_state'],'issues':issues,'repairSubjects':scope['subjectKeys'],
+                'repairTargets':targets})
 
 
 def perform(unit, source, version):

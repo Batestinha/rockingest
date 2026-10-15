@@ -796,6 +796,71 @@ class PersistenceTests(unittest.TestCase):
             repair=db.execute("SELECT input FROM units WHERE kind='correct' AND input_key=%s",('repair:'+identifier,)).fetchall()
             self.assertEqual(len(repair),1)
             self.assertEqual(set(repair[0]['input']['targetIds']),{str(f['id']) for f in affected})
+    def test_identity_recheck_holds_only_changed_branch_and_references_preserving_decisions(self):
+        from copy import deepcopy
+        from test_semantics import entity,field
+        source=self.source()
+        raw={'entities':[
+            entity('area','area','Test cliff','',None,'Test cliff',1),
+            entity('b','sector','Bloco Superior','','area','B / Bloco Superior',1),
+            entity('climb','problem','First','1','b','1. First 6b',1,
+                   [field('grade','6b','1. First 6b',1)]),
+            entity('other','boulder','Boulder C','C','area','Boulder C',1),
+            entity('sibling','problem','Second','2','other','2. Second 6a',1,
+                   [field('grade','6a','2. Second 6a',1)])],
+            'references':[dict(ownerRef='area',targetRef='climb',
+                citation=dict(pageNumber=1,quote='1. First 6b',region=None),uncertain=False,note='')]}
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            asset_id=add_unit(db,version['id'],'asset',uid(),{})
+            asset=db.execute('SELECT * FROM units WHERE id=%s',(asset_id,)).fetchone()
+            image=blobs.put(b'scoped-identity-fixture')
+            page_id=workflows.register_page(db,asset,{'blob':image,'image_blob':image,
+                'text':'Test cliff\nB / Bloco Superior\n1. First 6b\nBoulder C\n2. Second 6a'})
+            page=db.execute('SELECT * FROM pages WHERE id=%s',(page_id,)).fetchone()
+            identifier=add_unit(db,version['id'],'verify',uid(),{'pageId':page_id,
+                'candidateBlob':blobs.put(canonical(raw)),'evidenceScope':'photo',
+                'visualBounds':dict(x=0,y=0,width=1,height=1)})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            workflows.commit_result(db,unit,source,version,{'assessment':{'accepted':True,'issues':[]},
+                **semantics.compile_graph(raw,page,identifier)})
+            original=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
+            facts=db.execute('SELECT * FROM facts WHERE unit_id=%s',(identifier,)).fetchall()
+            reviewed=next(f for f in facts if f['subject_name']=='First' and f['field']=='grade')
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                (uid(),uid(),reviewed['id'],ACTOR,reviewed['fact_sha256'],reviewed['evidence_sha256'],Jsonb(reviewed['value'])))
+            # Only the container acquires a new text anchor. Its child still
+            # depends on that parent; the sibling and human decision do not.
+            text=deepcopy(raw);text['entities']=text['entities'][:2];text['references']=[]
+            text['entities'][1]['label']='B'
+            text_id=add_unit(db,version['id'],'verify',uid(),{'pageId':page_id,'evidenceScope':'text'})
+            text_unit=db.execute('SELECT * FROM units WHERE id=%s',(text_id,)).fetchone()
+            workflows.commit_result(db,text_unit,source,version,{'assessment':{'accepted':True,'issues':[]},
+                **semantics.compile_graph(text,page,text_id)})
+            # Preserve a separately inherited decision as well as the direct one.
+            inherited=next(f for f in facts if f['subject_name']=='First' and f['field']=='source_label')
+            decision=db.execute('SELECT id FROM decisions WHERE fact_id=%s',(reviewed['id'],)).fetchone()['id']
+            db.execute('UPDATE facts SET inherited_decision_id=%s WHERE id=%s',(decision,inherited['id']))
+            before=db.execute('SELECT * FROM facts WHERE unit_id=%s ORDER BY id',(identifier,)).fetchall()
+            workflows.repair_visual_identities(db)
+            workflows.repair_visual_identities(db)
+            after=db.execute('SELECT * FROM facts WHERE unit_id=%s ORDER BY id',(identifier,)).fetchall()
+            expected={str(f['id']) for f in before if
+                (f['subject_name'] in ('Bloco Superior','First') or f['field']=='climb_reference')
+                and f['id'] not in (reviewed['id'],inherited['id']) and not f['superseded']}
+            self.assertTrue(expected)
+            for old,new in zip(before,after):
+                if str(old['id']) in expected:
+                    self.assertFalse(new['ready'],f"{new['subject_name']} {new['field']}")
+                    self.assertEqual({**new,'ready':old['ready']},old)
+                elif old['subject_name']!='Test cliff':
+                    self.assertEqual(new,old,'unrelated facts and human decisions stay unchanged')
+            repairs=db.execute("SELECT input FROM units WHERE input_key=%s",('repair:'+identifier,)).fetchall()
+            self.assertEqual(len(repairs),1)
+            self.assertEqual(set(repairs[0]['input']['targetIds']),expected)
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt'],original)
+
     def test_image_with_no_text_is_interpreted_and_empty_page_is_not_shown_as_complete(self):
         source = self.source()
         with connect() as db:

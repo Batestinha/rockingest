@@ -65,6 +65,25 @@ class MeaningTests(unittest.TestCase):
         self.assertIn("name='BAÍA DO MEXILHOEIRO'",issues[0])
         self.assertNotEqual(wrong['entities'][2]['key'],established[2]['key'])
 
+    def test_identity_repair_scope_includes_descendants_but_preserves_sibling_branches(self):
+        def subject(key,parent,quote):
+            return dict(key=key,parent_key=parent,kind='boulder',name=key,label='',path=[key],
+                        citation=dict(pageId='map',pageNumber=2,sourceText=quote))
+        # Children precede parents; repair scope cannot depend on list order.
+        compiled={'entities':[subject('grandchild','child','Climb'),subject('child','wrong','B'),
+            subject('sibling','root','Other boulder'),subject('wrong','root','Boulder B'),
+            subject('root',None,'Area')]}
+        original=json.dumps(compiled)
+        established=[subject('right','root','Boulder B')]
+        scope=semantics.identity_repair_scope(compiled,established)
+        self.assertEqual(scope['subjectKeys'],['child','grandchild','wrong'])
+        self.assertEqual(scope['issues'],semantics.identity_conflicts(compiled,established))
+        self.assertEqual(len(scope['issues']),1)
+        self.assertEqual(json.dumps(compiled),original)
+        # Ambiguous repeated headings do not justify changing either identity.
+        established.append(subject('also-right','root','Boulder B'))
+        self.assertEqual(semantics.identity_repair_scope(compiled,established),{'issues':[],'subjectKeys':[]})
+
     def test_visual_tiles_preserve_climbs_and_parent_identity_across_a_half_pixel_boundary(self):
         source={**page(12),'image_blob':'a'*64}
         raw=boulder_s()
