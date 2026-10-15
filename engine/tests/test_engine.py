@@ -560,8 +560,14 @@ class PersistenceTests(unittest.TestCase):
                 'candidateBlob':candidate,'visualBounds':dict(x=.5,y=0,width=.5,height=1),
                 'issues':['A neighbouring tile owns problem 5.']})
             before=db.execute('SELECT count(*) AS n FROM facts WHERE version_id=%s',(prior['version_id'],)).fetchone()['n']
-        with patch('rockingest_engine.semantics.request',side_effect=AssertionError('scope does not need a model correction')):
+        def correct_scoped(unit,*_):
+            scoped=json.loads(blobs.read(unit['input']['candidateBlob']))
+            self.assertEqual([e['ref'] for e in scoped['entities']],['s','six'])
+            self.assertEqual(unit['input']['issues'],['A neighbouring tile owns problem 5.'])
+            return {'output':scoped,'provider':{'fixture':True}}
+        with patch('rockingest_engine.semantics.request',side_effect=correct_scoped) as corrector:
             workflows.attempt_unit(identifier,0)
+        corrector.assert_called_once()
         with connect() as db:
             receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
             self.assertEqual(receipt['scopeFilteredFacts'],1)

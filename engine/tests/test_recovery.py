@@ -113,6 +113,51 @@ class RecoveryPersistenceTests(unittest.TestCase):
     source = test_engine.PersistenceTests.source
     ready_fact = test_engine.PersistenceTests.ready_fact
 
+    def test_scoping_retains_semantic_correction_even_after_a_citation_error_clears(self):
+        from rockingest_engine.review_feedback import obligations
+        for citation_only in (False, True):
+            with self.subTest(citation_only=citation_only):
+                source, fact = self.ready_fact()
+                raw = test_engine.interpretation()
+                first = raw['entities'][0]
+                first['facts'] = [dict(field='topo_line',sourceField='',value='1',pageNumber=1,
+                    quote='1',region=dict(x=.1,y=.1,width=.1,height=.1),uncertain=False,note='')]
+                other = copy.deepcopy(first)
+                other.update(ref='sibling',name='Other route',citation={'pageNumber':1,'quote':'Unsupported sibling quote'})
+                other['facts'][0].update(value='2',quote='2',region=dict(x=.7,y=.1,width=.1,height=.1))
+                raw['entities'].append(other)
+                candidate = blobs.put(canonical(raw))
+                findings = obligations(['The illustrated grade is missing.'])
+                issues = ['extraction_quote_not_in_evidence; entity ref=sibling'] if citation_only else [findings[0]['issue']]
+                with connect() as db:
+                    identifier = add_unit(db,fact['version_id'],'correct',uid(),{
+                        'pageId':str(fact['page_id']),'candidateBlob':candidate,
+                        'visualBounds':dict(x=0,y=0,width=.5,height=1),
+                        'issues':issues,'reviewObligations':findings})
+                def correct_scoped(unit,*_):
+                    self.assertEqual(unit['input']['reviewObligations'],findings)
+                    scoped = json.loads(blobs.read(unit['input']['candidateBlob']))
+                    self.assertEqual([e['ref'] for e in scoped['entities']],['climb'])
+                    scoped['entities'][0]['facts'].append(dict(field='grade',sourceField='',value='7A+',
+                        pageNumber=1,quote='7A+',region=dict(x=.2,y=.2,width=.1,height=.1),
+                        uncertain=False,note='Illustrated section.'))
+                    return {'output':scoped,'provider':{'fixture':True}}
+                with patch('rockingest_engine.semantics.request',side_effect=correct_scoped) as corrector:
+                    workflows.attempt_unit(identifier,0)
+                corrector.assert_called_once()
+                with connect() as db:
+                    saved = db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                    receipt = saved['receipt']
+                    self.assertEqual(saved['input']['candidateBlob'],candidate)
+                    self.assertEqual(json.loads(blobs.read(candidate)),raw)
+                    self.assertEqual(receipt['scopeFilteredFacts'],1)
+                    self.assertEqual(len(json.loads(blobs.read(receipt['scopedInputBlob']))['entities'][0]['facts']),1)
+                    self.assertEqual(len(json.loads(blobs.read(receipt['candidateBlob']))['entities'][0]['facts']),2)
+                    verification = db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s",(identifier,)).fetchone()
+                    self.assertEqual(verification['input']['reviewObligations'],findings)
+                    self.assertIsNone(verification['receipt'])
+                    self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s',(identifier,)).fetchone())
+
     def test_sibling_quote_failure_does_not_block_scoped_candidate_or_bypass_review(self):
         source, fact = self.ready_fact()
         raw = test_engine.interpretation()

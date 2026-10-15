@@ -362,7 +362,8 @@ def perform(unit, source, version):
             if response['output']['accepted']:
                 result.update(compiled)
             return result
-        if kind == 'correct' and data.get('candidateBlob') and data.get('issues') and all(
+        preparation = {}
+        if kind == 'correct' and not data.get('reviewObligations') and data.get('candidateBlob') and data.get('issues') and all(
                 issue.startswith(('extraction_quote_not_in_evidence', 'extraction_context_page_missing')) for issue in data['issues']):
             import json
             try:
@@ -383,12 +384,21 @@ def perform(unit, source, version):
                 scoped, removed = semantics.scope_visual_candidate(previous, page['number'], data['visualBounds'])
                 if removed:
                     semantics.compile_graph(scoped, page, str(unit['id']), data.get('context', []))
-                    return {'candidateBlob': blobs.put(canonical(scoped)), 'scopeFilteredFacts': removed}
+                    scoped_blob = blobs.put(canonical(scoped))
+                    from .recovery import citation_amendment
+                    if not data.get('reviewObligations') and citation_amendment(data):
+                        return {'candidateBlob': scoped_blob, 'scopeFilteredFacts': removed}
+                    # Scoping clears sibling-owned claims, not semantic findings.
+                    # Let the correcting agent address the remaining work before
+                    # asking an independent reviewer to assess this child again.
+                    preparation = {'scopedInputBlob': scoped_blob, 'scopeFilteredFacts': removed}
+                    data = {**data, 'candidateBlob': scoped_blob}
+                    unit = {**unit, 'input': data}
             except (ValueError, __import__('jsonschema').ValidationError):
                 pass  # Invalid source claims still need the normal correction path.
         response = semantics.request(unit, page, settings)
         candidate = blobs.put(canonical(response['output']))
-        amendment = {'amendmentBlob': response['amendmentBlob']} if response.get('amendmentBlob') else {}
+        amendment = {**preparation, **({'amendmentBlob': response['amendmentBlob']} if response.get('amendmentBlob') else {})}
         if response.get('amendmentError'):
             return {'candidateBlob': candidate, 'provider': response['provider'], **amendment,
                     'issues': [response['amendmentError']]}
@@ -406,7 +416,8 @@ def perform(unit, source, version):
                 scoped, removed = semantics.scope_visual_candidate(response['output'], page['number'], data['visualBounds'])
                 if removed:
                     semantics.compile_graph(scoped, page, str(unit['id']), data.get('context', []))
-                    return {'candidateBlob': blobs.put(canonical(scoped)), 'provider': response['provider'], 'scopeFilteredFacts': removed}
+                    return {'candidateBlob': blobs.put(canonical(scoped)), 'provider': response['provider'], **amendment,
+                            'scopeFilteredFacts': removed + preparation.get('scopeFilteredFacts', 0)}
         except (ValueError, __import__('jsonschema').ValidationError) as error:
             code = str(error) if isinstance(error, ValueError) else 'extraction_schema_invalid'
             return {'candidateBlob': candidate, 'provider': response['provider'], **amendment, 'issues': [code]}
