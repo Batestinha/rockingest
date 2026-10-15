@@ -213,6 +213,69 @@ class PersistenceTests(unittest.TestCase):
                     self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s',(identifier,)).fetchone(),before)
                     self.assertEqual(identity_quality.pending_count(db,version['id']),0)
 
+    def test_web_image_scope_rechecks_copied_text_via_agents_and_preserves_human_payloads(self):
+        from rockingest_engine import image_scope
+        for protection in ('unreviewed','approved','prepared'):
+            with self.subTest(protection=protection):
+                source,text_fact=self.ready_fact()
+                raw=interpretation()
+                raw['entities'][0]['facts'][0].update(field='description',value='Moedinhas 7A+')
+                with connect() as db:
+                    version=db.execute('SELECT * FROM versions WHERE id=%s',(text_fact['version_id'],)).fetchone()
+                    page=db.execute('SELECT * FROM pages WHERE id=%s',(text_fact['page_id'],)).fetchone()
+                    data={'pageId':str(page['id']),'webEvidence':page['web_evidence']['manifestSha256'],
+                          'evidenceScope':'image','visualBounds':dict(x=0,y=0,width=1,height=1),
+                          'candidateBlob':blobs.put(canonical(raw))}
+                    identifier=add_unit(db,version['id'],'verify',uid(),data)
+                    original=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+                    # Reproduce a historical accepted image candidate, bypassing
+                    # perform only to seed the exact defect being repaired.
+                    workflows.commit_result(db,original,source,version,{'assessment':{'accepted':True,'issues':[]},
+                        **semantics.compile_graph(raw,page,identifier)})
+                    copied=db.execute("SELECT * FROM facts WHERE unit_id=%s AND field='description'",(identifier,)).fetchone()
+                    if protection=='approved':
+                        db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                            VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                            (uid(),uid(),copied['id'],ACTOR,copied['fact_sha256'],copied['evidence_sha256'],Jsonb(copied['value'])))
+                    elif protection=='prepared':
+                        db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input)
+                            VALUES(%s,%s,%s,%s,%s)''',(uid(),source['id'],ACTOR,'a'*64,
+                                Jsonb({'body':{'runId':str(version['id']),'decisions':[{'factSha256':copied['fact_sha256']}]}})))
+                    before=db.execute('SELECT input,receipt FROM units WHERE id=%s',(identifier,)).fetchone()
+                    self.assertEqual(image_scope.pending_count(db,version['id']),int(protection=='unreviewed'))
+                    image_scope.schedule(db);image_scope.schedule(db)
+                    checks=db.execute("SELECT * FROM units WHERE version_id=%s AND input ? 'imageScopeCheck'",(version['id'],)).fetchall()
+                    if protection!='unreviewed':
+                        self.assertEqual(checks,[])
+                        self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(copied['id'],)).fetchone(),copied)
+                        continue
+                    self.assertEqual(len(checks),1);check=checks[0]
+                    self.assertEqual(check['input']['targetIds'],[str(copied['id'])])
+                    self.assertEqual(db.execute('SELECT ready,superseded FROM facts WHERE id=%s',(copied['id'],)).fetchone(),
+                                     {'ready':False,'superseded':False})
+                    self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s',(version['id'],)).fetchone()['complete_at'])
+                with patch('rockingest_engine.semantics.review',side_effect=AssertionError('structural scope failure cannot be accepted')):
+                    workflows.attempt_unit(str(check['id']),0)
+                with connect() as db:
+                    repair=db.execute('SELECT * FROM units WHERE input_key=%s',('repair:'+str(check['id']),)).fetchone()
+                    self.assertIn('extraction_image_scope',repair['input']['issues'][0])
+                with patch('rockingest_engine.semantics.request',return_value={'output':{'entities':[]},'provider':{'fixture':True}}) as agent:
+                    workflows.attempt_unit(str(repair['id']),0)
+                    agent.assert_called_once()
+                finish_review(version['id'])
+                with connect() as db:
+                    self.assertTrue(db.execute('SELECT superseded FROM facts WHERE id=%s',(copied['id'],)).fetchone()['superseded'])
+                    self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(text_fact['id'],)).fetchone(),text_fact)
+                    self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s',(identifier,)).fetchone(),before)
+                    self.assertEqual(image_scope.pending_count(db,version['id']),0)
+                self.assertEqual(blobs.read(data['candidateBlob']),canonical(raw))
+
+                # New extraction is rejected before it can enter semantic review.
+                incoming={**original,'kind':'extract','input':{k:v for k,v in data.items() if k!='candidateBlob'}}
+                with patch('rockingest_engine.semantics.request',return_value={'output':raw,'provider':{'fixture':True}}):
+                    result=workflows.perform(incoming,source,version)
+                self.assertIn('extraction_image_scope',result['issues'][0])
+
     def test_context_upgrade_rechecks_existing_candidates_and_never_copies_them_as_ready(self):
         from rockingest_engine import source_context
         source, fact = self.ready_fact()

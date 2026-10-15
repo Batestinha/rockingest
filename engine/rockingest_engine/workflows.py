@@ -330,11 +330,14 @@ def perform(unit, source, version):
         if kind == 'transcribe':
             return extract.transcribe(unit, page, settings)
         semantics.check_evidence_binding(data, page)
+        from .image_scope import validate as validate_image_scope
         if kind == 'verify':
             import json
             try:
-                compiled=semantics.compile_graph(json.loads(blobs.read(data['candidateBlob'])),page,str(unit['id']),
+                raw=json.loads(blobs.read(data['candidateBlob']))
+                compiled=semantics.compile_graph(raw,page,str(unit['id']),
                     data.get('context',[]),overview=bool(data.get('overviewPolicy')))
+                validate_image_scope(raw, data)
             except (ValueError,__import__('jsonschema').ValidationError) as error:
                 return {'assessment':{'accepted':False,'issues':[str(error) if isinstance(error,ValueError) else 'extraction_schema_invalid']},
                         'check':'source_evidence_structure'}
@@ -383,6 +386,7 @@ def perform(unit, source, version):
                     'issues': [response['amendmentError']]}
         try:
             compiled=semantics.compile_graph(response['output'], page, str(unit['id']), data.get('context', []), overview=bool(data.get('overviewPolicy')))
+            validate_image_scope(response['output'], data)
             issues=semantics.identity_conflicts(compiled,established)
             if issues:
                 return {'candidateBlob':candidate,'provider':response['provider'],**amendment,'issues':issues}
@@ -808,6 +812,8 @@ def maintain_once():
         reconcile_evidence(db)
         from .identity_quality import schedule as schedule_identity_checks
         schedule_identity_checks(db)
+        from .image_scope import schedule as schedule_image_checks
+        schedule_image_checks(db)
         from .web_evidence import schedule as schedule_web
         web_pages=db.execute('''SELECT p.* FROM pages p JOIN units capture ON capture.id=p.unit_id
             JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id

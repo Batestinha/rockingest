@@ -32,6 +32,24 @@ def boulder_s():
 
 
 class MeaningTests(unittest.TestCase):
+    def test_web_image_attributes_need_image_evidence_but_context_and_text_work_do_not(self):
+        from rockingest_engine.image_scope import validate
+        raw=boulder_s()
+        original=json.dumps(raw)
+        scope={'evidenceScope':'image','webEvidence':'a'*64}
+        with self.assertRaisesRegex(ValueError,'extraction_image_scope.*five facts\\[0\\].*grade'):
+            validate(raw,scope)
+        self.assertEqual(json.dumps(raw),original,'scope checks never rewrite provider evidence')
+        validate(raw,{'evidenceScope':'text','webEvidence':'a'*64})
+        validate(raw,{'visualBounds':dict(x=0,y=0,width=1,height=1)})
+        for item in raw['entities']:
+            item['facts']=[]
+        raw['entities'][1]['facts']=[{**field('topo_line','5','5'),
+                                     'region':dict(x=.3,y=.4,width=.1,height=.2)}]
+        validate(raw,scope)
+        self.assertEqual(raw['entities'][1]['parentRef'],'s')
+        validate({'entities':[]},scope)
+
     def test_photo_cannot_duplicate_an_area_by_including_its_column_heading(self):
         target=page(3)
         quote=target['text'][target['text'].index('3. Alicate'):target['text'].index('4. travessia')].strip()

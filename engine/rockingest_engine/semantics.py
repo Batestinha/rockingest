@@ -137,7 +137,9 @@ uncertain is for genuine source ambiguity or contradiction, not technical failur
 
 The attached image is ORIGINAL SOURCE EVIDENCE, including text absent from the PDF
 text layer. Inspect maps, photos, numbered topo lines, symbols and sideways labels.
-For a quote in FULL PAGE/context text use region=null. For evidence visible only in
+For written-entry evidence in FULL PAGE/context text use region=null. Image features
+still require their supporting region even if their label also occurs in that text.
+For evidence visible only in
 the TARGET IMAGE supply region={x,y,width,height}, normalized 0..1 against the WHOLE
 unrotated image (origin top left). Enclose the specific supporting feature, including
 its label and enough surrounding context; do not cite the entire page. Copy visible
@@ -475,7 +477,13 @@ def evidence_prompt(unit, page):
             + ('\nThis unit covers the written webpage entries only. Use the constructed page layout for context. '
                'Embedded image features have separate visual work; do not extract them in this text unit.' if data.get('evidenceScope')=='text' else '')
             + ('\nThis image belongs to the supplied constructed webpage. Resolve its marks using that page’s headings, '
-               'captions and tables. Extract image-supported facts only in this unit.' if data.get('evidenceScope')=='image' else '')
+               'captions and tables. Extract image-supported facts only in this unit. Written entries are already '
+               'covered by separate text work: do not recopy their grades, descriptions or other attributes. '
+               'They provide identity/parent context, not additional coverage targets. Every attribute fact in '
+               'this image output requires a non-null region inside TARGET VISUAL REGION, even if its printed '
+               'label also occurs in FULL PAGE. Never assign surrounding prose an invented image region. '
+               'Required context entities may have empty facts. An image without meaningful markings may have '
+               'no attribute facts; the reviewer must not request text-only facts for it.' if data.get('evidenceScope')=='image' else '')
             + ('\nThis unit covers a TOPO PHOTOGRAPH on a page that also has native text. Match the photograph to '
                'its adjacent boulder heading and description block. Each printed line number belongs to that rock’s '
                'same numbered climb, not to a same-numbered climb on another rock. Extract topo_line facts with '
