@@ -105,7 +105,7 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .review-status{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}.background-review-status{color:var(--review-muted);font-size:13px}
 .review-count-explanation{display:block;margin-top:4px;font-size:13px}
 .review-status .ant-tag{white-space:normal}
-.source-page-navigation{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.source-page-navigation .ant-select{min-width:150px;flex:0 1 210px}
+.source-page-navigation{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.source-page-navigation .ant-select{min-width:150px;flex:0 1 210px;height:44px}
 .fact-workspace .review-layout{flex:1;gap:0;min-height:0;align-items:stretch;overflow:hidden}
 .review-facts-pane{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;padding-right:8px}
 .review-controls{flex-shrink:0;min-width:0;padding-bottom:8px;border-bottom:1px solid var(--review-border);margin-bottom:8px}
