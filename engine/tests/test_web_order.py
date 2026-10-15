@@ -181,5 +181,8 @@ class OrderRepairTests(unittest.TestCase):
                 self.assertEqual(self.protected(db,f),before)
                 self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND input->>'reuseBlob'=%s AND workflow_id IS NOT NULL",(current['id'],f['original'])).fetchone())
                 self.assertFalse(db.execute('SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL',(f['version'],)).fetchone())
+                from rockingest_engine.views import page_status_rows
+                self.assertFalse(any(p['extracted'] or p['checked'] for p in page_status_rows(db,f['version'])),
+                                 'Superseded technical jobs are not historical AI extraction or verification')
                 web_documents.upgrade(db,f['source'],rebuild_version=f['version'])
                 self.assertEqual(db.execute('SELECT count(*) n FROM versions WHERE source_id=%s',(f['source'],)).fetchone()['n'],2)

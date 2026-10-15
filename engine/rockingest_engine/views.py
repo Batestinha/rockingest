@@ -142,7 +142,7 @@ def page_status_rows(db, version_id):
         LEFT JOIN units u ON u.version_id=p.version_id AND u.input->>'pageId'=component.id::text
           AND (u.input->>'recipe'=ANY(%s) OR u.kind IN ('transcribe','render_web','image_regions'))
           AND u.kind IN ('extract','correct','verify','transcribe','render_web','image_regions')
-          AND NOT coalesce(u.receipt ?| array['replacedByRecipe','replacedByPhotoRecipe','skippedEmptyText'],false)
+          AND NOT coalesce(u.receipt ?| array['replacedByRecipe','replacedByPhotoRecipe','skippedEmptyText','supersededBySourceVersion'],false)
         WHERE p.version_id=%s AND p.container_page_id IS NULL
         AND (NOT EXISTS(SELECT 1 FROM versions v WHERE v.id=p.version_id AND v.web_recipe IS NOT NULL)
              OR EXISTS(SELECT 1 FROM review_document_pages r WHERE r.page_id=p.id))
