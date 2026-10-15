@@ -44,7 +44,9 @@ def render_bytes(page) -> tuple[bytes, dict]:
         (root/'source.html').write_bytes(html)
         assets={}
         for index,asset in enumerate(page.relevant_assets):
-            if asset.media_type not in {'image/png','image/jpeg','image/webp','image/gif','image/avif','image/bmp','image/tiff'}:
+            # Camera JPEGs can carry auxiliary frames and be identified as MPO.
+            # WeasyPrint/Pillow renders their primary image from the retained bytes.
+            if asset.media_type not in {'image/png','image/jpeg','image/mpo','image/webp','image/gif','image/avif','image/bmp','image/tiff'}:
                 continue
             if asset.size_bytes>MAX_BYTES:
                 continue

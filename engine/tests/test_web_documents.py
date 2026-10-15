@@ -191,6 +191,28 @@ class OutlineTests(unittest.TestCase):
 
 
 class PaginationTests(unittest.TestCase):
+    def test_camera_mpo_keeps_primary_image_and_original_evidence(self):
+        primary=Image.new('RGB',(400,600),(230,40,30))
+        auxiliary=Image.new('RGB',(400,600),(20,40,230))
+        output=io.BytesIO();primary.save(output,format='MPO',save_all=True,append_images=[auxiliary])
+        original=output.getvalue();sha=blobs.put(original)
+        with Image.open(io.BytesIO(original)) as captured:
+            self.assertEqual(captured.format,'MPO');self.assertEqual(captured.n_frames,2)
+        url='https://example.org/camera-photo.jpg'
+        asset=SimpleNamespace(url=url,final_url=url,sha256=sha,storage_path=blobs.path(sha),
+            media_type=Image.MIME['MPO'],size_bytes=len(original))
+        normalized=blobs.put(f'<html><body><article data-source-block="photo"><img src="{url}"></article></body></html>'.encode())
+        pages=render_pages(SimpleNamespace(normalized_storage_path=blobs.path(normalized),normalized_sha256=normalized,relevant_assets=[asset]))
+        self.assertEqual(len(pages),1)
+        png,layout=pages[0];self.assertEqual(len(layout['images']),1)
+        region=layout['images'][0];self.assertEqual((region['url'],region['blockId']),(url,'photo'))
+        box=region['boundingBox'];self.assertLessEqual(box['y']+box['height'],1)
+        with Image.open(io.BytesIO(png)) as rendered:
+            x=int((box['x']+box['width']/2)*rendered.width);y=int((box['y']+box['height']/2)*rendered.height)
+            red,green,blue=rendered.convert('RGB').getpixel((x,y))
+            self.assertGreater(red,200);self.assertLess(blue,80)
+        self.assertEqual(blobs.read(sha),original,'Rendering must not replace the captured MPO bytes')
+
     def test_adjacent_map_and_route_groups_flow_without_crossing_semantic_boundaries(self):
         groups=[
             {'key':'map','role':'climbing','path':['Coast','A'],'blocks':[{'id':'map','kind':'image'}]},
