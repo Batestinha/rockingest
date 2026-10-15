@@ -67,6 +67,11 @@ def collect(db, unit):
     data = unit['input']
     page = db.execute('SELECT * FROM pages WHERE id=%s AND version_id=%s',
                       (data['pageId'], unit['version_id'])).fetchone()
+    established = established_text_identities(db, unit['version_id'])
+    if not text_only(data):
+        # Image jobs need the same named containers, but text-only correction
+        # requests and another image's coordinates are not their work scope.
+        return select(page, data, established, [])
     section = db.execute('SELECT section FROM review_document_pages WHERE page_id=%s', (page['id'],)).fetchone()
     page_ids = related_pages(page, data, section['section'] if section else None)
     # Related written pages from this captured article or reviewed guide section
@@ -86,12 +91,13 @@ def collect(db, unit):
         AND p.version_id=u.version_id AND p.id=ANY(%s::uuid[])
         ORDER BY u.completed_at DESC,u.ordinal DESC LIMIT 2''',
         (unit['version_id'], page_ids)).fetchall()
-    return select(page, data, established_text_identities(db, unit['version_id']), reviews, validations)
+    return select(page, data, established, reviews, validations)
 
 
 def attach(db, unit):
     data = unit['input']
-    if 'sourceInterpretationContext' in data or unit['kind'] != 'extract' or not text_only(data):
+    if ('sourceInterpretationContext' in data or unit['kind'] != 'extract' or not data.get('webEvidence')
+            or data.get('evidenceScope') not in ('text', 'image')):
         return unit
     # Serialize just this snapshot. No lock is retained during a provider call.
     db.execute('SELECT id FROM units WHERE id=%s FOR UPDATE', (unit['id'],))

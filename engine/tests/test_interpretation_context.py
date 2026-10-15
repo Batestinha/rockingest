@@ -78,6 +78,19 @@ class InterpretationContextTests(unittest.TestCase):
         self.assertNotIn('Earlier native review example.', reviewer.call_args.args[1])
         self.assertNotIn('EARLIER NATIVE INTERPRETATIONS', reviewer.call_args.args[1])
 
+    def test_image_extractor_gets_native_container_context_with_its_original_image(self):
+        page = constructed_page()
+        earlier = {'recipe': context.RECIPE, 'identities': [{'name': 'Earlier cited container'}],
+                   'reviewFindings': [], 'validationFindings': []}
+        unit = {'id': uid(), 'attempt': 0, 'input': {'evidenceScope': 'image', 'webEvidence': 'c'*64,
+                'sourceInterpretationContext': earlier}}
+        with patch('rockingest_engine.provider.invoke', return_value={'output': {'entities': []}}) as invoke:
+            semantics.request(unit, page, {})
+        self.assertIn('Earlier cited container', invoke.call_args.args[1])
+        self.assertIn('Extract image-supported facts only', invoke.call_args.args[1])
+        self.assertEqual(invoke.call_args.args[6], page['image_blob'])
+        self.assertIs(invoke.call_args.args[2], semantics.SCHEMA)
+
 
 class InterpretationContextPersistenceTests(unittest.TestCase):
     setUpClass = classmethod(test_engine.PersistenceTests.setUpClass.__func__)
@@ -195,3 +208,19 @@ class InterpretationContextPersistenceTests(unittest.TestCase):
         with connect() as db:
             self.assertEqual(db.execute('SELECT count(*) AS n FROM audit WHERE action=%s AND resource_id=%s',
                                        (context.ACTION, unit['id'])).fetchone()['n'], 1)
+
+    def test_image_jobs_share_containers_without_text_or_other_image_findings(self):
+        _, existing = self.ready_fact()
+        with connect() as db:
+            unit = self.fresh(db, existing)
+            self.native_review(db, unit, 'This written-entry job must remove image-derived claims.')
+            data = {**unit['input'], 'evidenceScope': 'image', 'visualBounds': dict(x=0, y=0, width=1, height=1)}
+            ident = add_unit(db, unit['version_id'], 'extract', uid(), data)
+            image = db.execute('SELECT * FROM units WHERE id=%s', (ident,)).fetchone()
+            self.native_review(db, image, 'Another image is missing a marking at specific coordinates.')
+            parent = known({'id': existing['page_id'], 'number': 1}, name='Moedinhas')
+            with patch('rockingest_engine.workflows.established_text_identities', return_value=[parent]):
+                result = context.attach(db, image)['input']['sourceInterpretationContext']
+            self.assertEqual(result['identities'][0]['name'], 'Moedinhas')
+            self.assertEqual(result['reviewFindings'], [])
+            self.assertEqual(result['validationFindings'], [])
