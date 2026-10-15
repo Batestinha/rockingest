@@ -150,6 +150,8 @@ map labels. Preserve the scope of an annotation along a pitch or section. Use an
 explicitly identified pitch when supported; otherwise explain its illustrated
 section in the fact note without inventing a pitch number or implying a complete
 overall route grade. Preserve combined grades and qualifications verbatim.
+Use field=grade and sourceField='' for a section grade, with its section scope in
+note. Do not invent a source_attribute heading such as 'illustrated section grade'.
 For evidence visible only in
 the TARGET IMAGE supply region={x,y,width,height}, normalized 0..1 against the WHOLE
 unrotated image (origin top left). Enclose the specific supporting feature, including
@@ -556,10 +558,13 @@ def request(unit, page, settings):
         repair += '\nHUMAN CORRECTION TO EVALUATE AGAINST SOURCE:\n' + data['feedback']
     if unit.get('error_code'):
         repair += '\nPREVIOUS CHECK FAILURE: ' + unit['error_code']
-    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, amend, use_amendment, route_offset
+    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, CHECKPOINT_RULES, amend, use_amendment, route_offset
     amendment = use_amendment(data, previous)
+    checkpoint = not data.get('overviewPolicy') and any(
+        data.get(key) for key in ('candidateBlob', 'recoveryRecipe', 'splitReason'))
     response = invoke('fact_correction' if repair or data.get('recoveryRecipe') else 'topo_extraction', RULES + (OVERVIEW_RULES if data.get('overviewPolicy') else '') + repair
-                  + (AMENDMENT_RULES if amendment else '') + '\n' + evidence_prompt(unit, page),
+                  + (AMENDMENT_RULES if amendment else '') + '\n' + evidence_prompt(unit, page)
+                  + (CHECKPOINT_RULES if checkpoint else ''),
                   AMENDMENT_SCHEMA if amendment else OVERVIEW_SCHEMA if data.get('overviewPolicy') else SCHEMA,
                   str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
                   route_offset=route_offset(data),

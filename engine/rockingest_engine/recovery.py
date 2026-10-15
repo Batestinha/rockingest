@@ -63,7 +63,7 @@ AMENDMENT_SCHEMA = obj({
 AMENDMENT_RULES = '''
 CORRECTION STRATEGY: amend the previous interpretation rather than reproducing it.
 Return only the requested amendment schema. Unmentioned entities and facts are
-preserved exactly. Address EVERY review issue relevant to TARGET EXCERPT.
+preserved exactly. Work through the review issues relevant to TARGET EXCERPT.
 For a missing attribute, use factEdits with the existing entity ref, no removals,
 and add the complete cited fact. removeIndexes uses zero-based indexes in that
 entity's previous facts array. Replace an incorrect fact by removing its index
@@ -74,6 +74,23 @@ removeEntityRefs only for unsupported or duplicate entities, repairing dependent
 parentRef links as needed. Do not both upsert and fact-edit the same ref.
 The complete amended graph will undergo evidence checks and independent semantic
 review. A successful amendment is not approval and cannot bypass either check.
+'''
+
+CHECKPOINT_RULES = '''
+BOUNDED RECOVERY CALL: return a useful, complete JSON result after a small batch
+of fixes; this call need not finish every finding. Interpret at most SIX new or
+changed attribute facts in this call, plus their necessary cited context entities
+and parent relationships. Prioritize explicit check failures and unresolved review
+findings. Keep every unchanged supported fact exactly; do not rewrite or delete
+sound evidence to meet this batch size. A systematic field-label correction may
+cover all affected facts if their values, citations and meaning stay unchanged.
+If no previous attribute facts exist, return a small coherent first batch with
+its complete cited parent chain. If using the full output schema, also retain all
+previous supported facts; the batch limit applies only to new interpretation.
+Return the completed work promptly instead of attempting to finish a dense region
+in one call. Remaining omissions will be found by independent review of the WHOLE
+target region and carried into the next correction. A partial candidate is not
+complete or ready for human review. Do not invent evidence to close a finding.
 '''
 
 

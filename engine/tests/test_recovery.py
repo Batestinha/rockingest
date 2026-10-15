@@ -445,17 +445,22 @@ class RecoveryPersistenceTests(unittest.TestCase):
                         attempt = db.execute('SELECT attempt,model,state FROM agent_attempts WHERE unit_id=%s', (child['id'],)).fetchone()
                         self.assertEqual(attempt, {'attempt': 0, 'model': 'fallback-fixture', 'state': 'succeeded'})
 
-    def test_targeted_amendment_reaches_independent_review_and_keeps_supported_facts(self):
+    def test_partial_amendments_survive_rejection_without_publishing_incomplete_work(self):
         source, fact = self.ready_fact()
         raw = test_engine.interpretation()
-        missing = dict(field='description', sourceField='', value='Moedinhas', pageNumber=1,
-                       quote='Moedinhas 7A+', region=None, uncertain=False, note='')
+        missing = dict(field='description', sourceField='', value='Sit start.', pageNumber=1,
+                       quote='Sit start.', region=None, uncertain=False, note='')
+        access = {**missing, 'field': 'access', 'value': 'Access by foot.', 'quote': 'Access by foot.'}
         amendment = {'removeEntityRefs': [], 'upsertEntities': [], 'factEdits': [
             {'ref': 'climb', 'removeIndexes': [], 'add': [missing]}]}
+        original_blob = blobs.put(canonical(raw))
         with connect() as db:
+            db.execute('UPDATE pages SET text=%s,web_evidence=NULL WHERE id=%s',
+                       ('Moedinhas 7A+. Sit start. Access by foot.', fact['page_id']))
             identifier = add_unit(db, fact['version_id'], 'correct', uid(), {
-                'pageId': str(fact['page_id']), 'candidateBlob': blobs.put(canonical(raw)),
-                'repairRound': 1, 'repairMode': 'rewrite', 'issues': ['Missing the cited description']})
+                'pageId': str(fact['page_id']), 'candidateBlob': original_blob,
+                'repairRound': 1, 'repairMode': 'rewrite',
+                'issues': ['Missing the cited description', 'Missing access']})
         with patch('rockingest_engine.provider.invoke', return_value={'output': amendment, 'provider': {'fixture': True}}) as invoke:
             workflows.attempt_unit(identifier, 0)
         self.assertEqual(invoke.call_args.kwargs['route_offset'], 0)
@@ -467,10 +472,35 @@ class RecoveryPersistenceTests(unittest.TestCase):
             self.assertEqual(candidate['entities'][0]['facts'], [*raw['entities'][0]['facts'], missing])
             self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (identifier,)).fetchone())
         with patch('rockingest_engine.semantics.review', return_value={
-                'output': {'accepted': True, 'issues': []}, 'provider': {'fixture': True}}):
+                'output': {'accepted': False, 'issues': ['Missing access']}, 'provider': {'fixture': True}}):
             workflows.attempt_unit(str(verification['id']), 0)
         with connect() as db:
-            self.assertIsNotNone(db.execute("SELECT id FROM facts WHERE unit_id=%s AND field='description' AND ready", (verification['id'],)).fetchone())
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (verification['id'],)).fetchone())
+            self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()['complete_at'])
+            correction = db.execute('SELECT * FROM units WHERE input_key=%s',
+                                    ('repair:'+str(verification['id']),)).fetchone()
+            self.assertEqual(correction['input']['candidateBlob'], verification['input']['candidateBlob'])
+            self.assertEqual([item['issue'] for item in correction['input']['reviewObligations']], ['Missing access'])
+        amendment['factEdits'][0]['add'] = [access]
+        with patch('rockingest_engine.provider.invoke', return_value={'output': amendment, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(str(correction['id']), 0)
+        with connect() as db:
+            final_check = db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s", (str(correction['id']),)).fetchone()
+            final_candidate = json.loads(blobs.read(final_check['input']['candidateBlob']))
+            self.assertEqual(final_candidate['entities'][0]['facts'], [*raw['entities'][0]['facts'], missing, access])
+            self.assertEqual(json.loads(blobs.read(original_blob)), raw)
+            self.assertEqual(json.loads(blobs.read(verification['input']['candidateBlob'])), candidate)
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (correction['id'],)).fetchone())
+        finding = final_check['input']['reviewObligations'][0]
+        with patch('rockingest_engine.semantics.review', return_value={
+                'output': {'accepted': True, 'issues': [], 'reviewedIssues': [
+                    {'id': finding['id'], 'status': 'resolved', 'reason': 'Both cited attributes are present.'}]},
+                'provider': {'fixture': True}}):
+            workflows.attempt_unit(str(final_check['id']), 0)
+        with connect() as db:
+            fields = db.execute("SELECT field FROM facts WHERE unit_id=%s AND ready AND field IN ('description','access') ORDER BY field",
+                                (final_check['id'],)).fetchall()
+            self.assertEqual([item['field'] for item in fields], ['access', 'description'])
 
     def test_child_receipts_keep_parent_source_incomplete_until_every_child_is_verified(self):
         source, fact = self.ready_fact()
