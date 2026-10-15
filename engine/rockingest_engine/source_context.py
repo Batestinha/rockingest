@@ -6,6 +6,8 @@ subject name, parent, attribute or approval on behalf of an agent or reviewer.
 from __future__ import annotations
 
 import json
+import re
+from collections import defaultdict
 from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
@@ -13,7 +15,7 @@ from psycopg.types.json import Jsonb
 from . import blobs, semantics
 from .db import add_unit, audit, digest, schedule_next
 
-RECIPE = 'captured-source-context-v1'
+RECIPE = 'captured-source-context-v2'
 
 # Materialization is intentional: only units owning live unreviewed facts can
 # need retirement. Do not compare every constructed page with the entire work
@@ -67,7 +69,52 @@ def snapshot(page):
     if page.get('web_evidence'):
         result.update(web_evidence={'manifestSha256': page['web_evidence']['manifestSha256']},
                       geometry={'layers': [{'text': semantics.evidence_text(page)}]})
+    if page.get('section') is not None:
+        result['guidebookSection'] = {key: page['section'][key] for key in ('path', 'role')}
     return result
+
+
+def guidebook_context_order(rows, page, section, ordinal):
+    """Retrieve named sections and their ancestors before nearby filler.
+
+    The independently reviewed outline is a retrieval index, not a substitute
+    for cited source text or an instruction to create entities. Keep every
+    matching path when a name occurs in several places so the native agents
+    can resolve the ambiguity from the original evidence.
+    """
+    by_path = defaultdict(list)
+    for row in rows:
+        if row['has_text'] and str(row['id']) != str(page['id']):
+            by_path[tuple(row['section']['path'])].append(row)
+    target_path = tuple(section['path'])
+    text = semantics.identity(semantics.evidence_text(page))
+    # An image-only section can still identify the location mentioned in an
+    # overview. Its containing sections supply the textual identity evidence.
+    all_paths = {tuple(row['section']['path']) for row in rows}
+    mentioned = [path for path in all_paths if path and len(path[-1].strip()) >= 3
+                 and re.search(r'(?<!\w)' + re.escape(semantics.identity(path[-1])) + r'(?!\w)', text)]
+    anchors = {}
+
+    def include(row):
+        anchors.setdefault(str(row['id']), len(anchors))
+
+    welcome = sorted((r for r in rows if r['has_text'] and r['section']['role'] == 'welcome'
+                      and str(r['id']) != str(page['id'])), key=lambda r: r['ordinal'])
+    for row in welcome[:2]:
+        include(row)
+    for path in [target_path, *sorted(set(mentioned))]:
+        for length in range(1, len(path) + 1):
+            for row in sorted(by_path.get(path[:length], []), key=lambda r: r['ordinal'])[:2]:
+                include(row)
+
+    def priority(row):
+        key = str(row['id'])
+        if key in anchors:
+            return 0, anchors[key], row['ordinal']
+        same = tuple(row['section']['path']) == target_path
+        return 1 if same else 2, abs(row['ordinal'] - ordinal), row['ordinal']
+
+    return sorted((r for r in rows if r['has_text'] and str(r['id']) != str(page['id'])), key=priority)
 
 
 def website_context(db, page):
@@ -79,16 +126,20 @@ def website_context(db, page):
     """
     document=db.execute('SELECT document_id,section,ordinal FROM review_document_pages WHERE page_id=%s',(page['id'],)).fetchone()
     if document:
-        pages=db.execute('''SELECT p.id,p.version_id,p.number,p.text,p.title,p.url,p.sha256,p.image_blob,
+        index=db.execute('''SELECT p.id,r.ordinal,r.section,length(trim(p.text))>0 AS has_text
+            FROM review_document_pages r JOIN pages p ON p.id=r.page_id
+            WHERE r.document_id=%s ORDER BY r.ordinal''', (document['document_id'],)).fetchall()
+        ordered=guidebook_context_order(index,page,document['section'],document['ordinal'])
+        pages=db.execute('''SELECT p.id,p.version_id,p.number,p.text,p.title,p.url,p.sha256,p.image_blob,r.section,
             jsonb_build_object('manifestSha256',p.web_evidence->>'manifestSha256') AS web_evidence,
             jsonb_build_object('layers',jsonb_build_array(jsonb_build_object('text',p.text))) AS geometry
             FROM review_document_pages r JOIN pages p ON p.id=r.page_id
-            WHERE r.document_id=%s AND p.id<>%s
-            ORDER BY CASE WHEN r.section->'path'=%s THEN 0 WHEN r.section->>'role'='welcome' THEN 1 ELSE 2 END,
-                     abs(r.ordinal-%s) LIMIT 80''',
-            (document['document_id'],page['id'],Jsonb(document['section']['path']),document['ordinal'])).fetchall()
+            WHERE r.document_id=%s AND p.id=ANY(%s::uuid[])''',
+            (document['document_id'],[str(r['id']) for r in ordered[:80]])).fetchall()
+        by_id={str(p['id']):p for p in pages}
         selected=[];budget=48000
-        for other in pages:
+        for row in ordered[:80]:
+            other=by_id[str(row['id'])]
             size=len(semantics.evidence_text(other))
             if size<=budget:selected.append(snapshot(other));budget-=size
         return selected

@@ -346,6 +346,42 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(repair['input']['issues'], ['The article heading is not a physical area.'])
             self.assertIsNone(db.execute('SELECT 1 FROM facts WHERE unit_id=%s', (child['id'],)).fetchone())
 
+    def test_geographic_context_upgrade_rechecks_held_facts_and_keeps_human_decisions(self):
+        from rockingest_engine import source_context
+        source, fact = self.ready_fact()
+        with connect() as db:
+            db.execute("UPDATE units SET input=jsonb_set(input,'{sourceContextRecipe}','\"captured-source-context-v1\"') WHERE id=%s",
+                       (fact['unit_id'],))
+            db.execute('UPDATE facts SET ready=false WHERE id=%s', (fact['id'],))
+            old = db.execute('SELECT * FROM units WHERE id=%s', (fact['unit_id'],)).fetchone()
+            name = db.execute("SELECT * FROM facts WHERE unit_id=%s AND field='name'", (fact['unit_id'],)).fetchone()
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                (uid(), uid(), name['id'], ACTOR, name['fact_sha256'], name['evidence_sha256'], Jsonb(name['value'])))
+            source_context.refresh(db)
+            source_context.refresh(db)
+            children = db.execute('SELECT * FROM units WHERE input_key=%s',
+                (f"context:{old['id']}:{source_context.RECIPE}",)).fetchall()
+            self.assertEqual(len(children), 1)
+            child = children[0]
+            self.assertEqual(child['kind'], 'verify')
+            self.assertIsNone(child['receipt'])
+            self.assertEqual(child['input']['sourceContextRecipe'], source_context.RECIPE)
+            self.assertEqual(child['input']['candidateBlob'], old['input']['candidateBlob'])
+            self.assertEqual(db.execute('SELECT ready,superseded FROM facts WHERE id=%s', (fact['id'],)).fetchone(),
+                             {'ready': False, 'superseded': True})
+            self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s', (name['id'],)).fetchone(), name)
+            self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s', (old['id'],)).fetchone(),
+                             {k: old[k] for k in ('input', 'receipt')})
+        with patch('rockingest_engine.semantics.review', return_value={'output': {
+                'accepted': False, 'issues': ['The overview skipped the containing area from the detailed section.']},
+                'provider': {'fixture': True}}):
+            workflows.attempt_unit(str(child['id']), 0)
+        with connect() as db:
+            repair = db.execute("SELECT * FROM units WHERE input_key=%s AND kind='correct'", ('repair:'+str(child['id']),)).fetchone()
+            self.assertIsNotNone(repair)
+            self.assertIsNone(db.execute('SELECT 1 FROM facts WHERE unit_id=%s', (child['id'],)).fetchone())
+
     def test_constructed_page_retires_disconnected_proposals_but_preserves_human_decisions(self):
         from rockingest_engine import source_context
         source, fact = self.ready_fact()

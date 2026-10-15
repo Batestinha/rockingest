@@ -443,10 +443,22 @@ def scope_visual_candidate(raw, page_number, bounds):
 def evidence_prompt(unit, page):
     data = unit['input']
     check_evidence_binding(data, page)
-    context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')}):\n{evidence_text(p)}" for p in data.get('context', []))
+    context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')})"
+        + ('\nREVIEWED GUIDEBOOK SECTION (retrieval context): ' + json.dumps(p['guidebookSection'], ensure_ascii=False)
+           if p.get('guidebookSection') is not None else '')
+        + f":\n{evidence_text(p)}" for p in data.get('context', []))
     return (f"TARGET PAGE {page['number']} ({page.get('title', '')})\n"
             f"FULL PAGE:\n{evidence_text(page)}\n\nTARGET EXCERPT (offset {data.get('offset', 0)}):\n{data.get('text', evidence_text(page))}\n\n{context}"
             + ('\nHTML HEADINGS AND TABLE ROWS (structure only; quotes still use FULL PAGE):\n' + data['structure'] if data.get('structure') else '')
+            + ('\nGEOGRAPHIC CONTEXT: Resolve overview mentions against the supplied detailed sections and their '
+               'containing area pages. Preserve the complete supported parent chain and reuse the same identity '
+               'as the detailed entry. Do not attach a sector directly to the site-wide area when the source '
+               'establishes an intermediate containing area. The reviewed guidebook paths help locate relevant '
+               'evidence; they are not quotations or authority to invent places. Cite the original page text for '
+               'each identity and check containment against that text and its heading context. Repeated names '
+               'in different sections are separate possibilities, not permission to merge them. The reviewer '
+               'must reject skipped supported parents or unresolved overview/detail identities.'
+               if any(p.get('guidebookSection') is not None for p in data.get('context', [])) else '')
             + ('\nGEOGRAPHIC IDENTITY CHECK: Independently distinguish a physical place from headings naming its '
                'attributes. A coordinates/latitude/longitude heading normally describes an existing place; it is not '
                'a second place. Check the entire page and context for the physical location owning those coordinates '
