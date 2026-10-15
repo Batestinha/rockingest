@@ -85,8 +85,13 @@ def schedule_next(db, version_id):
         add_unit(db, version_id, 'seal_source', 'original-v1', {})
     from .web_documents import prepare
     document_complete=prepare(db,version_id)
+    if document_complete is False and not db.execute('SELECT current FROM versions WHERE id=%s',(version_id,)).fetchone()['current']:
+        return  # A forward reconstruction has already scheduled its successor.
+    from .web_order import pending as order_pending
+    ordering=order_pending(db,version_id)
     for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document']),
                          ('extract', ['extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
+        if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
                          AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',

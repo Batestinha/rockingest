@@ -9,6 +9,21 @@ from .db import digest, stable_id
 SAFETY = {'access', 'closure', 'approach', 'parking', 'hazard', 'protection', 'bolts', 'parent'}
 
 
+def previous_identical(db, version):
+    # Identical source bytes do not make an obsolete guidebook layout reusable.
+    # In particular, automatic forward reconstruction must not reactivate the
+    # older completed version that triggered it.
+    from .web_documents import OUTLINE_RECIPE
+    return db.execute('''SELECT v.id FROM versions v WHERE source_id=%s AND number<%s AND sha256=%s
+        AND complete_at IS NOT NULL AND reused_version_id IS NULL
+        AND web_recipe IS NOT DISTINCT FROM %s
+        AND (web_recipe IS NULL OR (EXISTS(SELECT 1 FROM review_documents d WHERE d.version_id=v.id)
+            AND NOT EXISTS(SELECT 1 FROM review_documents d WHERE d.version_id=v.id
+                AND (NOT d.complete OR d.coverage->>'orderingRecipe' IS DISTINCT FROM %s))))
+        ORDER BY number DESC LIMIT 1''',
+        (version['source_id'],version['number'],version['sha256'],version['web_recipe'],OUTLINE_RECIPE)).fetchone()
+
+
 def identity(fact):
     return fact['citation'].get('locator', {}).get('subject', {}).get('path') or [fact['subject_kind'], fact['subject_name'].casefold()]
 

@@ -105,6 +105,23 @@ class InventoryTests(unittest.TestCase):
 
 
 class OutlineTests(unittest.TestCase):
+    def test_introductory_illustrations_keep_native_roles_and_stay_with_their_source(self):
+        groups=[{'key':'intro','role':'welcome','path':[],'url':'https://example.org/'},
+                {'key':'history','role':'general','path':[],'url':'https://example.org/anchors'},
+                {'key':'examples','role':'gallery','path':[],'url':'https://example.org/anchors'},
+                {'key':'access','role':'general','path':[],'url':'https://example.org/access'},
+                {'key':'climbs','role':'climbing','path':['Coast'],'url':'https://example.org/coast'},
+                {'key':'photos','role':'gallery','path':['Coast'],'url':'https://example.org/coast'},
+                {'key':'appendix','role':'gallery','path':[],'url':'https://example.org/gallery'}]
+        keys=['intro','history','access','climbs','photos','examples','appendix']
+        original={'groups':[{k:v for k,v in next(g for g in groups if g['key']==key).items() if k!='url'} for key in keys]}
+        self.assertTrue(web_documents.validate_outline(original,groups),'Detached illustrations cannot pass review')
+        ordered,issues=web_documents.order_outline(original,groups)
+        self.assertEqual(issues,[])
+        self.assertEqual([g['key'] for g in ordered['groups']],['intro','history','examples','access','climbs','photos','appendix'])
+        self.assertEqual({g['key']:g for g in ordered['groups']},{g['key']:g for g in original['groups']})
+        self.assertEqual(web_documents.order_outline(ordered,groups),(ordered,[]))
+
     def test_compiler_preserves_native_meaning_and_coverage_with_contiguous_chapters(self):
         groups=[
             {'key':'a-map','role':'climbing','path':['Coast','A']},

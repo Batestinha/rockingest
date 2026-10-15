@@ -37,7 +37,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.version_id=%s AND p.container_page_id IS NULL''',
         (version['id'],)).fetchone()
     capture = [unit for unit in units if unit['kind'] in ('page', 'capture')]
-    errors = [unit for unit in units if unit['error_code']]
+    errors = [unit for unit in units if unit['error_code'] and unit['error_code']!='guidebook_order_pending']
     pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')", (version['id'],)).fetchone()['n']
     awaiting_source = counts['pending'] if version['sha256'] is None else counts['unverified']
     counts['pending'] -= awaiting_source
@@ -79,6 +79,9 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         progress['verification']['total']=built if constructed else None
         if version['capture_closed'] and not constructed:
             activity=progress['activity']='Organizing and checking guidebook pages'
+        from .web_order import pending as order_pending
+        if order_pending(db,version['id']):
+            activity=progress['activity']='Checking guidebook page order'
         if processing_details:progress['website']={**book,'document':None}
     if processing_details:
         from .processing import details

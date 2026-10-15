@@ -24,7 +24,7 @@ CAPTURE_KINDS=['capture','asset','discover_web','seal_source']
 DOCUMENT_KINDS=['plan_web','verify_web_plan','outline_web','verify_web_outline','render_document']
 ROLES=['welcome','general','area','sector','climbing','gallery','other']
 ORGANIZATION_POLICY='shared-topo-context-v2'
-OUTLINE_RECIPE='geographic-outline-v2'
+OUTLINE_RECIPE='geographic-outline-v3'
 LAYOUT_RECIPE='contiguous-section-flow-v1'
 REFLOW_RECIPE='sparse-page-flow-v1'
 
@@ -268,6 +268,28 @@ def perform_plan(db,unit):
     return {**proof,'planBlob':blobs.put(canonical(plan)),'issues':issues,'provider':response['provider']}
 
 
+def front_attachments(plan, groups):
+    """Keep unscoped illustrations with their source's introductory material.
+
+    Roles and geography remain the native agents' choices. Capture provenance
+    supplies the relationship to the preceding introductory source group.
+    """
+    original={g['key']:(index,g) for index,g in enumerate(groups)}
+    anchors=defaultdict(list)
+    for group in plan['groups']:
+        index,source=original[group['key']]
+        if group['role'] in ('welcome','general') and source.get('url'):
+            anchors[source['url']].append((index,group['key']))
+    attached={}
+    for group in plan['groups']:
+        index,source=original[group['key']]
+        candidates=sorted(anchors.get(source.get('url'),[]))
+        if group['role'] not in ('gallery','other') or group['path'] or not candidates:continue
+        prior=[candidate for candidate in candidates if candidate[0]<index]
+        attached[group['key']]=(prior[-1] if prior else candidates[0])[1]
+    return attached
+
+
 def validate_outline(plan,groups, *, check_order=True):
     try:jsonschema.validate(plan,OUTLINE_SCHEMA)
     except jsonschema.ValidationError as error:return ['Invalid outline: '+error.message[:500]]
@@ -278,7 +300,10 @@ def validate_outline(plan,groups, *, check_order=True):
                 f'Missing ({len(missing)}): {json.dumps(missing)}; '
                 f'unknown or repeated ({len(extra)}): {json.dumps(extra)}.']
     issues=[]
-    ranks=[0 if g['role']=='welcome' else 1 if g['role']=='general' else 2 for g in plan['groups']]
+    attached=front_attachments(plan,groups)
+    roles={g['key']:g['role'] for g in plan['groups']}
+    ranks=[0 if roles[attached.get(g['key'],g['key'])]=='welcome' else
+           1 if roles[attached.get(g['key'],g['key'])]=='general' else 2 for g in plan['groups']]
     if check_order and ranks!=sorted(ranks):
         issues.append('Place welcome first, then general information, then geographic sections.')
     originals={g['key']:g for g in groups}
@@ -288,10 +313,16 @@ def validate_outline(plan,groups, *, check_order=True):
         if len(group['path'])>8 or any(not s.strip() for s in group['path']):
             issues.append('Invalid geographic hierarchy: '+group['key'])
     if not check_order:return issues
+    active=None
+    for group in plan['groups']:
+        if group['key'] in attached:
+            if attached[group['key']]!=active:
+                issues.append('Keep introductory illustrations and captions immediately after their related source group: '+group['key'])
+        else:active=group['key']
     closed=set();previous=[]
     for group in plan['groups']:
         # Front matter can mention a region without closing that later chapter.
-        if group['role'] in ('welcome','general'):continue
+        if group['role'] in ('welcome','general') or group['key'] in attached:continue
         path=[s.strip().casefold() for s in group['path']]
         for depth in range(1,len(previous)+1):
             if previous[:depth]!=path[:depth]:closed.add(tuple(previous[:depth]))
@@ -311,8 +342,10 @@ def order_outline(plan,groups):
     issues=validate_outline(plan,groups,check_order=False)
     if issues:return plan,issues
     def node():return {'groups':[], 'children':{}}
-    root=node();front={'welcome':[],'general':[]}
+    root=node();front={'welcome':[],'general':[]};attached=front_attachments(plan,groups);illustrations=defaultdict(list)
     for group in plan['groups']:
+        if group['key'] in attached:
+            illustrations[attached[group['key']]].append(group);continue
         if group['role'] in front:
             front[group['role']].append(group);continue
         branch=root
@@ -325,7 +358,9 @@ def order_outline(plan,groups):
         yield from (g for g in local if g['role']=='climbing')
         for child in branch['children'].values():yield from walk(child)
         yield from (g for g in local if g['role'] in ('gallery','other'))
-    ordered={'groups':[*front['welcome'],*front['general'],*walk(root)]}
+    introduction=[item for role in ('welcome','general') for group in front[role]
+                  for item in (group,*illustrations[group['key']])]
+    ordered={'groups':[*introduction,*walk(root)]}
     return ordered,validate_outline(ordered,groups)
 
 
@@ -341,7 +376,10 @@ Use headings and the website index context to unify geographic paths across sour
 Keep distinct subsections beneath the common parent of an indivisible shared topo; do not collapse
 their entries or guess narrower map ownership. Retain source-supported joint headings and uncertainty.
 Code will place welcome then general first, make each geographic branch contiguous, put introductions
-before details, and put supplemental photographs after the branch's climbing material. These mechanical
+before details, and put supplemental photographs after the branch's climbing material. Unscoped images
+and captions from a welcome/general source stay immediately after that source's introductory group;
+they illustrate its topic and must not be detached into a distant gallery. Their role remains unchanged.
+These mechanical
 ordering changes preserve your roles, paths, source groups and relative order of geographic siblings.
 Check meaning and source-supported geography; do not recategorize groups merely to implement sorting.
 Never translate names, invent geography, or treat overview summaries as individual climbs.
@@ -369,7 +407,8 @@ def perform_outline(db,unit):
         plan=json.loads(blobs.read(data['planBlob']));issues=validate_outline(plan,groups)
         if issues:return {**proof,'assessment':{'accepted':False,'issues':issues},'planBlob':data['planBlob']}
         response=invoke('topo_verification',prompt+'\nIndependently check the entire guidebook outline. Reject wrong '
-            'hierarchy, local information misclassified as site-wide, displaced introductions or detached maps. '
+            'hierarchy, local information misclassified as site-wide, displaced introductions, detached maps '
+            'or illustrations separated from the explanatory text and captions they accompany. '
             'Return accepted and precise actionable issues using group references.\nOUTLINE:\n'+for_agent(plan),
             REVIEW_SCHEMA,str(unit['id']),unit['attempt'],settings)
         assessment=response['output'];jsonschema.validate(assessment,REVIEW_SCHEMA)
@@ -437,7 +476,9 @@ def prepare(db,version_id):
     version=db.execute('SELECT * FROM versions WHERE id=%s',(version_id,)).fetchone()
     if version.get('web_recipe')!=RECIPE: return None
     completed=db.execute('SELECT complete FROM review_documents WHERE version_id=%s',(version_id,)).fetchall()
-    if completed and all(d['complete'] for d in completed):return schedule_interpretation(db,version_id)
+    if completed and all(d['complete'] for d in completed):
+        from .web_order import ensure
+        return schedule_interpretation(db,version_id) if ensure(db,version_id) else False
     pending=db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL LIMIT 1',
                        (version_id,CAPTURE_KINDS)).fetchone()
     if pending: return False
@@ -477,6 +518,7 @@ def prepare(db,version_id):
             revision=digest({'groups':groups,'layoutRecipe':LAYOUT_RECIPE});doc_id=stable_id(version_id,language,revision)
             outline=[{'path':g['path'],'role':g['role'],'blocks':[b['id'] for b in g['blocks']]} for g in groups]
             coverage={'expectedBlocks':[b['id'] for g in groups for b in g['blocks']],
+                      'orderingRecipe':accepted_outlines[language]['receipt'].get('outlineRecipe'),
                       'sourceDocuments':sum(c['language']==language for c in captures),
                       'capturedImagePlacements':sum(c['coverage']['imagePlacements'] for c in captures if c['language']==language),
                       'capturedTableRows':sum(c['coverage']['tableRows'] for c in captures if c['language']==language),
@@ -747,13 +789,15 @@ def recover_render(db,unit,code):
     return True
 
 
-def upgrade(db,source_id=None):
+def upgrade(db,source_id=None, *, rebuild_version=None, reason=None):
     """Forward migration: retain history, re-use originals, fence obsolete work."""
     from .db import uid
     rows=db.execute('''SELECT s.*,v.id AS version_id,v.number FROM sources s JOIN versions v ON v.source_id=s.id
-        WHERE s.kind='web' AND s.retired_at IS NULL AND v.current AND v.web_recipe IS DISTINCT FROM %s
+        WHERE s.kind='web' AND s.retired_at IS NULL AND v.current
+        AND (v.web_recipe IS DISTINCT FROM %s OR v.id=%s::uuid)
         AND (%s::uuid IS NULL OR s.id=%s)
-        ORDER BY s.created_at LIMIT 1 FOR UPDATE OF s,v SKIP LOCKED''',(RECIPE,source_id,source_id)).fetchall()
+        ORDER BY s.created_at LIMIT 1 FOR NO KEY UPDATE OF s,v SKIP LOCKED''',
+        (RECIPE,rebuild_version,source_id,source_id)).fetchall()
     for source in rows:
         root=website_root(source['url']) if source['scope']=='website' else source['url']
         aliases=list(dict.fromkeys([*source['url_aliases'],source['url']]))
@@ -787,6 +831,7 @@ def upgrade(db,source_id=None):
             add_unit(db,version_id,'discover_web',root,{'url':root,**({'reuseUnitId':reuse_id} if reuse_id else {})})
         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE version_id=%s AND receipt IS NULL',
                    (Jsonb({'supersededBySourceVersion':version_id}),source['version_id']))
-        audit(db,None,'source.guidebook_upgrade',source['id'],{'versionId':version_id,'previousVersionId':str(source['version_id']),'root':root,'recipe':RECIPE})
+        audit(db,None,'source.guidebook_upgrade',source['id'],{'versionId':version_id,'previousVersionId':str(source['version_id']),
+            'root':root,'recipe':RECIPE,**({'reason':reason} if reason else {})})
         from .db import schedule_next
         schedule_next(db,version_id)

@@ -322,6 +322,9 @@ def perform(unit, source, version):
             raise RuntimeError('provider_configuration_unavailable')
         if settings['paused']:
             raise RuntimeError('processing_paused')
+        from .web_order import pending as order_pending
+        with connect() as db:
+            if order_pending(db,unit['version_id']):raise capture.CaptureError('guidebook_order_pending',30)
         if data.get('webEvidence') and data.get('evidenceScope') == 'image':
             with connect() as db:
                 if db.execute('''SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL
@@ -628,9 +631,8 @@ def commit_result(db, unit, source, version, result):
     current = db.execute('SELECT capture_closed,sha256 FROM versions WHERE id=%s', (version_id,)).fetchone()
     if current['capture_closed']:
         latest = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
-        same = db.execute('''SELECT id FROM versions WHERE source_id=%s AND number<%s AND sha256=%s
-                             AND complete_at IS NOT NULL AND reused_version_id IS NULL ORDER BY number DESC LIMIT 1''',
-                          (source['id'], latest['number'], latest['sha256'])).fetchone()
+        from .versions import previous_identical
+        same = previous_identical(db,latest)
         if same:
             db.execute('UPDATE versions SET current=false,complete_at=now(),reused_version_id=%s WHERE id=%s', (same['id'], version_id))
             db.execute('UPDATE versions SET current=true WHERE id=%s', (same['id'],))
@@ -827,6 +829,8 @@ def maintain_once():
     with connect() as db:
         from .web_documents import upgrade
         upgrade(db)
+        from .web_order import maintain as maintain_order
+        maintain_order(db)
         from .source_context import refresh
         refresh(db)
         recover_interpretations(db)
