@@ -48,6 +48,9 @@ def use_amendment(data, previous):
     if previous is None or data.get('overviewPolicy') or any(
             issue.startswith('extraction_invalid_amendment') for issue in data.get('issues', [])):
         return False
+    refs=[entity['ref'] for entity in previous.get('entities',[])]
+    if len(refs)!=len(set(refs)):
+        return False  # A ref/index patch cannot identify which declaration to edit.
     return (data.get('repairMode') == 'amend' or citation_amendment(data)
             or (data.get('repairRound', 0) <= 1
                 and any(entity.get('facts') for entity in previous.get('entities', []))))
@@ -98,6 +101,8 @@ def amend(previous, patch):
     jsonschema.validate(patch, AMENDMENT_SCHEMA)
     result = copy.deepcopy(previous)
     entities = {item['ref']: item for item in result['entities']}
+    if len(entities)!=len(result['entities']):
+        raise ValueError('extraction_invalid_amendment_duplicate_base_reference')
     removed = patch['removeEntityRefs']
     replaced = [item['ref'] for item in patch['upsertEntities']]
     edits = {}

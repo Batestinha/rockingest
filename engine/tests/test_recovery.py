@@ -19,6 +19,28 @@ def constructed_page():
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_duplicate_base_references_require_full_native_correction_without_losing_declarations(self):
+        previous=test_engine.interpretation()
+        repeated=copy.deepcopy(previous['entities'][0])
+        repeated['citation']={'pageNumber':2,'quote':'Moedinhas 7A+'}
+        repeated['facts']=[]
+        previous['entities'].append(repeated)
+        saved=copy.deepcopy(previous)
+        unit={'id':uid(),'attempt':0,'input':{'candidateBlob':'a'*64,'repairMode':'amend',
+              'repairRound':1,'issues':['extraction_duplicate_reference']}}
+        with patch('rockingest_engine.blobs.read',return_value=canonical(previous)),patch(
+                'rockingest_engine.provider.invoke',return_value={
+                    'output':test_engine.interpretation(),'provider':{'fixture':True}}) as invoke:
+            result=semantics.request(unit,constructed_page(),{})
+        self.assertEqual(invoke.call_args.args[2],semantics.SCHEMA)
+        self.assertNotIn('amendmentBlob',result)
+        self.assertEqual(previous,saved)
+        with self.assertRaisesRegex(ValueError,'duplicate_base_reference'):
+            recovery.amend(previous,{'removeEntityRefs':[],'upsertEntities':[],'factEdits':[]})
+        self.assertEqual(previous,saved)
+        with self.assertRaisesRegex(ValueError,"extraction_duplicate_reference; repeated refs=.*climb"):
+            semantics.compile_graph(previous,constructed_page(),uid())
+
     def test_existing_timeout_children_use_configured_fallback_without_mutating_inputs(self):
         for extra, expected in (({}, 1), ({'modelOffset': 3}, 3),
                                 ({'repairRound': 2}, 2),
@@ -318,6 +340,21 @@ class RecoveryPersistenceTests(unittest.TestCase):
                 self.assertEqual([str(row['id']) for row in active], [expected])
                 db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s", (expected,))
 
+    def test_withheld_fact_repairs_precede_ordinary_recovery_without_starving_fresh_pages(self):
+        source,fact=self.ready_fact()
+        with connect() as db:
+            version=fact['version_id'];data={'pageId':str(fact['page_id'])}
+            ordinary=add_unit(db,version,'correct',uid(),data)
+            empty=add_unit(db,version,'correct',uid(),{**data,'targetIds':[]})
+            fresh=[add_unit(db,version,'extract',uid(),data) for _ in range(2)]
+            held=[add_unit(db,version,'correct',uid(),{**data,'targetIds':[uid()]}) for _ in range(3)]
+            verify=add_unit(db,version,'verify',uid(),data)
+            for expected in (verify,held[0],held[1],fresh[0],held[2],ordinary,fresh[1],empty):
+                schedule_next(db,version)
+                rows=db.execute('SELECT id FROM units WHERE version_id=%s AND receipt IS NULL AND workflow_id IS NOT NULL',(version,)).fetchall()
+                self.assertEqual([str(row['id']) for row in rows],[expected])
+                db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s",(expected,))
+
     def test_new_subdivisions_cannot_reset_fairness_and_starve_fresh_pages(self):
         source, fact = self.ready_fact()
         version = fact['version_id']
@@ -354,7 +391,7 @@ class RecoveryPersistenceTests(unittest.TestCase):
             for _ in range(2):
                 prior = add_unit(db, version, 'correct', uid(), {**data, 'repairRound': 0})
                 db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s", (prior,))
-            repair = add_unit(db, version, 'correct', uid(), {**data, 'repairRound': 8})
+            repair = add_unit(db, version, 'correct', uid(), {**data, 'repairRound': 8,'targetIds':[str(fact['id'])]})
             image = add_unit(db, version, 'extract', uid(), {**data, 'evidenceScope': 'image', 'webEvidence': {}})
             written = add_unit(db, version, 'extract', uid(), {**data, 'evidenceScope': 'text'})
             verification = add_unit(db, version, 'verify', uid(), data)

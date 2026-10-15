@@ -124,7 +124,8 @@ def schedule_next(db, version_id):
                             ORDER BY CASE WHEN kind IN ('locate','image_regions','verify','verify_web_plan','verify_web_outline') THEN 0
                                 WHEN %s AND kind IN ('extract','transcribe')
                                     AND NOT (input ?| ARRAY['candidateBlob','splitReason','textScope']) THEN 1
-                                WHEN kind='correct' AND input_key LIKE 'recovery:%%' THEN 2
+                                WHEN kind='correct' AND (input_key LIKE 'recovery:%%'
+                                    OR (jsonb_typeof(input->'targetIds')='array' AND input->'targetIds'<>'[]'::jsonb)) THEN 2
                                 WHEN kind IN ('plan_web','outline_web') AND input ? 'issues'
                                     AND coalesce((input->>'round')::int,0)<3 THEN 3
                                 WHEN kind='correct' OR input ? 'overviewPolicy' OR input ? 'textScope'

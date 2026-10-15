@@ -268,8 +268,14 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
         raise ValueError('extraction_output_too_large')
     pages = {p['number']: p for p in [*context, page]}
     items = {e['ref']: e for e in raw['entities']}
-    if len(items) != len(raw['entities']) or any(not key for key in items):
-        raise ValueError('extraction_duplicate_reference')
+    if len(items) != len(raw['entities']):
+        from collections import Counter
+        repeated=[ref for ref,n in Counter(e['ref'] for e in raw['entities']).items() if n>1]
+        raise ValueError(f'extraction_duplicate_reference; repeated refs={repeated!r}. '
+            'Use one declaration per ref, retaining all supported facts and the appropriate source citation. '
+            'Distinct subjects require distinct refs; do not silently discard a declaration.')
+    if any(not key for key in items):
+        raise ValueError('extraction_duplicate_reference; an entity ref is empty')
     entities, visiting = {}, set()
 
     def resolve(ref):
