@@ -470,6 +470,7 @@ def scope_visual_candidate(raw, page_number, bounds):
 def evidence_prompt(unit, page):
     from .review_feedback import prompt as feedback_prompt
     data = unit['input']
+    detail = visual_arguments(unit, page)
     check_evidence_binding(data, page)
     context = '\n\n'.join(f"CONTEXT PAGE {p['number']} ({p.get('title', '')})"
         + ('\nREVIEWED GUIDEBOOK SECTION (retrieval context): ' + json.dumps(p['guidebookSection'], ensure_ascii=False)
@@ -511,12 +512,15 @@ def evidence_prompt(unit, page):
                'target. Do not require this child to reproduce passages wholly outside its excerpt: sibling work owns '
                'them. Review coverage against this excerpt only, even if earlier issues concerned the larger parent.'
                if data.get('textScope') else '')
-            + ('\nThe FIRST attachment is the whole source page. The SECOND is a magnified crop of TARGET VISUAL REGION '
-               'to help read small labels. All output regions still use normalized coordinates of the FIRST, whole-page image. '
+            + ('\nThe FIRST attachment is the whole source page. The SECOND is a magnified crop with context around TARGET VISUAL REGION. '
+               'DETAIL ATTACHMENT REGION in whole-page coordinates: ' + json.dumps(detail['image_region']) + '. '
+               'Use the margin to read complete annotations crossing the work boundary and trace their owning lines; '
+               'it adds no coverage targets. Only feature centres in TARGET VISUAL REGION belong to this work. '
+               'All output regions still use normalized coordinates of the FIRST, whole-page image. '
                'Give each numbered marking its own region; do not reuse a whole-boulder box for every climb.' if data.get('visualDetail') else '')
             + ('\nThe detail attachment reads pixels from the captured original image before review-page resizing. '
-               'It covers exactly TARGET VISUAL REGION in the FIRST attachment; all output coordinates still refer '
-               'to that first, whole-page image.' if visual_arguments(unit, page).get('image_detail') else '')
+               'It covers DETAIL ATTACHMENT REGION in the FIRST attachment; all output coordinates still refer '
+               'to that first, whole-page image.' if detail.get('image_detail') else '')
             + ('\nThis unit covers the written webpage entries only. Use the constructed page layout for context. '
                'Embedded image features have separate visual work; do not extract them in this text unit.' if data.get('evidenceScope')=='text' else '')
             + ('\nThis image belongs to the supplied constructed webpage. Resolve its marks using that page’s headings, '
@@ -538,8 +542,8 @@ def evidence_prompt(unit, page):
 def visual_arguments(unit, page):
     if not unit['input'].get('visualDetail'):
         return {}
-    from .web_images import detail_reference
-    bounds = unit['input']['visualBounds']
+    from .web_images import detail_reference, detail_context_region
+    bounds = detail_context_region(page, unit['input']['visualBounds'])
     original = detail_reference(page, bounds)
     return {'image_region': bounds, **({'image_detail': original} if original else {})}
 

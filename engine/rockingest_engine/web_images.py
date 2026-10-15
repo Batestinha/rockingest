@@ -83,6 +83,31 @@ def detail_reference(page, region):
     return None
 
 
+def detail_context_region(page, region):
+    """Keep a legible margin around the work boundary without changing ownership.
+
+    A printed label can be owned by this region while its edges cross into the
+    next one. Keep its surrounding pixels in the detail attachment. Stay within
+    the same original asset when available, so padding does not force a return
+    to the smaller rendered-page pixels or mix in a neighbouring illustration.
+    """
+    canvas = dict(x=0, y=0, width=1, height=1)
+    reference = detail_reference(page, region)
+    if reference:
+        canvas = next(image['boundingBox'] for image in page['web_evidence']['imageRegions']
+                      if image['url'] == reference['url'] and all(
+                          image['boundingBox'][axis] - 1e-7 <= region[axis]
+                          and region[axis] + region[size] <= image['boundingBox'][axis] + image['boundingBox'][size] + 1e-7
+                          for axis, size in (('x', 'width'), ('y', 'height'))))
+    result = {}
+    for axis, size in (('x', 'width'), ('y', 'height')):
+        margin = max(.01, region[size] * .2)
+        start = max(canvas[axis], region[axis] - margin)
+        end = min(canvas[axis] + canvas[size], region[axis] + region[size] + margin)
+        result.update({axis: start, size: end - start})
+    return result
+
+
 def select_images(root, url):
     """Normalize a derived DOM, retaining each original reference and its selector.
 

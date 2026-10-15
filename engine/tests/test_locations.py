@@ -55,7 +55,7 @@ class LocationTests(unittest.TestCase):
 
     def test_website_detail_reads_original_pixels_and_preserves_review_coordinates(self):
         from rockingest_engine.provider import evidence_images
-        from rockingest_engine.web_images import detail_reference
+        from rockingest_engine.web_images import detail_reference, detail_context_region
         from rockingest_engine.semantics import visual_arguments
         original=Image.new('RGB',(4800,2400),'red')
         original.paste('blue',(2400,1200,4800,2400))
@@ -70,7 +70,12 @@ class LocationTests(unittest.TestCase):
         reference=detail_reference(page,region)
         self.assertEqual(reference['blob'],source)
         self.assertEqual(reference['pageRegion'],region)
-        self.assertEqual(reference,visual_arguments({'input':{'visualDetail':True,'visualBounds':region}},page)['image_detail'])
+        args=visual_arguments({'input':{'visualDetail':True,'visualBounds':region}},page)
+        padded=detail_context_region(page,region)
+        self.assertEqual(detail_reference(page,padded),args['image_detail'])
+        self.assertEqual(args['image_region'],padded)
+        self.assertAlmostEqual(padded['x']+padded['width'],placement['x']+placement['width'])
+        self.assertAlmostEqual(padded['y']+padded['height'],placement['y']+placement['height'])
         for key,expected in dict(x=.5,y=.5,width=.5,height=.5).items():
             self.assertAlmostEqual(reference['sourceRegion'][key],expected)
         with tempfile.TemporaryDirectory() as root:
@@ -81,6 +86,35 @@ class LocationTests(unittest.TestCase):
                 self.assertEqual(image.getpixel((1200,600)),(0,0,255))
         self.assertIsNone(detail_reference(page,dict(x=.05,y=.2,width=.9,height=.5)))
         self.assertIsNone(detail_reference({'web_evidence':{'assets':[],'imageRegions':page['web_evidence']['imageRegions']}},region))
+
+    def test_detail_margin_retains_pixels_across_work_boundary_without_moving_scope(self):
+        from rockingest_engine.provider import evidence_images
+        from rockingest_engine.semantics import visual_arguments, scope_visual_candidate
+        original=Image.new('RGB',(1000,1000),'white')
+        # A label centred inside the left tile crosses its right boundary.
+        original.paste('red',(480,400,510,430))
+        raw=io.BytesIO();original.save(raw,format='PNG');sha=blobs.put(raw.getvalue())
+        bounds=dict(x=0,y=0,width=.5,height=1)
+        page={'image_blob':sha}
+        args=visual_arguments({'input':{'visualDetail':True,'visualBounds':bounds}},page)
+        self.assertEqual(bounds,dict(x=0,y=0,width=.5,height=1))
+        self.assertGreater(args['image_region']['width'],.51)
+        self.assertEqual(args['image_region']['x'],0)
+        self.assertEqual(args['image_region']['height'],1)
+        with tempfile.TemporaryDirectory() as root:
+            _,detail=evidence_images(Path(root),sha,args['image_region'])
+            with Image.open(detail) as image:
+                scale=image.width/(args['image_region']['width']*1000)
+                self.assertEqual(image.getpixel((round(507*scale),round(415*scale))),(255,0,0))
+        attribute=dict(field='topo_line',sourceField='',value='1',pageNumber=1,
+                       quote='1',uncertain=False,note='')
+        candidate={'entities':[{'ref':'route','kind':'route','name':'Climb','label':'1',
+            'parentRef':None,'citation':{'pageNumber':1,'quote':'Climb 1'},'facts':[
+            {**attribute,'region':dict(x=.48,y=.4,width=.03,height=.03)},
+            {**attribute,'region':dict(x=.55,y=.4,width=.03,height=.03)}]}]}
+        scoped,removed=scope_visual_candidate(candidate,1,bounds)
+        self.assertEqual(removed,1,'Margin features remain owned by sibling work')
+        self.assertEqual(scoped['entities'][0]['facts'],candidate['entities'][0]['facts'][:1])
 
     def test_original_image_detail_obeys_the_orientation_used_by_the_browser(self):
         from rockingest_engine.provider import evidence_images

@@ -2,7 +2,7 @@
 from .db import add_unit, audit, schedule_next
 from .image_scope import EDITABLE
 
-RECIPE = 'visual-feature-coverage-v1'
+RECIPE = 'visual-feature-coverage-v2'
 CATEGORIES = ('markings', 'printedAttributes', 'relationships')
 RULES = '''
 Audit the whole TARGET VISUAL REGION, not only the candidate's selected boxes.
@@ -41,10 +41,20 @@ def validate(assessment):
 
 # Finished sources retain their existing qualification. In-progress sources
 # must close old visual checks under the current contract before completion.
+# V1 already checked every category. Recheck those receipts only when an active
+# evidence box crossed the old detail crop, now supplied with reading context.
 ELIGIBLE = '''v.current AND v.complete_at IS NULL AND s.retired_at IS NULL
     AND u.kind='verify' AND u.input ? 'visualBounds' AND u.input ? 'candidateBlob'
     AND u.receipt->'assessment'->>'accepted'='true'
     AND u.receipt->>'visualCoverageRecipe' IS DISTINCT FROM %s
+    AND (u.receipt->>'visualCoverageRecipe' IS DISTINCT FROM 'visual-feature-coverage-v1'
+        OR EXISTS(SELECT 1 FROM facts f WHERE f.unit_id=u.id AND NOT f.superseded AND NOT f.removed AND (
+            (f.citation#>>'{locator,region,x}')::float < (u.input#>>'{visualBounds,x}')::float - 1e-7
+            OR (f.citation#>>'{locator,region,y}')::float < (u.input#>>'{visualBounds,y}')::float - 1e-7
+            OR (f.citation#>>'{locator,region,x}')::float + (f.citation#>>'{locator,region,width}')::float
+                > (u.input#>>'{visualBounds,x}')::float + (u.input#>>'{visualBounds,width}')::float + 1e-7
+            OR (f.citation#>>'{locator,region,y}')::float + (f.citation#>>'{locator,region,height}')::float
+                > (u.input#>>'{visualBounds,y}')::float + (u.input#>>'{visualBounds,height}')::float + 1e-7)))
     AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.action='evidence.visual_coverage_check'
         AND a.resource_id=u.id AND a.details->>'recipe'=%s)'''
 
@@ -83,7 +93,7 @@ def schedule(db):
             AND NOT f.superseded AND NOT f.removed AND '''+EDITABLE,(unit['id'],)).fetchall()]
         data = {k:v for k,v in unit['input'].items() if k not in (
             'issues','reviewObligations','reviewFeedbackRecipe','identityAnchors','identityReviewRecipe','identityConflicts')}
-        data.update(visualCoverageCheck=RECIPE,targetIds=targets,repairRound=0,
+        data.update(visualCoverageCheck=RECIPE,visualDetail=True,targetIds=targets,repairRound=0,
                     repairCandidates=[],repairIssueHashes=[])
         from .identity_feedback import attach
         data = attach(db,unit['version_id'],data)
