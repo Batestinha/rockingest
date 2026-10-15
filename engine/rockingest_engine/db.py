@@ -68,6 +68,20 @@ def add_unit(db, version_id, kind, key, data):
     return unit_id
 
 
+def fresh_extraction_due(db, version_id):
+    """Give fresh evidence a turn after two completed recovery turns.
+
+    Use durable completions, not repairRound: subdivision resets that counter
+    and otherwise lets one difficult page monopolize the source indefinitely.
+    Verification does not consume or reset a turn; it still runs immediately.
+    """
+    return db.execute('''SELECT count(*)=2 AND bool_and(recovering) AS due FROM (
+        SELECT kind='correct' OR input ?| ARRAY['candidateBlob','splitReason','textScope'] AS recovering
+        FROM units WHERE version_id=%s AND kind IN ('extract','correct','transcribe')
+            AND receipt IS NOT NULL AND completed_at IS NOT NULL
+        ORDER BY completed_at DESC,ordinal DESC LIMIT 2) recent''', (version_id,)).fetchone()['due']
+
+
 def schedule_next(db, version_id):
     # A source contributes at most one eligible unit to each resource queue.
     # The next unit joins its tail after the previous receipt has committed.
@@ -97,6 +111,7 @@ def schedule_next(db, version_id):
                          AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',
                       (version_id, kinds)).fetchone():
             continue
+        fresh_due = queue == 'extract' and fresh_extraction_due(db, version_id)
         row = db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind=ANY(%s)
                             AND receipt IS NULL AND workflow_id IS NULL
                             AND (input->>'evidenceScope' IS DISTINCT FROM 'image' OR NOT (input ? 'webEvidence') OR NOT EXISTS(
@@ -107,12 +122,15 @@ def schedule_next(db, version_id):
                                 SELECT 1 FROM jsonb_array_elements(input->'assets') asset
                                 JOIN units component ON component.id=(asset->>'unitId')::uuid WHERE component.receipt IS NULL))
                             ORDER BY CASE WHEN kind IN ('locate','image_regions','verify','verify_web_plan','verify_web_outline') THEN 0
-                                WHEN kind='correct' AND input_key LIKE 'recovery:%%' THEN 0
-                                WHEN kind='correct' AND coalesce((input->>'repairRound')::int,0)>=3 THEN 3
+                                WHEN %s AND kind IN ('extract','transcribe')
+                                    AND NOT (input ?| ARRAY['candidateBlob','splitReason','textScope']) THEN 1
+                                WHEN kind='correct' AND input_key LIKE 'recovery:%%' THEN 2
                                 WHEN kind IN ('plan_web','outline_web') AND input ? 'issues'
-                                    AND coalesce((input->>'round')::int,0)<3 THEN 1
-                                WHEN kind='correct' OR input ? 'overviewPolicy' OR input ? 'textScope' THEN 1
-                                WHEN input->>'evidenceScope'='photo' THEN 2 ELSE 3 END,ordinal LIMIT 1''', (version_id, kinds)).fetchone()
+                                    AND coalesce((input->>'round')::int,0)<3 THEN 3
+                                WHEN kind='correct' OR input ? 'overviewPolicy' OR input ? 'textScope'
+                                    OR input ? 'splitReason' THEN 3
+                                WHEN input->>'evidenceScope'='photo' THEN 4 ELSE 5 END,ordinal LIMIT 1''',
+                         (version_id, kinds, fresh_due)).fetchone()
         if row:
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))

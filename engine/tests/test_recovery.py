@@ -251,7 +251,7 @@ class RecoveryPersistenceTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (verification['id'],)).fetchone())
             self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()['complete_at'])
 
-    def test_recovery_gets_a_prompt_turn_and_repeated_failure_cannot_starve_fresh_work(self):
+    def test_recovery_and_fresh_work_both_get_bounded_turns(self):
         source, fact = self.ready_fact()
         with connect() as db:
             data = {'pageId': str(fact['page_id'])}
@@ -259,11 +259,62 @@ class RecoveryPersistenceTests(unittest.TestCase):
             repeated = add_unit(db, fact['version_id'], 'correct', uid(), {**data, 'repairRound': 6})
             scoped = add_unit(db, fact['version_id'], 'extract', uid(), {**data, 'textScope': {'start': 0, 'end': 10}})
             adopted = add_unit(db, fact['version_id'], 'correct', 'recovery:'+uid(), {**data, 'repairRound': 9})
-            for expected in (adopted, scoped, fresh, repeated):
+            for expected in (adopted, repeated, fresh, scoped):
                 schedule_next(db, fact['version_id'])
                 active = db.execute('SELECT id FROM units WHERE version_id=%s AND receipt IS NULL AND workflow_id IS NOT NULL', (fact['version_id'],)).fetchall()
                 self.assertEqual([str(row['id']) for row in active], [expected])
-                db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (expected,))
+                db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s", (expected,))
+
+    def test_new_subdivisions_cannot_reset_fairness_and_starve_fresh_pages(self):
+        source, fact = self.ready_fact()
+        version = fact['version_id']
+        recovery_data = {'pageId': str(fact['page_id']), 'repairRound': 0,
+                         'visualDepth': 4, 'splitReason': 'interpretation_not_verified'}
+        with connect() as db:
+            fresh = [add_unit(db, version, 'extract', uid(), {'pageId': uid()}) for _ in range(2)]
+            for _ in range(3):
+                add_unit(db, version, 'correct', uid(), recovery_data)
+        dispatched = []
+        for _ in range(6):
+            # Reconnect between turns: arbitration must survive worker restarts.
+            with connect() as db:
+                schedule_next(db, version)
+                rows = db.execute('''SELECT id,kind FROM units WHERE version_id=%s
+                    AND receipt IS NULL AND workflow_id IS NOT NULL''', (version,)).fetchall()
+                self.assertEqual(len(rows), 1)
+                row = rows[0]
+                dispatched.append(str(row['id']))
+                db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s", (row['id'],))
+                if row['kind'] == 'correct':
+                    # A continually growing tree of fresh round-zero repairs
+                    # reproduces the live dense-topo starvation condition.
+                    add_unit(db, version, 'correct', uid(), recovery_data)
+                self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (version,)).fetchone()['complete_at'])
+        self.assertEqual([dispatched[2], dispatched[5]], fresh)
+        self.assertTrue(all(dispatched[i] not in fresh for i in (0, 1, 3, 4)))
+
+    def test_fresh_turn_preserves_verification_and_written_evidence_dependencies(self):
+        source, fact = self.ready_fact()
+        version = fact['version_id']
+        data = {'pageId': str(fact['page_id'])}
+        with connect() as db:
+            for _ in range(2):
+                prior = add_unit(db, version, 'correct', uid(), {**data, 'repairRound': 0})
+                db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s", (prior,))
+            repair = add_unit(db, version, 'correct', uid(), {**data, 'repairRound': 8})
+            image = add_unit(db, version, 'extract', uid(), {**data, 'evidenceScope': 'image', 'webEvidence': {}})
+            written = add_unit(db, version, 'extract', uid(), {**data, 'evidenceScope': 'text'})
+            verification = add_unit(db, version, 'verify', uid(), data)
+            for expected in (verification, written, repair, image):
+                schedule_next(db, version)
+                rows = db.execute('''SELECT id FROM units WHERE version_id=%s
+                    AND receipt IS NULL AND workflow_id IS NOT NULL''', (version,)).fetchall()
+                self.assertEqual([str(row['id']) for row in rows], [expected])
+                # Calling arbitration again cannot claim a second queue slot.
+                schedule_next(db, version)
+                self.assertEqual(db.execute('''SELECT count(*) n FROM units WHERE version_id=%s
+                    AND receipt IS NULL AND workflow_id IS NOT NULL''', (version,)).fetchone()['n'], 1)
+                db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s", (expected,))
 
     def test_quote_recovery_avoids_another_model_rewrite_but_still_requires_review(self):
         source, fact = self.ready_fact()
