@@ -100,20 +100,27 @@ def amend(previous, patch):
     entities = {item['ref']: item for item in result['entities']}
     removed = patch['removeEntityRefs']
     replaced = [item['ref'] for item in patch['upsertEntities']]
-    edited = [item['ref'] for item in patch['factEdits']]
-    refs = removed + replaced + edited
-    if len(refs) != len(set(refs)) or any(ref not in entities for ref in removed + edited):
+    edits = {}
+    for edit in patch['factEdits']:
+        group = edits.setdefault(edit['ref'], {'removeIndexes': [], 'add': []})
+        group['removeIndexes'].extend(edit['removeIndexes'])
+        group['add'].extend(edit['add'])
+    refs = removed + replaced
+    if (len(refs) != len(set(refs)) or set(refs).intersection(edits)
+            or any(ref not in entities for ref in [*removed, *edits])):
         raise ValueError('extraction_invalid_amendment_reference')
     for ref in removed:
         del entities[ref]
     for item in patch['upsertEntities']:
         entities[item['ref']] = copy.deepcopy(item)
-    for edit in patch['factEdits']:
-        facts = entities[edit['ref']]['facts']
+    # Every index refers to the previous facts array, including when the agent
+    # emits several edits for one subject. Never shift indexes between edits.
+    for ref, edit in edits.items():
+        facts = entities[ref]['facts']
         indexes = edit['removeIndexes']
         if len(indexes) != len(set(indexes)) or any(i >= len(facts) for i in indexes):
             raise ValueError('extraction_invalid_amendment_index')
-        entities[edit['ref']]['facts'] = [fact for i, fact in enumerate(facts) if i not in indexes] + copy.deepcopy(edit['add'])
+        entities[ref]['facts'] = [fact for i, fact in enumerate(facts) if i not in indexes] + copy.deepcopy(edit['add'])
     result['entities'] = list(entities.values())
     return result
 

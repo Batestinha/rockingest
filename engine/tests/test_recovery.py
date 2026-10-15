@@ -163,6 +163,42 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid_amendment_reference'):
             recovery.amend(previous, amendment)
 
+    def test_separate_edits_use_original_indexes_and_preserve_all_native_additions(self):
+        previous = test_engine.interpretation()
+        template = {**previous['entities'][0]['facts'][0], 'region': None}
+        original = [{**template, 'value': value} for value in ('old zero', 'old one', 'retained')]
+        first, second = ({**template, 'value': value} for value in ('first addition', 'second addition'))
+        previous['entities'][0]['facts'] = original
+        amendment = {'removeEntityRefs': [], 'upsertEntities': [], 'factEdits': [
+            {'ref': 'climb', 'removeIndexes': [0], 'add': [first]},
+            {'ref': 'climb', 'removeIndexes': [1], 'add': [second]}]}
+        saved_previous, saved_amendment = copy.deepcopy(previous), copy.deepcopy(amendment)
+        result = recovery.amend(previous, amendment)
+        self.assertEqual(result['entities'][0]['facts'], [original[2], first, second])
+        self.assertEqual(previous, saved_previous)
+        self.assertEqual(amendment, saved_amendment)
+
+    def test_separate_edits_reject_overlapping_removals_and_conflicting_entity_operations(self):
+        previous = test_engine.interpretation()
+        for entity in previous['entities']:
+            entity['citation']['region'] = None
+            for fact in entity['facts']:
+                fact['region'] = None
+        edits = [{'ref': 'climb', 'removeIndexes': [0], 'add': []},
+                 {'ref': 'climb', 'removeIndexes': [0], 'add': []}]
+        with self.assertRaisesRegex(ValueError, 'invalid_amendment_index'):
+            recovery.amend(previous, {'removeEntityRefs': [], 'upsertEntities': [], 'factEdits': edits})
+        for removed, replaced, fact_edits in (
+                (['climb'], [], edits[:1]),
+                ([], previous['entities'], edits[:1]),
+                (['climb', 'climb'], [], []),
+                ([], previous['entities'] * 2, []),
+                (['climb'], previous['entities'], [])):
+            with self.subTest(removed=removed, replaced=bool(replaced), edited=bool(fact_edits)):
+                with self.assertRaisesRegex(ValueError, 'invalid_amendment_reference'):
+                    recovery.amend(previous, {'removeEntityRefs': removed, 'upsertEntities': replaced,
+                                              'factEdits': fact_edits})
+
     def test_text_subdivision_preserves_every_character_and_context(self):
         full = 'Heading\n' + 'History and hazards belong to this area.\n'*90
         data = {'text': full[100:2500], 'offset': 100, 'fullText': full, 'context': [{'number': 2}],
@@ -569,6 +605,38 @@ class RecoveryPersistenceTests(unittest.TestCase):
             fields = db.execute("SELECT field FROM facts WHERE unit_id=%s AND ready AND field IN ('description','access') ORDER BY field",
                                 (final_check['id'],)).fetchall()
             self.assertEqual([item['field'] for item in fields], ['access', 'description'])
+
+    def test_separate_subject_edits_still_require_independent_review(self):
+        _, fact = self.ready_fact()
+        raw = test_engine.interpretation()
+        description = dict(field='description', sourceField='', value='Sit start.', pageNumber=1,
+                           quote='Sit start.', region=None, uncertain=False, note='')
+        access = {**description, 'field': 'access', 'value': 'Access by foot.', 'quote': 'Access by foot.'}
+        amendment = {'removeEntityRefs': [], 'upsertEntities': [], 'factEdits': [
+            {'ref': 'climb', 'removeIndexes': [], 'add': [description]},
+            {'ref': 'climb', 'removeIndexes': [], 'add': [access]}]}
+        original_blob = blobs.put(canonical(raw))
+        with connect() as db:
+            db.execute('UPDATE pages SET text=%s,web_evidence=NULL WHERE id=%s',
+                       ('Moedinhas 7A+. Sit start. Access by foot. Hazard: falling rocks.', fact['page_id']))
+            identifier = add_unit(db, fact['version_id'], 'correct', uid(), {
+                'pageId': str(fact['page_id']), 'candidateBlob': original_blob, 'repairRound': 1,
+                'issues': ['Missing description, access and hazard']})
+        with patch('rockingest_engine.provider.invoke', return_value={'output': amendment, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(identifier, 0)
+        with connect() as db:
+            review = db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s", (identifier,)).fetchone()
+            candidate = json.loads(blobs.read(review['input']['candidateBlob']))
+            self.assertEqual(candidate['entities'][0]['facts'], [*raw['entities'][0]['facts'], description, access])
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (identifier,)).fetchone())
+        with patch('rockingest_engine.semantics.review', return_value={
+                'output': {'accepted': False, 'issues': ['Missing falling-rock hazard']}, 'provider': {'fixture': True}}):
+            workflows.attempt_unit(str(review['id']), 0)
+        with connect() as db:
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (review['id'],)).fetchone())
+            correction = db.execute('SELECT input FROM units WHERE input_key=%s', ('repair:'+str(review['id']),)).fetchone()
+            self.assertEqual(correction['input']['candidateBlob'], review['input']['candidateBlob'])
+        self.assertEqual(json.loads(blobs.read(original_blob)), raw)
 
     def test_child_receipts_keep_parent_source_incomplete_until_every_child_is_verified(self):
         source, fact = self.ready_fact()
