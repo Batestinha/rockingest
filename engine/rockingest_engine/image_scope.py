@@ -33,7 +33,8 @@ def validate(raw, data):
         raise ValueError('extraction_image_scope: text-only attributes in image work: ' + ', '.join(copied[:12]) +
                          '. Written page entries have separate extraction and review. Remove these copied attributes; '
                          'do not invent image regions for surrounding prose. Keep necessary cited identity/parent '
-                         'entities, and only attributes actually visible inside TARGET VISUAL REGION. '
+                         'entities, and only visible attributes whose evidence-region centres fall inside TARGET VISUAL REGION. '
+                         'Keep complete marking boxes even when their edges cross a subdivision boundary. '
                          'An image without meaningful markings may have no attribute facts.')
 
 

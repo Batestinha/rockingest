@@ -485,7 +485,10 @@ def evidence_prompt(unit, page):
                'merely because they share words.' if data.get('identityHeadingCheck') else '')
             + ('\nTARGET VISUAL REGION: ' + json.dumps(data['visualBounds']) +
                '\nExtract image features whose centres fall in this region only. The attachment still shows the WHOLE page. '
-               'Use the whole guide to identify them. Include required context entities, but do not extract features outside this region.'
+               'The centre determines ownership; an evidence box may cross this work boundary and must still enclose '
+               'the complete visible marking. Do not clip a correct box to a subdivision boundary or reject it merely '
+               'because an edge crosses that boundary. Features centred outside belong to sibling work. '
+               'Use the whole guide to identify them. Include required context entities.'
                if data.get('visualBounds') else '')
             + ('\nThis is a subdivision of earlier work. If the previous interpretation or review mentions features outside '
                'this target region, omit those features from this output; they have separate work.' if data.get('splitReason') and data.get('visualBounds') else '')
@@ -509,7 +512,7 @@ def evidence_prompt(unit, page):
                'captions and tables. Extract image-supported facts only in this unit. Written entries are already '
                'covered by separate text work: do not recopy their grades, descriptions or other attributes. '
                'They provide identity/parent context, not additional coverage targets. Every attribute fact in '
-               'this image output requires a non-null region inside TARGET VISUAL REGION, even if its printed '
+               'this image output requires a non-null region whose centre is inside TARGET VISUAL REGION, even if its printed '
                'label also occurs in FULL PAGE. Never assign surrounding prose an invented image region. '
                'Required context entities may have empty facts. An image without meaningful markings may have '
                'no attribute facts; the reviewer must not request text-only facts for it.' if data.get('evidenceScope')=='image' else '')
