@@ -124,6 +124,8 @@ def schedule_next(db, version_id):
     remaining += pending_identity_checks(db, version_id)
     from .image_scope import pending_count as pending_image_checks
     remaining += pending_image_checks(db, version_id)
+    from .visual_coverage import pending_count as pending_visual_coverage_checks
+    remaining += pending_visual_coverage_checks(db, version_id)
     from .semantics import COMPATIBLE_RECIPES
     remaining += int(document_complete is False)
     remaining += db.execute("""SELECT count(*) AS n FROM pages WHERE version_id=%s

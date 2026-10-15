@@ -144,6 +144,12 @@ The attached image is ORIGINAL SOURCE EVIDENCE, including text absent from the P
 text layer. Inspect maps, photos, numbered topo lines, symbols and sideways labels.
 For written-entry evidence in FULL PAGE/context text use region=null. Image features
 still require their supporting region even if their label also occurs in that text.
+Read all meaningful printed annotations in images: grades, free/aid alternatives,
+lengths, distances, heights and access/hazard notes as well as route numbers and
+map labels. Preserve the scope of an annotation along a pitch or section. Use an
+explicitly identified pitch when supported; otherwise explain its illustrated
+section in the fact note without inventing a pitch number or implying a complete
+overall route grade. Preserve combined grades and qualifications verbatim.
 For evidence visible only in
 the TARGET IMAGE supply region={x,y,width,height}, normalized 0..1 against the WHOLE
 unrotated image (origin top left). Enclose the specific supporting feature, including
@@ -153,6 +159,9 @@ to pass a text check, and never cite unseen context-page image regions.
 Use map_position on each marked physical boulder/place, with value its visible label
 and a region enclosing the marked feature. Use topo_line on clearly legible numbered
 climb markings, value the printed number and region enclosing that marking/line.
+Lettered climb markings follow the same rule. A legend or caption can establish
+identity, but is not a position on the rock: use visual_description for a legend
+mapping and reserve topo_line regions for actual drawn lines or their on-rock marks.
 Resolve these to the SAME entity, parent and printed identifier as the guide detail
 pages. Entity citations can come from those detail pages, while map facts cite this
 image. Do not copy context-only attributes onto the map. A map title naming two rocks
@@ -574,6 +583,10 @@ def review(unit, page, settings):
     if unit['input'].get('identityAnchors'):
         schema = obj({**schema['properties'], 'identityRechecks': {'type':'array',
             'items':obj({'key':STRING,'reason':STRING})}})
+    from . import visual_coverage
+    visual = bool(unit['input'].get('visualBounds'))
+    if visual:
+        schema = visual_coverage.schema(schema)
     # The reviewer sees the original whole page/heading context, not only the
     # extractor's selected quotes. An empty interpretation also needs review.
     prompt = (RULES + (OVERVIEW_RULES if unit['input'].get('overviewPolicy') else '') + '\nIndependently check this candidate against the original source. Return accepted=true only if '
@@ -588,12 +601,15 @@ def review(unit, page, settings):
               'do not require the quote to occur in the PDF text layer. Give specific actionable issues for automatic repair.\n'
               + (REVIEW_RULES if pending_feedback else '')
               + identity_prompt(unit['input'])
+              + (visual_coverage.RULES if visual else '')
               + evidence_prompt(unit, page) + '\nCANDIDATE:\n' + canonical(raw).decode())
     result = invoke('topo_verification', prompt, schema, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
                     **visual_arguments(unit, page))
     jsonschema.validate(result['output'], schema)
     validate_feedback(unit['input'], result['output'])
     validate_identity_feedback(unit['input'], result['output'])
+    if visual:
+        visual_coverage.validate(result['output'])
     if not result['output']['accepted'] and not result['output']['issues']:
         raise ValueError('semantic_review_missing_issues')
     if result['output']['accepted'] and result['output']['issues']:

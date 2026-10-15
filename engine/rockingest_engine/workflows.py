@@ -357,6 +357,8 @@ def perform(unit, source, version):
                       'semanticReviewRecipe': semantics.REVIEW_RECIPE}
             if data.get('visualBounds'):
                 result['identityAnchorsSha256']=digest(established)
+                from .visual_coverage import RECIPE as VISUAL_COVERAGE_RECIPE
+                result['visualCoverageRecipe']=VISUAL_COVERAGE_RECIPE
             if response['output']['accepted']:
                 result.update(compiled)
             return result
@@ -374,7 +376,7 @@ def perform(unit, source, version):
                 issue = str(error) if isinstance(error, ValueError) else 'extraction_schema_invalid'
                 data = {**data, 'issues': [issue]}
                 unit = {**unit, 'input': data}
-        if kind == 'correct' and data.get('visualBounds') and not data.get('targetIds'):
+        if kind == 'correct' and data.get('visualBounds') and (not data.get('targetIds') or data.get('visualCoverageCheck')):
             import json
             previous = json.loads(blobs.read(data['candidateBlob']))
             try:
@@ -400,7 +402,7 @@ def perform(unit, source, version):
                 # the correcting agent to copy a disputed interpretation.
                 return {'candidateBlob':candidate,'provider':response['provider'],**amendment,
                         'identityConflicts':issues}
-            if data.get('visualBounds') and not data.get('targetIds'):
+            if data.get('visualBounds') and (not data.get('targetIds') or data.get('visualCoverageCheck')):
                 scoped, removed = semantics.scope_visual_candidate(response['output'], page['number'], data['visualBounds'])
                 if removed:
                     semantics.compile_graph(scoped, page, str(unit['id']), data.get('context', []))
@@ -417,15 +419,21 @@ def split_visual_work(db, unit, reason, data=None):
     data = data or unit['input']
     bounds = data.get('visualBounds')
     depth = data.get('visualDepth', 0)
-    if not bounds or depth >= 4 or data.get('targetIds'):
+    if not bounds or depth >= 4 or (data.get('targetIds') and not data.get('visualCoverageCheck')):
         return False
     page = db.execute('SELECT width,height FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
     axis, size = ('x', 'width') if bounds['width']*(page['width'] or 1000) >= bounds['height']*(page['height'] or 1000) else ('y', 'height')
+    target_groups = None
+    if data.get('visualCoverageCheck') and data.get('targetIds'):
+        from .visual_coverage import partition_targets
+        target_groups = partition_targets(db,data['targetIds'],axis,bounds[axis]+bounds[size]/2)
     children = []
     for index in range(2):
         region = {**bounds, size: bounds[size]/2, axis: bounds[axis]+index*bounds[size]/2}
         child = {**data, 'visualBounds': region, 'visualDepth': depth+1, 'visualDetail': True,
                  'repairRound': 0, 'repairCandidates': [], 'splitReason': reason}
+        if target_groups is not None:
+            child['targetIds'] = target_groups[index]
         children.append(add_unit(db, unit['version_id'], 'correct' if child.get('candidateBlob') else 'extract',
                                  f"visual:{unit['id']}:{index}", child))
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s''',
@@ -861,6 +869,8 @@ def maintain_once():
         schedule_identity_checks(db)
         from .image_scope import schedule as schedule_image_checks
         schedule_image_checks(db)
+        from .visual_coverage import schedule as schedule_visual_coverage_checks
+        schedule_visual_coverage_checks(db)
         from .web_evidence import schedule as schedule_web
         web_pages=db.execute('''SELECT p.* FROM pages p JOIN units capture ON capture.id=p.unit_id
             JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id
