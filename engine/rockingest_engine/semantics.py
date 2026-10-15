@@ -565,8 +565,12 @@ def review(unit, page, settings):
     from . import blobs
     raw = json.loads(blobs.read(unit['input']['candidateBlob']))
     from .review_feedback import REVIEW_RULES, validate as validate_feedback
+    from .identity_feedback import prompt as identity_prompt, validate as validate_identity_feedback
     pending_feedback = bool(unit['input'].get('reviewObligations'))
     schema = FEEDBACK_REVIEW_SCHEMA if pending_feedback else REVIEW_SCHEMA
+    if unit['input'].get('identityAnchors'):
+        schema = obj({**schema['properties'], 'identityRechecks': {'type':'array',
+            'items':obj({'key':STRING,'reason':STRING})}})
     # The reviewer sees the original whole page/heading context, not only the
     # extractor's selected quotes. An empty interpretation also needs review.
     prompt = (RULES + (OVERVIEW_RULES if unit['input'].get('overviewPolicy') else '') + '\nIndependently check this candidate against the original source. Return accepted=true only if '
@@ -580,11 +584,13 @@ def review(unit, page, settings):
               'coverage of meaningful image evidence even if FULL PAGE contains only a title. Image-region citations '
               'do not require the quote to occur in the PDF text layer. Give specific actionable issues for automatic repair.\n'
               + (REVIEW_RULES if pending_feedback else '')
+              + identity_prompt(unit['input'])
               + evidence_prompt(unit, page) + '\nCANDIDATE:\n' + canonical(raw).decode())
     result = invoke('topo_verification', prompt, schema, str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
                     **visual_arguments(unit, page))
     jsonschema.validate(result['output'], schema)
     validate_feedback(unit['input'], result['output'])
+    validate_identity_feedback(unit['input'], result['output'])
     if not result['output']['accepted'] and not result['output']['issues']:
         raise ValueError('semantic_review_missing_issues')
     if result['output']['accepted'] and result['output']['issues']:

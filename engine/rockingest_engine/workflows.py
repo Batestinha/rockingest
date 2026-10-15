@@ -153,13 +153,13 @@ def register_page(db, unit, result):
     return page_id
 
 
-def established_text_identities(db, version_id):
+def established_text_identities(db, version_id, *, include_held=False):
     return db.execute('''SELECT e.key,e.kind,e.name,e.source_label AS label,e.identity_path AS path,e.citation
         FROM entities e WHERE e.version_id=%s AND EXISTS(
             SELECT 1 FROM facts f JOIN units u ON u.id=f.unit_id WHERE f.subject_key=e.key
-            AND f.ready AND NOT f.superseded AND NOT f.removed
+            AND (f.ready OR %s) AND NOT f.superseded AND NOT f.removed
             AND coalesce(u.input->>'evidenceScope','') NOT IN ('photo','image') AND NOT (u.input ? 'visualBounds'))
-        ORDER BY e.key''',(version_id,)).fetchall()
+        ORDER BY e.key''',(version_id,include_held)).fetchall()
 
 
 def repair_visual_identities(db):
@@ -320,7 +320,7 @@ def perform(unit, source, version):
         with connect() as db:
             page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
             settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
-            established=established_text_identities(db,unit['version_id']) if data.get('visualBounds') and not data.get('feedbackId') else []
+            established=established_text_identities(db,unit['version_id']) if data.get('visualBounds') and not (data.get('feedbackId') or data.get('identityAnchorCheck')) else []
         if settings is None:
             raise RuntimeError('provider_configuration_unavailable')
         if settings['paused']:
@@ -349,7 +349,7 @@ def perform(unit, source, version):
                 return {'assessment':{'accepted':False,'issues':[str(error) if isinstance(error,ValueError) else 'extraction_schema_invalid']},
                         'check':'source_evidence_structure'}
             issues=semantics.identity_conflicts(compiled,established)
-            if issues:
+            if issues and not data.get('identityAnchors'):
                 return {'assessment':{'accepted':False,'issues':issues},'check':'source_identity_consistency'}
             response = semantics.review(unit, page, settings)
             result = {'assessment': response['output'], 'provider': response['provider'],
@@ -395,7 +395,11 @@ def perform(unit, source, version):
             validate_image_scope(response['output'], data)
             issues=semantics.identity_conflicts(compiled,established)
             if issues:
-                return {'candidateBlob':candidate,'provider':response['provider'],**amendment,'issues':issues}
+                # An earlier interpretation can itself be wrong. Pin its cited
+                # identities for independent arbitration instead of requiring
+                # the correcting agent to copy a disputed interpretation.
+                return {'candidateBlob':candidate,'provider':response['provider'],**amendment,
+                        'identityConflicts':issues}
             if data.get('visualBounds') and not data.get('targetIds'):
                 scoped, removed = semantics.scope_visual_candidate(response['output'], page['number'], data['visualBounds'])
                 if removed:
@@ -574,10 +578,17 @@ def commit_result(db, unit, source, version, result):
         if result.get('issues'):
             result.update(schedule_repair(db, unit, data, result['issues']) or {})
         else:
+            from .identity_feedback import attach
+            data = attach(db, version_id, data)
+            if result.get('identityConflicts'):
+                data['identityConflicts'] = result['identityConflicts']
             add_unit(db, version_id, 'verify', str(unit['id']), data)
     elif kind == 'verify' and result.get('identityHeadingCheckPending'):
         pass  # Preserve the first assessment; its focused native check is pending.
     elif kind == 'verify':
+        if result['assessment'].get('identityRechecks'):
+            from .identity_feedback import schedule as schedule_identity_feedback
+            result['identityAnchorRechecks'] = schedule_identity_feedback(db,unit,result['assessment'])
         if not result['assessment']['accepted']:
             from .review_feedback import carry
             repair_data = carry(unit['input'], result['assessment']) if result.get('responseBlob') else unit['input']
