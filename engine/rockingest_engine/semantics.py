@@ -556,13 +556,13 @@ def request(unit, page, settings):
         repair += '\nHUMAN CORRECTION TO EVALUATE AGAINST SOURCE:\n' + data['feedback']
     if unit.get('error_code'):
         repair += '\nPREVIOUS CHECK FAILURE: ' + unit['error_code']
-    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, amend, use_amendment
+    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, amend, use_amendment, route_offset
     amendment = use_amendment(data, previous)
     response = invoke('fact_correction' if repair or data.get('recoveryRecipe') else 'topo_extraction', RULES + (OVERVIEW_RULES if data.get('overviewPolicy') else '') + repair
                   + (AMENDMENT_RULES if amendment else '') + '\n' + evidence_prompt(unit, page),
                   AMENDMENT_SCHEMA if amendment else OVERVIEW_SCHEMA if data.get('overviewPolicy') else SCHEMA,
                   str(unit['id']), unit['attempt'], settings, page.get('image_blob'),
-                  route_offset=data.get('modelOffset', 0) + max(0, data.get('repairRound', 0)-1),
+                  route_offset=route_offset(data),
                   **visual_arguments(unit, page))
     if amendment:
         response['amendmentBlob'] = blobs.put(canonical(response['output']))

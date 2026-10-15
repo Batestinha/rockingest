@@ -19,6 +19,19 @@ def constructed_page():
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_existing_timeout_children_use_configured_fallback_without_mutating_inputs(self):
+        for extra, expected in (({}, 1), ({'modelOffset': 3}, 3),
+                                ({'repairRound': 2}, 2),
+                                ({'splitReason': 'interpretation_not_verified'}, 0)):
+            with self.subTest(extra=extra):
+                unit = {'id': uid(), 'attempt': 0, 'input': {'splitReason': 'agent_timeout', **extra}}
+                saved = copy.deepcopy(unit)
+                with patch('rockingest_engine.provider.invoke', return_value={
+                        'output': {'entities': []}, 'provider': {'fixture': True}}) as invoke:
+                    semantics.request(unit, constructed_page(), {})
+                self.assertEqual(invoke.call_args.kwargs['route_offset'], expected)
+                self.assertEqual(unit, saved)
+
     def test_first_semantic_repair_and_scoped_children_preserve_unchanged_facts(self):
         previous = test_engine.interpretation()
         saved = copy.deepcopy(previous)
@@ -316,7 +329,38 @@ class RecoveryPersistenceTests(unittest.TestCase):
             receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (timeout_id,)).fetchone()['receipt']
             self.assertTrue(receipt['splitTextEvidence'])
             self.assertEqual(receipt['reason'], 'agent_timeout')
+            children = db.execute('SELECT input FROM units WHERE id=ANY(%s::uuid[])',
+                                  (receipt['childUnits'],)).fetchall()
+            self.assertTrue(all(c['input']['modelOffset'] == 1 for c in children))
             self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (timeout_id,)).fetchone())
+
+    def test_subdivision_retains_the_failed_attempt_and_semantic_routing_position(self):
+        for visual in (False, True):
+            with self.subTest(visual=visual):
+                _, fact = self.ready_fact()
+                text = 'Source history and access information.\n'*60
+                data = {'pageId': str(fact['page_id']), 'text': text,
+                        'modelOffset': 2, 'repairRound': 2}
+                if visual:
+                    data['visualBounds'] = dict(x=0, y=0, width=1, height=1)
+                with connect() as db:
+                    db.execute('UPDATE pages SET text=%s,web_evidence=NULL WHERE id=%s', (text, fact['page_id']))
+                    identifier = add_unit(db, fact['version_id'], 'extract', uid(), data)
+                    db.execute('UPDATE units SET attempt=1 WHERE id=%s', (identifier,))
+                with patch('rockingest_engine.workflows.perform', side_effect=RuntimeError('agent_timeout')):
+                    self.assertTrue(workflows.attempt_unit(identifier, 1)['subdivided'])
+                with connect() as db:
+                    original = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+                    children = db.execute('SELECT * FROM units WHERE id=ANY(%s::uuid[])',
+                                          (original['receipt']['childUnits'],)).fetchall()
+                    self.assertEqual(original['input'], data)
+                    self.assertEqual(original['attempt'], 1)
+                    for child in children:
+                        self.assertEqual(child['attempt'], 0)
+                        self.assertEqual(child['input']['repairRound'], 0)
+                        self.assertEqual(child['input']['modelOffset'], 5)
+                        self.assertIsNone(child['receipt'])
+                    self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (identifier,)).fetchone())
 
     def test_semantic_attempt_selects_configured_fallback_without_changing_execution_attempt(self):
         source, fact = self.ready_fact()
@@ -388,6 +432,18 @@ class RecoveryPersistenceTests(unittest.TestCase):
                     with connect() as db:
                         self.assertEqual(db.execute('SELECT * FROM agent_attempts WHERE unit_id=%s AND attempt=0',(identifier,)).fetchone(),original)
                         self.assertEqual(db.execute('SELECT state FROM agent_attempts WHERE unit_id=%s AND attempt=1',(identifier,)).fetchone()['state'],'succeeded')
+                else:
+                    with connect() as db:
+                        child = db.execute('SELECT * FROM units WHERE id=%s',
+                                           (unit['receipt']['childUnits'][0],)).fetchone()
+                    with patch('rockingest_engine.provider.native_api', return_value=('{}', {})) as native:
+                        provider.invoke('topo_extraction', 'child fixture', {}, str(child['id']), 0, settings,
+                                        route_offset=recovery.route_offset(child['input']))
+                    self.assertEqual(native.call_args.args[1], 'fallback-fixture')
+                    with connect() as db:
+                        self.assertEqual(db.execute('SELECT * FROM agent_attempts WHERE unit_id=%s', (identifier,)).fetchone(), original)
+                        attempt = db.execute('SELECT attempt,model,state FROM agent_attempts WHERE unit_id=%s', (child['id'],)).fetchone()
+                        self.assertEqual(attempt, {'attempt': 0, 'model': 'fallback-fixture', 'state': 'succeeded'})
 
     def test_targeted_amendment_reaches_independent_review_and_keeps_supported_facts(self):
         source, fact = self.ready_fact()

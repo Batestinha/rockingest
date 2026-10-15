@@ -15,6 +15,22 @@ CITATION_ERRORS = ('extraction_quote_not_in_evidence', 'extraction_context_page_
                    'extraction_field_not_in_quote')
 
 
+def route_offset(data):
+    # Older image subdivisions did not record their failed parent's routing
+    # position. Their split reason still proves that the primary already failed.
+    inherited = data.get('modelOffset')
+    if inherited is None:
+        inherited = int(data.get('splitReason') in COMPLEXITY_ERRORS)
+    return inherited + max(0, data.get('repairRound', 0)-1)
+
+
+def child_route_offset(unit, data, reason):
+    # A fresh child has attempt=0, but that must not erase the parent failure.
+    # Semantic splits retain the next repair's planned route; provider failures
+    # advance past the actual failed attempt using only configured choices.
+    return route_offset(data) + (unit['attempt'] + 1 if reason in COMPLEXITY_ERRORS else 0)
+
+
 def citation_amendment(data):
     """A local evidence diagnostic need not regenerate every mapped line."""
     issues = data.get('issues', [])
@@ -114,6 +130,6 @@ def text_children(data, page_text):
         child.update(text=text[start:end], offset=offset+start, textDepth=depth+1,
                      textScope={'start': offset+start, 'end': offset+end},
                      recoveryRecipe=RECIPE, repairRound=0, repairCandidates=[],
-                     modelOffset=data.get('modelOffset', 0)+max(0, data.get('repairRound', 0)-1))
+                     modelOffset=route_offset(data))
         children.append(child)
     return children

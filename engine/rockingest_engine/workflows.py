@@ -432,6 +432,7 @@ def split_visual_work(db, unit, reason, data=None):
     depth = data.get('visualDepth', 0)
     if not bounds or depth >= 4 or (data.get('targetIds') and not data.get('visualCoverageCheck')):
         return False
+    from .recovery import child_route_offset
     page = db.execute('SELECT width,height FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
     axis, size = ('x', 'width') if bounds['width']*(page['width'] or 1000) >= bounds['height']*(page['height'] or 1000) else ('y', 'height')
     target_groups = None
@@ -442,7 +443,8 @@ def split_visual_work(db, unit, reason, data=None):
     for index in range(2):
         region = {**bounds, size: bounds[size]/2, axis: bounds[axis]+index*bounds[size]/2}
         child = {**data, 'visualBounds': region, 'visualDepth': depth+1, 'visualDetail': True,
-                 'repairRound': 0, 'repairCandidates': [], 'splitReason': reason}
+                 'repairRound': 0, 'repairCandidates': [], 'splitReason': reason,
+                 'modelOffset': child_route_offset(unit, data, reason)}
         if target_groups is not None:
             child['targetIds'] = target_groups[index]
         children.append(add_unit(db, unit['version_id'], 'correct' if child.get('candidateBlob') else 'extract',
@@ -453,14 +455,15 @@ def split_visual_work(db, unit, reason, data=None):
 
 
 def split_text_work(db, unit, reason, data=None):
-    from .recovery import text_children
+    from .recovery import text_children, child_route_offset
     data = data or unit['input']
     page = db.execute('SELECT * FROM pages WHERE id=%s', (data['pageId'],)).fetchone()
     children = text_children(data, semantics.evidence_text(page))
     if not children:
         return False
     identifiers = [add_unit(db, unit['version_id'], 'extract', f"text:{unit['id']}:{i}",
-                           {**child, 'splitReason': reason}) for i, child in enumerate(children)]
+                           {**child, 'splitReason': reason,
+                            'modelOffset': child_route_offset(unit, data, reason)}) for i, child in enumerate(children)]
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s''',
                (Jsonb({'splitTextEvidence': True, 'reason': reason, 'childUnits': identifiers}), unit['id']))
     return True
