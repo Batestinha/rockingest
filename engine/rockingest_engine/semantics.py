@@ -597,8 +597,10 @@ def request(unit, page, settings):
     checkpoint = not data.get('overviewPolicy') and any(
         data.get(key) for key in ('candidateBlob', 'recoveryRecipe', 'splitReason'))
     schema = AMENDMENT_SCHEMA if amendment else OVERVIEW_SCHEMA if data.get('overviewPolicy') else SCHEMA
+    from .interpretation_context import prompt as interpretation_context_prompt
     response = invoke('fact_correction' if repair or data.get('recoveryRecipe') else 'topo_extraction', (TEXT_RULES if written else RULES) + (OVERVIEW_RULES if data.get('overviewPolicy') else '') + repair
                   + (AMENDMENT_RULES if amendment else '') + '\n' + evidence_prompt(unit, page)
+                  + interpretation_context_prompt(data)
                   + (CHECKPOINT_RULES if checkpoint else ''),
                   output_schema(schema, data),
                   str(unit['id']), unit['attempt'], settings, None if written else page.get('image_blob'),

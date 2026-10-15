@@ -694,8 +694,10 @@ def attempt_unit(unit_id, attempt):
             return {'retired': True}
     try:
         from .source_context import bind_cited_context
+        from .interpretation_context import attach as attach_interpretation_context
         with connect() as db:
             unit = bind_cited_context(db, unit)
+            unit = attach_interpretation_context(db, unit)
         from .timing import execution
         with execution(unit):
             result = perform(unit, source, version)
