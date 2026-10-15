@@ -12,10 +12,16 @@ from climbing_ingest_worker.codex_environment import (
     prepare_codex_workspace,
 )
 
-IMAGE_INSPECTION_POLICY = '''Image inspection runtime v1: source files are read-only. A separate disposable
+IMAGE_INSPECTION_POLICY = '''Image inspection runtime v2: source files are read-only. A separate disposable
 image scratch directory is provided below. When magnification or rotation is needed, use Python/Pillow
 to save a crop there and inspect that file with view_image. Do not print base64 image bytes into command
 output. Keep final geometry in the original image coordinate frame. Use non-login shell commands.
+When task-input.json is present, json.load it to read the exact input.candidate and the images list;
+do not print the whole file or manually retype its coordinates. For geometry checks, draw the relevant
+candidate features in a contrasting colour on a disposable copy and inspect the overlay alongside
+the original at useful magnification. Check actual painted paths, branches and ends, not just labels
+or endpoints. For a newly traced feature, inspect its provisional overlay before returning it.
+An overlay is a diagnostic of the candidate, never source evidence and never a reason to accept it.
 '''
 
 

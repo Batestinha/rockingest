@@ -89,28 +89,31 @@ immutable work input, nor silently issues a replacement paid call.
         reused_from=row.get('reused_from_id'))
 
 
-def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False):
+def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None):
     # Session lock only; no transaction/source lock is held across inference.
     # Duplicate DBOS deliveries and different jobs with identical inputs share
     # the first durable response instead of paying for simultaneous calls.
     key=digest({'task':task,'prompt':prompt,'schema':schema,'image':image_blob,
-                'images':image_blobs,'region':image_region,'detail':image_detail})
+                'images':image_blobs,'region':image_region,'detail':image_detail,
+                'structuredInput':structured_input})
     with connect() as lock:
         lock.autocommit=True
         lock.execute('SELECT pg_advisory_lock(hashtextextended(%s,0))',(key,))
         try:
             return _invoke(task,prompt,schema,job_id,attempt,settings,image_blob,image_region,
-                route_offset=route_offset,image_blobs=image_blobs,image_detail=image_detail,quality_first=quality_first)
+                route_offset=route_offset,image_blobs=image_blobs,image_detail=image_detail,quality_first=quality_first,
+                structured_input=structured_input)
         finally:
             lock.execute('SELECT pg_advisory_unlock(hashtextextended(%s,0))',(key,))
 
 
-def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False):
+def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
     limits=settings.get('interpretation_limits') or {'callSeconds':1200,'outputTokens':32768}
     limits={'callSeconds':max(30,min(1800,int(limits['callSeconds']))),
             'outputTokens':max(1024,min(65536,int(limits['outputTokens'])))} if quality_first else {'callSeconds':240,'outputTokens':12000}
     request_data = {'prompt': prompt, 'schema': schema, 'image': image_blob,
+                         **({'structuredInputBlob':blobs.put(canonical(structured_input))} if structured_input is not None else {}),
                          **({'execution':limits} if quality_first else {}),
                          **({'imageInspectionPolicy':IMAGE_INSPECTION_POLICY} if quality_first and (image_blob or image_blobs) else {}),
                          **({'images': image_blobs} if image_blobs else {}),
@@ -226,6 +229,13 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                     path.write_bytes(data)
                     images += (path,)
             if connection['access_type'] == 'subscription':
+                if structured_input is not None:
+                    # Native tools can render the actual candidate geometry
+                    # without transcribing coordinates from conversational text.
+                    (directory/'task-input.json').write_bytes(canonical({
+                        'input':structured_input,
+                        'images':[{'attachment':i+1,'file':path.name} for i,path in enumerate(images)]}))
+                    prompt+='\nExact structured task input and original image filenames are in task-input.json in the working directory.'
                 prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
             request = AgentRequest(task=task, prompt=prompt, job_id=job_id, cwd=directory,
                                    timeout_seconds=limits['callSeconds'], images=images, output_schema=schema,

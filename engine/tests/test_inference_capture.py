@@ -157,3 +157,36 @@ class InferenceCaptureTests(unittest.TestCase):
             results=[future.result() for future in futures]
         self.assertEqual(native.call_count,1)
         self.assertEqual(sum('reusedFromAttemptId' in result['provider'] for result in results),1)
+
+    def test_native_geometry_input_is_exact_read_only_durable_and_bounds_reuse(self):
+        import io
+        from PIL import Image
+        settings=self.configuration()
+        settings['configuration']['connections'][0]['access_type']='subscription'
+        settings['configuration']['routing']['tasks']['topo_extraction']['primary']['accessType']='subscription'
+        encoded=io.BytesIO();Image.new('RGB',(20,20),'white').save(encoded,format='PNG')
+        image_sha=blobs.put(encoded.getvalue())
+        payload={'candidate':{'features':[{'id':'line','geometry':{'points':[{'x':.2,'y':.4},{'x':.6,'y':.8}]}}]}}
+        files=[]
+        def inspect(connection,model,request,executor):
+            path=request.cwd/'task-input.json';files.append(path)
+            artifact=json.loads(path.read_text())
+            self.assertEqual(artifact['input'],payload)
+            self.assertEqual(artifact['images'],[{'attachment':1,'file':request.images[0].name}])
+            self.assertEqual(request.images[0].read_bytes(),encoded.getvalue())
+            self.assertFalse(path.stat().st_mode&0o222,'The candidate input is immutable in the native workspace.')
+            self.assertNotIn('credential_file',artifact)
+            return '{"checked":true}',{}
+        with patch.object(provider,'subscription',side_effect=inspect) as native:
+            first=self.invoke(settings,image_blobs=[image_sha],quality_first=True,structured_input=payload)
+            again=self.invoke(settings,image_blobs=[image_sha],quality_first=True,structured_input=payload)
+            self.assertEqual(again['provider']['reusedFromAttemptId'],first['provider']['attemptId'])
+            payload['candidate']['features'][0]['geometry']['points'][0]['x']=.25
+            self.invoke(settings,image_blobs=[image_sha],quality_first=True,structured_input=payload)
+            self.assertEqual(native.call_count,2,'Changed candidate coordinates cannot reuse a previous visual check.')
+        self.assertTrue(all(not path.exists() for path in files),'Native scratch is removed after execution.')
+        with connect() as db:
+            first_request=db.execute('SELECT request_blob FROM agent_attempts WHERE id=%s',(first['provider']['attemptId'],)).fetchone()
+        request=json.loads(blobs.read(first_request['request_blob']))
+        retained=json.loads(blobs.read(request['structuredInputBlob']))
+        self.assertEqual(retained['candidate']['features'][0]['geometry']['points'][0]['x'],.2)

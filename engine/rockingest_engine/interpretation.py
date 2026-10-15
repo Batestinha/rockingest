@@ -293,7 +293,8 @@ Do not silently drop a reading or assume the newest source is authoritative. Ret
     try:
         response=retained_response(str(unit['id']),unit['attempt']) or invoke(
             task,POLICY+'\n'+instruction+'\nINPUT:\n'+canonical(payload).decode(),schema,
-            str(unit['id']),unit['attempt'],settings,image_blobs=images,quality_first=True)
+            str(unit['id']),unit['attempt'],settings,image_blobs=images,quality_first=True,
+            structured_input=payload if images else None)
         output=response['output'];raw_blob=None
     except RuntimeError as error:
         if not hasattr(error,'raw_output'): raise
