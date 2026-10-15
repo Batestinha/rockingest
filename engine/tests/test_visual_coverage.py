@@ -6,7 +6,7 @@ import jsonschema
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import blobs, semantics, visual_coverage, workflows
-from rockingest_engine.db import canonical, connect, schedule_next, uid
+from rockingest_engine.db import add_unit, audit, canonical, connect, schedule_next, uid
 import test_engine
 from test_recovery import constructed_page
 
@@ -115,6 +115,40 @@ class VisualCoveragePersistenceTests(unittest.TestCase):
                     if crosses:
                         self.assertTrue(checks[0]['input']['visualDetail'])
                         self.assertEqual(checks[0]['input']['candidateBlob'],original['input']['candidateBlob'])
+
+    def test_successive_upgrades_follow_existing_replacement_and_retire_only_unclaimed_duplicates(self):
+        for claimed in (False,True):
+            with self.subTest(claimed=claimed):
+                _,fact=self.ready_fact()
+                with connect() as db:
+                    original=self.legacy_image(db,fact)
+                    data={**original['input'],'visualDetail':True,'targetIds':[]}
+                    prior=add_unit(db,fact['version_id'],'verify','visual-feature-coverage-v1:'+str(original['id']),
+                        {**data,'visualCoverageCheck':'visual-feature-coverage-v1'})
+                    audit(db,None,'evidence.visual_coverage_check',original['id'],
+                        {'recipe':'visual-feature-coverage-v1','childUnit':prior,'targetIds':[]})
+                    self.assertEqual(visual_coverage.pending_count(db,fact['version_id']),0,
+                        'Pending replacement already covers this obsolete ancestor')
+                    duplicate=add_unit(db,fact['version_id'],'verify',visual_coverage.RECIPE+':'+str(original['id']),
+                        {**data,'visualCoverageCheck':visual_coverage.RECIPE})
+                    audit(db,None,'evidence.visual_coverage_check',original['id'],
+                        {'recipe':visual_coverage.RECIPE,'childUnit':duplicate,'targetIds':[]})
+                    if claimed:
+                        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',('claimed:'+duplicate,duplicate))
+                    prior_before=db.execute('SELECT * FROM units WHERE id=%s',(prior,)).fetchone()
+                    visual_coverage.schedule(db);visual_coverage.schedule(db)
+                    receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(duplicate,)).fetchone()['receipt']
+                    if claimed:
+                        self.assertIsNone(receipt,'A claimed attempt must finish through its own durable workflow')
+                    else:
+                        self.assertEqual(receipt['replacedByVisualCoverageCheck'],prior)
+                        self.assertNotIn('assessment',receipt)
+                    self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(original['id'],)).fetchone(),original)
+                    prior_after=db.execute('SELECT * FROM units WHERE id=%s',(prior,)).fetchone()
+                    self.assertEqual(prior_after['input'],prior_before['input'])
+                    self.assertEqual(prior_after['receipt'],prior_before['receipt'])
+                    self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone(),fact)
+                    self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()['complete_at'])
 
     def test_dense_coverage_recheck_splits_without_retiring_sibling_evidence(self):
         source,fact=self.ready_fact()

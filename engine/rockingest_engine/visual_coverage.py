@@ -1,4 +1,6 @@
 """Require explicit visual coverage checks, including printed attributes."""
+from psycopg.types.json import Jsonb
+
 from .db import add_unit, audit, schedule_next
 from .image_scope import EDITABLE
 
@@ -56,13 +58,13 @@ ELIGIBLE = '''v.current AND v.complete_at IS NULL AND s.retired_at IS NULL
             OR (f.citation#>>'{locator,region,y}')::float + (f.citation#>>'{locator,region,height}')::float
                 > (u.input#>>'{visualBounds,y}')::float + (u.input#>>'{visualBounds,height}')::float + 1e-7)))
     AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.action='evidence.visual_coverage_check'
-        AND a.resource_id=u.id AND a.details->>'recipe'=%s)'''
+        AND a.resource_id=u.id)'''
 
 
 def pending_count(db, version_id):
     return db.execute('''SELECT count(*) AS n FROM units u JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id WHERE u.version_id=%s AND '''+ELIGIBLE,
-        (version_id,RECIPE,RECIPE)).fetchone()['n']
+        (version_id,RECIPE)).fetchone()['n']
 
 
 def partition_targets(db, targets, axis, cut):
@@ -83,10 +85,40 @@ def partition_targets(db, targets, axis, cut):
     return groups
 
 
+def retire_redundant_checks(db):
+    """Follow the first replacement, never recheck an obsolete ancestor again.
+
+    A prior upgrade's pending descendants already cover its original scope.
+    Preserve every started attempt; only redundant, unclaimed checks created by
+    this recipe can be replaced with a receipt pointing at the earlier work.
+    No fact is approved, removed, or edited by this bookkeeping repair.
+    """
+    rows = db.execute('''SELECT u.id,u.version_id,prior.details->>'childUnit' AS replacement
+        FROM audit a JOIN units u ON u.id=(a.details->>'childUnit')::uuid
+        JOIN LATERAL (SELECT old.details FROM audit old
+            JOIN units replacement ON replacement.id=(old.details->>'childUnit')::uuid
+            WHERE old.action='evidence.visual_coverage_check' AND old.resource_id=a.resource_id
+              AND old.id<a.id AND replacement.version_id=u.version_id
+            ORDER BY old.id LIMIT 1) prior ON true
+        WHERE a.action='evidence.visual_coverage_check' AND a.details->>'recipe'=%s
+          AND u.receipt IS NULL AND u.workflow_id IS NULL
+          AND NOT EXISTS(SELECT 1 FROM agent_attempts attempt WHERE attempt.unit_id=u.id)
+        ORDER BY u.ordinal LIMIT 32 FOR UPDATE OF u SKIP LOCKED''',(RECIPE,)).fetchall()
+    for row in rows:
+        receipt={'replacedByVisualCoverageCheck':row['replacement'],
+                 'reason':'The original review already has native replacement work.'}
+        db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
+                   (Jsonb(receipt),row['id']))
+        audit(db,None,'evidence.visual_coverage_replacement',row['id'],receipt)
+    for version_id in {row['version_id'] for row in rows}:
+        schedule_next(db,version_id)
+
+
 def schedule(db):
+    retire_redundant_checks(db)
     rows = db.execute('''SELECT u.id,u.version_id FROM units u JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id WHERE '''+ELIGIBLE+'''
-        ORDER BY u.ordinal LIMIT 4 FOR UPDATE OF v,u SKIP LOCKED''',(RECIPE,RECIPE)).fetchall()
+        ORDER BY u.ordinal LIMIT 4 FOR UPDATE OF v,u SKIP LOCKED''',(RECIPE,)).fetchall()
     for row in rows:
         unit = db.execute('SELECT * FROM units WHERE id=%s',(row['id'],)).fetchone()
         targets = [str(f['id']) for f in db.execute('''SELECT f.id FROM facts f WHERE f.unit_id=%s
