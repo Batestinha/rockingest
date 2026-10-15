@@ -18,11 +18,21 @@ def carry(data, assessment):
     """
     if 'reviewedIssues' in assessment:
         validate(data, assessment)
-        previous = []
+        unresolved = {item['id']: item['reason'] for item in assessment['reviewedIssues']
+                      if item['status'] == 'unresolved'}
+        previous = [item['issue'] for item in data.get('reviewObligations', [])
+                    if item['id'] in unresolved]
     else:
+        unresolved = {}
         previous = [item['issue'] for item in data.get('reviewObligations', [])]
+    pending = obligations([*previous, *assessment['issues']])
+    for item in pending:
+        if item['id'] in unresolved:
+            # Carry the native reviewer's current explanation as well as the
+            # original finding. A partially fixed issue can now be narrower.
+            item['lastReviewReason'] = unresolved[item['id']]
     return {**data, 'reviewFeedbackRecipe': RECIPE,
-            'reviewObligations': obligations([*previous, *assessment['issues']])}
+            'reviewObligations': pending}
 
 
 def validate(data, assessment):
@@ -34,8 +44,10 @@ def validate(data, assessment):
             or any(not item['reason'].strip() for item in reviewed)):
         raise ValueError('semantic_review_obligations_incomplete')
     for item in reviewed:
-        if item['status'] == 'unresolved' and (
-                assessment['accepted'] or expected[item['id']] not in assessment['issues']):
+        # The durable ID determines which finding survives. Requiring its full
+        # text to be copied into issues needlessly repeats an already rejected
+        # review when a sentence is omitted or the remaining defect is narrowed.
+        if item['status'] == 'unresolved' and assessment['accepted']:
             raise ValueError('semantic_review_obligations_unresolved')
 
 
@@ -60,8 +72,10 @@ Return reviewedIssues with exactly one entry for EVERY supplied finding id:
 - resolved: the current candidate correctly addresses the applicable finding;
 - not_applicable: the issue is wholly outside this child's scope, or the source
   disproves it. Explain the boundary or contrary evidence precisely;
-- unresolved: the applicable defect remains. Set accepted=false and copy that
-  finding's exact issue text into issues, along with any newly discovered issues.
+- unresolved: the applicable defect remains. Set accepted=false and describe the
+  remaining defect precisely in issues, along with any newly discovered issues.
+  The pipeline retains the original finding by its id and your current reason;
+  you do not need to reproduce its old wording verbatim.
 Give a specific source/candidate-based reason for each disposition. accepted=true
 requires every applicable finding to be resolved. Do not accept a recurring defect
 just because it now occurs in a smaller excerpt or a different model's candidate.

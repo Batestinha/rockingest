@@ -63,11 +63,38 @@ class ReviewFeedbackTests(unittest.TestCase):
                 review_feedback.validate(self.data(), {**valid, 'reviewedIssues': entries})
 
     def test_unresolved_finding_cannot_be_accepted_or_dropped_from_next_repair(self):
-        for accepted, issues in ((True, [ISSUE]), (False, ['Something else'])):
-            with self.subTest(accepted=accepted), self.assertRaisesRegex(ValueError, 'obligations_unresolved'):
-                review_feedback.validate(self.data(), self.assessment('unresolved', accepted, issues))
-        pending = review_feedback.carry(self.data(), self.assessment('unresolved', False, [ISSUE]))
-        self.assertEqual(pending['reviewObligations'], self.data()['reviewObligations'])
+        for issues in ([], [ISSUE], ['Something else']):
+            with self.subTest(issues=issues), self.assertRaisesRegex(ValueError, 'obligations_unresolved'):
+                review_feedback.validate(self.data(), self.assessment('unresolved', True, issues))
+        current = self.assessment('unresolved', False, [ISSUE])
+        pending = review_feedback.carry(self.data(), current)
+        self.assertEqual(pending['reviewObligations'], [{**self.data()['reviewObligations'][0],
+            'lastReviewReason': current['reviewedIssues'][0]['reason']}])
+
+    def test_rephrased_rejection_preserves_original_finding_and_latest_native_reason(self):
+        data = self.data()
+        current = self.assessment('unresolved', False, ['Only Sector B still lacks its winter conditions.'])
+        current['reviewedIssues'][0]['reason'] = 'Sector A is fixed; the statement about Sector B remains omitted.'
+        original_data, original_assessment = copy.deepcopy(data), copy.deepcopy(current)
+        review_feedback.validate(data, current)
+        pending = review_feedback.carry(data, current)
+        self.assertEqual([item['issue'] for item in pending['reviewObligations']], [ISSUE, *current['issues']])
+        self.assertEqual(pending['reviewObligations'][0]['id'], data['reviewObligations'][0]['id'])
+        self.assertEqual(pending['reviewObligations'][0]['lastReviewReason'], current['reviewedIssues'][0]['reason'])
+        self.assertEqual(data, original_data)
+        self.assertEqual(current, original_assessment)
+        self.assertIn(current['reviewedIssues'][0]['reason'], review_feedback.prompt(pending))
+
+    def test_native_rejection_does_not_require_verbatim_repetition(self):
+        unit = {'id': uid(), 'attempt': 0, 'input': {**self.data(), 'candidateBlob': 'a'*64}}
+        result = {'output': self.assessment('unresolved', False, ['The remaining sector attribution is missing.']),
+                  'provider': {'fixture': True}}
+        original = copy.deepcopy(result)
+        with patch('rockingest_engine.blobs.read', return_value=canonical({'entities': []})), patch(
+                'rockingest_engine.provider.invoke', return_value=result) as invoke:
+            self.assertEqual(semantics.review(unit, constructed_page(), {}), original)
+        self.assertEqual(invoke.call_count, 1)
+        self.assertFalse(result['output']['accepted'])
 
     def test_resolved_and_sibling_findings_leave_pending_set_but_new_findings_remain(self):
         for status in ('resolved', 'not_applicable'):
@@ -118,3 +145,29 @@ class ReviewFeedbackPersistenceTests(unittest.TestCase):
             child = db.execute('SELECT * FROM units WHERE input_key=%s', ('repair:'+identifier,)).fetchone()
             self.assertEqual(child['input']['reviewObligations'], data['reviewObligations'])
             self.assertEqual(child['input']['issues'], ['extraction_quote_not_in_evidence'])
+
+    def test_rephrased_native_rejection_commits_once_and_schedules_incomplete_repair(self):
+        source, fact = self.ready_fact()
+        data = review_feedback.carry({'pageId': str(fact['page_id']), 'candidateBlob': 'a'*64},
+                                     {'accepted': False, 'issues': [ISSUE]})
+        assessment = {'accepted': False, 'issues': ['Sector B still needs its conditions.'],
+                      'reviewedIssues': [{'id': data['reviewObligations'][0]['id'],
+                          'status': 'unresolved', 'reason': 'Sector A was fixed; Sector B remains incomplete.'}]}
+        original = copy.deepcopy(assessment)
+        with connect() as db:
+            identifier = add_unit(db, fact['version_id'], 'verify', uid(), data)
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
+            source_row = db.execute('SELECT * FROM sources WHERE id=%s', (version['source_id'],)).fetchone()
+            workflows.commit_result(db, unit, source_row, version,
+                                    {'assessment': assessment, 'responseBlob': 'b'*64})
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (identifier,)).fetchone()['receipt']
+            self.assertEqual(receipt['assessment'], original)
+            self.assertEqual(receipt['facts'], 0)
+            child = db.execute('SELECT * FROM units WHERE input_key=%s', ('repair:'+identifier,)).fetchone()
+            self.assertIsNone(child['receipt'])
+            self.assertEqual(child['input']['issues'], original['issues'])
+            self.assertEqual([item['issue'] for item in child['input']['reviewObligations']], [ISSUE, *original['issues']])
+            self.assertEqual(child['input']['reviewObligations'][0]['lastReviewReason'], original['reviewedIssues'][0]['reason'])
+            self.assertIsNone(db.execute('SELECT id FROM facts WHERE unit_id=%s', (identifier,)).fetchone())
+            self.assertIsNone(db.execute('SELECT complete_at FROM versions WHERE id=%s', (version['id'],)).fetchone()['complete_at'])
