@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from . import blobs, semantics
 from .db import canonical, digest, stable_id
-from .knowledge import RECIPE
+from .knowledge import RECIPE, DEPENDENCY_POLICY
 
 TEXT_BUDGET = 14000
 CONTEXT_BUDGET = 36000
@@ -83,7 +83,7 @@ def context_for(targets, anchors, maximum=CONTEXT_BUDGET):
 
 def bundle(key, targets, context, *, title, path, role, language, order):
     unique = {a['id']:a for a in [*targets,*context]}
-    return {'recipe':RECIPE,'sourceKey':key,'title':title,'path':path,'role':role,
+    return {'recipe':RECIPE,'dependencyPolicy':DEPENDENCY_POLICY,'sourceKey':key,'title':title,'path':path,'role':role,
             'language':language,'ordinal':order,'targets':[a['id'] for a in targets],
             'anchors':list(unique.values()),'identities':[]}
 

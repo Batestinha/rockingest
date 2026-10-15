@@ -107,6 +107,15 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         return bool(item and all(entity_accepted(s) for s in item['subjectIds'])
                     and all(feature_accepted(f,seen) for f in item['relatedFeatures']))
 
+    def publishable(target):
+        kind,_,ref=target.partition(':')
+        if kind=='entity': return entity_accepted(ref)
+        if kind=='feature': return feature_accepted(ref)
+        item=index['claims'].get(ref) if kind=='claim' else None
+        return bool(item and accepted(target) and entity_accepted(item['subjectId'])
+            and (not item['targetId'] or entity_accepted(item['targetId']))
+            and (not item['featureId'] or feature_accepted(item['featureId'])))
+
     for ref in index['entities']: entity(ref)
     for ref,item in entities.items():
         if not entity_accepted(ref): continue
@@ -148,11 +157,16 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         fingerprint=digest({'subjectKey':subject['key'],'field':field,'value':value,
             'evidenceSha256':primary['evidenceSha256'],**({'uncertain':True} if uncertain else {})})
         fact_id=stable_id(row['id'],target,fingerprint)
-        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
+        inserted=db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
             field,value,citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe)
             VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,%s) ON CONFLICT DO NOTHING''',
             (fact_id,version_id,primary['pageId'],work_id,subject['key'],subject['kind'],subject['name'],field,
-             Jsonb(value),Jsonb(primary),fingerprint,primary['evidenceSha256'],uncertain,note or None,k.RECIPE))
+             Jsonb(value),Jsonb(primary),fingerprint,primary['evidenceSha256'],uncertain,note or None,k.RECIPE)).rowcount
+        if not inserted:
+            # A disproved finding can clear without changing the exact payload.
+            # Reuse its identity while preserving human decisions and removals.
+            db.execute(f'''UPDATE facts f SET ready=true,superseded=false WHERE id=%s
+                AND (NOT ready OR superseded) AND NOT removed AND NOT ({protected_sql()})''',(fact_id,))
         db.execute('''INSERT INTO interpretation_publications(interpretation_id,target,dependency_sha256,fact_id,revision_id)
             VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',(row['id'],target,deps[target],fact_id,row['revision_id']))
         for cite in citations[1:]:
@@ -172,9 +186,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             emit(target,subject,'parent',{'subjectKey':parent['key'],'kind':parent['kind'],'name':parent['name']},refs)
     for item in graph['claims']:
         target='claim:'+item['id']
-        if not accepted(target) or not entity_accepted(item['subjectId']): continue
-        if item['targetId'] and not entity_accepted(item['targetId']): continue
-        if item['featureId'] and not feature_accepted(item['featureId']): continue
+        if not publishable(target): continue
         value=item['value'];field=item['field']
         if field=='climb_reference':
             linked=entities[item['targetId']];value={'subjectKey':linked['key'],'kind':linked['kind'],'name':linked['name']}
@@ -191,7 +203,8 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
                'featureKeys':[stable_id(row['id'],f) for f in item['relatedFeatures']]}
         cite=source_citation(version_id,anchor,pages[anchor['pageId']],item['label'] or item['meaning'],item)
         db.execute('''INSERT INTO topo_features(id,interpretation_id,revision_id,feature_key,image_sha256,kind,label,geometry,relationships,citation,ready)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true) ON CONFLICT DO NOTHING''',
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true) ON CONFLICT(id) DO UPDATE
+            SET ready=true,superseded=false WHERE NOT topo_features.ready OR topo_features.superseded''',
             (identifier,row['id'],row['revision_id'],stable_id(row['id'],item['id']),anchor['imageSha256'],item['kind'],item['label'],
              Jsonb(item['geometry']),Jsonb(links),Jsonb(cite)))
         if item['subjectIds']:
@@ -204,7 +217,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     # obsolete unapproved projections, never unrelated facts or source bytes.
     for saved in db.execute('''SELECT p.target,p.dependency_sha256,f.id FROM interpretation_publications p
         JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND NOT f.superseded''',(row['id'],)).fetchall():
-        if deps.get(saved['target'])!=saved['dependency_sha256'] or not accepted(saved['target']):
+        if deps.get(saved['target'])!=saved['dependency_sha256'] or not publishable(saved['target']):
             db.execute(f'UPDATE facts f SET superseded=true,ready=false WHERE id=%s AND NOT ({protected_sql()})',(saved['id'],))
     current_features=[stable_id(row['id'],item['id'],deps['feature:'+item['id']]) for item in graph['features'] if feature_accepted(item['id'])]
     db.execute('''UPDATE topo_features SET superseded=true,ready=false WHERE interpretation_id=%s

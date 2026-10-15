@@ -15,6 +15,7 @@ from .db import digest, stable_id
 from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder
 
 RECIPE = 'source-understanding-v2'
+DEPENDENCY_POLICY = 'direct-feature-support-v1'
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
 GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
@@ -309,6 +310,8 @@ def salvage_review(value):
 
 def dependencies(graph, bundle):
     """A check depends on the source and transitive physical/feature relations."""
+    if bundle.get('dependencyPolicy') == DEPENDENCY_POLICY:
+        return support_dependencies(graph,bundle)
     index = index_graph(graph)
     anchors = {a['id']:a for a in bundle['anchors']}
     identities = {e['key']:e for e in bundle.get('identities',[])}
@@ -352,6 +355,66 @@ def dependencies(graph, bundle):
                 if item.get('anchorId'): refs.add(item['anchorId'])
                 for alternative in item.get('alternatives',[]): refs.update(alternative['evidence'])
         result[target] = digest({'recipe':RECIPE,'records':selected,
+            'evidence':{key:anchors.get(key) for key in sorted(refs)},
+            'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
+                        if item and item.get('existingKey')}})
+    return result
+
+
+def support_dependencies(graph,bundle):
+    """Fingerprint what each semantic check actually reads.
+
+    A line's relation to a neighbouring marking needs that marking's geometry,
+    identity and meaning, not every other relationship reachable from it. The
+    neighbour's own check verifies its relationships. Publication still requires
+    the whole connected set of checks to be accepted, so a rejected neighbour
+    withholds dependent facts without repeating unchanged semantic checks.
+
+    Coverage retains the complete graph closure. Legacy packets keep their
+    previous fingerprints; paid receipts and exact approval payloads stay valid.
+    """
+    index=index_graph(graph);anchors={a['id']:a for a in bundle['anchors']}
+    identities={e['key']:e for e in bundle.get('identities',[])}
+    legacy={**bundle};legacy.pop('dependencyPolicy',None)
+    complete_dependencies=dependencies(graph,legacy)
+    result={}
+    for target in complete_dependencies:
+        kind,_,ref=target.partition(':')
+        if kind=='coverage':
+            result[target]=digest({'policy':DEPENDENCY_POLICY,'completeCoverage':complete_dependencies[target]})
+            continue
+        selected={}
+
+        def entity(identifier):
+            key='entity:'+identifier
+            if key in selected:return
+            item=index['entities'].get(identifier);selected[key]=item
+            if item and item['parentId']:entity(item['parentId'])
+
+        def feature(identifier,*,own=False):
+            key=('feature:' if own else 'feature-support:')+identifier
+            if key in selected:return
+            item=index['features'].get(identifier)
+            selected[key]=item if own or item is None else {k:v for k,v in item.items() if k!='relatedFeatures'}
+            if item:
+                for subject in item['subjectIds']:entity(subject)
+                if own:
+                    for related in item['relatedFeatures']:feature(related)
+
+        if kind=='entity':entity(ref)
+        elif kind=='feature':feature(ref,own=True)
+        else:
+            item=index['claims'][ref];selected[target]=item
+            entity(item['subjectId'])
+            if item['targetId']:entity(item['targetId'])
+            if item['featureId']:feature(item['featureId'])
+        refs=set()
+        for item in selected.values():
+            if item:
+                refs.update(item.get('evidence',[]))
+                if item.get('anchorId'):refs.add(item['anchorId'])
+                for alternative in item.get('alternatives',[]):refs.update(alternative['evidence'])
+        result[target]=digest({'recipe':RECIPE,'policy':DEPENDENCY_POLICY,'records':selected,
             'evidence':{key:anchors.get(key) for key in sorted(refs)},
             'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
                         if item and item.get('existingKey')}})

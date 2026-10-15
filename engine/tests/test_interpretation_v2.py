@@ -14,7 +14,8 @@ from test_engine import PersistenceTests as DatabaseFixture
 def sample():
     text='Boulder C. 3. Alicate de Crimpar - 6c+. Sit start from pinch and undercling and exit a bit to the left.'
     packet={'targets':['t1'],'anchors':[{'id':'t1','kind':'text','text':text,'pageId':uid(),'sourceSha256':'a'*64}],
-            'identities':[],'recipe':k.RECIPE,'path':[],'title':'Test source','role':'source_page','language':'en'}
+            'identities':[],'recipe':k.RECIPE,'dependencyPolicy':k.DEPENDENCY_POLICY,
+            'path':[],'title':'Test source','role':'source_page','language':'en'}
     graph={'entities':[
         {'id':'c','kind':'boulder','name':'Boulder C','label':'C','parentId':None,'existingKey':None,'evidence':['t1']},
         {'id':'3','kind':'problem','name':'Alicate de Crimpar','label':'3','parentId':'c','existingKey':None,'evidence':['t1']}],
@@ -46,6 +47,32 @@ class KnowledgeTests(unittest.TestCase):
         after=k.dependencies(graph,packet)
         self.assertNotEqual(before['entity:3'],after['entity:3'])
         self.assertNotEqual(before['claim:grade3'],after['claim:grade3'])
+
+    def test_linked_topo_checks_read_direct_support_without_recursive_rechecks(self):
+        packet,graph=sample();packet['dependencyPolicy']=k.DEPENDENCY_POLICY
+        packet['targets'].append('i1');packet['anchors'].append({
+            'id':'i1','kind':'image','pageId':packet['anchors'][0]['pageId'],
+            'sourceSha256':'b'*64,'imageSha256':'b'*64})
+        for identifier,related in [('a',['b']),('b',['a','c']),('c',['b'])]:
+            graph['features'].append({'id':identifier,'anchorId':'i1','kind':'route_line','label':identifier,
+                'geometry':{'type':'polyline','points':[{'x':.1,'y':.2},{'x':.3,'y':.4}]},
+                'subjectIds':['3'],'relatedFeatures':related,'meaning':'A marked route segment.'})
+        graph['claims'][0].update(featureId='a',evidence=['i1'])
+        graph['coverage'].append({'anchorId':'i1','classification':'represented','claimIds':['grade3'],
+            'featureIds':['a','b','c'],'reason':'The connected route markings.'})
+        before=k.dependencies(graph,packet)
+        graph['features'][2]['geometry']['points'][0]['x']=.15
+        after=k.dependencies(graph,packet)
+        self.assertEqual(before['claim:grade3'],after['claim:grade3'])
+        self.assertEqual(before['feature:a'],after['feature:a'])
+        self.assertNotEqual(before['feature:b'],after['feature:b'])
+        self.assertNotEqual(before['feature:c'],after['feature:c'])
+        self.assertNotEqual(before['coverage:i1'],after['coverage:i1'])
+        graph['features'][0]['geometry']['points'][0]['x']=.2
+        self.assertNotEqual(after['claim:grade3'],k.dependencies(graph,packet)['claim:grade3'])
+        # Retained packets explicitly preserve the original fingerprint policy.
+        legacy={**packet};legacy.pop('dependencyPolicy')
+        self.assertNotEqual(k.dependencies(graph,legacy)['feature:a'],k.dependencies(graph,packet)['feature:a'])
 
     def test_stable_findings_ignore_wording_but_not_target_or_defect(self):
         issue=k.finding('claim:3','value','unsupported_value','First wording')
@@ -146,9 +173,20 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def tearDown(self):
         with connect() as db: db.execute('UPDATE settings SET paused=false,interpretation_recipe=NULL WHERE id=1')
 
-    def fixture(self):
+    def fixture(self,with_topo=False):
         packet,graph=sample();version,source,unit=uid(),uid(),uid();page=packet['anchors'][0]['pageId']
         sha=blobs.put(packet['anchors'][0]['text'].encode());packet['anchors'][0]['sourceSha256']=sha
+        if with_topo:
+            image_sha=blobs.put(b'isolated visual fixture')
+            packet['targets'].append('i1');packet['anchors'].append({'id':'i1','kind':'image',
+                'pageId':page,'imageSha256':image_sha,'sourceSha256':image_sha})
+            graph['features']=[{'id':name,'anchorId':'i1','kind':'route_line','label':name,
+                'geometry':{'type':'polyline','points':[{'x':.1,'y':.2},{'x':.3,'y':.4}]},
+                'subjectIds':['3'],'relatedFeatures':[related],'meaning':'A linked visible route section.'}
+                for name,related in [('a','b'),('b','a')]]
+            graph['claims'][0].update(featureId='a',evidence=['i1'])
+            graph['coverage'].append({'anchorId':'i1','classification':'represented','claimIds':['grade3'],
+                'featureIds':['a','b'],'reason':'Linked visible route sections and printed grade.'})
         packet.update(sourceKey='fixture',ordinal=1)
         with connect() as db:
             db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Fixture')",(source,source))
@@ -268,6 +306,65 @@ class InterpretationPersistenceTests(unittest.TestCase):
             other=engine.resolve_existing_references(db,uid(),packet,graph)
             self.assertEqual(other['identities'],[])
             self.assertIn('unknown_existing_identity',{f['code'] for f in k.validate(graph,other)})
+
+    def test_rejected_dependency_withholds_prior_facts_until_independently_cleared(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            original=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade'",(row['version_id'],)).fetchone()
+            check=engine.work(db,row,'review_interpretation',packet,targets=['entity:c'],cycle='new-parent-concern')
+        assessment={'checks':[{'target':'entity:c','status':'rejected','reason':'The parent needs another source check.'}],
+            'findings':[{'target':'entity:c','property':'kind','code':'identity','evidence':['t1'],
+                'reason':'Recheck the physical parent.','resolution':'Inspect the source heading.'}],'dispositions':[]}
+        self.execute(check,assessment)
+        with connect() as db:
+            held=db.execute('SELECT * FROM facts WHERE id=%s',(original['id'],)).fetchone()
+            self.assertFalse(held['ready'],'A grade with a rejected physical parent cannot remain review-ready.')
+            self.assertTrue(held['superseded'])
+            self.assertEqual((held['value'],held['fact_sha256'],held['citation']),
+                             (original['value'],original['fact_sha256'],original['citation']))
+        repair=self.next_work(identifier)
+        delta={'baseRevision':repair['input']['revisionId'],
+            **{'upsert'+key.title():[] for key in k.COLLECTIONS},
+            **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        self.execute(str(repair['id']),delta)
+        review=self.next_work(identifier)
+        dispositions=[{'id':f['id'],'status':'not_applicable','reason':'The original source confirms the parent.'}
+                      for f in review['input']['findings']]
+        self.execute(str(review['id']),self.accepted(review,dispositions))
+        with connect() as db:
+            restored=db.execute('SELECT * FROM facts WHERE id=%s',(original['id'],)).fetchone()
+            self.assertTrue(restored['ready'],'Clearing a finding must restore the exact unchanged candidate.')
+            self.assertFalse(restored['superseded'])
+            self.assertEqual(restored['fact_sha256'],original['fact_sha256'])
+            self.assertEqual(db.execute("SELECT count(*) n FROM facts WHERE version_id=%s AND field='grade'",(row['version_id'],)).fetchone()['n'],1)
+
+    def test_linked_feature_rejection_withholds_and_restores_exact_geometry_and_grade(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True);self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            grade=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade'",(row['version_id'],)).fetchone()
+            features=db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall()
+            check=engine.work(db,row,'review_interpretation',packet,targets=['feature:b'],cycle='linked-feature-concern')
+        self.execute(check,{'checks':[{'target':'feature:b','status':'rejected','reason':'Check the connected line.'}],
+            'findings':[{'target':'feature:b','property':'geometry','code':'geometry','evidence':['i1'],
+                'reason':'The connection needs rechecking.','resolution':'Inspect the original connection.'}],'dispositions':[]})
+        with connect() as db:
+            self.assertFalse(db.execute('SELECT ready FROM facts WHERE id=%s',(grade['id'],)).fetchone()['ready'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM topo_features WHERE interpretation_id=%s AND ready',(identifier,)).fetchone()['n'],0)
+        repair=self.next_work(identifier)
+        self.execute(str(repair['id']),{'baseRevision':repair['input']['revisionId'],
+            **{'upsert'+key.title():[] for key in k.COLLECTIONS},
+            **{'remove'+key.title():[] for key in k.COLLECTIONS}})
+        review=self.next_work(identifier)
+        self.execute(str(review['id']),self.accepted(review,[
+            {'id':f['id'],'status':'not_applicable','reason':'The original source confirms the connection.'}
+            for f in review['input']['findings']]))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(grade['id'],)).fetchone(),grade)
+            self.assertEqual(db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall(),features)
 
     def test_two_stagnant_rounds_change_strategy_without_manual_job(self):
         identifier,work,packet,graph=self.fixture();self.execute(work,graph)
