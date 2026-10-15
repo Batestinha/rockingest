@@ -21,6 +21,22 @@ def citation_amendment(data):
     return bool(issues) and all(issue.startswith(CITATION_ERRORS) for issue in issues)
 
 
+def use_amendment(data, previous):
+    """Keep existing facts through the first repair and newly scoped children.
+
+    Rewriting a large, mostly correct graph can exhaust the call before the
+    missing attributes are returned. Amendments retain unmentioned evidence;
+    the complete result still faces the same compiler and independent review.
+    Empty interpretations and deliberate later rewrites keep their full schema.
+    """
+    if previous is None or data.get('overviewPolicy') or any(
+            issue.startswith('extraction_invalid_amendment') for issue in data.get('issues', [])):
+        return False
+    return (data.get('repairMode') == 'amend' or citation_amendment(data)
+            or (data.get('repairRound', 0) <= 1
+                and any(entity.get('facts') for entity in previous.get('entities', []))))
+
+
 AMENDMENT_SCHEMA = obj({
     'removeEntityRefs': {'type': 'array', 'items': STRING},
     'upsertEntities': SCHEMA['properties']['entities'],

@@ -547,14 +547,17 @@ def request(unit, page, settings):
     from . import blobs
     data = unit['input']
     repair = ''
+    previous = None
     if data.get('candidateBlob'):
-        repair = '\nPREVIOUS INTERPRETATION:\n' + blobs.read(data['candidateBlob']).decode() + '\nREVIEW ISSUES:\n' + json.dumps(data.get('issues', []))
+        previous_text = blobs.read(data['candidateBlob']).decode()
+        previous = json.loads(previous_text)
+        repair = '\nPREVIOUS INTERPRETATION:\n' + previous_text + '\nREVIEW ISSUES:\n' + json.dumps(data.get('issues', []))
     if data.get('feedback'):
         repair += '\nHUMAN CORRECTION TO EVALUATE AGAINST SOURCE:\n' + data['feedback']
     if unit.get('error_code'):
         repair += '\nPREVIOUS CHECK FAILURE: ' + unit['error_code']
-    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, amend, citation_amendment
-    amendment = (data.get('repairMode') == 'amend' or citation_amendment(data)) and data.get('candidateBlob') and not data.get('overviewPolicy')
+    from .recovery import AMENDMENT_SCHEMA, AMENDMENT_RULES, amend, use_amendment
+    amendment = use_amendment(data, previous)
     response = invoke('fact_correction' if repair or data.get('recoveryRecipe') else 'topo_extraction', RULES + (OVERVIEW_RULES if data.get('overviewPolicy') else '') + repair
                   + (AMENDMENT_RULES if amendment else '') + '\n' + evidence_prompt(unit, page),
                   AMENDMENT_SCHEMA if amendment else OVERVIEW_SCHEMA if data.get('overviewPolicy') else SCHEMA,
@@ -562,7 +565,6 @@ def request(unit, page, settings):
                   route_offset=data.get('modelOffset', 0) + max(0, data.get('repairRound', 0)-1),
                   **visual_arguments(unit, page))
     if amendment:
-        previous = json.loads(blobs.read(data['candidateBlob']))
         response['amendmentBlob'] = blobs.put(canonical(response['output']))
         try:
             response['output'] = amend(previous, response['output'])

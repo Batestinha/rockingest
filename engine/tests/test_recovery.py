@@ -19,6 +19,52 @@ def constructed_page():
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_first_semantic_repair_and_scoped_children_preserve_unchanged_facts(self):
+        previous = test_engine.interpretation()
+        saved = copy.deepcopy(previous)
+        missing = dict(field='description', sourceField='', value='Moedinhas', pageNumber=1,
+                       quote='Moedinhas 7A+', region=None, uncertain=False, note='')
+        correction = {'removeEntityRefs': [], 'upsertEntities': [], 'factEdits': [
+            {'ref': 'climb', 'removeIndexes': [], 'add': [missing]}]}
+        for round_number in (0, 1):
+            with self.subTest(round_number=round_number):
+                unit = {'id': uid(), 'attempt': 0, 'input': {'candidateBlob': 'a'*64,
+                    'repairMode': 'rewrite', 'repairRound': round_number,
+                    'issues': ['Missing the cited description']}}
+                with patch('rockingest_engine.blobs.read', return_value=canonical(previous)), patch(
+                        'rockingest_engine.blobs.put', return_value='b'*64), patch(
+                        'rockingest_engine.provider.invoke', return_value={
+                            'output': correction, 'provider': {'fixture': True}}) as invoke:
+                    result = semantics.request(unit, constructed_page(), {})
+                self.assertEqual(invoke.call_args.args[2], recovery.AMENDMENT_SCHEMA)
+                self.assertIn('Missing the cited description', invoke.call_args.args[1])
+                self.assertEqual(invoke.call_args.kwargs['route_offset'], 0)
+                self.assertEqual(result['output']['entities'][0]['facts'], [*saved['entities'][0]['facts'], missing])
+                self.assertEqual(previous, saved)
+                self.assertEqual(result['amendmentBlob'], 'b'*64)
+
+    def test_empty_candidate_invalid_amendment_and_deliberate_rewrite_keep_full_output(self):
+        for label, changes, empty in (
+                ('empty', {}, True),
+                ('invalid amendment', {'issues': ['extraction_invalid_amendment_reference']}, False),
+                ('later reconsideration', {'repairRound': 4}, False),
+                ('overview', {'overviewPolicy': 'area-overview-v1'}, False)):
+            with self.subTest(label=label):
+                previous = test_engine.interpretation()
+                if empty:
+                    for entity in previous['entities']:
+                        entity['facts'] = []
+                unit = {'id': uid(), 'attempt': 0, 'input': {'candidateBlob': 'a'*64,
+                    'repairMode': 'rewrite', 'repairRound': 1, 'issues': ['Missing an attribute'], **changes}}
+                with patch('rockingest_engine.blobs.read', return_value=canonical(previous)), patch(
+                        'rockingest_engine.provider.invoke', return_value={
+                            'output': previous, 'provider': {'fixture': True}}) as invoke:
+                    result = semantics.request(unit, constructed_page(), {})
+                self.assertEqual(invoke.call_args.args[2],
+                                 semantics.OVERVIEW_SCHEMA if changes.get('overviewPolicy') else semantics.SCHEMA)
+                self.assertEqual(result['output'], previous)
+                self.assertNotIn('amendmentBlob', result)
+
     def test_first_citation_repair_requests_an_amendment_instead_of_rewriting_all_facts(self):
         previous = test_engine.interpretation()
         patch_output = {'removeEntityRefs': [], 'upsertEntities': [], 'factEdits': []}
@@ -353,10 +399,10 @@ class RecoveryPersistenceTests(unittest.TestCase):
         with connect() as db:
             identifier = add_unit(db, fact['version_id'], 'correct', uid(), {
                 'pageId': str(fact['page_id']), 'candidateBlob': blobs.put(canonical(raw)),
-                'repairRound': 2, 'repairMode': 'amend', 'issues': ['Missing the cited description']})
+                'repairRound': 1, 'repairMode': 'rewrite', 'issues': ['Missing the cited description']})
         with patch('rockingest_engine.provider.invoke', return_value={'output': amendment, 'provider': {'fixture': True}}) as invoke:
             workflows.attempt_unit(identifier, 0)
-        self.assertEqual(invoke.call_args.kwargs['route_offset'], 1)
+        self.assertEqual(invoke.call_args.kwargs['route_offset'], 0)
         self.assertEqual(invoke.call_args.args[2], recovery.AMENDMENT_SCHEMA)
         with connect() as db:
             verification = db.execute("SELECT * FROM units WHERE kind='verify' AND input_key=%s", (identifier,)).fetchone()
