@@ -31,6 +31,10 @@ Printed table headings explain their cells; never call arbitrary columns climbin
 systems, rating stars and unknown placeholders. Do not invent a name for an unnamed numbered climb.
 Use existingKey only when the source proves the same identity, never merely because an earlier agent
 accepted it. Source identity context and reused drafts are fallible candidates, not ground truth.
+Retain a known key for the same physical subject when correcting its earlier kind or parent. Identity
+reuse does not freeze those attributes; every corrected relationship receives an independent check.
+An unknown printed grade has value null, uncertain true, and the printed placeholder in its note;
+do not put a question mark or another placeholder in the grade value. Preserve rating symbols literally.
 Only target anchors add claims. Other anchors are read-only context for relationships and identities.
 Cite anchor IDs. Keep short stable record IDs across repairs. No regenerated prose quotations are needed.
 The original image is the coordinate frame (normalized x,y from its top-left). Read the whole image.

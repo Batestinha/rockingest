@@ -140,6 +140,7 @@ def validate(graph, bundle):
             return ''
         return ' '.join(anchors[ref].get('text','') for ref in refs)
 
+    reused_keys = set()
     for entity in graph['entities']:
         key = 'entity:'+entity['id']
         source = evidence(key,entity['evidence'])
@@ -159,10 +160,14 @@ def validate(graph, bundle):
             issues.append(finding(key,'parentId','invalid_containment','Use the actual supported physical hierarchy.',entity['evidence']))
         if entity['existingKey'] is not None and entity['existingKey'] not in existing:
             issues.append(finding(key,'existingKey','unknown_existing_identity','Reuse only supplied existing source identities.',entity['evidence']))
-        known=existing.get(entity['existingKey'])
-        if known and (known['kind']!=entity['kind'] or known.get('parent_key') and (
-                not parent or parent['existingKey']!=known['parent_key'])):
-            issues.append(finding(key,'existingKey','conflicting_existing_identity','An existing key must retain its verified physical type and parent; declare a distinct identity if the source differs.',entity['evidence']))
+        if entity['existingKey']:
+            if entity['existingKey'] in reused_keys:
+                issues.append(finding(key,'existingKey','duplicate_existing_identity',
+                    'Declare a physical subject once and reference its stable identifier.',entity['evidence']))
+            reused_keys.add(entity['existingKey'])
+        # A source identity is stable; its previously inferred kind/parent is
+        # fallible. The independent semantic review must judge corrections.
+        # Freezing old attributes here made a correct repair impossible.
         if source and all(anchors.get(ref,{}).get('kind')=='text' for ref in entity['evidence']):
             for name in ('name','label'):
                 if entity[name] and normalize(entity[name]).casefold() not in normalize(source).casefold():

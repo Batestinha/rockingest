@@ -4,7 +4,7 @@ import re
 from psycopg.types.json import Jsonb
 
 from . import knowledge as k, semantics
-from .db import digest, stable_id
+from .db import digest, stable_id, audit
 
 
 def protected_sql(alias='f'):
@@ -110,9 +110,25 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     for ref in index['entities']: entity(ref)
     for ref,item in entities.items():
         if not entity_accepted(ref): continue
+        previous=db.execute('SELECT * FROM entities WHERE key=%s FOR UPDATE',(item['key'],)).fetchone()
+        if previous and str(previous['version_id'])!=str(version_id):
+            raise ValueError('interpretation_identity_version_mismatch')
         db.execute('''INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
             VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (item['key'],version_id,item['kind'],item['name'],item['label'],item['parent_key'],Jsonb(item['path']),Jsonb(item['citation'])))
+        fields={'kind':item['kind'],'name':item['name'],'source_label':item['label'],
+                'parent_key':item['parent_key'],'identity_path':item['path']}
+        if previous and any(previous[key]!=value for key,value in fields.items()):
+            # This table is the current candidate display/retrieval index.
+            # Immutable revisions and exact fact/approval payloads retain the
+            # previous interpretation. Only independently accepted entities
+            # and their accepted parent closure can update this projection.
+            db.execute('''UPDATE entities SET kind=%s,name=%s,source_label=%s,parent_key=%s,
+                identity_path=%s,citation=%s WHERE key=%s''',
+                (item['kind'],item['name'],item['label'],item['parent_key'],Jsonb(item['path']),Jsonb(item['citation']),item['key']))
+            audit(db,None,'interpretation.identity_corrected',row['id'],
+                {'key':item['key'],'revisionId':str(row['revision_id']),'workId':str(work_id),
+                 'before':{key:previous[key] for key in fields},'after':fields})
     count=0
 
     def emit(target,subject,field,value,refs,*,feature=None,uncertain=False,note=''):

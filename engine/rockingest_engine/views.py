@@ -120,7 +120,7 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
 
 
 def fact_rows(db, version_id):
-    return db.execute('''SELECT f.*, e.parent_key,e.source_label,e.name AS entity_name, d.id AS decision_id,
+    return db.execute('''SELECT f.*, e.parent_key,e.source_label,e.name AS entity_name,e.kind AS entity_kind, d.id AS decision_id,
         CASE WHEN d.decision='approved' AND delivery.state='revoked' THEN NULL ELSE d.decision END AS decision,d.actor_id,d.value AS decision_value,
         original.version_id AS approval_version_id,d.fact_sha256 AS approved_fact_sha256,d.evidence_sha256 AS approved_evidence_sha256 FROM facts f
         LEFT JOIN entities e ON e.key=f.subject_key
@@ -300,8 +300,8 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         citations=[fact['citation'],*extra]
         review_ids=[c['pageId'] for c in citations if c['pageId'] in book_pages] if book else []
         key = fact['subject_key']
-        subject = subjects.setdefault(key, {'key': key, 'kind': fact['subject_kind'], 'name': fact['entity_name'] or fact['subject_name'],
-                                           'section': fact['subject_kind'], 'facts': [], 'ready': True, 'waitingReason': None})
+        subject = subjects.setdefault(key, {'key': key, 'kind': fact['entity_kind'] or fact['subject_kind'], 'name': fact['entity_name'] or fact['subject_name'],
+                                           'section': fact['entity_kind'] or fact['subject_kind'], 'facts': [], 'ready': True, 'waitingReason': None})
         if fact['entity_name'] is not None:
             subject.update(parentKey=fact['parent_key'], sourceLabel=fact['source_label'])
         approval = {'id': str(fact['decision_id']), 'actorUserId': str(fact['actor_id']), 'documentId': str(fact['approval_version_id']),

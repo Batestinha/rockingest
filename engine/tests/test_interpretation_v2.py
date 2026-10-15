@@ -54,6 +54,16 @@ class KnowledgeTests(unittest.TestCase):
         self.assertFalse(k.progress({'a':'accepted'},{'a':'accepted'},['issue'],['issue'])['advanced'])
         self.assertFalse(k.progress({'a':'accepted'},{'a':'rejected'},['issue'],[])['advanced'])
 
+    def test_identity_reuse_does_not_freeze_a_wrong_kind_or_parent(self):
+        packet,graph=sample()
+        graph['entities'][0]['existingKey']='known-rock'
+        graph['entities'][1]['existingKey']='known-climb'
+        packet['identities']=[{'key':'known-rock','kind':'sector','parent_key':'wrong-area'},
+                              {'key':'known-climb','kind':'boulder','parent_key':None}]
+        self.assertEqual(k.validate(graph,packet),[])
+        graph['entities'][1]['existingKey']='known-rock'
+        self.assertIn('duplicate_existing_identity',{f['code'] for f in k.validate(graph,packet)})
+
     def test_coverage_cannot_borrow_an_unrelated_claim(self):
         packet,graph=sample();packet['anchors'].append({**packet['anchors'][0],'id':'t2'})
         packet['targets'].append('t2')
@@ -210,6 +220,40 @@ class InterpretationPersistenceTests(unittest.TestCase):
         self.execute(str(delta['id']),self.accepted(delta,dispositions))
         with connect() as db:
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+
+    def test_verified_relationship_correction_updates_index_without_changing_approval(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            known={e['source_label']:e['key'] for e in db.execute('SELECT key,source_label FROM entities WHERE version_id=%s',(row['version_id'],))}
+            grade=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade'",(row['version_id'],)).fetchone()
+            decision=uid()
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                (decision,uid(),grade['id'],uid(),grade['fact_sha256'],grade['evidence_sha256'],Jsonb(grade['value'])))
+            approved=db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone()
+            # Reproduce a fallible legacy index. Exact fact/decision records stay intact.
+            db.execute("UPDATE entities SET kind='sector' WHERE key=%s",(known['C'],))
+            db.execute('UPDATE entities SET parent_key=NULL WHERE key=%s',(known['3'],))
+            packet['identities']=engine.identities(db,row['version_id'],packet)
+            for item in graph['entities']:item['existingKey']=known[item['label']]
+            correction=engine.work(db,row,'understand',packet)
+        self.assertEqual(self.execute(correction,graph)['validation'],[])
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT kind FROM entities WHERE key=%s',(known['C'],)).fetchone()['kind'],'sector')
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT kind FROM entities WHERE key=%s',(known['C'],)).fetchone()['kind'],'boulder')
+            self.assertEqual(db.execute('SELECT parent_key FROM entities WHERE key=%s',(known['3'],)).fetchone()['parent_key'],known['C'])
+            self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(grade['id'],)).fetchone(),grade)
+            self.assertEqual(db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone(),approved)
+            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='interpretation.identity_corrected' AND resource_id=%s",(identifier,)).fetchone()['n'],2)
+            from rockingest_engine import views
+            source=db.execute('SELECT source_id FROM versions WHERE id=%s',(row['version_id'],)).fetchone()['source_id']
+            subjects={s['key']:s for s in views.workspace(db,source)['subjects']}
+            self.assertEqual(subjects[known['C']]['kind'],'boulder')
+            self.assertEqual(subjects[known['3']]['parentKey'],known['C'])
 
     def test_paid_response_references_are_retrieved_only_from_its_source_version(self):
         identifier,work,packet,graph=self.fixture();self.execute(work,graph)
