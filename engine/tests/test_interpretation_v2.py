@@ -204,11 +204,14 @@ class KnowledgeTests(unittest.TestCase):
 
     def test_prompt_preserves_all_source_text_but_omits_internal_locator_payloads(self):
         packet,_=sample();packet['anchors'][0]['domPath']='body > irrelevant bookkeeping'
+        packet['definitionPolicy']=k.DEFINITION_POLICY
         packet['anchors'][0]['rowHtml']='<tr><td>Exact table cell</td></tr>'
         prompt=engine.prompt_packet(packet,False)
         self.assertEqual(prompt['targets'],packet['targets'])
         self.assertEqual(prompt['anchors'][0]['text'],packet['anchors'][0]['text'])
         self.assertEqual(prompt['anchors'][0]['rowHtml'],packet['anchors'][0]['rowHtml'])
+        self.assertEqual(prompt['definitionPolicy'],k.DEFINITION_POLICY)
+        self.assertEqual(prompt['dependencyPolicy'],k.DEPENDENCY_POLICY)
         self.assertNotIn('domPath',prompt['anchors'][0])
 
     def test_complete_rows_and_source_spans_survive_partitioning(self):
@@ -287,6 +290,20 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def next_work(self,identifier):
         with connect() as db:
             return db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY ordinal LIMIT 1",(identifier,)).fetchone()
+
+    def test_text_interpretation_receives_exact_input_for_native_validation(self):
+        _,work,packet,graph=self.fixture(definition_policy=True)
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+        with patch('rockingest_engine.provider.invoke',return_value={
+                'output':graph,'provider':{'attemptId':uid()}}) as invoke:
+            result=engine.perform(unit,{'configuration':{}})
+        task=invoke.call_args.kwargs['structured_input']
+        self.assertEqual(invoke.call_args.kwargs['image_blobs'],[])
+        self.assertEqual(task['source']['definitionPolicy'],k.DEFINITION_POLICY)
+        self.assertEqual(task['source']['anchors'][0]['text'],packet['anchors'][0]['text'])
+        self.assertEqual(task['responseKind'],'understand')
+        self.assertEqual(result['validation'],[])
 
     def accepted(self,work,dispositions=()):
         return {'checks':[{'target':t,'status':'accepted','reason':'Checked directly against original source.'} for t in work['input']['targets']],

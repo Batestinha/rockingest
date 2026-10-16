@@ -237,7 +237,8 @@ The complete immutable packet remains available in the manifest. Text and
 images are unchanged; removing repeated hashes, long DOM paths and serialized
 locators saves context without summarizing or dropping source evidence.
 """
-    result={key:packet[key] for key in ('recipe','sourceKey','title','path','role','language','targets','sourceRecipes','reconciliation') if key in packet}
+    result={key:packet[key] for key in ('recipe','sourceKey','title','path','role','language','targets',
+        'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','width','height') if key in a}
                        for a in packet['anchors']]
     result['imageAttachments']=[{'anchorId':a['id'],'attachment':n+1} for n,a in enumerate(a for a in packet['anchors'] if a['kind']=='image')]
@@ -307,6 +308,8 @@ scope, not permission to omit other supported data. Return only changed records 
 Preserve unfinished coverage as unfinished; never classify deferred supported content as non-factual or
 source-ambiguous. The application will verify this patch and execute all remaining steps before completion.'''
     response_kind=data.get('responseKind',kind)
+    from .native_validate import CONTRACT
+    payload.update(validationContract=CONTRACT,responseKind=response_kind)
     if packet.get('reconciliation'):
         instruction+='''\nThis is a cross-source-reading reconciliation, scoped to source.reconciliation.field
 and its supplied readings. Represent every supported reading and its necessary subjects/visual features.
@@ -318,7 +321,7 @@ Do not silently drop a reading or assume the newest source is authoritative. Ret
         response=retained_response(str(unit['id']),unit['attempt']) or invoke(
             task,POLICY+'\n'+instruction+'\nINPUT:\n'+canonical(payload).decode(),schema,
             str(unit['id']),unit['attempt'],settings,image_blobs=images,quality_first=True,
-            structured_input=payload if images else None)
+            structured_input=payload)
         output=response['output'];raw_blob=None
     except RuntimeError as error:
         if not hasattr(error,'raw_output'): raise

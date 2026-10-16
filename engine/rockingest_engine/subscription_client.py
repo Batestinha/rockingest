@@ -4,6 +4,8 @@ import signal
 import subprocess
 import selectors
 import time
+import json
+import shlex
 from pathlib import Path
 from climbing_ingest_worker.codex_environment import (
     codex_review_exec_args, codex_child_process_config, codex_popen_kwargs,
@@ -121,6 +123,20 @@ coordinates, checks and findings belong in that file. Preserve every field requi
 Use Python/json to build and validate the result; save valid JSON checkpoints as work advances.
 After checking the result, compute its SHA-256 from the file bytes and return only {{"sha256":"..."}}.
 Do not print or recopy the task JSON into the final message. The application reads the exact file.
+'''
+            input_path=cwd/'task-input.json'
+            if input_path.is_file():
+                from .native_validate import CONTRACT
+                task=json.loads(input_path.read_text())
+                if task.get('input',{}).get('validationContract')==CONTRACT:
+                    validation_command=' '.join(shlex.quote(str(part)) for part in (
+                        'python',Path(__file__).with_name('native_validate.py'),
+                        input_path,artifact_path,output_schema))
+                    prompt+=f'''\nBefore the checksum receipt, run this read-only structural check:
+{validation_command}
+Correct structural defects in the result file within this call, preserving supported source information.
+This check does not assess semantic accuracy. Continue to inspect the source; never invent facts,
+discard supported records or change the task input to make validation pass.
 '''
             inference_capture.event(canonical({'type':'rockingest.output_transport',
                 'protocol':native_artifact.PROTOCOL})+b'\n')
