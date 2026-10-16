@@ -693,7 +693,7 @@ def commit(db,unit,version,result):
 def completion(db,version_id):
     run=db.execute('SELECT * FROM interpretation_runs WHERE version_id=%s',(version_id,)).fetchone()
     if not run: return False
-    remaining=db.execute("SELECT count(*) n FROM interpretation_units WHERE version_id=%s AND state<>'complete'",(version_id,)).fetchone()['n']
+    remaining=db.execute("SELECT count(*) n FROM interpretation_units WHERE version_id=%s AND state NOT IN ('complete','excluded')",(version_id,)).fetchone()['n']
     if remaining: return False
     from .interpretation_views import page_status
     pages=page_status(db,version_id)

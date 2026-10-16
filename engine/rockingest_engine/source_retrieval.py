@@ -76,7 +76,10 @@ def enrich(packet, pool, *, graph=None, maximum=36000):
 
 
 def from_source(db, version_id, packet, *, graph=None, maximum=36000):
+    from .web_languages import inventory
+    _,excluded=inventory(db,version_id)
     rows=db.execute('''SELECT DISTINCT ON(a.id) a.id,a.data FROM evidence_anchors a
         JOIN interpretation_units i ON i.id=a.interpretation_id
-        WHERE i.version_id=%s AND a.kind='text' ORDER BY a.id,i.ordinal''',(version_id,)).fetchall()
+        WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='text'
+        AND NOT(a.page_id=ANY(%s::uuid[])) ORDER BY a.id,i.ordinal''',(version_id,list(excluded))).fetchall()
     return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum)

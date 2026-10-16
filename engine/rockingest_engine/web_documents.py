@@ -480,24 +480,28 @@ def prepare(db,version_id):
     """Called inside source arbitration; all additions are idempotent."""
     version=db.execute('SELECT * FROM versions WHERE id=%s',(version_id,)).fetchone()
     if version.get('web_recipe')!=RECIPE: return None
-    completed=db.execute('SELECT complete FROM review_documents WHERE version_id=%s',(version_id,)).fetchall()
-    if completed and all(d['complete'] for d in completed):
-        from .web_order import ensure
-        return schedule_interpretation(db,version_id) if ensure(db,version_id) else False
     pending=db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL LIMIT 1',
                        (version_id,CAPTURE_KINDS)).fetchone()
     if pending: return False
-    captures=db.execute('SELECT * FROM captured_documents WHERE version_id=%s ORDER BY created_at,id',(version_id,)).fetchall()
-    if not captures: return False
+    from .web_languages import inventory, apply as select_languages
+    captures,excluded=inventory(db,version_id)
     for captured in captures:
         if not captured['coverage'].get('complete'): return False
+    if captures and not select_languages(db,version_id,captures,excluded): return False
+    captures=[c for c in captures if str(c['id']) not in excluded]
+    languages=sorted({c['language'] for c in captures})
+    completed=db.execute('SELECT complete FROM review_documents WHERE version_id=%s AND (%s OR language=ANY(%s))',(version_id,not captures,languages)).fetchall()
+    if completed and all(d['complete'] for d in completed):
+        from .web_order import ensure
+        return schedule_interpretation(db,version_id) if ensure(db,version_id) else False
+    if not captures: return False
     prepare_plans(db,version_id,captures)
     if db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind IN ('plan_web','verify_web_plan') AND receipt IS NULL LIMIT 1",(version_id,)).fetchone():
         return False
     verified=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_plan' AND receipt->'assessment'->>'accepted'='true' AND receipt->>'evidenceRecipe'=%s ORDER BY ordinal",(version_id,PLANNING_EVIDENCE)).fetchall()
-    accepted={u['input']['captureId']:u for u in verified}
+    accepted={u['input']['captureId']:u for u in verified if u['input']['captureId'] in {str(c['id']) for c in captures}}
     if set(accepted)!={str(c['id']) for c in captures}: return False
-    existing=db.execute('SELECT * FROM review_documents WHERE version_id=%s',(version_id,)).fetchall()
+    existing=db.execute('SELECT * FROM review_documents WHERE version_id=%s AND language=ANY(%s)',(version_id,languages)).fetchall()
     if not existing:
         by_language=defaultdict(list)
         for captured in captures:
@@ -509,7 +513,7 @@ def prepare(db,version_id):
                 by_language[captured['language']].append({**group,'key':f'{captured["id"]}:{index}',
                     'url':content['url'],'title':content['title'],'blocks':[blocks[k] for k in group['blocks']]})
         outlines=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_outline' AND receipt->'assessment'->>'accepted'='true' ORDER BY ordinal",(version_id,)).fetchall()
-        accepted_outlines={u['input']['language']:u for u in outlines}
+        accepted_outlines={u['input']['language']:u for u in outlines if u['input']['language'] in by_language}
         for language,groups in by_language.items():
             data={'language':language,'groups':[
                 {k:g[k] for k in ('key','url','title','path','role')}|{

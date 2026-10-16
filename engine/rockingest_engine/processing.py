@@ -79,7 +79,9 @@ def details(db, source, version, progress):
         count=progress['presentation']
         # Construction advances before an edition is complete and available
         # to review. Its eventual page count is unknown until layout finishes.
-        constructed=sum(p['guidebook_page'] for p in pages) if version.get('web_recipe') else count['completed']
+        from .web_languages import review_pages
+        selected=review_pages(db,version['id']) if version.get('web_recipe') else None
+        constructed=sum(p['guidebook_page'] and (selected is None or str(p['id']) in selected) for p in pages) if version.get('web_recipe') else count['completed']
         stage('conversion', constructed, count['total'], count['total'] is not None and constructed==count['total'])
     else:
         required, cleaned, unknown = 0, 0, 0

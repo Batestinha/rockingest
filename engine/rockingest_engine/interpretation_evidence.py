@@ -92,9 +92,12 @@ def bundle(key, targets, context, *, title, path, role, language, order):
 def website_bundles(db, version_id):
     # Outline order is presentation metadata, not a source interpretation key.
     # Group original article blocks before pagination and retain complete rows.
+    from .web_languages import inventory
+    captures,excluded=inventory(db,version_id)
+    selected=[str(c['id']) for c in captures if str(c['id']) not in excluded]
     records=db.execute("""SELECT b.id,b.document_id,b.block,c.language,c.metadata
         FROM web_blocks b JOIN captured_documents c ON c.id=b.document_id
-        WHERE c.version_id=%s ORDER BY c.created_at,b.ordinal""",(version_id,)).fetchall()
+        WHERE c.version_id=%s AND c.id=ANY(%s::uuid[]) ORDER BY c.created_at,b.ordinal""",(version_id,selected)).fetchall()
     assets=db.execute("""SELECT p.id,p.blob,p.image_blob,p.width,p.height,p.url,u.input_key,u.input
         FROM pages p JOIN units u ON u.id=p.unit_id
         WHERE p.version_id=%s AND u.kind='asset' AND p.image_blob IS NOT NULL""",(version_id,)).fetchall()

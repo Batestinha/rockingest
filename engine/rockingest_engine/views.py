@@ -158,8 +158,11 @@ def page_status_rows(db, version_id):
 
 
 def guidebook_projection(db,version_id,language=None):
+    from .web_languages import inventory,review_pages
+    captures,excluded=inventory(db,version_id)
+    selected_pages=review_pages(db,version_id,captures,excluded)
     documents=db.execute('SELECT * FROM review_documents WHERE version_id=%s ORDER BY language,created_at DESC',(version_id,)).fetchall()
-    languages=[r['language'] for r in db.execute('SELECT DISTINCT language FROM captured_documents WHERE version_id=%s ORDER BY language',(version_id,)).fetchall()]
+    languages=sorted({c['language'] for c in captures if str(c['id']) not in excluded})
     selected=language if language in languages else 'pt' if 'pt' in languages else languages[0] if languages else None
     states={str(p['id']):p for p in page_status_rows(db,version_id)}
     editions=[]; chosen=None
@@ -169,15 +172,16 @@ def guidebook_projection(db,version_id,language=None):
             editions.append({'language':lang,'documentId':None,'revision':None,'constructed':False,'pages':None,'readyPages':0});continue
         rows=db.execute('''SELECT r.*,p.title,p.image_blob,p.width,p.height FROM review_document_pages r JOIN pages p ON p.id=r.page_id
             WHERE r.document_id=%s ORDER BY r.ordinal''',(document['id'],)).fetchall()
+        if selected_pages is not None: rows=[r for r in rows if str(r['page_id']) in selected_pages]
         ready=sum(bool(states.get(str(r['page_id']),{}).get('checked')) and not states.get(str(r['page_id']),{}).get('pending',1) for r in rows)
         editions.append({'language':lang,'documentId':str(document['id']),'revision':document['revision'],'constructed':document['complete'],
                          'pages':len(rows) if document['complete'] else None,'readyPages':ready})
         if lang==selected:
             chosen={'id':str(document['id']),'revision':document['revision'],'constructed':document['complete'],
                     'outline':document['outline'],'coverage':document['coverage'],
-                    'pages':[{'id':str(r['page_id']),'ordinal':r['ordinal'],'title':r['title'],'path':r['section']['path'],
+                    'pages':[{'id':str(r['page_id']),'ordinal':number,'title':r['title'],'path':r['section']['path'],
                               'role':r['section']['role'],'sourceBlocks':r['source_blocks'],
-                              'imageUrl':f"/api/workspace/v1/pages/{r['page_id']}/image"} for r in rows] if document['complete'] else []}
+                              'imageUrl':f"/api/workspace/v1/pages/{r['page_id']}/image"} for number,r in enumerate(rows,1)] if document['complete'] else []}
     return {'schemaVersion':1,'sourceVersionId':str(version_id),'language':selected,'editions':editions,'document':chosen}
 
 

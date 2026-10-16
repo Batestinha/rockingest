@@ -31,9 +31,16 @@ def page_order(document, original, revised, pages):
 
 def pending(db,version_id):
     from .web_documents import OUTLINE_RECIPE
-    return bool(db.execute('''SELECT 1 FROM review_documents WHERE version_id=%s AND complete
-        AND coverage ? 'expectedBlocks' AND coverage->>'orderingRecipe' IS DISTINCT FROM %s LIMIT 1''',
-        (version_id,OUTLINE_RECIPE)).fetchone())
+    return any('expectedBlocks' in d['coverage'] and d['coverage'].get('orderingRecipe')!=OUTLINE_RECIPE
+               for d in selected_documents(db,version_id))
+
+
+def selected_documents(db,version_id):
+    from .web_languages import inventory
+    captures,excluded=inventory(db,version_id)
+    languages={c['language'] for c in captures if str(c['id']) not in excluded}
+    return [d for d in db.execute('SELECT * FROM review_documents WHERE version_id=%s AND complete ORDER BY language',(version_id,)).fetchall()
+            if not excluded or d['language'] in languages]
 
 
 def ensure(db,version_id):
@@ -47,7 +54,7 @@ def ensure(db,version_id):
         upgrade(db,source_id,rebuild_version=version_id,reason={
             'code':code,'documentId':str(document['id']),'orderingRecipe':OUTLINE_RECIPE})
         return False
-    documents=db.execute('SELECT * FROM review_documents WHERE version_id=%s AND complete ORDER BY language',(version_id,)).fetchall()
+    documents=selected_documents(db,version_id)
     ready=True
     for document in documents:
         if 'expectedBlocks' not in document['coverage'] or document['coverage'].get('orderingRecipe')==OUTLINE_RECIPE:continue
