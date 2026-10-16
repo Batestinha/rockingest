@@ -34,10 +34,10 @@ def stage_for(unit):
 def execution(unit, stage=None):
     identifier, stop = uid(), threading.Event()
     with connect() as db:
-        db.execute('''INSERT INTO execution_spans(id,unit_id,version_id,attempt,stage,revision)
-            VALUES(%s,%s,%s,%s,%s,%s)''',
+        db.execute('''INSERT INTO execution_spans(id,unit_id,version_id,attempt,stage,revision,executor_id)
+            VALUES(%s,%s,%s,%s,%s,%s,%s)''',
             (identifier, unit['id'], unit['version_id'], unit['attempt'], stage or stage_for(unit),
-             os.environ.get('ROCKINGEST_ENGINE_REVISION')))
+             os.environ.get('ROCKINGEST_ENGINE_REVISION'),os.environ.get('ENGINE_EXECUTOR_ID')))
 
     def heartbeat():
         while not stop.wait(HEARTBEAT_SECONDS):

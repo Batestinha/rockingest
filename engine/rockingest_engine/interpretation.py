@@ -17,7 +17,7 @@ from . import spatial
 
 KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation')
 LEGACY=('extract','verify','correct')
-IDENTITY_HANDOFF_POLICY='current-source-identities-v1'
+IDENTITY_HANDOFF_POLICY='scoped-source-identities-v2'
 IDENTITY_CITATION_POLICY='identity-source-citations-v2'
 DIAGNOSIS=obj({'reason':STRING,'instructions':STRING,
     'steps':{'type':'array','items':obj({'targets':k.STRINGS,'evidence':k.STRINGS,'instructions':STRING})}})
@@ -158,6 +158,9 @@ def work(db, row, kind, packet, **extra):
     if kind!='format_interpretation':
         original=packet
         packet=handoff_context(db,row,packet)
+        if packet!=original:
+            from .identity_checks import adopt
+            adopt(db,row,graph_for(db,row),original,packet)
         if kind=='review_interpretation' and packet!=original:
             graph=graph_for(db,row);deps,checks=check_status(db,row,graph,packet)
             renewed={t for t in deps if t.startswith(('entity:','coverage:')) and checks.get(t)!='accepted'}
@@ -332,6 +335,7 @@ def refresh_pending_handoffs(db, version_id):
     """
     pending=db.execute('''SELECT u.* FROM units u WHERE u.version_id=%s AND u.receipt IS NULL
         AND u.kind=ANY(%s) AND u.kind<>'format_interpretation'
+        AND NOT EXISTS(SELECT 1 FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id AND w.status='PENDING')
         AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)
         ORDER BY u.ordinal FOR UPDATE''',(version_id,list(KINDS))).fetchall()
     for unit in pending:
@@ -401,9 +405,6 @@ def prepare(db, version):
     apply_feedback(db,version['id'])
     # Retirement is explicit, after the replacement coverage manifest exists.
     # Drained native outputs and old candidates remain available to activate().
-    running=db.execute('''SELECT 1 FROM agent_attempts a JOIN units u ON u.id=a.unit_id
-        WHERE u.version_id=%s AND a.state='running' AND u.receipt IS NULL''',(version['id'],)).fetchone()
-    if running: return False
     refresh_contract(db,version['id'])
     from .spatial_upgrade import refresh as refresh_geography
     refresh_geography(db,version['id'])
@@ -414,21 +415,29 @@ def prepare(db, version):
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL''',
         (Jsonb({'replacedByRecipe':k.RECIPE,'meaning':'Work replaced by source interpretation manifest; not accepted coverage.'}),version['id'],list(LEGACY)))
-    # Keep fresh work available even while older units need repairs. Only one
-    # first-pass chain per source is admitted at a time; recovery has its own
+    # Keep fresh work available even while older units need repairs. Two
+    # first-pass chains per source may be admitted; recovery has its own
     # measured allocation and cannot block the rest of a source's inventory.
-    active=db.execute("""SELECT 1 FROM units WHERE version_id=%s AND kind=ANY(%s)
-        AND input->>'lane'='advance' AND receipt IS NULL""",(version['id'],list(KINDS))).fetchone()
-    if not active:
-        row=db.execute("SELECT * FROM interpretation_units WHERE version_id=%s AND state='pending' ORDER BY ordinal LIMIT 1 FOR UPDATE",
-                       (version['id'],)).fetchone()
-        if row: activate(db,row)
+    admit_fresh(db,version['id'])
     # Hold unapproved legacy projections during requalification. They remain
     # reusable input, with their exact values and receipts intact.
     from .interpretation_publish import protected_sql
     db.execute(f'''UPDATE facts f SET ready=false WHERE version_id=%s AND recipe<>%s AND ready
         AND NOT ({protected_sql()})''',(version['id'],k.RECIPE))
     return True
+
+
+def admit_fresh(db, version_id):
+    """Keep a bounded ready supply; independent roots may proceed concurrently."""
+    active=db.execute("""SELECT count(DISTINCT input->>'rootId') n FROM units WHERE version_id=%s
+        AND kind=ANY(%s) AND input->>'lane'='advance' AND receipt IS NULL""",(version_id,list(KINDS))).fetchone()['n']
+    for _ in range(max(0,2-active)):
+        row=db.execute("""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state='pending'
+            AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL)
+            ORDER BY i.ordinal LIMIT 1 FOR UPDATE OF i SKIP LOCKED""",
+                       (version_id,)).fetchone()
+        if not row:break
+        activate(db,row)
 
 
 def refresh_contract(db, version_id):
@@ -439,6 +448,8 @@ def refresh_contract(db, version_id):
     """
     rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
         AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND NOT EXISTS(
+          SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+          WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL AND w.status='PENDING') AND NOT EXISTS(
           SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.contract_validated'
           AND a.details->>'policy'=%s AND a.details->>'revisionId'=i.revision_id::text)
         ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,k.REFERENCE_POLICY)).fetchall()

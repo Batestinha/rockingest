@@ -183,6 +183,9 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             connection, choice = chosen
         if restored is None and not any(item['id'] == connection['id'] and item['enabled'] and item.get('credential_file') == connection.get('credential_file') for item in settings['configuration']['connections']):
             raise RuntimeError('provider_account_unavailable')
+        active=db.execute('SELECT receipt FROM units WHERE id=%s FOR UPDATE',(job_id,)).fetchone()
+        if restored is None and active and active['receipt'] is not None:
+            raise RuntimeError('work_item_superseded')
         db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,settings_revision,
                       reasoning_settings,prompt_sha256,state,selection) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'running',%s) ON CONFLICT DO NOTHING''',
                    (attempt_id, job_id, attempt, task, connection['id'], connection['provider'], choice['model'], revision,

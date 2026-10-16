@@ -121,6 +121,11 @@ export const TopoGeometrySchema=z.object({type:z.enum(['point','box','polyline',
   .refine(shape=>shape.type==='point'?shape.points.length===1:shape.type==='box'?shape.points.length===2:
     shape.points.length>=(shape.type==='polygon'?3:2),'Geometry needs the points required by its shape.');
 export const InterpretationProgressSchema=z.object({schemaVersion:z.literal(2),
+  throughput:z.object({windows:z.array(z.object({minutes:z.number().int(),
+    extraction:z.object({completed:z.number().int(),reopened:z.number().int(),net:z.number().int(),pagesPerHour:z.number()}).strict(),
+    verification:z.object({completed:z.number().int(),reopened:z.number().int(),net:z.number().int(),pagesPerHour:z.number()}).strict()}).strict()),
+    activeSeconds60:z.record(z.number().nonnegative()),queuedUnits:z.number().int().nonnegative(),oldestQueuedSeconds:z.number().nonnegative(),
+    waitReason:z.string().nullable(),workersAvailable:z.number().int().nonnegative(),meanQueueSeconds60:z.number().nonnegative(),maximumQueueSeconds60:z.number().nonnegative()}).strict().optional(),
   units:z.object({total:z.number().int().nonnegative(),started:z.number().int().nonnegative(),complete:z.number().int().nonnegative()}).strict(),
   findings:z.object({open:z.number().int().nonnegative(),resolved:z.number().int().nonnegative()}).strict(),
   independentReviews:z.number().int().nonnegative(),corrections:z.number().int().nonnegative(),

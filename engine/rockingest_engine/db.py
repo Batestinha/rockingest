@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -138,7 +138,7 @@ def schedule_next(db, version_id):
         if row:
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
-            enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue=queue)
+            enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue)
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
     if v2:
         capture_remaining=db.execute('''SELECT count(*) n FROM units WHERE version_id=%s AND kind=ANY(%s)

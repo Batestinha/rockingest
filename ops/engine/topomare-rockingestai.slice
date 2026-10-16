@@ -1,0 +1,11 @@
+[Unit]
+Description=Rockingest bounded network inference
+
+[Slice]
+CPUAccounting=true
+MemoryAccounting=true
+TasksAccounting=true
+CPUQuota=200%
+MemoryHigh=1792M
+MemoryMax=2G
+TasksMax=512

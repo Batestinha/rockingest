@@ -5,18 +5,20 @@ from . import timing
 from .db import digest
 
 
-def page_status(db,version_id):
+def page_status(db,version_id,page_ids=None):
     if not db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s',(version_id,)).fetchone(): return None
     pages=db.execute('''SELECT p.id FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.version_id=%s
+        AND (%s::uuid[] IS NULL OR p.id=ANY(%s::uuid[]))
         AND (u.kind='page' OR EXISTS(SELECT 1 FROM review_document_pages r JOIN
             (SELECT DISTINCT ON(language) id FROM review_documents WHERE version_id=%s AND complete ORDER BY language,created_at DESC) d
-            ON d.id=r.document_id WHERE r.page_id=p.id))''',(version_id,version_id)).fetchall()
+            ON d.id=r.document_id WHERE r.page_id=p.id))''',(version_id,page_ids,page_ids,version_id)).fetchall()
     from .web_languages import review_pages
     selected=review_pages(db,version_id)
     if selected is not None: pages=[p for p in pages if str(p['id']) in selected]
     units=db.execute('''SELECT i.*,count(u.id) FILTER(WHERE u.receipt IS NULL AND u.error_code IS NOT NULL) AS errors,
         min(u.retry_at) FILTER(WHERE u.receipt IS NULL) AS retry_at FROM interpretation_units i
-        LEFT JOIN units u ON u.input->>'interpretationId'=i.id::text WHERE i.version_id=%s AND i.state<>'excluded' GROUP BY i.id''',(version_id,)).fetchall()
+        LEFT JOIN units u ON u.input->>'interpretationId'=i.id::text WHERE i.version_id=%s AND i.state<>'excluded'
+        AND (%s::text[] IS NULL OR i.page_ids ?| %s::text[]) GROUP BY i.id''',(version_id,page_ids,page_ids)).fetchall()
     grouped={str(p['id']):[] for p in pages}
     for unit in units:
         for page in unit['page_ids']:
@@ -53,7 +55,8 @@ def progress(db,version_id):
         count(DISTINCT f.image_sha256) FILTER(WHERE f.kind='topo_reference') references
         FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
         WHERE i.version_id=%s AND i.state<>'excluded' AND f.ready AND NOT f.superseded''',(version_id,)).fetchone()
-    return {'schemaVersion':2,'units':units,'findings':findings,'independentReviews':calls['reviews'],
+    from .throughput import metrics
+    return {'schemaVersion':2,'units':units,'findings':findings,'independentReviews':calls['reviews'],'throughput':metrics(db,version_id),
         'corrections':calls['corrections'],'providerCalls':{'paid':calls['paid'],'reused':calls['reused'],'invalidFormat':calls['invalid_format']},
         'firstPass':first,'activeSeconds':timing.active_seconds(spans,datetime.now(timezone.utc)),
         'readyFeatures':features['n'],'referenceImages':features['references']}

@@ -12,8 +12,9 @@ from . import workflows, delivery, accounts
 
 def main():
     os.umask(0o007)
-    worker = '--worker' in sys.argv
-    queues = os.environ.get('ENGINE_QUEUES', 'control' if not worker else 'capture').split(',')
+    inference = '--inference-worker' in sys.argv
+    worker = '--worker' in sys.argv or inference
+    queues = os.environ.get('ENGINE_QUEUES', 'inference' if inference else 'capture' if worker else 'control').split(',')
     # Recovered workflows must not race schema DDL on the same tables.
     migrate()
     DBOS(config={'name': APP, 'system_database_url': database_url(), 'application_version': 'engine-v1',
@@ -24,14 +25,19 @@ def main():
     DBOS.register_queue('control', worker_concurrency=3, global_concurrency=3)
     DBOS.register_queue('capture', worker_concurrency=1, global_concurrency=1)
     DBOS.register_queue('extract', worker_concurrency=1, global_concurrency=1)
+    DBOS.register_queue('inference', worker_concurrency=1, global_concurrency=2)
     DBOS.register_queue('delivery', worker_concurrency=1, global_concurrency=1)
     if worker:
         stop = threading.Event()
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         signal.signal(signal.SIGINT, lambda *_: stop.set())
+        if inference:
+            from .throughput import heartbeat
+            threading.Thread(target=heartbeat,args=(stop,),daemon=True,name='inference-heartbeat').start()
         deadline = time.monotonic() + int(os.environ.get('ENGINE_WORKER_SECONDS', '600'))
         idle_since = None
-        while not stop.wait(1) and time.monotonic() < deadline:
+        while not stop.wait(1) and (inference or time.monotonic() < deadline):
+            if inference:continue  # Durable workers idle without repeated host launches.
             with connect() as db:
                 if (db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused'):
                     break

@@ -336,3 +336,25 @@ ALTER TABLE facts ADD COLUMN IF NOT EXISTS delivery_revision_id uuid REFERENCES 
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS fact_visibility text NOT NULL DEFAULT 'PRIVATE'
   CHECK(fact_visibility IN ('PRIVATE','MEMBERS','PUBLIC'));
 INSERT INTO engine_schema(version) VALUES(13) ON CONFLICT DO NOTHING;
+
+-- Observation only: DBOS retains exclusive execution/recovery ownership.
+ALTER TABLE units ADD COLUMN IF NOT EXISTS eligible_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE execution_spans ADD COLUMN IF NOT EXISTS executor_id text;
+CREATE TABLE IF NOT EXISTS inference_workers (
+  executor_id text PRIMARY KEY,revision text NOT NULL,heartbeat_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS review_page_progress (
+  page_id uuid PRIMARY KEY REFERENCES pages(id),version_id uuid NOT NULL REFERENCES versions(id),
+  extracted boolean NOT NULL,verified boolean NOT NULL,updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS review_page_events (
+  id bigserial PRIMARY KEY,page_id uuid NOT NULL REFERENCES pages(id),version_id uuid NOT NULL REFERENCES versions(id),
+  stage text NOT NULL CHECK(stage IN ('extraction','verification')),complete boolean NOT NULL,
+  baseline boolean NOT NULL DEFAULT false,recorded_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS review_page_events_version_time ON review_page_events(version_id,recorded_at);
+CREATE INDEX IF NOT EXISTS units_native_pending ON units(version_id,ordinal) WHERE receipt IS NULL;
+CREATE INDEX IF NOT EXISTS units_version ON units(version_id);
+CREATE INDEX IF NOT EXISTS units_interpretation ON units((input->>'interpretationId'));
+CREATE INDEX IF NOT EXISTS interpretation_units_page_ids ON interpretation_units USING gin(page_ids);
+INSERT INTO engine_schema(version) VALUES(14) ON CONFLICT DO NOTHING;

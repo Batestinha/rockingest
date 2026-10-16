@@ -1,6 +1,87 @@
-# Replacement workspace. Applied last; native host admission launches the two
-# bounded worker services below. The API and controller never run extraction.
+# Replacement workspace. Capture/render uses native host admission; two private
+# inference services use DBOS and the shared maintenance/emergency barriers.
+x-inference-worker: &inference-worker
+  image: "${ROCKINGEST_ENGINE_IMAGE:?set exact engine image}"
+  profiles: [core]
+  pull_policy: never
+  restart: on-failure
+  init: true
+  read_only: true
+  user: "0:62005"
+  cgroup_parent: topomare-rockingestai.slice
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+  security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+  entrypoint: [python, -m, rockingest_engine.main]
+  command: [--inference-worker]
+  environment: &inference-environment
+    ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
+    ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
+    ENGINE_QUEUES: inference
+    ENGINE_INFERENCE_ADMISSION: host-v1
+    HOME: /tmp/controller
+    CODEX_CHILD_UID: "62010"
+    CODEX_CHILD_GID: "62010"
+    CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+  secrets:
+    - source: engine_database_url
+      target: engine-database-url
+  volumes: &inference-volumes
+    - type: bind
+      source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
+      target: /var/lib/rockingest/engine
+      bind: {create_host_path: false}
+    - type: bind
+      source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR}"
+      target: /etc/topomare/rockingest/secrets/agent-connections
+      bind: {create_host_path: false}
+    - type: bind
+      source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR}"
+      target: /etc/topomare/rockingest/secrets/codex-subscription
+      bind: {create_host_path: false}
+    - type: bind
+      source: /run/topomare/workload-summary
+      target: /run/topomare/workload-summary
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
+      source: /run/topomare/work-state.lock
+      target: /run/topomare/work-state.lock
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
+      source: /var/lib/topomare/heavy-work
+      target: /run/topomare/work-state
+      read_only: true
+      bind: {create_host_path: false}
+  networks: [database, agent-egress]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"]
+  mem_limit: 1g
+  cpus: 1.0
+  pids_limit: 256
+  stop_grace_period: 1890s
+  depends_on:
+    database: {condition: service_healthy}
+    engine: {condition: service_healthy}
+  healthcheck:
+    test: [CMD, python, -m, rockingest_engine.worker_health]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 30s
+
 services:
+  inference-a:
+    <<: *inference-worker
+    environment:
+      <<: *inference-environment
+      ENGINE_EXECUTOR_ID: engine-inference-a
+  inference-b:
+    <<: *inference-worker
+    environment:
+      <<: *inference-environment
+      ENGINE_EXECUTOR_ID: engine-inference-b
+
   api:
     depends_on: !override
       database: {condition: service_healthy}
@@ -81,6 +162,7 @@ services:
       ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
       ENGINE_EXECUTOR_ID: engine-control
       ENGINE_QUEUES: control,delivery
+      ENGINE_INFERENCE_ADMISSION: host-v1
       ROCKDB_APPROVED_DELIVERY_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN}"
       ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
       ROCKDB_SOURCE_COPY_ORIGIN: http://rockdb-media:3201
@@ -102,6 +184,16 @@ services:
       - type: bind
         source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR}"
         target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: {create_host_path: false}
+      - type: bind
+        source: /run/topomare/workload-summary
+        target: /run/topomare/workload-summary
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/topomare/heavy-work
+        target: /run/topomare/work-state
+        read_only: true
         bind: {create_host_path: false}
     networks: [app, database, providers]
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"]

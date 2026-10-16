@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import fcntl
 import hashlib
 import os
 import signal
@@ -315,44 +316,55 @@ def synchronize_refreshed_codex_auth(
         expected_uid=os.geteuid(),
         expected_gid=os.getegid(),
     )
-    current = validate_codex_auth_file(
-        canonical_auth,
-        expected_uid=canonical_uid,
-        expected_gid=canonical_gid,
-    )
-    if current.account_id != expected_account_id or current.sha256 != expected_sha256:
-        raise RuntimeError("Canonical Codex auth changed during the invocation")
-    if refreshed.account_id != expected_account_id:
-        raise RuntimeError("Refreshed Codex auth changed account identity")
-    if refreshed.sha256 == current.sha256:
-        return False
-
-    parent = canonical_auth.parent
-    descriptor, raw_temporary = tempfile.mkstemp(prefix=".auth-refresh-", dir=parent)
-    temporary = Path(raw_temporary)
+    lock_path=canonical_auth.with_name('.'+canonical_auth.name+'.refresh.lock')
+    lock_fd=os.open(lock_path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
     try:
-        os.fchmod(descriptor, 0o400)
-        os.fchown(descriptor, canonical_uid, canonical_gid)
-        _write_all(descriptor, refreshed.payload)
-        os.fsync(descriptor)
-        os.close(descriptor)
-        descriptor = -1
-        os.replace(temporary, canonical_auth)
-        directory_descriptor = os.open(parent, os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY)
+        metadata=os.fstat(lock_fd)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink!=1 or metadata.st_uid!=canonical_uid or metadata.st_mode&0o077:
+            raise RuntimeError("Codex refresh lock is unsafe")
+        fcntl.flock(lock_fd,fcntl.LOCK_EX)
+        current = validate_codex_auth_file(
+            canonical_auth,
+            expected_uid=canonical_uid,
+            expected_gid=canonical_gid,
+        )
+        if current.account_id != expected_account_id:
+            raise RuntimeError("Canonical Codex auth changed during the invocation")
+        if refreshed.account_id != expected_account_id:
+            raise RuntimeError("Refreshed Codex auth changed account identity")
+        # A same-account concurrent refresh is already authoritative. Preserve it
+        # and let this completed response succeed without overwriting newer tokens.
+        if current.sha256 != expected_sha256 or refreshed.sha256 == current.sha256:
+            return False
+
+        parent = canonical_auth.parent
+        descriptor, raw_temporary = tempfile.mkstemp(prefix=".auth-refresh-", dir=parent)
+        temporary = Path(raw_temporary)
         try:
-            os.fsync(directory_descriptor)
-        finally:
-            os.close(directory_descriptor)
-    finally:
-        if descriptor >= 0:
+            os.fchmod(descriptor, 0o400)
+            os.fchown(descriptor, canonical_uid, canonical_gid)
+            _write_all(descriptor, refreshed.payload)
+            os.fsync(descriptor)
             os.close(descriptor)
-        temporary.unlink(missing_ok=True)
-    validate_codex_auth_file(
-        canonical_auth,
-        expected_uid=canonical_uid,
-        expected_gid=canonical_gid,
-    )
-    return True
+            descriptor = -1
+            os.replace(temporary, canonical_auth)
+            directory_descriptor = os.open(parent, os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY)
+            try:
+                os.fsync(directory_descriptor)
+            finally:
+                os.close(directory_descriptor)
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+            temporary.unlink(missing_ok=True)
+        validate_codex_auth_file(
+            canonical_auth,
+            expected_uid=canonical_uid,
+            expected_gid=canonical_gid,
+        )
+        return True
+    finally:
+        os.close(lock_fd)
 
 
 def create_child_handoff_file(

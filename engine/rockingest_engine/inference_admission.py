@@ -1,0 +1,55 @@
+"""Admit network inference independently of bulk I/O, retaining host barriers."""
+from contextlib import contextmanager
+from datetime import datetime,timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+
+SUMMARY=Path('/run/topomare/workload-summary/status.json')
+LOCK=Path('/run/topomare/work-state.lock')
+MAINTENANCE=Path('/run/topomare/work-state/.maintenance.json')
+AI_KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation',
+          'extract','correct','verify','transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline')
+
+def decision(summary,now=None):
+    now=now or datetime.now(timezone.utc)
+    if summary.get('schemaVersion')!='topomare.workload-summary.v1':return 'host_state_unavailable'
+    try:age=(now-datetime.fromisoformat(summary['observedAt'].replace('Z','+00:00'))).total_seconds()
+    except (KeyError,ValueError,TypeError):return 'host_state_unavailable'
+    if age < -5 or age>120:return 'host_state_stale'
+    if summary.get('state')=='paused':return 'host_maintenance'
+    resources=summary.get('resources',{});memory=resources.get('memory',{})
+    if not isinstance(memory.get('totalMiB'),(int,float)) or not isinstance(memory.get('usedMiB'),(int,float)):
+        return 'host_state_unavailable'
+    if memory['totalMiB']-memory['usedMiB']<2560:return 'inference_memory_capacity'
+    if resources.get('cpuPercent',100)>=95:return 'inference_cpu_capacity'
+    if resources.get('ioPressure',{}).get('fullAvg10',100)>=50:return 'host_io_emergency'
+    if any(item.get('status') in ('critical','failed') for item in resources.get('storage',[])):
+        return 'host_storage_emergency'
+    return None
+
+def reason():
+    if os.environ.get('ENGINE_INFERENCE_ADMISSION')!='host-v1':return None
+    try:
+        if MAINTENANCE.exists():return 'host_maintenance'
+        return decision(json.loads(SUMMARY.read_text()))
+    except (OSError,ValueError,TypeError):return 'host_state_unavailable'
+
+class Deferred(RuntimeError):
+    retry_after=5
+
+@contextmanager
+def admission():
+    if os.environ.get('ENGINE_INFERENCE_ADMISSION')!='host-v1':
+        yield;return
+    try:descriptor=os.open(LOCK,os.O_RDONLY|os.O_CLOEXEC|os.O_NOFOLLOW)
+    except OSError:raise Deferred('host_state_unavailable') from None
+    try:
+        try:fcntl.flock(descriptor,fcntl.LOCK_SH|fcntl.LOCK_NB)
+        except BlockingIOError:raise Deferred('host_maintenance') from None
+        blocked=reason()
+        if blocked:raise Deferred(blocked)
+        # Maintenance waits for already admitted paid calls to drain.
+        yield
+    finally:os.close(descriptor)

@@ -529,6 +529,18 @@ def commit_result(db, unit, source, version, result):
     from .interpretation import KINDS as INTERPRETATION_KINDS, commit as commit_interpretation
     if kind in INTERPRETATION_KINDS:
         commit_interpretation(db,unit,version,result)
+        receipt={key:value for key,value in result.items() if key!='graph'}
+        receipt['facts']=result.get('published',0)
+        db.execute('''UPDATE units SET receipt=%s,completed_at=clock_timestamp(),error_code=NULL,retry_at=NULL
+            WHERE id=%s''',(Jsonb(receipt),unit['id']))
+        # Release this result promptly. Source-wide completion/reconciliation
+        # runs durably on the control queue, outside the paid inference slot.
+        from .interpretation import admit_fresh
+        admit_fresh(db,version_id)
+        from .interpretation_schedule import schedule
+        schedule(db)
+        enqueue(db,'advance_source','advance:'+str(unit['id'])+':'+str(unit['attempt']),[str(version_id),str(unit['id'])])
+        return
     if kind=='verify':
         from .identity_quality import defer_incoming
         check=defer_incoming(db,unit,result)
@@ -726,8 +738,16 @@ def attempt_unit(unit_id, attempt):
             unit = bind_cited_context(db, unit)
             unit = attach_interpretation_context(db, unit)
         from .timing import execution
-        with execution(unit):
-            result = perform(unit, source, version)
+        from .interpretation import KINDS as INTERPRETATION_KINDS
+        from contextlib import nullcontext
+        from .inference_admission import admission,Deferred,AI_KINDS
+        scope=admission() if unit['kind'] in AI_KINDS else nullcontext()
+        with scope:
+            with connect() as db:
+                if unit['kind'] in AI_KINDS and db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
+                    raise Deferred('administrative_pause')
+            with execution(unit):
+                result = perform(unit, source, version)
         # Simulate a death after durable blob creation and before the receipt.
         if os.environ.get('ENGINE_FAILPOINT') == 'before_receipt':
             os._exit(91)
@@ -776,6 +796,22 @@ def unit_workflow(unit_id: str, attempt: int):
     return attempt_unit(unit_id, attempt)
 
 
+@DBOS.step(retries_allowed=True,interval_seconds=5,max_attempts=100000,backoff_rate=1)
+def advance_source_once(version_id,unit_id):
+    with connect() as db:
+        from .throughput import record_pages
+        unit=db.execute('SELECT input FROM units WHERE id=%s',(unit_id,)).fetchone()
+        row=db.execute('SELECT page_ids FROM interpretation_units WHERE id=%s',
+                       (unit['input']['interpretationId'],)).fetchone() if unit else None
+        if row:record_pages(db,version_id,row['page_ids'])
+        schedule_next(db,version_id)
+
+
+@DBOS.workflow(name='advance_source',max_recovery_attempts=None)
+def advance_source_workflow(version_id:str,unit_id:str):
+    advance_source_once(version_id,unit_id)
+
+
 @DBOS.step()
 def retry_once(unit_id, attempt):
     with connect() as db:
@@ -784,7 +820,7 @@ def retry_once(unit_id, attempt):
             return
         # Delayed retries return to source arbitration. They must not each
         # enter the resource queue and crowd out other sources when due.
-        db.execute('UPDATE units SET workflow_id=NULL,retry_at=NULL WHERE id=%s', (unit_id,))
+        db.execute('UPDATE units SET workflow_id=NULL,retry_at=NULL,eligible_at=clock_timestamp() WHERE id=%s', (unit_id,))
         schedule_next(db, unit['version_id'])
 
 
@@ -907,7 +943,7 @@ def maintain_once():
         if enabled(db):
             maintain_interpretations(db)
             recover_jobs(db)
-            enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=30)
+            enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=5)
             return
         from .source_context import refresh
         refresh(db)
@@ -1038,3 +1074,8 @@ def maintain_interpretations(db):
         WHERE v.current AND s.retired_at IS NULL ORDER BY v.captured_at""").fetchall()
     for version in versions:
         schedule_next(db,version['id'])
+        # Baseline existing pages once; later event recording stays scoped to
+        # the source pages affected by a committed native operation.
+        if not db.execute('SELECT 1 FROM review_page_progress WHERE version_id=%s LIMIT 1',(version['id'],)).fetchone():
+            from .throughput import record_pages
+            record_pages(db,version['id'])

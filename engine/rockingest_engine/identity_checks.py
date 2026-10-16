@@ -1,0 +1,67 @@
+"""Review only relevant identity changes and reuse stronger earlier checks."""
+from .db import digest,audit
+from .semantics import normalize,placeholder
+
+POLICY='scoped-source-identities-v2'
+
+def relevant(graph,bundle,target):
+    index={e['id']:e for e in graph['entities']};known={e['key']:e for e in bundle.get('identities',[])}
+    kind,_,identifier=target.partition(':')
+    if kind=='entity':roots=[identifier]
+    elif kind=='coverage':
+        roots=[e['id'] for e in graph['entities'] if identifier in e['evidence']]
+        roots += [c['subjectId'] for c in graph['claims'] if identifier in c['evidence']]
+        roots += [s for f in graph['features'] if identifier==f['anchorId'] for s in f['subjectIds']]
+    else:return {}
+    entities={};pending=list(roots)
+    while pending:
+        ref=pending.pop()
+        if ref in entities or ref not in index:continue
+        e=index[ref];entities[ref]=e
+        if e['parentId']:pending.append(e['parentId'])
+    def same_name(left,right):
+        return bool(left and right and not placeholder(left) and not placeholder(right)
+            and normalize(left).casefold()==normalize(right).casefold())
+    result={}
+    for e in entities.values():
+        parent=index.get(e['parentId']);existing=e.get('existingKey')
+        for candidate in known.values():
+            if candidate['key']==existing:
+                result[candidate['key']]=candidate;continue
+            if same_name(e['name'],candidate['name']):
+                result[candidate['key']]=candidate;continue
+            if candidate['kind']!=e['kind']:continue
+            source_parent=known.get(candidate.get('parent_key'))
+            parent_matches=(not e['parentId'] and not candidate.get('parent_key')) or bool(parent and (
+                parent.get('existingKey')==candidate.get('parent_key') and parent.get('existingKey') or source_parent and (
+                same_name(parent['name'],source_parent['name']) or parent['label'] and parent['label']==source_parent['label'])))
+            if not parent_matches:continue
+            if same_name(e['name'],candidate['name']) or e['label'] and e['label']==candidate['label']:
+                result[candidate['key']]=candidate
+    return result
+
+def dependencies(graph,bundle,base):
+    return {target:digest({'policy':POLICY,'dependency':value,'identityCandidates':relevant(graph,bundle,target)})
+            if target.startswith(('entity:','coverage:')) else value for target,value in base.items()}
+
+def adopt(db,row,graph,before,after):
+    """A previous broader native check proves an unchanged narrower obligation."""
+    from . import knowledge as k
+    if before.get('identityContextPolicy')==after.get('identityContextPolicy')==POLICY:return
+    if after.get('identityContextPolicy')!=POLICY:return
+    old=k.dependencies(graph,before);new=k.dependencies(graph,after)
+    before_base={**before};after_base={**after}
+    for packet in (before_base,after_base):
+        packet.pop('identityContextPolicy',None);packet.pop('identityContextSha256',None)
+    old_base=k.dependencies(graph,before_base);new_base=k.dependencies(graph,after_base)
+    known={i['key']:i for i in before.get('identities',[])}
+    for target in old.keys()&new.keys():
+        if old[target]==new[target] or old_base[target]!=new_base[target]:continue
+        needed=relevant(graph,after,target)
+        if any(known.get(key)!=value for key,value in needed.items()):continue
+        copied=db.execute('''INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence)
+            SELECT interpretation_id,target,%s,revision_id,work_id,status,evidence FROM interpretation_checks
+            WHERE interpretation_id=%s AND target=%s AND dependency_sha256=%s AND status='accepted'
+            ON CONFLICT DO NOTHING''',(new[target],row['id'],target,old[target])).rowcount
+        if copied:audit(db,None,'interpretation.check_scope_reused',row['id'],{'target':target,'oldDependency':old[target],
+            'newDependency':new[target],'policy':POLICY,'nativeCheckUnchanged':True,'candidateChanged':False})

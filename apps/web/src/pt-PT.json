@@ -763,5 +763,22 @@
   "Coordinates as printed": "Coordenadas tal como impressas",
   "Source accuracy statement": "Exatidão indicada na fonte",
   "Source extent statement": "Extensão indicada na fonte",
-  "Source geographic geometry": "Geometria geográfica na fonte"
+  "Source geographic geometry": "Geometria geográfica na fonte",
+  "Processing rate": "Ritmo de processamento",
+  "Last {0} min: {1} pages extracted · {2} AI verified": "Últimos {0} min: {1} páginas extraídas · {2} verificadas por IA",
+  "{0} pages reopened": "{0} páginas reabertas",
+  "{0} AI workers available · {1} operations queued": "{0} agentes IA disponíveis · {1} operações em espera",
+  "Waiting: {0}": "Em espera: {0}",
+  "Oldest wait: {0}": "Espera mais longa: {0}",
+  "inference capacity": "capacidade dos agentes IA",
+  "inference workers unavailable": "agentes IA indisponíveis",
+  "host maintenance": "manutenção do servidor",
+  "administrative pause": "pausa administrativa",
+  "host state stale": "estado do servidor desatualizado",
+  "host state unavailable": "estado do servidor indisponível",
+  "inference memory capacity": "capacidade de memória",
+  "inference cpu capacity": "capacidade de CPU",
+  "host io emergency": "sobrecarga crítica de armazenamento",
+  "host storage emergency": "capacidade crítica de armazenamento",
+  "Net pages in last {0} min: {1} extracted · {2} AI verified": "Saldo de páginas nos últimos {0} min: {1} extraídas · {2} verificadas por IA"
 }

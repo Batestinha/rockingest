@@ -280,7 +280,7 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                     expected_gid=os.getegid(),
                 )
 
-    def test_refresh_is_atomic_account_bound_and_rejects_concurrent_replacement(self) -> None:
+    def test_refresh_is_atomic_account_bound_and_preserves_concurrent_refresh(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             auth_path = write_subscription_auth(root)
@@ -301,8 +301,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             auth_path.chmod(0o600)
             auth_path.write_text(subscription_auth("account-stable", "concurrent"), encoding="utf-8")
             auth_path.chmod(0o400)
-            with self.assertRaisesRegex(RuntimeError, "changed during"):
-                synchronize_refreshed_codex_auth(second, child)
+            self.assertFalse(synchronize_refreshed_codex_auth(second, child))
+            self.assertIn("concurrent",auth_path.read_text(encoding="utf-8"))
 
             third = stage_codex_home(child, root / "runtime-three", **kwargs)
             (Path(third["CODEX_HOME"]) / "auth.json").write_text(

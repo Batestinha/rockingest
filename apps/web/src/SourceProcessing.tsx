@@ -63,6 +63,16 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} under automatic repair',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
         <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',p.interpretation.readyFeatures)}</Text>
         {p.interpretation.referenceImages>0?<Text type="secondary" className="source-progress-line">{t('{0} topo images retained as references; detailed lines not mapped',p.interpretation.referenceImages)}</Text>:null}
+        {p.interpretation.throughput?<div aria-label={t('Processing rate')} className="processing-throughput">
+          {p.interpretation.throughput.windows.map(window=><Text key={window.minutes} className="source-progress-line">
+            {t('Net pages in last {0} min: {1} extracted · {2} AI verified',window.minutes,window.extraction.net,window.verification.net)}
+            {window.verification.reopened?` · ${t('{0} pages reopened',window.verification.reopened)}`:''}
+          </Text>)}
+          <Text type="secondary" className="source-progress-line">{t('{0} AI workers available · {1} operations queued',p.interpretation.throughput.workersAvailable,p.interpretation.throughput.queuedUnits)}</Text>
+          {p.interpretation.throughput.waitReason?<Text type="secondary" className="source-progress-line">
+            {t('Waiting: {0}',t(p.interpretation.throughput.waitReason.replaceAll('_',' ')))} · {t('Oldest wait: {0}',processingDuration(p.interpretation.throughput.oldestQueuedSeconds))}
+          </Text>:null}
+        </div>:null}
       </div></div>:null}
     {p.website?<div className="guidebook-editions" aria-label={t('Guidebook editions')}>
       <Text type="secondary">{t('{0} website documents captured',p.capture.pages??0)}</Text>

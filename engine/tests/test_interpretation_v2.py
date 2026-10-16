@@ -86,9 +86,9 @@ class KnowledgeTests(unittest.TestCase):
         region['subjectIds']=['c'];region['kind']='route_line';self.assertTrue(invalid())
         region['kind']='annotation';packet['targets'].remove('photo');self.assertTrue(invalid())
 
-    def test_new_identity_context_requires_relationship_checks_but_retains_attribute_checks(self):
+    def test_legacy_identity_context_fingerprints_remain_compatible(self):
         packet,graph=sample()
-        packet.update(identityContextPolicy=engine.IDENTITY_HANDOFF_POLICY,identityContextSha256='old')
+        packet.update(identityContextPolicy='current-source-identities-v1',identityContextSha256='old')
         before=k.dependencies(graph,packet)
         packet['identityContextSha256']='new'
         after=k.dependencies(graph,packet)

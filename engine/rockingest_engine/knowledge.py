@@ -470,7 +470,7 @@ def identity_support(item):
 def dependencies(graph, bundle):
     """A check depends on the source and transitive physical/feature relations."""
     if bundle.get('dependencyPolicy') == DEPENDENCY_POLICY:
-        return identity_dependencies(support_dependencies(graph,bundle),bundle)
+        return identity_dependencies(support_dependencies(graph,bundle),bundle,graph)
     index = index_graph(graph)
     anchors = {a['id']:a for a in bundle['anchors']}
     identities = {e['key']:identity_support(e) for e in bundle.get('identities',[])}
@@ -518,11 +518,14 @@ def dependencies(graph, bundle):
             'evidence':{key:anchors.get(key) for key in sorted(refs)},
             'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
                         if item and item.get('existingKey')}})
-    return identity_dependencies(result,bundle)
+    return identity_dependencies(result,bundle,graph)
 
 
-def identity_dependencies(dependencies,bundle):
+def identity_dependencies(dependencies,bundle,graph=None):
     """New identity context needs relationship review, not fresh geometry work."""
+    from . import identity_checks
+    if bundle.get('identityContextPolicy')==identity_checks.POLICY and graph is not None:
+        return identity_checks.dependencies(graph,bundle,dependencies)
     if bundle.get('identityContextPolicy')!='current-source-identities-v1':return dependencies
     return {target:digest({'identityContextPolicy':bundle['identityContextPolicy'],
                 'identityContextSha256':bundle['identityContextSha256'],'dependency':value})
