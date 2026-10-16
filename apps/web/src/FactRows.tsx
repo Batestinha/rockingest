@@ -16,7 +16,7 @@ function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWo
   const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
   const record=fact.value&&typeof fact.value==='object'&&!Array.isArray(fact.value)?fact.value as Record<string,unknown>:undefined;
   if(record?.type==='topo_feature')return <div className="fact-readable-value">
-    {record.kind==='topo_reference'?<Tag>{t('Reference image · detailed lines not mapped')}</Tag>:null}<p>{text}</p>
+    {record.kind==='topo_reference'?<Tag style={{whiteSpace:'normal',maxWidth:'100%'}}>{t('Reference image · detailed lines not mapped')}</Tag>:null}<p>{text}</p>
     <div className="topo-subject-links" aria-label={t('Linked subjects')}>{(Array.isArray(record.subjectKeys)?record.subjectKeys:[]).map(key=>{
       const linked=workspace.subjects.find(subject=>subject.key===key);return linked?<Button key={String(key)} type="link" size="small"
         onClick={event=>{event.stopPropagation();onReference?.(String(key));}}>{subjectTitle(linked)}</Button>:null;
