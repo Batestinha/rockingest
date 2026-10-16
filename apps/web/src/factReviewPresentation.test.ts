@@ -1,10 +1,18 @@
 import {describe,it,expect} from 'vitest';
-import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,pageInterpretationMessage,valueText} from './factReviewPresentation.js';
-import type {FactWorkspace,SourceFactSubject} from '@topomare/rockingest-core';
+import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,pageInterpretationMessage,valueText,evidenceQuote} from './factReviewPresentation.js';
+import type {FactWorkspace,SourceFactSubject,ReviewFact} from '@topomare/rockingest-core';
 describe('review presentation',()=>{
   it('keeps a printed summary grade in its climb link',()=>{
     expect(valueText({subjectKey:'climb',name:'Flight Simulator',summary:'Fight Simulator — 6b+'})).toBe('Fight Simulator — 6b+');
     expect(valueText({subjectKey:'climb',name:'Flight Simulator'})).toBe('Flight Simulator');
+    const citation={sourceText:'Area access.\nFight Simulator — 6b+\nAnother classic.',locator:{}} as ReviewFact['citation'];
+    const fact={field:'climb_reference',value:{subjectKey:'climb',name:'Flight Simulator',summary:'Fight Simulator — 6b+'},citation} as ReviewFact;
+    const original=JSON.stringify(fact);
+    expect(evidenceQuote(fact,citation)).toBe('Fight Simulator — 6b+');
+    expect(evidenceQuote(fact,{...citation,sourceText:'A different source passage.'})).toBe('A different source passage.');
+    expect(evidenceQuote(fact,{...citation,locator:{evidenceKind:'visual'}})).toBe(citation.sourceText);
+    expect(evidenceQuote({...fact,field:'description'},citation)).toBe(citation.sourceText);
+    expect(JSON.stringify(fact)).toBe(original);
   });
   it('shows area information before classic links and never hides access, hazards or history',()=>{
     const row={kind:'area',facts:[{field:'name',value:'Bay'}, {field:'climb_reference',value:'Classic'},

@@ -3,7 +3,7 @@ import {ZoomIn,ZoomOut,ScanLine,RotateCcw,RotateCw,Focus,Maximize,FileText,Ellip
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 import {TopoGeometrySchema} from '@topomare/rockingest-core';
-import {imageTransform,readableScale,rotatedBox,mergedEvidenceBoxes,type Box} from './factReviewPresentation.js';
+import {imageTransform,readableScale,rotatedBox,mergedEvidenceBoxes,evidenceQuote,type Box} from './factReviewPresentation.js';
 import {sourceTextRanges} from './sourceText.js';
 import {t} from './i18n.js';
 
@@ -21,11 +21,12 @@ function citedPassages(workspace:FactWorkspace,pageId:string|undefined,subject:S
   const passages=new Map<string,SourcePassage>();
   for(const row of workspace.subjects)for(const item of row.facts)for(const citation of [item.citation,...item.supportingCitations??[]]){
     if(citation.pageId!==pageId||!citation.sourceText.trim())continue;
-    const locator=citation.locator,identity=JSON.stringify([normalized(citation.sourceText),locator.blockKey,locator.sectionKey,
+    const quote=evidenceQuote(item,citation);
+    const locator=citation.locator,identity=JSON.stringify([normalized(quote),locator.blockKey,locator.sectionKey,
       locator.normalizedHtmlDomPath,locator.domPath,locator.textStartCharacter,locator.textEndCharacter]);
     const existing=passages.get(identity),selected=active.has(item.key);
     if(existing){if(selected)existing.active=true;continue;}
-    passages.set(identity,{key:identity,text:citation.sourceText.trim(),
+    passages.set(identity,{key:identity,text:quote.trim(),
       ...(typeof locator.sectionHeading==='string'&&locator.sectionHeading.trim()?{heading:locator.sectionHeading.trim()}:{}),active:selected});
   }
   return [...passages.values()];

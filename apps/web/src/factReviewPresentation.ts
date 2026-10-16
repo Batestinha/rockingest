@@ -11,6 +11,13 @@ export function pageInterpretationMessage(pages:FactWorkspace['pages']):string|u
 
 export const fieldLabel=(value:string)=>value==='parent'?'Belongs to':value==='source_label'?'Source number':value==='climb_reference'?'Classic problem':value==='topo_line'?'Topo line':value==='topo_reference'?'Topo reference':value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
 export const factFieldLabel=(fact:ReviewFact)=>typeof fact.citation.locator.sourceField==='string'?fact.citation.locator.sourceField:fieldLabel(fact.field);
+export function evidenceQuote(fact:ReviewFact,citation:ReviewFact['citation']):string {
+  const value=fact.value;
+  if(fact.field!=='climb_reference'||!value||typeof value!=='object'||!('summary' in value)||
+      typeof value.summary!=='string'||citation.locator.evidenceKind==='visual')return citation.sourceText;
+  const quote=value.summary.replace(/\s+/gu,' ').trim();
+  return quote&&citation.sourceText.replace(/\s+/gu,' ').trim().includes(quote)?quote:citation.sourceText;
+}
 export const valueText=(value:unknown):string=>value===null?'—':typeof value==='object'&&'type' in value&&value.type==='topo_feature'?
   [String((value as Record<string,unknown>).label??''),String((value as Record<string,unknown>).meaning??'')].filter(Boolean).join(' · '):
   typeof value==='object'&&'type' in value&&value.type==='source_alternatives'?
