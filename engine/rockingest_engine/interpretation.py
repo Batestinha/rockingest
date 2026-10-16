@@ -39,6 +39,11 @@ and other factual information. Preserve qualifiers and exact source values.
 Narrative statements may be concise faithful paraphrases; grades, numbers and measurements remain exact.
 Printed table headings explain their cells; never call arbitrary columns climbing grades. Distinguish names, numbers, grade
 systems, rating stars and unknown placeholders. Do not invent a name for an unnamed numbered climb.
+An entity's label is its printed local identifier alone, not a compound display title. For a table row
+"#: 2.1 | Name: Example | Grade: 6A", use label "2.1" and name "Example". Do not concatenate
+the number with the name or table headings. Keep fractional identifiers exact; use an empty label
+when the source prints no identifier. Source captions and other context determine physical hierarchy;
+the word "boulder" in a page or section heading alone does not prove that every row belongs to one rock.
 Use existingKey only when the source proves the same identity, never merely because an earlier agent
 accepted it. Source identity context and reused drafts are fallible candidates, not ground truth.
 Retain a known key for the same physical subject when correcting its earlier kind or parent. Identity

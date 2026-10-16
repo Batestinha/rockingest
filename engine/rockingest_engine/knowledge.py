@@ -23,7 +23,8 @@ POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
 GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
                 'points': {'type': 'array', 'items': POINT}})
 ENTITY = obj({'id': STRING, 'kind': {'type': 'string', 'enum': KINDS}, 'name': STRING,
-              'label': STRING, 'parentId': {'type': ['string','null']},
+              'label': {'type': 'string', 'description': 'The printed local identifier alone, such as 3, 2.1 or S; empty when none is printed. Keep the name in name. Do not concatenate table headings, the identifier and the name.'},
+              'parentId': {'type': ['string','null']},
               'existingKey': {'type': ['string','null']}, 'evidence': STRINGS})
 # Retained graphs may predate this distinction. New native responses must make
 # it explicit; missing scope is a repair finding, never an inferred definition.
@@ -206,7 +207,10 @@ def validate(graph, bundle):
         if source and all(anchors.get(ref,{}).get('kind')=='text' for ref in entity['evidence']):
             for name in ('name','label'):
                 if entity[name] and normalize(entity[name]).casefold() not in normalize(source).casefold():
-                    issues.append(finding(key,name,'identity_not_in_evidence','The source citation does not contain this identity.',entity['evidence']))
+                    reason='The source citation does not contain this identity.'
+                    if name=='label':
+                        reason+=' Use only the printed local identifier in label; keep the name separate and omit table headings.'
+                    issues.append(finding(key,name,'identity_not_in_evidence',reason,entity['evidence']))
     for claim in graph['claims']:
         key = 'claim:'+claim['id']
         source = evidence(key,claim['evidence'])
