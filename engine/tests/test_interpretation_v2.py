@@ -392,6 +392,34 @@ class InterpretationPersistenceTests(unittest.TestCase):
         with connect() as db:
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
 
+    def test_complete_native_patch_checkpoint_survives_timeout_and_requires_review(self):
+        identifier,work,packet,graph=self.fixture()
+        graph['claims'][0]['value']='6b+'
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        repair=self.next_work(identifier)
+        self.assertEqual(repair['kind'],'repair_interpretation')
+        delta={'baseRevision':repair['input']['revisionId'],
+               **{'upsert'+key.title():[] for key in k.COLLECTIONS},
+               **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        delta['upsertClaims']=[{**graph['claims'][0],'value':'6c+'}]
+        failure=RuntimeError('agent_timeout');failure.raw_output=json.dumps(delta);failure.attempt_id=uid()
+        with patch('rockingest_engine.provider.invoke',side_effect=failure):
+            result=engine.perform(repair,{'configuration':{}})
+        self.assertFalse(result.get('formatFailure'))
+        self.assertFalse(result['provider']['parseSuccess'])
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(repair['version_id'],)).fetchone()
+            engine.commit(db,repair,version,result)
+            db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s',(Jsonb(result),repair['id']))
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'verifying')
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version['id'],)).fetchone())
+        review=self.next_work(identifier);self.assertEqual(review['kind'],'review_interpretation')
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            fact=db.execute("SELECT value FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version['id'],)).fetchone()
+            self.assertEqual(fact['value'],'6c+')
+
     def test_verified_relationship_correction_updates_index_without_changing_approval(self):
         identifier,work,packet,graph=self.fixture();self.execute(work,graph)
         review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))

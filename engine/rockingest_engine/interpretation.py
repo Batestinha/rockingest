@@ -25,12 +25,16 @@ Understand the complete source context and physical hierarchy. A boulder is a ph
 boulder problem belongs to that rock. Routes belong to the supported sector, pitches to their route.
 Never turn an overview's classic-climb summary into new climbs: link to the detailed climb instead.
 For every entity, definitionEvidence lists anchors that actually describe that subject, whereas evidence
-may also identify it through a mention. A classic-problems list, index or list of historical references
+may also identify it through a mention. A classic-problems summary, navigation index or list of historical references
 does not define the listed climbs, even when it prints their grades. Keep the entire printed summary
 entry, including its grade and qualifiers, as the area's climb_reference value linked to its target.
 Do not also emit standalone grade, name, parent or other climb facts from that overview list.
 Referenced climbs may use definitionEvidence from their detailed descriptions in read-only context;
 use an empty list when no definition is available. Never invent a definition to pass validation.
+Classify each source region by its function, not the page title or the fact that it uses a table.
+A detailed route/problem catalogue row is a climb definition: its number, name, grade, quality,
+rock type, opener, date and other columns are supported climb attributes even without prose or a photo.
+Do not downgrade detailed catalogue rows to overview references or discard their relationships.
 Claim evidence cites the precise supporting paragraph or image. It need not repeat the paragraph
 identifying the subject. Area access, protection and history remain valid when the area's name comes
 from source context. Standalone climb attributes still require a climb description among the targets.
@@ -276,8 +280,10 @@ supported information cannot. Preserve genuine source alternatives. Do not reque
 from conflicting source editions. A coverage check tests completeness of the whole anchor, including absent
 claims/features. A completed check is not human approval. Return only checks, findings and dispositions.'''
         instruction+='''\nCheck definitionEvidence against the source's role. Overview lists identify linked
-climbs; their printed grades belong in the summary reference, not standalone climb attributes. Reject
-an entity scope that falsely treats a mere mention or summary row as a detailed climb definition.'''
+climbs; their printed grades belong in the summary reference, not standalone climb attributes. Detailed
+catalogue rows define climbs and support their individual attributes. Judge the local region, not the
+page title. Reject both false definitions from mere mentions and false overview classifications that
+remove detailed source information.'''
     elif kind=='diagnose_interpretation':
         task,schema='fact_correction',DIAGNOSIS
         instruction='''Two repair cycles made no semantic progress. Diagnose the source-level cause rather than
@@ -320,6 +326,16 @@ Do not silently drop a reading or assume the newest source is authoritative. Ret
         if response_kind=='understand': output=k.salvage_json(error.raw_output)
         elif response_kind=='review_interpretation':
             output=k.salvage_review(k.salvage_json(error.raw_output,k.REVIEW_SCHEMA['properties']))
+        elif response_kind in ('repair_interpretation','diagnose_interpretation'):
+            # A native-written checkpoint can be complete even when the client
+            # dies before its final receipt. Preserve the exact candidate; a
+            # repaired graph still requires independent semantic verification.
+            try:
+                output=json.loads(error.raw_output)
+                jsonschema.validate(output,k.PATCH_SCHEMA if response_kind=='repair_interpretation' else DIAGNOSIS)
+            except (ValueError,jsonschema.ValidationError):
+                return {'formatFailure':True,'rawResponseBlob':raw_blob,'responseSchema':schema,
+                        'responseKind':response_kind,'attemptId':error.attempt_id}
         else:
             return {'formatFailure':True,'rawResponseBlob':raw_blob,'responseSchema':schema,
                     'responseKind':response_kind,'attemptId':error.attempt_id}

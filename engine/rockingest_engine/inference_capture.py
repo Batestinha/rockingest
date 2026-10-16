@@ -77,6 +77,7 @@ def recorded_message(db, attempt_id):
     rows = db.execute('SELECT blob FROM inference_events WHERE attempt_id=%s ORDER BY ordinal',
                       (attempt_id,)).fetchall()
     text, complete, usage = None, False, {}
+    artifact_transport,artifact_text,artifact_complete=False,None,False
     pending = b''
     for row in rows:
         pending += blobs.read(row['blob'])
@@ -98,6 +99,17 @@ def recorded_message(db, attempt_id):
             elif entry.get('type')=='api.response':
                 output=api_output(entry['response'])
                 if output: text,usage,complete=output
+            elif entry.get('type')=='rockingest.output_transport':
+                artifact_transport=True
+            elif entry.get('type')=='rockingest.output_artifact':
+                artifact_transport=True
+                artifact_text=blobs.read(entry['blob']).decode('utf-8')
+                artifact_complete=bool(entry.get('complete'))
+    if artifact_transport:
+        # A final-message checksum is not a task result. Only the controller's
+        # validated file receipt can certify transport completion. Checkpoints
+        # remain unverified candidates, reusable after a killed native call.
+        return (artifact_text,usage,artifact_complete) if artifact_text else None
     return (text,usage,complete) if isinstance(text,str) and text.strip() else None
 
 

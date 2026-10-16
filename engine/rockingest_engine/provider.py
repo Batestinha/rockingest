@@ -1,6 +1,7 @@
 """Provider adapters only. No legacy scheduler, queue or approval code is used."""
 from pathlib import Path
 import json
+from functools import partial as bind_executor
 from psycopg.types.json import Jsonb
 
 from climbing_ingest_worker.agent_runtime import AgentRequest, native_api, subscription, strict_json
@@ -11,6 +12,7 @@ from climbing_ingest_worker.codex_environment import (
 from . import blobs
 from .subscription_client import openai_subscription, IMAGE_INSPECTION_POLICY
 from . import inference_capture
+from .native_artifact import PROTOCOL as ARTIFACT_PROTOCOL
 from .db import connect, stable_id, digest, canonical
 
 
@@ -95,7 +97,8 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
     # the first durable response instead of paying for simultaneous calls.
     key=digest({'task':task,'prompt':prompt,'schema':schema,'image':image_blob,
                 'images':image_blobs,'region':image_region,'detail':image_detail,
-                'structuredInput':structured_input})
+                'structuredInput':structured_input,
+                **({'responseTransport':ARTIFACT_PROTOCOL} if quality_first else {})})
     with connect() as lock:
         lock.autocommit=True
         lock.execute('SELECT pg_advisory_lock(hashtextextended(%s,0))',(key,))
@@ -115,6 +118,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
     request_data = {'prompt': prompt, 'schema': schema, 'image': image_blob,
                          **({'structuredInputBlob':blobs.put(canonical(structured_input))} if structured_input is not None else {}),
                          **({'execution':limits} if quality_first else {}),
+                         **({'responseTransport':ARTIFACT_PROTOCOL} if quality_first else {}),
                          **({'imageInspectionPolicy':IMAGE_INSPECTION_POLICY} if quality_first and (image_blob or image_blobs) else {}),
                          **({'images': image_blobs} if image_blobs else {}),
                          **({'imageDetail': image_detail} if image_detail else {}),
@@ -245,7 +249,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 if connection['access_type'] == 'api':
                     text, usage = native_api(connection, choice['model'], request)
                 else:
-                    text, usage = subscription(connection, choice['model'], request, openai_subscription)
+                    executor=bind_executor(openai_subscription,artifact_output=True) if quality_first else openai_subscription
+                    text, usage = subscription(connection, choice['model'], request, executor)
             with connect() as db:
                 completed=inference_capture.completed_message(db,attempt_id)
                 if completed and not usage: usage=completed[1]

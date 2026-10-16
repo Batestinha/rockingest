@@ -95,6 +95,39 @@ class InferenceCaptureTests(unittest.TestCase):
         with connect() as db:
             self.assertIsNone(inference_capture.completed_message(db, attempt))
 
+    def test_native_file_checkpoint_survives_timeout_without_repeating_paid_call(self):
+        from rockingest_engine import native_artifact
+        settings=self.configuration();job=uid();raw=b'{"entities":[],"claims":[]}'
+        def interrupted(connection,model,request):
+            inference_capture.event(canonical({'type':'rockingest.output_transport','protocol':native_artifact.PROTOCOL})+b'\n')
+            native_artifact.record(raw)
+            raise RuntimeError('agent_timeout')
+        with patch.object(provider,'native_api',side_effect=interrupted) as native:
+            for identifier in (job,job,uid()):
+                with self.assertRaises(RuntimeError) as failure:self.invoke(settings,identifier)
+                self.assertEqual(failure.exception.raw_output,raw.decode())
+            self.assertEqual(native.call_count,1)
+        with connect() as db:
+            row=db.execute('SELECT id,state FROM agent_attempts WHERE unit_id=%s',(job,)).fetchone()
+            self.assertEqual(row['state'],'partial')
+            self.assertIsNone(inference_capture.completed_message(db,row['id']))
+
+    def test_final_checksum_without_validated_file_is_not_a_task_completion(self):
+        from rockingest_engine import native_artifact
+        settings,job=self.configuration(),uid();attempt=self.running_attempt(settings,job)
+        with inference_capture.capture(attempt):
+            for event in [
+                {'type':'rockingest.output_transport','protocol':native_artifact.PROTOCOL},
+                {'type':'item.completed','item':{'type':'agent_message','text':'{"sha256":"fake"}'}},
+                {'type':'turn.completed','usage':{'input_tokens':100}}]:
+                inference_capture.event(canonical(event)+b'\n')
+            with connect() as db:self.assertIsNone(inference_capture.completed_message(db,attempt))
+            native_artifact.record(b'{"entities":[]}',complete=True)
+        with patch.object(provider,'native_api',side_effect=AssertionError('paid result repeated')):
+            result=self.invoke(settings,job)
+        self.assertEqual(result['output'],{'entities':[]})
+        self.assertEqual(result['provider']['usage'],{'input_tokens':100})
+
     def test_completed_events_survive_recovery_to_a_new_attempt(self):
         settings=self.configuration();job=uid()
         def completed_then_died(connection,model,request):

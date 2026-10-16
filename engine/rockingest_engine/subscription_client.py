@@ -25,7 +25,7 @@ An overlay is a diagnostic of the candidate, never source evidence and never a r
 '''
 
 
-def capture_communicate(process, prompt, timeout_seconds):
+def capture_communicate(process, prompt, timeout_seconds, checkpoint_callback=None):
     """Spool official-client events while the call runs, not after JSON parsing.
 
     Buffer writes for two seconds or 32 KiB to avoid a database write per token.
@@ -65,8 +65,10 @@ def capture_communicate(process, prompt, timeout_seconds):
                             checkpoint.extend(chunk)
                         if len(output)+len(error) > 4*1024*1024:
                             raise RuntimeError('provider_response_too_large')
-                if checkpoint and (len(checkpoint) >= 32768 or time.monotonic()-flushed >= 2):
-                    event(bytes(checkpoint)); checkpoint.clear(); flushed = time.monotonic()
+                if len(checkpoint) >= 32768 or time.monotonic()-flushed >= 2:
+                    if checkpoint:event(bytes(checkpoint)); checkpoint.clear()
+                    if checkpoint_callback:checkpoint_callback()
+                    flushed = time.monotonic()
             process.wait(timeout=max(.1, deadline-time.monotonic()))
         finally:
             if checkpoint:
@@ -77,7 +79,7 @@ def openai_subscription(
     prompt: str, *, timeout_seconds: int, cwd: Path | None, run_id: str,
     model_override: str, reasoning_effort: str | None = None,
     output_schema: Path | None = None, images: tuple[Path, ...] = (),
-    credential_file: str,
+    credential_file: str, artifact_output: bool = False,
 ) -> str:
     cwd = cwd or Path.cwd()
     command = ["codex"]
@@ -90,6 +92,35 @@ def openai_subscription(
         runtime_root = isolated_root / "runtime"
         child_environment = stage_codex_home(child, runtime_root, canonical_auth_path=Path(credential_file))
         output_path = create_child_handoff_file(isolated_root, child)
+        artifact_path=None;artifact_body=None;artifact_hash=None
+        def checkpoint_artifact():
+            nonlocal artifact_body,artifact_hash
+            if artifact_path is None:return
+            from . import native_artifact
+            import hashlib
+            body=native_artifact.snapshot(artifact_path,child)
+            if body is not None:
+                sha=hashlib.sha256(body).hexdigest()
+                if sha!=artifact_hash:
+                    native_artifact.record(body)
+                    artifact_body,artifact_hash=body,sha
+        native_schema=output_schema
+        if artifact_output and output_schema is not None:
+            from . import native_artifact,inference_capture
+            from .db import canonical
+            artifact_path=create_child_handoff_file(scratch,child,prefix='task-result-',suffix='.json')
+            native_schema=isolated_root/'receipt-schema.json'
+            native_schema.write_bytes(canonical(native_artifact.RECEIPT_SCHEMA));native_schema.chmod(0o444)
+            prompt+=f'''\nSTRUCTURED OUTPUT HANDOFF:
+Write the task's complete JSON result into {artifact_path}. Its full schema is {output_schema}.
+The final-message schema describes only a small receipt, not the task result. All task records,
+coordinates, checks and findings belong in that file. Preserve every field required by the task schema.
+Use Python/json to build and validate the result; save valid JSON checkpoints as work advances.
+After checking the result, compute its SHA-256 from the file bytes and return only {{"sha256":"..."}}.
+Do not print or recopy the task JSON into the final message. The application reads the exact file.
+'''
+            inference_capture.event(canonical({'type':'rockingest.output_transport',
+                'protocol':native_artifact.PROTOCOL})+b'\n')
         args = codex_review_exec_args(
             command,
             cwd=cwd,
@@ -97,7 +128,7 @@ def openai_subscription(
             codex_home=Path(child_environment["CODEX_HOME"]),
             model=model,
             reasoning_effort=reasoning_effort,
-            output_schema=output_schema,
+            output_schema=native_schema,
             images=images,
             canonical_auth_path=Path(credential_file),
             scratch=scratch,
@@ -119,7 +150,7 @@ def openai_subscription(
                 **popen_kwargs,
             )
             try:
-                stdout, stderr = capture_communicate(process, prompt, timeout_seconds)
+                stdout, stderr = capture_communicate(process, prompt, timeout_seconds,checkpoint_artifact)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -142,6 +173,7 @@ def openai_subscription(
                 # not interrupted. The service has a private PID namespace and
                 # one dedicated child UID, making this a complete survivor sweep.
                 require_child_uid_reaped(child)
+                checkpoint_artifact()
                 synchronize_refreshed_codex_auth(child_environment, child)
                 if process is not None:
                     for stream in (getattr(process,'stdin',None),getattr(process,'stdout',None),getattr(process,'stderr',None)):
@@ -158,5 +190,10 @@ def openai_subscription(
         )
         if not text.strip():
             raise RuntimeError("Codex runtime review returned an empty response.")
+        if artifact_path is not None:
+            from . import native_artifact
+            result=native_artifact.validate_receipt(text.strip(),artifact_body)
+            native_artifact.record(artifact_body,complete=True)
+            return result
         return text.strip()
 
