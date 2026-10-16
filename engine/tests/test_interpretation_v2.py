@@ -27,6 +27,13 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_identity_highlight_is_not_a_second_fact_and_partial_names_do_not_match(self):
+        from rockingest_engine.interpretation_publish import evidence_annotation
+        _,graph=sample()
+        item={'id':'heading','kind':'annotation','label':'AREA — Boulder C','subjectIds':['c']}
+        self.assertTrue(evidence_annotation(item,graph))
+        self.assertFalse(evidence_annotation({**item,'label':'ACCESS'},graph))
+
     def test_patch_keeps_valid_siblings_and_invalidates_only_dependencies(self):
         packet,graph=sample();before=k.dependencies(graph,packet)
         change={**graph['claims'][0],'value':'6b+'}
@@ -288,6 +295,22 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(target['name'],'Alicate de Crimpar')
             self.assertNotEqual(root['state'],'complete')
             self.assertEqual(self.next_work(identifier)['kind'],'repair_interpretation')
+
+    def test_annotation_highlights_remain_evidence_without_duplicate_fact_rows(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        graph['features'][0]['kind']='annotation'
+        graph['features'].append({**graph['features'][0],'id':'warning','label':'Explicit warning',
+            'meaning':'Independent source information not represented by another claim.','relatedFeatures':[]})
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            facts=db.execute('SELECT * FROM facts WHERE version_id=%s AND ready AND NOT superseded',(row['version_id'],)).fetchall()
+            grade=next(f for f in facts if f['field']=='grade')
+            self.assertEqual(grade['citation']['locator']['featureGeometry'],graph['features'][0]['geometry'])
+            self.assertEqual([f['value']['label'] for f in facts if f['field']=='topo_feature'],['Explicit warning'])
+            self.assertEqual(len([f for f in facts if f['field']=='topo_line']),1)
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM topo_features WHERE interpretation_id=%s AND ready',(identifier,)).fetchone()['n'],3)
 
     def test_bad_claim_retains_good_checks_and_delta_review_does_not_repeat_them(self):
         identifier,work,packet,graph=self.fixture();graph['claims'][0]['value']='wrong'

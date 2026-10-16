@@ -15,6 +15,22 @@ def protected_sql(alias='f'):
                 WHERE decision->>'factSha256'={alias}.fact_sha256))'''
 
 
+def evidence_annotation(feature, graph):
+    """A linked text highlight supports a fact; it is not another domain fact."""
+    if feature['kind']!='annotation': return False
+    if any(c['featureId']==feature['id'] for c in graph['claims']): return True
+    if any(f['kind']!='annotation' and feature['id'] in f['relatedFeatures'] for f in graph['features']): return True
+    label=semantics.normalize(feature['label']).casefold()
+    for subject in graph['entities']:
+        if subject['id'] not in feature['subjectIds']: continue
+        for value in (subject['name'],subject['label']):
+            name=semantics.normalize(value).casefold()
+            if name and re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',label): return True
+    # Preserve an unbound meaningful annotation for review rather than silently
+    # discarding information that is not represented by any other record.
+    return False
+
+
 def source_citation(version_id,anchor,page,quote,feature=None):
     locator={'sourceSha256':anchor['sourceSha256'],'sourceUrl':anchor.get('sourceUrl'),
              'anchorId':anchor['id'],'sourceBlock':anchor.get('sourceBlock'),'sourcePart':anchor.get('sourcePart')}
@@ -113,7 +129,8 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if kind=='entity': return entity_accepted(ref) and bool(set(k.definition_evidence(index['entities'][ref],packet))&set(packet['targets']))
         if kind=='feature':
             item=index['features'].get(ref)
-            return bool(item and feature_accepted(ref) and any(k.supports_definition(index['entities'][s],[item['anchorId']],packet) for s in item['subjectIds']))
+            return bool(item and feature_accepted(ref) and not evidence_annotation(item,graph)
+                and any(k.supports_definition(index['entities'][s],[item['anchorId']],packet) for s in item['subjectIds']))
         item=index['claims'].get(ref) if kind=='claim' else None
         return bool(item and accepted(target) and entity_accepted(item['subjectId'])
             and k.supports_definition(index['entities'][item['subjectId']],set(item['evidence'])&set(packet['targets']),packet)
@@ -213,7 +230,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             (identifier,row['id'],row['revision_id'],stable_id(row['id'],item['id']),anchor['imageSha256'],item['kind'],item['label'],
              Jsonb(item['geometry']),Jsonb(links),Jsonb(cite)))
         defined=[s for s in item['subjectIds'] if k.supports_definition(index['entities'][s],[item['anchorId']],packet)]
-        if defined:
+        if defined and not evidence_annotation(item,graph):
             subject=entities[defined[0]]
             field='topo_line' if item['kind']=='route_line' else 'map_position' if item['kind']=='map_marker' else 'topo_feature'
             value={'type':'topo_feature','featureId':identifier,'kind':item['kind'],'label':item['label'],
