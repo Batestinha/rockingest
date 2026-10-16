@@ -17,7 +17,7 @@ from .semantics import obj, STRING
 KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation')
 LEGACY=('extract','verify','correct')
 IDENTITY_HANDOFF_POLICY='current-source-identities-v1'
-IDENTITY_CITATION_POLICY='identity-source-citations-v1'
+IDENTITY_CITATION_POLICY='identity-source-citations-v2'
 DIAGNOSIS=obj({'reason':STRING,'instructions':STRING,
     'steps':{'type':'array','items':obj({'targets':k.STRINGS,'evidence':k.STRINGS,'instructions':STRING})}})
 
@@ -207,7 +207,12 @@ def refresh_identity_citations(db, version_id):
         ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,IDENTITY_CITATION_POLICY)).fetchall()
     for row in rows:
         graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
-        targets=ambiguous_identity_targets(graph,packet)
+        # Earlier prompts stripped these locators even when their immutable
+        # packet contained them. Recheck what the reviewer actually received.
+        legacy_visible={**packet,'identities':[{**item,'citation':{
+            key:value for key,value in item['citation'].items()
+            if key not in ('anchorId','sourceBlock','sourcePart')}} for item in packet.get('identities',[])]}
+        targets=[] if packet.get('identityCitationPolicy')==IDENTITY_CITATION_POLICY else ambiguous_identity_targets(graph,legacy_visible)
         if targets:
             from .interpretation_publish import protected_sql
             refreshed=handoff_context(db,row,packet)
@@ -312,7 +317,8 @@ def handoff_context(db, row, packet):
         current={i['key']:i for i in retained['identities']}
     selected=[current[key] for key in sorted(current)]
     return {**packet,'identities':selected,'identityContextPolicy':IDENTITY_HANDOFF_POLICY,
-            'identityContextSha256':digest(selected)}
+            'identityCitationPolicy':IDENTITY_CITATION_POLICY,
+            'identityContextSha256':digest({'identities':selected,'citationPolicy':IDENTITY_CITATION_POLICY})}
 
 
 def refresh_pending_handoffs(db, version_id):
@@ -480,7 +486,9 @@ locators saves context without summarizing or dropping source evidence.
         number=image_numbers.setdefault(sha,len(image_numbers)+1)
         result['imageAttachments'].append({'anchorId':anchor['id'],'attachment':number})
     def citation(c):
+        anchor=c.get('anchorId') or c.get('locator',{}).get('anchorId')
         return {**{key:c[key] for key in ('pageId','pageNumber','sourceText') if key in c},
+                **({'anchorId':anchor} if anchor else {}),
                 **({'region':c['locator']['region']} if c.get('locator',{}).get('region') else {})}
     result['identities']=[{**{key:value for key,value in i.items() if key!='citation'},'citation':citation(i['citation'])}
                           for i in packet.get('identities',[])]

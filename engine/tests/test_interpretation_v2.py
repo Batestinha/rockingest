@@ -34,6 +34,11 @@ class KnowledgeTests(unittest.TestCase):
         compact=engine.compact_identity(item)
         self.assertEqual(compact['citation'],{'pageId':'page','pageNumber':42,'anchorId':'row4',
                                               'sourceBlock':'block','sourcePart':'span:0:99'})
+        packet,_=sample();packet['identities']=[compact]
+        packet['reusedWork']={'facts':[{'citation':item['citation']}]}
+        visible=engine.prompt_packet(packet,True)
+        self.assertEqual(visible['identities'][0]['citation']['anchorId'],'row4')
+        self.assertEqual(visible['reusedWork']['facts'][0]['citation']['anchorId'],'row4')
 
     def test_identical_labels_can_be_disambiguated_by_source_anchor(self):
         packet,graph=sample();entity=graph['entities'][1]
@@ -572,7 +577,8 @@ class InterpretationPersistenceTests(unittest.TestCase):
         identities=[{'key':uid(),'kind':'problem','name':'Problem 3','label':'3',
                      'parent_key':None,'citation':{'pageId':packet['anchors'][0]['pageId'],'pageNumber':1}}
                     for _ in range(2)]
-        with patch.object(engine,'identities',return_value=identities):
+        with patch.object(engine,'identities',return_value=identities), \
+             patch.object(engine,'IDENTITY_CITATION_POLICY','identity-source-citations-v1'):
             self.execute(work,graph)
             review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
         with connect() as db:
@@ -591,6 +597,39 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND ready',(row['version_id'],)).fetchone()['n'],0)
             engine.refresh_identity_citations(db,row['version_id'])
             self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchone()['n'],1)
+
+    def test_native_request_keeps_distinct_identity_source_anchors(self):
+        identifier,work,packet,graph=self.fixture()
+        identities=[{'key':key,'kind':'problem','name':'Problem 3','label':'3','parent_key':None,
+                     'citation':{'pageId':packet['anchors'][0]['pageId'],'pageNumber':1,'anchorId':anchor}}
+                    for key,anchor in [('one','t1'),('two','another-source-row')]]
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            with patch.object(engine,'identities',return_value=identities):
+                queued=engine.work(db,row,'understand',packet,cycle='outgoing-source-anchors')
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(queued,)).fetchone()
+        class CapturedRequest(Exception):pass
+        with patch('rockingest_engine.provider.invoke',side_effect=CapturedRequest) as invoke:
+            with self.assertRaises(CapturedRequest):engine.perform(unit,{'configuration':{}})
+        sent=invoke.call_args.kwargs['structured_input']
+        self.assertEqual({i['key']:i['citation']['anchorId'] for i in sent['source']['identities']},
+                         {'one':'t1','two':'another-source-row'})
+        self.assertEqual(json.loads(invoke.call_args.args[1].split('\nINPUT:\n',1)[1]),sent)
+
+    def test_new_prompt_policy_does_not_reopen_fresh_completed_work(self):
+        identifier,work,packet,graph=self.fixture()
+        graph['entities'][1].update(name='',parentId=None)
+        identities=[{'key':uid(),'kind':'problem','name':'Problem 3','label':'3',
+                     'parent_key':None,'citation':{'pageId':packet['anchors'][0]['pageId'],'pageNumber':1}}
+                    for _ in range(2)]
+        with patch.object(engine,'identities',return_value=identities):
+            self.execute(work,graph)
+            review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            before=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            engine.refresh_identity_citations(db,before['version_id'])
+            self.assertEqual(db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone(),before)
+        self.assertIsNone(self.next_work(identifier))
 
     def test_completed_unambiguous_work_does_not_restart_for_identity_citations(self):
         identifier,work,packet,graph=self.fixture()
