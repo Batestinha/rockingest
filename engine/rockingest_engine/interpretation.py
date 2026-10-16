@@ -65,15 +65,21 @@ Represent markings as linked features: route_line connects a printed line and it
 map_marker connects a mapped rock/place; access_path and symbols/legends retain their relationships.
 Trace visible lines with a modest polyline, not hundreds of prose facts about each piece of ink.
 For an ordinary boulder photograph, map every clearly associated numbered problem to its drawn line.
-A dense multi-pitch wall diagram is a different scope: preserve the complete diagram as a topo_reference
-box linked to its supported area/sector/route, and explain in its meaning that detailed line mapping is
-not performed. Retain readable route names/numbers, legends, grades and warnings when their associations
-are clear. Locate these printed attributes with their own annotation features. Do not reconstruct every
-pitch, belay, line crossing or unlabeled stroke, and do not invent unnamed pitches just to exhaust the ink.
-The reference image remains visible for human consultation. This scope is not permission to skip simple
-boulder lines, approach paths, boulder maps, readable facts, or clear relationships. It is not source ambiguity.
-Independent coverage review must apply the same scope: a justified dense-diagram reference does not need
-individual pitch geometry, but a routine boulder photo still requires its problem-to-line mappings.
+A dense multi-pitch wall diagram is a different scope: preserve the complete diagram as ONE topo_reference
+box linked to its supported area/sector/route. Explain in its meaning that detailed paths, pitch grades,
+number badges and other internal markings are retained in the original image, without individual mapping.
+Do not replace line tracing with an exhaustive inventory of annotation boxes, standalone labels or grades.
+Do not reconstruct pitches, belays, crossings, unlabelled strokes or unnamed climbs. The retained diagram
+is the complete deliverable for that image, and its internal markings do not create missing-information
+findings. Its source article and readable route tables remain separate text targets: extract their
+names, grades, warnings and relationships normally. Preserve actual image captions or legends that state
+access restrictions or hazards, without interpreting the individual paths or their labels.
+Independent coverage review must enforce this boundary: do not require further interpretation of the
+dense diagram's internal markings, or retain an exhaustive annotation inventory as a substitute.
+The reference image remains visible for human consultation. This scope is not permission to skip ordinary
+boulder lines, approach paths, boulder maps, written descriptions, route tables, or their relationships.
+It is a declared processing scope, not source ambiguity. A routine boulder photo still requires its
+problem-to-line mappings and printed attributes.
 Do not guess a line from its endpoint or assign every nearby number to the same rock. Preserve different
 topo editions and their conflicting readings as explicit uncertain alternatives, without a preferred value.
 Text claims supported by an image require their featureId. Use features themselves for topo geometry;
