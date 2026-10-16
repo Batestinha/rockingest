@@ -655,12 +655,18 @@ def prepare_reflow(db,document):
 
 
 def schedule_interpretation(db,version_id):
+    from .interpretation import enabled
+    if enabled(db): return True  # V2 admits source bundles, never legacy page jobs.
     from .workflows import interpret_page
+    from .web_languages import review_pages
+    selected=review_pages(db,version_id)
     for page in db.execute('''SELECT p.* FROM pages p JOIN review_document_pages r ON r.page_id=p.id
-        WHERE p.version_id=%s AND p.interpretation_recipe IS NULL ORDER BY r.document_id,r.ordinal LIMIT 8''',(version_id,)).fetchall():
+        WHERE p.version_id=%s AND p.interpretation_recipe IS NULL AND (%s OR p.id=ANY(%s::uuid[]))
+        ORDER BY r.document_id,r.ordinal LIMIT 8''',(version_id,selected is None,list(selected or []))).fetchall():
         interpret_page(db,page)
     return not db.execute('''SELECT 1 FROM pages p JOIN review_document_pages r ON r.page_id=p.id
-        WHERE p.version_id=%s AND p.interpretation_recipe IS NULL LIMIT 1''',(version_id,)).fetchone()
+        WHERE p.version_id=%s AND p.interpretation_recipe IS NULL AND (%s OR p.id=ANY(%s::uuid[]))
+        LIMIT 1''',(version_id,selected is None,list(selected or []))).fetchone()
 
 
 def render(db,unit):

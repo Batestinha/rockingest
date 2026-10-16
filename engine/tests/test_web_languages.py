@@ -174,6 +174,14 @@ class LanguagePersistenceTests(unittest.TestCase):
                 self.assertFalse(web_documents.prepare(db,version))
             self.assertEqual([str(c['id']) for c in plan.call_args.args[2]],[captures[1]['id']])
 
+    def test_fresh_selected_guidebook_advances_to_v2_without_legacy_page_jobs(self):
+        with connect() as db:
+            _,version,_=self.fixture(db)
+            with patch('rockingest_engine.interpretation.enabled',return_value=True), \
+                 patch('rockingest_engine.workflows.interpret_page',side_effect=AssertionError('V2 owns interpretation')):
+                self.assertTrue(web_documents.prepare(db,version))
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind IN ('extract','correct','verify')",(version,)).fetchone())
+
     def test_active_native_attempt_drains_before_policy_is_applied(self):
         from rockingest_engine import interpretation as engine
         with connect() as db:
