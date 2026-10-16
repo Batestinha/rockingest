@@ -27,6 +27,29 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_unnamed_pitch_requires_a_parent_route_and_its_own_source_line(self):
+        packet,graph=sample()
+        graph['entities'][1]['kind']='route'
+        packet['anchors'].append({'id':'image','kind':'image','pageId':uid()})
+        packet['targets'].append('image')
+        pitch={'id':'pitch','kind':'pitch','name':'','label':'','parentId':'3',
+               'existingKey':None,'evidence':['image'],'definitionEvidence':['image']}
+        graph['entities'].append(pitch)
+        line={'id':'line','anchorId':'image','kind':'route_line','label':'',
+              'geometry':{'type':'polyline','points':[{'x':.1,'y':.1},{'x':.2,'y':.2}]},
+              'subjectIds':['pitch'],'relatedFeatures':[],'meaning':'A drawn pitch between stations.'}
+        graph['features'].append(line)
+        def identity_errors():
+            return [f for f in k.validate(k.bind_coverage(graph,packet),packet)
+                    if f['target']=='entity:pitch' and f['code']=='invalid_identity']
+        self.assertEqual(identity_errors(),[])
+        for change in ({'kind':'route'},{'parentId':'c'},{'definitionEvidence':[]}):
+            original=copy.deepcopy(pitch);pitch.update(change)
+            self.assertTrue(identity_errors())
+            pitch.clear();pitch.update(original)
+        line['subjectIds']=['3']
+        self.assertTrue(identity_errors())
+
     def test_identity_highlight_is_not_a_second_fact_and_partial_names_do_not_match(self):
         from rockingest_engine.interpretation_publish import evidence_annotation
         _,graph=sample()
@@ -304,6 +327,43 @@ class InterpretationPersistenceTests(unittest.TestCase):
         self.assertEqual(task['source']['anchors'][0]['text'],packet['anchors'][0]['text'])
         self.assertEqual(task['responseKind'],'understand')
         self.assertEqual(result['validation'],[])
+
+    def test_unnamed_pitches_keep_distinct_stable_keys_and_require_checked_geometry(self):
+        from rockingest_engine.interpretation_publish import publish
+        identifier,work,packet,graph=self.fixture(with_topo=True,definition_policy=True)
+        graph['entities'][1]['kind']='route'
+        for ref,feature in zip(('lower','upper'),graph['features']):
+            graph['entities'].append({'id':ref,'kind':'pitch','name':'','label':'',
+                'parentId':'3','existingKey':None,'evidence':['i1'],'definitionEvidence':['i1']})
+            feature.update(subjectIds=[ref],relatedFeatures=[])
+        graph['claims'][0]['subjectId']='lower'
+        graph['claims'].append({**graph['claims'][0],'id':'upper-grade','subjectId':'upper',
+                                'featureId':'b','value':'6b+'})
+        self.assertEqual(k.validate(k.bind_coverage(graph,packet),packet),[])
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            grades=db.execute("SELECT subject_key,value FROM facts WHERE version_id=%s AND subject_kind='pitch' AND field='grade' AND ready",(row['version_id'],)).fetchall()
+            self.assertEqual(len(grades),2)
+            keys={r['value']:r['subject_key'] for r in grades}
+            self.assertEqual(len(set(keys.values())),2)
+            self.assertEqual(db.execute("SELECT count(*) n FROM facts WHERE version_id=%s AND subject_kind='pitch' AND field='name'",(row['version_id'],)).fetchone()['n'],0)
+            current=engine.graph_for(db,row);deps,checks=engine.check_status(db,row,current,packet)
+            publish(db,row,current,packet,{**checks,'feature:a':'rejected'},deps,review['id'],set())
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE subject_key=%s AND ready AND NOT superseded',(keys['6c+'],)).fetchone()['n'],0)
+            publish(db,row,current,packet,checks,deps,review['id'],set())
+            repair=engine.work(db,row,'repair_interpretation',packet)
+        changed={**graph['features'][0],'geometry':{'type':'polyline','points':[{'x':.11,'y':.2},{'x':.31,'y':.4}]}}
+        delta={'baseRevision':str(row['revision_id']),
+               **{'upsert'+key.title():[] for key in k.COLLECTIONS},
+               **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        delta['upsertFeatures']=[changed]
+        self.execute(repair,delta)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            after=db.execute("SELECT subject_key,value FROM facts WHERE version_id=%s AND subject_kind='pitch' AND field='grade' AND ready AND NOT superseded",(row['version_id'],)).fetchall()
+            self.assertEqual({r['value']:r['subject_key'] for r in after},keys)
 
     def accepted(self,work,dispositions=()):
         return {'checks':[{'target':t,'status':'accepted','reason':'Checked directly against original source.'} for t in work['input']['targets']],

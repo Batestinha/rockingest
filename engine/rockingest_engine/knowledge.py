@@ -96,6 +96,24 @@ def index_graph(graph):
     return {key: {item_key(key,item):item for item in graph.get(key,[])} for key in COLLECTIONS}
 
 
+def unnamed_pitch_features(entity, graph, bundle):
+    """A drawn pitch can have an identity without an invented printed name.
+
+    Its parent route and a source-located line identify the candidate. Whether
+    the line actually delimits a pitch is still an independent semantic check.
+    Arbitrary strokes, text-only nameless records and unnamed routes do not
+    satisfy this structural exception.
+    """
+    if entity['kind']!='pitch' or entity['name'].strip() or entity['label'].strip():
+        return []
+    parent=next((item for item in graph['entities'] if item['id']==entity['parentId']),None)
+    if not parent or parent['kind']!='route':return []
+    anchors={a['id'] for a in bundle['anchors'] if a['kind']=='image'}
+    supported=anchors&set(bundle['targets'])&set(definition_evidence(entity,bundle))
+    return [f for f in graph['features'] if f['kind']=='route_line'
+            and entity['id'] in f['subjectIds'] and f['anchorId'] in supported]
+
+
 def apply_patch(graph, patch, revision):
     jsonschema.validate(patch, PATCH_SCHEMA)
     if patch['baseRevision'] != revision:
@@ -180,7 +198,8 @@ def validate(graph, bundle):
         if set(definition_evidence(entity,bundle))-set(entity['evidence']):
             issues.append(finding(key,'evidence','unbound_definition',
                 'Definition evidence must be among this subject\'s cited identity evidence.',entity.get('definitionEvidence',[])))
-        if not (entity['name'].strip() or entity['label'].strip()) or entity['name'] and placeholder(entity['name']):
+        if (not (entity['name'].strip() or entity['label'].strip())
+                and not unnamed_pitch_features(entity,graph,bundle)) or entity['name'] and placeholder(entity['name']):
             issues.append(finding(key,'name','invalid_identity','Use a source name or printed identifier, not a placeholder.',entity['evidence']))
         if entity['parentId'] is not None and entity['parentId'] not in index['entities']:
             issues.append(finding(key,'parentId','unknown_parent','Include the referenced physical parent.',entity['evidence']))

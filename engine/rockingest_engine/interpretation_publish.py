@@ -99,6 +99,10 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         parent=entity(item['parentId']) if item['parentId'] else None
         if item['parentId'] and not parent: return None
         token=semantics.identity(item['label'] or item['name'])
+        if not token and k.unnamed_pitch_features(item,graph,packet):
+            # Stable within the original source unit across geometry repairs.
+            # Two unnamed pitches of one route must not collapse onto one key.
+            token='anonymous:'+str(row['id'])+':'+ref
         if item['label'] and item['kind'] in ('problem','route','pitch'): token+=':'+semantics.identity(item['name'])
         if item['kind']=='boulder' and not item['label']: token=re.sub(r'^boulder\s+','',token)
         path=[*(parent['path'] if parent else []),item['kind']+':'+token]
@@ -108,7 +112,8 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if not selected: return None
         feature=next((f for f in graph['features'] if f['anchorId']==selected['id'] and ref in f['subjectIds']),None)
         cite=source_citation(version_id,selected,pages[selected['pageId']],item['name'] or item['label'],feature)
-        entities[ref]={'key':key,'kind':item['kind'],'name':item['name'] or f"{item['kind'].title()} {item['label']}",
+        display=item['name'] or (f"{item['kind'].title()} {item['label']}" if item['label'] else f"Unnamed {item['kind']}")
+        entities[ref]={'key':key,'kind':item['kind'],'name':display,
                        'label':item['label'],'parent_key':parent['key'] if parent else None,'path':path,'citation':cite}
         resolving.remove(ref);return entities[ref]
 
@@ -118,6 +123,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         seen=set() if seen is None else seen
         if ref in seen or not accepted('entity:'+ref): return False
         seen.add(ref);item=index['entities'].get(ref)
+        if item and not (item['name'].strip() or item['label'].strip()):
+            if not any(accepted('feature:'+f['id']) for f in k.unnamed_pitch_features(item,graph,packet)):
+                return False
         return bool(item and (not item['parentId'] or entity_accepted(item['parentId'],seen)))
 
     def feature_accepted(ref,seen=None):
