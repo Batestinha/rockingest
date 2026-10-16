@@ -145,7 +145,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if ref in seen or not accepted('entity:'+ref): return False
         seen.add(ref);item=index['entities'].get(ref)
         if item and not (item['name'].strip() or item['label'].strip()):
-            if not any(accepted('feature:'+f['id']) for f in k.unnamed_pitch_features(item,graph,packet)):
+            if not any(accepted('feature:'+f['id']) for f in k.anonymous_identity_features(item,graph,packet)):
                 return False
         return bool(item and (not item['parentId'] or entity_accepted(item['parentId'],seen)))
 
