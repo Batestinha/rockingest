@@ -88,7 +88,8 @@ class LanguagePersistenceTests(unittest.TestCase):
         if old:
             with patch.object(web_languages,'choose',return_value={}):evidence.prepare(db,row)
         else:evidence.prepare(db,row)
-        return source,version,captures
+        # Arbitration receives PostgreSQL UUID objects, not API path strings.
+        return source,row['id'],captures
 
     def test_new_inventory_extracts_only_portuguese_and_shared_image_once(self):
         with connect() as db, patch('rockingest_engine.provider.invoke',side_effect=AssertionError('Selection must not call AI')):

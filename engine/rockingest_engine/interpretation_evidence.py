@@ -90,6 +90,7 @@ def bundle(key, targets, context, *, title, path, role, language, order):
 
 
 def website_bundles(db, version_id):
+    version_id=str(version_id)
     # Outline order is presentation metadata, not a source interpretation key.
     # Group original article blocks before pagination and retain complete rows.
     from .web_languages import inventory
