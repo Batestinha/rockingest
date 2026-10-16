@@ -190,7 +190,7 @@ def ambiguous_identity_targets(graph, packet):
     return [f"entity:{entity['id']}" for entity in graph['entities'] if any(
         entity['existingKey'] in keys or
         (not entity['existingKey'] and not entity['name'] and entity['kind']==key[0]
-         and entity['label']==key[1] and entity['parentId'] is None and key[3] is None)
+         and entity['label']==key[1])
         for key,keys in ambiguous)]
 
 

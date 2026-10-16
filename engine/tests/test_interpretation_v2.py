@@ -41,6 +41,9 @@ class KnowledgeTests(unittest.TestCase):
         packet['identities']=[{'key':key,'kind':'problem','name':'Problem 3','label':'3',
             'parent_key':None,'citation':{'pageId':'page','pageNumber':42}} for key in ('first','second')]
         self.assertEqual(engine.ambiguous_identity_targets(graph,packet),['entity:3'])
+        # A photo can establish the rock while the earlier catalogue did not.
+        entity['parentId']='c'
+        self.assertEqual(engine.ambiguous_identity_targets(graph,packet),['entity:3'])
         for item in packet['identities']:item['citation']['anchorId']='row-'+item['key']
         self.assertEqual(engine.ambiguous_identity_targets(graph,packet),[])
 
