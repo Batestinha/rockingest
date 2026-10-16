@@ -596,6 +596,10 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(row['state'],'complete')
             grade=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade'",(row['version_id'],)).fetchone()
             self.assertEqual(grade['value'],'6c+')
+            entity=db.execute('SELECT * FROM entities WHERE key=%s',(grade['subject_key'],)).fetchone()
+            self.assertIsNotNone(entity['parent_key'])
+            self.assertTrue(grade['ready'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions WHERE fact_id=%s',(grade['id'],)).fetchone()['n'],0)
 
     def test_invalid_attribute_target_enters_native_repair_instead_of_false_completion(self):
         identifier,work,packet,graph=self.fixture()
@@ -645,10 +649,6 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertIn('unknown_reference',{f['code'] for f in queued[0]['input']['findings']})
             engine.refresh_contract(db,row['version_id'])
             self.assertEqual(queued,db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY id",(identifier,)).fetchall())
-            entity=db.execute('SELECT * FROM entities WHERE key=%s',(grade['subject_key'],)).fetchone()
-            self.assertIsNotNone(entity['parent_key'])
-            self.assertTrue(grade['ready'])
-            self.assertEqual(db.execute('SELECT count(*) n FROM decisions WHERE fact_id=%s',(grade['id'],)).fetchone()['n'],0)
 
     def test_workspace_uses_published_annotation_not_latest_candidate_or_page_wide_grade(self):
         from rockingest_engine import views, locations
