@@ -25,7 +25,11 @@ def evidence_annotation(feature, graph):
         if subject['id'] not in feature['subjectIds']: continue
         for value in (subject['name'],subject['label']):
             name=semantics.normalize(value).casefold()
-            if name and re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',label): return True
+            # A heading can repeat the subject's name. A direction or warning
+            # containing that name still carries independent information.
+            if name and (label==name or re.fullmatch(
+                    r'(?:area|sector|boulder|problem|route|pitch|place)\s*[:—–-]\s*'+re.escape(name),label)):
+                return True
     # Preserve an unbound meaningful annotation for review rather than silently
     # discarding information that is not represented by any other record.
     return False
@@ -124,13 +128,20 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         return bool(item and all(entity_accepted(s) for s in item['subjectIds'])
                     and all(feature_accepted(f,seen) for f in item['relatedFeatures']))
 
+    def feature_subjects(item):
+        # A map locates a referenced climb even when its description lives on
+        # another page. Text annotations still follow the definition policy.
+        if item['kind']!='annotation': return item['subjectIds']
+        return [s for s in item['subjectIds'] if k.supports_definition(
+            index['entities'][s],[item['anchorId']],packet)]
+
     def publishable(target):
         kind,_,ref=target.partition(':')
         if kind=='entity': return entity_accepted(ref) and bool(set(k.definition_evidence(index['entities'][ref],packet))&set(packet['targets']))
         if kind=='feature':
             item=index['features'].get(ref)
             return bool(item and feature_accepted(ref) and not evidence_annotation(item,graph)
-                and any(k.supports_definition(index['entities'][s],[item['anchorId']],packet) for s in item['subjectIds']))
+                and feature_subjects(item))
         item=index['claims'].get(ref) if kind=='claim' else None
         return bool(item and accepted(target) and entity_accepted(item['subjectId'])
             and k.supports_definition(index['entities'][item['subjectId']],set(item['evidence'])&set(packet['targets']),packet)
@@ -229,9 +240,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             SET ready=true,superseded=false WHERE NOT topo_features.ready OR topo_features.superseded''',
             (identifier,row['id'],row['revision_id'],stable_id(row['id'],item['id']),anchor['imageSha256'],item['kind'],item['label'],
              Jsonb(item['geometry']),Jsonb(links),Jsonb(cite)))
-        defined=[s for s in item['subjectIds'] if k.supports_definition(index['entities'][s],[item['anchorId']],packet)]
-        if defined and not evidence_annotation(item,graph):
-            subject=entities[defined[0]]
+        subjects=feature_subjects(item)
+        if subjects and not evidence_annotation(item,graph):
+            subject=entities[subjects[0]]
             field='topo_line' if item['kind']=='route_line' else 'map_position' if item['kind']=='map_marker' else 'topo_feature'
             value={'type':'topo_feature','featureId':identifier,'kind':item['kind'],'label':item['label'],
                    'meaning':item['meaning'],'imageSha256':anchor['imageSha256'],'geometry':item['geometry'],**links}

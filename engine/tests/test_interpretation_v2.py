@@ -33,6 +33,8 @@ class KnowledgeTests(unittest.TestCase):
         item={'id':'heading','kind':'annotation','label':'AREA — Boulder C','subjectIds':['c']}
         self.assertTrue(evidence_annotation(item,graph))
         self.assertFalse(evidence_annotation({**item,'label':'ACCESS'},graph))
+        self.assertFalse(evidence_annotation({**item,'label':'Boulder C >'},graph))
+        self.assertFalse(evidence_annotation({**item,'label':'Danger above Boulder C'},graph))
 
     def test_patch_keeps_valid_siblings_and_invalidates_only_dependencies(self):
         packet,graph=sample();before=k.dependencies(graph,packet)
@@ -311,6 +313,27 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual([f['value']['label'] for f in facts if f['field']=='topo_feature'],['Explicit warning'])
             self.assertEqual(len([f for f in facts if f['field']=='topo_line']),1)
             self.assertEqual(db.execute('SELECT count(*) AS n FROM topo_features WHERE interpretation_id=%s AND ready',(identifier,)).fetchone()['n'],3)
+
+    def test_map_positions_are_reviewable_when_climb_definitions_are_on_other_pages(self):
+        # Baía map: 85 independently checked problem markers were retained as
+        # geometry but not projected as facts because the map references climbs.
+        identifier,work,packet,graph=self.fixture(with_topo=True,definition_policy=True)
+        graph['claims']=[]
+        graph['entities'][1]['definitionEvidence']=[]
+        for item in graph['features']:
+            item['kind']='map_marker'
+        for item in graph['coverage']:item['claimIds']=[]
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            facts=db.execute("SELECT * FROM facts WHERE version_id=%s AND subject_kind='problem' AND ready AND NOT superseded",(root['version_id'],)).fetchall()
+            self.assertEqual([f['field'] for f in facts],['map_position','map_position'])
+            self.assertEqual({f['value']['label'] for f in facts},{'a','b'})
+            self.assertTrue(all(f['value']['subjectKeys']==[f['subject_key']] for f in facts))
+            for fact in facts:
+                self.assertEqual(fact['citation']['locator']['featureGeometry'],fact['value']['geometry'])
+            self.assertEqual(root['state'],'complete')
 
     def test_bad_claim_retains_good_checks_and_delta_review_does_not_repeat_them(self):
         identifier,work,packet,graph=self.fixture();graph['claims'][0]['value']='wrong'
