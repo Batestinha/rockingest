@@ -16,7 +16,8 @@ from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder
 
 RECIPE = 'source-understanding-v2'
 DEPENDENCY_POLICY = 'direct-feature-support-v1'
-DEFINITION_POLICY = 'subject-definition-evidence-v1'
+DEFINITION_POLICY = 'subject-definition-evidence-v2'
+DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
 GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
@@ -69,12 +70,20 @@ def empty_graph():
 
 def definition_evidence(entity, bundle):
     """Native-declared descriptions, distinct from mentions and summary links."""
-    return entity.get('definitionEvidence', [] if bundle.get('definitionPolicy') == DEFINITION_POLICY else entity['evidence'])
+    return entity.get('definitionEvidence', [] if bundle.get('definitionPolicy') in DEFINITION_POLICIES else entity['evidence'])
 
 
 def supports_definition(entity, refs, bundle):
-    if 'definitionEvidence' not in entity and bundle.get('definitionPolicy') != DEFINITION_POLICY:
+    if 'definitionEvidence' not in entity and bundle.get('definitionPolicy') not in DEFINITION_POLICIES:
         return True  # Preserve the exact interpretation of retained legacy graphs.
+    if bundle.get('definitionPolicy') == DEFINITION_POLICY:
+        targets=set(bundle['targets'])
+        # A claim cites its precise paragraph, not necessarily the heading
+        # identifying its subject. Area information can describe an area named
+        # in context. A referenced climb still needs a description in this
+        # target unit before its attributes can become standalone facts.
+        return bool(set(refs)&targets) and (entity['kind'] not in ('problem','route','pitch')
+            or bool(targets&set(definition_evidence(entity,bundle))))
     return bool(set(refs)&set(definition_evidence(entity,bundle)))
 
 
@@ -164,7 +173,7 @@ def validate(graph, bundle):
     for entity in graph['entities']:
         key = 'entity:'+entity['id']
         source = evidence(key,entity['evidence'])
-        if bundle.get('definitionPolicy') == DEFINITION_POLICY and 'definitionEvidence' not in entity:
+        if bundle.get('definitionPolicy') in DEFINITION_POLICIES and 'definitionEvidence' not in entity:
             issues.append(finding(key,'evidence','missing_definition_scope',
                 'Identify definitionEvidence explicitly. Mentions and overview links do not define a climb.',entity['evidence']))
         if set(definition_evidence(entity,bundle))-set(entity['evidence']):
@@ -288,14 +297,20 @@ def salvage(value):
     return result
 
 
-def bind_coverage(graph):
-    """Compile coverage edges from the agent's explicit evidence citations.
+def bind_coverage(graph, bundle=None):
+    """Compile evidence edges from the agent's explicit evidence citations.
 
 This is an index, not a second interpretation. Never infer a new claim, source
 anchor, feature or classification. Keeping a redundant handwritten edge list
 in sync must not require another paid semantic repair.
 """
     result=copy.deepcopy(graph)
+    if (bundle or {}).get('definitionPolicy') == DEFINITION_POLICY:
+        for entity in result['entities']:
+            # A declared definition is also an identity citation. Preserve the
+            # native declaration; do not invent scope or discard unknown IDs,
+            # which must still fail the evidence validator.
+            entity['evidence']=list(dict.fromkeys([*entity['evidence'],*entity.get('definitionEvidence',[])]))
     for entry in result['coverage']:
         anchor=entry['anchorId']
         entry['claimIds']=[c['id'] for c in result['claims'] if anchor in c['evidence']]

@@ -31,6 +31,9 @@ entry, including its grade and qualifiers, as the area's climb_reference value l
 Do not also emit standalone grade, name, parent or other climb facts from that overview list.
 Referenced climbs may use definitionEvidence from their detailed descriptions in read-only context;
 use an empty list when no definition is available. Never invent a definition to pass validation.
+Claim evidence cites the precise supporting paragraph or image. It need not repeat the paragraph
+identifying the subject. Area access, protection and history remain valid when the area's name comes
+from source context. Standalone climb attributes still require a climb description among the targets.
 Retain access, parking, approaches, hazards, restrictions, conditions, protection, history, authorship,
 and other factual information. Preserve qualifiers and exact source values.
 Narrative statements may be concise faithful paraphrases; grades, numbers and measurements remain exact.
@@ -317,13 +320,13 @@ Do not silently drop a reading or assume the newest source is authoritative. Ret
                     'responseKind':response_kind,'attemptId':error.attempt_id}
         response={'provider':{'attemptId':error.attempt_id,'parseSuccess':False}}
     if response_kind=='understand':
-        graph=k.bind_coverage(k.salvage(output))
+        graph=k.bind_coverage(k.salvage(output),packet)
         with connect() as db:packet=resolve_existing_references(db,row['version_id'],packet,graph)
         raw_blob=raw_blob or blobs.put(canonical(output))
         return {'graph':graph,'responseBlob':raw_blob,'provider':response['provider'],
                 'validation':k.validate(graph,packet),'salvaged':graph!=output,'contextBlob':blobs.put(canonical(packet))}
     if response_kind=='repair_interpretation':
-        try: updated=k.bind_coverage(k.apply_patch(graph,output,data['revisionId']))
+        try: updated=k.bind_coverage(k.apply_patch(graph,output,data['revisionId']),packet)
         except (ValueError,KeyError,TypeError,jsonschema.ValidationError):
             return {'formatFailure':True,'rawResponseBlob':blobs.put(canonical(output)),
                     'responseSchema':k.PATCH_SCHEMA,'responseKind':response_kind,'provider':response['provider']}

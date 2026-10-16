@@ -148,6 +148,42 @@ class KnowledgeTests(unittest.TestCase):
         graph['claims'][0].update(field='grade',value='7a')
         self.assertIn('value_not_in_evidence',{f['code'] for f in k.validate(graph,packet)})
 
+    def test_precise_claim_citations_can_differ_from_the_subject_heading(self):
+        packet,graph=sample();packet['definitionPolicy']=k.DEFINITION_POLICY
+        packet['anchors'].append({**packet['anchors'][0],'id':'body','text':'6c+'})
+        packet['targets'].append('body')
+        for entity in graph['entities']:entity['definitionEvidence']=list(entity['evidence'])
+        graph['claims'][0]['evidence']=['body']
+        graph['coverage'][0]['claimIds']=[]
+        graph['coverage'].append({'anchorId':'body','classification':'represented','claimIds':['grade3'],'featureIds':[],
+            'reason':'The printed grade below its climb heading.'})
+        self.assertEqual(k.validate(graph,packet),[])
+        prior={**packet,'definitionPolicy':'subject-definition-evidence-v1'}
+        self.assertIn('attribute_from_reference',{f['code'] for f in k.validate(graph,prior)})
+        # A read-only contextual description still cannot promote an overview.
+        graph['entities'][1]['definitionEvidence']=[]
+        self.assertIn('attribute_from_reference',{f['code'] for f in k.validate(graph,packet)})
+        # Cabo's anchor-safety article describes its area even when the area's
+        # formal identification is supplied by another paragraph or page.
+        graph['entities'][0]['kind']='area';graph['entities'][0]['definitionEvidence']=[]
+        graph['claims'][0].update(subjectId='c',field='hazard',value='The source warns about anchor failures.')
+        self.assertEqual(k.validate(graph,packet),[])
+        graph['claims'][0]['evidence']=[]
+        self.assertIn('context_only_attribute',{f['code'] for f in k.validate(graph,packet)})
+
+    def test_declared_definitions_bind_identity_evidence_without_inventing_scope(self):
+        packet,graph=sample();packet['definitionPolicy']=k.DEFINITION_POLICY
+        packet['anchors'].append({**packet['anchors'][0],'id':'detail'})
+        for entity in graph['entities']:entity['definitionEvidence']=['detail']
+        compiled=k.bind_coverage(graph,packet)
+        self.assertEqual(compiled['entities'][0]['evidence'],['t1','detail'])
+        self.assertEqual(compiled['entities'][0]['definitionEvidence'],['detail'])
+        self.assertEqual(graph['entities'][0]['evidence'],['t1'])
+        self.assertEqual(k.bind_coverage(graph,{**packet,'definitionPolicy':'subject-definition-evidence-v1'}),graph)
+        self.assertIn('attribute_from_reference',{f['code'] for f in k.validate(compiled,packet)})
+        graph['entities'][1]['definitionEvidence']=['invented']
+        self.assertIn('unknown_evidence',{f['code'] for f in k.validate(k.bind_coverage(graph,packet),packet)})
+
     def test_coverage_changes_when_an_unlisted_claim_changes(self):
         packet,graph=sample();graph['coverage'][0]['claimIds']=[]
         before=k.dependencies(graph,packet)
