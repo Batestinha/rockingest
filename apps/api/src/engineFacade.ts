@@ -1,12 +1,13 @@
 import type {FastifyInstance, FastifyRequest} from 'fastify';
 import {Readable} from 'node:stream';
 import {z} from 'zod';
-import {ApprovedFactsEnvelopeSchema, FactDecisionInputSchema, CreateSourceUploadSchema,
+import {ApprovedFactsEnvelopeSchema, ApprovedFactsEnvelopeV2Schema, canonicalFactsJson, FactDecisionInputSchema, CreateSourceUploadSchema,
   TaskRoutingInputSchema, SourceDefaultsInputSchema, AgentConnectionInputSchema, NativeSettingsSchema} from '@topomare/rockingest-core';
 import {authorizeWorkspaceRequest, type WorkspacePermission} from './workspaceAuthorization.js';
 import {TopomareBrowserError, type TopomareBrowserUpstream} from './topomareBrowser.js';
 import {DeliveryAuthorizationSchema} from './approvedDelivery.js';
 import {evidenceHash} from './evidenceReviewStore.js';
+import {createHash} from 'node:crypto';
 
 const UUID='[0-9a-fA-F-]{36}';
 const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
@@ -21,6 +22,7 @@ const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['PATCH', new RegExp(`^/sources/${UUID}/label$`), 'operate'],
   ['POST', new RegExp(`^/pdf-links/${UUID}/decision$`), 'operate'],
   ['POST', new RegExp(`^/sources/${UUID}/fact-decisions$`), 'review'],
+  ['PUT', new RegExp(`^/sources/${UUID}/fact-visibility$`), 'review'],
   ['GET', /^\/(processing-settings|model-settings|model-results|routing-preview)$/, 'configure'],
   ['PUT', /^\/(task-routing|source-defaults)$/, 'configure'],
   ['GET', /^\/automation-control$/, 'configure'],
@@ -68,8 +70,10 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         const prepared=await json(await engine.request(`${base}/prepare`,'POST',actor,JSON.stringify(input)));
         let approval:unknown=null;
         if(prepared.payload&&prepared.state!=='committed') {
-          const payload=ApprovedFactsEnvelopeSchema.parse(prepared.payload);
-          if(payload.submittedByUserId!==actor||payload.idempotencyKey!==input.requestId||evidenceHash(payload)!==prepared.payloadSha256)
+          const v2=(prepared.payload as {schemaVersion?:number}).schemaVersion===2;
+          const payload=v2?ApprovedFactsEnvelopeV2Schema.parse(prepared.payload):ApprovedFactsEnvelopeSchema.parse(prepared.payload);
+          const hash=v2?createHash('sha256').update(canonicalFactsJson(payload)).digest('hex'):evidenceHash(payload);
+          if(payload.submittedByUserId!==actor||payload.idempotencyKey!==input.requestId||hash!==prepared.payloadSha256)
             return reply.code(502).send({error:'approval_binding_invalid'});
           const response=await platform.fetch({method:'POST',pathAndQuery:'/v1/integrations/climbing-ingest/approved-delivery-authorizations',
             context:authorization.context,contentType:'application/json',body:JSON.stringify({payloadSha256:prepared.payloadSha256,
@@ -85,6 +89,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       let body=request.body;
       if(path==='/uploads'&&request.method==='POST')body=CreateSourceUploadSchema.parse(body);
       if(path==='/task-routing'&&request.method==='PUT')body=TaskRoutingInputSchema.parse(body);
+      if(path.endsWith('/fact-visibility'))body=z.object({visibility:z.enum(['PRIVATE','MEMBERS','PUBLIC'])}).strict().parse(body);
       if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
       if(path==='/agent-connections'&&request.method==='POST')body=AgentConnectionInputSchema.parse(body);
       if(path.endsWith('/test')&&request.method==='POST')body=z.object({model:z.string().min(1).max(160),reasoningSettings:NativeSettingsSchema,needsVision:z.boolean()}).strict().parse(body);

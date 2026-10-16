@@ -752,16 +752,16 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual({(p['key'],p['parent_key']) for p in pitches},{(p['key'],p['parent_key']) for p in reused})
 
     def test_append_only_identity_schema_upgrade_preserves_stored_features(self):
-        from rockingest_engine.db import migrate
+        from rockingest_engine.db import migrate, SCHEMA_VERSION
         identifier,_,_=self.unparented_fixture()
         with connect() as db:
             before=db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall()
             db.execute('ALTER TABLE topo_features ADD CONSTRAINT topo_features_interpretation_id_revision_id_feature_key_key UNIQUE(interpretation_id,revision_id,feature_key)')
-            db.execute('DELETE FROM engine_schema WHERE version=12')
+            db.execute('DELETE FROM engine_schema WHERE version>=12')
         migrate()
         with connect() as db:
             self.assertEqual(before,db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall())
-            self.assertEqual(db.execute('SELECT max(version) v FROM engine_schema').fetchone()['v'],12)
+            self.assertEqual(db.execute('SELECT max(version) v FROM engine_schema').fetchone()['v'],SCHEMA_VERSION)
             self.assertIsNone(db.execute("SELECT 1 FROM pg_constraint WHERE conname='topo_features_interpretation_id_revision_id_feature_key_key'").fetchone())
 
     def test_identity_projection_upgrade_reuses_checks_and_retires_collisions(self):
@@ -979,7 +979,7 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(first['factSha256'],before['fact_sha256'])
             subject=next(s for s in views.workspace(db,source)['subjects'] if s['key']==grade['subject_key'])
             identity_locations={f['key']:f['sourceLocations'] for f in subject['facts']
-                if f['field'] in ('name','source_label','parent')}
+                if f['field'] in ('name','source_label','parent','subject_relation')}
             self.assertEqual(len(identity_locations),3)
             self.assertTrue(all(value==first['sourceLocations'] for value in identity_locations.values()))
             # A newer, unverified candidate must not move this exact fact's
@@ -1020,7 +1020,7 @@ class InterpretationPersistenceTests(unittest.TestCase):
                     (row['version_id'],)).fetchall()
             original={str(f['id']):copy.deepcopy(f) for f in facts() if f['subject_kind']=='problem'
                 and f['citation']['locator']['target'].startswith('entity:')}
-            self.assertEqual({f['field'] for f in original.values()},{'name','source_label','parent'})
+            self.assertEqual({f['field'] for f in original.values()},{'name','source_label','subject_relation'})
             contexts=publication_contexts(db,facts())
             self.assertTrue(all(contexts[key]['feature'] is None for key in original))
         repair=self.next_work(identifier)

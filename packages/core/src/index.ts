@@ -12,3 +12,8 @@ export * from "./processing.js";
 export * from "./factReferences.js";
 export * from "./routing.js";
 export * from "./nativeReasoning.js";
+export {SourceSpatialObservationV1Schema, ApprovedFactsEnvelopeV2Schema,
+  ApprovedFactsDeliveryV2Schema, RockingestApprovalSealV2Schema,
+  type SourceSpatialObservationV1, type ApprovedFactsEnvelopeV2,
+  type ReviewedFactRevisionV1} from './rockdb-reviewed/spatial-observations.js';
+export {canonicalFactsJson} from './rockdb-reviewed/canonical-facts-json.js';

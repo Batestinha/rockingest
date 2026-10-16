@@ -203,7 +203,8 @@ def document_subject_order(subjects, entities, pages):
     def position(subject):
         entity = entities.get(subject['key'], {})
         citations = [entity['citation']] if entity.get('citation') else []
-        citations += [f['citation'] for f in subject['facts'] if f['field'] in ('name', 'source_label', 'parent')]
+        citations += [f['citation'] for f in subject['facts'] if f['field'] in ('name', 'source_label', 'parent') or
+                      f['field']=='subject_relation' and f['value'].get('relation')=='parent']
         # Historical flat candidates may lack an entity/identity claim.
         if not citations:
             citations = [f['citation'] for f in subject['facts']]
@@ -276,6 +277,10 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         facts=[f for f in facts if str(f['page_id']) in book_pages or any(c['pageId'] in book_pages for c in support.get(str(f['id']),[]))]
     location_contexts = publication_contexts(db, facts)
     entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
+    source_bindings={row['entity_key']:str(row['source_subject_id']) for row in db.execute('''SELECT b.* FROM source_entity_bindings b
+        JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s''',(version['id'],)).fetchall()}
+    delivery_revisions={str(row['fact_id']):row['payload'] for row in db.execute('''SELECT r.fact_id,r.payload FROM source_fact_revisions r
+        JOIN facts f ON f.delivery_revision_id=r.id WHERE f.version_id=%s''',(version['id'],)).fetchall()}
     cited_ids = {str(fact['page_id']) for fact in facts}
     cited_ids.update(c['pageId'] for fact in facts for c in fact['citation']['locator'].get('contextCitations', []))
     cited_ids.update(c['pageId'] for fact in facts for c in support.get(str(fact['id']),[]))
@@ -318,7 +323,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
                                 'sourceLocations': [locate(focus_citation(review_citation(cite, fact['field'], fact['value']),
                                     location_contexts.get(str(fact['id']))), by_id[cite['pageId']]) for cite in
                                     [*citations, *fact['citation']['locator'].get('contextCitations', [])]
-                                    if cite['pageId'] in by_id and (cite in citations or fact['field'] == 'parent')],
+                                    if cite['pageId'] in by_id and (cite in citations or fact['field'] in ('parent','subject_relation'))],
                                 'supportingCitations': [*extra,*fact['citation']['locator'].get('contextCitations', [])],
                                 'reviewerUserId': str(fact['actor_id']) if fact['actor_id'] else None, 'approval': approval,
                                 'removed': fact['removed'], 'verificationNote': fact['verification_note'], 'uncertain': fact['uncertain'],
@@ -337,8 +342,13 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     ordered_subjects = document_subject_order(subjects, entities, by_id)
     for number, subject in enumerate(ordered_subjects, 1):
         subject['rowNumber'] = number
+        if subject['key'] in source_bindings:subject['sourceSubjectId']=source_bindings[subject['key']]
+        for fact in subject['facts']:
+            revision=delivery_revisions.get(fact['key'])
+            if revision:fact['delivery']={'schemaVersion':2,**{key:revision[key] for key in (
+                'revisionId','revision','previousRevisionId','sourceSubjectId','observationId','visibility')}}
     fields = sorted({row['field'] for row in facts})
-    preferred = ['name', 'source_label', 'parent', 'grade', 'description', 'height', 'latitude', 'longitude', 'access', 'hazard']
+    preferred = ['name', 'source_label', 'parent', 'subject_relation', 'grade', 'description', 'height', 'spatial_observation', 'climbing_discipline', 'latitude', 'longitude', 'access', 'hazard']
     fields = ['$subject', *[field for field in preferred if field in fields], *[field for field in fields if field not in preferred]]
     source_labels = {row['field']: row['citation']['locator']['sourceField'] for row in facts
                      if row['citation']['locator'].get('sourceField')}
@@ -361,7 +371,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     from .interpretation_views import workspace as interpretation_workspace
     understanding=interpretation_workspace(db,version['id']) if interpretation else None
     return {**({'interpretation':understanding} if understanding else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
-            'runId': str(version['id']), **({'guidebook':book} if guidebook and book else {}),
+            'runId': str(version['id']), 'factVisibility':source['fact_visibility'], **({'guidebook':book} if guidebook and book else {}),
             'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in fact_rows(db,version['id'])]),
             'columns': [{'letter': column_letter(i), 'field': name, **({'label': source_labels[name]} if name in source_labels else {})}
                         for i, name in enumerate(fields)],

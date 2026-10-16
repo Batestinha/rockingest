@@ -5,6 +5,7 @@ import {useState} from 'react';
 import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
 import {t} from './i18n.js';
 import {rowIdentity,secondaryFacts} from './reviewCounts.js';
+import {isSpatial,SpatialFact} from './SpatialFact.js';
 
 type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.Key[];activeRow?:string|undefined;activeFact?:string|undefined;
   busy:boolean;canReview:boolean;reviewable:(fact:ReviewFact)=>boolean;onSelect:(keys:string[],checked:boolean)=>void;
@@ -15,6 +16,11 @@ type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.
 function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWorkspace;onReference?:((key:string)=>void)|undefined}){
   const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
   const record=fact.value&&typeof fact.value==='object'&&!Array.isArray(fact.value)?fact.value as Record<string,unknown>:undefined;
+  if(isSpatial(fact.value))return <SpatialFact value={fact.value}/>;
+  if(record?.contract==='source.subject-relation.v1'){
+    const linked=workspace.subjects.find(subject=>subject.sourceSubjectId===record.targetSourceSubjectId);
+    return linked?<Button type="link" onClick={event=>{event.stopPropagation();onReference?.(linked.key);}}>{subjectTitle(linked)}</Button>:<Typography.Text>{t('Related source subject')}</Typography.Text>;
+  }
   if(record?.type==='topo_feature')return <div className="fact-readable-value">
     {record.kind==='topo_reference'?<Tag style={{whiteSpace:'normal',maxWidth:'100%'}}>{t('Reference image · detailed lines not mapped')}</Tag>:null}<p>{text}</p>
     <div className="topo-subject-links" aria-label={t('Linked subjects')}>{(Array.isArray(record.subjectKeys)?record.subjectKeys:[]).map(key=>{
@@ -49,6 +55,7 @@ export function FactRows(props:Props){
       <div role="button" tabIndex={0} aria-label={t('Show value and evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}
         onKeyDown={event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();onFocus(subject,fact);}}}><FactText fact={fact} workspace={workspace} onReference={props.onReference}/></div>
       <div className="fact-state">
+        {fact.delivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(fact.delivery.visibility.toLowerCase()))} · {t('Revision {0}',fact.delivery.revision)}</Tag>:null}
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
         {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
           {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction ready':'Needs review')}</Tag>:null}
@@ -85,7 +92,8 @@ export function FactRows(props:Props){
         </div>:null}
         <span className="row-review-count">{!subject.facts.length?t('Context'):pending?t('{0} facts to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('Reviewed')}</span>
       </div>
-      <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}</div>
+      <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}
+        {identity?.delivery?<Tag>{t(fieldLabel(identity.delivery.visibility.toLowerCase()))} · {t('Revision {0}',identity.delivery.revision)}</Tag>:null}</div>
       <div className="adaptive-fields">{fields.primary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact))}{open?secondary.map(fact=>renderFact(subject,fact)):null}</div>
       {secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
         {open?t('Fewer fields'):t('More fields ({0})',secondary.length)}</Button>:null}

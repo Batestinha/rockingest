@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 
 from . import blobs
 from .db import connect, digest, enqueue
+from .fact_revisions import wire_digest
 
 
 def token(name):
@@ -15,6 +16,8 @@ def token(name):
 
 
 def checked_json(response):
+    if response.status_code==409 and len(response.content)<65536 and response.headers.get('content-type','').startswith('application/json') and response.json().get('error')=='fact_predecessor_missing':
+        raise RuntimeError('fact_predecessor_missing')
     if response.status_code == 403:
         if len(response.content) < 65536 and response.headers.get('content-type', '').startswith('application/json') and response.json().get('error') == 'delivery_authorization_revoked':
             raise RuntimeError('delivery_authorization_revoked')
@@ -65,11 +68,15 @@ def deliver_once(delivery_id, attempt):
             return
         version = db.execute('SELECT * FROM versions WHERE id=%s', (row['version_id'],)).fetchone()
         ids = {str(row['version_id']), *[fact['citation']['sourceDocumentId'] for fact in row['payload']['facts']]}
+        if row['payload'].get('schemaVersion')==2:
+            ids.update(fact['sourceVersionId'] for fact in row['payload']['facts'])
+            ids.update(fact['approval']['documentId'] for fact in row['payload']['facts'])
         missing = db.execute('''SELECT v.* FROM versions v WHERE id=ANY(%s::uuid[]) AND NOT EXISTS
             (SELECT 1 FROM source_copy_receipts r WHERE r.version_id=v.id) ORDER BY id LIMIT 1''', (list(ids),)).fetchone()
     delay, code = 0, None
     try:
-        if digest(row['payload']) != row['payload_sha256']:
+        v2=row['payload'].get('schemaVersion')==2
+        if (wire_digest(row['payload']) if v2 else digest(row['payload'])) != row['payload_sha256']:
             raise RuntimeError('delivery_seal_invalid')
         if missing:
             receipt = source_copy(missing)
@@ -79,12 +86,17 @@ def deliver_once(delivery_id, attempt):
                                (missing['id'], Jsonb(receipt)))
         else:
             with httpx.Client(timeout=30, follow_redirects=False) as client:
-                receipt = checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + '/v1/catalog/approved-deliveries',
+                receipt = checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + ('/v2/catalog/approved-deliveries' if v2 else '/v1/catalog/approved-deliveries'),
                     headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},
-                    json={'schemaVersion': 1, 'contract': 'catalog.approved-delivery.v1',
+                    json={'schemaVersion': 2 if v2 else 1, 'contract': 'catalog.approved-delivery.v2' if v2 else 'catalog.approved-delivery.v1',
                           'authorizationId': str(row['authorization_id']), 'payload': row['payload']}))
             if receipt['payloadSha256'] != row['payload_sha256'] or receipt['idempotencyKey'] != delivery_id:
                 raise RuntimeError('delivery_receipt_mismatch')
+            if v2:
+                from .reviewed_contract import validate_schema
+                validate_schema('catalog.approved-delivery.receipt.v2',receipt)
+                if set(receipt['revisionIds'])!={fact['revisionId'] for fact in row['payload']['facts']}:
+                    raise RuntimeError('delivery_receipt_mismatch')
             with connect() as db:
                 db.execute("UPDATE deliveries SET state='delivered',receipt=%s,error_code=NULL,delivered_at=now() WHERE id=%s",
                            (Jsonb(receipt), delivery_id))
@@ -95,7 +107,7 @@ def deliver_once(delivery_id, attempt):
                 db.execute("UPDATE deliveries SET state='revoked',error_code=%s WHERE id=%s AND state<>'delivered'", (str(error), delivery_id))
             return
         code = str(error) if str(error) in ('delivery_authorization_denied', 'delivery_seal_invalid', 'delivery_receipt_mismatch',
-                                           'source_copy_receipt_mismatch') else 'delivery_service_unavailable'
+                                           'source_copy_receipt_mismatch','fact_predecessor_missing') else 'delivery_service_unavailable'
         delay = min(3600, 30 * 2 ** min(attempt, 7))
     with connect() as db:
         db.execute("UPDATE deliveries SET state='waiting',error_code=%s,workflow_id=%s,attempt=%s WHERE id=%s AND state NOT IN ('delivered','revoked')",

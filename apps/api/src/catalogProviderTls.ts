@@ -36,11 +36,14 @@ export async function buildCatalogProviderTlsApp(options: {
     });
     // This listener has no browser, review, mutation, or commissioning routes.
     await registerRockingestCatalogProviderRoutes(app, options.provider, options.credentials);
-    if(options.approvedProof)app.post('/internal/v1/approval-seal',async(request,reply)=>{
+    if(options.approvedProof)for(const version of [1,2])app.post(`/internal/v${version}/approval-seal`,async(request,reply)=>{
       reply.header('cache-control','no-store');
       const supplied=Buffer.from(request.headers.authorization??''),expected=Buffer.from(`Bearer ${options.credentials.evidenceToken}`);
       if(request.headers.cookie||supplied.length!==expected.length||!timingSafeEqual(supplied,expected))
         return reply.code(401).send({error:'provider_authentication_required'});
+      const body=request.body as {schemaVersion?:unknown;contract?:unknown}|null;
+      if(!body||body.schemaVersion!==version||body.contract!==`rockingest.approval-seal.request.v${version}`)
+        return reply.code(400).send({error:'approval_seal_version_mismatch'});
       try{return await options.approvedProof!(request.body);}catch(error){
         if(error instanceof EvidenceReviewError)return reply.code(error.statusCode).send({error:error.code});throw error;}
     });

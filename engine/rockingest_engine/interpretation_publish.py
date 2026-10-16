@@ -5,8 +5,10 @@ from psycopg.types.json import Jsonb
 
 from . import knowledge as k, semantics
 from .db import digest, stable_id, audit
+from . import fact_revisions, spatial
 
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
+PUBLICATION_RECIPE = 'source-spatial-revisions-v1'
 
 
 def unparented_climb(item):
@@ -104,6 +106,8 @@ def projected_citations(db,version_id,anchor,original):
 
 def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     version_id=row['version_id'];index=k.index_graph(graph)
+    source=db.execute('''SELECT s.id,s.fact_visibility FROM sources s JOIN versions v ON v.source_id=s.id
+        WHERE v.id=%s''',(version_id,)).fetchone()
     anchors={a['id']:a for a in packet['anchors']}
     pages={str(p['id']):p for p in db.execute('SELECT * FROM pages WHERE id=ANY(%s::uuid[])',
         (list({a['pageId'] for a in packet['anchors']}),)).fetchall()}
@@ -199,10 +203,12 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             audit(db,None,'interpretation.identity_corrected',row['id'],
                 {'key':item['key'],'revisionId':str(row['revision_id']),'workId':str(work_id),
                  'before':{key:previous[key] for key in fields},'after':fields})
+        item['sourceSubjectId']=fact_revisions.bind_subject(db,str(source['id']),item,
+            index['entities'][ref].get('existingSourceSubjectId'))
     count=0
     emitted_ids=set()
 
-    def emit(target,subject,field,value,refs,*,feature=None,uncertain=False,note=''):
+    def emit(target,subject,field,value,refs,*,feature=None,uncertain=False,note='',existing_observation=None):
         nonlocal count
         if not refs: return
         # Stable record dependencies, not changing revision numbers, identify
@@ -236,6 +242,11 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             if cite['evidenceSha256']==primary['evidenceSha256']: continue
             db.execute('''INSERT INTO fact_evidence(fact_id,page_id,unit_id,citation,evidence_sha256)
                 VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',(fact_id,cite['pageId'],work_id,Jsonb(cite),cite['evidenceSha256']))
+        outgoing=fact_revisions.observation_id(db,str(source['id']),subject['sourceSubjectId'],
+            'identity:'+field if target.startswith('entity:') else str(row['source_key'])+':'+target+':'+field,existing_observation)
+        saved=db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone()
+        fact_revisions.materialize(db,saved,subject_id=subject['sourceSubjectId'],observation=outgoing,
+            visibility=source['fact_visibility'])
         count+=1
 
     for ref,item in index['entities'].items():
@@ -246,7 +257,8 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if item['label']: emit(target,subject,'source_label',item['label'],refs)
         if item['parentId']:
             parent=entities[item['parentId']]
-            emit(target,subject,'parent',{'subjectKey':parent['key'],'kind':parent['kind'],'name':parent['name']},refs)
+            emit(target,subject,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1',
+                'relation':'parent','targetSourceSubjectId':parent['sourceSubjectId']},refs)
     for item in graph['claims']:
         target='claim:'+item['id']
         if not publishable(target): continue
@@ -254,11 +266,24 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if field=='climb_reference':
             linked=entities[item['targetId']];value={'subjectKey':linked['key'],'kind':linked['kind'],'name':linked['name']}
             if item['value']: value['summary']=item['value']
+            emit(target,entities[item['subjectId']],'subject_relation',{
+                'schemaVersion':1,'contract':'source.subject-relation.v1','relation':'climb_reference',
+                'targetSourceSubjectId':linked['sourceSubjectId']},item['evidence'])
+        elif field=='location':
+            subject=entities[item['subjectId']]
+            parent=entities.get(index['entities'][item['subjectId']]['parentId'])
+            value=spatial.observation(item['spatial'],subject['sourceSubjectId'],subject['kind'],
+                parent['sourceSubjectId'] if parent else None)
+            from .reviewed_contract import validate_spatial
+            validate_spatial(value)
+            field='spatial_observation'
+        elif field=='discipline':
+            value={'disciplines':[item['value']]};field='climbing_discipline'
         elif item['uncertain']:
             value={'type':'source_alternatives','value':value,'alternatives':item['alternatives'],'explanation':item['note']}
         if field=='source_attribute': field='source_'+re.sub(r'[^\w]+','_',semantics.identity(item['sourceField'])).strip('_')
         emit(target,entities[item['subjectId']],field,value,item['evidence'],feature=index['features'].get(item['featureId']),
-             uncertain=item['uncertain'],note=item['note'])
+             uncertain=item['uncertain'],note=item['note'],existing_observation=item.get('existingObservationId'))
     current_features=[]
     for item in graph['features']:
         target='feature:'+item['id']
@@ -296,7 +321,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     db.execute('''UPDATE topo_features SET superseded=true,ready=false WHERE interpretation_id=%s
         AND NOT(id=ANY(%s::uuid[])) AND NOT superseded''',(row['id'],current_features))
     audit(db,None,'interpretation.projection_updated',row['id'],
-          {'recipe':IDENTITY_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
+          {'recipe':PUBLICATION_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
            'meaning':'Reproject existing native checks; no source interpretation or human decision changed.'})
     return count
 
@@ -311,13 +336,9 @@ def refresh(db, version_id):
         AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND NOT EXISTS(
             SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.projection_updated'
             AND a.details->>'recipe'=%s AND a.details->>'revisionId'=i.revision_id::text)
-        ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,IDENTITY_RECIPE)).fetchall()
+        ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,PUBLICATION_RECIPE)).fetchall()
     for row in rows:
         graph=graph_for(db,row)
-        if not any(unparented_climb(e) and not e['existingKey'] for e in graph['entities']):
-            audit(db,None,'interpretation.projection_updated',row['id'],
-                  {'recipe':IDENTITY_RECIPE,'revisionId':str(row['revision_id']),'changed':False})
-            continue
         packet=json.loads(blobs.read(row['evidence_blob']))
         deps,checks=check_status(db,row,graph,packet)
         reviewed=db.execute('''SELECT c.work_id FROM interpretation_checks c JOIN units u ON u.id=c.work_id

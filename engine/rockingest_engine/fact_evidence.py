@@ -5,7 +5,7 @@ from .db import audit
 from .semantics import normalize
 
 VISUAL_FIELDS = ('topo_line', 'map_position', 'visual_description')
-IDENTITY_FIELDS = ('name', 'parent', 'source_label')
+IDENTITY_FIELDS = ('name', 'parent', 'source_label', 'subject_relation')
 RECIPE = 'equivalent-fact-values-v2'
 
 

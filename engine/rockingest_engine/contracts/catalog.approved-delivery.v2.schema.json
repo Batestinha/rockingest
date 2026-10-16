@@ -1,0 +1,355 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 2
+    },
+    "contract": {
+      "type": "string",
+      "const": "catalog.approved-delivery.v2"
+    },
+    "authorizationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number",
+          "const": 2
+        },
+        "contract": {
+          "type": "string",
+          "const": "rockingest.approved-facts.v2"
+        },
+        "sourceSystem": {
+          "type": "string",
+          "const": "CLIMBING_INGEST"
+        },
+        "sourceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sourceDocumentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "ingestionRunId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "submittedByUserId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sourceSubjectId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "subjectKind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "observationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "revisionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "previousRevisionId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sourceVersionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "upsert",
+                  "retract"
+                ]
+              },
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "value": {},
+              "retractionReason": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "visibility": {
+                "type": "string",
+                "enum": [
+                  "PUBLIC",
+                  "MEMBERS",
+                  "PRIVATE"
+                ]
+              },
+              "uncertain": {
+                "type": "boolean"
+              },
+              "verificationNote": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "derivation": {
+                "type": "object",
+                "properties": {
+                  "origin": {
+                    "type": "string",
+                    "enum": [
+                      "SOURCE",
+                      "FIELD",
+                      "SCANNER",
+                      "CATALOG"
+                    ]
+                  },
+                  "recipe": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  },
+                  "inputs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "sourceSystem": {
+                          "type": "string",
+                          "enum": [
+                            "CLIMBING_INGEST",
+                            "ROCKDEV"
+                          ]
+                        },
+                        "sourceId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "observationId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 240
+                        },
+                        "revisionId": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "required": [
+                        "sourceSystem",
+                        "sourceId",
+                        "observationId",
+                        "revisionId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 100
+                  },
+                  "scannerDerived": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "origin",
+                  "recipe",
+                  "inputs",
+                  "scannerDerived"
+                ],
+                "additionalProperties": false
+              },
+              "factSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "citation": {
+                "type": "object",
+                "properties": {
+                  "sourceDocumentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "pageId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "pageNumber": {
+                    "type": "integer"
+                  },
+                  "sourceText": {
+                    "type": "string",
+                    "maxLength": 16000
+                  },
+                  "imageUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "locator": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "evidenceSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "sourceDocumentId",
+                  "pageId",
+                  "pageNumber",
+                  "sourceText",
+                  "imageUrl",
+                  "locator",
+                  "evidenceSha256"
+                ],
+                "additionalProperties": false
+              },
+              "approval": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "actorUserId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "documentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "factSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "evidenceSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "fact_decision",
+                      "topo_export",
+                      "field_review"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "actorUserId",
+                  "documentId",
+                  "factSha256",
+                  "evidenceSha256",
+                  "kind"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "sourceSubjectId",
+              "subjectKind",
+              "observationId",
+              "revisionId",
+              "revision",
+              "previousRevisionId",
+              "sourceVersionId",
+              "operation",
+              "field",
+              "value",
+              "retractionReason",
+              "visibility",
+              "uncertain",
+              "verificationNote",
+              "derivation",
+              "factSha256",
+              "citation",
+              "approval"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "contract",
+        "sourceSystem",
+        "sourceId",
+        "sourceDocumentId",
+        "ingestionRunId",
+        "sourceSha256",
+        "idempotencyKey",
+        "submittedByUserId",
+        "facts"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "contract",
+    "authorizationId",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/catalog.approved-delivery.v2.schema.json",
+  "$comment": "Generated from RockDB Zod schemas. Consumers must also validate revision lineage, subject binding, explicit unknowns, approval hashes and canonical RFC 8785 bytes."
+}

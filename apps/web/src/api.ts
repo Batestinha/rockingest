@@ -672,6 +672,8 @@ export const ingestApi = {
   processingHistory:(sourceId:string,documentId:string,offset=0,category='all')=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history?${queryString({documentId,offset,category})}`,ProcessingHistorySchema),
   processingChanges:(sourceId:string,entryId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history/${entryId}`,ProcessingChangesSchema),
   sourceFacts:(id:string,documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,interpretation:'v2'})}`,FactWorkspaceSchema),
+  sourceFactVisibility:(id:string,visibility:'PRIVATE'|'MEMBERS'|'PUBLIC')=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/fact-visibility`,
+    z.object({visibility:z.enum(['PRIVATE','MEMBERS','PUBLIC']),updatedFacts:z.number().int().nonnegative()}).strict(),{visibility}),
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
     z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema),feedbackId:UuidSchema.nullable().optional()}).strict(),input),
   sourceLabel:(id:string,displayName:string,edition:string|null)=>mutationJson('PATCH',`${WORKSPACE}/sources/${id}/label`,z.object({id:UuidSchema}).strict(),{requestId:crypto.randomUUID(),displayName,edition}),

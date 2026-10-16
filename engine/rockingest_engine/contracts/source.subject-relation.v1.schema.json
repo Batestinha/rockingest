@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "contract": {
+      "type": "string",
+      "const": "source.subject-relation.v1"
+    },
+    "relation": {
+      "type": "string",
+      "enum": [
+        "parent",
+        "climb_reference"
+      ]
+    },
+    "targetSourceSubjectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "contract",
+    "relation",
+    "targetSourceSubjectId"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/source.subject-relation.v1.schema.json",
+  "$comment": "Generated from RockDB Zod schemas. Consumers must also validate revision lineage, subject binding, explicit unknowns, approval hashes and canonical RFC 8785 bytes."
+}

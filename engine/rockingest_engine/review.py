@@ -4,6 +4,22 @@ from psycopg.types.json import Jsonb
 
 from .db import digest, uid, stable_id, add_unit, enqueue, schedule_next, audit
 from .intake import fail
+from . import fact_revisions
+
+
+def visibility(db, actor, source_id, scope):
+    if scope not in ('PRIVATE','MEMBERS','PUBLIC'):fail('invalid_fact_visibility',400)
+    version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current FOR UPDATE',(source_id,)).fetchone()
+    if not version:fail('source_not_found',404)
+    db.execute('UPDATE sources SET fact_visibility=%s WHERE id=%s',(scope,source_id))
+    db.execute("UPDATE decision_requests SET state='stale' WHERE source_id=%s AND state='prepared' AND payload->>'schemaVersion'='2'",(source_id,))
+    rows=db.execute('''SELECT f.*,r.observation_id,r.payload FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        WHERE f.version_id=%s AND NOT f.superseded AND f.inherited_decision_id IS NULL
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)''',(version['id'],)).fetchall()
+    for fact in rows:
+        fact_revisions.materialize(db,fact,subject_id=fact['payload']['sourceSubjectId'],observation=str(fact['observation_id']),visibility=scope)
+    audit(db,actor,'source.fact_visibility',source_id,{'visibility':scope,'unapprovedFactsUpdated':len(rows),'approvedFactsChanged':False})
+    return {'visibility':scope,'updatedFacts':len(rows)}
 
 
 def selected_facts(db, source_id, body):
@@ -38,27 +54,46 @@ def prepare(db, actor, source_id, body):
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', (request_id,))
     prior = db.execute('SELECT * FROM decision_requests WHERE id=%s', (request_id,)).fetchone()
     if prior:
+        if prior['state']=='stale': fail('review_evidence_changed')
         if str(prior['actor_id']) != actor or str(prior['source_id']) != source_id or prior['input_sha256'] != digest(body):
             fail('idempotency_conflict')
         return {'id': request_id, 'payload': prior['payload'], 'payloadSha256': prior['payload_sha256'], 'state': prior['state']}
     version, selected = selected_facts(db, source_id, body)
+    approved_facts=[fact for fact,decision,_ in selected if decision['decision']=='approved']
+    revision_flags={bool(fact.get('delivery_revision_id')) for fact in approved_facts}
+    if len(revision_flags)>1:
+        fail('review_contract_changed')
+    v2=revision_flags=={True}
     payload_facts = []
+    if v2 and len({str(fact_revisions.exact_revision(db,f)['observation_id']) for f in approved_facts})!=len(approved_facts):
+        fail('competing_observation_revisions')
     preconditions = {}
     for fact, decision, prior_id in selected:
         preconditions[str(fact['id'])] = prior_id
         if decision['decision'] != 'approved':
             continue
         approval_id = stable_id(request_id, str(fact['id']))
+        if v2:
+            revision=fact_revisions.exact_revision(db,fact)
+            try: fact_revisions.assert_current(db,revision)
+            except ValueError: fail('review_revision_predecessor_changed')
+            payload_facts.append({**revision['payload'],'factSha256':revision['sha256'],
+                'approval':{'id':approval_id,'actorUserId':actor,'documentId':str(version['id']),
+                    'factSha256':revision['sha256'],'evidenceSha256':fact['evidence_sha256'],'kind':'fact_decision'}})
+            continue
         payload_facts.append({'subjectKey': fact['subject_key'], 'subjectKind': fact['subject_kind'], 'field': fact['field'],
                               'value': fact['value'], 'removed': fact['removed'], 'uncertain': fact['uncertain'],
                               'verificationNote': fact['verification_note'], 'factSha256': fact['fact_sha256'], 'citation': fact['citation'],
                               'approval': {'id': approval_id, 'actorUserId': actor, 'documentId': str(version['id']),
                                            'factSha256': fact['fact_sha256'], 'evidenceSha256': fact['evidence_sha256'], 'kind': 'fact_decision'}})
-    payload = {'schemaVersion': 1, 'contract': 'rockingest.approved-facts.v1', 'sourceSystem': 'CLIMBING_INGEST',
+    payload = {'schemaVersion': 2 if v2 else 1, 'contract': 'rockingest.approved-facts.v2' if v2 else 'rockingest.approved-facts.v1', 'sourceSystem': 'CLIMBING_INGEST',
                'sourceId': source_id, 'sourceDocumentId': str(version['id']), 'ingestionRunId': str(version['id']),
                'sourceSha256': version['sha256'], 'idempotencyKey': request_id, 'submittedByUserId': actor,
                'facts': payload_facts} if payload_facts else None
-    sha = digest(payload) if payload else None
+    if v2:
+        from .reviewed_contract import validate_envelope
+        validate_envelope(payload)
+    sha = (fact_revisions.wire_digest(payload) if v2 else digest(payload)) if payload else None
     db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256)
         VALUES(%s,%s,%s,%s,%s,%s,%s)''',
                (request_id, source_id, actor, digest(body), Jsonb({'body': body, 'preconditions': preconditions}), Jsonb(payload), sha))
@@ -71,8 +106,16 @@ def commit(db, actor, source_id, request_id, authorization):
         fail('decision_request_not_found', 404)
     if row['state'] == 'committed':
         return decision_receipt(db, request_id)
+    if row['state']!='prepared':
+        fail('review_evidence_changed')
     body = row['input']['body']
     version, selected = selected_facts(db, source_id, body)
+    v2=bool(row['payload'] and row['payload'].get('schemaVersion')==2)
+    if v2:
+        for fact,decision,_ in selected:
+            if decision['decision']=='approved':
+                try: fact_revisions.assert_current(db,fact_revisions.exact_revision(db,fact))
+                except ValueError: fail('review_revision_predecessor_changed')
     if row['payload']:
         required = {'schemaVersion': 1, 'contract': 'platform.approved-delivery.v1', 'payloadSha256': row['payload_sha256'],
                     'idempotencyKey': request_id, 'approvingUserId': actor, 'destination': 'rockdb', 'applicationKey': 'climbing-ingest'}
@@ -85,6 +128,8 @@ def commit(db, actor, source_id, request_id, authorization):
         if row['input']['preconditions'][str(fact['id'])] != prior_id:
             fail('review_decision_changed')
         value = decision.get('value') if decision['decision'] == 'corrected' else fact['value']
+        if v2 and decision['decision']=='approved' and fact['removed']:
+            value=None
         if decision['decision'] == 'corrected' and 'value' not in decision:
             fail('correction_value_required', 400)
         db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
@@ -105,6 +150,10 @@ def commit(db, actor, source_id, request_id, authorization):
                                                                   'feedback': prompt, 'targetIds': [str(fact['id'])]})
     db.execute("UPDATE decision_requests SET state='committed',authorization_id=%s WHERE id=%s",
                (authorization['id'] if authorization else None, request_id))
+    if v2:
+        for fact,decision,_ in selected:
+            if decision['decision']=='approved':
+                fact_revisions.refresh_successors(db,fact_revisions.exact_revision(db,fact)['observation_id'])
     schedule_next(db, version['id'])
     audit(db, actor, 'facts.decided', source_id, {'requestId': request_id, 'count': len(selected), 'payloadSha256': row['payload_sha256']})
     return decision_receipt(db, request_id)
@@ -118,8 +167,13 @@ def decision_receipt(db, request_id):
 def proof(db, body):
     row = db.execute('''SELECT * FROM deliveries WHERE id=%s AND payload_sha256=%s AND authorization_id=%s''',
                      (body['idempotencyKey'], body['payloadSha256'], body['authorizationId'])).fetchone()
-    if not row or row['state'] == 'revoked' or digest(row['payload']) != row['payload_sha256']:
+    v2=bool(row and row['payload'].get('schemaVersion')==2)
+    fingerprint=fact_revisions.wire_digest if v2 else digest
+    if not row or row['state'] == 'revoked' or fingerprint(row['payload']) != row['payload_sha256']:
         fail('approval_seal_unavailable')
+    if body.get('schemaVersion') not in (None,2 if v2 else 1) or body.get('contract') not in (
+            None,'rockingest.approval-seal.request.v2' if v2 else 'rockingest.approval-seal.request.v1'):
+        fail('approval_seal_version_mismatch',400)
     payload = row['payload']
     version = db.execute('SELECT * FROM versions WHERE id=%s', (payload['sourceDocumentId'],)).fetchone()
     if not version or version['sha256'] != payload['sourceSha256']:
@@ -132,18 +186,27 @@ def proof(db, body):
                 approved['fact_sha256'] != fact['factSha256'] or approved['value'] != fact['value'] or \
                 approved['evidence_sha256'] != fact['citation']['evidenceSha256']:
             fail('approval_seal_invalid')
+        if v2:
+            revision=db.execute('SELECT * FROM source_fact_revisions WHERE id=%s AND fact_id=%s',
+                (fact['revisionId'],approved['fact_id'])).fetchone()
+            if not revision or revision['sha256']!=fact['factSha256'] or revision['payload']!={
+                    key:value for key,value in fact.items() if key not in ('approval','factSha256')}:
+                fail('approval_seal_invalid')
         page = db.execute('SELECT version_id FROM pages WHERE id=%s', (fact['citation']['pageId'],)).fetchone()
         if not page or str(page['version_id']) != fact['citation']['sourceDocumentId']:
             fail('approval_seal_invalid')
     ids = {payload['sourceDocumentId'], *[fact['citation']['sourceDocumentId'] for fact in payload['facts']]}
+    if v2:
+        ids.update(fact['sourceVersionId'] for fact in payload['facts'])
+        ids.update(fact['approval']['documentId'] for fact in payload['facts'])
     sources = db.execute('SELECT id,sha256 FROM versions WHERE id=ANY(%s::uuid[]) ORDER BY id', (list(ids),)).fetchall()
     if len(sources) != len(ids):
         fail('approval_seal_invalid')
     now = datetime.now(timezone.utc)
-    unsigned = {'schemaVersion': 1, 'contract': 'rockingest.approval-seal.v1',
+    unsigned = {'schemaVersion': 2 if v2 else 1, 'contract': 'rockingest.approval-seal.v2' if v2 else 'rockingest.approval-seal.v1',
                 'idempotencyKey': body['idempotencyKey'], 'payloadSha256': row['payload_sha256'],
                 'authorizationId': body['authorizationId'], 'sourceDocumentId': str(version['id']),
                 'sourceSha256': version['sha256'], 'approvingUserId': payload['submittedByUserId'],
                 'factCount': len(payload['facts']), 'sources': [{'sourceDocumentId': str(item['id']), 'sha256': item['sha256']} for item in sources],
                 'generatedAt': now.isoformat(), 'expiresAt': (now + timedelta(seconds=120)).isoformat()}
-    return {**unsigned, 'evidenceSha256': digest(unsigned)}
+    return {**unsigned, 'evidenceSha256': fingerprint(unsigned)}

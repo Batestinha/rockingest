@@ -1,0 +1,96 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 2
+    },
+    "contract": {
+      "type": "string",
+      "const": "rockingest.approval-seal.v2"
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payloadSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "authorizationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceDocumentId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "approvingUserId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "factCount": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 500
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sourceDocumentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "sourceDocumentId",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 1001
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "evidenceSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "contract",
+    "idempotencyKey",
+    "payloadSha256",
+    "authorizationId",
+    "sourceDocumentId",
+    "sourceSha256",
+    "approvingUserId",
+    "factCount",
+    "sources",
+    "generatedAt",
+    "expiresAt",
+    "evidenceSha256"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockingest.approval-seal.v2.schema.json",
+  "$comment": "Generated from RockDB Zod schemas. Consumers must also validate revision lineage, subject binding, explicit unknowns, approval hashes and canonical RFC 8785 bytes."
+}

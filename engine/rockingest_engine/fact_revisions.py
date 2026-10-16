@@ -1,0 +1,161 @@
+"""Immutable outgoing revisions, materialized before the human review surface.
+
+Source identity and candidate identity are distinct. Only approved predecessors
+form the delivery sequence; rejected/unreviewed native drafts do not create gaps
+that would require delivery of an unapproved revision.
+"""
+from __future__ import annotations
+
+import hashlib
+
+import rfc8785
+from psycopg.types.json import Jsonb
+
+from .db import stable_id, digest
+
+RECIPE = 'reviewed-source-revisions-v1'
+
+
+def wire_digest(value):
+    return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+def bind_subject(db, source_id, entity, existing_source_id=None):
+    binding = db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (entity['key'],)).fetchone()
+    if binding:
+        if existing_source_id and str(binding['source_subject_id']) != existing_source_id:
+            raise ValueError('source_subject_binding_changed')
+        return str(binding['source_subject_id'])
+    if existing_source_id:
+        found = db.execute('SELECT id FROM source_subject_identities WHERE id=%s AND source_id=%s',
+                           (existing_source_id, source_id)).fetchone()
+        if not found:
+            raise ValueError('unknown_source_subject_identity')
+        identifier = existing_source_id
+    else:
+        identifier = stable_id(source_id, 'source-subject', entity['key'])
+        db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s) ON CONFLICT DO NOTHING',
+                   (identifier, source_id))
+    db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s) ON CONFLICT DO NOTHING',
+               (entity['key'], identifier))
+    return identifier
+
+
+def observation_id(db, source_id, subject_id, origin_key, existing_id=None):
+    if existing_id:
+        found = db.execute('SELECT * FROM source_observation_identities WHERE id=%s AND source_id=%s',
+                           (existing_id, source_id)).fetchone()
+        if not found or str(found['source_subject_id']) != subject_id:
+            raise ValueError('source_observation_identity_mismatch')
+        return existing_id
+    identifier = stable_id(source_id, subject_id, 'observation', origin_key)
+    db.execute('''INSERT INTO source_observation_identities(id,source_id,source_subject_id,origin_key)
+        VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING''', (identifier, source_id, subject_id, origin_key))
+    return identifier
+
+
+def latest_approved(db, identifier):
+    return db.execute('''SELECT r.* FROM source_fact_revisions r WHERE r.observation_id=%s
+        AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=r.fact_id AND d.fact_sha256=r.sha256
+                   AND d.decision='approved') ORDER BY r.revision DESC,r.created_at DESC LIMIT 1''',
+                      (identifier,)).fetchone()
+
+
+def materialize(db, fact, *, subject_id, observation, visibility='PRIVATE', source_key=None):
+    """Publish an exact hash for the reviewer; never rewrite a human decision."""
+    protected = db.execute('''SELECT 1 FROM decisions WHERE fact_id=%s
+        UNION ALL SELECT 1 FROM facts WHERE id=%s AND inherited_decision_id IS NOT NULL
+        UNION ALL SELECT 1 FROM decision_requests r WHERE r.state='prepared'
+            AND r.input->'body'->>'runId'=%s AND EXISTS(
+                SELECT 1 FROM jsonb_array_elements(r.input->'body'->'decisions') d
+                WHERE d->>'factSha256'=%s) LIMIT 1''',
+                           (fact['id'], fact['id'], str(fact['version_id']), fact['fact_sha256'])).fetchone()
+    if protected:
+        return None
+    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('source-observation:'+observation,))
+    predecessor = latest_approved(db, observation)
+    prior_field = db.execute('SELECT payload->>\'field\' AS field FROM source_fact_revisions WHERE observation_id=%s LIMIT 1',
+                            (observation,)).fetchone()
+    if prior_field and prior_field['field'] != fact['field']:
+        raise ValueError('source_observation_field_changed')
+    number = predecessor['revision'] + 1 if predecessor else 1
+    previous_id = str(predecessor['id']) if predecessor else None
+    value = None if fact['removed'] else fact['value']
+    unsigned = {
+        'sourceSubjectId': subject_id, 'subjectKind': fact['subject_kind'], 'observationId': observation,
+        'revisionId': stable_id(observation, previous_id, str(fact['id']), visibility, digest(value)),
+        'revision': number, 'previousRevisionId': previous_id,
+        'sourceVersionId': str(fact['version_id']), 'operation': 'retract' if fact['removed'] else 'upsert',
+        'field': fact['field'], 'value': value,
+        'retractionReason': (fact['verification_note'] or 'No longer stated in the complete comparable source version.') if fact['removed'] else None,
+        'visibility': visibility, 'uncertain': fact['uncertain'], 'verificationNote': fact['verification_note'],
+        'derivation': {'origin': 'SOURCE', 'recipe': fact['recipe'] + '/' + RECIPE,
+                       'inputs': [], 'scannerDerived': False},
+        'citation': fact['citation'],
+    }
+    fingerprint = wire_digest(unsigned)
+    db.execute('''INSERT INTO source_fact_revisions(id,fact_id,observation_id,revision,previous_revision_id,payload,sha256)
+        VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+               (unsigned['revisionId'], fact['id'], observation, number, previous_id, Jsonb(unsigned), fingerprint))
+    db.execute('UPDATE facts SET delivery_revision_id=%s,fact_sha256=%s WHERE id=%s',
+               (unsigned['revisionId'], fingerprint, fact['id']))
+    return unsigned
+
+
+def refresh_successors(db, observation):
+    """Invalidate competing preparations, then rebase unapproved drafts automatically.
+
+    The old prepared payload and immutable revision remain in the audit trail.
+    A reviewer must see the new exact hash before making a new decision.
+    """
+    db.execute('''UPDATE decision_requests SET state='stale' WHERE state='prepared'
+        AND payload->>'schemaVersion'='2' AND EXISTS(
+          SELECT 1 FROM jsonb_array_elements(payload->'facts') f WHERE f->>'observationId'=%s)''', (str(observation),))
+    rows=db.execute('''SELECT f.*,o.source_subject_id,s.fact_visibility FROM facts f
+        JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        JOIN source_observation_identities o ON o.id=r.observation_id
+        JOIN sources s ON s.id=o.source_id WHERE o.id=%s AND NOT f.superseded
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)''',(observation,)).fetchall()
+    for fact in rows:
+        materialize(db,fact,subject_id=str(fact['source_subject_id']),observation=str(observation),visibility=fact['fact_visibility'])
+
+
+def exact_revision(db, fact):
+    if not fact.get('delivery_revision_id'):
+        return None
+    row = db.execute('SELECT * FROM source_fact_revisions WHERE id=%s AND fact_id=%s',
+                     (fact['delivery_revision_id'], fact['id'])).fetchone()
+    if not row or row['sha256'] != fact['fact_sha256'] or wire_digest(row['payload']) != row['sha256']:
+        raise ValueError('review_revision_binding_invalid')
+    return row
+
+
+def assert_current(db, revision):
+    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('source-observation:'+str(revision['observation_id']),))
+    prior = latest_approved(db, revision['observation_id'])
+    if (str(prior['id']) if prior else None) != revision['payload']['previousRevisionId']:
+        raise ValueError('review_revision_predecessor_changed')
+
+
+def source_history(db, version_id):
+    """Cited previous-capture identities for the native continuity decision."""
+    subjects = db.execute('''SELECT DISTINCT ON (b.source_subject_id) b.source_subject_id,e.kind,e.name,e.source_label,
+        e.citation,parent.source_subject_id AS parent_source_subject_id
+        FROM source_entity_bindings b JOIN entities e ON e.key=b.entity_key JOIN versions v ON v.id=e.version_id
+        JOIN versions current ON current.source_id=v.source_id AND current.id=%s
+        LEFT JOIN source_entity_bindings parent ON parent.entity_key=e.parent_key
+        WHERE v.number<current.number AND v.complete_at IS NOT NULL
+        ORDER BY b.source_subject_id,v.number DESC LIMIT 512''', (version_id,)).fetchall()
+    identities = [{'sourceSubjectId': str(s['source_subject_id']), 'kind': s['kind'], 'name': s['name'],
+                   'label': s['source_label'], 'parentSourceSubjectId': str(s['parent_source_subject_id']) if s['parent_source_subject_id'] else None,
+                   'citation': s['citation']} for s in subjects]
+    observations = db.execute('''SELECT DISTINCT ON (r.observation_id) r.observation_id,r.payload FROM source_fact_revisions r
+        JOIN source_observation_identities o ON o.id=r.observation_id JOIN facts f ON f.id=r.fact_id
+        JOIN versions v ON v.id=f.version_id JOIN versions current ON current.source_id=v.source_id AND current.id=%s
+        WHERE v.number<current.number AND v.complete_at IS NOT NULL AND NOT f.superseded
+          AND o.source_subject_id=ANY(%s::uuid[])
+        ORDER BY r.observation_id,v.number DESC,r.revision DESC LIMIT 2048''',
+                              (version_id, [s['source_subject_id'] for s in subjects])).fetchall() if subjects else []
+    return {'sourceIdentities': identities,
+            'sourceObservations': [{'observationId': str(r['observation_id']),
+                **{k: r['payload'][k] for k in ('sourceSubjectId', 'field', 'value', 'citation')}} for r in observations]}

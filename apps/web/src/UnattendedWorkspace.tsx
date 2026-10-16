@@ -11,6 +11,7 @@ import {CapturedSource} from './CapturedSource.js';
 import {factReference,promptMentions,reviewPageGroups} from '@topomare/rockingest-core';
 import {FactSourceEvidence,type EvidenceMemory} from './FactSourceEvidence.js';
 import {FactRows} from './FactRows.js';
+import {isSpatial,SpatialFactEditor} from './SpatialFact.js';
 import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpretationMessage} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
@@ -139,6 +140,7 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
 
 function FactValueEditor({value,onChange,label}:{value:unknown;onChange:(value:unknown)=>void;label:string}){
   useWorkspacePreferences();
+  if(isSpatial(value))return <SpatialFactEditor value={value} onChange={onChange}/>;
   if(typeof value==='boolean')return <Checkbox checked={value} onChange={event=>onChange(event.target.checked)}>{label}</Checkbox>;
   if(typeof value==='number')return <InputNumber aria-label={label} value={value} onChange={next=>{if(next!==null)onChange(next);}}/>;
   if(Array.isArray(value))return <Space direction="vertical" className="full-width">{value.map((item,index)=><div key={index} className="fact-edit-item">
@@ -305,6 +307,13 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <Drawer title={t('Source details')} open={sourceDetailsOpen} onClose={()=>setSourceDetailsOpen(false)} width="min(440px,100vw)">
       <Paragraph>{data?.displayName}</Paragraph><Paragraph>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Paragraph>
       <Paragraph>{t('Each subject row contains individual facts, such as a name, grade, access note or topo line.')}</Paragraph>
+      {data?.factVisibility?<Space direction="vertical" className="full-width" style={{marginBottom:16}}>
+        <Text strong>{t('Visibility after approval')}</Text>
+        <Select className="full-width" aria-label={t('Visibility after approval')} value={data.factVisibility} disabled={!access.review||busy||historical||Boolean(reject)}
+          options={['PRIVATE','MEMBERS','PUBLIC'].map(value=>({value,label:t(fieldLabel(value.toLowerCase()))}))}
+          onChange={async visibility=>{setBusy(true);try{await ingestApi.sourceFactVisibility(sourceId,visibility as 'PRIVATE'|'MEMBERS'|'PUBLIC');setSelected([]);await load();}catch(error){setError(errorText(error));}finally{setBusy(false);}}}/>
+        <Text type="secondary">{t('Applies to unapproved and future facts. Existing approvals keep their recorded visibility. Review and approve facts to deliver them to RockDB.')}</Text>
+      </Space>:null}
       {data?.processing?<Paragraph>{t('Background processing: {0}. You can review ready facts.',t(data.activity))}</Paragraph>:null}
       {data?.versions.length?<Select className="review-version-select" disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{width:'100%',marginBottom:16}} onChange={value=>{setVersion(value);setPageKey(undefined);setActiveRow(undefined);setActive(undefined);setSelected([]);setSection('all');setInformation('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}
         options={data.versions.map(item=>({value:item.documentId,label:`${date(item.capturedAt)}${item.current?' · Current':''}`}))}/>:null}

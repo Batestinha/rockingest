@@ -354,3 +354,7 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 }
 .guidebook-editions{display:grid;gap:10px;margin:12px 0;padding:12px;border:1px solid var(--ant-color-border);border-radius:8px}
 .guidebook-editions>div{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+
+.spatial-fact { min-width: 0; overflow-wrap: anywhere; }
+.spatial-fact .ant-descriptions-item-content { min-width: 0; white-space: pre-wrap; }
+.spatial-geometry { max-height: 180px; overflow: auto; font-size: 12px; }

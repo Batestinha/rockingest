@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 from . import blobs, knowledge as k, interpretation_evidence as evidence
 from .db import add_unit, audit, canonical, connect, digest, stable_id
 from .semantics import obj, STRING
+from . import spatial
 
 KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation')
 LEGACY=('extract','verify','correct')
@@ -316,7 +317,9 @@ def handoff_context(db, row, packet):
         retained=resolve_existing_references(db,row['version_id'],{'identities':list(current.values())},graph)
         current={i['key']:i for i in retained['identities']}
     selected=[current[key] for key in sorted(current)]
-    return {**packet,'identities':selected,'identityContextPolicy':IDENTITY_HANDOFF_POLICY,
+    from .fact_revisions import source_history
+    history=source_history(db,row['version_id']) if 'sourceIdentities' not in packet else {}
+    return {**packet,**history,'identities':selected,'identityContextPolicy':IDENTITY_HANDOFF_POLICY,
             'identityCitationPolicy':IDENTITY_CITATION_POLICY,
             'identityContextSha256':digest({'identities':selected,'citationPolicy':IDENTITY_CITATION_POLICY})}
 
@@ -402,6 +405,8 @@ def prepare(db, version):
         WHERE u.version_id=%s AND a.state='running' AND u.receipt IS NULL''',(version['id'],)).fetchone()
     if running: return False
     refresh_contract(db,version['id'])
+    from .spatial_upgrade import refresh as refresh_geography
+    refresh_geography(db,version['id'])
     refresh_identity_citations(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
@@ -492,6 +497,8 @@ locators saves context without summarizing or dropping source evidence.
                 **({'region':c['locator']['region']} if c.get('locator',{}).get('region') else {})}
     result['identities']=[{**{key:value for key,value in i.items() if key!='citation'},'citation':citation(i['citation'])}
                           for i in packet.get('identities',[])]
+    result['sourceIdentities']=packet.get('sourceIdentities',[])
+    result['sourceObservations']=packet.get('sourceObservations',[])
     if include_prior:
         prior=packet.get('reusedWork',{})
         result['reusedWork']={**prior,'facts':[{**{key:value for key,value in f.items() if key!='citation'},
@@ -575,7 +582,7 @@ misidentified subjects. Conflicting editions require uncertain alternatives with
 Do not silently drop a reading or assume the newest source is authoritative. Retain original citations.'''
     try:
         response=retained_response(str(unit['id']),unit['attempt']) or invoke(
-            task,POLICY+'\n'+instruction+'\nINPUT:\n'+canonical(payload).decode(),schema,
+            task,POLICY+'\n'+spatial.RULES+'\n'+instruction+'\nINPUT:\n'+canonical(payload).decode(),schema,
             str(unit['id']),unit['attempt'],settings,image_blobs=images,quality_first=True,
             structured_input=payload)
         output=response['output'];raw_blob=None

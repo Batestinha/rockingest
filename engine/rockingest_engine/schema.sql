@@ -303,3 +303,36 @@ INSERT INTO engine_schema(version) VALUES(11) ON CONFLICT DO NOTHING;
 ALTER TABLE topo_features DROP CONSTRAINT IF EXISTS topo_features_interpretation_id_revision_id_feature_key_key;
 CREATE INDEX IF NOT EXISTS topo_features_revision_key ON topo_features(interpretation_id,revision_id,feature_key);
 INSERT INTO engine_schema(version) VALUES(12) ON CONFLICT DO NOTHING;
+
+-- Stable identities belong to this source, not a particular capture or display
+-- name. Candidate revisions are immutable and become shared facts only through
+-- an exact human decision and sealed delivery.
+CREATE TABLE IF NOT EXISTS source_subject_identities (
+  id uuid PRIMARY KEY, source_id uuid NOT NULL REFERENCES sources(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS source_entity_bindings (
+  entity_key text PRIMARY KEY REFERENCES entities(key),
+  source_subject_id uuid NOT NULL REFERENCES source_subject_identities(id)
+);
+CREATE INDEX IF NOT EXISTS source_entity_bindings_subject ON source_entity_bindings(source_subject_id);
+CREATE TABLE IF NOT EXISTS source_observation_identities (
+  id uuid PRIMARY KEY, source_id uuid NOT NULL REFERENCES sources(id),
+  source_subject_id uuid NOT NULL REFERENCES source_subject_identities(id),
+  origin_key text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(source_id,source_subject_id,origin_key)
+);
+CREATE TABLE IF NOT EXISTS source_fact_revisions (
+  id uuid PRIMARY KEY, fact_id uuid NOT NULL REFERENCES facts(id),
+  observation_id uuid NOT NULL REFERENCES source_observation_identities(id),
+  revision integer NOT NULL CHECK(revision>0), previous_revision_id uuid REFERENCES source_fact_revisions(id),
+  payload jsonb NOT NULL, sha256 text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK((revision=1)=(previous_revision_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS source_fact_revisions_fact ON source_fact_revisions(fact_id);
+CREATE INDEX IF NOT EXISTS source_fact_revisions_observation ON source_fact_revisions(observation_id,revision);
+ALTER TABLE facts ADD COLUMN IF NOT EXISTS delivery_revision_id uuid REFERENCES source_fact_revisions(id);
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS fact_visibility text NOT NULL DEFAULT 'PRIVATE'
+  CHECK(fact_visibility IN ('PRIVATE','MEMBERS','PUBLIC'));
+INSERT INTO engine_schema(version) VALUES(13) ON CONFLICT DO NOTHING;

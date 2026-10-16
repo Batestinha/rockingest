@@ -50,3 +50,34 @@ test('the archive rejects writes before proxying',async()=>{
     assert.equal(response.json().error,'workspace_archived');
   }finally{await app.close();}
 });
+
+test('V2 approval preserves canonical payload hash and uses exactly one Platform authorization',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const {createHash}=await import('node:crypto');
+  const {ApprovedFactsEnvelopeV2Schema,canonicalFactsJson}=await import('@topomare/rockingest-core');
+  const fixture=JSON.parse(await readFile(new URL('../../../engine/rockingest_engine/contracts/spatial-facts.fixtures.v1.json',import.meta.url),'utf8'));
+  const payload=ApprovedFactsEnvelopeV2Schema.parse(fixture.wire.payload);
+  payload.submittedByUserId=actor;payload.facts[0]!.approval.actorUserId=actor;
+  const sha=createHash('sha256').update(canonicalFactsJson(payload)).digest('hex');
+  const upstream=platform();let authorizations=0,commits=0;
+  upstream.fetch=async request=>{
+    authorizations++;
+    assert.equal(request.pathAndQuery,'/v1/integrations/climbing-ingest/approved-delivery-authorizations');
+    assert.deepEqual(JSON.parse(String(request.body)),{payloadSha256:sha,idempotencyKey:payload.idempotencyKey,destination:'rockdb'});
+    return Response.json({schemaVersion:1,contract:'platform.approved-delivery.v1',id:other,payloadSha256:sha,
+      idempotencyKey:payload.idempotencyKey,approvingUserId:actor,destination:'rockdb',applicationKey:'climbing-ingest'});
+  };
+  const app=Fastify();await registerEngineFacade(app,upstream,{request:async(path,_method,who,body)=>{
+    assert.equal(who,actor);
+    if(path.endsWith('/prepare'))return Response.json({id:payload.idempotencyKey,state:'prepared',payload,payloadSha256:sha});
+    assert.ok(path.endsWith('/commit'));commits++;
+    assert.equal(JSON.parse(String(body)).authorization.payloadSha256,sha);
+    return Response.json({decisionIds:[actor],deliveryIds:[payload.idempotencyKey]});
+  }},'http://archive.invalid');
+  try{
+    const fact=payload.facts[0]!;
+    const response=await app.inject({method:'POST',url:`/api/workspace/v1/sources/${payload.sourceId}/fact-decisions`,payload:{requestId:payload.idempotencyKey,runId:payload.ingestionRunId,
+      decisions:[{subjectKey:fact.sourceSubjectId,field:fact.field,factSha256:fact.factSha256,evidenceSha256:fact.citation.evidenceSha256,decision:'approved'}]}});
+    assert.equal(response.statusCode,200,response.body);assert.equal(authorizations,1);assert.equal(commits,1);
+  }finally{await app.close();}
+});

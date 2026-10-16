@@ -1,0 +1,61 @@
+{
+  "repository": "rockdb",
+  "commit": "b805b652134206cfdfbdbc97184170458450247f",
+  "files": [
+    {
+      "source": "packages/contracts/src/common.ts",
+      "destination": "packages/core/src/rockdb-reviewed/common.ts",
+      "sha256": "5a95ca113af1debce0443fb5396cd0d5bd2cbf7ff6ff530db68ddeb2033f78db"
+    },
+    {
+      "source": "packages/contracts/src/approved-facts.ts",
+      "destination": "packages/core/src/rockdb-reviewed/approved-facts.ts",
+      "sha256": "60eca757b24f9a5407da026c5ecbd9d8c5182074433fbe4aa20b21a58699033c"
+    },
+    {
+      "source": "packages/contracts/src/spatial-observations.ts",
+      "destination": "packages/core/src/rockdb-reviewed/spatial-observations.ts",
+      "sha256": "1372640f856175484327b39cf6511bc4a6f343574ab480e066fc97a52070cf1c"
+    },
+    {
+      "source": "packages/contracts/src/canonical-facts-json.ts",
+      "destination": "packages/core/src/rockdb-reviewed/canonical-facts-json.ts",
+      "sha256": "0ae10b5e972e4d696a3a9c88edebf62be161f24b289674817a9952e1c2402d9d"
+    },
+    {
+      "source": "packages/contracts/schemas/source.spatial-observation.v1.schema.json",
+      "destination": "engine/rockingest_engine/contracts/source.spatial-observation.v1.schema.json",
+      "sha256": "7f2973d125a6c2379607d8583f7f804ce3df9ab1b78f67483e5c6c4bc896b1d1"
+    },
+    {
+      "source": "packages/contracts/schemas/source.subject-relation.v1.schema.json",
+      "destination": "engine/rockingest_engine/contracts/source.subject-relation.v1.schema.json",
+      "sha256": "12cf12764c0c4c1d316f11bc65398948eb640307b2cf668318365b259f941e57"
+    },
+    {
+      "source": "packages/contracts/schemas/rockingest.approved-facts.v2.schema.json",
+      "destination": "engine/rockingest_engine/contracts/rockingest.approved-facts.v2.schema.json",
+      "sha256": "2d869df51a932c312d2cb7f93b859be8ef02c7232912e9ff41c0ed12b2e43d0c"
+    },
+    {
+      "source": "packages/contracts/schemas/catalog.approved-delivery.v2.schema.json",
+      "destination": "engine/rockingest_engine/contracts/catalog.approved-delivery.v2.schema.json",
+      "sha256": "2a461a9cc5a7267a6134e8dd054ee0fb017012cb27836672eb3defa4fcb76c15"
+    },
+    {
+      "source": "packages/contracts/schemas/rockingest.approval-seal.v2.schema.json",
+      "destination": "engine/rockingest_engine/contracts/rockingest.approval-seal.v2.schema.json",
+      "sha256": "2ec33d6b9931399a8c34102b1a8b7d3dcf816a9fd1a221211303d7197c6d69db"
+    },
+    {
+      "source": "packages/contracts/schemas/catalog.approved-delivery.receipt.v2.schema.json",
+      "destination": "engine/rockingest_engine/contracts/catalog.approved-delivery.receipt.v2.schema.json",
+      "sha256": "d30a1ec7453b52a291b59ad5dce8286933dfc31d9847a1bf209c0414c8ce5636"
+    },
+    {
+      "source": "packages/contracts/schemas/spatial-facts.fixtures.v1.json",
+      "destination": "engine/rockingest_engine/contracts/spatial-facts.fixtures.v1.json",
+      "sha256": "b19b45fc498842be6c0d95f52bdf22f30643c3bfc5b791a01bdf490cfbb69a83"
+    }
+  ]
+}

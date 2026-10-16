@@ -1,0 +1,206 @@
+"""Synthetic protocol/DB fixtures, never production approvals or source readings."""
+import copy
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import rfc8785
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import fact_revisions as revisions, reviewed_contract, review, versions, blobs
+from rockingest_engine.db import connect, uid, digest, add_unit
+import test_engine as fixtures
+from test_engine import ACTOR
+
+FIXTURES=json.loads((Path(__file__).parents[1]/'rockingest_engine/contracts/spatial-facts.fixtures.v1.json').read_text())
+
+class ContractTests(unittest.TestCase):
+    def test_shared_cross_language_bytes_and_hashes(self):
+        reviewed_contract.validate_envelope(FIXTURES['wire']['payload'])
+        self.assertEqual(revisions.wire_digest(FIXTURES['wire']['payload']),FIXTURES['payloadSha256'])
+        self.assertEqual(rfc8785.dumps(FIXTURES['wire']['payload']).decode(),FIXTURES['payloadCanonical'])
+        for case in FIXTURES['canonicalCases']:
+            self.assertEqual(rfc8785.dumps(case['value']).decode(),case['canonical'])
+            self.assertEqual(revisions.wire_digest(case['value']),case['sha256'])
+
+    def test_unknown_reference_cannot_normalize_without_justification(self):
+        value=copy.deepcopy(FIXTURES['observation']);value['raw']['crs']=None
+        with self.assertRaises(ValueError):reviewed_contract.validate_spatial(value)
+
+class RevisionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):fixtures.PersistenceTests.setUpClass.__func__(cls)
+    @classmethod
+    def tearDownClass(cls):fixtures.PersistenceTests.tearDownClass.__func__(cls)
+
+    def fixture(self):
+        source,version,page,subject,observation=[uid() for _ in range(5)]
+        sha=blobs.put(b'SYNTHETIC delivery fixture only: sector at 38.443000, -9.094000 WGS84')
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','SYNTHETIC delivery fixture')",(source,source))
+            db.execute("INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type,capture_closed) VALUES(%s,%s,1,%s,%s,'text/plain',true)",(version,source,sha,sha))
+            unit=add_unit(db,version,'page','1',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(unit,))
+            db.execute("INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,1,'Synthetic fixture','Synthetic fixture',%s,%s)",(page,version,unit,sha,sha))
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)',(subject,source))
+            revisions.observation_id(db,source,subject,'location')
+            observation=str(db.execute('SELECT id FROM source_observation_identities WHERE source_id=%s',(source,)).fetchone()['id'])
+        return {'source':source,'version':version,'page':page,'subject':subject,'observation':observation,'unit':unit,'sha':sha}
+
+    def candidate(self,fixture,value=None,removed=False):
+        value=copy.deepcopy(value if value is not None else FIXTURES['observation'])
+        value['subject'].update(sourceSubjectId=fixture['subject'],parentSourceSubjectId=None)
+        cite={'sourceDocumentId':fixture['version'],'pageId':fixture['page'],'pageNumber':1,'sourceText':'SYNTHETIC fixture',
+              'imageUrl':None,'locator':{'sourceSha256':fixture['sha']}}
+        cite['evidenceSha256']=digest(cite)
+        identifier=uid()
+        with connect() as db:
+            db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                fact_sha256,evidence_sha256,ready,removed,recipe) VALUES(%s,%s,%s,%s,%s,'sector','Synthetic sector','spatial_observation',%s,%s,%s,%s,true,%s,'test-fixture')''',
+                (identifier,fixture['version'],fixture['page'],fixture['unit'],fixture['subject'],Jsonb(value),Jsonb(cite),digest(value),cite['evidenceSha256'],removed))
+            f=db.execute('SELECT * FROM facts WHERE id=%s',(identifier,)).fetchone()
+            revisions.materialize(db,f,subject_id=fixture['subject'],observation=fixture['observation'])
+            return db.execute('SELECT * FROM facts WHERE id=%s',(identifier,)).fetchone()
+
+    def prepare(self,fixture,fact):
+        body={'requestId':uid(),'runId':fixture['version'],'decisions':[{'subjectKey':fact['subject_key'],'field':fact['field'],
+            'factSha256':fact['fact_sha256'],'evidenceSha256':fact['evidence_sha256'],'decision':'approved','note':'Isolated test actor'}]}
+        with connect() as db:prepared=review.prepare(db,ACTOR,fixture['source'],body)
+        authorization={'schemaVersion':1,'contract':'platform.approved-delivery.v1','id':uid(),'payloadSha256':prepared['payloadSha256'],
+            'idempotencyKey':body['requestId'],'approvingUserId':ACTOR,'destination':'rockdb','applicationKey':'climbing-ingest'}
+        return prepared,authorization
+
+    def commit(self,fixture,prepared,authorization):
+        with patch('rockingest_engine.review.schedule_next'):
+            with connect() as db:return review.commit(db,ACTOR,fixture['source'],prepared['id'],authorization)
+
+    def test_exact_single_approval_idempotency_and_v2_seal(self):
+        f=self.fixture();fact=self.candidate(f);prepared,auth=self.prepare(f,fact)
+        payload=prepared['payload'];self.assertEqual(payload['schemaVersion'],2)
+        self.assertEqual(payload['facts'][0]['visibility'],'PRIVATE')
+        with connect() as db:self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s',(fact['id'],)).fetchone())
+        receipt=self.commit(f,prepared,auth);self.assertEqual(receipt,self.commit(f,prepared,auth))
+        with connect() as db:
+            seal=review.proof(db,{'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2',
+                'authorizationId':auth['id'],'payloadSha256':prepared['payloadSha256'],'idempotencyKey':prepared['id']})
+            reviewed_contract.validate_schema('rockingest.approval-seal.v2',seal)
+            self.assertEqual(seal['sources'],[{'sourceDocumentId':f['version'],'sha256':f['sha']}])
+            if os.environ.get('SYNTHETIC_DELIVERY_FIXTURE_PATH'):
+                Path(os.environ['SYNTHETIC_DELIVERY_FIXTURE_PATH']).write_text(json.dumps({'synthetic':True,'payload':payload,'authorization':auth,'seal':seal,'sourceText':blobs.read(f['sha']).decode(),'receipt':receipt}))
+            self.assertEqual(seal['evidenceSha256'],revisions.wire_digest({k:v for k,v in seal.items() if k!='evidenceSha256'}))
+
+    def test_competing_draft_is_rebased_and_stale_preparation_cannot_approve(self):
+        f=self.fixture();first=self.candidate(f);value=copy.deepcopy(FIXTURES['observation']);value['role']='parking'
+        second=self.candidate(f,value);p1,a1=self.prepare(f,first);p2,a2=self.prepare(f,second)
+        with connect() as db:
+            revisions.materialize(db,second,subject_id=f['subject'],observation=f['observation'],visibility='PUBLIC')
+            self.assertEqual(db.execute('SELECT fact_sha256 FROM facts WHERE id=%s',(second['id'],)).fetchone()['fact_sha256'],second['fact_sha256'])
+        self.commit(f,p1,a1)
+        with self.assertRaises(Exception):self.commit(f,p2,a2)
+        with connect() as db:
+            fresh=db.execute('SELECT * FROM facts WHERE id=%s',(second['id'],)).fetchone();r=revisions.exact_revision(db,fresh)
+            self.assertNotEqual(fresh['fact_sha256'],second['fact_sha256']);self.assertEqual(r['revision'],2)
+            self.assertEqual(str(r['previous_revision_id']),p1['payload']['facts'][0]['revisionId'])
+            self.assertEqual(db.execute('SELECT state FROM decision_requests WHERE id=%s',(p2['id'],)).fetchone()['state'],'stale')
+        p3,a3=self.prepare(f,fresh);self.commit(f,p3,a3)
+
+    def test_retraction_is_new_null_revision_and_original_approval_survives(self):
+        f=self.fixture();first=self.candidate(f);p1,a1=self.prepare(f,first);self.commit(f,p1,a1)
+        removal=self.candidate(f,removed=True);p2,a2=self.prepare(f,removal)
+        fact=p2['payload']['facts'][0]
+        self.assertEqual((fact['operation'],fact['value'],fact['revision']),('retract',None,2))
+        self.commit(f,p2,a2)
+        with connect() as db:
+            for prepared,auth in ((p1,a1),(p2,a2)):
+                seal=review.proof(db,{'schemaVersion':2,'authorizationId':auth['id'],'payloadSha256':prepared['payloadSha256'],'idempotencyKey':prepared['id']})
+                self.assertEqual(seal['factCount'],1)
+            self.assertEqual(db.execute('SELECT count(*) n FROM source_fact_revisions WHERE observation_id=%s',(f['observation'],)).fetchone()['n'],2)
+
+    def test_value_field_cannot_change_inside_observation(self):
+        f=self.fixture();fact=self.candidate(f)
+        with self.assertRaisesRegex(ValueError,'field_changed'):
+            with connect() as db:revisions.materialize(db,{**fact,'field':'hazard'},subject_id=f['subject'],observation=f['observation'])
+
+    def test_visibility_changes_refresh_only_unapproved_exact_payloads(self):
+        f=self.fixture();first=self.candidate(f);p1,a1=self.prepare(f,first);self.commit(f,p1,a1)
+        second=self.candidate(f)
+        with connect() as db:
+            old=revisions.exact_revision(db,first)
+            result=review.visibility(db,ACTOR,f['source'],'MEMBERS')
+            fresh=db.execute('SELECT * FROM facts WHERE id=%s',(second['id'],)).fetchone()
+            self.assertEqual(result['updatedFacts'],1)
+            self.assertEqual(revisions.exact_revision(db,fresh)['payload']['visibility'],'MEMBERS')
+            self.assertEqual(revisions.exact_revision(db,first),old)
+
+    def test_complete_version_withdrawal_seals_both_original_and_current_documents(self):
+        f=self.fixture();original=self.candidate(f);p,a=self.prepare(f,original);self.commit(f,p,a)
+        with connect() as db:
+            db.execute('UPDATE versions SET complete_at=now(),current=false WHERE id=%s',(f['version'],))
+            new=uid();db.execute("INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type,capture_closed,complete_at) VALUES(%s,%s,2,%s,%s,'text/plain',true,now())",(new,f['source'],f['sha'],f['sha']))
+            latest=db.execute('SELECT * FROM versions WHERE id=%s',(new,)).fetchone()
+            versions.reconcile(db,latest)
+            removal=db.execute('SELECT * FROM facts WHERE version_id=%s',(new,)).fetchone()
+            revision=revisions.exact_revision(db,removal)
+            self.assertEqual(revision['payload']['operation'],'retract')
+            self.assertEqual(revision['payload']['previousRevisionId'],p['payload']['facts'][0]['revisionId'])
+            self.assertEqual(revision['payload']['sourceVersionId'],new)
+            self.assertEqual(revision['payload']['citation']['sourceDocumentId'],f['version'])
+        p2,a2=self.prepare({**f,'version':new},removal);self.commit({**f,'version':new},p2,a2)
+        with connect() as db:
+            seal=review.proof(db,{'schemaVersion':2,'authorizationId':a2['id'],'payloadSha256':p2['payloadSha256'],'idempotencyKey':p2['id']})
+            self.assertEqual({source['sourceDocumentId'] for source in seal['sources']},{f['version'],new})
+
+
+
+import test_interpretation_v2 as interpretation_fixtures
+from rockingest_engine import interpretation, spatial_upgrade, knowledge, spatial
+from test_spatial import raw
+
+class GeographicPublicationTests(unittest.TestCase):
+    setUpClass=classmethod(lambda cls:fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass=classmethod(lambda cls:fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    fixture=interpretation_fixtures.InterpretationPersistenceTests.fixture
+    execute=interpretation_fixtures.InterpretationPersistenceTests.execute
+    next_work=interpretation_fixtures.InterpretationPersistenceTests.next_work
+    accepted=interpretation_fixtures.InterpretationPersistenceTests.accepted
+    setUp=interpretation_fixtures.InterpretationPersistenceTests.setUp
+    tearDown=interpretation_fixtures.InterpretationPersistenceTests.tearDown
+
+    def test_completed_legacy_geography_gets_one_native_coverage_review(self):
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph);pending=self.next_work(identifier);self.execute(str(pending['id']),self.accepted(pending))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            packet['anchors'][0]['text']+=' GPS 38.44, -9.09 WGS84'
+            from rockingest_engine.db import canonical
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',(blobs.put(canonical(packet)),identifier))
+            before=db.execute('SELECT count(*) n FROM interpretation_revisions WHERE interpretation_id=%s',(identifier,)).fetchone()['n']
+            spatial_upgrade.refresh(db,row['version_id']);spatial_upgrade.refresh(db,row['version_id'])
+            pending=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchall()
+            self.assertEqual(len(pending),1);self.assertEqual(pending[0]['kind'],'review_interpretation')
+            self.assertIn('coverage:t1',pending[0]['input']['targets'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM interpretation_revisions WHERE interpretation_id=%s',(identifier,)).fetchone()['n'],before)
+            self.assertIsNone(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='spatial_observation'",(row['version_id'],)).fetchone())
+
+    def test_native_location_is_normalized_only_after_independent_check(self):
+        identifier,work,packet,graph=self.fixture()
+        packet['anchors'][0]['text']+=' Boulder C: WGS84 38.44, -9.09'
+        from rockingest_engine.db import canonical
+        with connect() as db:
+            packet_blob=blobs.put(canonical(packet))
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',(packet_blob,identifier))
+            db.execute("UPDATE units SET input=jsonb_set(input,'{evidenceBlob}',%s) WHERE id=%s",(Jsonb(packet_blob),work))
+        location={**graph['claims'][0],'id':'location','subjectId':'c','field':'location','value':'38.44, -9.09',
+                  'spatial':raw(coordinateText='38.44, -9.09',sourceCrs=None,sourceDatum='WGS84',sourceAxisOrder='latitude_longitude'),'existingObservationId':None}
+        graph['claims'].append(location);graph['coverage'][0]['claimIds'].append('location')
+        result=self.execute(work,graph);self.assertEqual(result['validation'],[])
+        with connect() as db:self.assertIsNone(db.execute("SELECT 1 FROM facts WHERE unit_id=%s",(work,)).fetchone())
+        pending=self.next_work(identifier);self.execute(str(pending['id']),self.accepted(pending))
+        with connect() as db:
+            facts=db.execute("SELECT f.* FROM facts f JOIN interpretation_units i ON i.version_id=f.version_id WHERE i.id=%s AND f.field='spatial_observation' AND NOT f.superseded",(identifier,)).fetchall()
+            self.assertEqual(len(facts),1);fact=facts[0]
+            self.assertEqual(fact['subject_kind'],'boulder')
+            self.assertEqual(fact['value']['normalized']['geometry']['coordinates'],[-9.09,38.44])
+            self.assertEqual(revisions.exact_revision(db,fact)['payload']['value'],fact['value'])

@@ -7,8 +7,11 @@
 - RockDB alone owns canonical Catalog data. Never add canonical tables, direct
   Catalog SQL, dual writes, or publication fallback. Preserve strict V1
   `POST /v1/catalog/proposals`. The separately versioned approved-fact intake
-  at `POST /v1/catalog/approved-deliveries` records source evidence for RockDB
-  curation; it never publishes canonical entities.
+  at `POST /v1/catalog/approved-deliveries` remains compatible with sealed V1
+  deliveries. V2 approved facts use `POST /v2/catalog/approved-deliveries`.
+  Rockingest is the single source-review and approval surface. RockDB validates,
+  stores and exposes approved source-scoped facts without another source-curation
+  gate; canonical identity matching must not block their availability.
 - Platform alone owns IAM/session/grants. Keep the thin, strict session and
   submission-authorization projections; never copy IAM or accept user identity
   from mutable names/request bodies.

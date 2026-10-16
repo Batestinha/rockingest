@@ -186,6 +186,13 @@ async def label(source_id: UUID, request: Request):
     return {'id': str(source_id)}
 
 
+@app.put('/sources/{source_id}/fact-visibility')
+async def fact_visibility(source_id: UUID, request: Request):
+    body=await request.json()
+    with connect() as db:
+        return review.visibility(db,request.headers['x-engine-actor'],str(source_id),body.get('visibility'))
+
+
 @app.post('/web-sources')
 async def web_source(request: Request):
     body = await request.json()

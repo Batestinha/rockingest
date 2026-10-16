@@ -92,8 +92,12 @@ export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:Fa
     boxes:z.array(z.object({x:z.number(),y:z.number(),width:z.number(),height:z.number()}).strict()),
     order:z.array(z.number()).max(4)}).strict()).optional(),
   repairId:z.string().uuid().optional(),
+  delivery:z.object({schemaVersion:z.literal(2),revisionId:z.string().uuid(),revision:z.number().int().positive(),
+    previousRevisionId:z.string().uuid().nullable(),sourceSubjectId:z.string(),observationId:z.string(),
+    visibility:z.enum(['PRIVATE','MEMBERS','PUBLIC'])}).strict().optional(),
   previousValue:z.unknown().optional(),uncertain:z.boolean(),ready:z.boolean()}).strict();
 export const ReviewSubjectSchema=z.object({key:z.string(),kind:z.string(),name:z.string(),section:z.string(),
+  sourceSubjectId:z.string().optional(),
   groupKey:z.string().optional(),placeKey:z.string().optional(),parentKey:z.string().nullable().optional(),sourceLabel:z.string().optional(),
   rowNumber:z.number().int().positive().optional(),
   facts:z.array(ReviewFactSchema),ready:z.boolean(),waitingReason:z.string().nullable()}).strict();
@@ -129,6 +133,7 @@ export const InterpretationTopoFeatureSchema=z.object({id:z.string().uuid(),key:
   imageSha256:z.string(),geometry:TopoGeometrySchema,subjectKeys:z.array(z.string()),featureKeys:z.array(z.string()),
   citation:FactCitationSchema}).strict();
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
+  factVisibility:z.enum(['PRIVATE','MEMBERS','PUBLIC']).optional(),
   interpretation:z.object({progress:InterpretationProgressSchema,features:z.array(InterpretationTopoFeatureSchema)}).strict().optional(),
   guidebook:ReviewDocumentSchema.optional(),
   runId:z.string().uuid().nullable(),displayName:z.string(),status:z.enum(['ready_for_review','processing','approved']),

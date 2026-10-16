@@ -118,3 +118,18 @@ test("private runtime reads enforce regular single-link bounded files and secret
     await assert.rejects(readPrivateRuntimeFile(directory, 4096), /type or size/u);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test('V2 seal proof requires its own versioned request and private credential',async()=>{
+  const fixture=await files();let calls=0;
+  const app=await buildCatalogProviderTlsApp({...fixture,credentials:{evidenceToken,sourceToken},provider:{evidence:async()=>missing(),source:async()=>missing()},
+    approvedProof:async raw=>{calls++;return raw;}});
+  try{
+    const payload={schemaVersion:2,contract:'rockingest.approval-seal.request.v2',idempotencyKey:proposalId,payloadSha256:'a'.repeat(64),authorizationId:proposalId};
+    const send=(body:unknown,headers:Record<string,string>={authorization:`Bearer ${evidenceToken}`})=>app.inject({method:'POST',url:'/internal/v2/approval-seal',headers,payload:body as Record<string,unknown>});
+    assert.equal((await send(payload)).statusCode,200);
+    assert.equal((await send({...payload,schemaVersion:1})).statusCode,400);
+    assert.equal((await send(payload,{authorization:`Bearer ${sourceToken}`})).statusCode,401);
+    assert.equal((await send(payload,{authorization:`Bearer ${evidenceToken}`,cookie:'browser-session=fixture'})).statusCode,401);
+    assert.equal(calls,1);
+  }finally{await app.close();await rm(fixture.directory,{recursive:true,force:true});}
+});

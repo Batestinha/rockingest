@@ -1,0 +1,37 @@
+# Runtime arguments are pinned to qualified local image IDs in the release
+# receipt. This target adds dependencies without replacing the runtime lineage.
+ARG ENGINE_RUNTIME
+ARG NODE_RUNTIME
+ARG API_RUNTIME
+ARG WEB_RUNTIME
+FROM ${ENGINE_RUNTIME} AS engine
+USER 0:0
+COPY engine/requirements.txt /app/requirements.txt
+RUN python -m pip install --no-cache-dir -r /app/requirements.txt
+ARG RELEASE_COMMIT
+ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
+COPY engine /app/engine
+COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
+COPY workers/ingestion/src/climbing_ingest_worker/agent_runtime.py /app/adapters/climbing_ingest_worker/agent_runtime.py
+COPY workers/ingestion/src/climbing_ingest_worker/codex_environment.py /app/adapters/climbing_ingest_worker/codex_environment.py
+COPY workers/ingestion/src/climbing_ingest_worker/source_coordinates.py /app/adapters/climbing_ingest_worker/source_coordinates.py
+USER 62005:62005
+
+# Reuse the qualified Node toolchain only after dependency-lock equivalence is
+# checked. Rebuild every changed application artifact from the exact source.
+FROM ${NODE_RUNTIME} AS build
+USER 0:0
+WORKDIR /app
+COPY packages/core packages/core
+COPY apps/api apps/api
+COPY apps/web apps/web
+COPY package.json package-lock.json tsconfig.base.json ./
+RUN rm -rf packages/core/dist apps/api/dist apps/web/dist packages/core/tsconfig.tsbuildinfo apps/api/tsconfig.tsbuildinfo
+RUN npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-api run build && npm --workspace @topomare/rockingest-web run build
+
+FROM ${API_RUNTIME} AS api
+COPY --chown=62005:62005 --from=build /app/packages/core/dist /app/packages/core/dist
+COPY --chown=62005:62005 --from=build /app/apps/api/dist /app/apps/api/dist
+
+FROM ${WEB_RUNTIME} AS web
+COPY --from=build /app/apps/web/dist /srv

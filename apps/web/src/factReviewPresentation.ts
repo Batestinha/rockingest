@@ -9,8 +9,8 @@ export function pageInterpretationMessage(pages:FactWorkspace['pages']):string|u
   return undefined;
 }
 
-export const fieldLabel=(value:string)=>value==='parent'?'Belongs to':value==='source_label'?'Source number':value==='climb_reference'?'Classic problem':value==='topo_line'?'Topo line':value==='topo_reference'?'Topo reference':value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
-export const factFieldLabel=(fact:ReviewFact)=>typeof fact.citation.locator.sourceField==='string'?fact.citation.locator.sourceField:fieldLabel(fact.field);
+export const fieldLabel=(value:string)=>value==='parent'||value==='subject_relation'?'Belongs to':value==='spatial_observation'?'Location':value==='source_label'?'Source number':value==='climb_reference'?'Classic problem':value==='topo_line'?'Topo line':value==='topo_reference'?'Topo reference':value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
+export const factFieldLabel=(fact:ReviewFact)=>fact.field==='subject_relation'&&fact.value&&typeof fact.value==='object'&&'relation' in fact.value&&fact.value.relation==='climb_reference'?'Linked climb':typeof fact.citation.locator.sourceField==='string'?fact.citation.locator.sourceField:fieldLabel(fact.field);
 export function evidenceQuote(fact:ReviewFact,citation:ReviewFact['citation']):string {
   const value=fact.value;
   if(fact.field!=='climb_reference'||!value||typeof value!=='object'||!('summary' in value)||
@@ -33,9 +33,9 @@ export function subjectTitle(subject:SourceFactSubject):string {
   }
   return subject.name!=='Unnamed subject'?subject.name:`${fieldLabel(subject.kind)} ${subject.rowNumber??''}`.trim();
 }
-const primary=new Set(['name','heading','grade','label','sourceLabel','sitStart','text','description','sectorNumber','map_position','topo_line','topo_reference','visual_description','climb_reference','access','hazard','history','protection','first_ascent']);
+const primary=new Set(['spatial_observation','climbing_discipline','name','heading','grade','label','sourceLabel','sitStart','text','description','sectorNumber','map_position','topo_line','topo_reference','visual_description','climb_reference','access','hazard','history','protection','first_ascent']);
 const areaKinds=new Set(['area','sector','place']);
-const identity=new Set(['name','parent','source_label']);
+const identity=new Set(['name','parent','subject_relation','source_label']);
 export const narrativeField=(field:string)=>['text','description','access','hazard','history','protection','first_ascent','visual_description'].includes(field)||field.startsWith('source_')&&field!=='source_label';
 export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secondary:ReviewFact[]} {
   const prominent=(fact:ReviewFact)=>primary.has(fact.field)||areaKinds.has(subject.kind)&&!identity.has(fact.field);

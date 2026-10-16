@@ -13,12 +13,13 @@ import jsonschema
 
 from .db import digest, stable_id
 from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder
+from . import spatial
 
 RECIPE = 'source-understanding-v2'
 DEPENDENCY_POLICY = 'direct-feature-support-v1'
 DEFINITION_POLICY = 'subject-definition-evidence-v2'
 DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
-REFERENCE_POLICY = 'entity-reference-targets-v1'
+REFERENCE_POLICY = 'entity-reference-and-spatial-targets-v2'
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
 GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
@@ -30,6 +31,7 @@ ENTITY = obj({'id': STRING, 'kind': {'type': 'string', 'enum': KINDS}, 'name': S
 # Retained graphs may predate this distinction. New native responses must make
 # it explicit; missing scope is a repair finding, never an inferred definition.
 ENTITY['properties']['definitionEvidence'] = STRINGS
+ENTITY['properties']['existingSourceSubjectId'] = {'type': ['string', 'null']}
 ALTERNATIVE = obj({'value': {'type': ['string','null']}, 'evidence': STRINGS})
 CLAIM = obj({'id': STRING, 'subjectId': STRING, 'field': {'type': 'string', 'enum': [*FIELDS,'climb_reference']},
              'sourceField': STRING, 'value': {'type': ['string','null']},
@@ -37,6 +39,9 @@ CLAIM = obj({'id': STRING, 'subjectId': STRING, 'field': {'type': 'string', 'enu
              'featureId': {'type': ['string','null']},
              'uncertain': {'type': 'boolean'}, 'note': STRING,
              'alternatives': {'type': 'array', 'items': ALTERNATIVE}})
+CLAIM['properties']['field']['enum'] += ['location', 'discipline']
+CLAIM['properties']['spatial'] = spatial.NULLABLE_RAW_SCHEMA
+CLAIM['properties']['existingObservationId'] = {'type': ['string', 'null']}
 FEATURE = obj({'id': STRING, 'anchorId': STRING,
                'kind': {'type': 'string','enum': ['route_line','map_marker','access_path','boundary','symbol','legend','annotation','topo_reference']},
                'label': STRING, 'geometry': GEOMETRY, 'subjectIds': STRINGS,
@@ -54,8 +59,12 @@ PATCH_SCHEMA = obj({'baseRevision': STRING,
     **{'remove'+key.title(): STRINGS for key in COLLECTIONS}})
 GRAPH_OUTPUT_SCHEMA = copy.deepcopy(GRAPH_SCHEMA)
 GRAPH_OUTPUT_SCHEMA['properties']['entities']['items']['required'].append('definitionEvidence')
+GRAPH_OUTPUT_SCHEMA['properties']['entities']['items']['required'].append('existingSourceSubjectId')
+GRAPH_OUTPUT_SCHEMA['properties']['claims']['items']['required'] += ['spatial', 'existingObservationId']
 PATCH_OUTPUT_SCHEMA = copy.deepcopy(PATCH_SCHEMA)
 PATCH_OUTPUT_SCHEMA['properties']['upsertEntities']['items']['required'].append('definitionEvidence')
+PATCH_OUTPUT_SCHEMA['properties']['upsertEntities']['items']['required'].append('existingSourceSubjectId')
+PATCH_OUTPUT_SCHEMA['properties']['upsertClaims']['items']['required'] += ['spatial', 'existingObservationId']
 FINDING = obj({'target': STRING, 'property': {'type':'string','enum':['name','kind','parentId','value','evidence','geometry','subjectIds','classification','relationships','record']},
                'code': {'type':'string','enum':['identity','containment','unsupported_value','missing_information','source_conflict','wrong_relationship','geometry','coverage','other']}, 'evidence': STRINGS,
                'reason': STRING, 'resolution': STRING})
@@ -229,6 +238,10 @@ def validate(graph, bundle):
             issues.append(finding(key,'parentId','invalid_containment','Use the actual supported physical hierarchy.',entity['evidence']))
         if entity['existingKey'] is not None and entity['existingKey'] not in existing:
             issues.append(finding(key,'existingKey','unknown_existing_identity','Reuse only supplied existing source identities.',entity['evidence']))
+        if entity.get('existingSourceSubjectId') and entity['existingSourceSubjectId'] not in {
+                i['sourceSubjectId'] for i in bundle.get('sourceIdentities', [])}:
+            issues.append(finding(key,'record','unknown_source_identity',
+                'Reuse only a supplied, cited source identity; do not invent continuity across source versions.',entity['evidence']))
         if entity['existingKey']:
             if entity['existingKey'] in reused_keys:
                 issues.append(finding(key,'existingKey','duplicate_existing_identity',
@@ -247,6 +260,39 @@ def validate(graph, bundle):
     for claim in graph['claims']:
         key = 'claim:'+claim['id']
         source = evidence(key,claim['evidence'])
+        if claim['field'] in ('latitude','longitude'):
+            issues.append(finding(key,'value','unpaired_geographic_coordinate',
+                'Represent the complete cited coordinate pair as field=location with spatial role, reference system, axis order and explicit unknowns. Never inherit a sector point into a boulder.',claim['evidence']))
+        if claim.get('existingObservationId') and claim['existingObservationId'] not in {
+                i['observationId'] for i in bundle.get('sourceObservations', [])}:
+            issues.append(finding(key,'record','unknown_source_observation',
+                'Reuse only an observation supplied in the source history.',claim['evidence']))
+        previous=next((i for i in bundle.get('sourceObservations',[]) if i['observationId']==claim.get('existingObservationId')),None)
+        outgoing={'location':'spatial_observation','discipline':'climbing_discipline'}.get(claim['field'],claim['field'])
+        if claim['field']=='source_attribute':
+            import re
+            from .semantics import identity
+            outgoing='source_'+re.sub(r'[^\w]+','_',identity(claim['sourceField'])).strip('_')
+        owner=next((i for i in graph['entities'] if i['id']==claim['subjectId']),{})
+        if previous and (previous['field']!=outgoing or previous['sourceSubjectId']!=owner.get('existingSourceSubjectId')):
+            issues.append(finding(key,'record','source_observation_continuity_mismatch',
+                'An observation retains its subject and semantic field. Use the matching cited prior source identity or leave existingObservationId null.',claim['evidence']))
+        if claim['field']=='location':
+            if claim.get('spatial') is None:
+                issues.append(finding(key,'value','missing_location_source',
+                    'Retain the source coordinate text, reference system, role and explicit unknowns in spatial.',claim['evidence']))
+            else:
+                visual=any(anchors.get(ref,{}).get('kind')=='image' for ref in claim['evidence'])
+                missing=spatial.literal_issues(claim['spatial'],source,visual=visual)
+                if missing:
+                    issues.append(finding(key,'value','unsupported_location_metadata',
+                        'Copy these source values literally from cited evidence, or use null: '+', '.join(missing),claim['evidence']))
+        elif claim.get('spatial') is not None:
+            issues.append(finding(key,'value','location_on_wrong_field',
+                'Use field=location for geographic source observations; spatial is null on other facts.',claim['evidence']))
+        if claim['field']=='discipline' and claim['value'] not in ('bouldering','sport','trad','multipitch','ice','mixed'):
+            issues.append(finding(key,'value','unsupported_discipline',
+                'Use one source-supported discipline: bouldering, sport, trad, multipitch, ice or mixed.',claim['evidence']))
         subject = index['entities'].get(claim['subjectId'])
         if subject is None:
             issues.append(finding(key,'subjectId','unknown_subject','Include the subject declaration.',claim['evidence']))

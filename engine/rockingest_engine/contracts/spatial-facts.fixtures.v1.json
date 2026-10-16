@@ -1,0 +1,191 @@
+{
+  "description": "Synthetic protocol examples only, not field observations or approved production facts",
+  "observation": {
+    "schemaVersion": 1,
+    "contract": "source.spatial-observation.v1",
+    "subject": {
+      "sourceSubjectId": "sector:california",
+      "kind": "sector",
+      "parentSourceSubjectId": "area:sesimbra"
+    },
+    "role": "area_reference",
+    "raw": {
+      "basis": "printed_coordinates",
+      "coordinateText": "38.443000, -9.094000",
+      "geometryText": null,
+      "precisionText": "6 decimal places",
+      "uncertaintyText": null,
+      "extentText": null,
+      "relativeLocation": null,
+      "crs": "EPSG:4326",
+      "datum": "WGS84",
+      "axisOrder": "latitude_longitude"
+    },
+    "normalized": {
+      "crs": "EPSG:4326",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -9.094,
+          38.443
+        ]
+      }
+    },
+    "sourcePrecision": {
+      "value": 6,
+      "unit": "decimal_places",
+      "description": "Printed decimal places; not horizontal accuracy"
+    },
+    "positionalUncertainty": null,
+    "extent": null,
+    "normalization": {
+      "recipeVersion": "explicit-wgs84-v1",
+      "software": "fixture",
+      "softwareVersion": "1",
+      "operation": "Swap documented latitude/longitude order",
+      "grids": [],
+      "warnings": []
+    },
+    "unknownReasons": {
+      "crs": null,
+      "datum": null,
+      "axisOrder": null,
+      "sourcePrecision": null,
+      "positionalUncertainty": "Source does not state accuracy",
+      "normalization": null,
+      "extent": "No geographic field boundary in source"
+    }
+  },
+  "wire": {
+    "schemaVersion": 2,
+    "contract": "catalog.approved-delivery.v2",
+    "authorizationId": "00000000-0000-4000-8000-000000000009",
+    "payload": {
+      "schemaVersion": 2,
+      "contract": "rockingest.approved-facts.v2",
+      "sourceSystem": "CLIMBING_INGEST",
+      "sourceId": "00000000-0000-4000-8000-000000000001",
+      "sourceDocumentId": "00000000-0000-4000-8000-000000000002",
+      "ingestionRunId": "00000000-0000-4000-8000-000000000003",
+      "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "idempotencyKey": "00000000-0000-4000-8000-000000000008",
+      "submittedByUserId": "00000000-0000-4000-8000-000000000007",
+      "facts": [
+        {
+          "sourceSubjectId": "sector:california",
+          "subjectKind": "sector",
+          "observationId": "sector:california:location",
+          "revisionId": "00000000-0000-4000-8000-000000000004",
+          "revision": 1,
+          "previousRevisionId": null,
+          "sourceVersionId": "00000000-0000-4000-8000-000000000002",
+          "operation": "upsert",
+          "field": "spatial_observation",
+          "value": {
+            "schemaVersion": 1,
+            "contract": "source.spatial-observation.v1",
+            "subject": {
+              "sourceSubjectId": "sector:california",
+              "kind": "sector",
+              "parentSourceSubjectId": "area:sesimbra"
+            },
+            "role": "area_reference",
+            "raw": {
+              "basis": "printed_coordinates",
+              "coordinateText": "38.443000, -9.094000",
+              "geometryText": null,
+              "precisionText": "6 decimal places",
+              "uncertaintyText": null,
+              "extentText": null,
+              "relativeLocation": null,
+              "crs": "EPSG:4326",
+              "datum": "WGS84",
+              "axisOrder": "latitude_longitude"
+            },
+            "normalized": {
+              "crs": "EPSG:4326",
+              "geometry": {
+                "type": "Point",
+                "coordinates": [
+                  -9.094,
+                  38.443
+                ]
+              }
+            },
+            "sourcePrecision": {
+              "value": 6,
+              "unit": "decimal_places",
+              "description": "Printed decimal places; not horizontal accuracy"
+            },
+            "positionalUncertainty": null,
+            "extent": null,
+            "normalization": {
+              "recipeVersion": "explicit-wgs84-v1",
+              "software": "fixture",
+              "softwareVersion": "1",
+              "operation": "Swap documented latitude/longitude order",
+              "grids": [],
+              "warnings": []
+            },
+            "unknownReasons": {
+              "crs": null,
+              "datum": null,
+              "axisOrder": null,
+              "sourcePrecision": null,
+              "positionalUncertainty": "Source does not state accuracy",
+              "normalization": null,
+              "extent": "No geographic field boundary in source"
+            }
+          },
+          "retractionReason": null,
+          "visibility": "PRIVATE",
+          "uncertain": false,
+          "verificationNote": null,
+          "derivation": {
+            "origin": "SOURCE",
+            "recipe": "source-location-v1",
+            "inputs": [],
+            "scannerDerived": false
+          },
+          "factSha256": "c06e02dc0c1a04380f0e4f52804f0d39376de80a8d378de2ada245ce59e155ce",
+          "citation": {
+            "sourceDocumentId": "00000000-0000-4000-8000-000000000002",
+            "pageId": "00000000-0000-4000-8000-000000000005",
+            "pageNumber": 1,
+            "sourceText": "Fixture only; not geographic ground truth",
+            "imageUrl": null,
+            "locator": {},
+            "evidenceSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "approval": {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "actorUserId": "00000000-0000-4000-8000-000000000007",
+            "documentId": "00000000-0000-4000-8000-000000000002",
+            "factSha256": "c06e02dc0c1a04380f0e4f52804f0d39376de80a8d378de2ada245ce59e155ce",
+            "evidenceSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "kind": "fact_decision"
+          }
+        }
+      ]
+    }
+  },
+  "factCanonical": "{\"citation\":{\"evidenceSha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"imageUrl\":null,\"locator\":{},\"pageId\":\"00000000-0000-4000-8000-000000000005\",\"pageNumber\":1,\"sourceDocumentId\":\"00000000-0000-4000-8000-000000000002\",\"sourceText\":\"Fixture only; not geographic ground truth\"},\"derivation\":{\"inputs\":[],\"origin\":\"SOURCE\",\"recipe\":\"source-location-v1\",\"scannerDerived\":false},\"field\":\"spatial_observation\",\"observationId\":\"sector:california:location\",\"operation\":\"upsert\",\"previousRevisionId\":null,\"retractionReason\":null,\"revision\":1,\"revisionId\":\"00000000-0000-4000-8000-000000000004\",\"sourceSubjectId\":\"sector:california\",\"sourceVersionId\":\"00000000-0000-4000-8000-000000000002\",\"subjectKind\":\"sector\",\"uncertain\":false,\"value\":{\"contract\":\"source.spatial-observation.v1\",\"extent\":null,\"normalization\":{\"grids\":[],\"operation\":\"Swap documented latitude/longitude order\",\"recipeVersion\":\"explicit-wgs84-v1\",\"software\":\"fixture\",\"softwareVersion\":\"1\",\"warnings\":[]},\"normalized\":{\"crs\":\"EPSG:4326\",\"geometry\":{\"coordinates\":[-9.094,38.443],\"type\":\"Point\"}},\"positionalUncertainty\":null,\"raw\":{\"axisOrder\":\"latitude_longitude\",\"basis\":\"printed_coordinates\",\"coordinateText\":\"38.443000, -9.094000\",\"crs\":\"EPSG:4326\",\"datum\":\"WGS84\",\"extentText\":null,\"geometryText\":null,\"precisionText\":\"6 decimal places\",\"relativeLocation\":null,\"uncertaintyText\":null},\"role\":\"area_reference\",\"schemaVersion\":1,\"sourcePrecision\":{\"description\":\"Printed decimal places; not horizontal accuracy\",\"unit\":\"decimal_places\",\"value\":6},\"subject\":{\"kind\":\"sector\",\"parentSourceSubjectId\":\"area:sesimbra\",\"sourceSubjectId\":\"sector:california\"},\"unknownReasons\":{\"axisOrder\":null,\"crs\":null,\"datum\":null,\"extent\":\"No geographic field boundary in source\",\"normalization\":null,\"positionalUncertainty\":\"Source does not state accuracy\",\"sourcePrecision\":null}},\"verificationNote\":null,\"visibility\":\"PRIVATE\"}",
+  "factSha256": "c06e02dc0c1a04380f0e4f52804f0d39376de80a8d378de2ada245ce59e155ce",
+  "payloadCanonical": "{\"contract\":\"rockingest.approved-facts.v2\",\"facts\":[{\"approval\":{\"actorUserId\":\"00000000-0000-4000-8000-000000000007\",\"documentId\":\"00000000-0000-4000-8000-000000000002\",\"evidenceSha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"factSha256\":\"c06e02dc0c1a04380f0e4f52804f0d39376de80a8d378de2ada245ce59e155ce\",\"id\":\"00000000-0000-4000-8000-000000000006\",\"kind\":\"fact_decision\"},\"citation\":{\"evidenceSha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"imageUrl\":null,\"locator\":{},\"pageId\":\"00000000-0000-4000-8000-000000000005\",\"pageNumber\":1,\"sourceDocumentId\":\"00000000-0000-4000-8000-000000000002\",\"sourceText\":\"Fixture only; not geographic ground truth\"},\"derivation\":{\"inputs\":[],\"origin\":\"SOURCE\",\"recipe\":\"source-location-v1\",\"scannerDerived\":false},\"factSha256\":\"c06e02dc0c1a04380f0e4f52804f0d39376de80a8d378de2ada245ce59e155ce\",\"field\":\"spatial_observation\",\"observationId\":\"sector:california:location\",\"operation\":\"upsert\",\"previousRevisionId\":null,\"retractionReason\":null,\"revision\":1,\"revisionId\":\"00000000-0000-4000-8000-000000000004\",\"sourceSubjectId\":\"sector:california\",\"sourceVersionId\":\"00000000-0000-4000-8000-000000000002\",\"subjectKind\":\"sector\",\"uncertain\":false,\"value\":{\"contract\":\"source.spatial-observation.v1\",\"extent\":null,\"normalization\":{\"grids\":[],\"operation\":\"Swap documented latitude/longitude order\",\"recipeVersion\":\"explicit-wgs84-v1\",\"software\":\"fixture\",\"softwareVersion\":\"1\",\"warnings\":[]},\"normalized\":{\"crs\":\"EPSG:4326\",\"geometry\":{\"coordinates\":[-9.094,38.443],\"type\":\"Point\"}},\"positionalUncertainty\":null,\"raw\":{\"axisOrder\":\"latitude_longitude\",\"basis\":\"printed_coordinates\",\"coordinateText\":\"38.443000, -9.094000\",\"crs\":\"EPSG:4326\",\"datum\":\"WGS84\",\"extentText\":null,\"geometryText\":null,\"precisionText\":\"6 decimal places\",\"relativeLocation\":null,\"uncertaintyText\":null},\"role\":\"area_reference\",\"schemaVersion\":1,\"sourcePrecision\":{\"description\":\"Printed decimal places; not horizontal accuracy\",\"unit\":\"decimal_places\",\"value\":6},\"subject\":{\"kind\":\"sector\",\"parentSourceSubjectId\":\"area:sesimbra\",\"sourceSubjectId\":\"sector:california\"},\"unknownReasons\":{\"axisOrder\":null,\"crs\":null,\"datum\":null,\"extent\":\"No geographic field boundary in source\",\"normalization\":null,\"positionalUncertainty\":\"Source does not state accuracy\",\"sourcePrecision\":null}},\"verificationNote\":null,\"visibility\":\"PRIVATE\"}],\"idempotencyKey\":\"00000000-0000-4000-8000-000000000008\",\"ingestionRunId\":\"00000000-0000-4000-8000-000000000003\",\"schemaVersion\":2,\"sourceDocumentId\":\"00000000-0000-4000-8000-000000000002\",\"sourceId\":\"00000000-0000-4000-8000-000000000001\",\"sourceSha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sourceSystem\":\"CLIMBING_INGEST\",\"submittedByUserId\":\"00000000-0000-4000-8000-000000000007\"}",
+  "payloadSha256": "9d05f740469ff6b274f77508df4b4286eaef0f3dd16aa380b3141da79d7eacbb",
+  "canonicalCases": [
+    {
+      "value": {
+        "wholeFloat": 38,
+        "small": 1e-7,
+        "large": 1e+21,
+        "negativeZero": 0,
+        "": "bmp",
+        "😀": "astral",
+        "fraction": 38.443
+      },
+      "canonical": "{\"fraction\":38.443,\"large\":1e+21,\"negativeZero\":0,\"small\":1e-7,\"wholeFloat\":38,\"😀\":\"astral\",\"\":\"bmp\"}",
+      "sha256": "5fa569c44156a296a7f80be7c7967f56806782a55b99d248bb3372464702caae"
+    }
+  ]
+}
