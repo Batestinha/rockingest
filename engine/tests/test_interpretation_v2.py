@@ -27,6 +27,23 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_identity_suggestions_retain_the_exact_source_row(self):
+        item={'key':'key','kind':'problem','name':'Problem 4','label':'4','parent_key':None,
+              'citation':{'pageId':'page','pageNumber':42,'locator':{'anchorId':'row4',
+                 'sourceBlock':'block','sourcePart':'span:0:99','sourceSha256':'large-internal-field'}}}
+        compact=engine.compact_identity(item)
+        self.assertEqual(compact['citation'],{'pageId':'page','pageNumber':42,'anchorId':'row4',
+                                              'sourceBlock':'block','sourcePart':'span:0:99'})
+
+    def test_identical_labels_can_be_disambiguated_by_source_anchor(self):
+        packet,graph=sample();entity=graph['entities'][1]
+        entity.update(name='',parentId=None)
+        packet['identities']=[{'key':key,'kind':'problem','name':'Problem 3','label':'3',
+            'parent_key':None,'citation':{'pageId':'page','pageNumber':42}} for key in ('first','second')]
+        self.assertEqual(engine.ambiguous_identity_targets(graph,packet),['entity:3'])
+        for item in packet['identities']:item['citation']['anchorId']='row-'+item['key']
+        self.assertEqual(engine.ambiguous_identity_targets(graph,packet),[])
+
     def test_unnamed_boulder_needs_its_own_region_on_a_defining_target_image(self):
         packet,graph=sample();rock=graph['entities'][0]
         packet['anchors'].append({'id':'photo','kind':'image','pageId':uid()});packet['targets'].append('photo')
@@ -527,6 +544,42 @@ class InterpretationPersistenceTests(unittest.TestCase):
             row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
             pinned=json.loads(blobs.read(row['evidence_blob']))
             self.assertEqual(engine.handoff_context(db,row,pinned),pinned)
+
+    def test_ambiguous_completed_identity_is_rechecked_without_rewriting_paid_work(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        graph['entities'][1].update(name='',parentId=None)
+        identities=[{'key':uid(),'kind':'problem','name':'Problem 3','label':'3',
+                     'parent_key':None,'citation':{'pageId':packet['anchors'][0]['pageId'],'pageNumber':1}}
+                    for _ in range(2)]
+        with patch.object(engine,'identities',return_value=identities):
+            self.execute(work,graph)
+            review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            prior_checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(identifier,)).fetchall()
+            for index,item in enumerate(identities):item['citation']['anchorId']='row-'+str(index)
+            with patch.object(engine,'identities',return_value=identities):
+                engine.refresh_identity_citations(db,row['version_id'])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(current['state'],'verifying');self.assertEqual(current['revision_id'],row['revision_id'])
+            self.assertEqual(db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(identifier,)).fetchall(),prior_checks)
+            queued=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchall()
+            self.assertEqual(len(queued),1);self.assertIn('entity:3',queued[0]['input']['targets'])
+            self.assertEqual(queued[0]['kind'],'review_interpretation')
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND ready',(row['version_id'],)).fetchone()['n'],0)
+            engine.refresh_identity_citations(db,row['version_id'])
+            self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchone()['n'],1)
+
+    def test_completed_unambiguous_work_does_not_restart_for_identity_citations(self):
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            before=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            engine.refresh_identity_citations(db,before['version_id'])
+            self.assertEqual(db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone(),before)
+        self.assertIsNone(self.next_work(identifier))
 
     def test_paid_queued_attempt_retains_its_exact_context_on_refresh(self):
         identifier,work,packet,graph=self.fixture()

@@ -17,6 +17,7 @@ from .semantics import obj, STRING
 KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation')
 LEGACY=('extract','verify','correct')
 IDENTITY_HANDOFF_POLICY='current-source-identities-v1'
+IDENTITY_CITATION_POLICY='identity-source-citations-v1'
 DIAGNOSIS=obj({'reason':STRING,'instructions':STRING,
     'steps':{'type':'array','items':obj({'targets':k.STRINGS,'evidence':k.STRINGS,'instructions':STRING})}})
 
@@ -78,6 +79,9 @@ Match numbered image features to accompanying catalogue records when the origina
 the correspondence. Reuse that climb's supported identity; a photograph printing only its number does
 not create a separate unnamed climb. Available identities are refreshed between stages, so check newly
 available matches against the source even when an earlier draft lacked the catalogue's identities.
+An identity's citation.anchorId identifies its exact source row or image among the supplied anchors.
+Use that source reference to distinguish repeated unnamed numbers; identical display names and page
+numbers do not establish identity. Do not create a duplicate merely because multiple keys share a label.
 An unknown printed grade has value null, uncertain true, and the printed placeholder in its note;
 do not put a question mark or another placeholder in the grade value. Preserve rating symbols literally.
 Only target anchors add claims. Other anchors are read-only context for relationships and identities.
@@ -169,7 +173,57 @@ def work(db, row, kind, packet, **extra):
 
 def compact_identity(item):
     return {**{key:item[key] for key in ('key','kind','name','label','parent_key')},
-            'citation':{key:item['citation'].get(key) for key in ('pageId','pageNumber')}}
+            'citation':{**{key:item['citation'].get(key) for key in ('pageId','pageNumber')},
+                        **{key:value for key,value in item['citation'].get('locator',{}).items()
+                           if key in ('anchorId','sourceBlock','sourcePart') and value is not None}}}
+
+
+def ambiguous_identity_targets(graph, packet):
+    """Locate decisions made with indistinguishable identity suggestions."""
+    groups={}
+    for item in packet.get('identities',[]):
+        citation=item['citation']
+        key=(item['kind'],item['label'],item['name'],item['parent_key'],
+             *(citation.get(field) for field in ('pageId','anchorId','sourceBlock','sourcePart')))
+        groups.setdefault(key,set()).add(item['key'])
+    ambiguous=[(key,keys) for key,keys in groups.items() if len(keys)>1]
+    return [f"entity:{entity['id']}" for entity in graph['entities'] if any(
+        entity['existingKey'] in keys or
+        (not entity['existingKey'] and not entity['name'] and entity['kind']==key[0]
+         and entity['label']==key[1] and entity['parentId'] is None and key[3] is None)
+        for key,keys in ambiguous)]
+
+
+def refresh_identity_citations(db, version_id):
+    """Recheck affected completed identities when their source references improve.
+
+    No candidate value or paid check is rewritten. Native review determines
+    whether an apparent duplicate really is the same source subject.
+    """
+    rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+        AND i.state='complete' AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id
+            AND a.action='interpretation.identity_citations_checked' AND a.details->>'policy'=%s
+            AND a.details->>'revisionId'=i.revision_id::text)
+        ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,IDENTITY_CITATION_POLICY)).fetchall()
+    for row in rows:
+        graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
+        targets=ambiguous_identity_targets(graph,packet)
+        if targets:
+            from .interpretation_publish import protected_sql
+            refreshed=handoff_context(db,row,packet)
+            db.execute("UPDATE interpretation_units SET evidence_blob=%s,state='verifying',completed_at=NULL WHERE id=%s",
+                       (blobs.put(canonical(refreshed)),row['id']))
+            db.execute(f'''UPDATE facts f SET ready=false WHERE ready AND NOT ({protected_sql()})
+                AND id IN (SELECT fact_id FROM interpretation_publications WHERE interpretation_id=%s)''',(row['id'],))
+            db.execute('UPDATE topo_features SET ready=false WHERE interpretation_id=%s',(row['id'],))
+            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
+            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            # work() renews all relationship checks whose context changed;
+            # independent geometry and attribute checks retain their receipts.
+            work(db,row,'review_interpretation',packet,targets=targets,cycle=IDENTITY_CITATION_POLICY)
+        audit(db,None,'interpretation.identity_citations_checked',row['id'],
+              {'policy':IDENTITY_CITATION_POLICY,'revisionId':str(row['revision_id']),
+               'targets':targets,'candidateChanged':False,'nativeChecksChanged':False})
 
 
 def identities(db, version_id, packet):
@@ -342,6 +396,7 @@ def prepare(db, version):
         WHERE u.version_id=%s AND a.state='running' AND u.receipt IS NULL''',(version['id'],)).fetchone()
     if running: return False
     refresh_contract(db,version['id'])
+    refresh_identity_citations(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
     refresh_pending_handoffs(db,version['id'])
