@@ -402,6 +402,47 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertTrue(grade['ready'])
             self.assertEqual(db.execute('SELECT count(*) n FROM decisions WHERE fact_id=%s',(grade['id'],)).fetchone()['n'],0)
 
+    def test_claim_recheck_is_idempotent_and_cannot_reuse_missing_review_checks(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            before=db.execute('SELECT id,field,value,fact_sha256,ready FROM facts WHERE version_id=%s ORDER BY id',
+                              (row['version_id'],)).fetchall()
+            original_revision=row['revision_id']
+            recheck=engine.request_claim_recheck(db,identifier,['claim:grade3'],'Reassess the disputed attribute.','qa-request')
+            self.assertEqual(engine.request_claim_recheck(db,identifier,['claim:grade3'],
+                'Reassess the disputed attribute.','qa-request'),recheck)
+            self.assertEqual(db.execute('SELECT revision_id FROM interpretation_units WHERE id=%s',
+                (identifier,)).fetchone()['revision_id'],original_revision)
+            after=db.execute('SELECT id,field,value,fact_sha256,ready FROM facts WHERE version_id=%s ORDER BY id',
+                             (row['version_id'],)).fetchall()
+            for previous,current in zip(before,after):
+                self.assertEqual({k:v for k,v in previous.items() if k!='ready'},
+                                 {k:v for k,v in current.items() if k!='ready'})
+                self.assertEqual(current['ready'],current['field']!='grade')
+            self.assertFalse(db.execute('SELECT 1 FROM decisions WHERE fact_id=ANY(%s::uuid[])',
+                ([str(f['id']) for f in before],)).fetchone())
+        review=self.next_work(identifier)
+        self.assertEqual(set(review['input']['targets']),{'claim:grade3','coverage:i1'})
+        # An incomplete native reply must not inherit the old accepted receipt.
+        self.execute(recheck,{'checks':[],'findings':[],'dispositions':[]})
+        with connect() as db:
+            self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',
+                (identifier,)).fetchone()['state'],'complete')
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready",
+                (row['version_id'],)).fetchone())
+        remaining=self.next_work(identifier)
+        self.assertEqual(set(remaining['input']['targets']),set(review['input']['targets']))
+        self.execute(str(remaining['id']),self.accepted(remaining))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',
+                (identifier,)).fetchone()['state'],'complete')
+            restored=db.execute('SELECT id,field,value,fact_sha256,ready FROM facts WHERE version_id=%s ORDER BY id',
+                                (row['version_id'],)).fetchall()
+            self.assertEqual(restored,before)
+
     def test_overview_links_preserve_summary_without_publishing_climb_facts(self):
         # Regression: a native review accepted Baía's thirteen summary grades.
         # Even that acceptance cannot promote attributes of reference-only subjects.
