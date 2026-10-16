@@ -49,6 +49,12 @@ warnings such as "EXPO!" literally as hazards, without inventing a severity, cau
 When a passage combines movement instructions and a warning, retain both meanings in their proper fields.
 Preserve any genuine ambiguity explicitly, even when transcription is exact.
 Narrative statements may be concise faithful paraphrases; grades, numbers and measurements remain exact.
+Each claim must retain the context needed to understand it when reviewed individually with its subject.
+Resolve pronouns and phrases such as "these", "this combination" or "there" from the supporting source;
+retain material, location, temporal and conditional qualifiers instead of broadening the statement.
+Cite both the assertion and the source anchors establishing its referent or condition. Do not infer an
+unspecified referent: retain genuine uncertainty when the source cannot resolve it. Contextual headings
+may contain factual qualifications, including whether photographed hazards are historical or still present.
 Printed table headings explain their cells; never call arbitrary columns climbing grades. Distinguish names, numbers, grade
 systems, rating stars and unknown placeholders. Do not invent a name for an unnamed numbered climb.
 A pitch drawn without a printed name or number may have empty name and label when its parent route

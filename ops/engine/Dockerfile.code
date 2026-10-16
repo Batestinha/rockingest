@@ -1,6 +1,7 @@
 # The release controller verifies unchanged dependency inputs and pins this
 # previously qualified runtime by its image digest before using this target.
-FROM rockingest-qualified-engine
+ARG QUALIFIED_ENGINE=rockingest-qualified-engine
+FROM ${QUALIFIED_ENGINE}
 ARG RELEASE_COMMIT
 ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
 COPY engine /app/engine
