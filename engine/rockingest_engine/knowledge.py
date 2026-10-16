@@ -410,13 +410,23 @@ def salvage_review(value):
     return result
 
 
+def identity_support(item):
+    """Keep established fingerprints for unchanged subjects and geometry.
+
+    Precise identity locators enrich the relationship review through the
+    identity-context fingerprint, not every attribute or line already checked.
+    """
+    return {**item,'citation':{key:value for key,value in item['citation'].items()
+            if key not in ('anchorId','sourceBlock','sourcePart')}}
+
+
 def dependencies(graph, bundle):
     """A check depends on the source and transitive physical/feature relations."""
     if bundle.get('dependencyPolicy') == DEPENDENCY_POLICY:
         return identity_dependencies(support_dependencies(graph,bundle),bundle)
     index = index_graph(graph)
     anchors = {a['id']:a for a in bundle['anchors']}
-    identities = {e['key']:e for e in bundle.get('identities',[])}
+    identities = {e['key']:identity_support(e) for e in bundle.get('identities',[])}
     nodes = {prefix+':'+key: item for prefix,collection in
              (('entity','entities'),('claim','claims'),('feature','features'),('coverage','coverage'))
              for key,item in index[collection].items()}
@@ -486,7 +496,7 @@ def support_dependencies(graph,bundle):
     previous fingerprints; paid receipts and exact approval payloads stay valid.
     """
     index=index_graph(graph);anchors={a['id']:a for a in bundle['anchors']}
-    identities={e['key']:e for e in bundle.get('identities',[])}
+    identities={e['key']:identity_support(e) for e in bundle.get('identities',[])}
     legacy={**bundle};legacy.pop('dependencyPolicy',None)
     legacy.pop('identityContextPolicy',None);legacy.pop('identityContextSha256',None)
     complete_dependencies=dependencies(graph,legacy)

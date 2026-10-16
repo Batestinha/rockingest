@@ -47,6 +47,23 @@ class KnowledgeTests(unittest.TestCase):
         for item in packet['identities']:item['citation']['anchorId']='row-'+item['key']
         self.assertEqual(engine.ambiguous_identity_targets(graph,packet),[])
 
+    def test_precise_identity_citations_renew_relationships_without_repeating_geometry(self):
+        packet,graph=sample();graph['entities'][1]['existingKey']='known'
+        packet['identities']=[{'key':'known','kind':'problem','name':'Alicate de Crimpar','label':'3',
+                              'parent_key':None,'citation':{'pageId':'page','pageNumber':1}}]
+        packet.update(identityContextPolicy=engine.IDENTITY_HANDOFF_POLICY,identityContextSha256=digest(packet['identities']))
+        graph['features']=[{'id':'line','anchorId':'photo','kind':'route_line','label':'3',
+                            'geometry':{'type':'polyline','points':[{'x':.1,'y':.2},{'x':.2,'y':.3}]},
+                            'subjectIds':['3'],'relatedFeatures':[],'meaning':'Printed line 3.'}]
+        before=k.dependencies(graph,packet)
+        packet['identities'][0]['citation'].update(anchorId='row3',sourceBlock='block3',sourcePart='span:0:100')
+        packet['identityContextSha256']=digest(packet['identities'])
+        after=k.dependencies(graph,packet)
+        self.assertNotEqual(before['entity:3'],after['entity:3'])
+        self.assertNotEqual(before['coverage:t1'],after['coverage:t1'])
+        self.assertEqual(before['feature:line'],after['feature:line'])
+        self.assertEqual(before['claim:grade3'],after['claim:grade3'])
+
     def test_unnamed_boulder_needs_its_own_region_on_a_defining_target_image(self):
         packet,graph=sample();rock=graph['entities'][0]
         packet['anchors'].append({'id':'photo','kind':'image','pageId':uid()});packet['targets'].append('photo')
