@@ -433,9 +433,15 @@ class InterpretationPersistenceTests(unittest.TestCase):
                 (identifier,)).fetchone()['state'],'complete')
             self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready",
                 (row['version_id'],)).fetchone())
-        remaining=self.next_work(identifier)
-        self.assertEqual(set(remaining['input']['targets']),set(review['input']['targets']))
-        self.execute(str(remaining['id']),self.accepted(remaining))
+        # Empty responses may reduce the batch size. Every missing target must
+        # still be checked before completion, even across several native calls.
+        remaining_targets=set(review['input']['targets'])
+        while remaining_targets:
+            remaining=self.next_work(identifier)
+            checked=set(remaining['input']['targets'])
+            self.assertTrue(checked and checked<=remaining_targets)
+            self.execute(str(remaining['id']),self.accepted(remaining))
+            remaining_targets-=checked
         with connect() as db:
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',
                 (identifier,)).fetchone()['state'],'complete')
