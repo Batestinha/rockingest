@@ -16,6 +16,7 @@ from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder
 
 RECIPE = 'source-understanding-v2'
 DEPENDENCY_POLICY = 'direct-feature-support-v1'
+DEFINITION_POLICY = 'subject-definition-evidence-v1'
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
 GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
@@ -23,6 +24,9 @@ GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','po
 ENTITY = obj({'id': STRING, 'kind': {'type': 'string', 'enum': KINDS}, 'name': STRING,
               'label': STRING, 'parentId': {'type': ['string','null']},
               'existingKey': {'type': ['string','null']}, 'evidence': STRINGS})
+# Retained graphs may predate this distinction. New native responses must make
+# it explicit; missing scope is a repair finding, never an inferred definition.
+ENTITY['properties']['definitionEvidence'] = STRINGS
 ALTERNATIVE = obj({'value': {'type': ['string','null']}, 'evidence': STRINGS})
 CLAIM = obj({'id': STRING, 'subjectId': STRING, 'field': {'type': 'string', 'enum': [*FIELDS,'climb_reference']},
              'sourceField': STRING, 'value': {'type': ['string','null']},
@@ -45,6 +49,10 @@ PATCH_SCHEMA = obj({'baseRevision': STRING,
     **{'upsert'+key.title(): {'type':'array','items': schema} for key,schema in
        zip(COLLECTIONS,(ENTITY,CLAIM,FEATURE,COVERAGE))},
     **{'remove'+key.title(): STRINGS for key in COLLECTIONS}})
+GRAPH_OUTPUT_SCHEMA = copy.deepcopy(GRAPH_SCHEMA)
+GRAPH_OUTPUT_SCHEMA['properties']['entities']['items']['required'].append('definitionEvidence')
+PATCH_OUTPUT_SCHEMA = copy.deepcopy(PATCH_SCHEMA)
+PATCH_OUTPUT_SCHEMA['properties']['upsertEntities']['items']['required'].append('definitionEvidence')
 FINDING = obj({'target': STRING, 'property': {'type':'string','enum':['name','kind','parentId','value','evidence','geometry','subjectIds','classification','relationships','record']},
                'code': {'type':'string','enum':['identity','containment','unsupported_value','missing_information','source_conflict','wrong_relationship','geometry','coverage','other']}, 'evidence': STRINGS,
                'reason': STRING, 'resolution': STRING})
@@ -57,6 +65,17 @@ REVIEW_SCHEMA = obj({'checks': {'type':'array','items': CHECK},
 
 def empty_graph():
     return {key: [] for key in COLLECTIONS}
+
+
+def definition_evidence(entity, bundle):
+    """Native-declared descriptions, distinct from mentions and summary links."""
+    return entity.get('definitionEvidence', [] if bundle.get('definitionPolicy') == DEFINITION_POLICY else entity['evidence'])
+
+
+def supports_definition(entity, refs, bundle):
+    if 'definitionEvidence' not in entity and bundle.get('definitionPolicy') != DEFINITION_POLICY:
+        return True  # Preserve the exact interpretation of retained legacy graphs.
+    return bool(set(refs)&set(definition_evidence(entity,bundle)))
 
 
 def item_key(collection, item):
@@ -145,6 +164,12 @@ def validate(graph, bundle):
     for entity in graph['entities']:
         key = 'entity:'+entity['id']
         source = evidence(key,entity['evidence'])
+        if bundle.get('definitionPolicy') == DEFINITION_POLICY and 'definitionEvidence' not in entity:
+            issues.append(finding(key,'evidence','missing_definition_scope',
+                'Identify definitionEvidence explicitly. Mentions and overview links do not define a climb.',entity['evidence']))
+        if set(definition_evidence(entity,bundle))-set(entity['evidence']):
+            issues.append(finding(key,'evidence','unbound_definition',
+                'Definition evidence must be among this subject\'s cited identity evidence.',entity.get('definitionEvidence',[])))
         if not (entity['name'].strip() or entity['label'].strip()) or entity['name'] and placeholder(entity['name']):
             issues.append(finding(key,'name','invalid_identity','Use a source name or printed identifier, not a placeholder.',entity['evidence']))
         if entity['parentId'] is not None and entity['parentId'] not in index['entities']:
@@ -179,6 +204,10 @@ def validate(graph, bundle):
         subject = index['entities'].get(claim['subjectId'])
         if subject is None:
             issues.append(finding(key,'subjectId','unknown_subject','Include the subject declaration.',claim['evidence']))
+        elif not supports_definition(subject,set(claim['evidence'])&targets,bundle):
+            issues.append(finding(key,'evidence','attribute_from_reference',
+                'This evidence only references the subject. Keep a summary entry, including its printed grade, '
+                'in the area\'s climb_reference value instead of creating standalone climb attributes.',claim['evidence']))
         if not set(claim['evidence'])&targets:
             issues.append(finding(key,'evidence','context_only_attribute','Read-only context does not add extraction targets.',claim['evidence']))
         if claim['field']=='grade' and subject and subject['kind'] not in ('problem','route','pitch'):
@@ -355,6 +384,7 @@ def dependencies(graph, bundle):
                 if item.get('anchorId'): refs.add(item['anchorId'])
                 for alternative in item.get('alternatives',[]): refs.update(alternative['evidence'])
         result[target] = digest({'recipe':RECIPE,'records':selected,
+            **({'definitionPolicy':bundle['definitionPolicy']} if 'definitionPolicy' in bundle else {}),
             'evidence':{key:anchors.get(key) for key in sorted(refs)},
             'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
                         if item and item.get('existingKey')}})
@@ -415,6 +445,7 @@ def support_dependencies(graph,bundle):
                 if item.get('anchorId'):refs.add(item['anchorId'])
                 for alternative in item.get('alternatives',[]):refs.update(alternative['evidence'])
         result[target]=digest({'recipe':RECIPE,'policy':DEPENDENCY_POLICY,'records':selected,
+            **({'definitionPolicy':bundle['definitionPolicy']} if 'definitionPolicy' in bundle else {}),
             'evidence':{key:anchors.get(key) for key in sorted(refs)},
             'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
                         if item and item.get('existingKey')}})

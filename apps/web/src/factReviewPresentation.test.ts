@@ -1,7 +1,11 @@
 import {describe,it,expect} from 'vitest';
-import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,pageInterpretationMessage} from './factReviewPresentation.js';
+import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,pageInterpretationMessage,valueText} from './factReviewPresentation.js';
 import type {FactWorkspace,SourceFactSubject} from '@topomare/rockingest-core';
 describe('review presentation',()=>{
+  it('keeps a printed summary grade in its climb link',()=>{
+    expect(valueText({subjectKey:'climb',name:'Flight Simulator',summary:'Fight Simulator — 6b+'})).toBe('Fight Simulator — 6b+');
+    expect(valueText({subjectKey:'climb',name:'Flight Simulator'})).toBe('Flight Simulator');
+  });
   it('shows area information before classic links and never hides access, hazards or history',()=>{
     const row={kind:'area',facts:[{field:'name',value:'Bay'}, {field:'climb_reference',value:'Classic'},
       {field:'access',value:'Use the north stairs'}, {field:'hazard',value:'Unstable cliffs at high tide'},

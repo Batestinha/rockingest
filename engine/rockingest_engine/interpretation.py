@@ -24,6 +24,13 @@ Produce candidate knowledge for a human reviewer; you have no approval or public
 Understand the complete source context and physical hierarchy. A boulder is a physical rock; a numbered
 boulder problem belongs to that rock. Routes belong to the supported sector, pitches to their route.
 Never turn an overview's classic-climb summary into new climbs: link to the detailed climb instead.
+For every entity, definitionEvidence lists anchors that actually describe that subject, whereas evidence
+may also identify it through a mention. A classic-problems list, index or list of historical references
+does not define the listed climbs, even when it prints their grades. Keep the entire printed summary
+entry, including its grade and qualifiers, as the area's climb_reference value linked to its target.
+Do not also emit standalone grade, name, parent or other climb facts from that overview list.
+Referenced climbs may use definitionEvidence from their detailed descriptions in read-only context;
+use an empty list when no definition is available. Never invent a definition to pass validation.
 Retain access, parking, approaches, hazards, restrictions, conditions, protection, history, authorship,
 and other factual information. Preserve qualifiers and exact source values.
 Narrative statements may be concise faithful paraphrases; grades, numbers and measurements remain exact.
@@ -246,7 +253,7 @@ def perform(unit, settings):
     if data.get('rawResponseBlob'):
         payload['retainedResponse']=blobs.read(data['rawResponseBlob']).decode()
     if kind=='understand':
-        task,schema='topo_extraction',k.GRAPH_SCHEMA
+        task,schema='topo_extraction',k.GRAPH_OUTPUT_SCHEMA
         instruction='Interpret the target evidence completely. Reuse valid prior work, checking it against the source. Return the graph.'
     elif kind=='review_interpretation':
         task,schema='topo_verification',k.REVIEW_SCHEMA
@@ -260,6 +267,9 @@ Resolve each supplied open finding explicitly. A removed unsupported record can 
 supported information cannot. Preserve genuine source alternatives. Do not request a universal ground truth
 from conflicting source editions. A coverage check tests completeness of the whole anchor, including absent
 claims/features. A completed check is not human approval. Return only checks, findings and dispositions.'''
+        instruction+='''\nCheck definitionEvidence against the source's role. Overview lists identify linked
+climbs; their printed grades belong in the summary reference, not standalone climb attributes. Reject
+an entity scope that falsely treats a mere mention or summary row as a detailed climb definition.'''
     elif kind=='diagnose_interpretation':
         task,schema='fact_correction',DIAGNOSIS
         instruction='''Two repair cycles made no semantic progress. Diagnose the source-level cause rather than
@@ -273,7 +283,7 @@ Return reason, instructions, and a small set of executable steps with targets an
         instruction='''Repair the retained provider response into the required JSON schema. Preserve every valid
 record/check and its meaning. Do not reinterpret source facts to solve a formatting problem. Return only JSON.'''
     else:
-        task,schema='fact_correction',k.PATCH_SCHEMA
+        task,schema='fact_correction',k.PATCH_OUTPUT_SCHEMA
         instruction='''Correct the supplied findings with a patch against baseRevision. Keep stable IDs and all
 unaffected records. Repair an entire dependency cluster together, including its coverage entry and references.
 Do not limit the patch to an arbitrary number of facts. The recipe/step instructions identify a coherent

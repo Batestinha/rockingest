@@ -109,6 +109,29 @@ class KnowledgeTests(unittest.TestCase):
         graph['claims'][0].update(field='climb_reference',targetId='3',value=None)
         self.assertNotIn('missing_value',[f['code'] for f in k.validate(graph,packet)])
 
+    def test_native_scope_distinguishes_an_overview_reference_from_a_definition(self):
+        packet,graph=sample()
+        self.assertEqual(k.validate(graph,packet),[])  # Retained graph stays readable.
+        packet['definitionPolicy']=k.DEFINITION_POLICY
+        self.assertIn('missing_definition_scope',{f['code'] for f in k.validate(graph,packet)})
+        for entity in graph['entities']:entity['definitionEvidence']=list(entity['evidence'])
+        self.assertEqual(k.validate(graph,packet),[])
+        before=k.dependencies(graph,packet)
+        graph['entities'][1]['definitionEvidence']=[]
+        self.assertIn('attribute_from_reference',{f['code'] for f in k.validate(graph,packet)})
+        self.assertNotEqual(before['claim:grade3'],k.dependencies(graph,packet)['claim:grade3'])
+        # Citing the detailed climb as read-only context cannot promote the
+        # overview's grade into a separate climb fact on the overview page.
+        packet['anchors'].append({**packet['anchors'][0],'id':'detail'})
+        graph['entities'][1]['evidence'].append('detail')
+        graph['entities'][1]['definitionEvidence']=['detail']
+        graph['claims'][0]['evidence'].append('detail')
+        self.assertIn('attribute_from_reference',{f['code'] for f in k.validate(graph,packet)})
+        graph['claims'][0].update(subjectId='c',field='climb_reference',targetId='3',value='Alicate de Crimpar — 6c+')
+        self.assertEqual(k.validate(graph,packet),[])
+        graph['entities'][1]['definitionEvidence']=['unknown-anchor']
+        self.assertIn('unbound_definition',{f['code'] for f in k.validate(graph,packet)})
+
     def test_narrative_paraphrases_require_semantic_review_not_verbatim_substrings(self):
         packet,graph=sample()
         graph['claims'][0].update(field='description',value='Sit-start using pinch and undercling holds; exit slightly left.')
@@ -173,7 +196,7 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def tearDown(self):
         with connect() as db: db.execute('UPDATE settings SET paused=false,interpretation_recipe=NULL WHERE id=1')
 
-    def fixture(self,with_topo=False):
+    def fixture(self,with_topo=False,definition_policy=False):
         packet,graph=sample();version,source,unit=uid(),uid(),uid();page=packet['anchors'][0]['pageId']
         sha=blobs.put(packet['anchors'][0]['text'].encode());packet['anchors'][0]['sourceSha256']=sha
         if with_topo:
@@ -188,6 +211,9 @@ class InterpretationPersistenceTests(unittest.TestCase):
             graph['coverage'].append({'anchorId':'i1','classification':'represented','claimIds':['grade3'],
                 'featureIds':['a','b'],'reason':'Linked visible route sections and printed grade.'})
         packet.update(sourceKey='fixture',ordinal=1)
+        if definition_policy:
+            packet['definitionPolicy']=k.DEFINITION_POLICY
+            for item in graph['entities']:item['definitionEvidence']=list(item['evidence'])
         with connect() as db:
             db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Fixture')",(source,source))
             db.execute("INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type,capture_closed) VALUES(%s,%s,1,%s,%s,'text/plain',true)",(version,source,sha,sha))
@@ -237,6 +263,31 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertIsNotNone(entity['parent_key'])
             self.assertTrue(grade['ready'])
             self.assertEqual(db.execute('SELECT count(*) n FROM decisions WHERE fact_id=%s',(grade['id'],)).fetchone()['n'],0)
+
+    def test_overview_links_preserve_summary_without_publishing_climb_facts(self):
+        # Regression: a native review accepted Baía's thirteen summary grades.
+        # Even that acceptance cannot promote attributes of reference-only subjects.
+        identifier,work,packet,graph=self.fixture(with_topo=True,definition_policy=True)
+        graph['entities'][0]['evidence'].append('i1')
+        graph['entities'][0]['definitionEvidence'].append('i1')
+        graph['entities'][1]['definitionEvidence']=[]
+        for feature in graph['features']:feature['kind']='annotation'
+        graph['claims'].append({**graph['claims'][0],'id':'classic3','subjectId':'c',
+            'field':'climb_reference','targetId':'3','value':'Alicate de Crimpar — 6c+'})
+        result=self.execute(work,graph)
+        self.assertIn('attribute_from_reference',{f['code'] for f in result['validation']})
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            facts=db.execute('SELECT * FROM facts WHERE version_id=%s AND ready AND NOT superseded',(root['version_id'],)).fetchall()
+            self.assertFalse(any(f['subject_kind']=='problem' for f in facts))
+            self.assertFalse(any(f['field']=='grade' for f in facts))
+            reference=next(f for f in facts if f['field']=='climb_reference')
+            self.assertEqual(reference['value']['summary'],'Alicate de Crimpar — 6c+')
+            target=db.execute('SELECT * FROM entities WHERE key=%s',(reference['value']['subjectKey'],)).fetchone()
+            self.assertEqual(target['name'],'Alicate de Crimpar')
+            self.assertNotEqual(root['state'],'complete')
+            self.assertEqual(self.next_work(identifier)['kind'],'repair_interpretation')
 
     def test_bad_claim_retains_good_checks_and_delta_review_does_not_repeat_them(self):
         identifier,work,packet,graph=self.fixture();graph['claims'][0]['value']='wrong'
@@ -476,7 +527,8 @@ class InterpretationPersistenceTests(unittest.TestCase):
                 (reconciliation['input_fact_ids'],)).fetchone()['n'],0)
             engine.activate(db,resolution)
         combined=copy.deepcopy(graph)
-        for entity in combined['entities']:entity['evidence']=['t1','t2']
+        for entity in combined['entities']:
+            entity['evidence']=['t1','t2'];entity['definitionEvidence']=['t1','t2']
         combined['claims'][0].update(value=None,evidence=['t1','t2'],uncertain=True,
             note='The two source editions give different grades.',alternatives=[
                 {'value':'6c+','evidence':['t1']},{'value':'6b+','evidence':['t2']}])

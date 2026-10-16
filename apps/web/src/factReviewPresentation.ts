@@ -16,7 +16,7 @@ export const valueText=(value:unknown):string=>value===null?'—':typeof value==
   typeof value==='object'&&'type' in value&&value.type==='source_alternatives'?
     [...(Array.isArray((value as Record<string,unknown>).alternatives)?((value as Record<string,unknown>).alternatives as {value:unknown}[]).map(item=>valueText(item.value)):[]),
       String((value as Record<string,unknown>).explanation??'')].filter(Boolean).join(' · '):
-  typeof value==='object'&&'subjectKey' in value&&'name' in value?String(value.name):typeof value==='object'?Array.isArray(value)?value.map(valueText).join(', '):
+  typeof value==='object'&&'subjectKey' in value&&'name' in value?('summary' in value&&typeof value.summary==='string'?value.summary:String(value.name)):typeof value==='object'?Array.isArray(value)?value.map(valueText).join(', '):
   Object.entries(value as Record<string,unknown>).map(([key,item])=>`${fieldLabel(key)}: ${valueText(item)}`).join('; '):String(value);
 export function subjectTitle(subject:SourceFactSubject):string {
   if(subject.sourceLabel!==undefined)return subject.name;

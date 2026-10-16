@@ -83,7 +83,8 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if item['kind']=='boulder' and not item['label']: token=re.sub(r'^boulder\s+','',token)
         path=[*(parent['path'] if parent else []),item['kind']+':'+token]
         key=item['existingKey'] or stable_id(version_id,'entity',*path)
-        selected=next((anchors[r] for r in item['evidence'] if r in anchors),None)
+        refs=list(dict.fromkeys([*k.definition_evidence(item,packet),*item['evidence']]))
+        selected=next((anchors[r] for r in refs if r in anchors),None)
         if not selected: return None
         feature=next((f for f in graph['features'] if f['anchorId']==selected['id'] and ref in f['subjectIds']),None)
         cite=source_citation(version_id,selected,pages[selected['pageId']],item['name'] or item['label'],feature)
@@ -109,10 +110,13 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
 
     def publishable(target):
         kind,_,ref=target.partition(':')
-        if kind=='entity': return entity_accepted(ref)
-        if kind=='feature': return feature_accepted(ref)
+        if kind=='entity': return entity_accepted(ref) and bool(set(k.definition_evidence(index['entities'][ref],packet))&set(packet['targets']))
+        if kind=='feature':
+            item=index['features'].get(ref)
+            return bool(item and feature_accepted(ref) and any(k.supports_definition(index['entities'][s],[item['anchorId']],packet) for s in item['subjectIds']))
         item=index['claims'].get(ref) if kind=='claim' else None
         return bool(item and accepted(target) and entity_accepted(item['subjectId'])
+            and k.supports_definition(index['entities'][item['subjectId']],set(item['evidence'])&set(packet['targets']),packet)
             and (not item['targetId'] or entity_accepted(item['targetId']))
             and (not item['featureId'] or feature_accepted(item['featureId'])))
 
@@ -176,9 +180,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         count+=1
 
     for ref,item in index['entities'].items():
-        if not entity_accepted(ref) or not set(item['evidence'])&set(packet['targets']): continue
+        if not publishable('entity:'+ref): continue
         subject=entities[ref];target='entity:'+ref
-        refs=[r for r in item['evidence'] if r in packet['targets']]
+        refs=[r for r in k.definition_evidence(item,packet) if r in packet['targets']]
         if item['name']: emit(target,subject,'name',item['name'],refs)
         if item['label']: emit(target,subject,'source_label',item['label'],refs)
         if item['parentId']:
@@ -190,6 +194,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         value=item['value'];field=item['field']
         if field=='climb_reference':
             linked=entities[item['targetId']];value={'subjectKey':linked['key'],'kind':linked['kind'],'name':linked['name']}
+            if item['value']: value['summary']=item['value']
         elif item['uncertain']:
             value={'type':'source_alternatives','value':value,'alternatives':item['alternatives'],'explanation':item['note']}
         if field=='source_attribute': field='source_'+re.sub(r'[^\w]+','_',semantics.identity(item['sourceField'])).strip('_')
@@ -207,8 +212,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             SET ready=true,superseded=false WHERE NOT topo_features.ready OR topo_features.superseded''',
             (identifier,row['id'],row['revision_id'],stable_id(row['id'],item['id']),anchor['imageSha256'],item['kind'],item['label'],
              Jsonb(item['geometry']),Jsonb(links),Jsonb(cite)))
-        if item['subjectIds']:
-            subject=entities[item['subjectIds'][0]]
+        defined=[s for s in item['subjectIds'] if k.supports_definition(index['entities'][s],[item['anchorId']],packet)]
+        if defined:
+            subject=entities[defined[0]]
             field='topo_line' if item['kind']=='route_line' else 'map_position' if item['kind']=='map_marker' else 'topo_feature'
             value={'type':'topo_feature','featureId':identifier,'kind':item['kind'],'label':item['label'],
                    'meaning':item['meaning'],'imageSha256':anchor['imageSha256'],'geometry':item['geometry'],**links}
