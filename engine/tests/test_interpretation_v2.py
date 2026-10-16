@@ -27,6 +27,32 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_pdf_text_claims_require_their_own_entry_annotation(self):
+        packet,graph=sample();packet['sourceKey']='pdf:7'
+        page=packet['anchors'][0]['pageId']
+        packet['targets'].append('image')
+        packet['anchors'].append(dict(id='image',kind='image',pageId=page,imageSha256='b'*64))
+        def failures():
+            return [i for i in k.validate(k.bind_coverage(graph,packet),packet)
+                    if i['target']=='claim:grade3' and i['code']=='unlocated_printed_attribute']
+        self.assertTrue(failures())
+        annotation=dict(id='entry',kind='annotation',anchorId='image',label='Printed entry',
+            geometry=dict(type='box',points=[dict(x=.5,y=.1),dict(x=.9,y=.2)]),
+            subjectIds=['3'],relatedFeatures=[],meaning='The numbered climb entry and its printed attributes.')
+        graph['features']=[annotation];graph['claims'][0]['featureId']='entry'
+        self.assertFalse(failures())
+        annotation['kind']='route_line'
+        self.assertTrue(failures())
+        annotation['kind']='annotation';annotation['subjectIds']=['c']
+        self.assertTrue(failures())
+        annotation['subjectIds']=['3'];packet['anchors'][1]['pageId']=uid()
+        # A different page image is not a substitute for this text page.
+        packet['anchors'].append(dict(id='same-page',kind='image',pageId=page,imageSha256='c'*64))
+        packet['targets'].append('same-page')
+        self.assertTrue(failures())
+        packet['sourceKey']='web:paragraph'
+        self.assertFalse(failures(),'A paragraph text anchor does not require a PDF entry box')
+
     def test_topo_reference_is_not_a_line_or_precise_attribute_evidence(self):
         packet,graph=sample()
         packet['anchors'].append({'id':'image','kind':'image','pageId':uid()})
@@ -401,6 +427,49 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertIsNotNone(entity['parent_key'])
             self.assertTrue(grade['ready'])
             self.assertEqual(db.execute('SELECT count(*) n FROM decisions WHERE fact_id=%s',(grade['id'],)).fetchone()['n'],0)
+
+    def test_workspace_uses_published_annotation_not_latest_candidate_or_page_wide_grade(self):
+        from rockingest_engine import views, locations
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        entry=dict(id='entry',kind='annotation',anchorId='i1',label='Alicate de Crimpar entry',
+            geometry=dict(type='box',points=[dict(x=.5,y=.1),dict(x=.9,y=.2)]),
+            subjectIds=['3'],relatedFeatures=[],meaning='The printed climb entry including its grade.')
+        graph['features'].append(entry)
+        graph['claims'][0].update(featureId='entry',evidence=['t1'])
+        graph=k.bind_coverage(graph,packet)
+        image_sha=packet['anchors'][1]['imageSha256']
+        layer={'text':'6c+\n6c+','spans':[dict(start=n*4,end=n*4+3,rotation=0,textHeight=12,
+            box=dict(x=.6,y=y,width=.03,height=.02)) for n,y in enumerate((.15,.75))]}
+        with connect() as db:
+            db.execute('UPDATE pages SET image_blob=%s,width=1000,height=1000,geometry=%s WHERE id=%s',
+                (image_sha,Jsonb(locations.geometry([layer],image_sha)),packet['anchors'][0]['pageId']))
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            grade=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade' AND ready",(row['version_id'],)).fetchone()
+            source=db.execute('SELECT source_id FROM versions WHERE id=%s',(row['version_id'],)).fetchone()['source_id']
+            before=copy.deepcopy(grade)
+            def displayed():
+                workspace=views.workspace(db,source,version_id=row['version_id'])
+                return next(f for s in workspace['subjects'] for f in s['facts'] if f['key']==str(grade['id']))
+            first=displayed()
+            boxes=first['sourceLocations'][0]['boxes']
+            self.assertEqual(len(boxes),1)
+            self.assertLess(boxes[0]['y']+boxes[0]['height'],.21)
+            self.assertEqual(first['citation'],before['citation'])
+            self.assertEqual(first['factSha256'],before['fact_sha256'])
+            # A newer, unverified candidate must not move this exact fact's
+            # highlighting, even when it reuses the annotation identifier.
+            moved=copy.deepcopy(graph)
+            moved['features'][-1]['geometry']['points']=[dict(x=.5,y=.7),dict(x=.9,y=.8)]
+            next_work=add_unit(db,row['version_id'],'understand','unverified-location-test',{})
+            revision=uid()
+            db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,%s,%s,'[]')''',(revision,identifier,row['revision_id'],next_work,blobs.put(canonical(moved))))
+            db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s',(revision,identifier))
+            self.assertEqual(displayed()['sourceLocations'],first['sourceLocations'])
+            self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(grade['id'],)).fetchone(),before)
 
     def test_claim_recheck_is_idempotent_and_cannot_reuse_missing_review_checks(self):
         identifier,work,packet,graph=self.fixture(with_topo=True)

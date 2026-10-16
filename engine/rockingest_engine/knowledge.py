@@ -255,6 +255,17 @@ def validate(graph, bundle):
                 'A retained topo reference does not locate a specific attribute. Cite its actual printed text or marking.',claim['evidence']))
         if any(anchors.get(ref,{}).get('kind')=='image' for ref in claim['evidence']) and claim['featureId'] is None:
             issues.append(finding(key,'featureId','unlocated_visual_attribute','Identify the source feature supporting this image attribute.',claim['evidence']))
+        if subject and subject['kind'] in ('problem','route','pitch') and bundle.get('sourceKey','').startswith('pdf:'):
+            text_pages={anchors[ref]['pageId'] for ref in claim['evidence'] if ref in anchors and anchors[ref]['kind']=='text'}
+            image_pages={a['pageId'] for a in anchors.values() if a['kind']=='image' and a['id'] in targets}
+            feature=index['features'].get(claim['featureId'])
+            if text_pages&image_pages and not (feature and feature['kind']=='annotation'
+                    and claim['subjectId'] in feature['subjectIds']
+                    and anchors.get(feature['anchorId'],{}).get('pageId') in text_pages):
+                issues.append(finding(key,'featureId','unlocated_printed_attribute',
+                    'This PDF text anchor spans multiple source entries. Link the claim to an annotation '
+                    'enclosing its own printed entry on the same page. Reuse that entry annotation for its '
+                    'attributes; a route line or a whole-page text anchor does not locate the printed value.',claim['evidence']))
         if claim['field']=='source_attribute' and not claim['sourceField'].strip():
             issues.append(finding(key,'sourceField','missing_heading','Retain the original source attribute heading.',claim['evidence']))
         if claim['value'] is None and not claim['uncertain'] and claim['field']!='climb_reference':

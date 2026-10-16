@@ -101,6 +101,10 @@ do not duplicate them as verbose topo_line/map_position/visual_description claim
 For printed grades, rating stars and descriptions, featureId identifies an annotation enclosing the
 actual printed entry, not the climb's drawn route_line or the whole page. This lets a reviewer highlight
 the text that supports the value. Reuse an entry's annotation for its attributes when appropriate.
+This also applies when a PDF claim cites the page's extracted text: that text anchor contains many
+entries. Bind each climb's printed attributes to its own entry annotation on the matching page image;
+do not leave featureId null just because the text was extracted correctly. The entry box must include
+the printed support without enclosing neighbouring climbs. Preserve the text evidence as well.
 Photographic scenery,
 navigation chrome and purely decorative marks need a reasoned non_factual coverage entry, not fake facts.
 Each anchor has one coverage entry. Mixed factual/decorative anchors use represented with a reason

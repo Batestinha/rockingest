@@ -194,6 +194,24 @@ def line_boxes(spans, width, height):
     return [rotate(b['box'], (-b['rotation']) % 360) for b in blocks]
 
 
+def review_citation(citation, field, value):
+    """Focus a linked overview entry within its immutable supporting passage."""
+    if field != 'climb_reference' or not isinstance(value, dict):
+        return citation
+    if citation.get('locator', {}).get('evidenceKind') == 'visual':
+        return citation
+    summary = value.get('summary')
+    if not isinstance(summary, str):
+        return citation
+    quote = ' '.join(summary.split())
+    passage = ' '.join(citation['sourceText'].split())
+    if not quote or quote == passage or quote not in passage:
+        return citation
+    locator = citation.get('locator', {})
+    return {**citation, 'sourceText': quote, 'locator': {**locator,
+        'contextCitations': [*locator.get('contextCitations', []), citation]}}
+
+
 def locate(citation, page):
     result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': [], 'order': [1, 0]}
     locator = citation.get('locator', {})
@@ -218,13 +236,19 @@ def locate(citation, page):
                   and len(c['sourceText']) > len(citation['sourceText'])]
         scope = ' '.join(scopes[0]['sourceText'].split()) if scopes else ''
         scope_starts = [m.start() for m in re.finditer(re.escape(scope), text)] if scope else []
-        start = text.find(quote) if quote else -1
+        if scopes and not scope_starts:
+            continue  # Never widen a missing scoped passage to the whole page.
         spans = []
-        while start >= 0 and len(spans) < 2048:
+        # Literal grades and ratings are tokens: V is not V+ or Viva, and a
+        # single star is not an occurrence within a three-star rating.
+        matches = re.finditer(r'(?<![\w+*])'+re.escape(quote)+r'(?![\w+*])', text) if quote else []
+        for match in matches:
+            start = match.start()
             lower, upper = offsets[start], offsets[start+len(quote)-1]+1
             if not scope_starts or any(at <= start and start+len(quote) <= at+len(scope) for at in scope_starts):
                 spans.extend(s for s in layer['spans'] if s['end'] > lower and s['start'] < upper)
-            start = text.find(quote, start+len(quote))
+            if len(spans) >= 2048:
+                break
         if spans:
             boxes = line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
             result['boxes'] = boxes

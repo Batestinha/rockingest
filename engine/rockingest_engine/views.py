@@ -2,7 +2,8 @@ from collections import OrderedDict
 from datetime import datetime, timezone, timedelta
 
 from .db import digest
-from .locations import locate
+from .locations import locate, review_citation
+from .interpretation_locations import publication_contexts, focus_citation
 from .semantics import COMPATIBLE_RECIPES
 
 
@@ -269,6 +270,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         support.setdefault(str(row['fact_id']),[]).append(row['citation'])
     if book:
         facts=[f for f in facts if str(f['page_id']) in book_pages or any(c['pageId'] in book_pages for c in support.get(str(f['id']),[]))]
+    location_contexts = publication_contexts(db, facts)
     entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
     cited_ids = {str(fact['page_id']) for fact in facts}
     cited_ids.update(c['pageId'] for fact in facts for c in fact['citation']['locator'].get('contextCitations', []))
@@ -309,7 +311,8 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
                                 **({'reviewPageIds':list(dict.fromkeys(review_ids))} if book else {}),
-                                'sourceLocations': [locate(cite, by_id[cite['pageId']]) for cite in
+                                'sourceLocations': [locate(focus_citation(review_citation(cite, fact['field'], fact['value']),
+                                    location_contexts.get(str(fact['id']))), by_id[cite['pageId']]) for cite in
                                     [*citations, *fact['citation']['locator'].get('contextCitations', [])]
                                     if cite['pageId'] in by_id and (cite in citations or fact['field'] == 'parent')],
                                 'supportingCitations': [*extra,*fact['citation']['locator'].get('contextCitations', [])],

@@ -29,6 +29,48 @@ def pdf_fixture(rotation=0, photo=False):
 
 
 class LocationTests(unittest.TestCase):
+    def test_repeated_grades_and_stars_are_scoped_to_their_printed_entry(self):
+        import copy
+        import re
+        from rockingest_engine.interpretation_locations import focus_citation
+        text='Alpha 7b **\nBeta V+ *\nGamma V *\nViva 7b ***'
+        spans=[]
+        for match in re.finditer(r'\S+',text):
+            row=text[:match.start()].count('\n')
+            spans.append(dict(start=match.start(),end=match.end(),rotation=0,textHeight=12,
+                box=dict(x=.1+(match.start()-text.rfind('\n',0,match.start())-1)*.01,
+                         y=.1+row*.15,width=len(match.group())*.01,height=.02)))
+        page=dict(id='page',number=7,image_blob='a'*64,width=1000,height=1000,
+                  geometry=locations.geometry([{'text':text,'spans':spans}],'a'*64))
+        cite=dict(pageId='page',sourceText='7b',locator=dict(anchorId='text',sourceSha256='b'*64))
+        context={'anchors':{'text':dict(id='text',kind='text',pageId='page',sourceSha256='b'*64,text=text),
+            'image':dict(id='image',kind='image',pageId='page',imageSha256='a'*64)},
+            'feature':dict(anchorId='image',geometry=dict(type='box',points=[dict(x=.09,y=.08),dict(x=.3,y=.13)]))}
+        before=copy.deepcopy((cite,context))
+        focused=locations.locate(focus_citation(cite,context),page)
+        self.assertEqual(len(focused['boxes']),1)
+        self.assertLess(focused['boxes'][0]['y']+focused['boxes'][0]['height'],.15)
+        self.assertEqual((cite,context),before,'Display locations cannot rewrite approved source evidence')
+        for token,ys in [('V',[.4]),('*',[.25,.4]),('7b',[.1,.55])]:
+            actual=locations.locate({**cite,'sourceText':token},page)
+            self.assertEqual(len(actual['boxes']),len(ys),(token,actual))
+            for bound,y in zip(actual['boxes'],ys):
+                self.assertLess(bound['y'],y)
+                self.assertGreater(bound['y']+bound['height'],y+.02)
+        # A paragraph anchor disambiguates the same grade without image boxes.
+        paragraph=copy.deepcopy(context);paragraph['feature']=None
+        paragraph['anchors']['text']['text']='Viva 7b ***'
+        actual=locations.locate(focus_citation(cite,paragraph),page)
+        self.assertEqual(len(actual['boxes']),1)
+        self.assertGreater(actual['boxes'][0]['y'],.5)
+        paragraph['anchors']['text']['text']='Absent 7b paragraph'
+        self.assertEqual(locations.locate(focus_citation(cite,paragraph),page)['boxes'],[])
+        mismatched={**page,'image_blob':'c'*64}
+        self.assertEqual(locations.locate(focus_citation(cite,context),mismatched)['boxes'],[])
+        # Original-image coordinates cannot be applied to a repaginated page.
+        projected={**cite,'pageId':'other','locator':{**cite['locator'],'originalCitation':cite}}
+        self.assertNotIn('region',focus_citation(projected,context)['locator'])
+
     def test_photo_regions_follow_actual_pdf_pixels_through_crops_and_rotations(self):
         for rotation in (0,90,180,270):
             with self.subTest(rotation=rotation):
@@ -213,3 +255,27 @@ class LocationTests(unittest.TestCase):
         boxes = locations.locate(citation,page)['boxes']
         self.assertEqual(len(boxes),1)
         self.assertGreater(boxes[0]['y'],.2)
+
+    def test_classic_link_focuses_its_printed_entry_without_rewriting_the_citation(self):
+        import copy
+        text = 'ACCESS: road\nCLASSICS: Moedinhas 7A+, Other 6b\nHAZARD: tides'
+        start = text.index('Moedinhas')
+        spans = [dict(start=0,end=start,box=dict(x=.1,y=.1,width=.5,height=.02),rotation=0,textHeight=12),
+                 dict(start=start,end=start+13,box=dict(x=.2,y=.3,width=.2,height=.02),rotation=0,textHeight=12),
+                 dict(start=start+13,end=len(text),box=dict(x=.1,y=.5,width=.5,height=.02),rotation=0,textHeight=12)]
+        page = dict(id='page',number=1,image_blob='a'*64,geometry=locations.geometry([dict(text=text,spans=spans)],'a'*64))
+        citation = dict(pageId='page',sourceText=text,evidenceSha256='immutable',locator={})
+        original = copy.deepcopy(citation)
+        value = dict(subjectKey='climb',name='Moedinhas',summary='Moedinhas\n7A+')
+        focused = locations.review_citation(citation,'climb_reference',value)
+        boxes = locations.locate(focused,page)['boxes']
+        self.assertEqual(len(boxes),1)
+        self.assertGreater(boxes[0]['y'],.2)
+        self.assertLess(boxes[0]['y']+boxes[0]['height'],.4)
+        self.assertEqual(citation,original)
+        self.assertEqual(focused['locator']['contextCitations'],[citation])
+        for field,unmatched in [('description',value),('climb_reference',{'summary':'Moedinhas 8A'}),
+                                ('climb_reference',{'summary':''}),('climb_reference',None)]:
+            self.assertIs(locations.review_citation(citation,field,unmatched),citation)
+        visual = {**citation,'locator':{'evidenceKind':'visual','region':dict(x=.1,y=.2,width=.3,height=.4)}}
+        self.assertIs(locations.review_citation(visual,'climb_reference',value),visual)
