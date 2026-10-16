@@ -123,8 +123,8 @@ class LanguagePersistenceTests(unittest.TestCase):
                 fact=uid();facts.append(fact)
                 db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
                     field,value,citation,fact_sha256,evidence_sha256,ready)
-                    VALUES(%s,%s,%s,%s,%s,'boulder',%s,'name',%s,'{}','fixture','fixture',true)''',
-                    (fact,version,captures[0]['id'],work,name,name,Jsonb(name)))
+                    VALUES(%s,%s,%s,%s,%s,'boulder',%s,'name',%s,'{}',%s,'fixture',true)''',
+                    (fact,version,captures[0]['id'],work,name,name,Jsonb(name),name))
                 db.execute('''INSERT INTO interpretation_publications(interpretation_id,target,dependency_sha256,fact_id,revision_id)
                     VALUES(%s,%s,'fixture',%s,%s)''',(english['id'],name,fact,rev))
             db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
