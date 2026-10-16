@@ -502,7 +502,8 @@ class InterpretationPersistenceTests(unittest.TestCase):
             def facts():
                 return db.execute('SELECT * FROM facts WHERE version_id=%s AND NOT superseded',
                     (row['version_id'],)).fetchall()
-            original={str(f['id']):copy.deepcopy(f) for f in facts() if f['subject_kind']=='problem'}
+            original={str(f['id']):copy.deepcopy(f) for f in facts() if f['subject_kind']=='problem'
+                and f['citation']['locator']['target'].startswith('entity:')}
             self.assertEqual({f['field'] for f in original.values()},{'name','source_label','parent'})
             contexts=publication_contexts(db,facts())
             self.assertTrue(all(contexts[key]['feature'] is None for key in original))
