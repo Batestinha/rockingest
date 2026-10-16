@@ -27,6 +27,14 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_root_climb_identity_is_scoped_to_its_source_record(self):
+        from rockingest_engine.interpretation_publish import entity_key
+        item={**sample()[1]['entities'][1],'name':'','parentId':None}
+        first=entity_key('version','first',item,['problem:3:'])
+        self.assertNotEqual(first,entity_key('version','second',item,['problem:3:']))
+        item['existingKey']=first
+        self.assertEqual(first,entity_key('version','second',item,['problem:3:']))
+
     def test_pdf_text_claims_require_their_own_entry_annotation(self):
         packet,graph=sample();packet['sourceKey']='pdf:7'
         page=packet['anchors'][0]['pageId']
@@ -357,6 +365,143 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def next_work(self,identifier):
         with connect() as db:
             return db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY ordinal LIMIT 1",(identifier,)).fetchone()
+
+    def unparented_fixture(self, legacy=False):
+        from rockingest_engine import interpretation_publish as publication
+        from rockingest_engine.db import stable_id
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        packet['anchors'][0]['text']+=' Another section: 3. Unnamed - 6a.'
+        graph['entities']=[{**graph['entities'][1],'id':ref,'name':'','parentId':None}
+                           for ref in ('left','right')]
+        graph['claims']=[{**graph['claims'][0],'id':'grade-'+ref,'subjectId':ref,
+                          'value':grade,'evidence':['t1'],'featureId':None}
+                         for ref,grade in (('left','6c+'),('right','6a'))]
+        for feature,ref in zip(graph['features'],('left','right')):
+            feature.update(subjectIds=[ref],relatedFeatures=[])
+        graph['coverage'][0]['claimIds']=['grade-left','grade-right']
+        graph['coverage'][1]['claimIds']=[]
+        with connect() as db:
+            sha=blobs.put(packet['anchors'][0]['text'].encode())
+            packet['anchors'][0]['sourceSha256']=sha
+            db.execute('UPDATE pages SET text=%s,blob=%s,sha256=%s WHERE id=%s',
+                       (packet['anchors'][0]['text'],sha,sha,packet['anchors'][0]['pageId']))
+            blob=blobs.put(canonical(packet))
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',(blob,identifier))
+            db.execute("UPDATE units SET input=jsonb_set(input,'{evidenceBlob}',%s) WHERE id=%s",(Jsonb(blob),work))
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        review=self.next_work(identifier)
+        def old_key(version,unit,item,path):
+            return item['existingKey'] or stable_id(version,'entity',*(p for p in path if not p.startswith('source-record:')))
+        if legacy:
+            with patch.object(publication,'entity_key',side_effect=old_key):
+                self.execute(str(review['id']),self.accepted(review))
+            with connect() as db:
+                db.execute("DELETE FROM audit WHERE resource_id=%s AND action='interpretation.projection_updated'",(identifier,))
+        else:
+            self.execute(str(review['id']),self.accepted(review))
+        return identifier,packet,graph
+
+    def test_unparented_numbers_do_not_merge_climbs_or_their_lines(self):
+        identifier,packet,graph=self.unparented_fixture()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            facts=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(row['version_id'],)).fetchall()
+            self.assertEqual({f['value'] for f in facts},{'6a','6c+'})
+            self.assertEqual(len({f['subject_key'] for f in facts}),2)
+            features=db.execute('SELECT relationships FROM topo_features WHERE interpretation_id=%s AND ready',(identifier,)).fetchall()
+            self.assertEqual({f['relationships']['subjectKeys'][0] for f in features},{f['subject_key'] for f in facts})
+            self.assertEqual(row['state'],'complete')
+
+    def test_pitches_keep_the_unknown_parent_scope_when_the_root_is_reused(self):
+        identifier,packet,graph=self.unparented_fixture()
+        for item in graph['entities']: item['kind']='route'
+        graph['entities'] += [{**item,'id':item['id']+'-pitch','kind':'pitch','label':'1',
+                              'parentId':item['id']} for item in graph['entities'][:]]
+        for feature in graph['features']: feature['subjectIds'][0]+='-pitch'
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            work=engine.work(db,row,'understand',packet)
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            roots=db.execute("SELECT key,identity_path FROM entities WHERE version_id=%s AND kind='route'",(row['version_id'],)).fetchall()
+            pitches=db.execute("SELECT key,parent_key FROM entities WHERE version_id=%s AND kind='pitch'",(row['version_id'],)).fetchall()
+            self.assertEqual(len({p['key'] for p in pitches}),2)
+            self.assertEqual({p['parent_key'] for p in pitches},{p['key'] for p in roots})
+            for item in graph['entities'][:2]:
+                item['existingKey']=db.execute("SELECT f.subject_key FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND p.target=%s AND f.ready AND NOT f.superseded LIMIT 1",(identifier,'entity:'+item['id'])).fetchone()['subject_key']
+            packet['identities']=engine.identities(db,row['version_id'],packet)
+            second=uid()
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,'second-fixture',%s,%s,2)''',
+                (second,row['version_id'],blobs.put(canonical(packet)),Jsonb(row['page_ids'])))
+            work=engine.work(db,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone(),'understand',packet)
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        review=self.next_work(second);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            reused=db.execute("SELECT key,parent_key FROM entities WHERE version_id=%s AND kind='pitch'",(row['version_id'],)).fetchall()
+            self.assertEqual({(p['key'],p['parent_key']) for p in pitches},{(p['key'],p['parent_key']) for p in reused})
+
+    def test_identity_projection_upgrade_reuses_checks_and_retires_collisions(self):
+        from rockingest_engine.interpretation_publish import refresh
+        identifier,packet,graph=self.unparented_fixture(legacy=True)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(identifier,)).fetchall()
+            old=db.execute('SELECT * FROM facts WHERE version_id=%s AND ready',(row['version_id'],)).fetchall()
+            old_keys={f['subject_key'] for f in old}
+            self.assertEqual(len(old_keys),1,'Reproduce the old cross-subject collision')
+            geometry=db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall()
+            refresh(db,row['version_id'])
+            facts=db.execute('SELECT * FROM facts WHERE version_id=%s AND ready AND NOT superseded',(row['version_id'],)).fetchall()
+            self.assertEqual(len({f['subject_key'] for f in facts}),2)
+            self.assertFalse(old_keys&{f['subject_key'] for f in facts})
+            self.assertFalse(old_keys&{e['key'] for e in engine.identities(db,row['version_id'],packet)})
+            self.assertTrue(all(db.execute('SELECT superseded FROM facts WHERE id=%s',(f['id'],)).fetchone()['superseded'] for f in old))
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(identifier,)).fetchall())
+            self.assertEqual(row,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone())
+            for feature in geometry:
+                saved=db.execute('SELECT * FROM topo_features WHERE id=%s',(feature['id'],)).fetchone()
+                self.assertEqual(saved['geometry'],feature['geometry'])
+                self.assertEqual(saved['relationships'],feature['relationships'])
+                self.assertTrue(saved['superseded'])
+            features=db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s AND ready AND NOT superseded',(identifier,)).fetchall()
+            self.assertEqual(len(features),2)
+            self.assertEqual({f['relationships']['subjectKeys'][0] for f in features},{f['subject_key'] for f in facts})
+            refresh(db,row['version_id'])
+            self.assertEqual(facts,db.execute('SELECT * FROM facts WHERE version_id=%s AND ready AND NOT superseded',(row['version_id'],)).fetchall())
+
+    def test_projection_upgrade_preserves_an_exact_human_decision(self):
+        from rockingest_engine.interpretation_publish import refresh
+        identifier,_,_=self.unparented_fixture(legacy=True)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            fact=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade' AND ready LIMIT 1",(row['version_id'],)).fetchone()
+            decision=uid()
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                (decision,uid(),fact['id'],uid(),fact['fact_sha256'],fact['evidence_sha256'],Jsonb(fact['value'])))
+            before=db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone()
+            refresh(db,row['version_id'])
+            self.assertEqual(fact,db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone())
+            self.assertEqual(before,db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone())
+
+    def test_explicit_identity_survives_a_later_parent_assignment(self):
+        identifier,packet,graph=self.unparented_fixture()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            left=db.execute("SELECT f.subject_key FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND p.target='entity:left' LIMIT 1",(identifier,)).fetchone()['subject_key']
+            packet['identities']=engine.identities(db,row['version_id'],packet)
+            parent=copy.deepcopy(sample()[1]['entities'][0]);graph['entities'].append(parent)
+            graph['entities'][0].update(parentId='c',existingKey=left,name='Alicate de Crimpar')
+            work=engine.work(db,row,'understand',packet)
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            updated=db.execute('SELECT * FROM entities WHERE key=%s',(left,)).fetchone()
+            self.assertEqual(updated['name'],'Alicate de Crimpar')
+            self.assertIsNotNone(updated['parent_key'])
+            self.assertEqual(db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND value='\"6c+\"'::jsonb AND ready AND NOT superseded",(row['version_id'],)).fetchone()['subject_key'],left)
 
     def test_text_interpretation_receives_exact_input_for_native_validation(self):
         _,work,packet,graph=self.fixture(definition_policy=True)

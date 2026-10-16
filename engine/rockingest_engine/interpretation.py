@@ -161,6 +161,22 @@ def identities(db, version_id, packet):
     rows=db.execute('''SELECT key,kind,name,source_label AS label,parent_key,identity_path AS path,citation
         FROM entities WHERE version_id=%s ORDER BY array_length(ARRAY(SELECT jsonb_array_elements_text(identity_path)),1),key''',
         (version_id,)).fetchall()
+    # Superseded projections remain immutable history, but orphan identities
+    # from them must not be offered as current candidates to later agents.
+    supported={r['key'] for r in db.execute('''
+        SELECT subject_key AS key FROM facts WHERE version_id=%s AND NOT superseded AND NOT removed
+        UNION SELECT value->>'subjectKey' FROM facts WHERE version_id=%s AND NOT superseded
+            AND NOT removed AND field IN ('parent','climb_reference')
+        UNION SELECT jsonb_array_elements_text(f.relationships->'subjectKeys') FROM topo_features f
+            JOIN interpretation_units i ON i.id=f.interpretation_id
+            WHERE i.version_id=%s AND i.state<>'excluded' AND f.ready AND NOT f.superseded''',
+        (version_id,version_id,version_id)).fetchall() if r['key']}
+    by_key={r['key']:r for r in rows}
+    for key in list(supported):
+        seen=set()
+        while key in by_key and key not in seen:
+            seen.add(key);supported.add(key);key=by_key[key]['parent_key']
+    rows=[r for r in rows if r['key'] in supported]
     selected=[];cost=0;included=set();by_key={r['key']:r for r in rows}
     priority=lambda item:(item['citation']['pageId'] not in target_pages,
         not(item['name'] and item['name'].casefold() in target_text),len(item['path']),item['key'])
@@ -244,6 +260,8 @@ def prepare(db, version):
     running=db.execute('''SELECT 1 FROM agent_attempts a JOIN units u ON u.id=a.unit_id
         WHERE u.version_id=%s AND a.state='running' AND u.receipt IS NULL''',(version['id'],)).fetchone()
     if running: return False
+    from .interpretation_publish import refresh
+    refresh(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL''',
         (Jsonb({'replacedByRecipe':k.RECIPE,'meaning':'Work replaced by source interpretation manifest; not accepted coverage.'}),version['id'],list(LEGACY)))

@@ -6,6 +6,23 @@ from psycopg.types.json import Jsonb
 from . import knowledge as k, semantics
 from .db import digest, stable_id, audit
 
+IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
+
+
+def unparented_climb(item):
+    return not item['parentId'] and item['kind'] in ('problem', 'route', 'pitch')
+
+
+def entity_key(version_id, interpretation_id, item, path):
+    if item['existingKey']:
+        return item['existingKey']
+    if unparented_climb(item):
+        # A local number/name is not a global identity when the physical
+        # parent is unknown. Only an independently checked existingKey can
+        # join such records across source sections or interpretation units.
+        return stable_id(version_id, IDENTITY_RECIPE, interpretation_id, item['id'])
+    return stable_id(version_id, 'entity', *path)
+
 
 def protected_sql(alias='f'):
     return f'''EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id={alias}.id OR d.id={alias}.inherited_decision_id)
@@ -106,7 +123,11 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if item['label'] and item['kind'] in ('problem','route','pitch'): token+=':'+semantics.identity(item['name'])
         if item['kind']=='boulder' and not item['label']: token=re.sub(r'^boulder\s+','',token)
         path=[*(parent['path'] if parent else []),item['kind']+':'+token]
-        key=item['existingKey'] or stable_id(version_id,'entity',*path)
+        key=entity_key(version_id,row['id'],item,path)
+        if unparented_climb(item):
+            # Descendants inherit this scope even when a later source unit
+            # explicitly reuses the already checked root identity.
+            path.insert(0,'source-record:'+key)
         refs=list(dict.fromkeys([*k.definition_evidence(item,packet),*item['evidence']]))
         selected=next((anchors[r] for r in refs if r in anchors),None)
         if not selected: return None
@@ -179,6 +200,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
                 {'key':item['key'],'revisionId':str(row['revision_id']),'workId':str(work_id),
                  'before':{key:previous[key] for key in fields},'after':fields})
     count=0
+    emitted_ids=set()
 
     def emit(target,subject,field,value,refs,*,feature=None,uncertain=False,note=''):
         nonlocal count
@@ -197,6 +219,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         fingerprint=digest({'subjectKey':subject['key'],'field':field,'value':value,
             'evidenceSha256':primary['evidenceSha256'],**({'uncertain':True} if uncertain else {})})
         fact_id=stable_id(row['id'],target,fingerprint)
+        emitted_ids.add(fact_id)
         inserted=db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
             field,value,citation,fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe)
             VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,%s) ON CONFLICT DO NOTHING''',
@@ -236,12 +259,19 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if field=='source_attribute': field='source_'+re.sub(r'[^\w]+','_',semantics.identity(item['sourceField'])).strip('_')
         emit(target,entities[item['subjectId']],field,value,item['evidence'],feature=index['features'].get(item['featureId']),
              uncertain=item['uncertain'],note=item['note'])
+    current_features=[]
     for item in graph['features']:
         target='feature:'+item['id']
         if not feature_accepted(item['id']): continue
         anchor=anchors[item['anchorId']];identifier=stable_id(row['id'],item['id'],deps[target])
         links={'subjectKeys':[entities[s]['key'] for s in item['subjectIds']],
                'featureKeys':[stable_id(row['id'],f) for f in item['relatedFeatures']]}
+        previous_feature=db.execute('SELECT relationships FROM topo_features WHERE id=%s',(identifier,)).fetchone()
+        if previous_feature and previous_feature['relationships']!=links:
+            # A projection repair retains the exact old geometry/relationships
+            # as history and creates the newly bound feature separately.
+            identifier=stable_id(identifier,digest(links))
+        current_features.append(identifier)
         cite=source_citation(version_id,anchor,pages[anchor['pageId']],item['label'] or item['meaning'],item)
         db.execute('''INSERT INTO topo_features(id,interpretation_id,revision_id,feature_key,image_sha256,kind,label,geometry,relationships,citation,ready)
             VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true) ON CONFLICT(id) DO UPDATE
@@ -259,9 +289,41 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     # obsolete unapproved projections, never unrelated facts or source bytes.
     for saved in db.execute('''SELECT p.target,p.dependency_sha256,f.id FROM interpretation_publications p
         JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND NOT f.superseded''',(row['id'],)).fetchall():
-        if deps.get(saved['target'])!=saved['dependency_sha256'] or not publishable(saved['target']):
+        # Projection fixes can change a subject key without changing the
+        # source interpretation or its semantic dependency checks.
+        if saved['id'] not in emitted_ids and str(saved['id']) not in emitted_ids:
             db.execute(f'UPDATE facts f SET superseded=true,ready=false WHERE id=%s AND NOT ({protected_sql()})',(saved['id'],))
-    current_features=[stable_id(row['id'],item['id'],deps['feature:'+item['id']]) for item in graph['features'] if feature_accepted(item['id'])]
     db.execute('''UPDATE topo_features SET superseded=true,ready=false WHERE interpretation_id=%s
         AND NOT(id=ANY(%s::uuid[])) AND NOT superseded''',(row['id'],current_features))
+    audit(db,None,'interpretation.projection_updated',row['id'],
+          {'recipe':IDENTITY_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
+           'meaning':'Reproject existing native checks; no source interpretation or human decision changed.'})
     return count
+
+
+def refresh(db, version_id):
+    """Adopt identity projection changes without repeating paid interpretation."""
+    from . import blobs
+    from .interpretation import graph_for, check_status, findings
+    import json
+
+    rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+        AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND NOT EXISTS(
+            SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.projection_updated'
+            AND a.details->>'recipe'=%s AND a.details->>'revisionId'=i.revision_id::text)
+        ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,IDENTITY_RECIPE)).fetchall()
+    for row in rows:
+        graph=graph_for(db,row)
+        if not any(unparented_climb(e) and not e['existingKey'] for e in graph['entities']):
+            audit(db,None,'interpretation.projection_updated',row['id'],
+                  {'recipe':IDENTITY_RECIPE,'revisionId':str(row['revision_id']),'changed':False})
+            continue
+        packet=json.loads(blobs.read(row['evidence_blob']))
+        deps,checks=check_status(db,row,graph,packet)
+        reviewed=db.execute('''SELECT c.work_id FROM interpretation_checks c JOIN units u ON u.id=c.work_id
+            WHERE c.interpretation_id=%s AND c.revision_id=%s ORDER BY u.ordinal DESC LIMIT 1''',
+            (row['id'],row['revision_id'])).fetchone()
+        if not reviewed:
+            continue  # A draft gains no publication authority from this upgrade.
+        blocked={f['target'] for f in findings(db,row['id'])}|{f['target'] for f in k.validate(graph,packet)}
+        publish(db,row,graph,packet,checks,deps,reviewed['work_id'],blocked)
