@@ -64,15 +64,29 @@ The original image is the coordinate frame (normalized x,y from its top-left). R
 Represent markings as linked features: route_line connects a printed line and its numbered climb;
 map_marker connects a mapped rock/place; access_path and symbols/legends retain their relationships.
 Trace visible lines with a modest polyline, not hundreds of prose facts about each piece of ink.
+For an ordinary boulder photograph, map every clearly associated numbered problem to its drawn line.
+A dense multi-pitch wall diagram is a different scope: preserve the complete diagram as a topo_reference
+box linked to its supported area/sector/route, and explain in its meaning that detailed line mapping is
+not performed. Retain readable route names/numbers, legends, grades and warnings when their associations
+are clear. Locate these printed attributes with their own annotation features. Do not reconstruct every
+pitch, belay, line crossing or unlabeled stroke, and do not invent unnamed pitches just to exhaust the ink.
+The reference image remains visible for human consultation. This scope is not permission to skip simple
+boulder lines, approach paths, boulder maps, readable facts, or clear relationships. It is not source ambiguity.
+Independent coverage review must apply the same scope: a justified dense-diagram reference does not need
+individual pitch geometry, but a routine boulder photo still requires its problem-to-line mappings.
 Do not guess a line from its endpoint or assign every nearby number to the same rock. Preserve different
 topo editions and their conflicting readings as explicit uncertain alternatives, without a preferred value.
 Text claims supported by an image require their featureId. Use features themselves for topo geometry;
-do not duplicate them as verbose topo_line/map_position/visual_description claims. Photographic scenery,
+do not duplicate them as verbose topo_line/map_position/visual_description claims.
+For printed grades, rating stars and descriptions, featureId identifies an annotation enclosing the
+actual printed entry, not the climb's drawn route_line or the whole page. This lets a reviewer highlight
+the text that supports the value. Reuse an entry's annotation for its attributes when appropriate.
+Photographic scenery,
 navigation chrome and purely decorative marks need a reasoned non_factual coverage entry, not fake facts.
 Each anchor has one coverage entry. Mixed factual/decorative anchors use represented with a reason
 accounting for omitted non-factual material; do not demand a second, conflicting coverage classification.
-Account for every target anchor. A meaningful image requires all relevant labels/lines/legend relationships,
-not just one token feature to claim coverage. source_ambiguous is for actual unreadable/conflicting source,
+Account for every target anchor. A meaningful image requires the relevant labels/lines/legend relationships
+within the scope above, not just one token feature to claim coverage. source_ambiguous is for actual unreadable/conflicting source,
 never timeouts, missing context, parse errors or incomplete work. Technical problems must be repaired.
 Output only the requested JSON schema. All strings and alternatives remain in the source language.
 '''
@@ -179,6 +193,8 @@ def prior_work(db, row, packet):
 
 def activate(db, row):
     packet=json.loads(blobs.read(row['evidence_blob']))
+    from .source_retrieval import from_source
+    packet=from_source(db,row['version_id'],packet)
     packet['identities']=identities(db,row['version_id'],packet)
     packet['reusedWork']=prior_work(db,row,packet)
     recipes=[]
@@ -245,7 +261,12 @@ locators saves context without summarizing or dropping source evidence.
         'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','width','height') if key in a}
                        for a in packet['anchors']]
-    result['imageAttachments']=[{'anchorId':a['id'],'attachment':n+1} for n,a in enumerate(a for a in packet['anchors'] if a['kind']=='image')]
+    image_numbers={};result['imageAttachments']=[]
+    for anchor in packet['anchors']:
+        if anchor['kind']!='image':continue
+        sha=anchor.get('originalImageSha256',anchor.get('imageSha256',anchor['id']))
+        number=image_numbers.setdefault(sha,len(image_numbers)+1)
+        result['imageAttachments'].append({'anchorId':anchor['id'],'attachment':number})
     def citation(c):
         return {**{key:c[key] for key in ('pageId','pageNumber','sourceText') if key in c},
                 **({'region':c['locator']['region']} if c.get('locator',{}).get('region') else {})}
@@ -392,22 +413,18 @@ def save_findings(db, row, revision, issues, origin):
 
 def expanded_context(db, row, packet):
     """Retrieve actual original source anchors, not a model-written summary."""
-    current={a['id'] for a in packet['anchors']}
-    source_pages={a.get('captureId',a['pageId']) for a in packet['anchors']}
-    rows=db.execute('''SELECT DISTINCT ON(a.id) a.id,a.data FROM evidence_anchors a
-        JOIN interpretation_units i ON i.id=a.interpretation_id WHERE i.version_id=%s AND a.kind='text'
-        ORDER BY a.id''',(row['version_id'],)).fetchall()
-    total=sum(len(a.get('text','')) for a in packet['anchors'])
-    enriched={**packet,'anchors':list(packet['anchors'])}
-    for item in sorted(rows,key=lambda r:(r['data']['pageId'] not in source_pages,r['id'])):
-        anchor=item['data'];cost=len(anchor.get('text',''))
-        if item['id'] in current or total+cost>90000: continue
-        enriched['anchors'].append(anchor);total+=cost
+    from .source_retrieval import from_source
+    enriched=from_source(db,row['version_id'],packet,graph=graph_for(db,row),maximum=90000)
     enriched['identities']=identities(db,row['version_id'],enriched)
     return enriched
 
 
 def next_review(db, row, packet, graph, **extra):
+    from .source_retrieval import from_source
+    packet=from_source(db,row['version_id'],packet,graph=graph,
+        maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
+    db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+               (blobs.put(canonical(packet)),row['id']))
     deps,checks=check_status(db,row,graph,packet)
     required=sorted(t for t in deps if checks.get(t)!='accepted')
     issues=findings(db,row['id'])

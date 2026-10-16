@@ -251,7 +251,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         subjects=feature_subjects(item)
         if subjects and not evidence_annotation(item,graph):
             subject=entities[subjects[0]]
-            field='topo_line' if item['kind']=='route_line' else 'map_position' if item['kind']=='map_marker' else 'topo_feature'
+            field={'route_line':'topo_line','map_marker':'map_position','topo_reference':'topo_reference'}.get(item['kind'],'topo_feature')
             value={'type':'topo_feature','featureId':identifier,'kind':item['kind'],'label':item['label'],
                    'meaning':item['meaning'],'imageSha256':anchor['imageSha256'],'geometry':item['geometry'],**links}
             emit(target,subject,field,value,[item['anchorId']],feature=item)

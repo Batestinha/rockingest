@@ -15,11 +15,12 @@ type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.
 function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWorkspace;onReference?:((key:string)=>void)|undefined}){
   const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
   const record=fact.value&&typeof fact.value==='object'&&!Array.isArray(fact.value)?fact.value as Record<string,unknown>:undefined;
-  if(record?.type==='topo_feature')return <div className="fact-readable-value"><p>{text}</p>
+  if(record?.type==='topo_feature')return <div className="fact-readable-value">
+    {record.kind==='topo_reference'?<Tag>{t('Reference image · detailed lines not mapped')}</Tag>:null}<p>{text}</p>
     <div className="topo-subject-links" aria-label={t('Linked subjects')}>{(Array.isArray(record.subjectKeys)?record.subjectKeys:[]).map(key=>{
       const linked=workspace.subjects.find(subject=>subject.key===key);return linked?<Button key={String(key)} type="link" size="small"
         onClick={event=>{event.stopPropagation();onReference?.(String(key));}}>{subjectTitle(linked)}</Button>:null;
-    })}</div><Typography.Text type="secondary">{t('Select to inspect the marking on the source image.')}</Typography.Text></div>;
+    })}</div><Typography.Text type="secondary">{t(record.kind==='topo_reference'?'Select to open the original topo diagram.':'Select to inspect the marking on the source image.')}</Typography.Text></div>;
   if(record?.type==='source_alternatives')return <div className="fact-readable-value"><Tag color="orange">{t('Source uncertainty')}</Tag>
     {Array.isArray(record.alternatives)&&record.alternatives.length?<ul>{record.alternatives.map((item,index)=><li key={index}>{valueText((item as {value:unknown}).value)}</li>)}</ul>:null}
     <p>{typeof record.explanation==='string'?record.explanation:text}</p></div>;

@@ -62,6 +62,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       <div><Text strong>{t('{0} / {1} source sections and images verified',p.interpretation.units.complete,p.interpretation.units.total)}</Text>
         <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} under automatic repair',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
         <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',p.interpretation.readyFeatures)}</Text>
+        {p.interpretation.referenceImages>0?<Text type="secondary" className="source-progress-line">{t('{0} topo images retained as references; detailed lines not mapped',p.interpretation.referenceImages)}</Text>:null}
       </div></div>:null}
     {p.website?<div className="guidebook-editions" aria-label={t('Guidebook editions')}>
       <Text type="secondary">{t('{0} website documents captured',p.capture.pages??0)}</Text>

@@ -138,6 +138,17 @@ Correct structural defects in the result file within this call, preserving suppo
 This check does not assess semantic accuracy. Continue to inspect the source; never invent facts,
 discard supported records or change the task input to make validation pass.
 '''
+                    if images:
+                        overlay_command=' '.join(shlex.quote(str(part)) for part in (
+                            'python',Path(__file__).with_name('native_overlay.py'),input_path,artifact_path,scratch))
+                        prompt+=f'''\nUse the supplied overlay renderer instead of retyping coordinates or writing a drawing script:
+{overlay_command}
+For review/diagnosis it renders input.candidate immediately. For extraction/correction, write the result
+file first; it renders that graph or applies that exact patch to input.candidate. It prints the original
+and overlay filenames. Open each relevant overlay with view_image and compare it with the original.
+Inspect the full path, including bends, before final submission. If you change geometry, render and
+inspect again. Pink paths and cyan boxes are provisional diagnostics, never source markings or approval.
+'''
             inference_capture.event(canonical({'type':'rockingest.output_transport',
                 'protocol':native_artifact.PROTOCOL})+b'\n')
         args = codex_review_exec_args(

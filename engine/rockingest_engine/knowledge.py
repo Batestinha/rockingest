@@ -37,7 +37,7 @@ CLAIM = obj({'id': STRING, 'subjectId': STRING, 'field': {'type': 'string', 'enu
              'uncertain': {'type': 'boolean'}, 'note': STRING,
              'alternatives': {'type': 'array', 'items': ALTERNATIVE}})
 FEATURE = obj({'id': STRING, 'anchorId': STRING,
-               'kind': {'type': 'string','enum': ['route_line','map_marker','access_path','boundary','symbol','legend','annotation']},
+               'kind': {'type': 'string','enum': ['route_line','map_marker','access_path','boundary','symbol','legend','annotation','topo_reference']},
                'label': STRING, 'geometry': GEOMETRY, 'subjectIds': STRINGS,
                'relatedFeatures': STRINGS, 'meaning': STRING})
 COVERAGE = obj({'anchorId': STRING, 'claimIds': STRINGS, 'featureIds': STRINGS,
@@ -250,6 +250,9 @@ def validate(graph, bundle):
             issues.append(finding(key,'targetId','unknown_reference','Link the summary to its detailed climb.',claim['evidence']))
         if claim['featureId'] is not None and claim['featureId'] not in index['features']:
             issues.append(finding(key,'featureId','unknown_feature','Bind visual attributes to their source feature.',claim['evidence']))
+        elif claim['featureId'] and index['features'][claim['featureId']]['kind']=='topo_reference':
+            issues.append(finding(key,'featureId','unlocated_visual_attribute',
+                'A retained topo reference does not locate a specific attribute. Cite its actual printed text or marking.',claim['evidence']))
         if any(anchors.get(ref,{}).get('kind')=='image' for ref in claim['evidence']) and claim['featureId'] is None:
             issues.append(finding(key,'featureId','unlocated_visual_attribute','Identify the source feature supporting this image attribute.',claim['evidence']))
         if claim['field']=='source_attribute' and not claim['sourceField'].strip():
@@ -278,6 +281,11 @@ def validate(graph, bundle):
             issues.append(finding(key,'subjectIds','unknown_subject','Include the linked source subjects.',[feature['anchorId']]))
         if set(feature['relatedFeatures'])-set(index['features']):
             issues.append(finding(key,'relatedFeatures','unknown_feature','Include the related line, symbol or legend.',[feature['anchorId']]))
+        if feature['kind']=='topo_reference' and (feature['geometry']['type']!='box'
+                or not feature['subjectIds'] or not feature['meaning'].strip()):
+            issues.append(finding(key,'record','invalid_topo_reference',
+                'Retain the diagram as a source-image box, link its supported physical subject, and explain why detailed line mapping is not performed.',
+                [feature['anchorId']]))
     for coverage in graph['coverage']:
         key = 'coverage:'+coverage['anchorId']
         if coverage['anchorId'] not in targets or not coverage['reason'].strip():

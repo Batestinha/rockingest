@@ -122,9 +122,10 @@ export const InterpretationProgressSchema=z.object({schemaVersion:z.literal(2),
   independentReviews:z.number().int().nonnegative(),corrections:z.number().int().nonnegative(),
   providerCalls:z.object({paid:z.number().int().nonnegative(),reused:z.number().int().nonnegative(),invalidFormat:z.number().int().nonnegative()}).strict(),
   firstPass:z.object({total:z.number().int().nonnegative(),accepted:z.number().int().nonnegative()}).strict(),
-  activeSeconds:z.number().int().nonnegative(),readyFeatures:z.number().int().nonnegative()}).strict();
+  activeSeconds:z.number().int().nonnegative(),readyFeatures:z.number().int().nonnegative(),
+  referenceImages:z.number().int().nonnegative().default(0)}).strict();
 export const InterpretationTopoFeatureSchema=z.object({id:z.string().uuid(),key:z.string(),
-  kind:z.enum(['route_line','map_marker','access_path','boundary','symbol','legend','annotation']),label:z.string(),
+  kind:z.enum(['route_line','map_marker','access_path','boundary','symbol','legend','annotation','topo_reference']),label:z.string(),
   imageSha256:z.string(),geometry:TopoGeometrySchema,subjectKeys:z.array(z.string()),featureKeys:z.array(z.string()),
   citation:FactCitationSchema}).strict();
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),

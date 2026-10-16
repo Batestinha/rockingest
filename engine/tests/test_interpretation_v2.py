@@ -27,6 +27,22 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_topo_reference_is_not_a_line_or_precise_attribute_evidence(self):
+        packet,graph=sample()
+        packet['anchors'].append({'id':'image','kind':'image','pageId':uid()})
+        packet['targets'].append('image')
+        reference={'id':'overview','anchorId':'image','kind':'topo_reference','label':'Wall diagram',
+            'geometry':{'type':'box','points':[{'x':0,'y':0},{'x':1,'y':1}]},
+            'subjectIds':['c'],'relatedFeatures':[],'meaning':'Dense wall overview; detailed pitch lines are not mapped.'}
+        graph['features'].append(reference)
+        graph['coverage'].append({'anchorId':'image','classification':'represented','claimIds':[],
+            'featureIds':['overview'],'reason':'Retained dense diagram reference; no individual pitch tracing.'})
+        self.assertEqual(k.validate(graph,packet),[])
+        graph['claims'][0].update(featureId='overview',evidence=['image'])
+        self.assertIn('unlocated_visual_attribute',{f['code'] for f in k.validate(graph,packet)})
+        reference['geometry']['type']='polyline'
+        self.assertIn('invalid_topo_reference',{f['code'] for f in k.validate(graph,packet)})
+
     def test_unnamed_pitch_requires_a_parent_route_and_its_own_source_line(self):
         packet,graph=sample()
         graph['entities'][1]['kind']='route'
@@ -426,6 +442,29 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual([f['value']['label'] for f in facts if f['field']=='topo_feature'],['Explicit warning'])
             self.assertEqual(len([f for f in facts if f['field']=='topo_line']),1)
             self.assertEqual(db.execute('SELECT count(*) AS n FROM topo_features WHERE interpretation_id=%s AND ready',(identifier,)).fetchone()['n'],3)
+
+    def test_dense_reference_is_reviewable_but_does_not_count_as_mapped_geometry(self):
+        from rockingest_engine.interpretation_views import progress
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        graph['features']=[{**graph['features'][0],'kind':'topo_reference','subjectIds':['c'],
+            'relatedFeatures':[],'geometry':{'type':'box','points':[{'x':0,'y':0},{'x':1,'y':1}]},
+            'meaning':'Dense diagram preserved as a reference; individual pitch lines are not mapped.'}]
+        graph['claims'][0].update(featureId=None,evidence=['t1'])
+        self.execute(work,k.bind_coverage(graph,packet))
+        with connect() as db:
+            self.assertFalse(db.execute('SELECT 1 FROM topo_features WHERE interpretation_id=%s AND ready',(identifier,)).fetchone())
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            facts=db.execute('SELECT * FROM facts WHERE version_id=%s AND ready AND NOT superseded',(root['version_id'],)).fetchall()
+            reference=next(f for f in facts if f['field']=='topo_reference')
+            self.assertEqual(reference['value']['kind'],'topo_reference')
+            self.assertEqual(reference['citation']['locator']['featureGeometry'],graph['features'][0]['geometry'])
+            self.assertFalse(any(f['field']=='topo_line' for f in facts))
+            status=progress(db,root['version_id'])
+            self.assertEqual(status['referenceImages'],1)
+            self.assertEqual(status['readyFeatures'],0)
+            self.assertFalse(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s',(reference['id'],)).fetchone())
 
     def test_map_positions_are_reviewable_when_climb_definitions_are_on_other_pages(self):
         # Baía map: 85 independently checked problem markers were retained as

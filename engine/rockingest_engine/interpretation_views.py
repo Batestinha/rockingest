@@ -46,12 +46,14 @@ def progress(db,version_id):
               WHERE a.action='interpretation.review' AND i.version_id=%s ORDER BY a.resource_id,a.id) reviews''',(version_id,)).fetchone()
     spans=db.execute('''SELECT s.* FROM execution_spans s JOIN units u ON u.id=s.unit_id
         WHERE s.version_id=%s AND u.input ? 'interpretationId' ''',(version_id,)).fetchall()
-    features=db.execute('''SELECT count(*) n FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
-        WHERE i.version_id=%s AND f.ready AND NOT f.superseded''',(version_id,)).fetchone()['n']
+    features=db.execute('''SELECT count(*) FILTER(WHERE f.kind<>'topo_reference') n,
+        count(DISTINCT f.image_sha256) FILTER(WHERE f.kind='topo_reference') references
+        FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
+        WHERE i.version_id=%s AND f.ready AND NOT f.superseded''',(version_id,)).fetchone()
     return {'schemaVersion':2,'units':units,'findings':findings,'independentReviews':calls['reviews'],
         'corrections':calls['corrections'],'providerCalls':{'paid':calls['paid'],'reused':calls['reused'],'invalidFormat':calls['invalid_format']},
         'firstPass':first,'activeSeconds':timing.active_seconds(spans,datetime.now(timezone.utc)),
-        'readyFeatures':features}
+        'readyFeatures':features['n'],'referenceImages':features['references']}
 
 
 def workspace(db,version_id):
