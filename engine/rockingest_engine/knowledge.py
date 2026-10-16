@@ -18,6 +18,7 @@ RECIPE = 'source-understanding-v2'
 DEPENDENCY_POLICY = 'direct-feature-support-v1'
 DEFINITION_POLICY = 'subject-definition-evidence-v2'
 DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
+REFERENCE_POLICY = 'entity-reference-targets-v1'
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
 GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
@@ -32,7 +33,7 @@ ENTITY['properties']['definitionEvidence'] = STRINGS
 ALTERNATIVE = obj({'value': {'type': ['string','null']}, 'evidence': STRINGS})
 CLAIM = obj({'id': STRING, 'subjectId': STRING, 'field': {'type': 'string', 'enum': [*FIELDS,'climb_reference']},
              'sourceField': STRING, 'value': {'type': ['string','null']},
-             'targetId': {'type': ['string','null']}, 'evidence': STRINGS,
+             'targetId': {'type': ['string','null'], 'description': 'The id of a related entity declared in entities, required for climb_reference. Use null for an ordinary attribute without a related entity. Evidence anchor IDs belong in evidence, never here.'}, 'evidence': STRINGS,
              'featureId': {'type': ['string','null']},
              'uncertain': {'type': 'boolean'}, 'note': STRING,
              'alternatives': {'type': 'array', 'items': ALTERNATIVE}})
@@ -246,8 +247,10 @@ def validate(graph, bundle):
             issues.append(finding(key,'field','grade_on_container','A climb grade belongs to a climb.',claim['evidence']))
         if claim['field']=='grade' and claim['value'] and placeholder(claim['value']):
             issues.append(finding(key,'value','placeholder_grade','Preserve an unreadable grade as uncertainty, not a grade.',claim['evidence']))
-        if claim['field']=='climb_reference' and claim['targetId'] not in index['entities']:
-            issues.append(finding(key,'targetId','unknown_reference','Link the summary to its detailed climb.',claim['evidence']))
+        if (claim['targetId'] is not None or claim['field']=='climb_reference') and claim['targetId'] not in index['entities']:
+            issues.append(finding(key,'targetId','unknown_reference',
+                'targetId must name a declared related entity, not an evidence anchor. Use null for an ordinary '
+                'attribute without a related entity; climb_reference requires its declared climb target.',claim['evidence']))
         if claim['featureId'] is not None and claim['featureId'] not in index['features']:
             issues.append(finding(key,'featureId','unknown_feature','Bind visual attributes to their source feature.',claim['evidence']))
         elif claim['featureId'] and index['features'][claim['featureId']]['kind']=='topo_reference':

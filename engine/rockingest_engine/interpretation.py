@@ -74,6 +74,8 @@ An unknown printed grade has value null, uncertain true, and the printed placeho
 do not put a question mark or another placeholder in the grade value. Preserve rating symbols literally.
 Only target anchors add claims. Other anchors are read-only context for relationships and identities.
 Cite anchor IDs. Keep short stable record IDs across repairs. No regenerated prose quotations are needed.
+Evidence anchor IDs belong in evidence. targetId is an optional related entity ID from entities, never
+an evidence anchor ID. Use null for a standalone attribute; climb_reference requires its target entity.
 The original image is the coordinate frame (normalized x,y from its top-left). Read the whole image.
 Represent markings as linked features: route_line connects a printed line and its numbered climb;
 map_marker connects a mapped rock/place; access_path and symbols/legends retain their relationships.
@@ -260,6 +262,7 @@ def prepare(db, version):
     running=db.execute('''SELECT 1 FROM agent_attempts a JOIN units u ON u.id=a.unit_id
         WHERE u.version_id=%s AND a.state='running' AND u.receipt IS NULL''',(version['id'],)).fetchone()
     if running: return False
+    refresh_contract(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
@@ -280,6 +283,38 @@ def prepare(db, version):
     db.execute(f'''UPDATE facts f SET ready=false WHERE version_id=%s AND recipe<>%s AND ready
         AND NOT ({protected_sql()})''',(version['id'],k.RECIPE))
     return True
+
+
+def refresh_contract(db, version_id):
+    """Revalidate retained graphs after a structural contract upgrade.
+
+    Keep candidates and native reviews unchanged. Invalid records become
+    explicit findings for the normal agent correction/verification pipeline.
+    """
+    rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+        AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND NOT EXISTS(
+          SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.contract_validated'
+          AND a.details->>'policy'=%s AND a.details->>'revisionId'=i.revision_id::text)
+        ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,k.REFERENCE_POLICY)).fetchall()
+    for row in rows:
+        graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
+        issues=k.validate(graph,packet)
+        pending=db.execute("SELECT id FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL LIMIT 1",
+                           (str(row['id']),)).fetchone()
+        if issues:
+            save_findings(db,row,row['revision_id'],issues,'structural')
+            from .interpretation_publish import protected_sql
+            db.execute(f'''UPDATE facts f SET ready=false WHERE ready AND NOT ({protected_sql()})
+                AND id IN (SELECT fact_id FROM interpretation_publications WHERE interpretation_id=%s
+                  AND target=ANY(%s))''',(row['id'],[f['target'] for f in issues]))
+            db.execute("UPDATE interpretation_units SET state=CASE WHEN state='complete' THEN 'repairing' ELSE state END,completed_at=NULL WHERE id=%s",(row['id'],))
+            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
+            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            if not pending:
+                queue_repair(db,row,packet,graph,cycle=k.REFERENCE_POLICY+':'+str(row['revision_id']))
+        audit(db,None,'interpretation.contract_validated',row['id'],
+              {'policy':k.REFERENCE_POLICY,'revisionId':str(row['revision_id']),
+               'findings':len(issues),'candidateChanged':False,'nativeChecksChanged':False})
 
 
 def request_context(db, unit):

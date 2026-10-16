@@ -27,6 +27,19 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_attribute_target_is_an_entity_reference_never_an_evidence_anchor(self):
+        packet,graph=sample();claim=graph['claims'][0]
+        for field in ('grade','description','source_attribute'):
+            claim.update(field=field,sourceField='Printed attribute',targetId='t1')
+            self.assertIn(('claim:grade3','targetId','unknown_reference'),
+                          {(f['target'],f['property'],f['code']) for f in k.validate(graph,packet)})
+            claim['targetId']=None
+            self.assertEqual(k.validate(graph,packet),[])
+            claim['targetId']='c'
+            self.assertEqual(k.validate(graph,packet),[])
+        claim.update(field='climb_reference',targetId=None)
+        self.assertIn('unknown_reference',{f['code'] for f in k.validate(graph,packet)})
+
     def test_root_climb_identity_is_scoped_to_its_source_record(self):
         from rockingest_engine.interpretation_publish import entity_key
         item={**sample()[1]['entities'][1],'name':'','parentId':None}
@@ -583,6 +596,55 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(row['state'],'complete')
             grade=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade'",(row['version_id'],)).fetchone()
             self.assertEqual(grade['value'],'6c+')
+
+    def test_invalid_attribute_target_enters_native_repair_instead_of_false_completion(self):
+        identifier,work,packet,graph=self.fixture()
+        graph['claims'][0]['targetId']='t1'
+        result=self.execute(work,graph)
+        self.assertIn('unknown_reference',{f['code'] for f in result['validation']})
+        review=self.next_work(identifier)
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'repairing')
+            self.assertEqual(db.execute("SELECT count(*) n FROM facts WHERE version_id=%s AND field='grade' AND ready",(row['version_id'],)).fetchone()['n'],0)
+        repair=self.next_work(identifier)
+        self.assertEqual(repair['kind'],'repair_interpretation')
+        self.assertIn('unknown_reference',{f['code'] for f in repair['input']['findings']})
+        patch_data={'baseRevision':str(row['revision_id']),
+                    **{'upsert'+key.title():[] for key in k.COLLECTIONS},
+                    **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        patch_data['upsertClaims']=[{**graph['claims'][0],'targetId':None}]
+        self.execute(str(repair['id']),patch_data)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+            self.assertEqual(db.execute("SELECT value FROM facts WHERE version_id=%s AND field='grade' AND ready",(row['version_id'],)).fetchone()['value'],'6c+')
+
+    def test_contract_upgrade_reopens_false_completion_without_replacing_native_work(self):
+        identifier,work,packet,graph=self.fixture()
+        graph['claims'][0]['targetId']='t1'
+        validate=k.validate
+        with patch.object(k,'validate',side_effect=lambda graph,packet:[f for f in validate(graph,packet) if f['code']!='unknown_reference']):
+            self.execute(work,graph)
+            review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'complete','Reproduce the former false completion')
+            self.assertEqual(db.execute("SELECT count(*) n FROM facts WHERE version_id=%s AND field='grade' AND ready",(row['version_id'],)).fetchone()['n'],0)
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(identifier,)).fetchall()
+            revisions=db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall()
+            engine.refresh_contract(db,row['version_id'])
+            updated=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(updated['state'],'repairing');self.assertIsNone(updated['completed_at'])
+            self.assertEqual(updated['revision_id'],row['revision_id'])
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(identifier,)).fetchall())
+            self.assertEqual(revisions,db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall())
+            queued=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY id",(identifier,)).fetchall()
+            self.assertEqual(len(queued),1);self.assertEqual(queued[0]['kind'],'repair_interpretation')
+            self.assertIn('unknown_reference',{f['code'] for f in queued[0]['input']['findings']})
+            engine.refresh_contract(db,row['version_id'])
+            self.assertEqual(queued,db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY id",(identifier,)).fetchall())
             entity=db.execute('SELECT * FROM entities WHERE key=%s',(grade['subject_key'],)).fetchone()
             self.assertIsNotNone(entity['parent_key'])
             self.assertTrue(grade['ready'])
