@@ -244,7 +244,13 @@ def handoff_context(db, row, packet):
             WHERE other.version_id=%s AND other.subject_key=f.subject_key AND NOT other.superseded
             AND NOT other.removed AND op.interpretation_id<>%s)''',
         (row['id'],row['version_id'],row['id'])).fetchall()}
-    current={key:item for key,item in current.items() if key not in own_only}
+    available=current
+    current={key:item for key,item in available.items() if key not in own_only}
+    # An independently supplied child still needs its known physical ancestry.
+    for item in list(current.values()):
+        parent=item['parent_key'];seen=set()
+        while parent in available and parent not in seen:
+            seen.add(parent);current[parent]=available[parent];parent=available[parent]['parent_key']
     graph=graph_for(db,row)
     needed={e['existingKey'] for e in graph['entities'] if e['existingKey']} - current.keys()
     if needed:
@@ -272,6 +278,7 @@ def refresh_pending_handoffs(db, version_id):
         if refreshed==packet:continue
         extra={key:value for key,value in unit['input'].items() if key not in
                ('recipe','interpretationId','rootId','evidenceBlob','revisionId','strategy')}
+        extra['handoffFrom']=str(unit['id'])
         replacement=work(db,row,unit['kind'],packet,**extra)
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s''',(Jsonb({'replacedByIdentityHandoff':str(replacement),

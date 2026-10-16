@@ -432,6 +432,13 @@ class InterpretationPersistenceTests(unittest.TestCase):
             engine.refresh_pending_handoffs(db,first['version_id'])
             self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(image,)).fetchone()['n'],1)
             self.assertEqual(db.execute('SELECT * FROM interpretation_checks ORDER BY target,dependency_sha256').fetchall(),saved_checks)
+            # Returning to an earlier snapshot must not revive a work item
+            # whose receipt already records that it was replaced.
+            with patch.object(engine,'identities',return_value=[]):
+                engine.refresh_pending_handoffs(db,first['version_id'])
+            live=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(image,)).fetchall()
+            self.assertEqual(len(live),1)
+            self.assertNotIn(live[0]['id'],(original['id'],replacement['id']))
 
     def test_new_identity_checks_cannot_be_skipped_by_old_accepted_receipts(self):
         identifier,work,packet,graph=self.fixture(with_topo=True)
