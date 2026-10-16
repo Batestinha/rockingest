@@ -415,7 +415,7 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def test_pitches_keep_the_unknown_parent_scope_when_the_root_is_reused(self):
         identifier,packet,graph=self.unparented_fixture()
         for item in graph['entities']: item['kind']='route'
-        graph['entities'] += [{**item,'id':item['id']+'-pitch','kind':'pitch','label':'1',
+        graph['entities'] += [{**item,'id':item['id']+'-pitch','kind':'pitch','label':'3',
                               'parentId':item['id']} for item in graph['entities'][:]]
         for feature in graph['features']: feature['subjectIds'][0]+='-pitch'
         with connect() as db:
@@ -441,6 +441,19 @@ class InterpretationPersistenceTests(unittest.TestCase):
         with connect() as db:
             reused=db.execute("SELECT key,parent_key FROM entities WHERE version_id=%s AND kind='pitch'",(row['version_id'],)).fetchall()
             self.assertEqual({(p['key'],p['parent_key']) for p in pitches},{(p['key'],p['parent_key']) for p in reused})
+
+    def test_append_only_identity_schema_upgrade_preserves_stored_features(self):
+        from rockingest_engine.db import migrate
+        identifier,_,_=self.unparented_fixture()
+        with connect() as db:
+            before=db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall()
+            db.execute('ALTER TABLE topo_features ADD CONSTRAINT topo_features_interpretation_id_revision_id_feature_key_key UNIQUE(interpretation_id,revision_id,feature_key)')
+            db.execute('DELETE FROM engine_schema WHERE version=12')
+        migrate()
+        with connect() as db:
+            self.assertEqual(before,db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall())
+            self.assertEqual(db.execute('SELECT max(version) v FROM engine_schema').fetchone()['v'],12)
+            self.assertIsNone(db.execute("SELECT 1 FROM pg_constraint WHERE conname='topo_features_interpretation_id_revision_id_feature_key_key'").fetchone())
 
     def test_identity_projection_upgrade_reuses_checks_and_retires_collisions(self):
         from rockingest_engine.interpretation_publish import refresh

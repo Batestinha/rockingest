@@ -296,3 +296,10 @@ INSERT INTO engine_schema(version) VALUES(10) ON CONFLICT DO NOTHING;
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS interpretation_limits jsonb NOT NULL
   DEFAULT '{"callSeconds":1200,"outputTokens":32768}';
 INSERT INTO engine_schema(version) VALUES(11) ON CONFLICT DO NOTHING;
+
+-- A checked semantic revision can have more than one immutable projection
+-- when a publication bug is fixed. Feature IDs identify exact projections;
+-- retain the old bindings rather than overwriting or deleting their history.
+ALTER TABLE topo_features DROP CONSTRAINT IF EXISTS topo_features_interpretation_id_revision_id_feature_key_key;
+CREATE INDEX IF NOT EXISTS topo_features_revision_key ON topo_features(interpretation_id,revision_id,feature_key);
+INSERT INTO engine_schema(version) VALUES(12) ON CONFLICT DO NOTHING;
