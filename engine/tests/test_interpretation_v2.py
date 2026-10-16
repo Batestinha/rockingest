@@ -439,12 +439,13 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(before['feature:a'],after['feature:a'])
             self.assertEqual(status['feature:a'],'accepted')
             self.assertEqual(before['claim:grade3'],after['claim:grade3'])
-        self.execute(next_id,{'checks':[],'findings':[],'dispositions':[]})
-        with connect() as db:
-            self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
-        remaining=self.next_work(identifier)
-        self.assertIn('entity:3',remaining['input']['targets'])
-        self.execute(str(remaining['id']),self.accepted(remaining))
+        with patch.object(engine,'identities',return_value=[candidate]):
+            self.execute(next_id,{'checks':[],'findings':[],'dispositions':[]})
+            with connect() as db:
+                self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+            remaining=self.next_work(identifier)
+            self.assertIn('entity:3',remaining['input']['targets'])
+            self.execute(str(remaining['id']),self.accepted(remaining))
         with connect() as db:
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
 
