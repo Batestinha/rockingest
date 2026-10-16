@@ -116,9 +116,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         parent=entity(item['parentId']) if item['parentId'] else None
         if item['parentId'] and not parent: return None
         token=semantics.identity(item['label'] or item['name'])
-        if not token and k.unnamed_pitch_features(item,graph,packet):
+        if not token and k.anonymous_identity_features(item,graph,packet):
             # Stable within the original source unit across geometry repairs.
-            # Two unnamed pitches of one route must not collapse onto one key.
+            # Unnamed physical subjects must not collapse onto one shared key.
             token='anonymous:'+str(row['id'])+':'+ref
         if item['label'] and item['kind'] in ('problem','route','pitch'): token+=':'+semantics.identity(item['name'])
         if item['kind']=='boulder' and not item['label']: token=re.sub(r'^boulder\s+','',token)

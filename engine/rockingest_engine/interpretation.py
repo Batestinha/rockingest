@@ -61,6 +61,9 @@ systems, rating stars and unknown placeholders. Do not invent a name for an unna
 A pitch drawn without a printed name or number may have empty name and label when its parent route
 and a linked route_line on the target image identify it. The internal record ID is not a printed label.
 Verify actual pitch boundaries from the source; an arbitrary piece of a stroke is not a new pitch.
+An actually unnamed physical boulder may have empty name and label when its own annotation or map_marker
+box/polygon identifies that rock on a defining target image. Never invent a rock's name from a page title,
+and never invent a physical boulder merely to group a catalogue's problems by geographical sector.
 Keep a pitch grade attached to that supported pitch and its evidence, not as an overall route grade.
 An entity's label is its printed local identifier alone, not a compound display title. For a table row
 "#: 2.1 | Name: Example | Grade: 6A", use label "2.1" and name "Example". Do not concatenate

@@ -115,6 +115,17 @@ def unnamed_pitch_features(entity, graph, bundle):
             and entity['id'] in f['subjectIds'] and f['anchorId'] in supported]
 
 
+def anonymous_identity_features(entity,graph,bundle):
+    pitches=unnamed_pitch_features(entity,graph,bundle)
+    if pitches:return pitches
+    if entity['kind']!='boulder' or entity['name'].strip() or entity['label'].strip():return []
+    images={a['id'] for a in bundle['anchors'] if a['kind']=='image'}
+    supported=images&set(bundle['targets'])&set(definition_evidence(entity,bundle))
+    return [f for f in graph['features'] if f['kind'] in ('annotation','map_marker')
+            and f['geometry']['type'] in ('box','polygon') and entity['id'] in f['subjectIds']
+            and f['anchorId'] in supported]
+
+
 def apply_patch(graph, patch, revision):
     jsonschema.validate(patch, PATCH_SCHEMA)
     if patch['baseRevision'] != revision:
@@ -200,8 +211,10 @@ def validate(graph, bundle):
             issues.append(finding(key,'evidence','unbound_definition',
                 'Definition evidence must be among this subject\'s cited identity evidence.',entity.get('definitionEvidence',[])))
         if (not (entity['name'].strip() or entity['label'].strip())
-                and not unnamed_pitch_features(entity,graph,bundle)) or entity['name'] and placeholder(entity['name']):
-            issues.append(finding(key,'name','invalid_identity','Use a source name or printed identifier, not a placeholder.',entity['evidence']))
+                and not anonymous_identity_features(entity,graph,bundle)) or entity['name'] and placeholder(entity['name']):
+            issues.append(finding(key,'name','invalid_identity',
+                'Use a source name or printed identifier, not a placeholder. An actually unnamed physical boulder '
+                'requires its own box/polygon on a defining target image; an unnamed pitch requires its route and source line.',entity['evidence']))
         if entity['parentId'] is not None and entity['parentId'] not in index['entities']:
             issues.append(finding(key,'parentId','unknown_parent','Include the referenced physical parent.',entity['evidence']))
         visited, current = {entity['id']}, entity['parentId']

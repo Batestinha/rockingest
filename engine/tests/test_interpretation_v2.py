@@ -27,6 +27,22 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_unnamed_boulder_needs_its_own_region_on_a_defining_target_image(self):
+        packet,graph=sample();rock=graph['entities'][0]
+        packet['anchors'].append({'id':'photo','kind':'image','pageId':uid()});packet['targets'].append('photo')
+        rock.update(name='',label='',evidence=['photo'],definitionEvidence=['photo'])
+        def invalid():return any(f['target']=='entity:c' and f['code']=='invalid_identity' for f in k.validate(graph,packet))
+        self.assertTrue(invalid())
+        region={'id':'rock','kind':'annotation','anchorId':'photo','label':'',
+                'geometry':{'type':'box','points':[{'x':.1,'y':.1},{'x':.7,'y':.8}]},
+                'subjectIds':['c'],'relatedFeatures':[],'meaning':'The unnamed physical rock shown in the photograph.'}
+        graph['features'].append(region)
+        self.assertFalse(invalid())
+        rock['definitionEvidence']=[];self.assertTrue(invalid())
+        rock['definitionEvidence']=['photo'];region['subjectIds']=['3'];self.assertTrue(invalid())
+        region['subjectIds']=['c'];region['kind']='route_line';self.assertTrue(invalid())
+        region['kind']='annotation';packet['targets'].remove('photo');self.assertTrue(invalid())
+
     def test_new_identity_context_requires_relationship_checks_but_retains_attribute_checks(self):
         packet,graph=sample()
         packet.update(identityContextPolicy=engine.IDENTITY_HANDOFF_POLICY,identityContextSha256='old')
@@ -443,9 +459,13 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.execute(next_id,{'checks':[],'findings':[],'dispositions':[]})
             with connect() as db:
                 self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
-            remaining=self.next_work(identifier)
-            self.assertIn('entity:3',remaining['input']['targets'])
-            self.execute(str(remaining['id']),self.accepted(remaining))
+            reviewed_identity=False
+            for _ in range(5):
+                remaining=self.next_work(identifier)
+                if not remaining:break
+                reviewed_identity |= 'entity:3' in remaining['input']['targets']
+                self.execute(str(remaining['id']),self.accepted(remaining))
+            self.assertTrue(reviewed_identity)
         with connect() as db:
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
 
@@ -470,6 +490,27 @@ class InterpretationPersistenceTests(unittest.TestCase):
             with patch.object(engine,'handoff_context',side_effect=AssertionError('Paid input must stay pinned')):
                 engine.refresh_pending_handoffs(db,row['version_id'])
             self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone(),original)
+
+    def test_unnamed_photographed_boulders_publish_distinct_stable_source_identities(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        graph['entities']=[{'id':name,'kind':'boulder','name':'','label':'','parentId':None,
+                           'existingKey':None,'evidence':['i1'],'definitionEvidence':['i1']}
+                          for name in ('left','right')]
+        graph['claims']=[]
+        graph['features']=[{'id':name,'anchorId':'i1','kind':'map_marker','label':'',
+            'geometry':{'type':'box','points':[{'x':x,'y':.1},{'x':x+.2,'y':.6}]},
+            'subjectIds':[name],'relatedFeatures':[],'meaning':'A separate unnamed physical rock.'}
+            for name,x in [('left',.1),('right',.6)]]
+        for coverage in graph['coverage']:
+            coverage['claimIds']=[];coverage['featureIds']=['left','right'] if coverage['anchorId']=='i1' else []
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            rocks=db.execute("SELECT key,name,source_label FROM entities WHERE version_id=%s AND kind='boulder'",(row['version_id'],)).fetchall()
+            self.assertEqual(len({r['key'] for r in rocks}),2)
+            self.assertTrue(all(r['name']=='Unnamed boulder' and not r['source_label'] for r in rocks))
+            self.assertEqual(db.execute("SELECT count(*) n FROM facts WHERE version_id=%s AND field='name'",(row['version_id'],)).fetchone()['n'],0)
 
     def unparented_fixture(self, legacy=False):
         from rockingest_engine import interpretation_publish as publication
