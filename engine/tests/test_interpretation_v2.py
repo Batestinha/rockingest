@@ -48,6 +48,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(engine.ambiguous_identity_targets(graph,packet),[])
 
     def test_precise_identity_citations_renew_relationships_without_repeating_geometry(self):
+        self.assertEqual(k.identity_support({'key':'legacy'}),{'key':'legacy'})
         packet,graph=sample();graph['entities'][1]['existingKey']='known'
         packet['identities']=[{'key':'known','kind':'problem','name':'Alicate de Crimpar','label':'3',
                               'parent_key':None,'citation':{'pageId':'page','pageNumber':1}}]

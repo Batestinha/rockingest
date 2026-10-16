@@ -416,6 +416,7 @@ def identity_support(item):
     Precise identity locators enrich the relationship review through the
     identity-context fingerprint, not every attribute or line already checked.
     """
+    if 'citation' not in item:return item
     return {**item,'citation':{key:value for key,value in item['citation'].items()
             if key not in ('anchorId','sourceBlock','sourcePart')}}
 
