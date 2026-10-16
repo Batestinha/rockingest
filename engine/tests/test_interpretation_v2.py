@@ -309,7 +309,7 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def tearDown(self):
         with connect() as db: db.execute('UPDATE settings SET paused=false,interpretation_recipe=NULL WHERE id=1')
 
-    def fixture(self,with_topo=False,definition_policy=False):
+    def fixture(self,with_topo=False,definition_policy=False,dependency_policy=False):
         packet,graph=sample();version,source,unit=uid(),uid(),uid();page=packet['anchors'][0]['pageId']
         sha=blobs.put(packet['anchors'][0]['text'].encode());packet['anchors'][0]['sourceSha256']=sha
         if with_topo:
@@ -327,6 +327,8 @@ class InterpretationPersistenceTests(unittest.TestCase):
         if definition_policy:
             packet['definitionPolicy']=k.DEFINITION_POLICY
             for item in graph['entities']:item['definitionEvidence']=list(item['evidence'])
+        if dependency_policy:
+            packet['dependencyPolicy']=k.DEPENDENCY_POLICY
         with connect() as db:
             db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Fixture')",(source,source))
             db.execute("INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type,capture_closed) VALUES(%s,%s,1,%s,%s,'text/plain',true)",(version,source,sha,sha))
@@ -459,6 +461,11 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertLess(boxes[0]['y']+boxes[0]['height'],.21)
             self.assertEqual(first['citation'],before['citation'])
             self.assertEqual(first['factSha256'],before['fact_sha256'])
+            subject=next(s for s in views.workspace(db,source)['subjects'] if s['key']==grade['subject_key'])
+            identity_locations={f['key']:f['sourceLocations'] for f in subject['facts']
+                if f['field'] in ('name','source_label','parent')}
+            self.assertEqual(len(identity_locations),3)
+            self.assertTrue(all(value==first['sourceLocations'] for value in identity_locations.values()))
             # A newer, unverified candidate must not move this exact fact's
             # highlighting, even when it reuses the annotation identifier.
             moved=copy.deepcopy(graph)
@@ -469,7 +476,57 @@ class InterpretationPersistenceTests(unittest.TestCase):
                 VALUES(%s,%s,%s,%s,%s,'[]')''',(revision,identifier,row['revision_id'],next_work,blobs.put(canonical(moved))))
             db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s',(revision,identifier))
             self.assertEqual(displayed()['sourceLocations'],first['sourceLocations'])
+            subject=next(s for s in views.workspace(db,source)['subjects'] if s['key']==grade['subject_key'])
+            self.assertEqual({f['key']:f['sourceLocations'] for f in subject['facts']
+                if f['key'] in identity_locations},identity_locations)
             self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(grade['id'],)).fetchone(),before)
+
+    def test_entity_locations_wait_for_verified_entry_without_rewriting_identity_facts(self):
+        from rockingest_engine.interpretation_locations import publication_contexts,focus_citation
+        identifier,work,packet,graph=self.fixture(with_topo=True,definition_policy=True,dependency_policy=True)
+        entry=dict(id='entry',kind='annotation',anchorId='i1',label='Printed entry',
+            geometry=dict(type='box',points=[dict(x=.5,y=.7),dict(x=.9,y=.8)]),
+            subjectIds=['3'],relatedFeatures=[],meaning='The printed climb entry.')
+        graph['features'].append(entry)
+        graph['claims'][0].update(featureId='entry',evidence=['t1'])
+        self.execute(work,k.bind_coverage(graph,packet))
+        review=self.next_work(identifier);assessment=self.accepted(review)
+        for check in assessment['checks']:
+            if check['target'] in ('feature:entry','claim:grade3','coverage:i1','coverage:t1'):
+                check['status']='rejected'
+        assessment['findings']=[{'target':'feature:entry','property':'geometry','code':'wrong_entry',
+            'evidence':['i1'],'reason':'The box is on another entry.','resolution':'Bind the printed entry above.'}]
+        self.execute(str(review['id']),assessment)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            def facts():
+                return db.execute('SELECT * FROM facts WHERE version_id=%s AND NOT superseded',
+                    (row['version_id'],)).fetchall()
+            original={str(f['id']):copy.deepcopy(f) for f in facts() if f['subject_kind']=='problem'}
+            self.assertEqual({f['field'] for f in original.values()},{'name','source_label','parent'})
+            contexts=publication_contexts(db,facts())
+            self.assertTrue(all(contexts[key]['feature'] is None for key in original))
+        repair=self.next_work(identifier)
+        fixed={**entry,'geometry':dict(type='box',points=[dict(x=.5,y=.1),dict(x=.9,y=.2)])}
+        delta={'baseRevision':repair['input']['revisionId'],
+            **{'upsert'+key.title():[] for key in k.COLLECTIONS},
+            **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        delta['upsertFeatures']=[fixed]
+        self.execute(str(repair['id']),delta)
+        with connect() as db:
+            contexts=publication_contexts(db,facts())
+            self.assertTrue(all(contexts[key]['feature'] is None for key in original))
+        review=self.next_work(identifier)
+        dispositions=[{'id':f['id'],'status':'resolved','reason':'Entry correctly bound.'}
+                      for f in review['input']['findings']]
+        self.execute(str(review['id']),self.accepted(review,dispositions))
+        with connect() as db:
+            contexts=publication_contexts(db,facts())
+            for key,fact in original.items():
+                self.assertEqual(contexts[key]['feature']['geometry'],fixed['geometry'])
+                focused=focus_citation(fact['citation'],contexts[key])
+                self.assertEqual(focused['locator']['region'],k.geometry_bounds(fixed['geometry']))
+                self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(key,)).fetchone(),fact)
 
     def test_claim_recheck_is_idempotent_and_cannot_reuse_missing_review_checks(self):
         identifier,work,packet,graph=self.fixture(with_topo=True)
