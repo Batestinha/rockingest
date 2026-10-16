@@ -88,11 +88,15 @@ def openai_subscription(
     with disposable_codex_directory(prefix="codex-runtime-review-") as isolated_root, \
          disposable_codex_directory(prefix="codex-image-scratch-") as scratch:
         isolated_root.chmod(0o711)
-        prepare_codex_workspace(scratch, child, writable=True)
+        artifact_path=None;artifact_body=None;artifact_hash=None
+        if artifact_output and output_schema is not None:
+            from . import native_artifact
+            artifact_path=native_artifact.prepare_workspace(scratch,child)
+        else:
+            prepare_codex_workspace(scratch, child, writable=True)
         runtime_root = isolated_root / "runtime"
         child_environment = stage_codex_home(child, runtime_root, canonical_auth_path=Path(credential_file))
         output_path = create_child_handoff_file(isolated_root, child)
-        artifact_path=None;artifact_body=None;artifact_hash=None
         def checkpoint_artifact():
             nonlocal artifact_body,artifact_hash
             if artifact_path is None:return
@@ -108,7 +112,6 @@ def openai_subscription(
         if artifact_output and output_schema is not None:
             from . import native_artifact,inference_capture
             from .db import canonical
-            artifact_path=create_child_handoff_file(scratch,child,prefix='task-result-',suffix='.json')
             native_schema=isolated_root/'receipt-schema.json'
             native_schema.write_bytes(canonical(native_artifact.RECEIPT_SCHEMA));native_schema.chmod(0o444)
             prompt+=f'''\nSTRUCTURED OUTPUT HANDOFF:

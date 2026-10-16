@@ -27,6 +27,21 @@ class NativeArtifactTests(unittest.TestCase):
         self.assertLess(len(receipt),100)
         self.assertEqual(artifact.validate_receipt(receipt,snapshot).encode(),body)
 
+    def test_hardened_controller_prepares_file_before_child_ownership_transfer(self):
+        import subprocess,sys
+        from climbing_ingest_worker.codex_environment import (
+            codex_child_process_config,codex_popen_kwargs,reclaim_codex_tree)
+        child=codex_child_process_config()
+        parent=Path(self.temp.name);parent.chmod(0o711)
+        workspace=parent/'scratch';workspace.mkdir(mode=0o700)
+        self.addCleanup(reclaim_codex_tree,workspace)
+        result=artifact.prepare_workspace(workspace,child)
+        self.assertEqual(result.stat().st_uid,child.uid)
+        subprocess.run([sys.executable,'-c',
+            'from pathlib import Path; import sys; Path(sys.argv[1]).write_text(\'{"checked":true}\')',
+            str(result)],cwd=workspace,check=True,**codex_popen_kwargs(child))
+        self.assertEqual(artifact.snapshot(result,child),b'{"checked":true}')
+
     def test_interrupted_write_is_not_a_complete_checkpoint(self):
         self.assertIsNone(artifact.snapshot(self.path,self.child))
         self.write(b'{"features":[')

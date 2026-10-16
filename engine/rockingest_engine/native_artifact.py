@@ -14,6 +14,16 @@ RECEIPT_SCHEMA = {'type':'object','properties':{
     'required':['sha256'],'additionalProperties':False}
 
 
+def prepare_workspace(workspace, child):
+    from climbing_ingest_worker.codex_environment import prepare_codex_workspace
+    path=workspace/'task-result.json'
+    # Create the file while the controller owns the directory. Once handed to
+    # the child, the controller has read/search capability, not write override.
+    path.touch(mode=0o600,exist_ok=False)
+    prepare_codex_workspace(workspace,child,writable=True)
+    return path
+
+
 def snapshot(path, child):
     """Read only this designated child-owned file, never a model-supplied path.
 
