@@ -27,6 +27,16 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_new_identity_context_requires_relationship_checks_but_retains_attribute_checks(self):
+        packet,graph=sample()
+        packet.update(identityContextPolicy=engine.IDENTITY_HANDOFF_POLICY,identityContextSha256='old')
+        before=k.dependencies(graph,packet)
+        packet['identityContextSha256']='new'
+        after=k.dependencies(graph,packet)
+        self.assertNotEqual(before['entity:3'],after['entity:3'])
+        self.assertNotEqual(before['coverage:t1'],after['coverage:t1'])
+        self.assertEqual(before['claim:grade3'],after['claim:grade3'])
+
     def test_attribute_target_is_an_entity_reference_never_an_evidence_anchor(self):
         packet,graph=sample();claim=graph['claims'][0]
         for field in ('grade','description','source_attribute'):
@@ -378,6 +388,87 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def next_work(self,identifier):
         with connect() as db:
             return db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY ordinal LIMIT 1",(identifier,)).fetchone()
+
+    def test_queued_image_receives_catalogue_identities_published_after_admission(self):
+        identifier,work,packet,graph=self.fixture()
+        with connect() as db:
+            first=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            image=uid()
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,'later-image',%s,%s,2)''',
+                (image,first['version_id'],first['evidence_blob'],Jsonb(first['page_ids'])))
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(image,)).fetchone()
+            pending=engine.work(db,row,'understand',packet)
+            original=db.execute('SELECT * FROM units WHERE id=%s',(pending,)).fetchone()
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            saved_checks=db.execute('SELECT * FROM interpretation_checks ORDER BY target,dependency_sha256').fetchall()
+            engine.refresh_pending_handoffs(db,first['version_id'])
+            old=db.execute('SELECT * FROM units WHERE id=%s',(pending,)).fetchone()
+            self.assertEqual(old['input'],original['input'])
+            self.assertFalse(old['receipt']['acceptedCoverage'])
+            replacement=db.execute('SELECT * FROM units WHERE id=%s',(old['receipt']['replacedByIdentityHandoff'],)).fetchone()
+            enriched=json.loads(blobs.read(replacement['input']['evidenceBlob']))
+            self.assertIn('Alicate de Crimpar',{e['name'] for e in enriched['identities']})
+            self.assertEqual(enriched['anchors'],packet['anchors'])
+            self.assertIsNone(db.execute('SELECT revision_id FROM interpretation_units WHERE id=%s',(image,)).fetchone()['revision_id'])
+            engine.refresh_pending_handoffs(db,first['version_id'])
+            self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(image,)).fetchone()['n'],1)
+            self.assertEqual(db.execute('SELECT * FROM interpretation_checks ORDER BY target,dependency_sha256').fetchall(),saved_checks)
+
+    def test_new_identity_checks_cannot_be_skipped_by_old_accepted_receipts(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            pinned=json.loads(blobs.read(row['evidence_blob']))
+            before,_=engine.check_status(db,row,graph,pinned)
+            # Another source unit became available between native stages.
+            candidate={'key':uid(),'kind':'problem','name':'Alicate de Crimpar','label':'3',
+                       'parent_key':None,'citation':{'pageId':packet['anchors'][0]['pageId'],'pageNumber':1}}
+            with patch.object(engine,'identities',return_value=[candidate]):
+                next_id=engine.work(db,row,'review_interpretation',pinned,targets=[],cycle='new-catalogue')
+            db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s",(identifier,))
+            queued=db.execute('SELECT * FROM units WHERE id=%s',(next_id,)).fetchone()
+            enriched=json.loads(blobs.read(queued['input']['evidenceBlob']))
+            after,status=engine.check_status(db,row,graph,enriched)
+            self.assertIn('entity:3',queued['input']['targets'])
+            self.assertNotIn('entity:3',status)
+            self.assertEqual(before['feature:a'],after['feature:a'])
+            self.assertEqual(status['feature:a'],'accepted')
+            self.assertEqual(before['claim:grade3'],after['claim:grade3'])
+        self.execute(next_id,{'checks':[],'findings':[],'dispositions':[]})
+        with connect() as db:
+            self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+        remaining=self.next_work(identifier)
+        self.assertIn('entity:3',remaining['input']['targets'])
+        self.execute(str(remaining['id']),self.accepted(remaining))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+
+    def test_own_publication_does_not_invalidate_its_identity_context(self):
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            pinned=json.loads(blobs.read(row['evidence_blob']))
+            self.assertEqual(engine.handoff_context(db,row,pinned),pinned)
+
+    def test_paid_queued_attempt_retains_its_exact_context_on_refresh(self):
+        identifier,work,packet,graph=self.fixture()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            original=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+            db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state)
+                VALUES(%s,%s,1,'topo_extraction',%s,'fixture','fixture',1,'{}','fixture','failed')''',
+                (uid(),work,uid()))
+            with patch.object(engine,'handoff_context',side_effect=AssertionError('Paid input must stay pinned')):
+                engine.refresh_pending_handoffs(db,row['version_id'])
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone(),original)
 
     def unparented_fixture(self, legacy=False):
         from rockingest_engine import interpretation_publish as publication

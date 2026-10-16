@@ -16,6 +16,7 @@ from .semantics import obj, STRING
 
 KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation')
 LEGACY=('extract','verify','correct')
+IDENTITY_HANDOFF_POLICY='current-source-identities-v1'
 DIAGNOSIS=obj({'reason':STRING,'instructions':STRING,
     'steps':{'type':'array','items':obj({'targets':k.STRINGS,'evidence':k.STRINGS,'instructions':STRING})}})
 
@@ -70,6 +71,10 @@ Use existingKey only when the source proves the same identity, never merely beca
 accepted it. Source identity context and reused drafts are fallible candidates, not ground truth.
 Retain a known key for the same physical subject when correcting its earlier kind or parent. Identity
 reuse does not freeze those attributes; every corrected relationship receives an independent check.
+Match numbered image features to accompanying catalogue records when the original source establishes
+the correspondence. Reuse that climb's supported identity; a photograph printing only its number does
+not create a separate unnamed climb. Available identities are refreshed between stages, so check newly
+available matches against the source even when an earlier draft lacked the catalogue's identities.
 An unknown printed grade has value null, uncertain true, and the printed placeholder in its note;
 do not put a question mark or another placeholder in the grade value. Preserve rating symbols literally.
 Only target anchors add claims. Other anchors are read-only context for relationships and identities.
@@ -142,6 +147,16 @@ def findings(db, identifier):
 
 
 def work(db, row, kind, packet, **extra):
+    if kind!='format_interpretation':
+        original=packet
+        packet=handoff_context(db,row,packet)
+        if kind=='review_interpretation' and packet!=original:
+            graph=graph_for(db,row);deps,checks=check_status(db,row,graph,packet)
+            renewed={t for t in deps if t.startswith(('entity:','coverage:')) and checks.get(t)!='accepted'}
+            extra['targets']=sorted(set(extra.get('targets',[]))|renewed)
+        if packet!=original:
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+                       (blobs.put(canonical(packet)),row['id']))
     data={'recipe':k.RECIPE,'interpretationId':str(row['id']),'rootId':str(row['id']),
           'lane':'advance' if kind=='understand' else 'recovery',
           'evidenceBlob':blobs.put(canonical(packet)),'revisionId':str(row['revision_id']) if row.get('revision_id') else None,
@@ -211,6 +226,60 @@ def resolve_existing_references(db, version_id, packet, graph):
     return {**packet,'identities':list(known.values())}
 
 
+def handoff_context(db, row, packet):
+    """Pin current source identities for the next call, never rewrite a paid call.
+
+    A unit's own projections are not new independent identity evidence. Excluding
+    them prevents each partial publication from invalidating its own next review.
+    Explicit existing keys remain available for their normal source-based check.
+    """
+    current={i['key']:i for i in identities(db,row['version_id'],packet)}
+    own_only={r['key'] for r in db.execute('''SELECT DISTINCT f.subject_key AS key
+        FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+        WHERE p.interpretation_id=%s AND NOT f.superseded AND NOT f.removed
+        AND NOT EXISTS(SELECT 1 FROM facts other JOIN interpretation_publications op ON op.fact_id=other.id
+            WHERE other.version_id=%s AND other.subject_key=f.subject_key AND NOT other.superseded
+            AND NOT other.removed AND op.interpretation_id<>%s)''',
+        (row['id'],row['version_id'],row['id'])).fetchall()}
+    current={key:item for key,item in current.items() if key not in own_only}
+    graph=graph_for(db,row)
+    needed={e['existingKey'] for e in graph['entities'] if e['existingKey']} - current.keys()
+    if needed:
+        retained=resolve_existing_references(db,row['version_id'],{'identities':list(current.values())},graph)
+        current={i['key']:i for i in retained['identities']}
+    selected=[current[key] for key in sorted(current)]
+    return {**packet,'identities':selected,'identityContextPolicy':IDENTITY_HANDOFF_POLICY,
+            'identityContextSha256':digest(selected)}
+
+
+def refresh_pending_handoffs(db, version_id):
+    """Replace stale unstarted work with a fresh immutable input and receipt.
+
+    Native attempts, including failures awaiting replay, keep their exact input.
+    Completed interpretations are unaffected by this queue maintenance.
+    """
+    pending=db.execute('''SELECT u.* FROM units u WHERE u.version_id=%s AND u.receipt IS NULL
+        AND u.kind=ANY(%s) AND u.kind<>'format_interpretation'
+        AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)
+        ORDER BY u.ordinal FOR UPDATE''',(version_id,list(KINDS))).fetchall()
+    for unit in pending:
+        row,packet,_=request_context(db,unit)
+        if str(row['revision_id'])!=str(unit['input']['revisionId']):continue
+        refreshed=handoff_context(db,row,packet)
+        if refreshed==packet:continue
+        extra={key:value for key,value in unit['input'].items() if key not in
+               ('recipe','interpretationId','rootId','evidenceBlob','revisionId','strategy')}
+        replacement=work(db,row,unit['kind'],packet,**extra)
+        db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+            WHERE id=%s''',(Jsonb({'replacedByIdentityHandoff':str(replacement),
+                'policy':IDENTITY_HANDOFF_POLICY,'acceptedCoverage':False}),unit['id']))
+        audit(db,None,'interpretation.identity_handoff',row['id'],
+              {'previousWorkId':str(unit['id']),'workId':str(replacement),
+               'previousEvidenceBlob':unit['input']['evidenceBlob'],
+               'evidenceBlob':blobs.put(canonical(refreshed)),
+               'candidateChanged':False,'nativeChecksChanged':False})
+
+
 def prior_work(db, row, packet):
     """Reuse paid work as candidate context, keeping its immutable provenance."""
     pages=set(row['page_ids'])|{a['pageId'] for a in packet['anchors'] if a['id'] in packet['targets']}
@@ -265,6 +334,7 @@ def prepare(db, version):
     refresh_contract(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
+    refresh_pending_handoffs(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL''',
         (Jsonb({'replacedByRecipe':k.RECIPE,'meaning':'Work replaced by source interpretation manifest; not accepted coverage.'}),version['id'],list(LEGACY)))

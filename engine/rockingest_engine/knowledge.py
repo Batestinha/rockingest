@@ -400,7 +400,7 @@ def salvage_review(value):
 def dependencies(graph, bundle):
     """A check depends on the source and transitive physical/feature relations."""
     if bundle.get('dependencyPolicy') == DEPENDENCY_POLICY:
-        return support_dependencies(graph,bundle)
+        return identity_dependencies(support_dependencies(graph,bundle),bundle)
     index = index_graph(graph)
     anchors = {a['id']:a for a in bundle['anchors']}
     identities = {e['key']:e for e in bundle.get('identities',[])}
@@ -448,7 +448,16 @@ def dependencies(graph, bundle):
             'evidence':{key:anchors.get(key) for key in sorted(refs)},
             'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
                         if item and item.get('existingKey')}})
-    return result
+    return identity_dependencies(result,bundle)
+
+
+def identity_dependencies(dependencies,bundle):
+    """New identity context needs relationship review, not fresh geometry work."""
+    if bundle.get('identityContextPolicy')!='current-source-identities-v1':return dependencies
+    return {target:digest({'identityContextPolicy':bundle['identityContextPolicy'],
+                'identityContextSha256':bundle['identityContextSha256'],'dependency':value})
+            if target.startswith(('entity:','coverage:')) else value
+            for target,value in dependencies.items()}
 
 
 def support_dependencies(graph,bundle):
@@ -466,6 +475,7 @@ def support_dependencies(graph,bundle):
     index=index_graph(graph);anchors={a['id']:a for a in bundle['anchors']}
     identities={e['key']:e for e in bundle.get('identities',[])}
     legacy={**bundle};legacy.pop('dependencyPolicy',None)
+    legacy.pop('identityContextPolicy',None);legacy.pop('identityContextSha256',None)
     complete_dependencies=dependencies(graph,legacy)
     result={}
     for target in complete_dependencies:
