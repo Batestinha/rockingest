@@ -3,8 +3,9 @@ from .db import enqueue
 from .interpretation import KINDS
 
 
-def choose(candidates, costs):
+def choose(candidates, costs, last_served=None):
     if not candidates: return None
+    last_served=last_served or {}
     # Equal entitlement for new coverage and recovery; an empty lane lends its
     # allocation. Charge actual active seconds, not queue entries or descendants.
     lanes={c['input'].get('lane','recovery') for c in candidates}
@@ -13,9 +14,13 @@ def choose(candidates, costs):
     def score(candidate):
         source=str(candidate['version_id']);root=candidate['input']['rootId']
         source_time=sum(v for (s,r,l),v in costs.items() if s==source)
-        root_time=sum(v for (s,r,l),v in costs.items() if s==source and r==root)
+        # Lifetime root cost is not queue priority: a stream of cheaper new
+        # repairs would indefinitely postpone an older, expensive review.
+        # Rotate roots by their last actual execution, retaining that position
+        # when a queued input is replaced with fresher identity context.
+        turn=last_served.get((source,root),float(candidate.get('root_activated_seconds') or 0))
         # Finish the independent first review before more first-pass drafts.
-        return source_time,root_time,candidate['kind']=='understand',candidate['ordinal']
+        return source_time,turn,candidate['kind']=='understand',candidate['ordinal']
     return min(eligible,key=score)
 
 
@@ -26,18 +31,23 @@ def schedule(db):
     # successor. DBOS owns execution and its global concurrency limit.
     if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
         WHERE u.receipt IS NULL AND w.queue_name='extract' AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''').fetchone(): return
-    candidates=db.execute('''SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
+    candidates=db.execute('''SELECT u.*,extract(epoch FROM i.activated_at) AS root_activated_seconds
+        FROM units u JOIN interpretation_units i ON i.id::text=u.input->>'rootId'
+        JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
         AND u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL ORDER BY u.ordinal
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
-    costs={}
+    costs={};last_served={}
     for row in db.execute('''SELECT s.version_id,u.input->>'rootId' AS root,u.input->>'lane' AS lane,
         sum(greatest(0,extract(epoch FROM (coalesce(s.finished_at,
-            CASE WHEN s.heartbeat_at>now()-interval '15 seconds' THEN now() ELSE s.heartbeat_at END)-s.started_at)))) AS seconds
+            CASE WHEN s.heartbeat_at>now()-interval '15 seconds' THEN now() ELSE s.heartbeat_at END)-s.started_at)))) AS seconds,
+        max(extract(epoch FROM s.started_at)) AS last_started_seconds
         FROM execution_spans s JOIN units u ON u.id=s.unit_id WHERE u.kind=ANY(%s)
         GROUP BY s.version_id,u.input->>'rootId',u.input->>'lane' ''',(list(KINDS),)).fetchall():
-        costs[(str(row['version_id']),row['root'],row['lane'] or 'recovery')]=float(row['seconds'])
-    selected=choose(candidates,costs)
+        root=(str(row['version_id']),row['root'])
+        costs[(*root,row['lane'] or 'recovery')]=float(row['seconds'])
+        last_served[root]=max(last_served.get(root,0),float(row['last_started_seconds']))
+    selected=choose(candidates,costs,last_served)
     if selected:
         key=f"unit:{selected['id']}:{selected['attempt']}"
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,selected['id']))

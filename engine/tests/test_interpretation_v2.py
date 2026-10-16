@@ -342,6 +342,49 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(choose([a,b,c],{('a','a1','recovery'):120,('a','a2','advance'):60}),c)
         self.assertEqual(choose([a],{('a','a1','recovery'):120}),a)
 
+    def test_waiting_review_cannot_be_overtaken_by_new_cheaper_repairs(self):
+        waiting={'version_id':'source','kind':'review_interpretation','ordinal':1,
+                 'input':{'rootId':'old','lane':'recovery'},'root_activated_seconds':1}
+        fresh={'version_id':'source','kind':'repair_interpretation','ordinal':2,
+               'input':{'rootId':'new','lane':'recovery'},'root_activated_seconds':20}
+        costs={('source','old','recovery'):468,('source','new','recovery'):30}
+        served={('source','old'):10,('source','new'):20}
+        self.assertEqual(choose([fresh,waiting],costs,served),waiting)
+        # A replaced immutable input keeps the original root's queue position.
+        waiting['ordinal']=100
+        self.assertEqual(choose([fresh,waiting],costs,served),waiting)
+        # After its turn, its continuation goes behind the other waiting root.
+        served[('source','old')]=30
+        self.assertEqual(choose([waiting,fresh],costs,served),fresh)
+
+    def test_new_roots_do_not_jump_a_waiting_turn_or_override_lane_allocation(self):
+        waiting={'version_id':'source','kind':'review_interpretation','ordinal':1,
+                 'input':{'rootId':'old','lane':'recovery'},'root_activated_seconds':1}
+        fresh={'version_id':'source','kind':'understand','ordinal':2,
+               'input':{'rootId':'new','lane':'advance'},'root_activated_seconds':20}
+        costs={('source','old','recovery'):468,('source','old','advance'):600}
+        served={('source','old'):10}
+        self.assertEqual(choose([fresh,waiting],costs,served),waiting)
+        costs[('source','old','recovery')]=700
+        self.assertEqual(choose([waiting,fresh],costs,served),fresh)
+        fresh['input']['lane']='recovery'
+        self.assertEqual(choose([fresh,waiting],costs,served),waiting)
+
+    def test_recovery_roots_each_receive_a_turn_despite_continued_new_arrivals(self):
+        def item(root,ordinal):
+            return {'version_id':'source','kind':'repair_interpretation','ordinal':ordinal,
+                    'input':{'rootId':root,'lane':'recovery'},'root_activated_seconds':ordinal}
+        pending=[item('expensive',1),item('short',2)]
+        costs={('source','expensive','recovery'):10000,('source','short','recovery'):1}
+        served={('source','expensive'):1,('source','short'):2};turns=[]
+        for now in range(3,9):
+            pending.append(item('arrival-'+str(now),now))
+            selected=choose(pending,costs,served);root=selected['input']['rootId'];turns.append(root)
+            served[('source',root)]=now+.5
+            costs[('source',root,'recovery')]=costs.get(('source',root,'recovery'),0)+1
+        self.assertEqual(turns[:3],['expensive','short','arrival-3'])
+        self.assertIn('expensive',turns[3:])
+
 
 class InterpretationPersistenceTests(unittest.TestCase):
     @classmethod
