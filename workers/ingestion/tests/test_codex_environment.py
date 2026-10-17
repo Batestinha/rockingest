@@ -154,6 +154,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
         self.assertIn("--strict-config", args)
         self.assertIn("--json", args)
         self.assertIn('forced_login_method="chatgpt"', args)
+        self.assertIn('allow_login_shell=false', args)
+        self.assertIn('features.shell_snapshot=false', args)
         self.assertFalse(any("model_provider" in value for value in args))
         self.assertFalse(any("API_KEY" in value for value in args))
         self.assertIn(f'default_permissions="{CODEX_REVIEW_PERMISSION_PROFILE}"', args)

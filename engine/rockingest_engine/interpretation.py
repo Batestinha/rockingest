@@ -635,8 +635,10 @@ Do not silently drop a reading or assume the newest source is authoritative. Ret
         response={'provider':{'attemptId':error.attempt_id,'parseSuccess':False}}
     if response_kind=='understand':
         graph=k.bind_coverage(k.salvage(output),packet)
-        with connect() as db:packet=resolve_existing_references(db,row['version_id'],packet,graph)
         raw_blob=raw_blob or blobs.put(canonical(output))
+        if not any(graph.values()):
+            return {'unusableDraft':True,'rawResponseBlob':raw_blob,'provider':response['provider']}
+        with connect() as db:packet=resolve_existing_references(db,row['version_id'],packet,graph)
         return {'graph':graph,'responseBlob':raw_blob,'provider':response['provider'],
                 'validation':k.validate(graph,packet),'salvaged':graph!=output,'contextBlob':blobs.put(canonical(packet))}
     if response_kind=='repair_interpretation':
@@ -644,6 +646,9 @@ Do not silently drop a reading or assume the newest source is authoritative. Ret
         except (ValueError,KeyError,TypeError,jsonschema.ValidationError):
             return {'formatFailure':True,'rawResponseBlob':blobs.put(canonical(output)),
                     'responseSchema':k.PATCH_SCHEMA,'responseKind':response_kind,'provider':response['provider']}
+        if not any(updated.values()):
+            return {'unusableDraft':True,'rawResponseBlob':blobs.put(canonical(output)),
+                    'provider':response['provider']}
         with connect() as db:packet=resolve_existing_references(db,row['version_id'],packet,updated)
         return {'graph':updated,'responseBlob':blobs.put(canonical(output)),
                 'provider':response['provider'],'validation':k.validate(updated,packet),'patch':output,
@@ -653,6 +658,8 @@ Do not silently drop a reading or assume the newest source is authoritative. Ret
         if retained['checks'] or retained['findings'] or retained['dispositions']:
             return {'assessment':retained,'responseBlob':raw_blob or blobs.put(canonical(output)),
                     'provider':response['provider'],'salvaged':retained!=output}
+        return {'formatFailure':True,'rawResponseBlob':raw_blob or blobs.put(canonical(output)),
+                'responseSchema':k.REVIEW_SCHEMA,'responseKind':response_kind,'provider':response['provider']}
     try: jsonschema.validate(output,k.REVIEW_SCHEMA if response_kind=='review_interpretation' else DIAGNOSIS)
     except jsonschema.ValidationError:
         return {'formatFailure':True,'rawResponseBlob':blobs.put(canonical(output)),
@@ -802,6 +809,28 @@ def commit(db,unit,version,result):
         raise ValueError('interpretation_commit_stale_revision')
     before_deps,before_checks=check_status(db,row,previous,packet)
     before_findings=findings(db,row['id'])
+    if result.get('unusableDraft'):
+        # A placeholder or wholly unusable partial artifact is a technical
+        # interruption, not a draft for semantic review. Preserve paid bytes
+        # and ask the native recovery agent to plan coherent extraction.
+        if not row['revision_id']:
+            revision=stable_id(row['id'],unit['id'],'unusable-draft')
+            db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+                (revision,row['id'],unit['id'],blobs.put(canonical(previous)),Jsonb(k.validate(previous,packet))))
+            db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s',(revision,row['id']))
+            row={**row,'revision_id':revision}
+        issue=k.finding('graph','record','unusable_native_draft',
+            'The native artifact contains no schema-valid records or source coverage. No extraction is available to review.',
+            packet['targets'],'Recover any useful retained response content and extract coherent original-source groups. Repair technical execution failures; do not classify missing work as source ambiguity.')
+        save_findings(db,row,row['revision_id'],[issue],'technical')
+        work(db,row,'diagnose_interpretation',packet,findings=findings(db,row['id']),
+             rawResponseBlob=result['rawResponseBlob'],cycle=str(unit['id']))
+        db.execute("UPDATE interpretation_units SET state='diagnosing',completed_at=NULL WHERE id=%s",(row['id'],))
+        audit(db,None,'interpretation.unusable_draft_replanned',row['id'],
+              {'workId':str(unit['id']),'rawResponseBlob':result['rawResponseBlob'],
+               'semanticReviewQueued':False,'acceptedCoverage':False})
+        return
     if result.get('formatFailure'):
         failures=data.get('formatFailures',0)+1
         if failures>=2 and row['revision_id']:

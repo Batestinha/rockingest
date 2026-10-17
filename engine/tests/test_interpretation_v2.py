@@ -1416,6 +1416,70 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s',(row['version_id'],)).fetchone()['n'],0)
         self.assertEqual(self.next_work(identifier)['kind'],'diagnose_interpretation')
 
+    def test_empty_native_artifact_requests_diagnosis_without_semantic_review_or_extraction_credit(self):
+        from rockingest_engine.interpretation_views import page_status
+        identifier,work,packet,graph=self.fixture()
+        result=self.execute(work,{})
+        self.assertTrue(result['unusableDraft'])
+        self.assertEqual(blobs.read(result['rawResponseBlob']),b'{}')
+        diagnostic=self.next_work(identifier)
+        self.assertEqual(diagnostic['kind'],'diagnose_interpretation')
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(engine.graph_for(db,row),k.empty_graph())
+            self.assertFalse(page_status(db,row['version_id'])[0]['extracted'])
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND kind='review_interpretation'",(identifier,)).fetchone())
+            self.assertEqual(len(engine.findings(db,identifier)),1)
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s',(row['version_id'],)).fetchone()['n'],0)
+        diagnosis={'reason':'The retained artifact contains no graph records.',
+            'instructions':'Read the original source and produce its supported records.',
+            'steps':[{'targets':['coverage:t1'],'evidence':['t1'],
+                      'instructions':'Extract the physical boulder, climb, relationship and printed grade.'}]}
+        self.execute(str(diagnostic['id']),diagnosis)
+        repair=self.next_work(identifier)
+        self.assertEqual(repair['kind'],'repair_interpretation')
+        delta={'baseRevision':repair['input']['revisionId'],
+               **{'upsert'+key.title():graph[key] for key in k.COLLECTIONS},
+               **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        self.execute(str(repair['id']),delta)
+        review=self.next_work(identifier)
+        self.assertEqual(review['kind'],'review_interpretation')
+        dispositions=[{'id':f['id'],'status':'resolved','reason':'Source extraction is now present and independently checked.'} for f in review['input']['findings']]
+        self.execute(str(review['id']),self.accepted(review,dispositions))
+        with connect() as db:
+            self.assertTrue(page_status(db,row['version_id'])[0]['extracted'])
+            self.assertTrue(page_status(db,row['version_id'])[0]['checked'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',
+                                        (row['version_id'],)).fetchone()['n'],0)
+
+    def test_non_factual_native_coverage_is_a_real_draft_and_still_requires_review(self):
+        identifier,work,packet,_=self.fixture()
+        graph=k.empty_graph();graph['coverage']=[{'anchorId':'t1','classification':'non_factual',
+            'claimIds':[],'featureIds':[],'reason':'Synthetic editorial-only fixture classification.'}]
+        result=self.execute(work,graph)
+        self.assertNotIn('unusableDraft',result)
+        self.assertEqual(self.next_work(identifier)['kind'],'review_interpretation')
+
+    def test_partial_empty_native_checkpoint_is_not_interpreted_as_source_coverage(self):
+        identifier,work,_,_=self.fixture()
+        with connect() as db:unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+        failure=RuntimeError('agent_incomplete_output');failure.raw_output='{}\n';failure.attempt_id=uid()
+        with patch('rockingest_engine.provider.invoke',side_effect=failure):
+            result=engine.perform(unit,{'configuration':{}})
+        self.assertTrue(result['unusableDraft'])
+        self.assertEqual(blobs.read(result['rawResponseBlob']),b'{}\n')
+        self.assertNotIn('graph',result)
+
+    def test_empty_native_review_enters_bounded_recovery_without_becoming_a_check(self):
+        identifier,work,_,graph=self.fixture();self.execute(work,graph)
+        for _ in range(2):
+            review=self.next_work(identifier)
+            result=self.execute(str(review['id']),{'checks':[],'findings':[],'dispositions':[]})
+            self.assertTrue(result['formatFailure'])
+        self.assertEqual(self.next_work(identifier)['kind'],'diagnose_interpretation')
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) n FROM interpretation_checks WHERE interpretation_id=%s',(identifier,)).fetchone()['n'],0)
+
     def test_review_capacity_failure_reduces_checks_and_keeps_the_candidate(self):
         identifier,work,_,graph=self.fixture();self.execute(work,graph)
         review=self.next_work(identifier)

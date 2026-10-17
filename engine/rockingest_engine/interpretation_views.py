@@ -15,17 +15,20 @@ def page_status(db,version_id,page_ids=None):
     from .web_languages import review_pages
     selected=review_pages(db,version_id)
     if selected is not None: pages=[p for p in pages if str(p['id']) in selected]
-    units=db.execute('''SELECT i.*,count(u.id) FILTER(WHERE u.receipt IS NULL AND u.error_code IS NOT NULL) AS errors,
+    from .knowledge import empty_graph
+    empty_sha=digest(empty_graph())
+    units=db.execute('''SELECT i.*,r.graph_blob AS candidate_graph_blob,count(u.id) FILTER(WHERE u.receipt IS NULL AND u.error_code IS NOT NULL) AS errors,
         min(u.retry_at) FILTER(WHERE u.receipt IS NULL) AS retry_at FROM interpretation_units i
+        LEFT JOIN interpretation_revisions r ON r.id=i.revision_id
         LEFT JOIN units u ON u.input->>'interpretationId'=i.id::text WHERE i.version_id=%s AND i.state<>'excluded'
-        AND (%s::text[] IS NULL OR i.page_ids ?| %s::text[]) GROUP BY i.id''',(version_id,page_ids,page_ids)).fetchall()
+        AND (%s::text[] IS NULL OR i.page_ids ?| %s::text[]) GROUP BY i.id,r.graph_blob''',(version_id,page_ids,page_ids)).fetchall()
     grouped={str(p['id']):[] for p in pages}
     for unit in units:
         for page in unit['page_ids']:
             if page in grouped: grouped[page].append(unit)
     return [{'id':p['id'],'pending':sum(u['state']!='complete' for u in grouped[str(p['id'])]) or int(not grouped[str(p['id'])]),
-        'extracting':sum(u['revision_id'] is None for u in grouped[str(p['id'])]) or int(not grouped[str(p['id'])]),
-        'extracted':bool(grouped[str(p['id'])]) and all(u['revision_id'] is not None for u in grouped[str(p['id'])]),
+        'extracting':sum(not u['candidate_graph_blob'] or u['candidate_graph_blob']==empty_sha for u in grouped[str(p['id'])]) or int(not grouped[str(p['id'])]),
+        'extracted':bool(grouped[str(p['id'])]) and all(u['candidate_graph_blob'] and u['candidate_graph_blob']!=empty_sha for u in grouped[str(p['id'])]),
         'repairing':sum(u['state'] in ('repairing','diagnosing') for u in grouped[str(p['id'])]),
         'verifying':sum(u['state']=='verifying' for u in grouped[str(p['id'])]),
         'issues':sum(u['errors'] for u in grouped[str(p['id'])]),

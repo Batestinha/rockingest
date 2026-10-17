@@ -29,6 +29,12 @@ to determine whether it communicates factual information. An overlay is a diagno
 never source evidence and never a reason to accept it.
 '''
 
+SHELL_EXECUTION_POLICY = '''The runtime uses non-login shells. Omit login or set login=false in shell tools;
+do not wrap commands in a login shell (sh -l or bash -l). Source inputs and schemas are readable in the
+provided task directory. Authentication directories remain unavailable to tools. If a tool cannot run,
+report the technical failure; an empty JSON object is not a source interpretation or a valid task result.
+'''
+
 
 def candidate_diagnostics(task, input_directory, scratch):
     """Render a reviewer's exact input before spending a native tool turn."""
@@ -106,6 +112,7 @@ def openai_subscription(
     credential_file: str, artifact_output: bool = False,
 ) -> str:
     cwd = cwd or Path.cwd()
+    prompt=SHELL_EXECUTION_POLICY+'\n'+prompt
     command = ["codex"]
     model = model_override
     child = codex_child_process_config()
