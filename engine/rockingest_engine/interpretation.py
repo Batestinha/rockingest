@@ -14,6 +14,7 @@ from . import blobs, knowledge as k, interpretation_evidence as evidence
 from .db import add_unit, audit, canonical, connect, digest, stable_id
 from .semantics import obj, STRING
 from . import spatial
+from .source_retrieval import IDENTITY_SUPPORT_POLICY
 
 KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation')
 LEGACY=('extract','verify','correct')
@@ -289,6 +290,61 @@ def identities(db, version_id, packet):
     return selected
 
 
+def refresh_identity_support(db,version_id):
+    """Recheck only relationships formerly missing their exact source support.
+
+    No identity is merged here. The native reviewer receives the missing original
+    passages and decides whether the suggested source subjects are equivalent.
+    """
+    rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+        AND i.state='complete' AND i.revision_id IS NOT NULL AND NOT EXISTS(
+          SELECT 1 FROM audit a WHERE a.resource_id=i.id
+          AND a.action='interpretation.identity_support_checked' AND a.details->>'policy'=%s
+          AND a.details->>'revisionId'=i.revision_id::text)
+        AND EXISTS(SELECT 1 FROM interpretation_findings f WHERE f.interpretation_id=i.id
+          AND f.code='identity' AND f.state='resolved')
+        ORDER BY i.ordinal LIMIT 8 FOR UPDATE OF i''',(version_id,IDENTITY_SUPPORT_POLICY)).fetchall()
+    for row in rows:
+        packet=json.loads(blobs.read(row['evidence_blob']));graph=graph_for(db,row)
+        refreshed=handoff_context(db,row,packet)
+        added=set(refreshed.get('identitySupportAnchors',[]))-set(packet.get('identitySupportAnchors',[]))
+        targets=[]
+        affected=[]
+        if added:
+            from .identity_checks import relevant
+            from .semantics import normalize
+            entities={e['id']:e for e in graph['entities']}
+            old=db.execute("SELECT target FROM interpretation_findings WHERE interpretation_id=%s AND code='identity' AND state='resolved'",
+                           (row['id'],)).fetchall()
+            for finding in old:
+                entity=entities.get(finding['target'].removeprefix('entity:'))
+                if not entity:continue
+                direct=[c for c in relevant(graph,refreshed,finding['target']).values()
+                    if c.get('citation',{}).get('anchorId') in added and c['kind']==entity['kind']
+                    and (c['key']==entity.get('existingKey')
+                         or entity['name'] and normalize(c['name']).casefold()==normalize(entity['name']).casefold()
+                         or entity['label'] and c['label']==entity['label'])]
+                if direct:affected.append(finding['target'])
+        if affected:
+            before=k.dependencies(graph,packet);after=k.dependencies(graph,refreshed)
+            targets=sorted(t for t in after if t.startswith(('entity:','coverage:')) and before.get(t)!=after[t])
+        if targets:
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s,completed_at=NULL WHERE id=%s',
+                       (blobs.put(canonical(refreshed)),row['id']))
+            next_review(db,row,refreshed,graph,cycle=IDENTITY_SUPPORT_POLICY,
+                        instructions='Original passages cited by relevant identity suggestions are now supplied. '
+                        'Check source identity and physical relationships against these originals. Do not delegate '
+                        'missing application context to a human, and do not reuse a key merely because its name matches. '
+                        'An unavailable superseded key is not an obligation to recreate that orphan identity.')
+            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
+            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+        audit(db,None,'interpretation.identity_support_checked',row['id'],
+              {'policy':IDENTITY_SUPPORT_POLICY,'revisionId':str(row['revision_id']),
+               'sourceAnchorsAdded':sorted(added),'targets':targets,
+               'priorIdentityFindings':sorted(affected),
+               'candidateChanged':False,'humanApprovalCreated':False})
+
+
 def resolve_existing_references(db, version_id, packet, graph):
     """Retrieve omitted candidate identities before checking a paid response.
 
@@ -339,9 +395,13 @@ def handoff_context(db, row, packet):
     selected=[current[key] for key in sorted(current)]
     from .fact_revisions import source_history
     history=source_history(db,row['version_id']) if 'sourceIdentities' not in packet else {}
-    return {**packet,**history,'identities':selected,'identityContextPolicy':IDENTITY_HANDOFF_POLICY,
+    result={**packet,**history,'identities':selected,'identityContextPolicy':IDENTITY_HANDOFF_POLICY,
             'identityCitationPolicy':IDENTITY_CITATION_POLICY,
             'identityContextSha256':digest({'identities':selected,'citationPolicy':IDENTITY_CITATION_POLICY})}
+    from .source_retrieval import from_identity_source
+    result=from_identity_source(db,row['version_id'],result,graph,
+                       maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
+    return source_link_evidence(db,row['version_id'],result)
 
 
 def refresh_pending_handoffs(db, version_id):
@@ -428,6 +488,7 @@ def prepare(db, version):
     from .spatial_upgrade import refresh as refresh_geography
     refresh_geography(db,version['id'])
     refresh_identity_citations(db,version['id'])
+    refresh_identity_support(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
     refresh_pending_handoffs(db,version['id'])

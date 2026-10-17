@@ -516,6 +516,56 @@ class InterpretationPersistenceTests(unittest.TestCase):
         with connect() as db:
             return db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY ordinal LIMIT 1",(identifier,)).fetchone()
 
+    def test_missing_identity_passage_reopens_only_relationship_checks_without_authoring_a_match(self):
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph);review=self.next_work(identifier)
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            support={'id':'exact-support','kind':'text','text':'Original source includes a material qualification.',
+                'pageId':packet['anchors'][0]['pageId'],'sourceSha256':digest('support')}
+            db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                VALUES(%s,%s,%s,%s,'text',%s)''',
+                (support['id'],identifier,support['pageId'],digest(support),Jsonb(support)))
+            candidate={'key':uid(),'kind':'problem','name':'Alicate de Crimpar','label':'3','parent_key':None,
+                'citation':{'pageId':support['pageId'],'anchorId':support['id']}}
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(identifier,)).fetchall()
+            decisions=db.execute('SELECT count(*) n FROM decisions').fetchone()['n']
+            with patch.object(engine,'identities',return_value=[candidate]):
+                engine.refresh_identity_support(db,row['version_id'])
+                self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+                engine.save_findings(db,row,row['revision_id'],[k.finding('entity:3','record','identity',
+                    'A suggested identity could not be checked without its original source passage.',['t1'])],'semantic')
+                db.execute("UPDATE interpretation_findings SET state='resolved' WHERE interpretation_id=%s",(identifier,))
+                engine.refresh_identity_support(db,row['version_id'])
+                engine.refresh_identity_support(db,row['version_id'])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(current['state'],'verifying')
+            self.assertEqual(current['revision_id'],row['revision_id'])
+            self.assertEqual(engine.graph_for(db,current),engine.graph_for(db,row))
+            pending=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchall()
+            self.assertEqual(len(pending),1)
+            self.assertEqual(pending[0]['input']['targets'],['coverage:t1','entity:3'])
+            supplied=json.loads(blobs.read(pending[0]['input']['evidenceBlob']))
+            self.assertIn(support,supplied['anchors'])
+            self.assertEqual(supplied['targets'],packet['targets'])
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(identifier,)).fetchall())
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],decisions)
+
+    def test_exact_identity_support_is_bound_to_the_same_source_version(self):
+        from rockingest_engine.source_retrieval import from_identity_source
+        first,_,packet,graph=self.fixture();other,_,foreign_packet,_=self.fixture()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(first,)).fetchone()
+            a={'id':'foreign-support','kind':'text','text':'A different source version.',
+               'pageId':foreign_packet['anchors'][0]['pageId'],'sourceSha256':digest('foreign')}
+            db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                VALUES(%s,%s,%s,%s,'text',%s)''',(a['id'],other,a['pageId'],digest(a),Jsonb(a)))
+            packet['identities']=[{'key':uid(),'kind':'problem','name':'Alicate de Crimpar','label':'3',
+                'parent_key':None,'citation':{'anchorId':a['id']}}]
+            self.assertEqual(from_identity_source(db,row['version_id'],packet,graph),packet)
+
     def test_queued_image_receives_catalogue_identities_published_after_admission(self):
         identifier,work,packet,graph=self.fixture()
         with connect() as db:

@@ -9,6 +9,50 @@ def anchor(identifier,text,kind='text'):
 
 
 class OriginalSourceRetrievalTests(unittest.TestCase):
+    def identity_case(self):
+        packet={'targets':['target'],'anchors':[anchor('target','Alica')],
+            'identities':[{'key':'known','kind':'problem','name':'Alica','label':'3','parent_key':None,
+                           'citation':{'anchorId':'exact-source'}}]}
+        graph={'entities':[{'id':'climb','kind':'problem','name':'Alica','label':'3','parentId':None,
+                           'existingKey':None,'evidence':['target'],'definitionEvidence':[]}],
+               'claims':[],'features':[],'coverage':[]}
+        return packet,graph
+
+    def test_exact_identity_support_is_retrieved_even_without_lexical_overlap(self):
+        packet,graph=self.identity_case();before=copy.deepcopy(packet)
+        original=anchor('exact-source','The linked place is not open in winter.')
+        result=source_retrieval.enrich(packet,[original],graph=graph)
+        self.assertIn(original,result['anchors'])
+        self.assertEqual(result['targets'],['target'])
+        self.assertEqual(result['identitySupportAnchors'],['exact-source'])
+        self.assertEqual(result['identitySupportPolicy'],source_retrieval.IDENTITY_SUPPORT_POLICY)
+        self.assertEqual(packet,before)
+
+    def test_identity_support_cannot_discard_cited_context_or_exceed_its_budget(self):
+        packet,graph=self.identity_case()
+        cited=anchor('cited','A complete paragraph including its restriction. '*50)
+        packet['anchors'].append(cited);graph['entities'][0]['evidence'].append('cited')
+        result=source_retrieval.enrich(packet,[anchor('exact-source','Unrelated wording.')],
+                                       graph=graph,maximum=100)
+        self.assertIn(cited,result['anchors'])
+        self.assertNotIn('exact-source',[a['id'] for a in result['anchors']])
+        self.assertEqual(result['targets'],['target'])
+
+    def test_matching_identity_support_renews_relationships_without_rechecking_geometry(self):
+        from rockingest_engine import identity_checks
+        packet,graph=self.identity_case()
+        base={'entity:climb':'entity-hash','coverage:target':'coverage-hash',
+              'feature:line':'line-hash','claim:grade':'grade-hash'}
+        before=identity_checks.dependencies(graph,packet,base)
+        result=source_retrieval.enrich(packet,[anchor('exact-source','A different original passage.')],graph=graph)
+        after=identity_checks.dependencies(graph,result,base)
+        self.assertNotEqual(before['entity:climb'],after['entity:climb'])
+        self.assertNotEqual(before['coverage:target'],after['coverage:target'])
+        self.assertEqual(before['feature:line'],after['feature:line'])
+        self.assertEqual(before['claim:grade'],after['claim:grade'])
+        self.assertEqual(after,identity_checks.dependencies(graph,
+            source_retrieval.enrich(result,[anchor('exact-source','A different original passage.')],graph=graph),base))
+
     def test_retrieves_original_cross_article_context_without_promoting_it_to_target(self):
         target=anchor('target','Moedinhas is shown on this image.','image')
         local=anchor('local','This boulder is Moedinhas.')

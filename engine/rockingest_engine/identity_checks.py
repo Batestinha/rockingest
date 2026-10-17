@@ -41,8 +41,21 @@ def relevant(graph,bundle,target):
     return result
 
 def dependencies(graph,bundle,base):
-    return {target:digest({'policy':POLICY,'dependency':value,'identityCandidates':relevant(graph,bundle,target)})
-            if target.startswith(('entity:','coverage:')) else value for target,value in base.items()}
+    from .source_retrieval import IDENTITY_SUPPORT_POLICY
+    anchors={a['id']:a for a in bundle.get('anchors',[])}
+    def obligation(target,value):
+        candidates=relevant(graph,bundle,target)
+        support={}
+        if bundle.get('identitySupportPolicy')==IDENTITY_SUPPORT_POLICY:
+            # A suggested key is not a substitute for its original evidence.
+            # Only matching subjects' new support changes their obligation;
+            # accepted line geometry and independent attributes stay intact.
+            introduced=set(bundle.get('identitySupportAnchors',[]))
+            refs={c.get('citation',{}).get('anchorId') for c in candidates.values()}&introduced
+            support={'identitySourceEvidence':{ref:anchors[ref] for ref in sorted(refs) if ref in anchors}} if refs else {}
+        return digest({'policy':POLICY,'dependency':value,'identityCandidates':candidates,**support})
+    return {target:obligation(target,value) if target.startswith(('entity:','coverage:')) else value
+            for target,value in base.items()}
 
 def adopt(db,row,graph,before,after):
     """A previous broader native check proves an unchanged narrower obligation."""
