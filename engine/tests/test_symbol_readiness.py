@@ -112,3 +112,34 @@ class SymbolReadinessTests(unittest.TestCase):
             self.assertIsNotNone(current)
             self.assertEqual(current['value']['geometry'],before['feature:star']['value']['geometry'])
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'complete')
+
+    def test_legacy_ready_symbols_are_withheld_while_a_correction_awaits_review(self):
+        row,packet=self.source()
+        with connect() as db:
+            before=self.facts(db,row['id'])
+            issue=k.finding('coverage:i1','meaning','missing_information','Synthetic missing symbol meaning.',
+                            ['i1'],resolution='Read the synthetic original legend.')
+            engine.save_findings(db,row,row['revision_id'],[issue],'semantic')
+            work=engine.work(db,row,'repair_interpretation',json.loads(blobs.read(row['evidence_blob'])),
+                             findings=engine.findings(db,row['id']),cycle=uid())
+            graph=engine.graph_for(db,row)
+        delta={'baseRevision':str(row['revision_id']),
+               **{'upsert'+name.title():[] for name in k.COLLECTIONS},
+               **{'remove'+name.title():[] for name in k.COLLECTIONS}}
+        corrected=copy.deepcopy(next(f for f in graph['features'] if f['id']=='star'))
+        corrected['meaning']='Synthetic corrected meaning awaiting independent review.'
+        delta['upsertFeatures']=[corrected];self.execute(work,delta)
+        with connect() as db:
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertNotEqual(current['revision_id'],row['revision_id'])
+            self.assertFalse(db.execute('SELECT 1 FROM interpretation_checks WHERE interpretation_id=%s AND revision_id=%s',
+                                        (row['id'],current['revision_id'])).fetchone())
+            # Reproduce the retained production state from before this guard.
+            db.execute('UPDATE facts SET ready=true,superseded=false WHERE id=ANY(%s::uuid[])',
+                       ([f['id'] for f in before.values()],))
+            self.assertEqual(feature_context.withhold_disputed_symbols(db,row['version_id']),1)
+            self.assert_disputed_only_withheld(db,row,before)
+            self.assertEqual(feature_context.withhold_disputed_symbols(db,row['version_id']),0)
+            self.assertEqual(engine.graph_for(db,current)['features'][2]['meaning'],corrected['meaning'])
+            self.assertFalse(db.execute('SELECT 1 FROM interpretation_checks WHERE interpretation_id=%s AND revision_id=%s',
+                                        (row['id'],current['revision_id'])).fetchone())

@@ -26,10 +26,12 @@ def withhold_disputed_symbols(db,version_id):
         ORDER BY i.ordinal LIMIT 8 FOR UPDATE OF i''',(version_id,)).fetchall()
     for row in rows:
         reviewed=db.execute('''SELECT c.work_id FROM interpretation_checks c JOIN units u ON u.id=c.work_id
-            WHERE c.interpretation_id=%s AND c.revision_id=%s ORDER BY u.ordinal DESC LIMIT 1''',
-            (row['id'],row['revision_id'])).fetchone()
+            WHERE c.interpretation_id=%s ORDER BY u.ordinal DESC LIMIT 1''',(row['id'],)).fetchone()
         if not reviewed:continue
         graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
+        # A correction can precede its independent review. Only unchanged
+        # dependency-bound checks can publish; a newer candidate is never a
+        # reason to retain disputed older ready projections.
         deps,checks=check_status(db,row,graph,packet)
         blocked={f['target'] for f in findings(db,row['id'])}|{f['target'] for f in k.validate(graph,packet)}
         publish(db,row,graph,packet,checks,deps,reviewed['work_id'],blocked)
