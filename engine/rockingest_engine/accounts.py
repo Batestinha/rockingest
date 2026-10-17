@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from .db import APP, connect, uid, enqueue, audit, canonical
 from .intake import fail
 from . import provider
-from climbing_ingest_worker.agent_catalog import catalog_entries, openai_subscription_catalog
+from climbing_ingest_worker.agent_catalog import catalog_entries, openai_session_identity, openai_subscription_catalog
 from climbing_ingest_worker.agent_runtime import load_credential
 from climbing_ingest_worker.codex_environment import codex_child_process_config, codex_popen_kwargs, disposable_codex_directory, require_child_uid_reaped
 
@@ -82,6 +82,57 @@ def route_pending_tasks(db):
         AND w.status='ENQUEUED' AND t.state='queued'
         AND EXISTS(SELECT 1 FROM settings WHERE id=1 AND NOT paused)
         RETURNING w.workflow_uuid""", (APP,)).fetchall()
+
+
+def identity_metadata(account):
+    """Read display fields independently of model discovery; never infer identity."""
+    if account['provider'] != 'openai' or account['access_type'] != 'subscription' or not account.get('credential_file'):
+        return {}
+    identity = openai_session_identity(account['credential_file'])
+    patch = {'accountIdentityLookup': {
+        'credentialFingerprintSuffix': account['capabilities'].get('credentialFingerprintSuffix'),
+        'checkedAt': datetime.now(timezone.utc).isoformat()}}
+    if identity.get('email'):
+        patch['accountIdentity'] = identity
+    return patch
+
+
+def login_capabilities(account):
+    patch = identity_metadata(account)
+    try:
+        discovered = catalog(account)
+        identity = discovered.pop('accountIdentity', {})
+        patch.update(discovered)
+        if identity.get('email'):
+            patch['accountIdentity'] = identity
+    except Exception:
+        # A connected account's display email must survive unavailable catalogs.
+        pass
+    return patch
+
+
+def backfill_identities(db):
+    """Repair existing metadata once per commissioned credential, without a call."""
+    row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+    if not row or row['paused']:
+        return []
+    changed = []
+    for account in row['configuration'].get('connections', []):
+        capabilities = account.get('capabilities', {})
+        checked = capabilities.get('accountIdentityLookup')
+        if (account['provider'] != 'openai' or account['access_type'] != 'subscription'
+                or not account.get('credential_file')
+                or (capabilities.get('accountIdentity') or {}).get('email')
+                or isinstance(checked, dict) and checked.get('credentialFingerprintSuffix') == capabilities.get('credentialFingerprintSuffix')):
+            continue
+        capabilities.update(identity_metadata(account))
+        account['capabilities'] = capabilities
+        changed.append(account['id'])
+        if len(changed) == 20:
+            break
+    if changed:
+        save(db, row, row['configuration'])
+    return changed
 
 
 @router.post('/agent-connections')
@@ -313,9 +364,9 @@ def run_account(identifier):
         if row['kind'] == 'login':
             credential = official_login(identifier, account)
             if credential is None: return
-            account['credential_file'] = credential[0]; patch['credentialFingerprintSuffix'] = credential[1]
-            try: patch.update(catalog(account))
-            except Exception: pass
+            account['credential_file'] = credential[0]
+            account['capabilities']['credentialFingerprintSuffix'] = credential[1]
+            patch = {**login_capabilities(account), 'credentialFingerprintSuffix': credential[1]}
         elif row['kind'] == 'catalog':
             patch = catalog(account)
         else:
