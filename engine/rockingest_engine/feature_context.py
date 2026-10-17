@@ -7,6 +7,38 @@ from .db import audit,canonical
 POLICY=source_retrieval.FEATURE_CONTEXT_POLICY
 
 
+def withhold_disputed_symbols(db,version_id):
+    """Reproject readiness from existing checks; never author a correction."""
+    from .interpretation import graph_for,check_status,findings
+    from .interpretation_publish import publish,protected_sql
+    rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+        AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND EXISTS(
+          SELECT 1 FROM interpretation_findings issue WHERE issue.interpretation_id=i.id
+          AND issue.state='open' AND issue.target LIKE 'coverage:%%' AND (
+          EXISTS(SELECT 1 FROM topo_features feature WHERE feature.interpretation_id=i.id
+            AND feature.kind IN ('symbol','legend') AND feature.ready AND NOT feature.superseded
+            AND issue.target='coverage:'||(feature.citation->'locator'->>'anchorId'))
+          OR EXISTS(SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
+            WHERE p.interpretation_id=i.id AND f.ready AND NOT f.superseded
+            AND f.field='topo_feature' AND f.value->>'kind' IN ('symbol','legend')
+            AND issue.target='coverage:'||(f.citation->'locator'->>'anchorId')
+            AND NOT ('''+protected_sql()+'''))))
+        ORDER BY i.ordinal LIMIT 8 FOR UPDATE OF i''',(version_id,)).fetchall()
+    for row in rows:
+        reviewed=db.execute('''SELECT c.work_id FROM interpretation_checks c JOIN units u ON u.id=c.work_id
+            WHERE c.interpretation_id=%s AND c.revision_id=%s ORDER BY u.ordinal DESC LIMIT 1''',
+            (row['id'],row['revision_id'])).fetchone()
+        if not reviewed:continue
+        graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
+        deps,checks=check_status(db,row,graph,packet)
+        blocked={f['target'] for f in findings(db,row['id'])}|{f['target'] for f in k.validate(graph,packet)}
+        publish(db,row,graph,packet,checks,deps,reviewed['work_id'],blocked)
+        audit(db,None,'interpretation.disputed_symbols_withheld',row['id'],
+              {'revisionId':str(row['revision_id']),'blockedTargets':sorted(blocked),
+               'candidateChanged':False,'nativeChecksChanged':False,'humanApprovalCreated':False})
+    return len(rows)
+
+
 def refresh(db,version_id):
     from .interpretation import graph_for,save_findings,next_review
     rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
@@ -47,3 +79,4 @@ def refresh(db,version_id):
         audit(db,None,'interpretation.feature_context_checked',row['id'],
               {'policy':POLICY,'reviewedAnchors':{key:sorted(refs) for key,refs in reviewed.items()},
                'candidateChanged':False,'humanApprovalCreated':False})
+    withhold_disputed_symbols(db,version_id)

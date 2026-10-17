@@ -255,6 +255,11 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         if ref in seen: return True  # Linked legends/lines may be reciprocal.
         if not accepted('feature:'+ref): return False
         seen.add(ref);item=index['features'].get(ref)
+        # A symbol's meaning can be disputed by the image-completeness check
+        # when a legend supplies missing context. Its old per-feature receipt
+        # does not make that disputed meaning ready for human approval.
+        if item and item['kind'] in ('symbol','legend') and not accepted('coverage:'+item['anchorId']):
+            return False
         return bool(item and all(entity_accepted(s) for s in item['subjectIds'])
                     and all(feature_accepted(f,seen) for f in item['relatedFeatures']))
 
