@@ -838,7 +838,7 @@ def next_review(db, row, packet, graph, **extra):
     # the object bytes did not change (e.g. new contradictory source evidence).
     required=sorted(set(required)|{f['target'] for f in issues if f['target'] in deps})
     work(db,row,'review_interpretation',packet,targets=required,findings=issues,**extra)
-    db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s",(row['id'],))
+    db.execute("UPDATE interpretation_units SET state='verifying',completed_at=NULL WHERE id=%s",(row['id'],))
     from .interpretation_publish import reconcile
     reconcile(db,row)
 

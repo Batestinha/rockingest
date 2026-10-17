@@ -74,6 +74,7 @@ class IdentityComparisonTests(unittest.TestCase):
             self.assertEqual(len({r['subject_key'] for r in db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version,)).fetchall()}),2)
             engine.prepare(db,db.execute('SELECT * FROM versions WHERE id=%s',(version,)).fetchone())
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(second,)).fetchone()['state'],'verifying')
+            self.assertIsNone(db.execute('SELECT completed_at FROM interpretation_units WHERE id=%s',(second,)).fetchone()['completed_at'])
             queued=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(second,)).fetchall()
             self.assertEqual(len(queued),1);self.assertEqual(queued[0]['kind'],'review_interpretation')
             supplied=json.loads(blobs.read(queued[0]['input']['evidenceBlob']))
