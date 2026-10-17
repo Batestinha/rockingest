@@ -104,6 +104,8 @@ def refresh(db, version_id):
 
     rows = db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
         AND i.revision_id IS NOT NULL AND i.state<>'excluded'
+        AND EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text
+            AND u.receipt IS NULL AND u.kind='review_interpretation')
         AND NOT EXISTS(SELECT 1 FROM units u JOIN dbos.workflow_status w
             ON w.workflow_uuid=u.workflow_id WHERE u.input->>'rootId'=i.id::text
             AND u.receipt IS NULL AND w.status IN ('PENDING','ENQUEUED'))
@@ -127,13 +129,29 @@ def refresh(db, version_id):
             missing = [t for t in dependencies(graph, after) if checks.get(t) != 'accepted']
             pending = db.execute('''SELECT 1 FROM units WHERE input->>'rootId'=%s
                 AND receipt IS NULL LIMIT 1''', (str(row['id']),)).fetchone()
-            if missing and not pending:
+            if missing:
+                db.execute("UPDATE interpretation_units SET state=CASE WHEN state='complete' THEN 'verifying' ELSE state END,completed_at=NULL WHERE id=%s",
+                           (row['id'],))
                 # A missing historical proof creates ordinary native work;
                 # the policy upgrade must never leave a false completion.
-                engine.next_review(db, row, after, graph, cycle=POLICY)
+                if not pending:
+                    engine.next_review(db, row, after, graph, cycle=POLICY)
                 db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",
                            (version_id,))
                 db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+            elif not engine.findings(db, row['id']) and not engine.k.validate(graph, after):
+                waiting = db.execute('''SELECT u.* FROM units u WHERE u.input->>'rootId'=%s
+                    AND u.receipt IS NULL ORDER BY u.ordinal FOR UPDATE''', (str(row['id']),)).fetchall()
+                eligible = all(u['kind']=='review_interpretation' and u['attempt']==0
+                    and u['workflow_id'] is None and not any(u['input'].get(f) for f in ('scope','instructions','repairPlan'))
+                    and not db.execute('SELECT 1 FROM agent_attempts WHERE unit_id=%s UNION ALL SELECT 1 FROM execution_spans WHERE unit_id=%s LIMIT 1',
+                                       (u['id'],u['id'])).fetchone() for u in waiting)
+                if waiting and eligible:
+                    from psycopg.types.json import Jsonb
+                    db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+                        WHERE id=ANY(%s::uuid[])''', (Jsonb({'satisfiedByRetainedChecks':POLICY,
+                            'acceptedCoverage':False,'newAgentResponse':False}), [str(u['id']) for u in waiting]))
+                    engine.finish_verified(db, row)
         audit(db, None, 'interpretation.source_support_adopted', row['id'], {
             'policy': POLICY, 'revisionId': str(row['revision_id']),
             'reused': sorted(reused), 'candidateChanged': False,

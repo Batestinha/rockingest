@@ -194,8 +194,53 @@ class SupportScopePersistenceTests(unittest.TestCase):
                     WHERE c->>'target'<>'claim:grade3'),'[]'::jsonb))
                 WHERE id IN (SELECT work_id FROM interpretation_checks
                     WHERE interpretation_id=%s AND target='claim:grade3')""",(identifier,))
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            engine.work(db,row,'review_interpretation',packet,_prepared_handoff=packet,
+                        targets=['claim:grade3'],cycle='legacy-waiting-review')
             scope.refresh(db,version)
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'verifying')
             queued=db.execute("SELECT input FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(identifier,)).fetchone()
             self.assertIn('claim:grade3',queued['input']['targets'])
             self.assertFalse(db.execute("SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND p.target='claim:grade3' AND f.ready AND NOT f.superseded",(identifier,)).fetchone())
+
+    def test_idle_completed_source_keeps_its_original_packet_and_native_fact_ids(self):
+        identifier,version,_=self.legacy()
+        with connect() as db:
+            before=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            facts=db.execute('SELECT * FROM facts WHERE version_id=%s ORDER BY id',(version,)).fetchall()
+            self.assertEqual(scope.refresh(db,version),0)
+            self.assertEqual(before,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone())
+            self.assertEqual(facts,db.execute('SELECT * FROM facts WHERE version_id=%s ORDER BY id',(version,)).fetchall())
+
+    def test_waiting_review_satisfied_by_real_retained_checks_closes_without_a_model(self):
+        identifier,version,_=self.legacy()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            work=engine.work(db,row,'review_interpretation',packet,_prepared_handoff=packet,
+                targets=['claim:grade3'],findings=[],cycle='stale-normal-review')
+            db.execute("UPDATE interpretation_units SET state='verifying',completed_at=NULL WHERE id=%s",(identifier,))
+            count=db.execute('SELECT count(*) n FROM agent_attempts').fetchone()['n']
+            scope.refresh(db,version)
+            receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(work,)).fetchone()['receipt']
+            self.assertEqual(receipt['satisfiedByRetainedChecks'],scope.POLICY)
+            self.assertFalse(receipt['newAgentResponse'])
+            self.assertEqual(count,db.execute('SELECT count(*) n FROM agent_attempts').fetchone()['n'])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+
+    def test_zero_target_handoff_evaluates_real_checks_without_invoking_provider(self):
+        identifier,version,_=self.legacy()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            work=engine.work(db,row,'review_interpretation',packet,_prepared_handoff=scope.pin(packet),
+                targets=['claim:grade3'],findings=[],cycle='zero-target-handoff')
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+            self.assertEqual(unit['input']['targets'],[])
+            version_row=db.execute('SELECT * FROM versions WHERE id=%s',(version,)).fetchone()
+        with patch('rockingest_engine.provider.invoke',side_effect=AssertionError('No new model call needed')):
+            result=engine.perform(unit,{'configuration':{}})
+        with connect() as db:
+            engine.commit(db,unit,version_row,result)
+            self.assertFalse(result['newAgentResponse'])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')

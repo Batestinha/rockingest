@@ -694,6 +694,11 @@ def perform(unit, settings):
     from .provider import invoke,retained_response
     with connect() as db: row,packet,graph=request_context(db,unit)
     kind,data=unit['kind'],unit['input']
+    if (kind=='review_interpretation' and data.get('targets')==[]
+            and not any(data.get(f) for f in ('scope','instructions','repairPlan'))):
+        # Technical evaluation of already stored native checks. An empty
+        # requiredChecks list must not become a paid, empty AI response.
+        return {'retainedCheckCompletion':True}
     visible_packet=prompt_packet(packet,kind=='understand')
     payload={'source':visible_packet,'candidate':graph,'baseRevision':data['revisionId'],
              'findings':data.get('findings',[]),'strategy':data.get('strategy',0),
@@ -968,6 +973,12 @@ def recover_technical_failure(db, unit, code):
     return True
 
 
+def finish_verified(db, row):
+    db.execute("UPDATE interpretation_units SET state='complete',completed_at=now() WHERE id=%s",(row['id'],))
+    from .interpretation_reconcile import resolve
+    resolve(db,row)
+
+
 def commit(db,unit,version,result):
     data=unit['input'];row,packet,previous=request_context(db,unit)
     if result.get('contextBlob'):
@@ -979,6 +990,21 @@ def commit(db,unit,version,result):
         raise ValueError('interpretation_commit_stale_revision')
     before_deps,before_checks=check_status(db,row,previous,packet)
     before_findings=findings(db,row['id'])
+    if result.get('retainedCheckCompletion'):
+        live=json.loads(blobs.read(row['evidence_blob']))
+        deps,checks=check_status(db,row,previous,live)
+        save_findings(db,row,row['revision_id'],k.validate(previous,live),'structural')
+        issues=findings(db,row['id'])
+        if issues:
+            queue_repair(db,row,live,previous,cycle=str(unit['id']))
+        elif deps and all(checks.get(t)=='accepted' for t in deps):
+            from .interpretation_publish import reconcile
+            reconcile(db,row)
+            finish_verified(db,row)
+        else:
+            next_review(db,row,live,previous,cycle=str(unit['id']))
+        result['newAgentResponse']=False
+        return
     if result.get('unusableDraft'):
         # A placeholder or wholly unusable partial artifact is a technical
         # interruption, not a draft for semantic review. Preserve paid bytes
@@ -1101,9 +1127,7 @@ def commit(db,unit,version,result):
     result['progress']=gain
     complete=not data.get('repairPlan') and not open_issues and bool(deps) and all(current.get(t)=='accepted' for t in deps)
     if complete:
-        db.execute("UPDATE interpretation_units SET state='complete',completed_at=now() WHERE id=%s",(row['id'],))
-        from .interpretation_reconcile import resolve
-        resolve(db,row)
+        finish_verified(db,row)
     elif data.get('repairPlan'):
         step,*rest=data['repairPlan']
         work(db,row,'repair_interpretation',packet,findings=open_issues,instructions=step['instructions'],
