@@ -12,7 +12,7 @@ IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
 PUBLICATION_RECIPE = 'source-spatial-definitions-v2'
 PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v1'
 SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v1'
-READINESS_POLICY = 'current-native-dependencies-v2'
+READINESS_POLICY = 'current-native-dependencies-v3'
 
 
 def unparented_climb(item):
@@ -177,6 +177,24 @@ def source_citation(version_id,anchor,page,quote,feature=None):
     return cite
 
 
+def subject_feature(graph,anchor_id,subject_id,verified):
+    """Subject metadata has the same geometry authority as visible topo facts.
+
+    A checked name or grade does not authorize an independently rejected line.
+    Without a checked region, retain the original image without a guessed crop.
+    """
+    return next((feature for feature in graph['features']
+                 if feature['anchorId']==anchor_id and subject_id in feature['subjectIds']
+                 and verified(feature['id'])),None)
+
+
+def subject_evidence(item,packet):
+    """Keep the local definition and the cited catalogue establishing its name."""
+    known={anchor['id'] for anchor in packet['anchors']}
+    local=[ref for ref in k.definition_evidence(item,packet) if ref in packet['targets']]
+    return list(dict.fromkeys(ref for ref in [*local,*item['evidence']] if ref in known))
+
+
 def projected_citations(db,version_id,anchor,original):
     """Bind presentation locations to the original anchor and image transform."""
     blocks=anchor.get('sourceBlocks',[anchor.get('sourceBlock')])
@@ -280,7 +298,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         refs=list(dict.fromkeys([*k.definition_evidence(item,packet),*item['evidence']]))
         selected=next((anchors[r] for r in refs if r in anchors),None)
         if not selected: return None
-        feature=next((f for f in graph['features'] if f['anchorId']==selected['id'] and ref in f['subjectIds']),None)
+        feature=subject_feature(graph,selected['id'],ref,feature_accepted)
         cite=source_citation(version_id,selected,pages[selected['pageId']],item['name'] or item['label'],feature)
         display=item['name'] or (f"{item['kind'].title()} {item['label']}" if item['label'] else f"Unnamed {item['kind']}")
         entities[ref]={'key':key,'kind':item['kind'],'name':display,
@@ -323,7 +341,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (item['key'],version_id,item['kind'],item['name'],item['label'],item['parent_key'],Jsonb(item['path']),Jsonb(item['citation'])))
         fields={'kind':item['kind'],'name':item['name'],'source_label':item['label'],
-                'parent_key':item['parent_key'],'identity_path':item['path']}
+                'parent_key':item['parent_key'],'identity_path':item['path'],'citation':item['citation']}
         if previous and any(previous[key]!=value for key,value in fields.items()) and owns_identity_projection(
                 db,row,item['key'],publishable('entity:'+ref)):
             # This table is the current candidate display/retrieval index.
@@ -386,7 +404,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     for ref,item in index['entities'].items():
         if not publishable('entity:'+ref): continue
         subject=entities[ref];target='entity:'+ref
-        refs=[r for r in k.definition_evidence(item,packet) if r in packet['targets']]
+        refs=subject_evidence(item,packet)
         if item['name']: emit(target,subject,'name',item['name'],refs)
         if item['label']: emit(target,subject,'source_label',item['label'],refs)
         if item['parentId']:
