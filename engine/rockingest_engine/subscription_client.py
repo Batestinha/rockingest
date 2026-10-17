@@ -14,7 +14,7 @@ from climbing_ingest_worker.codex_environment import (
     prepare_codex_workspace,
 )
 
-IMAGE_INSPECTION_POLICY = '''Image inspection runtime v2: source files are read-only. A separate disposable
+IMAGE_INSPECTION_POLICY = '''Image inspection runtime v3: source files are read-only. A separate disposable
 image scratch directory is provided below. When magnification or rotation is needed, use Python/Pillow
 to save a crop there and inspect that file with view_image. Do not print base64 image bytes into command
 output. Keep final geometry in the original image coordinate frame. Use non-login shell commands.
@@ -23,8 +23,30 @@ do not print the whole file or manually retype its coordinates. For geometry che
 candidate features in a contrasting colour on a disposable copy and inspect the overlay alongside
 the original at useful magnification. Check actual painted paths, branches and ends, not just labels
 or endpoints. For a newly traced feature, inspect its provisional overlay before returning it.
-An overlay is a diagnostic of the candidate, never source evidence and never a reason to accept it.
+Use supplied initial candidate overlays when available; do not regenerate an unchanged diagnostic.
+If there is no candidate geometry, no overlay inspection is needed. Inspect the original source image
+to determine whether it communicates factual information. An overlay is a diagnostic of the candidate,
+never source evidence and never a reason to accept it.
 '''
+
+
+def candidate_diagnostics(task, input_directory, scratch):
+    """Render a reviewer's exact input before spending a native tool turn."""
+    payload = task.get('input', {})
+    from .native_validate import CONTRACT
+    if (payload.get('validationContract') != CONTRACT
+            or payload.get('responseKind') not in ('review_interpretation', 'diagnose_interpretation')
+            or not payload.get('candidate', {}).get('features')):
+        return (), None
+    from .native_overlay import render
+    try:
+        receipt = render(task, payload['candidate'], input_directory, scratch)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        # A diagnostic cannot become a new prerequisite for source review.
+        # Invalid geometry remains for the native reviewer to reject.
+        return (), {'diagnosticOnly': True, 'renderError': type(error).__name__,
+                    'semanticReviewRequired': True}
+    return tuple(Path(item['overlay']) for item in receipt['images']), receipt
 
 
 def capture_communicate(process, prompt, timeout_seconds, checkpoint_callback=None):
@@ -91,8 +113,15 @@ def openai_subscription(
          disposable_codex_directory(prefix="codex-image-scratch-") as scratch:
         isolated_root.chmod(0o711)
         artifact_path=None;artifact_body=None;artifact_hash=None
+        input_path=cwd/'task-input.json';task=None;diagnostics=None;native_images=images
         if artifact_output and output_schema is not None:
             from . import native_artifact
+            if input_path.is_file():
+                task=json.loads(input_path.read_text())
+                overlays,diagnostics=candidate_diagnostics(task,cwd,scratch/'initial-candidate-overlays')
+                native_images=images+overlays
+            # Render before ownership transfer: the controller has no write
+            # override into child-owned scratch. Everything is disposable.
             artifact_path=native_artifact.prepare_workspace(scratch,child)
         else:
             prepare_codex_workspace(scratch, child, writable=True)
@@ -120,34 +149,39 @@ def openai_subscription(
 Write the task's complete JSON result into {artifact_path}. Its full schema is {output_schema}.
 The final-message schema describes only a small receipt, not the task result. All task records,
 coordinates, checks and findings belong in that file. Preserve every field required by the task schema.
-Use Python/json to build and validate the result; save valid JSON checkpoints as work advances.
-After checking the result, compute its SHA-256 from the file bytes and return only {{"sha256":"..."}}.
+Use Python/json to build the result; save valid JSON checkpoints as work advances.
+After checking the result, return only {{"sha256":"..."}} for its exact file bytes.
 Do not print or recopy the task JSON into the final message. The application reads the exact file.
 '''
-            input_path=cwd/'task-input.json'
-            if input_path.is_file():
+            if task is not None:
                 from .native_validate import CONTRACT
-                task=json.loads(input_path.read_text())
                 if task.get('input',{}).get('validationContract')==CONTRACT:
-                    validation_command=' '.join(shlex.quote(str(part)) for part in (
-                        'python',Path(__file__).with_name('native_validate.py'),
-                        input_path,artifact_path,output_schema))
-                    prompt+=f'''\nBefore the checksum receipt, run this read-only structural check:
-{validation_command}
-Correct structural defects in the result file within this call, preserving supported source information.
-This check does not assess semantic accuracy. Continue to inspect the source; never invent facts,
-discard supported records or change the task input to make validation pass.
+                    finish_command=' '.join(shlex.quote(str(part)) for part in (
+                        'python',Path(__file__).with_name('native_finish.py'),
+                        input_path,artifact_path,output_schema,scratch/'result-diagnostics'))
+                    prompt+=f'''\nA single supplied helper validates the exact result, applies a patch for diagnostic rendering,
+and prints its SHA-256. Write the result and run this command in the SAME tool invocation:
+{finish_command}
+It runs in the clean child environment. Do not discover helper paths, configure PYTHONPATH, run separate
+schema/patch validators, or make a separate checksum command. If structurallyValid is false, correct
+the reported structural defects and rerun it. Preserve supported source information. Mechanical
+validation never establishes semantic accuracy, accepts a fact or grants human approval.
+Do not change the task input, invent facts or discard supported records to make validation pass.
+Use the helper's sha256 in the final small receipt, without recopying the task result.
 '''
+                    if diagnostics is not None:
+                        manifest={**diagnostics,'attachments':[
+                            {'attachment':len(images)+index,'file':str(path)}
+                            for index,path in enumerate(native_images[len(images):],1)]}
+                        prompt+='\nInitial candidate diagnostics, already attached after all original source images:\n'+json.dumps(manifest)+'\n'
+                        prompt+='Inspect relevant initial overlays before deciding geometry checks. These are provisional candidate diagnostics, never source evidence. Original source attachment numbers and evidence anchor IDs are unchanged.\n'
                     if images:
-                        overlay_command=' '.join(shlex.quote(str(part)) for part in (
-                            'python',Path(__file__).with_name('native_overlay.py'),input_path,artifact_path,scratch))
-                        prompt+=f'''\nUse the supplied overlay renderer instead of retyping coordinates or writing a drawing script:
-{overlay_command}
-For review/diagnosis it renders input.candidate immediately. For extraction/correction, write the result
-file first; it renders that graph or applies that exact patch to input.candidate. It prints the original
-and overlay filenames. Open each relevant overlay with view_image and compare it with the original.
-Inspect the full path, including bends, before final submission. If you change geometry, render and
-inspect again. Pink paths and cyan boxes are provisional diagnostics, never source markings or approval.
+                        prompt+='''\nThe same helper renders the exact result's candidate geometry and prints original/overlay filenames.
+For new or changed geometry, open each relevant overlay with view_image and compare its full paths,
+bends and ends with the original. If you change geometry again, rerun the helper and inspect it again.
+An unchanged candidateSha256 reuses the initial overlay inspection; do not regenerate or reopen it.
+No overlay work is needed when the result has no geometry. Pink paths and cyan boxes are provisional
+diagnostics, never source markings or approval. The original source still determines factual meaning.
 '''
             inference_capture.event(canonical({'type':'rockingest.output_transport',
                 'protocol':native_artifact.PROTOCOL})+b'\n')
@@ -159,7 +193,7 @@ inspect again. Pink paths and cyan boxes are provisional diagnostics, never sour
             model=model,
             reasoning_effort=reasoning_effort,
             output_schema=native_schema,
-            images=images,
+            images=native_images,
             canonical_auth_path=Path(credential_file),
             scratch=scratch,
         )

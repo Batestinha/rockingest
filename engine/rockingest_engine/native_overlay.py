@@ -12,6 +12,8 @@ from PIL import Image, ImageDraw
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from rockingest_engine.native_runtime import configure_paths
+    configure_paths()
 
 from rockingest_engine import knowledge as k
 from rockingest_engine.db import canonical

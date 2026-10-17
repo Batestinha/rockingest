@@ -16,6 +16,9 @@ class NativeValidationTests(unittest.TestCase):
         packet['definitionPolicy'] = k.DEFINITION_POLICY
         for item in graph['entities']:
             item['definitionEvidence'] = list(item['evidence'])
+            item['existingSourceSubjectId'] = None
+        for item in graph['claims']:
+            item.update(spatial=None, existingObservationId=None)
         return {'validationContract': native_validate.CONTRACT,
                 'responseKind': 'understand', 'source': packet,
                 'candidate': graph, 'baseRevision': 'original'}, graph

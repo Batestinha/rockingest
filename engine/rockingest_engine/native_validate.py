@@ -13,6 +13,8 @@ import jsonschema
 # Support an absolute script path without relaxing that environment boundary.
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from rockingest_engine.native_runtime import configure_paths
+    configure_paths()
 
 from rockingest_engine import knowledge as k
 
