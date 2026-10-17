@@ -181,3 +181,21 @@ class SupportScopePersistenceTests(unittest.TestCase):
             first=db.execute('SELECT count(*) n FROM interpretation_checks WHERE interpretation_id=%s',(identifier,)).fetchone()['n']
             scope.refresh(db,version)
             self.assertEqual(first,db.execute('SELECT count(*) n FROM interpretation_checks WHERE interpretation_id=%s',(identifier,)).fetchone()['n'])
+
+    def test_missing_original_acceptance_queues_native_review_instead_of_false_completion(self):
+        identifier,version,_=self.legacy()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            # Simulate a legacy status row lacking the actual receipt acceptance.
+            # A status alone cannot prove a native review of this target.
+            db.execute("""UPDATE units SET receipt=jsonb_set(receipt,'{assessment,checks}',
+                coalesce((SELECT jsonb_agg(c) FROM jsonb_array_elements(receipt->'assessment'->'checks') c
+                    WHERE c->>'target'<>'claim:grade3'),'[]'::jsonb))
+                WHERE id IN (SELECT work_id FROM interpretation_checks
+                    WHERE interpretation_id=%s AND target='claim:grade3')""",(identifier,))
+            scope.refresh(db,version)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'verifying')
+            queued=db.execute("SELECT input FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(identifier,)).fetchone()
+            self.assertIn('claim:grade3',queued['input']['targets'])
+            self.assertFalse(db.execute("SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND p.target='claim:grade3' AND f.ready AND NOT f.superseded",(identifier,)).fetchone())

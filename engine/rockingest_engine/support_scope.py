@@ -122,6 +122,18 @@ def refresh(db, version_id):
             db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
                        (blobs.put(canonical(after)), row['id']))
             reconcile(db, row)
+            _, checks = engine.check_status(db, row, graph, after)
+            from .knowledge import dependencies
+            missing = [t for t in dependencies(graph, after) if checks.get(t) != 'accepted']
+            pending = db.execute('''SELECT 1 FROM units WHERE input->>'rootId'=%s
+                AND receipt IS NULL LIMIT 1''', (str(row['id']),)).fetchone()
+            if missing and not pending:
+                # A missing historical proof creates ordinary native work;
+                # the policy upgrade must never leave a false completion.
+                engine.next_review(db, row, after, graph, cycle=POLICY)
+                db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",
+                           (version_id,))
+                db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
         audit(db, None, 'interpretation.source_support_adopted', row['id'], {
             'policy': POLICY, 'revisionId': str(row['revision_id']),
             'reused': sorted(reused), 'candidateChanged': False,
