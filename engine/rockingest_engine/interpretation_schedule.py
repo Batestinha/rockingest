@@ -2,6 +2,7 @@
 from .db import enqueue
 from .interpretation import KINDS
 from .inference_admission import reason as admission_reason,AI_KINDS
+from .review_batches import preferred_review
 
 QUEUE='inference'
 CAPACITY=2
@@ -19,7 +20,7 @@ def served_history(db,candidates, *, exclude_units=()):
     versions=sorted({str(c['version_id']) for c in candidates})
     roots=sorted({c['input']['rootId'] for c in candidates})
     rows=db.execute('''SELECT DISTINCT ON(s.version_id,u.input->>'rootId')
-        s.version_id,u.input->>'rootId' AS root,u.kind,s.outcome,
+        s.version_id,u.input->>'rootId' AS root,u.kind,s.outcome,u.id AS unit_id,
         extract(epoch FROM s.started_at) AS last_started_seconds
         FROM execution_spans s JOIN units u ON u.id=s.unit_id
         WHERE u.kind=ANY(%s) AND s.version_id=ANY(%s::uuid[])
@@ -28,7 +29,8 @@ def served_history(db,candidates, *, exclude_units=()):
         ORDER BY s.version_id,u.input->>'rootId',s.started_at DESC,s.id DESC''',
         (list(KINDS),versions,roots,list(exclude_units))).fetchall()
     return {(str(r['version_id']),r['root']):{
-        'started':float(r['last_started_seconds']),'kind':r['kind'],'outcome':r['outcome']} for r in rows}
+        'started':float(r['last_started_seconds']),'kind':r['kind'],'outcome':r['outcome'],
+        'unit_id':str(r['unit_id'])} for r in rows}
 
 
 def served_turns(db,candidates):
@@ -64,9 +66,10 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False):
         # Rotate roots by their last actual execution, retaining that position
         # when a queued input is replaced with fresher identity context.
         turn=last_served.get((source,root),float(candidate.get('root_activated_seconds') or 0))
-        # Finish the independent first review before more first-pass drafts.
+        # Close a successful correction or one partial-review continuation.
         closing=(finish_reviews and lane=='recovery' and candidate['kind']=='review_interpretation'
-                 and candidate.get('review_after_correction',False))
+                 and (candidate.get('review_after_correction',False)
+                      or candidate.get('review_after_partial',False)))
         return source_time,not closing,candidate['kind']=='understand',turn,candidate['ordinal']
     return min(eligible,key=score)
 
@@ -77,7 +80,7 @@ def schedule(db):
     if admission_reason():return
     # Let an existing queued/running inference finish before selecting its
     # successor. DBOS owns execution and its global concurrency limit.
-    running=db.execute('''SELECT u.id,u.version_id,u.input->>'rootId' AS root,u.kind FROM units u
+    running=db.execute('''SELECT u.id,u.version_id,u.input->>'rootId' AS root,u.kind,u.input FROM units u
         JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
         JOIN versions v ON v.id=u.version_id WHERE u.receipt IS NULL
         AND (v.current OR w.status='PENDING')
@@ -107,12 +110,16 @@ def schedule(db):
     for candidate in candidates:
         previous=history.get((str(candidate['version_id']),candidate['input']['rootId']),{})
         candidate['review_after_correction']=correction_review(candidate['kind'],previous)
+        candidate['review_after_partial']=(candidate['kind']=='review_interpretation'
+                                           and preferred_review(candidate['input'],previous))
     # Give a successful correction its independent review without another full
     # root rotation. At most one admission gets this preference. Ordinary
     # first-pass reviews do not consume the finishing-review allowance.
-    # A rejected review's next repair receives no preference, bounding a chain
-    # to correction + independent review rather than a self-renewing loop.
+    # One successful partial review may finish its remainder next. Its own
+    # continuation cannot renew that preference. Rejected reviews return
+    # repairs to ordinary rotation, preserving a bounded finishing allowance.
     review_occupied=any(correction_review(r['kind'],history.get((str(r['version_id']),r['root']),{}))
+                        or preferred_review(r['input'],history.get((str(r['version_id']),r['root']),{}))
                         for r in reviews)
     for row in db.execute('''SELECT s.version_id,u.input->>'rootId' AS root,u.input->>'lane' AS lane,
         sum(greatest(0,extract(epoch FROM (coalesce(s.finished_at,
@@ -128,7 +135,7 @@ def schedule(db):
                   and str(c['version_id']) not in deferred_versions]
         selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied)
         if not selected:break
-        closing_review=selected.get('review_after_correction',False)
+        closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         # Preparation and human review lock the source before its records.
         # Stand aside while another transaction owns it; never wait here with
         # the selected queue rows locked, and never dispatch stale context.

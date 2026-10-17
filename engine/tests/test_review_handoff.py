@@ -9,6 +9,7 @@ import test_engine as fixtures
 import test_interpretation_v2 as interpretations
 from rockingest_engine import interpretation as engine,interpretation_schedule as scheduler
 from rockingest_engine.db import add_unit,connect,uid
+from rockingest_engine.review_batches import followup
 
 
 class ReviewHandoffTests(unittest.TestCase):
@@ -32,6 +33,13 @@ class ReviewHandoffTests(unittest.TestCase):
         self.assertEqual(scheduler.choose([closing,other],costs,finish_reviews=True),other)
         fresh=self.candidate('fresh','understand');fresh['input']['lane']='advance'
         self.assertEqual(scheduler.choose([closing,fresh],costs,finish_reviews=True),fresh)
+
+    def test_partial_review_uses_the_same_single_finishing_allowance(self):
+        old=self.candidate('waiting')
+        partial=self.candidate('partial','review_interpretation',review_after_partial=True)
+        turns={('source','waiting'):1,('source','partial'):20}
+        self.assertEqual(scheduler.choose([old,partial],{},turns,finish_reviews=True),partial)
+        self.assertEqual(scheduler.choose([old,partial],{},turns,finish_reviews=False),old)
 
     def test_rejected_reviews_return_their_next_repairs_to_normal_rotation(self):
         waiting=self.candidate('old')
@@ -125,6 +133,38 @@ class ReviewHandoffPersistenceTests(unittest.TestCase):
             with patch.object(scheduler,'CAPACITY',1):self.run_schedule(db)
             self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(waiting[1],)).fetchone()['workflow_id'])
             self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(failed[1],)).fetchone()['workflow_id'])
+            db.rollback()
+
+    def test_native_partial_followup_reserves_only_one_slot(self):
+        with connect() as db:
+            partial=self.pending(db,'review_interpretation',3,'review_interpretation')
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(partial[1],)).fetchone()
+            history=scheduler.served_history(db,[unit])[(str(unit['version_id']),partial[0])]
+            data={**unit['input'],'reviewFollowup':followup({},history['unit_id'],True,4)}
+            db.execute('UPDATE units SET input=%s WHERE id=%s',(Jsonb(data),unit['id']))
+            corrected=self.pending(db,'review_interpretation',2,'repair_interpretation')
+            waiting=self.pending(db,'repair_interpretation',8)
+            self.run_schedule(db)
+            admitted={str(r['id']) for r in db.execute('SELECT id FROM units WHERE workflow_id IS NOT NULL AND id=ANY(%s::uuid[])',
+                        ([partial[1],corrected[1],waiting[1]],)).fetchall()}
+            self.assertEqual(admitted,{partial[1],waiting[1]})
+            db.rollback()
+
+    def test_running_partial_followup_preserves_the_other_roots_turn(self):
+        with connect() as db:
+            partial=self.pending(db,'review_interpretation',3,'review_interpretation')
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(partial[1],)).fetchone()
+            history=scheduler.served_history(db,[unit])[(str(unit['version_id']),partial[0])]
+            db.execute('UPDATE units SET input=%s WHERE id=%s',
+                       (Jsonb({**unit['input'],'reviewFollowup':followup({},history['unit_id'],True,4)}),unit['id']))
+            with patch.object(scheduler,'CAPACITY',1):self.run_schedule(db)
+            db.execute("INSERT INTO execution_spans(id,unit_id,version_id,attempt,stage) VALUES(%s,%s,%s,0,'verification')",
+                       (uid(),unit['id'],unit['version_id']))
+            corrected=self.pending(db,'review_interpretation',2,'repair_interpretation')
+            waiting=self.pending(db,'repair_interpretation',8)
+            self.run_schedule(db)
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(waiting[1],)).fetchone()['workflow_id'])
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(corrected[1],)).fetchone()['workflow_id'])
             db.rollback()
 
     def test_later_independent_review_ends_the_correction_preference(self):

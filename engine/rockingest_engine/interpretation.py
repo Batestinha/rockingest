@@ -555,6 +555,8 @@ def prepare(db, version):
     review_claim_meanings(db,version['id'])
     from .observation_scope import refresh as refresh_observation_scope
     refresh_observation_scope(db,version['id'])
+    from .review_batches import refresh as refresh_review_batches
+    refresh_review_batches(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL''',
         (Jsonb({'replacedByRecipe':k.RECIPE,'meaning':'Work replaced by source interpretation manifest; not accepted coverage.'}),version['id'],list(LEGACY)))
@@ -1095,10 +1097,12 @@ def commit(db,unit,version,result):
         # First request reviews the whole graph. If output capacity prevents a
         # complete receipt, retain every accepted check and request only the
         # remainder; repeated incomplete replies reduce review batch size.
-        batch=data.get('checkBatchSize',len(remaining))
-        if not gain['advanced']: batch=max(1,batch//2)
+        from .review_batches import batch_size,followup
+        batch=batch_size(len(remaining),data.get('checkBatchSize',len(remaining)),
+                         len(data.get('targets',[])),len(given),gain['advanced'])
         work(db,row,'review_interpretation',packet,targets=remaining[:batch],findings=[],
-             cycle=str(unit['id']),checkBatchSize=batch,lane=data.get('lane','recovery'))
+             cycle=str(unit['id']),checkBatchSize=batch,lane=data.get('lane','recovery'),
+             reviewFollowup=followup(data,unit['id'],gain['advanced'],len(given)))
     else:
         queue_repair(db,row,packet,previous,cycle=str(unit['id']))
     audit(db,None,'interpretation.review',row['id'],{'workId':str(unit['id']),'revisionId':str(row['revision_id']),
