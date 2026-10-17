@@ -53,6 +53,44 @@ class OriginalSourceRetrievalTests(unittest.TestCase):
         self.assertEqual(after,identity_checks.dependencies(graph,
             source_retrieval.enrich(result,[anchor('exact-source','A different original passage.')],graph=graph),base))
 
+    def test_original_identity_images_remain_context_with_bounded_and_exact_attachment_mapping(self):
+        from rockingest_engine import interpretation
+        packet,graph=self.identity_case();packet['identities']=[];graph['entities']=[];pool=[]
+        for i in range(5):
+            key='k'+str(i);ref='photo'+str(i);identifier='subject'+str(i)
+            graph['entities'].append({'id':identifier,'kind':'problem','name':'Alica'+str(i),
+                'label':str(i),'parentId':None,'existingKey':key,'evidence':['target']})
+            packet['identities'].append({'key':key,'kind':'problem','name':'Alica'+str(i),
+                'label':str(i),'parent_key':None,'citation':{'anchorId':ref}})
+            pool.append({**anchor(ref,'','image'),'imageSha256':str(i)*64,
+                         'originalImageSha256':str(i+1)*64})
+        before=copy.deepcopy(packet)
+        result=source_retrieval.identity_images(packet,pool,graph,['entity:'+e['id'] for e in graph['entities']])
+        self.assertEqual(result['targets'],['target'])
+        self.assertEqual(packet,before)
+        self.assertEqual(len(result['identityImageAttachments']),4)
+        self.assertEqual(result['identityImageContext']['deferred'],['photo4'])
+        visible=interpretation.prompt_packet(result,False)
+        self.assertEqual(visible['imageAttachments'],[{'anchorId':'photo'+str(i),'attachment':i+1} for i in range(4)])
+        self.assertEqual([a['id'] for a in interpretation.attached_images(result)],['photo'+str(i) for i in range(4)])
+        # A native scoped step requests the deferred original without losing
+        # the earlier anchors needed by immutable candidate/check references.
+        scoped=source_retrieval.identity_images(result,pool,graph,['entity:subject4'])
+        self.assertEqual(scoped['identityImageAttachments'],['photo4'])
+        self.assertEqual(scoped['identityImageContext']['deferred'],[])
+        self.assertEqual({a['id'] for a in scoped['anchors']},{a['id'] for a in result['anchors']})
+        self.assertEqual(interpretation.prompt_packet(scoped,False)['imageAttachments'],[{'anchorId':'photo4','attachment':1}])
+
+    def test_target_images_are_always_attached_and_original_aliases_share_a_file(self):
+        from rockingest_engine import interpretation
+        packet,graph=self.identity_case()
+        packet['anchors'].append({**anchor('target-image','','image'),'imageSha256':'t'*64})
+        packet['targets'].append('target-image')
+        packet['identityImageAttachments']=['context','alias']
+        packet['anchors'] += [{**anchor(ref,'','image'),'imageSha256':'c'*64} for ref in ('context','alias')]
+        self.assertEqual(interpretation.prompt_packet(packet,False)['imageAttachments'],[
+            {'anchorId':'target-image','attachment':1},{'anchorId':'context','attachment':2},{'anchorId':'alias','attachment':2}])
+
     def test_retrieves_original_cross_article_context_without_promoting_it_to_target(self):
         target=anchor('target','Moedinhas is shown on this image.','image')
         local=anchor('local','This boulder is Moedinhas.')

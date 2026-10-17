@@ -12,6 +12,7 @@ from .knowledge import COLLECTIONS
 
 RECIPE='cross-article-source-context-v1'
 IDENTITY_SUPPORT_POLICY='original-identity-support-v1'
+MAX_IDENTITY_IMAGES=4
 
 
 def terms(text):
@@ -115,3 +116,53 @@ def from_identity_source(db,version_id,packet,graph,maximum=36000):
         AND a.id=ANY(%s) AND NOT(a.page_id=ANY(%s::uuid[]))
         ORDER BY a.id,i.ordinal''',(version_id,sorted(missing),list(excluded))).fetchall()
     return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum)
+
+
+def identity_images(packet,pool,graph,obligations):
+    """Attach bounded original identity evidence, never extra extraction targets.
+
+    Keep all exact anchor metadata so a native diagnosis can group larger work.
+    Only the current group's originals are sent to the model. Already cited
+    anchors remain available to validate unchanged records and their receipts.
+    """
+    from .identity_checks import relevant
+    known={a['id']:a for a in packet['anchors']}
+    images={a['id']:a for a in pool if a['kind']=='image'}
+    images.update({key:a for key,a in known.items() if a['kind']=='image'})
+    groups={}
+    for target in sorted(set(obligations)):
+        for candidate in relevant(graph,packet,target).values():
+            ref=candidate.get('citation',{}).get('anchorId')
+            if ref in images:groups.setdefault(ref,set()).add(target)
+    if not groups:return packet
+    ordered=sorted(groups)
+    # Multiple source aliases of one original image consume one attachment.
+    selected=[];hashes=set();deferred=[]
+    for ref in ordered:
+        a=images[ref];sha=a.get('originalImageSha256',a.get('imageSha256',ref))
+        if sha in hashes or len(hashes)<MAX_IDENTITY_IMAGES:
+            selected.append(ref);hashes.add(sha)
+        else:deferred.append(ref)
+    added=set(groups)-known.keys()
+    return {**packet,'anchors':[*packet['anchors'],*(images[ref] for ref in ordered if ref in added)],
+        'identitySupportPolicy':IDENTITY_SUPPORT_POLICY,
+        'identitySupportAnchors':sorted(set(packet.get('identitySupportAnchors',[]))|added),
+        'identityImageAttachments':selected,
+        'identityImageContext':{'maximumOriginals':MAX_IDENTITY_IMAGES,
+            'groups':[{'anchorId':ref,'targets':sorted(groups[ref]),'attached':ref in selected} for ref in ordered],
+            'deferred':deferred,'authority':'original_read_only_identity_context'}}
+
+
+def from_identity_images(db,version_id,packet,graph,obligations):
+    from .identity_checks import relevant
+    refs={c.get('citation',{}).get('anchorId') for target in obligations
+          for c in relevant(graph,packet,target).values()}-{None}
+    if not refs:return packet
+    from .web_languages import inventory
+    _,excluded=inventory(db,version_id)
+    rows=db.execute('''SELECT DISTINCT ON(a.id) a.id,a.data FROM evidence_anchors a
+        JOIN interpretation_units i ON i.id=a.interpretation_id
+        WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='image'
+        AND a.id=ANY(%s) AND NOT(a.page_id=ANY(%s::uuid[]))
+        ORDER BY a.id,i.ordinal''',(version_id,sorted(refs),list(excluded))).fetchall()
+    return identity_images(packet,[r['data'] for r in rows],graph,obligations)

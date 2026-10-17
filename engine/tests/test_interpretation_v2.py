@@ -537,7 +537,7 @@ class InterpretationPersistenceTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
                 engine.save_findings(db,row,row['revision_id'],[k.finding('entity:3','record','identity',
                     'A suggested identity could not be checked without its original source passage.',['t1'])],'semantic')
-                db.execute("UPDATE interpretation_findings SET state='resolved' WHERE interpretation_id=%s",(identifier,))
+                db.execute("UPDATE interpretation_findings SET state='not_applicable' WHERE interpretation_id=%s",(identifier,))
                 engine.refresh_identity_support(db,row['version_id'])
                 engine.refresh_identity_support(db,row['version_id'])
             current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
@@ -554,7 +554,7 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],decisions)
 
     def test_exact_identity_support_is_bound_to_the_same_source_version(self):
-        from rockingest_engine.source_retrieval import from_identity_source
+        from rockingest_engine.source_retrieval import from_identity_source,from_identity_images
         first,_,packet,graph=self.fixture();other,_,foreign_packet,_=self.fixture()
         with connect() as db:
             row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(first,)).fetchone()
@@ -565,6 +565,48 @@ class InterpretationPersistenceTests(unittest.TestCase):
             packet['identities']=[{'key':uid(),'kind':'problem','name':'Alicate de Crimpar','label':'3',
                 'parent_key':None,'citation':{'anchorId':a['id']}}]
             self.assertEqual(from_identity_source(db,row['version_id'],packet,graph),packet)
+            a.update(id='foreign-image',kind='image',imageSha256=digest('foreign-picture'))
+            db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                VALUES(%s,%s,%s,%s,'image',%s)''',(a['id'],other,a['pageId'],digest(a),Jsonb(a)))
+            packet['identities'][0]['citation']['anchorId']=a['id']
+            self.assertEqual(from_identity_images(db,row['version_id'],packet,graph,['entity:3']),packet)
+
+    def test_exact_original_identity_image_is_retrieved_as_context_not_as_a_new_target(self):
+        from rockingest_engine.source_retrieval import from_identity_images
+        identifier,_,packet,graph=self.fixture()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            image={'id':'original-identity-photo','kind':'image','pageId':packet['anchors'][0]['pageId'],
+                'imageSha256':digest('display-image'),'originalImageSha256':digest('original-image'),
+                'sourceSha256':digest('original-image'),'width':100,'height':200}
+            db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                VALUES(%s,%s,%s,%s,'image',%s)''',(image['id'],identifier,image['pageId'],digest(image),Jsonb(image)))
+            key=uid();graph['entities'][1]['existingKey']=key
+            packet['identities']=[{'key':key,'kind':'problem','name':'Alicate de Crimpar','label':'3',
+                'parent_key':None,'citation':{'anchorId':image['id']}}]
+            enriched=from_identity_images(db,row['version_id'],packet,graph,['entity:3'])
+            self.assertIn(image,enriched['anchors'])
+            self.assertEqual(enriched['targets'],packet['targets'])
+            self.assertEqual(enriched['identityImageAttachments'],[image['id']])
+            self.assertEqual(engine.attached_images(enriched),[image])
+            self.assertEqual(engine.prompt_packet(enriched,False)['imageAttachments'],[
+                {'anchorId':image['id'],'attachment':1}])
+
+    def test_large_identity_image_scope_uses_native_diagnosis_and_then_scoped_repairs(self):
+        identifier,_,packet,_=self.fixture()
+        packet['identityImageContext']={'deferred':['fifth-image'],'maximumOriginals':4,'groups':[]}
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            with patch.object(engine,'handoff_context',return_value=packet):
+                work=engine.work(db,row,'repair_interpretation',packet,findings=[],instructions='Preserve the source qualifier.')
+                unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+                self.assertEqual(unit['kind'],'diagnose_interpretation')
+                self.assertIn('Preserve the source qualifier.',unit['input']['instructions'])
+                self.assertIn('four distinct original',unit['input']['instructions'])
+                scoped=engine.work(db,row,'repair_interpretation',packet,findings=[],scope=['entity:3'])
+                self.assertEqual(db.execute('SELECT kind FROM units WHERE id=%s',(scoped,)).fetchone()['kind'],'repair_interpretation')
+                engine.queue_repair(db,row,packet,engine.graph_for(db,row))
+                self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'diagnosing')
 
     def test_queued_image_receives_catalogue_identities_published_after_admission(self):
         identifier,work,packet,graph=self.fixture()
