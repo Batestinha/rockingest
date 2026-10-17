@@ -44,7 +44,7 @@ def inventory(data, url, *, original_sha, browser=None):
                        **({'stateSha256':node['data-capture-state-sha'],'stateRow':int(node['data-capture-row'])}
                           if isinstance(node,Tag) and node.has_attr('data-capture-state-sha') else {}),
                        'headings': list(headings), 'ordinal': ordinal,
-                       'sourceLinks': links_for_node(node if isinstance(node,Tag) else node.parent, base), **extra})
+                       'sourceLinks': links_for_node(node, base), **extra})
 
     def walk(node):
         if isinstance(node, Comment):

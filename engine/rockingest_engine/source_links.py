@@ -4,6 +4,7 @@ These are original HTML attributes, never agent-authored facts. Old immutable
 packets remain retained; only a new native handoff can use the added evidence.
 """
 import json
+import re
 from urllib.parse import urljoin, urlsplit
 from uuid import UUID
 
@@ -12,7 +13,41 @@ from bs4 import BeautifulSoup, Tag
 from . import blobs
 from .db import audit, canonical
 
-POLICY = 'captured-source-links-v1'
+POLICY = 'captured-source-links-v2'
+PATH_PART = re.compile(r'([\w:-]+):nth-of-type\(([1-9]\d*)\)')
+
+
+class CapturedLocator:
+    """Resolve our exact structural paths without repeated whole-DOM CSS scans."""
+    def __init__(self, soup):
+        self.roots = [soup, *soup.find_all('html', recursive=False)]
+        self.children = {}
+        self.paths = {}
+
+    def __call__(self, path):
+        if path in self.paths:
+            return self.paths[path]
+        parts = [PATH_PART.fullmatch(part.strip()) for part in path.split('>')]
+        if not parts or any(part is None for part in parts):
+            raise ValueError('captured_link_locator_invalid')
+        matches = {}
+        for root in self.roots:
+            node = root
+            for part in parts:
+                name, number = part[1], int(part[2])
+                key = (id(node), name)
+                if key not in self.children:
+                    self.children[key] = node.find_all(name, recursive=False)
+                children = self.children[key]
+                if number > len(children):
+                    node = None; break
+                node = children[number-1]
+            if node is not None:
+                matches[id(node)] = node
+        if len(matches) != 1:
+            raise ValueError('captured_link_locator_unresolved')
+        self.paths[path] = next(iter(matches.values()))
+        return self.paths[path]
 
 
 def links_for_node(node, base_url):
@@ -110,11 +145,9 @@ def block_links(db, version_id, identifiers):
         inventory = json.loads(blobs.read(inventory_blob))
         sha = inventory.get('assembledHtmlSha256') or remaining[0]['blob']
         url = inventory['url']; soup, base = retained_dom(blobs.read(sha), url)
+        locate = CapturedLocator(soup)
         for row in remaining:
-            block = row['block']; nodes = soup.select(block['domPath'])
-            if len(nodes) != 1:
-                raise ValueError('captured_link_locator_unresolved')
-            node = nodes[0]
+            block = row['block']; node = locate(block['domPath'])
             # An ancestor anchor belongs to the fragment that was flattened.
             # The locator must still bind the retained source text, not a
             # neighbouring button whose label happens to be convenient.
@@ -122,7 +155,13 @@ def block_links(db, version_id, identifiers):
             actual = ' '.join(node.get_text(' ', strip=True).split())
             if expected and block.get('kind') not in ('image', 'row') and expected not in actual:
                 raise ValueError('captured_link_locator_text_mismatch')
-            result[str(row['id'])] = links_for_node(node, base)
+            found = links_for_node(node, base)
+            if block.get('kind') == 'text' and expected and actual != expected:
+                # Flattened naked text shares its parent's locator. Links in
+                # sibling elements are not links belonging to that fragment.
+                parents = {id(n) for n in [node, *node.parents] if isinstance(n, Tag)}
+                found = [link for link in found if id(locate(link['domPath'])) in parents]
+            result[str(row['id'])] = found
     return result
 
 
@@ -148,7 +187,8 @@ def enrich(db, version_id, packet):
                 key = (link['url'], link['domPath'], str(block))
                 if key not in seen:
                     links.append({**link, 'sourceBlock': str(block)}); seen.add(key)
-        anchors.append({**anchor, 'sourceLinks': links} if links else anchor)
+        clean = {key: value for key, value in anchor.items() if key != 'sourceLinks'}
+        anchors.append({**clean, 'sourceLinks': links} if links else clean)
     return {**packet, 'anchors': anchors, 'sourceLinkPolicy': POLICY, 'sourceLinkEvidence': index}
 
 
@@ -178,9 +218,8 @@ def refresh(db, version_id):
         local = {**packet, 'anchors': [a for a in packet['anchors'] if a['id'] in relevant]}
         updated = enrich(db, version_id, local)
         original = {a['id']: a for a in local['anchors']}
-        changed = [a['id'] for a in updated['anchors'] if a.get('sourceLinks') and
-                   (packet.get('sourceLinkPolicy') != POLICY or
-                    a['sourceLinks'] != original[a['id']].get('sourceLinks'))]
+        changed = [a['id'] for a in updated['anchors'] if
+                   a.get('sourceLinks', []) != original[a['id']].get('sourceLinks', [])]
         if changed:
             updated = enrich(db, version_id, {**updated, 'anchors': packet['anchors']})
             before_deps = k.dependencies(graph, packet); after_deps = k.dependencies(graph, updated)

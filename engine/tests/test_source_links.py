@@ -2,7 +2,7 @@ import copy
 import html
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from bs4 import BeautifulSoup
 from psycopg.types.json import Jsonb
@@ -67,6 +67,56 @@ class SourceLinkTests(unittest.TestCase):
         anchors = evidence.block_anchors({'id': uid(), 'html': str(table), 'sourceUrl': base}, uid())
         self.assertEqual([[l['url'] for l in links.links_for_anchor(a, recovered)] for a in anchors],
                          [['https://example.org/north'], ['https://example.org/south']])
+
+    def test_naked_text_does_not_inherit_a_sibling_link(self):
+        source = b'<main><div>Introduction <a href="/map">Map</a> conclusion</div></main>'
+        blocks = web_inventory.inventory(source, 'https://example.org/', original_sha='a'*64)['blocks']
+        self.assertEqual([b['text'] for b in blocks], ['Introduction', 'Map', 'conclusion'])
+        self.assertEqual([len(b['sourceLinks']) for b in blocks], [0, 1, 0])
+
+    def test_structural_locator_resolves_exact_nodes_without_css_scanning(self):
+        from climbing_web_capture.html_extract import dom_path
+        for source in ('<main><div>First</div><div><a href="/map">Map</a></div></main>',
+                       '<html><head></head><body><main><div>First</div><div><a href="/map">Map</a></div></main></body></html>'):
+            soup = BeautifulSoup(source, 'html.parser'); locate = links.CapturedLocator(soup)
+            nodes = [node for node in soup.find_all(True) if node.name != 'html']
+            paths = [(dom_path(node), node) for node in nodes]
+            with patch.object(soup, 'select', side_effect=AssertionError('No full-DOM scan')):
+                for path, node in paths:
+                    self.assertIs(locate(path), node)
+                    self.assertIs(locate(path), node)
+            with self.assertRaisesRegex(ValueError, 'locator_unresolved'):
+                locate('main:nth-of-type(99)')
+            with self.assertRaisesRegex(ValueError, 'locator_invalid'):
+                locate('a[href]')
+
+    def test_legacy_partial_parent_recovery_does_not_attach_sibling_links(self):
+        source = b'<main><div>Intro <a href="/map"><span>Map</span></a> conclusion</div></main>'
+        intro, link = uid(), uid()
+        rows = [{'id': identifier, 'inventory_blob': 'inventory', 'blob': 'original',
+                 'block': {'kind': 'text', 'text': text, 'domPath': path}}
+                for identifier, text, path in (
+                    (intro, 'Intro', 'main:nth-of-type(1) > div:nth-of-type(1)'),
+                    (link, 'Map', 'main:nth-of-type(1) > div:nth-of-type(1) > a:nth-of-type(1) > span:nth-of-type(1)'))]
+        db = Mock(); db.execute.return_value.fetchall.return_value = rows
+        with patch.object(blobs, 'read', side_effect=lambda sha:
+                          canonical({'url': 'https://example.org/'}) if sha == 'inventory' else source):
+            result = links.block_links(db, uid(), [intro, link])
+        self.assertEqual(result[intro], [])
+        self.assertEqual([item['url'] for item in result[link]], ['https://example.org/map'])
+
+    def test_new_binding_policy_removes_old_misattributed_link_metadata(self):
+        block = uid()
+        packet = {'anchors': [{'id': 'intro', 'kind': 'text', 'text': 'Introduction',
+                              'sourceBlock': block, 'sourceLinks': [{'url': 'https://example.org/sibling'}]}],
+                  'sourceLinkPolicy': 'captured-source-links-v1',
+                  'sourceLinkEvidence': {block: [{'url': 'https://example.org/sibling'}]}}
+        with patch.object(links, 'block_links', return_value={block: []}) as recover:
+            updated = links.enrich(Mock(), uid(), packet)
+        recover.assert_called_once()
+        self.assertNotIn('sourceLinks', updated['anchors'][0])
+        self.assertEqual(updated['sourceLinkPolicy'], links.POLICY)
+        self.assertIn('sourceLinks', packet['anchors'][0], 'Old immutable input remains unchanged')
 
     def test_executable_links_are_not_resources_and_malformed_source_urls_do_not_crash(self):
         soup = BeautifulSoup('<p><a href="javascript:bad()">Run</a><a href="https://[broken">Map</a></p>', 'html.parser')
