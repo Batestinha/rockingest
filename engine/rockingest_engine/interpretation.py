@@ -83,6 +83,12 @@ An actually unnamed physical boulder may have empty name and label when its own 
 box/polygon identifies that rock on a defining target image. Never invent a rock's name from a page title,
 and never invent a physical boulder merely to group a catalogue's problems by geographical sector.
 Keep a pitch grade attached to that supported pitch and its evidence, not as an overall route grade.
+A multipitch catalogue Grade cell can contain a sequence such as "6a, V+, IV" or
+"A0/7a, 6a, V+, III, IV". Preserve that complete literal cell as source_attribute with
+sourceField=Grade and its multipitch context. It is not an overall route grade or a set of
+overall-grade alternatives. Do not select its first or hardest entry, or invent unnamed pitches.
+An independently printed single overall grade and a free/aid alternative such as "6c/A0" retain
+their own source-supported meaning; a slash alone does not establish a pitch sequence.
 An entity's label is its printed local identifier alone, not a compound display title. For a table row
 "#: 2.1 | Name: Example | Grade: 6A", use label "2.1" and name "Example". Do not concatenate
 the number with the name or table headings. Keep fractional identifiers exact; use an empty label
@@ -597,7 +603,10 @@ def refresh_contract(db, version_id):
           WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL AND w.status='PENDING') AND NOT EXISTS(
           SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.contract_validated'
           AND a.details->>'policy'=%s AND a.details->>'revisionId'=i.revision_id::text)
-        ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,k.REFERENCE_POLICY)).fetchall()
+        ORDER BY NOT EXISTS(SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
+            WHERE p.interpretation_id=i.id AND f.field='grade' AND jsonb_typeof(f.value)='string'
+            AND (f.value#>>'{}' LIKE '%%,%%' OR f.value#>>'{}' LIKE '%%;%%')),
+            i.ordinal LIMIT 8 FOR UPDATE OF i SKIP LOCKED''',(version_id,k.REFERENCE_POLICY)).fetchall()
     for row in rows:
         graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
         issues=k.validate(graph,packet)

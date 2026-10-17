@@ -19,7 +19,7 @@ RECIPE = 'source-understanding-v2'
 DEPENDENCY_POLICY = 'direct-feature-support-v1'
 DEFINITION_POLICY = 'subject-definition-evidence-v2'
 DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
-REFERENCE_POLICY = 'entity-reference-and-spatial-targets-v2'
+REFERENCE_POLICY = 'entity-reference-spatial-and-grade-scope-v3'
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
 GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
@@ -166,6 +166,32 @@ def finding(target, property, code, reason, evidence=(), resolution='Correct the
 
 def finding_id(unit_id, issue):
     return stable_id(unit_id, 'finding', issue['target'], issue['property'], issue['code'])
+
+
+def pitch_grade_cells(claim, subject, anchors):
+    """Locate explicit multipitch catalogue sequences, without inventing pitches.
+
+    Captured catalogue rows retain their column headings. A comma/semicolon
+    sequence under Grade and Type=Multipitch is not a printed overall grade;
+    its exact source value remains available as a source attribute. Slash-only
+    free/aid alternatives and single grades do not meet this narrow rule.
+    """
+    if claim['field'] != 'grade' or not subject or subject['kind'] != 'route':
+        return []
+    found = []
+    for ref in claim['evidence']:
+        anchor = anchors.get(ref, {})
+        text = anchor.get('text', '')
+        if anchor.get('kind') != 'text' or not text.startswith('#:'):
+            continue
+        cells = dict(part.split(': ', 1) for part in text.split(' | ') if ': ' in part)
+        if cells.get('Type', '').strip().casefold() != 'multipitch':
+            continue
+        grade = cells.get('Grade', '')
+        if any(len(parts := grade.split(separator)) > 1 and all(p.strip() for p in parts)
+               for separator in (',', ';')):
+            found.append(ref)
+    return found
 
 
 def geometry_bounds(geometry):
@@ -323,6 +349,13 @@ def validate(graph, bundle):
             issues.append(finding(key,'field','grade_on_container','A climb grade belongs to a climb.',claim['evidence']))
         if claim['field']=='grade' and claim['value'] and placeholder(claim['value']):
             issues.append(finding(key,'value','placeholder_grade','Preserve an unreadable grade as uncertainty, not a grade.',claim['evidence']))
+        if pitch_cells := pitch_grade_cells(claim, subject, anchors):
+            issues.append(finding(key,'field','pitch_grade_sequence_on_route',
+                'The cited multipitch catalogue Grade cell contains a sequence, not a single overall route grade.',
+                pitch_cells, resolution='Preserve the complete literal cell as source_attribute with its original '
+                'Grade heading and multipitch context. Do not choose its first or hardest grade, turn the sequence '
+                'into overall-grade alternatives, or invent unnamed pitches. Individual pitch grades require '
+                'independently supported pitch identities and boundaries.'))
         if (claim['targetId'] is not None or claim['field']=='climb_reference') and claim['targetId'] not in index['entities']:
             issues.append(finding(key,'targetId','unknown_reference',
                 'targetId must name a declared related entity, not an evidence anchor. Use null for an ordinary '
