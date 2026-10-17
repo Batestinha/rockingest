@@ -26,6 +26,14 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(admission.decision({}),'host_state_unavailable')
 
 class IdentityDependencyTests(unittest.TestCase):
+    def test_fresh_work_does_not_starve_the_same_sources_recovery_lane(self):
+        waiting={'version_id':'mixed','kind':'repair_interpretation','ordinal':1,
+            'input':{'rootId':'old-failure','lane':'recovery'}}
+        other={'version_id':'repair-only','kind':'repair_interpretation','ordinal':2,
+            'input':{'rootId':'another-repair','lane':'recovery'}}
+        costs={('mixed','fresh','advance'):1000,('repair-only','another-repair','recovery'):100}
+        self.assertEqual(scheduler.choose([waiting,other],costs),waiting)
+
     def test_unrelated_identities_preserve_checks_and_matching_identity_rechecks_scope(self):
         packet,graph=fixtures.sample();packet.update(identityContextPolicy=identity_checks.POLICY,identityContextSha256='old')
         before=k.dependencies(graph,packet)

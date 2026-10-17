@@ -17,7 +17,10 @@ def choose(candidates, costs, last_served=None):
     eligible=[c for c in candidates if c['input'].get('lane','recovery')==lane]
     def score(candidate):
         source=str(candidate['version_id']);root=candidate['input']['rootId']
-        source_time=sum(v for (s,r,l),v in costs.items() if s==source)
+        # Charge a source inside the selected lane. Otherwise a source with
+        # fresh work can permanently lose recovery priority to a source that
+        # only has repairs, even while their total shares remain equal.
+        source_time=sum(v for (s,r,l),v in costs.items() if s==source and l==lane)
         # Lifetime root cost is not queue priority: a stream of cheaper new
         # repairs would indefinitely postpone an older, expensive review.
         # Rotate roots by their last actual execution, retaining that position
