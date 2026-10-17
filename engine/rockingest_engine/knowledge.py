@@ -587,9 +587,19 @@ def support_dependencies(graph,bundle):
                 refs.update(item.get('evidence',[]))
                 if item.get('anchorId'):refs.add(item['anchorId'])
                 for alternative in item.get('alternatives',[]):refs.update(alternative['evidence'])
+        # New hyperlink destinations require identity/location/completeness
+        # review. They do not change already checked printed grades, prose or
+        # pixel geometry. Publication still waits for the dependent identity
+        # and complete-coverage checks, including the new link evidence.
+        link_sensitive = kind=='entity' or (kind=='claim' and
+            index['claims'][ref]['field'] in ('location','source_attribute','climb_reference'))
+        evidence = {key:anchors.get(key) for key in sorted(refs)}
+        if not link_sensitive:
+            evidence = {key:({field:value for field,value in anchor.items() if field!='sourceLinks'}
+                             if anchor else anchor) for key,anchor in evidence.items()}
         result[target]=digest({'recipe':RECIPE,'policy':DEPENDENCY_POLICY,'records':selected,
             **({'definitionPolicy':bundle['definitionPolicy']} if 'definitionPolicy' in bundle else {}),
-            'evidence':{key:anchors.get(key) for key in sorted(refs)},
+            'evidence':evidence,
             'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
                         if item and item.get('existingKey')}})
     return result

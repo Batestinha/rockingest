@@ -40,6 +40,12 @@ def block_anchors(block, page_id):
     source = block.get('sourceSha256') or digest(block)
     key = block['id']
     result = []
+    from .source_links import links_for_anchor, links_for_block
+    source_links = links_for_block(block)
+    if rows and 'sourceLinks' not in block:
+        from .source_links import links_for_node
+        table = document.select_one('table')
+        source_links = links_for_node(table or document, block.get('sourceUrl') or '')
     if rows:
         parts = [(f'row:{i}',row.get_text(' ',strip=True),str(row)) for i,row in enumerate(rows)]
         table_text = ' '.join(row.get_text(' ',strip=True) for row in rows)
@@ -56,6 +62,9 @@ def block_anchors(block, page_id):
             'text':text,'pageId':str(page_id),'sourceSha256':source,'sourceBlock':key,
             'sourcePart':part,'sourceUrl':block.get('sourceUrl'),'headings':block.get('headings',[]),
             'domPath':block.get('domPath'), **({'rowHtml':html} if html else {})})
+        scoped_links = links_for_anchor(result[-1], source_links)
+        if scoped_links:
+            result[-1]['sourceLinks'] = scoped_links
     return result
 
 

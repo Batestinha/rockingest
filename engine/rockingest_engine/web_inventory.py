@@ -12,7 +12,7 @@ from .db import digest
 
 RECIPE = 'website-guidebook-v4'
 NOISE = 'script,style,noscript,template,svg,nav,[role=navigation],[role=search],form,button'
-ATOMIC = {'h1','h2','h3','h4','h5','h6','p','li','blockquote','pre','figcaption','img','table'}
+ATOMIC = {'h1','h2','h3','h4','h5','h6','p','li','blockquote','pre','figcaption','img','table','a'}
 
 
 def text(value):
@@ -21,6 +21,7 @@ def text(value):
 
 def inventory(data, url, *, original_sha, browser=None):
     soup = BeautifulSoup(data, 'html.parser')
+    base = urljoin(url, soup.base.get('href', '')) if soup.base else url
     metadata = extract_html(data, url)
     root = _content_root(soup)
     exclusions = []
@@ -30,18 +31,20 @@ def inventory(data, url, *, original_sha, browser=None):
                                'sha256': digest(str(node))})
             node.decompose()
     from .web_images import select_images
-    image_selections = select_images(root, url)
+    image_selections = select_images(root, base)
     blocks, headings = [], []
-    images = [urljoin(url, n.get('data-src') or n.get('src')) for n in root.select('img[src],img[data-src]')]
+    images = [urljoin(base, n.get('data-src') or n.get('src')) for n in root.select('img[src],img[data-src]')]
 
     def append(node, markup, value, kind, **extra):
+        from .source_links import links_for_node
         ordinal = len(blocks) + 1
         blocks.append({'key': str(ordinal), 'kind': kind, 'text': text(value), 'html': markup,
                        'sourceUrl': url, 'sourceSha256': original_sha,
                        'domPath': dom_path(node) if isinstance(node, Tag) else dom_path(node.parent),
                        **({'stateSha256':node['data-capture-state-sha'],'stateRow':int(node['data-capture-row'])}
                           if isinstance(node,Tag) and node.has_attr('data-capture-state-sha') else {}),
-                       'headings': list(headings), 'ordinal': ordinal, **extra})
+                       'headings': list(headings), 'ordinal': ordinal,
+                       'sourceLinks': links_for_node(node if isinstance(node,Tag) else node.parent, base), **extra})
 
     def walk(node):
         if isinstance(node, Comment):
@@ -68,14 +71,14 @@ def inventory(data, url, *, original_sha, browser=None):
                     # A labelled entry retains every column without shrinking a
                     # twelve-column table to unreadable text or clipping it.
                     pairs = [(headers[i] if i < len(headers) else str(i+1), c) for i,c in enumerate(cells)]
-                    markup = '<dl>' + ''.join('<dt>'+html.escape(label)+'</dt><dd>'+''.join(_serialize_node(c,url) for c in cell.children)+'</dd>'
+                    markup = '<dl>' + ''.join('<dt>'+html.escape(label)+'</dt><dd>'+''.join(_serialize_node(c,base) for c in cell.children)+'</dd>'
                                                for label,cell in pairs) + '</dl>'
                     append(row, markup, ' | '.join(label+': '+c.get_text(' ',strip=True) for label,c in pairs),
                            'row', tablePath=dom_path(node), rowIndex=index, headers=headers)
                 return
-            markup = _serialize_node(node, url)
+            markup = _serialize_node(node, base)
             contained_images = [node] if node.name == 'img' else list(node.select('img'))
-            assets = [urljoin(url, n.get('data-src') or n.get('src')) for n in contained_images if n.get('data-src') or n.get('src')]
+            assets = [urljoin(base, n.get('data-src') or n.get('src')) for n in contained_images if n.get('data-src') or n.get('src')]
             value = node.get_text(' ', strip=True)
             if text(value) or assets:
                 append(node, markup, value or node.get('alt',''), 'image' if node.name=='img' else
