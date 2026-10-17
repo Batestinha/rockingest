@@ -380,7 +380,7 @@ def refresh_identity_support(db,version_id):
                'candidateChanged':False,'humanApprovalCreated':False})
 
 
-def resolve_existing_references(db, version_id, packet, graph):
+def resolve_existing_references(db, version_id, packet, graph,extra_keys=()):
     """Retrieve omitted candidate identities before checking a paid response.
 
     Prior responses can refer to identities beyond the initial retrieval budget.
@@ -388,7 +388,7 @@ def resolve_existing_references(db, version_id, packet, graph):
     proposed meaning; the independent review still verifies all relationships.
     """
     known={item['key']:item for item in packet.get('identities',[])}
-    needed=({item['existingKey'] for item in graph['entities'] if item['existingKey']} |
+    needed=(set(extra_keys) | {item['existingKey'] for item in graph['entities'] if item['existingKey']} |
         {candidate['key'] for question in packet.get('identityComparisons',{}).get('questions',[])
          for candidate in question['candidates']}) - set(known)
     while needed:
@@ -443,6 +443,8 @@ def handoff_context(db, row, packet,identity_scope=None):
         (row['version_id'],row['id'],row['version_id'],row['id'],row['version_id'],row['id'],
          row['version_id'],row['id'])).fetchall() if r['key']}
     own_only|=projected-independent
+    from .identity_views import independent as independent_views
+    current=independent_views(db,row,packet,current,projected&independent)
     available=current
     current={key:item for key,item in available.items() if key not in own_only}
     # An independently supplied child still needs its known physical ancestry.
@@ -451,11 +453,12 @@ def handoff_context(db, row, packet,identity_scope=None):
         while parent in available and parent not in seen:
             seen.add(parent);current[parent]=available[parent];parent=available[parent]['parent_key']
     needed=({e['existingKey'] for e in graph['entities'] if e['existingKey']} |
+        {item['parent_key'] for item in current.values() if item['parent_key']} |
         {candidate['key'] for question in packet.get('identityComparisons',{}).get('questions',[])
          for candidate in question['candidates']}) - current.keys()
     if needed:
-        retained=resolve_existing_references(db,row['version_id'],{**packet,'identities':list(current.values())},graph)
-        current={i['key']:i for i in retained['identities']}
+        retained=resolve_existing_references(db,row['version_id'],{**packet,'identities':list(current.values())},graph,extra_keys=needed)
+        current=independent_views(db,row,packet,{i['key']:i for i in retained['identities']},projected&independent)
     selected=[current[key] for key in sorted(current)]
     from .fact_revisions import source_history
     history=source_history(db,row['version_id']) if 'sourceIdentities' not in packet else {}
