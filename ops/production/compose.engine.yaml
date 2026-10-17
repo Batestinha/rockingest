@@ -148,6 +148,8 @@ services:
     image: "${ROCKINGEST_ENGINE_IMAGE:?set exact engine image}"
     pull_policy: never
     restart: on-failure
+    depends_on:
+      database: {condition: service_healthy}
     read_only: true
     init: true
     user: "0:62005"
