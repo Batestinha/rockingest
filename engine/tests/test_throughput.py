@@ -119,6 +119,50 @@ class PersistenceTests(unittest.TestCase):
             current=throughput.metrics(db,row['version_id'])['windows'][0]['verification']
             self.assertEqual((current['net'],current['reopened']),(-1,1))
 
+    def publish_identity_variant(self,identifier,packet,graph,local_definition):
+        with connect() as db:
+            original=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            key=db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND subject_kind='boulder' AND field='name' AND NOT superseded LIMIT 1",(original['version_id'],)).fetchone()['subject_key']
+            candidate=copy.deepcopy(graph);candidate['entities'][0].update(name='Boulder C — another source spelling',existingKey=key)
+            other=copy.deepcopy(packet);other['definitionPolicy']=k.DEFINITION_POLICY
+            other['anchors'].append({**other['anchors'][0],'id':'t2','text':'Boulder C — another source spelling\n3. Alicate de Crimpar — 6c+'})
+            other['targets']=['t2'];other['sourceKey']='other-source-reading'
+            ref='t2' if local_definition else 't1'
+            for item in candidate['entities']:item.update(evidence=[ref],definitionEvidence=[ref])
+            for item in candidate['claims']:item['evidence']=[ref]
+            candidate['coverage']=[{'anchorId':'t2','classification':'represented' if local_definition else 'non_factual',
+                'claimIds':['grade3'] if local_definition else [],'featureIds':[],
+                'reason':'This source reading is independent of the other page.'}]
+            other_id=uid()
+            db.execute("INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal) VALUES(%s,%s,%s,%s,%s,2)",
+                (other_id,original['version_id'],other['sourceKey'],blobs.put(canonical(other)),Jsonb(original['page_ids'])))
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(other_id,)).fetchone()
+            work=engine.work(db,row,'understand',other)
+        self.execute(work,candidate);review=self.next_work(other_id);self.execute(str(review['id']),self.accepted(review))
+        return key,other_id
+
+    def test_context_reference_does_not_overwrite_the_defining_identity(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        key,other=self.publish_identity_variant(identifier,packet,graph,False)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT name FROM entities WHERE key=%s',(key,)).fetchone()['name'],'Boulder C')
+            self.assertFalse(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.identity_corrected'",(other,)).fetchone())
+
+    def test_later_local_alias_preserves_its_fact_without_flipping_the_shared_index(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        key,other=self.publish_identity_variant(identifier,packet,graph,True)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT name FROM entities WHERE key=%s',(key,)).fetchone()['name'],'Boulder C')
+            self.assertTrue(db.execute("SELECT 1 FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND f.field='name' AND f.value=%s",(other,Jsonb('Boulder C — another source spelling'))).fetchone())
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            correction=engine.work(db,row,'understand',packet,cycle='owner-correction')
+        corrected=copy.deepcopy(graph);corrected['entities'][0]['name']='BOULDER C'
+        self.execute(correction,corrected);review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT name FROM entities WHERE key=%s',(key,)).fetchone()['name'],'BOULDER C')
+
     def test_old_broader_native_checks_reuse_into_scoped_policy(self):
         with patch.object(engine,'IDENTITY_HANDOFF_POLICY','current-source-identities-v1'):
             identifier,work,_,graph=self.fixture();self.execute(work,graph)

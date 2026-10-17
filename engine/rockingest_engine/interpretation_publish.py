@@ -8,7 +8,7 @@ from .db import digest, stable_id, audit
 from . import fact_revisions, spatial
 
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
-PUBLICATION_RECIPE = 'source-spatial-revisions-v1'
+PUBLICATION_RECIPE = 'source-spatial-definitions-v2'
 
 
 def unparented_climb(item):
@@ -52,6 +52,23 @@ def evidence_annotation(feature, graph):
     # Preserve an unbound meaningful annotation for review rather than silently
     # discarding information that is not represented by any other record.
     return False
+
+
+def owns_identity_projection(db,row,key,local_definition):
+    """Reference-only readings cannot rename a shared definition index.
+
+    Independently checked local aliases remain exact source facts. The first
+    defining source unit owns the retrieval/display projection, including later
+    corrections from that unit; publication order and temporary holds do not
+    alternate its name or source locator between otherwise valid readings.
+    """
+    if not local_definition:return False
+    owner=db.execute('''SELECT i.id,i.ordinal FROM interpretation_publications p
+        JOIN facts f ON f.id=p.fact_id JOIN interpretation_units i ON i.id=p.interpretation_id
+        WHERE f.version_id=%s AND f.subject_key=%s AND f.field='name'
+        AND p.target LIKE 'entity:%%' AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
+        ORDER BY i.ordinal,i.id LIMIT 1''',(row['version_id'],key)).fetchone()
+    return not owner or str(owner['id'])==str(row['id']) or (row['ordinal'],str(row['id']))<(owner['ordinal'],str(owner['id']))
 
 
 def source_citation(version_id,anchor,page,quote,feature=None):
@@ -192,7 +209,8 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             (item['key'],version_id,item['kind'],item['name'],item['label'],item['parent_key'],Jsonb(item['path']),Jsonb(item['citation'])))
         fields={'kind':item['kind'],'name':item['name'],'source_label':item['label'],
                 'parent_key':item['parent_key'],'identity_path':item['path']}
-        if previous and any(previous[key]!=value for key,value in fields.items()):
+        if previous and any(previous[key]!=value for key,value in fields.items()) and owns_identity_projection(
+                db,row,item['key'],publishable('entity:'+ref)):
             # This table is the current candidate display/retrieval index.
             # Immutable revisions and exact fact/approval payloads retain the
             # previous interpretation. Only independently accepted entities
