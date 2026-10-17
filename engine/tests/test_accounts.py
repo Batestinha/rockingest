@@ -1,5 +1,9 @@
 """Official-client account jobs use a live, bounded worker queue."""
 import copy
+import os
+import tempfile
+from pathlib import Path
+from uuid import uuid4
 import unittest
 from unittest.mock import Mock, patch
 
@@ -134,3 +138,110 @@ class AccountIdentityTests(unittest.TestCase):
             self.assertEqual(accounts.backfill_identities(db), [])
             read.assert_not_called()
             save.assert_not_called()
+
+
+class AccountDeduplicationTests(unittest.TestCase):
+    def account(self, identifier, key):
+        return {'id': identifier, 'provider': 'openai', 'access_type': 'subscription', 'enabled': True,
+                'credential_file': '/private/'+identifier+'/credentials.json',
+                'capabilities': {'credentialFingerprintSuffix': 'aabbccdd',
+                    'accountIdentity': {'email': 'same@example.org', 'source': 'provider'},
+                    'accountCredentialMetadata': {'credentialFingerprintSuffix': 'aabbccdd', 'providerAccountKey': key}}}
+
+    def configuration(self, connections):
+        return {'connections': connections, 'routing': {'preferredAccountId': connections[-1]['id'], 'tasks': {
+            'topo_extraction': {'primary': {'model': 'gpt-6-luna', 'reasoningSettings': {'effort': 'medium'},
+                'accountPreferences': [connections[-1]['id'], connections[0]['id']]}, 'fallbacks': []}}}}
+
+    def database(self, configuration, *, paused=False, busy=False):
+        db = Mock()
+        row = {'revision': 1, 'paused': paused, 'configuration': configuration}
+        db.execute.side_effect = lambda sql, *args: Mock(fetchone=Mock(return_value=(
+            ({'active': True} if busy else None) if 'FROM agent_attempts' in sql else row)))
+        return db
+
+    def test_merge_preserves_canonical_id_and_models_rewrites_only_account_preferences(self):
+        original, duplicate = self.account('original', 'same-account'), self.account('duplicate', 'same-account')
+        original['capabilities']['verifiedConfigurations'] = [{'model': 'gpt-6.1-sol'}]
+        configuration = self.configuration([original, duplicate]); db = self.database(configuration)
+        with patch.object(accounts, 'ensure_credential_metadata', return_value=False), \
+                patch.object(accounts, 'save') as save, patch.object(accounts, 'audit') as audit:
+            self.assertEqual(accounts.reconcile_connections(db), ['duplicate'])
+            self.assertEqual(configuration['connections'], [original])
+            self.assertEqual(accounts.reconcile_connections(db), [])
+        self.assertEqual(original['capabilities']['verifiedConfigurations'], [{'model': 'gpt-6.1-sol'}])
+        self.assertEqual(configuration['routing']['preferredAccountId'], 'original')
+        self.assertEqual(configuration['routing']['tasks']['topo_extraction']['primary'], {
+            'model': 'gpt-6-luna', 'reasoningSettings': {'effort': 'medium'}, 'accountPreferences': ['original']})
+        save.assert_called_once()
+        self.assertEqual(audit.call_args.args[2], 'connection.duplicate_merged')
+        self.assertTrue(audit.call_args.args[4]['historyPreserved'])
+
+    def test_equal_display_emails_do_not_merge_different_provider_account_ids(self):
+        configuration = self.configuration([self.account('one', 'provider-one'), self.account('two', 'provider-two')])
+        with patch.object(accounts, 'ensure_credential_metadata', return_value=False), patch.object(accounts, 'save') as save:
+            self.assertEqual(accounts.reconcile_connections(self.database(configuration)), [])
+            self.assertEqual(len(configuration['connections']), 2)
+            save.assert_not_called()
+
+    def test_duplicate_removal_waits_for_active_account_work_and_respects_holds(self):
+        configuration = self.configuration([self.account('one', 'same'), self.account('two', 'same')])
+        with patch.object(accounts, 'ensure_credential_metadata', return_value=False), patch.object(accounts, 'save') as save:
+            self.assertEqual(accounts.reconcile_connections(self.database(configuration, busy=True)), [])
+            self.assertEqual(accounts.reconcile_connections(self.database(configuration, paused=True)), [])
+            self.assertEqual(len(configuration['connections']), 2)
+            save.assert_not_called()
+
+    def test_repeated_sign_in_refreshes_the_established_connection_and_removes_placeholder(self):
+        original, duplicate = self.account('original', 'same'), self.account('new', 'same')
+        original['capabilities']['verifiedConfigurations'] = [{'model': 'gpt-6.1-sol'}]
+        configuration = self.configuration([original, duplicate]); db = Mock()
+        patch_value = {'credentialFingerprintSuffix': '11223344', 'accountIdentity': {'email': 'same@example.org', 'source': 'provider'}}
+        with patch.object(accounts, 'credential_metadata', return_value={'credentialFingerprintSuffix': '11223344', 'providerAccountKey': 'same'}), \
+                patch.object(accounts, 'load_credential', return_value={'fixture': 'private-session'}) as read, \
+                patch.object(accounts, 'store_credentials', return_value=('/private/original/credentials.json', '11223344')) as write, \
+                patch.object(accounts, 'audit'):
+            result = accounts.finish_login(db, configuration, duplicate, ('/private/new/credentials.json', '11223344'), patch_value)
+        self.assertIs(result, original)
+        self.assertEqual(configuration['connections'], [original])
+        self.assertEqual(original['capabilities']['verifiedConfigurations'], [{'model': 'gpt-6.1-sol'}])
+        write.assert_called_once_with('original', {'fixture': 'private-session'})
+        read.assert_called_once_with('/private/new/credentials.json')
+
+    def test_credential_writer_sets_the_exact_group_required_by_the_client(self):
+        with tempfile.TemporaryDirectory(prefix='rockingest-credential-fixture-') as root, patch.object(accounts, 'ROOT', Path(root)):
+            path, _ = accounts.store_credentials(str(uuid4()), {'auth_mode': 'chatgpt', 'tokens': {'account_id': 'fixture'}})
+            metadata = Path(path).stat()
+            self.assertEqual((metadata.st_uid, metadata.st_gid, metadata.st_mode & 0o777), (0, 0, 0o400))
+
+    def test_legacy_private_credential_owner_is_repaired_without_weakening_validation(self):
+        with tempfile.TemporaryDirectory(prefix='rockingest-credential-fixture-') as root, patch.object(accounts, 'ROOT', Path(root)):
+            identifier = str(uuid4())
+            path, suffix = accounts.store_credentials(identifier, {'auth_mode': 'chatgpt', 'tokens': {'account_id': 'fixture'}})
+            os.chown(path, 0, 62005)
+            account = self.account(identifier, 'uncached'); account['credential_file'] = path
+            account['capabilities']['credentialFingerprintSuffix'] = suffix
+            metadata = accounts.credential_metadata(account)
+            self.assertEqual(Path(path).stat().st_gid, 0)
+            self.assertEqual(len(metadata['providerAccountKey']), 64)
+            self.assertEqual(metadata, accounts.credential_metadata(account))
+
+    def test_unsafe_credential_is_rejected_and_not_repaired(self):
+        with tempfile.TemporaryDirectory(prefix='rockingest-credential-fixture-') as root, patch.object(accounts, 'ROOT', Path(root)):
+            path = Path(root)/'unsafe'; path.write_text('{}'); path.chmod(0o644)
+            account = self.account('unsafe', None); account['credential_file'] = str(path)
+            with self.assertRaises(RuntimeError):
+                accounts.credential_metadata(account)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
+
+    def test_invalid_existing_credential_does_not_reject_a_valid_new_login(self):
+        original, new = self.account('invalid-existing', 'old'), self.account('new', 'new-account')
+        configuration = self.configuration([original, new])
+        def metadata(account):
+            if account is original:
+                raise RuntimeError('credential_invalid')
+            account['capabilities']['accountCredentialMetadata'] = {'providerAccountKey': 'new-account'}
+        with patch.object(accounts, 'ensure_credential_metadata', side_effect=metadata):
+            self.assertIs(accounts.finish_login(Mock(), configuration, new, (new['credential_file'], 'aabbccdd'), {}), new)
+        self.assertEqual(len(configuration['connections']), 2)

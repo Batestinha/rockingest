@@ -7,6 +7,7 @@ import pty
 import re
 import select
 import signal
+import stat
 import subprocess
 import time
 from urllib.parse import urlsplit
@@ -18,12 +19,12 @@ from dbos import DBOS
 from fastapi import APIRouter, Request
 from psycopg.types.json import Jsonb
 
-from .db import APP, connect, uid, enqueue, audit, canonical
+from .db import APP, connect, uid, enqueue, audit, canonical, digest
 from .intake import fail
 from . import provider
 from climbing_ingest_worker.agent_catalog import catalog_entries, openai_session_identity, openai_subscription_catalog
 from climbing_ingest_worker.agent_runtime import load_credential
-from climbing_ingest_worker.codex_environment import codex_child_process_config, codex_popen_kwargs, disposable_codex_directory, require_child_uid_reaped
+from climbing_ingest_worker.codex_environment import codex_child_process_config, codex_popen_kwargs, disposable_codex_directory, require_child_uid_reaped, validate_codex_auth_file
 
 router = APIRouter()
 ROOT = Path('/etc/topomare/rockingest/secrets/agent-connections')
@@ -48,6 +49,7 @@ def store_credentials(connection_id, value):
     try:
         descriptor = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
         with os.fdopen(descriptor, 'wb') as output:
+            os.fchown(output.fileno(), 0, 0)
             output.write(canonical(value)); output.flush(); os.fsync(output.fileno())
         os.replace(scratch, target)
         descriptor = os.open(directory, os.O_DIRECTORY)
@@ -82,6 +84,129 @@ def route_pending_tasks(db):
         AND w.status='ENQUEUED' AND t.state='queued'
         AND EXISTS(SELECT 1 FROM settings WHERE id=1 AND NOT paused)
         RETURNING w.workflow_uuid""", (APP,)).fetchall()
+
+
+def credential_metadata(account):
+    """Validate the commissioned account; retain only a scoped opaque hash."""
+    if account['provider'] != 'openai' or account['access_type'] != 'subscription' or not account.get('credential_file'):
+        return None
+    path = Path(account['credential_file'])
+    metadata = path.lstat()
+    if metadata.st_gid != 0:
+        # Repair only the historical writer's exact root-owned private files.
+        # Keep the consumer's strict root:root contract intact.
+        if ROOT not in path.parents or metadata.st_gid != 62005:
+            raise RuntimeError('credential_owner_repair_rejected')
+        validate_codex_auth_file(path, expected_gid=62005)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            current = os.fstat(descriptor)
+            if (current.st_dev, current.st_ino, current.st_uid, current.st_gid,
+                    stat.S_IMODE(current.st_mode), current.st_nlink) != (
+                    metadata.st_dev, metadata.st_ino, 0, 62005, 0o400, 1):
+                raise RuntimeError('credential_changed_during_owner_repair')
+            os.fchown(descriptor, 0, 0)
+        finally:
+            os.close(descriptor)
+    validated = validate_codex_auth_file(path)
+    return {'credentialFingerprintSuffix': account['capabilities'].get('credentialFingerprintSuffix'),
+            'providerAccountKey': digest({'provider': 'openai', 'accessType': 'subscription',
+                                          'accountId': validated.account_id})}
+
+
+def ensure_credential_metadata(account):
+    cached = account['capabilities'].get('accountCredentialMetadata')
+    if isinstance(cached, dict) and cached.get('credentialFingerprintSuffix') == account['capabilities'].get('credentialFingerprintSuffix'):
+        return False
+    metadata = credential_metadata(account)
+    if metadata is None:
+        return False
+    account['capabilities']['accountCredentialMetadata'] = metadata
+    return True
+
+
+def remove_duplicate(db, configuration, duplicate, canonical_account):
+    """Keep the established connection ID and preserve immutable task history."""
+    old, retained = duplicate['id'], canonical_account['id']
+    routing = configuration.get('routing', {})
+    if routing.get('preferredAccountId') == old:
+        routing['preferredAccountId'] = retained
+    for policy in routing.get('tasks', {}).values():
+        for choice in [policy.get('primary'), *policy.get('fallbacks', [])]:
+            if choice and old in choice.get('accountPreferences', []):
+                choice['accountPreferences'] = list(dict.fromkeys(retained if value == old else value
+                    for value in choice['accountPreferences']))
+    configuration['connections'].remove(duplicate)
+    db.execute("UPDATE account_tasks SET state='cancelled',public='{}',login_code=NULL WHERE connection_id=%s AND state='queued'", (old,))
+    audit(db, None, 'connection.duplicate_merged', old, {
+        'duplicateConnectionId': old, 'retainedConnectionId': retained,
+        'provider': duplicate['provider'], 'reason': 'same_commissioned_provider_account',
+        'historyPreserved': True, 'credentialFilesDeleted': False})
+
+
+def finish_login(db, configuration, account, credential, patch):
+    account.update(credential_file=credential[0], enabled=True)
+    account['capabilities'].update(patch)
+    account['capabilities'].pop('accountCredentialMetadata', None)
+    ensure_credential_metadata(account)
+    identity = (account['capabilities'].get('accountCredentialMetadata') or {}).get('providerAccountKey')
+    if not identity:
+        return account
+    for existing in configuration['connections']:
+        if existing['id'] == account['id'] or not existing.get('credential_file'):
+            continue
+        try:
+            ensure_credential_metadata(existing)
+        except (RuntimeError, OSError):
+            continue
+        if (existing['capabilities'].get('accountCredentialMetadata') or {}).get('providerAccountKey') != identity:
+            continue
+        # Re-authentication refreshes the existing connection through the same
+        # private writer. Raw credentials never leave this consumer.
+        path, suffix = store_credentials(existing['id'], load_credential(credential[0]))
+        existing.update(credential_file=path, enabled=True)
+        existing['capabilities'].update(patch)
+        existing['capabilities']['credentialFingerprintSuffix'] = suffix
+        existing['capabilities'].pop('accountCredentialMetadata', None)
+        ensure_credential_metadata(existing)
+        remove_duplicate(db, configuration, account, existing)
+        return existing
+    return account
+
+
+def reconcile_connections(db):
+    """Repair legacy ownership and remove authenticated duplicates once idle."""
+    row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+    if not row or row['paused']:
+        return []
+    configuration = row['configuration']; changed = []; known = {}
+    for account in list(configuration.get('connections', [])):
+        if not account.get('credential_file'):
+            continue
+        try:
+            refreshed = ensure_credential_metadata(account)
+        except (RuntimeError, OSError):
+            continue
+        if refreshed:
+            changed.append(account['id'])
+        identity = (account['capabilities'].get('accountCredentialMetadata') or {}).get('providerAccountKey')
+        if not identity:
+            continue
+        existing = known.get(identity)
+        if existing:
+            busy = db.execute("""SELECT 1 FROM agent_attempts WHERE connection_id=%s AND state='running'
+                UNION ALL SELECT 1 FROM account_tasks WHERE connection_id=%s AND state IN ('running','awaiting_user') LIMIT 1""",
+                (account['id'], account['id'])).fetchone()
+            if not busy:
+                remove_duplicate(db, configuration, account, existing)
+                changed.append(account['id'])
+        else:
+            known[identity] = account
+        if len(changed) >= 20:
+            break
+    if changed:
+        save(db, row, configuration)
+    return list(dict.fromkeys(changed))
 
 
 def identity_metadata(account):
@@ -391,8 +516,11 @@ def run_account(identifier):
             current = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone(); config = current['configuration']
             if db.execute('SELECT state FROM account_tasks WHERE id=%s FOR UPDATE', (identifier,)).fetchone()['state'] == 'cancelled':
                 return
-            target = lookup(config, row['connection_id']); target['capabilities'].update(patch)
-            if credential: target.update(credential_file=credential[0], enabled=True)
+            target = lookup(config, row['connection_id'])
+            if credential:
+                target = finish_login(db, config, target, credential, patch)
+            else:
+                target['capabilities'].update(patch)
             save(db, current, config)
             db.execute("UPDATE account_tasks SET state=%s,public='{}',login_code=NULL WHERE id=%s AND state<>'cancelled'", ('connected' if credential else 'succeeded', identifier))
     except Exception as error:

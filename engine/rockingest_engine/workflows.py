@@ -933,8 +933,9 @@ def legacy_interpretation_pages(db):
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
-        from .accounts import backfill_identities, route_pending_tasks
+        from .accounts import backfill_identities, reconcile_connections, route_pending_tasks
         route_pending_tasks(db)
+        reconcile_connections(db)
         backfill_identities(db)
         from .web_documents import upgrade
         upgrade(db)

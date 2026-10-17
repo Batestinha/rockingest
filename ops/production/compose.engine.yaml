@@ -152,7 +152,9 @@ services:
       database: {condition: service_healthy}
     read_only: true
     init: true
-    user: "0:62005"
+    # The private credential store requires root:root files. Keep the same
+    # capability set while allowing this owner to create/chgrp its own files.
+    user: "0:0"
     cgroup_parent: topomare-rockingest.slice
     oom_score_adj: 500
     cap_drop: [ALL]
