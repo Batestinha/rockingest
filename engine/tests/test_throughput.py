@@ -58,6 +58,31 @@ class PersistenceTests(unittest.TestCase):
     setUp=fixtures.InterpretationPersistenceTests.setUp
     tearDown=fixtures.InterpretationPersistenceTests.tearDown
 
+    def test_recovery_turn_survives_the_cost_window_and_controller_restart(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
+        with connect() as db:
+            candidates=db.execute('SELECT * FROM units WHERE id=ANY(%s::uuid[])',(list((w1,w2)),)).fetchall()
+            by_id={str(c['id']):c for c in candidates};old=by_id[w1];waiting=by_id[w2]
+            now=datetime.now(timezone.utc)
+            old['root_activated_seconds']=(now-timedelta(hours=8)).timestamp()
+            waiting['root_activated_seconds']=(now-timedelta(hours=2)).timestamp()
+            # Both turns are outside the cost window. The oldest root has
+            # already had a more recent turn than the genuinely waiting one.
+            for work,minutes in ((w1,90),(w1,30),(w2,60)):
+                unit=by_id[work];start=now-timedelta(minutes=minutes)
+                db.execute('''INSERT INTO execution_spans(id,unit_id,version_id,attempt,stage,
+                    started_at,heartbeat_at,finished_at,outcome) VALUES(%s,%s,%s,0,'extraction',%s,%s,%s,'completed')''',
+                    (uid(),work,unit['version_id'],start,start+timedelta(seconds=5),start+timedelta(seconds=5)))
+            self.assertEqual(scheduler.choose(candidates,{},{}),old,'Reproduce activation-time fallback starvation')
+            turns=scheduler.served_turns(db,candidates)
+            self.assertEqual(turns[(str(old['version_id']),first)],(now-timedelta(minutes=30)).timestamp())
+            self.assertEqual(scheduler.choose(candidates,{},turns),waiting)
+            waiting['ordinal']=10000  # A newer immutable handoff is the same turn.
+            self.assertEqual(scheduler.choose(candidates,{},scheduler.served_turns(db,candidates)),waiting)
+            self.assertEqual(scheduler.served_turns(db,[old]),{(str(old['version_id']),first):turns[(str(old['version_id']),first)]})
+            self.assertEqual(scheduler.served_turns(db,[]),{})
+            db.rollback()
+
     def test_scheduler_fills_two_slots_with_distinct_roots_and_sources(self):
         first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
         with connect() as db:

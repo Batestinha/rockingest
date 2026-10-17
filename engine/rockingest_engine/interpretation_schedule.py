@@ -7,6 +7,26 @@ QUEUE='inference'
 CAPACITY=2
 
 
+def served_turns(db,candidates):
+    """Queue order outlives the rolling window used to balance resource cost.
+
+    Once a backlog takes more than fifteen minutes to rotate, forgetting a
+    completed turn makes an old root jump ahead again at its activation time.
+    Read retained execution history only for currently eligible roots. Input
+    replacement and worker restarts cannot reset their actual queue position.
+    """
+    if not candidates:return {}
+    versions=sorted({str(c['version_id']) for c in candidates})
+    roots=sorted({c['input']['rootId'] for c in candidates})
+    rows=db.execute('''SELECT s.version_id,u.input->>'rootId' AS root,
+        max(extract(epoch FROM s.started_at)) AS last_started_seconds
+        FROM execution_spans s JOIN units u ON u.id=s.unit_id
+        WHERE u.kind=ANY(%s) AND s.version_id=ANY(%s::uuid[])
+        AND u.input->>'rootId'=ANY(%s) GROUP BY s.version_id,u.input->>'rootId' ''',
+        (list(KINDS),versions,roots)).fetchall()
+    return {(str(r['version_id']),r['root']):float(r['last_started_seconds']) for r in rows}
+
+
 def choose(candidates, costs, last_served=None):
     if not candidates: return None
     last_served=last_served or {}
@@ -52,18 +72,15 @@ def schedule(db):
         AND u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL
         AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
-    costs={};last_served={}
+    costs={};last_served=served_turns(db,candidates)
     for row in db.execute('''SELECT s.version_id,u.input->>'rootId' AS root,u.input->>'lane' AS lane,
         sum(greatest(0,extract(epoch FROM (coalesce(s.finished_at,
             CASE WHEN s.heartbeat_at>now()-interval '15 seconds' THEN now() ELSE s.heartbeat_at END)
-            -greatest(s.started_at,now()-interval '15 minutes'))))) AS seconds,
-        max(extract(epoch FROM s.started_at)) AS last_started_seconds
+            -greatest(s.started_at,now()-interval '15 minutes'))))) AS seconds
         FROM execution_spans s JOIN units u ON u.id=s.unit_id WHERE u.kind=ANY(%s)
         AND (s.finished_at>now()-interval '15 minutes' OR s.finished_at IS NULL)
         GROUP BY s.version_id,u.input->>'rootId',u.input->>'lane' ''',(list(KINDS),)).fetchall():
-        root=(str(row['version_id']),row['root'])
-        costs[(*root,row['lane'] or 'recovery')]=float(row['seconds'])
-        last_served[root]=max(last_served.get(root,0),float(row['last_started_seconds']))
+        costs[(str(row['version_id']),row['root'],row['lane'] or 'recovery')]=float(row['seconds'])
     for _ in range(CAPACITY-len(running)):
         eligible=[c for c in candidates if c['input']['rootId'] not in occupied]
         selected=choose(eligible,costs,last_served)
