@@ -1005,7 +1005,7 @@ def commit(db,unit,version,result):
             queue_repair(db,row,live,previous,cycle=str(unit['id']))
         elif deps and all(checks.get(t)=='accepted' for t in deps):
             from .interpretation_publish import reconcile
-            reconcile(db,row)
+            reconcile(db,row,force=True)
             finish_verified(db,row)
         else:
             next_review(db,row,live,previous,cycle=str(unit['id']))
@@ -1085,7 +1085,8 @@ def commit(db,unit,version,result):
         db.execute("UPDATE interpretation_units SET state='repairing' WHERE id=%s",(row['id'],))
         return
     assessment=result['assessment'];deps=before_deps
-    structural=k.validate(previous,packet)
+    canonical_packet=json.loads(blobs.read(row['evidence_blob']))
+    structural=k.validate(previous,canonical_packet)
     from .identity_comparisons import resolution_issues
     from .interpretation_publish import projected_identities
     reference_issues=resolution_issues(packet,previous,assessment,before_findings,
@@ -1122,7 +1123,13 @@ def commit(db,unit,version,result):
             VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(interpretation_id,target,dependency_sha256)
             DO UPDATE SET status=excluded.status,work_id=excluded.work_id,evidence=excluded.evidence,revision_id=excluded.revision_id''',
             (row['id'],target,deps[target],row['revision_id'],unit['id'],status,Jsonb(check)))
-    _,current=check_status(db,row,previous,packet)
+    # Native checks describe the exact immutable request above. Publication,
+    # completion and subsequent work must use the CURRENT canonical packet.
+    # A retained legacy response is never authority for a different hash.
+    # Once this transaction saves its native receipt, normal preparation can
+    # reuse any stronger exact historical checks without another model call.
+    packet=canonical_packet
+    deps,current=check_status(db,row,previous,packet)
     gain=k.progress(data.get('previousChecks',before_checks),current,
                     data.get('previousFindingIds',[f['id'] for f in before_findings]),[f['id'] for f in open_issues])
     stagnant=0 if gain['advanced'] else row['stagnant_rounds']+1

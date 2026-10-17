@@ -9,6 +9,7 @@ import json
 from .db import audit, canonical
 
 POLICY = 'independent-source-support-v1'
+RECONCILIATION = 'canonical-native-support-v2'
 
 
 def pin(packet):
@@ -25,7 +26,7 @@ def proof_sources(db, row, graph, before, after):
     prior = k.dependencies(graph, before)
     current = k.dependencies(graph, after)
     candidates = {t for t in prior.keys() & current.keys()
-                  if t.startswith(('claim:', 'feature:')) and prior[t] != current[t]}
+                  if t.startswith(('claim:', 'feature:'))}
     if not candidates:
         return {}
     saved = db.execute('''SELECT target,dependency_sha256,status,work_id
@@ -33,6 +34,8 @@ def proof_sources(db, row, graph, before, after):
         (row['id'], sorted(candidates))).fetchall()
     states = {(s['target'], s['dependency_sha256']): s['status'] for s in saved}
     owners = {(s['target'], s['dependency_sha256']): s['work_id'] for s in saved}
+    candidates = {t for t in candidates
+                  if states.get((t, current[t])) != 'accepted'}
     # A new finding, rejection or explicitly requested pending recheck wins
     # over an older acceptance, even when the local source bytes are unchanged.
     blocked = {f['target'] for f in db.execute('''SELECT target FROM interpretation_findings
@@ -102,28 +105,42 @@ def refresh(db, version_id):
     from . import blobs, interpretation as engine
     from .interpretation_publish import reconcile
 
-    rows = db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+    rows = db.execute('''SELECT i.*,native.id AS latest_native_id
+        FROM interpretation_units i LEFT JOIN LATERAL (
+            SELECT u.id,u.input FROM units u WHERE u.input->>'rootId'=i.id::text
+            AND u.kind='review_interpretation' AND u.receipt ? 'assessment'
+            ORDER BY u.ordinal DESC LIMIT 1) native ON true
+        WHERE i.version_id=%s
         AND i.revision_id IS NOT NULL AND i.state<>'excluded'
-        AND EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text
+        AND (EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text
             AND u.receipt IS NULL AND u.kind='review_interpretation')
+            OR native.input->>'evidenceBlob'<>i.evidence_blob)
         AND NOT EXISTS(SELECT 1 FROM units u JOIN dbos.workflow_status w
             ON w.workflow_uuid=u.workflow_id WHERE u.input->>'rootId'=i.id::text
             AND u.receipt IS NULL AND w.status IN ('PENDING','ENQUEUED'))
         AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id
-            AND a.action='interpretation.source_support_adopted' AND a.details->>'policy'=%s
-            AND a.details->>'revisionId'=i.revision_id::text)
+            AND a.action='interpretation.source_support_adopted' AND a.details->>'reconciliation'=%s
+            AND a.details->>'revisionId'=i.revision_id::text
+            AND a.details->>'evidenceBlob'=i.evidence_blob
+            AND coalesce(a.details->>'nativeWorkId','')=coalesce(native.id::text,''))
         ORDER BY NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text
             AND u.receipt IS NULL AND u.kind='review_interpretation'),i.ordinal
-        LIMIT 8 FOR UPDATE OF i SKIP LOCKED''', (version_id, POLICY)).fetchall()
+        LIMIT 8 FOR UPDATE OF i SKIP LOCKED''', (version_id, RECONCILIATION)).fetchall()
     for row in rows:
         before = json.loads(blobs.read(row['evidence_blob']))
-        after = pin(before)
+        pending = db.execute('''SELECT 1 FROM units WHERE input->>'rootId'=%s
+            AND receipt IS NULL LIMIT 1''', (str(row['id']),)).fetchone()
+        # Idle legacy completions keep their packet and fact identifiers. A
+        # late native reply to an already pinned packet still needs adoption.
+        after = pin(before) if pending else before
         graph = engine.graph_for(db, row)
         reused = adopt(db, row, graph, before, after)
-        if after != before:
+        changed = after != before
+        if changed:
             db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
                        (blobs.put(canonical(after)), row['id']))
-            reconcile(db, row)
+        if changed or reused or after.get('independentSupportPolicy') == POLICY:
+            reconcile(db, row, force=True)
             _, checks = engine.check_status(db, row, graph, after)
             from .knowledge import dependencies
             missing = [t for t in dependencies(graph, after) if checks.get(t) != 'accepted']
@@ -146,14 +163,17 @@ def refresh(db, version_id):
                     and u['workflow_id'] is None and not any(u['input'].get(f) for f in ('scope','instructions','repairPlan'))
                     and not db.execute('SELECT 1 FROM agent_attempts WHERE unit_id=%s UNION ALL SELECT 1 FROM execution_spans WHERE unit_id=%s LIMIT 1',
                                        (u['id'],u['id'])).fetchone() for u in waiting)
-                if waiting and eligible:
+                if eligible:
                     from psycopg.types.json import Jsonb
                     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
                         WHERE id=ANY(%s::uuid[])''', (Jsonb({'satisfiedByRetainedChecks':POLICY,
                             'acceptedCoverage':False,'newAgentResponse':False}), [str(u['id']) for u in waiting]))
                     engine.finish_verified(db, row)
         audit(db, None, 'interpretation.source_support_adopted', row['id'], {
-            'policy': POLICY, 'revisionId': str(row['revision_id']),
+            'policy': POLICY, 'reconciliation': RECONCILIATION,
+            'evidenceBlob': blobs.put(canonical(after)),
+            'nativeWorkId': str(row['latest_native_id']) if row['latest_native_id'] else None,
+            'revisionId': str(row['revision_id']),
             'reused': sorted(reused), 'candidateChanged': False,
             'nativeResponseChanged': False, 'humanApprovalCreated': False})
     return len(rows)

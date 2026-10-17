@@ -492,7 +492,7 @@ def pending(db,version_id):
         pending_sql()+' LIMIT 1',(version_id,PUBLICATION_RECIPE,READINESS_POLICY)).fetchone())
 
 
-def reconcile(db,row):
+def reconcile(db,row,*,force=False):
     """Withdraw obsolete readiness before a changed native input is observable.
 
     Historical native checks can still prove unchanged portions of a corrected
@@ -503,8 +503,9 @@ def reconcile(db,row):
     from .interpretation import graph_for,check_status,findings
     import json
 
-    current=db.execute('SELECT i.* FROM interpretation_units i WHERE i.id=%s AND '+pending_sql(),
-                       (row['id'],PUBLICATION_RECIPE,READINESS_POLICY)).fetchone()
+    current=db.execute('SELECT i.* FROM interpretation_units i WHERE i.id=%s AND ('+
+                       '%s OR ('+pending_sql()+'))',
+                       (row['id'],force,PUBLICATION_RECIPE,READINESS_POLICY)).fetchone()
     if not current:return
     graph=graph_for(db,current);packet=json.loads(blobs.read(current['evidence_blob']))
     deps,checks=check_status(db,current,graph,packet)

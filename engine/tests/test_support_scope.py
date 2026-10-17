@@ -244,3 +244,81 @@ class SupportScopePersistenceTests(unittest.TestCase):
             engine.commit(db,unit,version_row,result)
             self.assertFalse(result['newAgentResponse'])
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+
+    def test_late_legacy_review_cannot_complete_against_obsolete_packet(self):
+        identifier,version,_=self.legacy()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            graph=engine.graph_for(db,row)
+            work=engine.work(db,row,'review_interpretation',packet,_prepared_handoff=packet,
+                targets=sorted(k.dependencies(graph,packet)),findings=[],cycle='paid-legacy-replay')
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+            original_input=copy.deepcopy(unit['input'])
+            db.execute("UPDATE interpretation_units SET evidence_blob=%s,state='verifying',completed_at=NULL WHERE id=%s",
+                (blobs.put(canonical(scope.pin(packet))),identifier))
+        # Native work keeps its exact historical input even when preparation
+        # has already moved the canonical packet forward.
+        with patch.object(engine,'handoff_context',side_effect=lambda db,row,p,**kw:p):
+            self.execute(work,self.accepted(unit))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertNotEqual(row['state'],'complete')
+            self.assertEqual(original_input,db.execute('SELECT input FROM units WHERE id=%s',(work,)).fetchone()['input'])
+            native=db.execute('SELECT receipt FROM units WHERE id=%s',(work,)).fetchone()['receipt']
+            self.assertEqual(scope.refresh(db,version),1)
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            live=json.loads(blobs.read(row['evidence_blob']))
+            deps,checks=engine.check_status(db,row,graph,live)
+            self.assertTrue(all(checks.get(t)=='accepted' for t in deps))
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(identifier,)).fetchone())
+            self.assertEqual(native,db.execute('SELECT receipt FROM units WHERE id=%s',(work,)).fetchone()['receipt'])
+            self.assertEqual(scope.refresh(db,version),0)
+
+    def test_already_pinned_false_completion_recovers_real_proofs_and_reprojects(self):
+        identifier,version,_=self.legacy()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            graph=engine.graph_for(db,row)
+            before=json.loads(blobs.read(row['evidence_blob']));after=scope.pin(before)
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+                (blobs.put(canonical(after)),identifier))
+            from rockingest_engine.interpretation_publish import reconcile
+            # Even a current projection marker does not replace check authority.
+            reconcile(db,row)
+            self.assertEqual(scope.refresh(db,version),1)
+            deps,checks=engine.check_status(db,row,graph,after)
+            self.assertTrue(all(checks.get(t)=='accepted' for t in deps))
+            ready=db.execute("""SELECT p.target,p.dependency_sha256 FROM interpretation_publications p
+                JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s
+                AND f.ready AND NOT f.superseded AND NOT f.removed""",(identifier,)).fetchall()
+            self.assertTrue(any(r['target']=='claim:grade3' for r in ready))
+            self.assertTrue(all(deps.get(r['target'])==r['dependency_sha256'] for r in ready))
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(identifier,)).fetchone())
+
+    def test_pinned_missing_or_explicitly_pending_native_proof_cannot_close(self):
+        for block in ('missing_receipt_acceptance','pending'):
+            identifier,version,_=self.legacy()
+            with connect() as db:
+                row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+                packet=scope.pin(json.loads(blobs.read(row['evidence_blob'])))
+                db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+                    (blobs.put(canonical(packet)),identifier))
+                if block=='missing_receipt_acceptance':
+                    db.execute("""UPDATE units SET receipt=jsonb_set(receipt,'{assessment,checks}',
+                        coalesce((SELECT jsonb_agg(c) FROM jsonb_array_elements(receipt->'assessment'->'checks') c
+                            WHERE c->>'target'<>'claim:grade3'),'[]'::jsonb))
+                        WHERE id IN (SELECT work_id FROM interpretation_checks
+                            WHERE interpretation_id=%s AND target='claim:grade3')""",(identifier,))
+                else:
+                    source=db.execute("SELECT * FROM interpretation_checks WHERE interpretation_id=%s AND target='claim:grade3' LIMIT 1",(identifier,)).fetchone()
+                    db.execute("""INSERT INTO interpretation_checks
+                        (interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence)
+                        VALUES(%s,%s,%s,%s,%s,'pending',%s)""",
+                        (identifier,'claim:grade3',k.dependencies(engine.graph_for(db,row),packet)['claim:grade3'],
+                         row['revision_id'],source['work_id'],Jsonb(source['evidence'])))
+                scope.refresh(db,version)
+                self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete',block)
+                self.assertTrue(db.execute("SELECT 1 FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(identifier,)).fetchone())
