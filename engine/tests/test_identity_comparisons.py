@@ -1,0 +1,146 @@
+import copy,json,unittest
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import blobs,interpretation as engine,identity_comparisons as comparisons
+from rockingest_engine.db import connect,uid,canonical,digest,add_unit
+from test_engine import PersistenceTests as DatabaseFixture
+from test_interpretation_v2 import InterpretationPersistenceTests as Helpers
+
+
+class IdentityComparisonTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):DatabaseFixture.setUpClass.__func__(cls)
+    @classmethod
+    def tearDownClass(cls):DatabaseFixture.tearDownClass.__func__(cls)
+    setUp=Helpers.setUp
+    tearDown=Helpers.tearDown
+    fixture=Helpers.fixture
+    execute=Helpers.execute
+    next_work=Helpers.next_work
+    accepted=Helpers.accepted
+
+    def finish_reviews(self,identifier):
+        for _ in range(5):
+            review=self.next_work(identifier)
+            if not review:return
+            self.assertEqual(review['kind'],'review_interpretation')
+            self.execute(str(review['id']),self.accepted(review))
+        self.fail('Unchanged source/context review did not converge')
+
+    def pair(self,*,different_parent=False):
+        first,work,packet,graph=self.fixture(with_topo=True,definition_policy=True)
+        graph['entities'][1].update(evidence=['i1','t1'],definitionEvidence=['i1','t1'])
+        self.execute(work,graph)
+        review=self.next_work(first);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            original=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(first,)).fetchone()
+            parent=db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND subject_kind='boulder' AND ready LIMIT 1",(original['version_id'],)).fetchone()['subject_key']
+            child=db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND ready LIMIT 1",(original['version_id'],)).fetchone()['subject_key']
+            for anchor in packet['anchors']:
+                db.execute('INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data) VALUES(%s,%s,%s,%s,%s,%s)',
+                           (anchor['id'],first,anchor['pageId'],digest(anchor),anchor['kind'],Jsonb(anchor)))
+            second=uid();page=uid();other=copy.deepcopy(packet);other['sourceKey']='other-view'
+            other['targets']=['t2','i2'];other['anchors'][0].update(id='t2',pageId=page)
+            text='Area Coast. '+other['anchors'][0]['text']
+            if different_parent:text=text.replace('Boulder C','Boulder D')
+            sha=blobs.put(text.encode());other['anchors'][0].update(text=text,sourceSha256=sha)
+            image=blobs.put(b'second isolated photograph')
+            other['anchors'][1].update(id='i2',pageId=page,imageSha256=image,sourceSha256=image)
+            capture=add_unit(db,original['version_id'],'page','other-view',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,2,%s,%s,%s,%s)',
+                       (page,original['version_id'],capture,'Another view',text,sha,sha))
+            db.execute('INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal) VALUES(%s,%s,%s,%s,%s,2)',
+                       (second,original['version_id'],'other-view',blobs.put(canonical(other)),Jsonb([page])))
+            for anchor in other['anchors']:
+                db.execute('INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data) VALUES(%s,%s,%s,%s,%s,%s)',
+                           (anchor['id'],second,anchor['pageId'],digest(anchor),anchor['kind'],Jsonb(anchor)))
+            other_graph=json.loads(json.dumps(graph).replace('"t1"','"t2"').replace('"i1"','"i2"'))
+            other_graph['entities'][0].update(existingKey=None if different_parent else parent,parentId='coast')
+            if different_parent:other_graph['entities'][0].update(name='Boulder D',label='D')
+            other_graph['entities'].append({'id':'coast','kind':'area','name':'Coast','label':'','parentId':None,
+                'existingKey':None,'evidence':['t2'],'definitionEvidence':['t2']})
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            work=engine.work(db,row,'understand',other)
+        self.assertEqual(self.execute(work,other_graph)['validation'],[])
+        review=self.next_work(second);self.execute(str(review['id']),self.accepted(review))
+        return first,second,original['version_id'],child,other_graph
+
+    def test_normal_preparation_compares_completed_views_without_changing_candidates_or_native_checks(self):
+        first,second,version,child,graph=self.pair()
+        with connect() as db:
+            before=db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id IN (%s,%s) ORDER BY id',(first,second)).fetchall()
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id IN (%s,%s) ORDER BY interpretation_id,target,dependency_sha256',(first,second)).fetchall()
+            self.assertEqual(len({r['subject_key'] for r in db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version,)).fetchall()}),2)
+            engine.prepare(db,db.execute('SELECT * FROM versions WHERE id=%s',(version,)).fetchone())
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(second,)).fetchone()['state'],'verifying')
+            queued=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(second,)).fetchall()
+            self.assertEqual(len(queued),1);self.assertEqual(queued[0]['kind'],'review_interpretation')
+            supplied=json.loads(blobs.read(queued[0]['input']['evidenceBlob']))
+            self.assertEqual({a['id'] for a in engine.attached_images(supplied)},{'i1','i2'})
+            self.assertIn('entity:3',queued[0]['input']['targets'])
+            self.assertFalse(db.execute('SELECT 1 FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND f.ready AND NOT f.superseded AND f.subject_kind=\'problem\'',(second,)).fetchone())
+            self.assertTrue(db.execute("SELECT 1 FROM facts WHERE subject_key=%s AND field='grade' AND ready AND NOT superseded",(child,)).fetchone())
+            self.assertEqual(before,db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id IN (%s,%s) ORDER BY id',(first,second)).fetchall())
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id IN (%s,%s) ORDER BY interpretation_id,target,dependency_sha256',(first,second)).fetchall())
+            self.assertFalse(engine.completion(db,version))
+
+    def test_equal_numbers_under_different_physical_parents_do_not_queue_a_comparison(self):
+        _,second,version,_,_=self.pair(different_parent=True)
+        with connect() as db:
+            self.assertFalse(comparisons.candidates(db,version))
+            self.assertEqual(comparisons.refresh(db,version),0)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(second,)).fetchone()['state'],'complete')
+
+    def test_new_comparison_withholds_old_ready_facts_even_when_both_originals_were_already_supplied(self):
+        _,second,version,_,graph=self.pair()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            review=engine.work(db,row,'review_interpretation',packet,targets=['entity:3'],scope=['entity:3'],cycle='both-originals')
+        queued=self.next_work(second);self.assertEqual(str(queued['id']),review)
+        self.execute(review,self.accepted(queued))
+        self.finish_reviews(second)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            before=json.loads(blobs.read(row['evidence_blob']))
+            self.assertEqual({a['id'] for a in engine.attached_images(before)},{'i1','i2'})
+            deps,status=engine.check_status(db,row,engine.graph_for(db,row),before)
+            self.assertEqual(status['entity:3'],'accepted')
+            self.assertEqual(comparisons.refresh(db,version),1)
+            self.assertFalse(db.execute('SELECT 1 FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND f.subject_kind=\'problem\' AND f.ready AND NOT f.superseded',(second,)).fetchone())
+
+    def test_native_review_can_preserve_distinct_readings_without_repeated_challenges_or_automatic_merge(self):
+        _,second,version,_,_=self.pair()
+        with connect() as db:self.assertEqual(comparisons.refresh(db,version),1)
+        review=self.next_work(second)
+        dispositions=[{'id':f['id'],'status':'not_applicable','reason':'The original views establish distinct physical lines despite the repeated number.'} for f in review['input']['findings']]
+        self.execute(str(review['id']),self.accepted(review,dispositions))
+        self.finish_reviews(second)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(second,)).fetchone()['state'],'complete')
+            self.assertEqual(comparisons.refresh(db,version),0)
+            self.assertEqual(len({r['subject_key'] for r in db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version,)).fetchall()}),2)
+
+    def test_native_correction_reuses_supported_identity_and_independent_review_releases_both_views(self):
+        first,second,version,child,graph=self.pair()
+        with connect() as db:
+            original_geometry=db.execute('SELECT id,geometry FROM topo_features WHERE interpretation_id IN (%s,%s) ORDER BY id',(first,second)).fetchall()
+            self.assertEqual(comparisons.refresh(db,version),1)
+        review=self.next_work(second);assessment=self.accepted(review)
+        for check in assessment['checks']:
+            if check['target']=='entity:3':check['status']='rejected'
+        assessment['findings']=[{'target':'entity:3','property':'record','code':'identity','reason':'The two original views depict the same climb.','evidence':['i1','i2'],'resolution':'Reuse the source-supported existing identity.'}]
+        self.execute(str(review['id']),assessment)
+        repair=self.next_work(second);self.assertEqual(repair['kind'],'repair_interpretation')
+        patch={'baseRevision':repair['input']['revisionId'],**{'upsert'+key.title():[] for key in engine.k.COLLECTIONS},**{'remove'+key.title():[] for key in engine.k.COLLECTIONS}}
+        patch['upsertEntities']=[{**graph['entities'][1],'existingKey':child}]
+        self.assertEqual(self.execute(str(repair['id']),patch)['validation'],[])
+        review=self.next_work(second);dispositions=[{'id':f['id'],'status':'resolved','reason':'Identity and both original view bindings independently checked.'} for f in review['input']['findings']]
+        self.execute(str(review['id']),self.accepted(review,dispositions))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(second,)).fetchone()['state'],'complete')
+            grades=db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version,)).fetchall()
+            self.assertEqual({r['subject_key'] for r in grades},{child})
+            for feature in original_geometry:self.assertEqual(db.execute('SELECT geometry FROM topo_features WHERE id=%s',(feature['id'],)).fetchone()['geometry'],feature['geometry'])
+            self.assertEqual(comparisons.refresh(db,version),0)

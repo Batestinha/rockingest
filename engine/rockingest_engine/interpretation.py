@@ -541,6 +541,8 @@ def prepare(db, version):
     refresh_feature_context(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
+    from .identity_comparisons import refresh as compare_identities
+    compare_identities(db,version['id'])
     from .observation_scope import refresh as refresh_observation_scope
     refresh_observation_scope(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
@@ -623,7 +625,8 @@ images are unchanged; removing repeated hashes, long DOM paths and serialized
 locators saves context without summarizing or dropping source evidence.
 """
     result={key:packet[key] for key in ('recipe','sourceKey','title','path','role','language','targets',
-        'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext') if key in packet}
+        'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext',
+        'identityComparisons') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}
                        for a in packet['anchors']]
     for anchor in result['anchors']:
