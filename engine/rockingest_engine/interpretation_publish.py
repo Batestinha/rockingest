@@ -10,6 +10,7 @@ from . import fact_revisions, spatial
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
 PUBLICATION_RECIPE = 'source-spatial-definitions-v2'
 PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v1'
+SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v1'
 
 
 def unparented_climb(item):
@@ -25,6 +26,36 @@ def entity_key(version_id, interpretation_id, item, path):
         # join such records across source sections or interpretation units.
         return stable_id(version_id, IDENTITY_RECIPE, interpretation_id, item['id'])
     return stable_id(version_id, 'entity', *path)
+
+
+def projected_identities(row,graph,packet):
+    """Describe the publisher's exact technical IDs, without accepting identity.
+
+    A null existingKey can already resolve to a supplied identity's stable key.
+    Reviewers must not diagnose a duplicate just because that optional field is
+    null. These derived identifiers do not prove names or physical relationships.
+    """
+    index=k.index_graph(graph)['entities'];result={};resolving=set()
+    def resolve(ref):
+        if ref in result:return result[ref]
+        if ref in resolving or ref not in index:return None
+        resolving.add(ref);item=index[ref]
+        parent=resolve(item['parentId']) if item['parentId'] else None
+        if item['parentId'] and parent is None:
+            resolving.remove(ref);return None
+        token=semantics.identity(item['label'] or item['name'])
+        if not token and k.anonymous_identity_features(item,graph,packet):
+            token='anonymous:'+str(row['id'])+':'+ref
+        if item['label'] and item['kind'] in ('problem','route','pitch'):
+            token+=':'+semantics.identity(item['name'])
+        if item['kind']=='boulder' and not item['label']:token=re.sub(r'^boulder\s+','',token)
+        path=[*(parent['path'] if parent else []),item['kind']+':'+token]
+        key=entity_key(row['version_id'],row['id'],item,path)
+        if unparented_climb(item):path.insert(0,'source-record:'+key)
+        result[ref]={'key':key,'parentKey':parent['key'] if parent else None,'path':path}
+        resolving.remove(ref);return result[ref]
+    for ref in index:resolve(ref)
+    return result
 
 
 def protected_sql(alias='f'):
@@ -187,7 +218,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     anchors={a['id']:a for a in packet['anchors']}
     pages={str(p['id']):p for p in db.execute('SELECT * FROM pages WHERE id=ANY(%s::uuid[])',
         (list({a['pageId'] for a in packet['anchors']}),)).fetchall()}
-    entities={};resolving=set()
+    entities={};resolving=set();projections=projected_identities(row,graph,packet)
 
     def entity(ref):
         if ref in entities: return entities[ref]
@@ -195,19 +226,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         resolving.add(ref);item=index['entities'][ref]
         parent=entity(item['parentId']) if item['parentId'] else None
         if item['parentId'] and not parent: return None
-        token=semantics.identity(item['label'] or item['name'])
-        if not token and k.anonymous_identity_features(item,graph,packet):
-            # Stable within the original source unit across geometry repairs.
-            # Unnamed physical subjects must not collapse onto one shared key.
-            token='anonymous:'+str(row['id'])+':'+ref
-        if item['label'] and item['kind'] in ('problem','route','pitch'): token+=':'+semantics.identity(item['name'])
-        if item['kind']=='boulder' and not item['label']: token=re.sub(r'^boulder\s+','',token)
-        path=[*(parent['path'] if parent else []),item['kind']+':'+token]
-        key=entity_key(version_id,row['id'],item,path)
-        if unparented_climb(item):
-            # Descendants inherit this scope even when a later source unit
-            # explicitly reuses the already checked root identity.
-            path.insert(0,'source-record:'+key)
+        projection=projections.get(ref)
+        if projection is None:return None
+        key,path=projection['key'],projection['path']
         refs=list(dict.fromkeys([*k.definition_evidence(item,packet),*item['evidence']]))
         selected=next((anchors[r] for r in refs if r in anchors),None)
         if not selected: return None

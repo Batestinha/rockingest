@@ -97,6 +97,10 @@ the correspondence. Reuse that climb's supported identity; a photograph printing
 not create a separate unnamed climb. Available identities are refreshed between stages, so check newly
 available matches against the source even when an earlier draft lacked the catalogue's identities.
 An identity's citation.anchorId identifies its exact source row or image among the supplied anchors.
+subjectProjections describes the exact technical keys this candidate would publish. An absent existingKey
+does not create a duplicate when its projected key already equals the supplied identity's key. Do not
+require a redundant existingKey edit for that reason alone. Key equality does not prove the source meaning,
+name, kind or physical parent; independently check those and correct unsupported relationships normally.
 Use that source reference to distinguish repeated unnamed numbers; identical display names and page
 numbers do not establish identity. Do not create a duplicate merely because multiple keys share a label.
 An unknown printed grade has value null, uncertain true, and the printed placeholder in its note;
@@ -632,6 +636,10 @@ def perform(unit, settings):
     payload={'source':visible_packet,'candidate':graph,'baseRevision':data['revisionId'],
              'findings':data.get('findings',[]),'strategy':data.get('strategy',0),
              'scopedInstructions':data.get('instructions'),'repairPlan':data.get('repairPlan'),'scope':data.get('scope')}
+    if graph.get('entities'):
+        from .interpretation_publish import projected_identities,SUBJECT_PROJECTION_POLICY
+        payload['subjectProjections']={'policy':SUBJECT_PROJECTION_POLICY,
+            'authority':'technical_identifiers_only','entities':projected_identities(row,graph,packet)}
     images=list(dict.fromkeys(a.get('originalImageSha256',a['imageSha256']) for a in attached_images(packet)))
     if packet.get('identityImageContext'):
         payload['source']['identityImageContext']=packet['identityImageContext']

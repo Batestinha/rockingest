@@ -27,6 +27,33 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_implicit_and_explicit_own_keys_project_to_the_same_subjects(self):
+        from rockingest_engine.interpretation_publish import projected_identities
+        packet,graph=sample();row={'id':uid(),'version_id':uid()};original=copy.deepcopy(graph)
+        implicit=projected_identities(row,graph,packet)
+        graph['entities'][1]['existingKey']=implicit['3']['key']
+        self.assertEqual(projected_identities(row,graph,packet),implicit)
+        self.assertEqual(original['entities'][1]['existingKey'],None)
+        graph['entities'][1]['existingKey']='independently-supported-other-key'
+        self.assertNotEqual(projected_identities(row,graph,packet)['3']['key'],implicit['3']['key'])
+        self.assertEqual(implicit['3']['parentKey'],implicit['c']['key'])
+
+    def test_subject_projection_preserves_unparented_and_anonymous_source_scopes(self):
+        from rockingest_engine.interpretation_publish import projected_identities
+        packet,graph=sample();row={'id':uid(),'version_id':uid()}
+        graph['entities'][1]['parentId']=None
+        first=projected_identities(row,graph,packet)
+        other=projected_identities({**row,'id':uid()},graph,packet)
+        self.assertNotEqual(first['3']['key'],other['3']['key'])
+        graph['entities'][0].update(name='',label='',evidence=['photo'],definitionEvidence=['photo'])
+        packet['anchors'].append({'id':'photo','kind':'image','pageId':uid()});packet['targets'].append('photo')
+        graph['features'].append({'id':'rock','anchorId':'photo','kind':'annotation','label':'',
+            'geometry':{'type':'box','points':[{'x':.1,'y':.1},{'x':.5,'y':.5}]},
+            'subjectIds':['c'],'relatedFeatures':[],'meaning':'The physical unnamed rock.'})
+        before=copy.deepcopy(graph);anonymous=projected_identities(row,graph,packet)
+        self.assertNotEqual(anonymous['c']['key'],projected_identities({**row,'id':uid()},graph,packet)['c']['key'])
+        self.assertEqual(graph,before)
+
     def test_identity_suggestions_retain_the_exact_source_row(self):
         item={'key':'key','kind':'problem','name':'Problem 4','label':'4','parent_key':None,
               'citation':{'pageId':'page','pageNumber':42,'locator':{'anchorId':'row4',
@@ -515,6 +542,26 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def next_work(self,identifier):
         with connect() as db:
             return db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY ordinal LIMIT 1",(identifier,)).fetchone()
+
+    def test_native_review_receives_the_exact_keys_published_without_identity_edits(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        self.execute(work,graph);review=self.next_work(identifier);accepted=self.accepted(review)
+        with connect() as db:
+            retained=engine.graph_for(db,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone())
+        with patch('rockingest_engine.provider.invoke',return_value={'output':accepted,'provider':{'attemptId':uid()}}) as provider:
+            result=engine.perform(review,{'configuration':{}})
+        visible=provider.call_args.kwargs['structured_input']
+        self.assertEqual(visible['subjectProjections']['authority'],'technical_identifiers_only')
+        self.assertEqual(visible['candidate'],retained)
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(review['version_id'],)).fetchone()
+            engine.commit(db,review,version,result)
+            db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s',(Jsonb(result),review['id']))
+            actual=db.execute("SELECT DISTINCT p.target,f.subject_key FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND p.target LIKE 'entity:%%' AND f.ready AND NOT f.superseded",(identifier,)).fetchall()
+            self.assertEqual(len(actual),2)
+            for fact in actual:
+                self.assertEqual(fact['subject_key'],visible['subjectProjections']['entities'][fact['target'].removeprefix('entity:')]['key'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',(review['version_id'],)).fetchone()['n'],0)
 
     def test_missing_identity_passage_reopens_only_relationship_checks_without_authoring_a_match(self):
         identifier,work,packet,graph=self.fixture()
