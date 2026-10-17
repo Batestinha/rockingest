@@ -855,9 +855,9 @@ class InterpretationPersistenceTests(unittest.TestCase):
             db.execute('UPDATE entities SET parent_key=NULL,identity_path=%s WHERE key=%s',
                        (Jsonb(['source-record:'+saved['key'],saved['identity_path'][-1]]),saved['key']))
             from rockingest_engine.interpretation_publish import refresh
-            db.execute("DELETE FROM audit WHERE action='interpretation.projection_updated' AND resource_id=ANY(%s::uuid[])",
-                       ([identifier,catalogue],))
-            refresh(db,row['version_id'])
+            with patch('rockingest_engine.interpretation_publish.publish',side_effect=AssertionError('Do not replay facts for an index repair')):
+                refresh(db,row['version_id'])
+                refresh(db,row['version_id'])
             recovered=db.execute('SELECT * FROM entities WHERE key=%s',(saved['key'],)).fetchone()
             self.assertEqual(recovered['parent_key'],before['C']['key'])
             self.assertEqual(recovered['identity_path'],before['3']['identity_path'])

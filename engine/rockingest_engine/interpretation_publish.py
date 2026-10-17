@@ -8,7 +8,8 @@ from .db import digest, stable_id, audit
 from . import fact_revisions, spatial
 
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
-PUBLICATION_RECIPE = 'source-parent-projections-v3'
+PUBLICATION_RECIPE = 'source-spatial-definitions-v2'
+PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v1'
 
 
 def unparented_climb(item):
@@ -408,6 +409,20 @@ def refresh(db, version_id):
     from . import blobs
     from .interpretation import graph_for, check_status, findings
     import json
+
+    if not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
+            AND action='interpretation.parent_projection_upgraded' AND details->>'recipe'=%s''',
+            (version_id,PARENT_PROJECTION_RECIPE)).fetchone():
+        keys=[r['key'] for r in db.execute('''SELECT DISTINCT e.key FROM entities e
+            JOIN facts f ON f.subject_key=e.key AND f.version_id=e.version_id
+            JOIN interpretation_publications p ON p.fact_id=f.id
+            JOIN interpretation_units i ON i.id=p.interpretation_id
+            WHERE e.version_id=%s AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded' ''',
+            (version_id,)).fetchall()]
+        refresh_parent_projections(db,version_id,keys)
+        audit(db,None,'interpretation.parent_projection_upgraded',version_id,
+              {'recipe':PARENT_PROJECTION_RECIPE,'subjects':len(keys),
+               'meaning':'Rebuild only derived hierarchy from existing verified relationship facts; no candidate or fact replay.'})
 
     rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
         AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND NOT EXISTS(
