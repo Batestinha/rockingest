@@ -42,6 +42,11 @@ def correction_review(kind,previous):
 
 def choose(candidates, costs, last_served=None, *, finish_reviews=False):
     if not candidates: return None
+    # Finish a retained paid response after a technical commit failure before
+    # another full root rotation. Only its first replay qualifies; another
+    # failure returns to ordinary fairness instead of renewing this priority.
+    replays=[c for c in candidates if c.get('retained_result_retry',False)]
+    if replays:return min(replays,key=lambda c:c['ordinal'])
     last_served=last_served or {}
     # Equal entitlement for new coverage and recovery; an empty lane lends its
     # allocation. Charge actual active seconds, not queue entries or descendants.
@@ -80,7 +85,13 @@ def schedule(db):
         AND u.kind=ANY(%s)''',(list(AI_KINDS),)).fetchall()
     occupied={row['root'] for row in running}
     if len(running)>=CAPACITY:return
-    candidates=db.execute('''SELECT u.*,extract(epoch FROM i.activated_at) AS root_activated_seconds
+    candidates=db.execute('''SELECT u.*,extract(epoch FROM i.activated_at) AS root_activated_seconds,
+        (u.error_code='processing_error'
+         AND (u.input->>'revisionId') IS NOT DISTINCT FROM i.revision_id::text
+         AND EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id
+             AND a.attempt=u.attempt-1 AND a.reused_from_id IS NULL
+             AND a.state='succeeded' AND a.output_blob IS NOT NULL
+             AND a.raw_output_blob IS NOT NULL)) AS retained_result_retry
         FROM units u JOIN interpretation_units i ON i.id::text=u.input->>'rootId'
         JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL

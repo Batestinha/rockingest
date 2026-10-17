@@ -1,5 +1,6 @@
 """Project verified candidate records into the existing exact-fact review contract."""
 import re
+from collections import defaultdict, deque
 
 from psycopg.types.json import Jsonb
 
@@ -212,6 +213,52 @@ def projected_citations(db,version_id,anchor,original):
     return result
 
 
+def verification_closure(graph,packet,accepted):
+    """Find the complete verified set without enumerating dependency paths.
+
+    Reciprocal feature links and anonymous subject/region links are valid.
+    Start with individually accepted records and propagate every rejection to
+    its dependants. Anonymous subjects require at least one verified region;
+    all other required dependencies must be verified. Each edge is visited
+    once, including in a densely connected component.
+    """
+    index=k.index_graph(graph)
+    nodes={prefix+':'+identifier for prefix,collection in
+        (('entity','entities'),('feature','features')) for identifier in index[collection]}
+    ready=set();required_by=defaultdict(set);alternatives_for=defaultdict(set);remaining={}
+    referenced=set()
+    for target in nodes:
+        kind,_,ref=target.partition(':');valid=accepted(target);required=set()
+        if kind=='entity':
+            item=index['entities'][ref]
+            if item['parentId']:required.add('entity:'+item['parentId'])
+            if not (item['name'].strip() or item['label'].strip()):
+                alternatives={'feature:'+f['id'] for f in k.anonymous_identity_features(item,graph,packet)}
+                remaining[target]=len(alternatives)
+                if not alternatives:valid=False
+                for alternative in alternatives:alternatives_for[alternative].add(target)
+                referenced.update(alternatives)
+        else:
+            item=index['features'][ref]
+            if item['kind'] in ('symbol','legend') and not accepted('coverage:'+item['anchorId']):valid=False
+            required.update('entity:'+subject for subject in item['subjectIds'])
+            required.update('feature:'+feature for feature in item['relatedFeatures'])
+        for dependency in required:required_by[dependency].add(target)
+        referenced.update(required)
+        if valid:ready.add(target)
+    rejected=deque((nodes-ready)|(referenced-nodes))
+    while rejected:
+        target=rejected.popleft()
+        for dependant in required_by[target]:
+            if dependant in ready:
+                ready.remove(dependant);rejected.append(dependant)
+        for dependant in alternatives_for[target]:
+            remaining[dependant]-=1
+            if not remaining[dependant] and dependant in ready:
+                ready.remove(dependant);rejected.append(dependant)
+    return ready
+
+
 def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     version_id=row['version_id'];index=k.index_graph(graph)
     source=db.execute('''SELECT s.id,s.fact_visibility FROM sources s JOIN versions v ON v.source_id=s.id
@@ -242,29 +289,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
 
     def accepted(target): return checks.get(target)=='accepted' and target not in blocked and 'graph' not in blocked
 
-    def verified(target,seen=None):
-        # Anonymous identity regions can reference their own subject. Visit the
-        # whole accepted dependency closure, including those reciprocal edges,
-        # before releasing the subject or its descendants.
-        if not accepted(target):return False
-        seen=set() if seen is None else seen
-        if target in seen:return True
-        seen=seen|{target};kind,_,ref=target.partition(':')
-        if kind=='entity':
-            item=index['entities'].get(ref)
-            if not item:return False
-            if not (item['name'].strip() or item['label'].strip()):
-                if not any(verified('feature:'+f['id'],seen)
-                           for f in k.anonymous_identity_features(item,graph,packet)):return False
-            return not item['parentId'] or verified('entity:'+item['parentId'],seen)
-        item=index['features'].get(ref)
-        if not item:return False
-        if item['kind'] in ('symbol','legend') and not accepted('coverage:'+item['anchorId']):return False
-        return (all(verified('entity:'+subject,seen) for subject in item['subjectIds'])
-                and all(verified('feature:'+feature,seen) for feature in item['relatedFeatures']))
-
-    def entity_accepted(ref):return verified('entity:'+ref)
-    def feature_accepted(ref):return verified('feature:'+ref)
+    verified=verification_closure(graph,packet,accepted)
+    def entity_accepted(ref):return 'entity:'+ref in verified
+    def feature_accepted(ref):return 'feature:'+ref in verified
 
     def feature_subjects(item):
         # A map locates a referenced climb even when its description lives on

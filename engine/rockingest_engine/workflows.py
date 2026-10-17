@@ -747,10 +747,13 @@ def attempt_unit(unit_id, attempt):
         # Simulate a death after durable blob creation and before the receipt.
         if os.environ.get('ENGINE_FAILPOINT') == 'before_receipt':
             os._exit(91)
-        with connect() as db:
-            locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
-            if locked['receipt'] is None and locked['attempt'] == attempt:
-                commit_result(db, unit, source, version, result)
+        # Result publication is actual verification/correction work too. Keep
+        # its heartbeat and elapsed time visible after the model has returned.
+        with execution(unit) if unit['kind'] in INTERPRETATION_KINDS else nullcontext():
+            with connect() as db:
+                locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
+                if locked['receipt'] is None and locked['attempt'] == attempt:
+                    commit_result(db, unit, source, version, result)
         if os.environ.get('ENGINE_FAILPOINT') == 'after_receipt':
             os._exit(92)
         return {'committed': True}
