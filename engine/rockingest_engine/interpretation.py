@@ -393,6 +393,8 @@ def handoff_context(db, row, packet,identity_scope=None):
     """
     from .claim_meanings import pin
     packet=pin(packet)
+    from .identity_comparisons import pin_bindings
+    packet=pin_bindings(packet)
     from .source_links import enrich as source_link_evidence
     packet=source_link_evidence(db,row['version_id'],packet)
     current={i['key']:i for i in identities(db,row['version_id'],packet)}
@@ -1033,6 +1035,12 @@ def commit(db,unit,version,result):
         return
     assessment=result['assessment'];deps=before_deps
     structural=k.validate(previous,packet)
+    from .identity_comparisons import resolution_issues
+    from .interpretation_publish import projected_identities
+    reference_issues=resolution_issues(packet,previous,assessment,before_findings,
+                                     projected_identities(row,previous,packet))
+    structural+=reference_issues
+    if reference_issues:result['referenceResolutionIssues']=reference_issues
     save_findings(db,row,row['revision_id'],structural,'structural')
     new_findings=[]
     for issue in assessment['findings']:

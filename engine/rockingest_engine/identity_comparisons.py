@@ -11,6 +11,7 @@ from .db import audit,digest
 from .semantics import normalize
 
 POLICY='competing-source-identities-v1'
+REFERENCE_BINDING_POLICY='compared-identity-uses-selected-key-v1'
 
 
 def candidates(db,version_id):
@@ -40,7 +41,8 @@ def candidates(db,version_id):
             obligations[str(later['interpretation_id'])].setdefault(later['target'],[]).append({
                 'key':first['key'],'rootId':str(first['interpretation_id']),
                 'target':first['target'],'anchorId':first['anchor'],
-                'parentKey':first['parent_key'],'kind':first['kind'],'label':first['label']})
+                'parentKey':first['parent_key'],'kind':first['kind'],'label':first['label'],
+                'bindingPolicy':REFERENCE_BINDING_POLICY})
     # A map/summary can correctly refrain from defining a climb and still
     # refer to an obsolete technical key. Such references have no source_label
     # publication of their own and their display index may have no parent.
@@ -70,7 +72,7 @@ def candidates(db,version_id):
             'anchorId':defining['anchor'],'parentKey':defining['parent_key'],
             'kind':defining['kind'],'label':defining['label'],
             'sourceAnchors':sorted(set(anchors)|({defining['anchor']} if defining['anchor'] else set())),
-            'sourceRole':'definition'}
+            'sourceRole':'definition','bindingPolicy':REFERENCE_BINDING_POLICY}
         obligations[str(reference['interpretation_id'])].setdefault(reference['target'],[]).append(candidate)
     return obligations
 
@@ -123,6 +125,54 @@ def referenced_entities(db,version_id,defined_keys):
     return result
 
 
+def pin_bindings(packet):
+    comparisons=packet.get('identityComparisons',{})
+    if comparisons.get('policy')!=POLICY:return packet
+    questions=[{**q,'candidates':[{**c,'bindingPolicy':REFERENCE_BINDING_POLICY}
+                               for c in q['candidates']]} for q in comparisons.get('questions',[])]
+    updated={**comparisons,'questions':questions}
+    return packet if updated==comparisons else {**packet,'identityComparisons':updated}
+
+
+def resolution_issues(packet,graph,assessment,findings,projections=None):
+    """A resolved reference obligation must have its actual wire binding fixed.
+
+    Native reviewers still decide source equivalence. A not_applicable decision
+    can establish distinct subjects. This check only prevents calling a required
+    reference-key change resolved while asking another graph to do it instead.
+    """
+    prior={f['id']:f for f in findings}
+    questions={q['target']:q for q in packet.get('identityComparisons',{}).get('questions',[])}
+    index=k.index_graph(graph)['entities'];issues=[]
+    for disposition in assessment['dispositions']:
+        if disposition['status']!='resolved':continue
+        finding=prior.get(disposition['id'])
+        if not finding:continue
+        question=questions.get(finding['target'])
+        if not question:continue
+        candidates=[c for c in question['candidates'] if c.get('bindingPolicy')==REFERENCE_BINDING_POLICY]
+        if not candidates:continue
+        item=index.get(finding['target'].removeprefix('entity:'))
+        # The native correction may remove an unsupported identity; normal
+        # structural/coverage checks still reject dangling or lost records.
+        if item is None:continue
+        required={c['key'] for c in candidates}
+        projected=(projections or {}).get(finding['target'].removeprefix('entity:'),{})
+        if item and (projected.get('key') or item.get('existingKey')) in required:continue
+        refs=sorted({ref for c in candidates for ref in c.get('sourceAnchors',[c.get('anchorId')]) if ref}
+                    |set(item.get('evidence',[])))
+        issues.append(k.finding(finding['target'],'record','identity',
+            'The source identity finding cannot be resolved while this graph still binds '
+            'a different key. Asking the defining interpretation to change does not update this '
+            'reference. Its supplied definition keys are: '+', '.join(sorted(required))+'.',refs,
+            resolution='If the originals prove the same subject, reject this unchanged reference '
+            'binding and correct its existingKey to the matching supplied defining identity. '
+            'Preserve the defining graph, all map geometry and source values. Mark resolved only '
+            'after the reference actually uses that key. If the sources establish distinct '
+            'subjects, use not_applicable with their source evidence; preserve genuine uncertainty.'))
+    return issues
+
+
 def refresh(db,version_id):
     from .interpretation import graph_for,save_findings,next_review
     queued=0
@@ -145,6 +195,17 @@ def refresh(db,version_id):
             if db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
                 AND action='interpretation.identity_comparison_queued'
                 AND details->>'signature'=%s''',(identifier,signature)).fetchone():continue
+            # A prior source-proven distinction is unaffected by this new
+            # mechanical requirement for same-identity resolutions.
+            legacy=[{key:value for key,value in c.items() if key!='bindingPolicy'} for c in comparisons]
+            old_signature=digest({'policy':POLICY,'target':target,'comparisons':legacy,
+                                  'definitionEvidence':k.definition_evidence(item,packet)})
+            if db.execute('''SELECT 1 FROM audit a JOIN interpretation_findings f
+                ON f.interpretation_id=a.resource_id WHERE a.resource_id=%s
+                AND a.action='interpretation.identity_comparison_queued'
+                AND a.details->>'signature'=%s AND f.target=%s AND f.property='record'
+                AND f.code='identity' AND f.state='not_applicable' ''',
+                (identifier,old_signature,target)).fetchone():continue
             pending[target]=(comparisons,signature)
         if not pending:continue
         issues=[]
@@ -163,7 +224,11 @@ def refresh(db,version_id):
                 'every original view, line geometry and source-qualified value. If they identify '
                 'different subjects, retain the distinction and resolve this finding with the source '
                 'evidence establishing it. Equal numbers, grades or names alone do not prove identity. '
-                'Do not redraw context photographs or discard a supported reading.'))
+                'Do not redraw context photographs or discard a supported reading. '
+                'For a candidate with a bindingPolicy, a same-subject '
+                'reading must use its matching supplied comparison key before this finding can be '
+                'resolved. A reviewer cannot keep the reference key and ask the other graph to '
+                'change instead. Source-proven distinct subjects may remain not_applicable.'))
         save_findings(db,row,row['revision_id'],issues,'source_identity_comparison')
         packet={**packet,'identityComparisons':{'policy':POLICY,'questions':[
             {'target':target,'candidates':comparisons,'signature':signature}

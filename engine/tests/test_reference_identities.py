@@ -88,7 +88,7 @@ class ReferenceIdentityTests(unittest.TestCase):
         first,second,version,canonical,old_key,graph=self.reference()
         with connect() as db:
             before=db.execute('SELECT f.* FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s ORDER BY f.id',(first,)).fetchall()
-            geometry=db.execute('SELECT geometry FROM topo_features WHERE interpretation_id=%s',(second,)).fetchone()['geometry']
+            geometry=db.execute('SELECT geometry FROM topo_features WHERE interpretation_id=%s AND ready AND NOT superseded',(second,)).fetchone()['geometry']
             self.assertEqual(comparisons.refresh(db,version),1)
         review=self.next_work(second);assessment=self.accepted(review)
         for check in assessment['checks']:

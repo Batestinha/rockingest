@@ -49,6 +49,9 @@ def validate(payload, output, schema):
         if len(supplied) != len(set(supplied)):
             issues.append(k.finding('output', 'checks', 'duplicate_check',
                                     'Return one decision per required target.'))
+        from .identity_comparisons import resolution_issues
+        issues.extend(resolution_issues(payload.get('source',{}),payload.get('candidate',k.empty_graph()),
+            output,payload.get('findings',[]),payload.get('subjectProjections',{}).get('entities')))
         return issues
     elif kind == 'diagnose_interpretation':
         return []
