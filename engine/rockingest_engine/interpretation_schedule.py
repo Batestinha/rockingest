@@ -7,7 +7,7 @@ QUEUE='inference'
 CAPACITY=2
 
 
-def served_turns(db,candidates):
+def served_history(db,candidates):
     """Queue order outlives the rolling window used to balance resource cost.
 
     Once a backlog takes more than fifteen minutes to rotate, forgetting a
@@ -18,16 +18,23 @@ def served_turns(db,candidates):
     if not candidates:return {}
     versions=sorted({str(c['version_id']) for c in candidates})
     roots=sorted({c['input']['rootId'] for c in candidates})
-    rows=db.execute('''SELECT s.version_id,u.input->>'rootId' AS root,
-        max(extract(epoch FROM s.started_at)) AS last_started_seconds
+    rows=db.execute('''SELECT DISTINCT ON(s.version_id,u.input->>'rootId')
+        s.version_id,u.input->>'rootId' AS root,u.kind,s.outcome,
+        extract(epoch FROM s.started_at) AS last_started_seconds
         FROM execution_spans s JOIN units u ON u.id=s.unit_id
         WHERE u.kind=ANY(%s) AND s.version_id=ANY(%s::uuid[])
-        AND u.input->>'rootId'=ANY(%s) GROUP BY s.version_id,u.input->>'rootId' ''',
+        AND u.input->>'rootId'=ANY(%s)
+        ORDER BY s.version_id,u.input->>'rootId',s.started_at DESC,s.id DESC''',
         (list(KINDS),versions,roots)).fetchall()
-    return {(str(r['version_id']),r['root']):float(r['last_started_seconds']) for r in rows}
+    return {(str(r['version_id']),r['root']):{
+        'started':float(r['last_started_seconds']),'kind':r['kind'],'outcome':r['outcome']} for r in rows}
 
 
-def choose(candidates, costs, last_served=None):
+def served_turns(db,candidates):
+    return {key:history['started'] for key,history in served_history(db,candidates).items()}
+
+
+def choose(candidates, costs, last_served=None, *, finish_reviews=False):
     if not candidates: return None
     last_served=last_served or {}
     # Equal entitlement for new coverage and recovery; an empty lane lends its
@@ -47,7 +54,9 @@ def choose(candidates, costs, last_served=None):
         # when a queued input is replaced with fresher identity context.
         turn=last_served.get((source,root),float(candidate.get('root_activated_seconds') or 0))
         # Finish the independent first review before more first-pass drafts.
-        return source_time,candidate['kind']=='understand',turn,candidate['ordinal']
+        closing=(finish_reviews and lane=='recovery' and candidate['kind']=='review_interpretation'
+                 and candidate.get('review_after_correction',False))
+        return source_time,not closing,candidate['kind']=='understand',turn,candidate['ordinal']
     return min(eligible,key=score)
 
 
@@ -57,7 +66,7 @@ def schedule(db):
     if admission_reason():return
     # Let an existing queued/running inference finish before selecting its
     # successor. DBOS owns execution and its global concurrency limit.
-    running=db.execute('''SELECT u.input->>'rootId' AS root FROM units u
+    running=db.execute('''SELECT u.input->>'rootId' AS root,u.kind FROM units u
         JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
         JOIN versions v ON v.id=u.version_id WHERE u.receipt IS NULL
         AND (v.current OR w.status='PENDING')
@@ -72,7 +81,18 @@ def schedule(db):
         AND u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL
         AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
-    costs={};last_served=served_turns(db,candidates)
+    costs={};history=served_history(db,candidates)
+    last_served={key:value['started'] for key,value in history.items()}
+    for candidate in candidates:
+        previous=history.get((str(candidate['version_id']),candidate['input']['rootId']),{})
+        candidate['review_after_correction']=(previous.get('kind')=='repair_interpretation'
+                                               and previous.get('outcome')=='completed')
+    # Give a successful correction its independent review without another full
+    # root rotation. At most one admission gets this preference: a queued or
+    # running review leaves the other slot under ordinary fair arbitration.
+    # A rejected review's next repair receives no preference, bounding a chain
+    # to correction + independent review rather than a self-renewing loop.
+    review_occupied=any(r['kind']=='review_interpretation' for r in running)
     for row in db.execute('''SELECT s.version_id,u.input->>'rootId' AS root,u.input->>'lane' AS lane,
         sum(greatest(0,extract(epoch FROM (coalesce(s.finished_at,
             CASE WHEN s.heartbeat_at>now()-interval '15 seconds' THEN now() ELSE s.heartbeat_at END)
@@ -85,7 +105,7 @@ def schedule(db):
     while reserved<CAPACITY-len(running):
         eligible=[c for c in candidates if c['input']['rootId'] not in occupied
                   and str(c['version_id']) not in deferred_versions]
-        selected=choose(eligible,costs,last_served)
+        selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied)
         if not selected:break
         # Preparation and human review lock the source before its records.
         # Stand aside while another transaction owns it; never wait here with
@@ -105,6 +125,7 @@ def schedule(db):
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,selected['id']))
         enqueue(db,'unit',key,[str(selected['id']),selected['attempt']],queue=QUEUE)
         occupied.add(selected['input']['rootId'])
+        review_occupied=review_occupied or selected['kind']=='review_interpretation'
         reserved+=1
         # A just-reserved slot counts toward fairness before it starts a span.
         source=str(selected['version_id']);root=selected['input']['rootId'];lane=selected['input'].get('lane','recovery')
