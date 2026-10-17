@@ -1,20 +1,33 @@
 """Durable page transitions and measured inference activity; no synthetic rates."""
 import os
+from psycopg.types.json import Jsonb
 from . import inference_admission
 
 def record_pages(db,version_id,page_ids=None):
     from .interpretation_views import page_status
     rows=page_status(db,version_id,page_ids) or []
+    if not rows:return
+    previous={str(row['page_id']):row for row in db.execute('''SELECT * FROM review_page_progress
+        WHERE page_id=ANY(%s::uuid[]) ORDER BY page_id FOR UPDATE''',([str(row['id']) for row in rows],)).fetchall()}
+    changes=[];events=[]
     for row in rows:
-        old=db.execute('SELECT * FROM review_page_progress WHERE page_id=%s FOR UPDATE',(row['id'],)).fetchone()
+        old=previous.get(str(row['id']))
         current={'extracted':bool(row['extracted']),'verified':bool(row['checked'])}
-        db.execute('''INSERT INTO review_page_progress(page_id,version_id,extracted,verified)
-            VALUES(%s,%s,%s,%s) ON CONFLICT(page_id) DO UPDATE SET extracted=excluded.extracted,
-            verified=excluded.verified,updated_at=clock_timestamp()''',(row['id'],version_id,current['extracted'],current['verified']))
+        if old is not None and all(bool(old[key])==value for key,value in current.items()):continue
+        changes.append({'page_id':str(row['id']),'version_id':str(version_id),**current})
         for stage,key in (('extraction','extracted'),('verification','verified')):
             if old is None or bool(old[key])!=current[key]:
-                db.execute('''INSERT INTO review_page_events(page_id,version_id,stage,complete,baseline)
-                    VALUES(%s,%s,%s,%s,%s)''',(row['id'],version_id,stage,current[key],old is None))
+                events.append({'page_id':str(row['id']),'version_id':str(version_id),'stage':stage,
+                               'complete':current[key],'baseline':old is None})
+    if not changes:return
+    db.execute('''INSERT INTO review_page_progress(page_id,version_id,extracted,verified)
+        SELECT page_id,version_id,extracted,verified FROM jsonb_to_recordset(%s)
+        AS change(page_id uuid,version_id uuid,extracted boolean,verified boolean)
+        ON CONFLICT(page_id) DO UPDATE SET extracted=excluded.extracted,
+        verified=excluded.verified,updated_at=clock_timestamp()''',(Jsonb(changes),))
+    db.execute('''INSERT INTO review_page_events(page_id,version_id,stage,complete,baseline)
+        SELECT page_id,version_id,stage,complete,baseline FROM jsonb_to_recordset(%s)
+        AS event(page_id uuid,version_id uuid,stage text,complete boolean,baseline boolean)''',(Jsonb(events),))
 
 def metrics(db,version_id):
     events=db.execute('''SELECT stage,

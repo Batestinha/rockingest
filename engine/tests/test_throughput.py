@@ -96,6 +96,29 @@ class PersistenceTests(unittest.TestCase):
             current=throughput.metrics(db,row['version_id'])['windows'][0]
             self.assertEqual((current['verification']['net'],current['verification']['reopened']),(0,1))
 
+    def test_idle_page_reconciliation_does_not_churn_progress_rows_or_events(self):
+        identifier,_,_,_=self.fixture()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            throughput.record_pages(db,row['version_id'])
+            db.execute("UPDATE review_page_progress SET updated_at='2000-01-01' WHERE version_id=%s",(row['version_id'],))
+            count=db.execute('SELECT count(*) n FROM review_page_events WHERE version_id=%s',(row['version_id'],)).fetchone()['n']
+            throughput.record_pages(db,row['version_id'])
+            self.assertEqual(db.execute('SELECT extract(year FROM updated_at) y FROM review_page_progress WHERE version_id=%s',(row['version_id'],)).fetchone()['y'],2000)
+            self.assertEqual(db.execute('SELECT count(*) n FROM review_page_events WHERE version_id=%s',(row['version_id'],)).fetchone()['n'],count)
+
+    def test_source_preparation_records_reopenings_outside_the_committed_root(self):
+        identifier,work,_,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            throughput.record_pages(db,row['version_id'])
+            def prepare(db,version_id):
+                if version_id==row['version_id']:db.execute("UPDATE interpretation_units SET state='repairing' WHERE id=%s",(identifier,))
+            with patch.object(workflows,'schedule_next',side_effect=prepare):workflows.maintain_interpretations(db)
+            current=throughput.metrics(db,row['version_id'])['windows'][0]['verification']
+            self.assertEqual((current['net'],current['reopened']),(-1,1))
+
     def test_old_broader_native_checks_reuse_into_scoped_policy(self):
         with patch.object(engine,'IDENTITY_HANDOFF_POLICY','current-source-identities-v1'):
             identifier,work,_,graph=self.fixture();self.execute(work,graph)

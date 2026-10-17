@@ -799,6 +799,8 @@ def unit_workflow(unit_id: str, attempt: int):
 @DBOS.step(retries_allowed=True,interval_seconds=5,max_attempts=100000,backoff_rate=1)
 def advance_source_once(version_id,unit_id):
     with connect() as db:
+        # All progress reconciliation takes the source lock before page locks.
+        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
         from .throughput import record_pages
         unit=db.execute('SELECT input FROM units WHERE id=%s',(unit_id,)).fetchone()
         row=db.execute('SELECT page_ids FROM interpretation_units WHERE id=%s',
@@ -1074,8 +1076,7 @@ def maintain_interpretations(db):
         WHERE v.current AND s.retired_at IS NULL ORDER BY v.captured_at""").fetchall()
     for version in versions:
         schedule_next(db,version['id'])
-        # Baseline existing pages once; later event recording stays scoped to
-        # the source pages affected by a committed native operation.
-        if not db.execute('SELECT 1 FROM review_page_progress WHERE version_id=%s LIMIT 1',(version['id'],)).fetchone():
-            from .throughput import record_pages
-            record_pages(db,version['id'])
+        # Identity/contract changes may reopen another root's pages. Reconcile
+        # every selected page after preparation, writing only actual changes.
+        from .throughput import record_pages
+        record_pages(db,version['id'])
