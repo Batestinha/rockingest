@@ -780,5 +780,11 @@
   "inference cpu capacity": "capacidade de CPU",
   "host io emergency": "sobrecarga crítica de armazenamento",
   "host storage emergency": "capacidade crítica de armazenamento",
-  "Net pages in last {0} min: {1} extracted · {2} AI verified": "Saldo de páginas nos últimos {0} min: {1} extraídas · {2} verificadas por IA"
+  "Net pages in last {0} min: {1} extracted · {2} AI verified": "Saldo de páginas nos últimos {0} min: {1} extraídas · {2} verificadas por IA",
+  "Sign-in requested. Waiting for an available worker.": "Início de sessão pedido. A aguardar um processo disponível.",
+  "Starting the provider sign-in. The login link will appear here.": "A iniciar a sessão no fornecedor. A ligação para iniciar sessão aparecerá aqui.",
+  "Continue on the provider’s login page to finish signing in.": "Continue na página de início de sessão do fornecedor para concluir.",
+  "Checking your provider sign-in.": "A verificar o início de sessão no fornecedor.",
+  "Account connected.": "Conta ligada.",
+  "Sign-in cancelled.": "Início de sessão cancelado."
 }

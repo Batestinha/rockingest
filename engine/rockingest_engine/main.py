@@ -17,6 +17,9 @@ def main():
     queues = os.environ.get('ENGINE_QUEUES', 'inference' if inference else 'capture' if worker else 'control').split(',')
     # Recovered workflows must not race schema DDL on the same tables.
     migrate()
+    if inference:
+        with connect() as db:
+            accounts.route_pending_tasks(db)
     DBOS(config={'name': APP, 'system_database_url': database_url(), 'application_version': 'engine-v1',
                  'executor_id': os.environ.get('ENGINE_EXECUTOR_ID', 'engine-control'),
                  'sys_db_pool_size': 8, 'max_executor_threads': 8, 'enable_otlp': False})

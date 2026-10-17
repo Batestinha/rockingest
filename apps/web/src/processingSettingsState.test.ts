@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities} from './processingSettingsState.js';
+import {availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities,loginInProgress,loginProgressMessage} from './processingSettingsState.js';
 
 import {defaultRouting} from '@topomare/rockingest-core';
 const assignment={provider:'openai' as const,model:'retained-model',accessType:'subscription' as const,endpoint:null,reasoningSettings:{},
@@ -13,6 +13,13 @@ const connection=(models:string[],entries?:Array<{model:string;displayName:strin
     fetchedAt:'2026-10-05T00:00:00Z',stale:false,errorCode:null,source:'subscription_client' as const}}});
 
 describe('processing settings state',()=>{
+  it('tracks every active server sign-in state until a terminal result',()=>{
+    for(const state of ['queued','running','starting','awaiting_user','checking']){
+      expect(loginInProgress(state)).toBe(true);expect(loginProgressMessage(state)).toBeTruthy();
+    }
+    for(const state of [undefined,'idle','connected','failed','cancelled'])expect(loginInProgress(state)).toBe(false);
+    expect(loginProgressMessage('queued')).toContain('worker');
+  });
   it('uses account catalog display names and retains a selected model missing from the latest catalog',()=>{
     const choices=availableModels([connection(['gpt-6.1-sol'],[{model:'gpt-6.1-sol',displayName:'GPT-6.1 Sol'}])],assignment);
     expect(choices.map(item=>[item.model,item.displayName,item.listed])).toEqual([['gpt-6.1-sol','GPT-6.1 Sol',true],['retained-model','retained-model',false]]);

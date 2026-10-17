@@ -91,6 +91,33 @@ class ReviewHandoffPersistenceTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(second[1],)).fetchone()['workflow_id'])
             db.rollback()
 
+    def test_first_pass_review_does_not_consume_the_finishing_allowance(self):
+        with connect() as db:
+            first=self.pending(db,'review_interpretation',3,'understand')
+            with patch.object(scheduler,'CAPACITY',1):self.run_schedule(db)
+            followup=self.pending(db,'review_interpretation',2,'repair_interpretation')
+            waiting=self.pending(db,'repair_interpretation',8)
+            self.run_schedule(db)
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(followup[1],)).fetchone()['workflow_id'])
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(waiting[1],)).fetchone()['workflow_id'])
+            db.rollback()
+
+    def test_running_finishing_review_keeps_its_allowance_after_its_span_starts(self):
+        with connect() as db:
+            first=self.pending(db,'review_interpretation',3,'repair_interpretation')
+            with patch.object(scheduler,'CAPACITY',1):self.run_schedule(db)
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(first[1],)).fetchone()
+            db.execute("""INSERT INTO execution_spans(id,unit_id,version_id,attempt,stage)
+                VALUES(%s,%s,%s,0,'verification')""",(uid(),first[1],unit['version_id']))
+            prior=scheduler.served_history(db,[unit],exclude_units=[unit['id']])
+            self.assertEqual(prior[(str(unit['version_id']),first[0])]['kind'],'repair_interpretation')
+            followup=self.pending(db,'review_interpretation',2,'repair_interpretation')
+            waiting=self.pending(db,'repair_interpretation',8)
+            self.run_schedule(db)
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(waiting[1],)).fetchone()['workflow_id'])
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(followup[1],)).fetchone()['workflow_id'])
+            db.rollback()
+
     def test_failed_corrections_do_not_acquire_followup_preference(self):
         with connect() as db:
             failed=self.pending(db,'review_interpretation',2,'repair_interpretation','failed')

@@ -18,7 +18,7 @@ from dbos import DBOS
 from fastapi import APIRouter, Request
 from psycopg.types.json import Jsonb
 
-from .db import connect, uid, enqueue, audit, canonical
+from .db import APP, connect, uid, enqueue, audit, canonical
 from .intake import fail
 from . import provider
 from climbing_ingest_worker.agent_catalog import catalog_entries, openai_subscription_catalog
@@ -68,8 +68,18 @@ def save(db, row, configuration):
 def task(db, connection_id, kind, body):
     identifier = uid()
     db.execute('INSERT INTO account_tasks(id,connection_id,kind,input) VALUES(%s,%s,%s,%s)', (identifier, connection_id, kind, Jsonb(body)))
-    enqueue(db, 'account', 'account:' + identifier, [identifier], queue='extract')
+    # The persistent inference workers own the official-client sandbox. The
+    # former extract queue no longer has a consumer in this runtime.
+    enqueue(db, 'account', 'account:' + identifier, [identifier], queue='inference')
     return identifier
+
+
+def route_pending_tasks(db):
+    """Recover unstarted account work without replacing its durable input."""
+    return db.execute("""UPDATE dbos.workflow_status w SET queue_name='inference'
+        FROM account_tasks t WHERE w.workflow_uuid='account:'||t.id::text
+        AND w.application_name=%s AND w.name='account' AND w.queue_name='extract'
+        AND w.status='ENQUEUED' AND t.state='queued' RETURNING w.workflow_uuid""", (APP,)).fetchall()
 
 
 @router.post('/agent-connections')

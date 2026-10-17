@@ -14,7 +14,7 @@ import {siAnthropic,siGooglegemini,siOpenai,siMeta,siMinimax,siMistralai} from '
 import {PROVIDERS,nativeControls,nativeSettingsError,nativeSettingsLabel,configurationMatchesAccount,TASK_TYPES,type TaskRole,type TaskRouting,type RoutingPreview,
   type ExactConfiguration,type NativeSettings,type ModelSettings as Settings} from '@topomare/rockingest-core';
 import {ingestApi,type WorkspaceAccess} from './api.js';
-import {availableModels,modelChoiceKey,routingAfterDisconnect,reasoningCapabilities,configurationError} from './processingSettingsState.js';
+import {availableModels,modelChoiceKey,routingAfterDisconnect,reasoningCapabilities,configurationError,loginInProgress,loginProgressMessage} from './processingSettingsState.js';
 
 const {Title,Text,Paragraph}=Typography;
 type Connection=Settings['connections'][number];
@@ -107,11 +107,14 @@ function ConnectionControls({connection,onUpdated,onDisconnect}:{connection:Conn
   const [email,setEmail]=useState(connection.capabilities.accountIdentity?.email??'');
   const [login,setLogin]=useState<LoginStatus>(),[code,setCode]=useState(''),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
   const action=async(work:()=>Promise<unknown>)=>{setBusy(true);try{await work();setError(undefined);onUpdated();}catch(error){setError(errorText(error));}finally{setBusy(false);}};
-  useEffect(()=>{if(!login||!['starting','awaiting_user','checking'].includes(login.state))return;const timer=setInterval(()=>void ingestApi.agentLoginStatus(connection.id).then(value=>{setLogin(value);if(value.state==='connected')onUpdated();}).catch(error=>setError(errorText(error))),2000);return()=>clearInterval(timer);},[connection.id,login?.state,onUpdated]);
+  useEffect(()=>{if(connection.accessType!=='subscription')return;let active=true;void ingestApi.agentLoginStatus(connection.id).then(value=>{if(active)setLogin(value);}).catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};},[connection.id,connection.accessType]);
+  useEffect(()=>{if(!loginInProgress(login?.state))return;let active=true;const timer=setInterval(()=>void ingestApi.agentLoginStatus(connection.id).then(value=>{if(!active)return;setLogin(value);setError(undefined);if(value.state==='connected')onUpdated();}).catch(error=>{if(active)setError(errorText(error));}),2000);return()=>{active=false;clearInterval(timer);};},[connection.id,login?.state,onUpdated]);
+  const progress=loginProgressMessage(login?.state);
   return <Space direction="vertical" className="full-width" size="middle"><Space wrap>
-    {connection.accessType==='subscription'&&connection.authenticationState!=='disconnected'?<Button loading={busy} onClick={()=>void action(async()=>{await ingestApi.agentLogin(connection.id);setLogin(await ingestApi.agentLoginStatus(connection.id));})}>{t('Sign in')}</Button>:null}
+    {connection.accessType==='subscription'&&connection.authenticationState!=='disconnected'?<Button loading={busy} disabled={loginInProgress(login?.state)} onClick={()=>void action(async()=>{const started=await ingestApi.agentLogin(connection.id);setLogin({state:started.state,sessionId:started.sessionId,verificationUri:null,userCode:null,needsCode:false,errorCode:null});setLogin(await ingestApi.agentLoginStatus(connection.id));})}>{t('Sign in')}</Button>:null}
     <Button icon={<RefreshCw size={14}/>} loading={busy} disabled={connection.authenticationState!=='connected'} onClick={()=>void action(()=>ingestApi.refreshAgentModelCatalog(connection.id))}>{t('Refresh account')}</Button>
-    {login?.sessionId&&['starting','awaiting_user','checking'].includes(login.state)?<Button icon={<X size={14}/>} onClick={()=>void action(async()=>{await ingestApi.cancelAgentLogin(connection.id,login.sessionId!);setLogin(await ingestApi.agentLoginStatus(connection.id));})}>{t('Cancel sign-in')}</Button>:null}</Space>
+    {login?.sessionId&&loginInProgress(login.state)?<Button loading={busy} icon={<X size={14}/>} onClick={()=>void action(async()=>{await ingestApi.cancelAgentLogin(connection.id,login.sessionId!);setLogin(await ingestApi.agentLoginStatus(connection.id));})}>{t('Cancel sign-in')}</Button>:null}</Space>
+    {progress?<div role="status" aria-live="polite"><Alert type={login?.state==='connected'?'success':'info'} showIcon message={t(progress)}/></div>:null}
     {login?.verificationUri?<div className="connection-login"><a href={login.verificationUri} target="_blank" rel="noreferrer">{t('Continue on the provider’s login page')}</a>{login.userCode?<Paragraph copyable>{login.userCode}</Paragraph>:null}
       {login.needsCode?<Space><Input.Password aria-label={t('Provider authorization code')} autoComplete="off" value={code} onChange={event=>setCode(event.target.value)}/><Button disabled={!code} onClick={()=>void action(async()=>{await ingestApi.agentLoginCode(connection.id,code);setCode('');setLogin(await ingestApi.agentLoginStatus(connection.id));})}>{t('Complete sign-in')}</Button></Space>:null}</div>:null}
     <Paragraph type="secondary">{t('Access checks confirm that the selected configuration can complete a small text or image request. They use provider usage and do not measure task quality.')}</Paragraph>

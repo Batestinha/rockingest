@@ -1,5 +1,16 @@
 import {effectiveEndpoint,nativeControls,type ExactConfiguration,type ModelSettings as Settings,type TaskRouting} from '@topomare/rockingest-core';
 type Connection=Settings['connections'][number];
+export const loginInProgress=(state:string|undefined)=>
+  state!==undefined&&['queued','running','starting','awaiting_user','checking'].includes(state);
+export const loginProgressMessage=(state:string|undefined)=>{
+  if(state==='queued')return 'Sign-in requested. Waiting for an available worker.';
+  if(state==='running'||state==='starting')return 'Starting the provider sign-in. The login link will appear here.';
+  if(state==='awaiting_user')return 'Continue on the provider’s login page to finish signing in.';
+  if(state==='checking')return 'Checking your provider sign-in.';
+  if(state==='connected')return 'Account connected.';
+  if(state==='cancelled')return 'Sign-in cancelled.';
+  return undefined;
+};
 export const modelChoiceKey=(value:Pick<ExactConfiguration,'provider'|'model'|'accessType'|'endpoint'>)=>
   JSON.stringify([value.provider,value.model,value.accessType,effectiveEndpoint(value.provider,value.accessType,value.endpoint)]);
 export function availableModels(connections:Connection[],selected?:ExactConfiguration){
