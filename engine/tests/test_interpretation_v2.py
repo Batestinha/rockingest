@@ -825,6 +825,64 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertIsNotNone(updated['parent_key'])
             self.assertEqual(db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND value='\"6c+\"'::jsonb AND ready AND NOT superseded",(row['version_id'],)).fetchone()['subject_key'],left)
 
+    def test_earlier_catalogue_without_parent_cannot_erase_verified_image_hierarchy(self):
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            before={e['source_label']:e for e in db.execute('SELECT * FROM entities WHERE version_id=%s',(row['version_id'],)).fetchall()}
+            image_facts=db.execute('SELECT * FROM facts WHERE version_id=%s ORDER BY id',(row['version_id'],)).fetchall()
+            packet['identities']=engine.identities(db,row['version_id'],packet)
+            catalogue=uid()
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,'earlier-catalogue',%s,%s,0)''',
+                (catalogue,row['version_id'],blobs.put(canonical(packet)),Jsonb(row['page_ids'])))
+            other=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(catalogue,)).fetchone()
+            pending=engine.work(db,other,'understand',packet)
+        catalogue_graph=copy.deepcopy(graph)
+        catalogue_graph['entities']=[{**graph['entities'][1],'parentId':None,'existingKey':before['3']['key']}]
+        self.execute(pending,catalogue_graph)
+        review=self.next_work(catalogue);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            saved=db.execute('SELECT * FROM entities WHERE key=%s',(before['3']['key'],)).fetchone()
+            self.assertEqual(saved['parent_key'],before['C']['key'])
+            self.assertEqual(saved['identity_path'],before['3']['identity_path'])
+            self.assertEqual(image_facts,db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id',
+                                                  ([str(f['id']) for f in image_facts],)).fetchall())
+            # Reproduce the previous release's damaged index, then let the
+            # normal forward projection refresh recover paid native checks.
+            db.execute('UPDATE entities SET parent_key=NULL,identity_path=%s WHERE key=%s',
+                       (Jsonb(['source-record:'+saved['key'],saved['identity_path'][-1]]),saved['key']))
+            from rockingest_engine.interpretation_publish import refresh
+            db.execute("DELETE FROM audit WHERE action='interpretation.projection_updated' AND resource_id=ANY(%s::uuid[])",
+                       ([identifier,catalogue],))
+            refresh(db,row['version_id'])
+            recovered=db.execute('SELECT * FROM entities WHERE key=%s',(saved['key'],)).fetchone()
+            self.assertEqual(recovered['parent_key'],before['C']['key'])
+            self.assertEqual(recovered['identity_path'],before['3']['identity_path'])
+
+    def test_removed_relationship_loses_projection_support_without_erasing_other_readings(self):
+        from rockingest_engine.interpretation_publish import refresh_parent_projections
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            child=db.execute("SELECT * FROM entities WHERE version_id=%s AND kind='problem'",(row['version_id'],)).fetchone()
+            relation=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='subject_relation'",(row['version_id'],)).fetchone()
+            self.assertIsNotNone(child['parent_key'])
+            db.execute('UPDATE facts SET ready=false WHERE id=%s',(relation['id'],))
+            refresh_parent_projections(db,row['version_id'],[child['key']])
+            missing=db.execute('SELECT * FROM entities WHERE key=%s',(child['key'],)).fetchone()
+            self.assertIsNone(missing['parent_key'])
+            self.assertEqual(missing['identity_path'][0],'source-record:'+child['key'])
+            db.execute('UPDATE facts SET ready=true WHERE id=%s',(relation['id'],))
+            refresh_parent_projections(db,row['version_id'],[child['key']])
+            restored=db.execute('SELECT * FROM entities WHERE key=%s',(child['key'],)).fetchone()
+            self.assertEqual(restored['parent_key'],child['parent_key'])
+            self.assertEqual(restored['identity_path'],child['identity_path'])
+
     def test_text_interpretation_receives_exact_input_for_native_validation(self):
         _,work,packet,graph=self.fixture(definition_policy=True)
         with connect() as db:

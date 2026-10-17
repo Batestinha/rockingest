@@ -8,7 +8,7 @@ from .db import digest, stable_id, audit
 from . import fact_revisions, spatial
 
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
-PUBLICATION_RECIPE = 'source-spatial-definitions-v2'
+PUBLICATION_RECIPE = 'source-parent-projections-v3'
 
 
 def unparented_climb(item):
@@ -69,6 +69,64 @@ def owns_identity_projection(db,row,key,local_definition):
         AND p.target LIKE 'entity:%%' AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
         ORDER BY i.ordinal,i.id LIMIT 1''',(row['version_id'],key)).fetchone()
     return not owner or str(owner['id'])==str(row['id']) or (row['ordinal'],str(row['id']))<(owner['ordinal'],str(owner['id']))
+
+
+def refresh_parent_projections(db,version_id,keys):
+    """Build hierarchy from asserted, currently verified relationship facts.
+
+    An unparented catalogue record means that reading does not identify the
+    physical parent. It cannot retract a relationship established elsewhere.
+    Name/locator ownership therefore does not confer ownership of hierarchy.
+    Removing or rejecting the actual relationship still removes its support.
+    This changes only the derived index; exact candidates and decisions remain
+    immutable. Conflicting source readings remain separate reviewable facts.
+    """
+    keys=sorted(set(keys))
+    if not keys:return
+    rows=db.execute('''SELECT DISTINCT ON(f.subject_key) f.subject_key,parent.key AS parent_key
+        FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+        JOIN interpretation_units i ON i.id=p.interpretation_id
+        JOIN entities parent ON parent.version_id=f.version_id AND (
+            (f.field='subject_relation' AND f.value->>'relation'='parent' AND EXISTS(
+                SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=parent.key
+                AND b.source_subject_id::text=f.value->>'targetSourceSubjectId'))
+            OR (f.field='parent' AND parent.key=f.value->>'subjectKey'))
+        WHERE f.version_id=%s AND f.subject_key=ANY(%s) AND f.ready
+        AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
+        AND f.field IN ('parent','subject_relation') AND p.target LIKE 'entity:%%'
+        ORDER BY f.subject_key,i.ordinal,i.id,f.created_at DESC,f.id''',(version_id,keys)).fetchall()
+    parents={r['subject_key']:r['parent_key'] for r in rows}
+    changed=[]
+    for item in db.execute('SELECT key,parent_key FROM entities WHERE version_id=%s AND key=ANY(%s) ORDER BY key FOR UPDATE',
+                           (version_id,keys)).fetchall():
+        parent=parents.get(item['key'])
+        if item['parent_key']!=parent:
+            db.execute('UPDATE entities SET parent_key=%s WHERE key=%s',(parent,item['key']))
+            changed.append(item['key'])
+    # A corrected ancestor also changes descendants' retrieval paths. Rebuild
+    # only its closure, never regenerate source facts or native checks.
+    descendants=db.execute('''WITH RECURSIVE affected(key) AS (
+        SELECT key FROM entities WHERE version_id=%s AND key=ANY(%s)
+        UNION SELECT e.key FROM entities e JOIN affected a ON e.parent_key=a.key WHERE e.version_id=%s)
+        SELECT e.* FROM entities e JOIN affected a ON a.key=e.key''',(version_id,keys,version_id)).fetchall()
+    indexed={r['key']:r for r in descendants};paths={};visiting=set()
+    def path(key):
+        if key in paths:return paths[key]
+        if key in visiting:raise ValueError('interpretation_parent_projection_cycle')
+        visiting.add(key)
+        item=indexed.get(key) or db.execute('SELECT * FROM entities WHERE key=%s AND version_id=%s',
+                                          (key,version_id)).fetchone()
+        parent=path(item['parent_key']) if item['parent_key'] else []
+        prefix=[] if parent or item['kind'] not in ('problem','route','pitch') else ['source-record:'+key]
+        paths[key]=[*parent,*prefix,item['identity_path'][-1]]
+        visiting.remove(key);return paths[key]
+    for key,item in indexed.items():
+        updated=path(key)
+        if item['identity_path']!=updated:
+            db.execute('UPDATE entities SET identity_path=%s WHERE key=%s',(Jsonb(updated),key))
+    if changed:
+        audit(db,None,'interpretation.parents_projected',version_id,
+              {'keys':changed,'basis':'Currently verified source relationship facts; absent local parents are not retractions.'})
 
 
 def source_citation(version_id,anchor,page,quote,feature=None):
@@ -338,6 +396,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             db.execute(f'UPDATE facts f SET superseded=true,ready=false WHERE id=%s AND NOT ({protected_sql()})',(saved['id'],))
     db.execute('''UPDATE topo_features SET superseded=true,ready=false WHERE interpretation_id=%s
         AND NOT(id=ANY(%s::uuid[])) AND NOT superseded''',(row['id'],current_features))
+    refresh_parent_projections(db,version_id,[item['key'] for item in entities.values()])
     audit(db,None,'interpretation.projection_updated',row['id'],
           {'recipe':PUBLICATION_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
            'meaning':'Reproject existing native checks; no source interpretation or human decision changed.'})
