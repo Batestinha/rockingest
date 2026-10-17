@@ -158,6 +158,147 @@ import test_interpretation_v2 as interpretation_fixtures
 from rockingest_engine import interpretation, spatial_upgrade, knowledge, spatial
 from test_spatial import raw
 
+class IdentityObservationScopeTests(unittest.TestCase):
+    """Synthetic source readings and actor only; no production approvals."""
+    setUpClass=classmethod(lambda cls:fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass=classmethod(lambda cls:fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    fixture=interpretation_fixtures.InterpretationPersistenceTests.fixture
+    execute=interpretation_fixtures.InterpretationPersistenceTests.execute
+    next_work=interpretation_fixtures.InterpretationPersistenceTests.next_work
+    accepted=interpretation_fixtures.InterpretationPersistenceTests.accepted
+    setUp=interpretation_fixtures.InterpretationPersistenceTests.setUp
+    tearDown=interpretation_fixtures.InterpretationPersistenceTests.tearDown
+
+    def readings(self):
+        from rockingest_engine.db import canonical
+        first,work,packet,graph=self.fixture()
+        self.execute(work,graph);check=self.next_work(first);self.execute(str(check['id']),self.accepted(check))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(first,)).fetchone()
+            keys={r['target'].removeprefix('entity:'):r['subject_key'] for r in db.execute(
+                "SELECT p.target,f.subject_key FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND p.target LIKE 'entity:%%' AND f.field='name' AND f.ready",(first,)).fetchall()}
+            second=uid();packet=copy.deepcopy(packet);packet['sourceKey']='second-source-reading'
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,%s,%s,%s,2)''',(second,row['version_id'],packet['sourceKey'],blobs.put(canonical(packet)),Jsonb(row['page_ids'])))
+            other=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            second_work=interpretation.work(db,other,'understand',packet)
+        graph=copy.deepcopy(graph)
+        for entity in graph['entities']:entity['existingKey']=keys[entity['id']]
+        self.execute(second_work,graph);check=self.next_work(second);self.execute(str(check['id']),self.accepted(check))
+        with connect() as db:
+            facts=db.execute("SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND field='name' AND ready AND NOT superseded ORDER BY id",(row['version_id'],keys['c'])).fetchall()
+            self.assertEqual(len(facts),2)
+            self.assertEqual(len({str(revisions.exact_revision(db,f)['observation_id']) for f in facts}),2)
+            subject=revisions.exact_revision(db,facts[0])['payload']['sourceSubjectId']
+            source=str(db.execute('SELECT source_id FROM versions WHERE id=%s',(row['version_id'],)).fetchone()['source_id'])
+            legacy=revisions.observation_id(db,source,subject,'identity:name')
+            for fact in facts:revisions.materialize(db,fact,subject_id=subject,observation=legacy)
+            facts=db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id',([f['id'] for f in facts],)).fetchall()
+        return {'source':source,'version':str(row['version_id'])},facts
+
+    def prepare_batch(self,fixture,facts):
+        body={'requestId':uid(),'runId':fixture['version'],'decisions':[
+            {'subjectKey':f['subject_key'],'field':f['field'],'factSha256':f['fact_sha256'],
+             'evidenceSha256':f['evidence_sha256'],'decision':'approved','note':'SYNTHETIC isolated actor'} for f in facts]}
+        with connect() as db:return review.prepare(db,ACTOR,fixture['source'],body)
+
+    def test_two_independent_readings_can_share_one_human_approval_after_legacy_upgrade(self):
+        from rockingest_engine import observation_scope
+        fixture,facts=self.readings()
+        with self.assertRaisesRegex(Exception,'competing_observation_revisions'):self.prepare_batch(fixture,facts)
+        with connect() as db:
+            original=[revisions.exact_revision(db,f) for f in facts]
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id IN (SELECT id FROM interpretation_units WHERE version_id=%s) ORDER BY interpretation_id,target,dependency_sha256',(fixture['version'],)).fetchall()
+            self.assertTrue(observation_scope.pending(db,fixture['version']))
+            self.assertFalse(interpretation.completion(db,fixture['version']))
+            self.assertEqual(observation_scope.refresh(db,fixture['version']),2)
+            self.assertEqual(observation_scope.refresh(db,fixture['version']),0)
+            self.assertFalse(observation_scope.pending(db,fixture['version']))
+            self.assertTrue(interpretation.completion(db,fixture['version']))
+            fresh=db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id',([f['id'] for f in facts],)).fetchall()
+            for old,new in zip(facts,fresh):
+                for key in ('value','citation','evidence_sha256','subject_key','subject_kind','subject_name','ready','uncertain','verification_note'):
+                    self.assertEqual(new[key],old[key])
+            for old in original:self.assertEqual(db.execute('SELECT * FROM source_fact_revisions WHERE id=%s',(old['id'],)).fetchone(),old)
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id IN (SELECT id FROM interpretation_units WHERE version_id=%s) ORDER BY interpretation_id,target,dependency_sha256',(fixture['version'],)).fetchall())
+        prepared=self.prepare_batch(fixture,fresh)
+        self.assertEqual(len({f['observationId'] for f in prepared['payload']['facts']}),2)
+        authorization={'schemaVersion':1,'contract':'platform.approved-delivery.v1','id':uid(),
+            'payloadSha256':prepared['payloadSha256'],'idempotencyKey':prepared['id'],'approvingUserId':ACTOR,
+            'destination':'rockdb','applicationKey':'climbing-ingest'}
+        with patch('rockingest_engine.review.schedule_next'):
+            with connect() as db:receipt=review.commit(db,ACTOR,fixture['source'],prepared['id'],authorization)
+        self.assertEqual(len(receipt['decisionIds']),2);self.assertEqual(len(receipt['deliveryIds']),1)
+
+    def test_prepared_and_approved_legacy_readings_keep_their_exact_payload(self):
+        from rockingest_engine import observation_scope
+        fixture,facts=self.readings();prepared=self.prepare_batch(fixture,[facts[0]])
+        with connect() as db:
+            original=revisions.exact_revision(db,facts[0]);self.assertEqual(observation_scope.refresh(db,fixture['version']),1)
+            current=db.execute('SELECT * FROM facts WHERE id=%s',(facts[0]['id'],)).fetchone()
+            self.assertEqual(current['fact_sha256'],facts[0]['fact_sha256'])
+            self.assertEqual(revisions.exact_revision(db,current),original)
+            self.assertFalse(observation_scope.pending(db,fixture['version']))
+        authorization={'schemaVersion':1,'contract':'platform.approved-delivery.v1','id':uid(),
+            'payloadSha256':prepared['payloadSha256'],'idempotencyKey':prepared['id'],'approvingUserId':ACTOR,
+            'destination':'rockdb','applicationKey':'climbing-ingest'}
+        with patch('rockingest_engine.review.schedule_next'):
+            with connect() as db:review.commit(db,ACTOR,fixture['source'],prepared['id'],authorization)
+        with connect() as db:
+            self.assertEqual(observation_scope.refresh(db,fixture['version']),0)
+            self.assertEqual(db.execute('SELECT * FROM source_fact_revisions WHERE id=%s',(original['id'],)).fetchone(),original)
+
+    def test_same_reading_in_a_new_capture_continues_its_approved_revision(self):
+        from rockingest_engine import observation_scope
+        from rockingest_engine.db import canonical
+        fixture,facts=self.readings()
+        with connect() as db:
+            observation_scope.refresh(db,fixture['version'])
+            old=db.execute('SELECT * FROM facts WHERE id=%s',(facts[0]['id'],)).fetchone()
+        prepared=self.prepare_batch(fixture,[old])
+        authorization={'schemaVersion':1,'contract':'platform.approved-delivery.v1','id':uid(),
+            'payloadSha256':prepared['payloadSha256'],'idempotencyKey':prepared['id'],'approvingUserId':ACTOR,
+            'destination':'rockdb','applicationKey':'climbing-ingest'}
+        with patch('rockingest_engine.review.schedule_next'):
+            with connect() as db:review.commit(db,ACTOR,fixture['source'],prepared['id'],authorization)
+        with connect() as db:
+            original=db.execute('''SELECT i.* FROM interpretation_units i JOIN interpretation_publications p
+                ON p.interpretation_id=i.id WHERE p.fact_id=%s LIMIT 1''',(old['id'],)).fetchone()
+            graph=copy.deepcopy(interpretation.graph_for(db,original))
+            bindings={r['target'].removeprefix('entity:'):str(r['source_subject_id']) for r in db.execute('''
+                SELECT p.target,b.source_subject_id FROM interpretation_publications p
+                JOIN facts f ON f.id=p.fact_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+                WHERE p.interpretation_id=%s AND f.field='name' ''',(original['id'],)).fetchall()}
+            packet=json.loads(blobs.read(original['evidence_blob']))
+            page,version,identifier=uid(),uid(),uid()
+            for anchor in packet['anchors']:anchor['pageId']=page
+            for entity in graph['entities']:
+                entity['existingKey']=None;entity['existingSourceSubjectId']=bindings[entity['id']]
+            previous=db.execute('SELECT * FROM versions WHERE id=%s',(fixture['version'],)).fetchone()
+            db.execute('UPDATE versions SET current=false,complete_at=now() WHERE id=%s',(fixture['version'],))
+            db.execute('''INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type,capture_closed)
+                VALUES(%s,%s,2,%s,%s,'text/plain',true)''',(version,fixture['source'],previous['sha256'],previous['original_blob']))
+            packet.update(revisions.source_history(db,version))
+            capture=add_unit(db,version,'page','1',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+                VALUES(%s,%s,%s,1,'Synthetic next capture','Synthetic next capture',%s,%s)''',
+                (page,version,capture,previous['original_blob'],previous['sha256']))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,%s,'active')",(version,knowledge.RECIPE))
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,%s,%s,%s,1)''',(identifier,version,original['source_key'],blobs.put(canonical(packet)),Jsonb([page])))
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            work=interpretation.work(db,row,'understand',packet)
+        self.execute(work,graph);check=self.next_work(identifier);self.execute(str(check['id']),self.accepted(check))
+        with connect() as db:
+            current=db.execute('''SELECT r.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+                WHERE f.version_id=%s AND r.observation_id=%s AND f.ready''',
+                (version,prepared['payload']['facts'][0]['observationId'])).fetchone()
+            self.assertIsNotNone(current)
+            self.assertEqual(current['revision'],2)
+            self.assertEqual(str(current['previous_revision_id']),prepared['payload']['facts'][0]['revisionId'])
+            self.assertEqual(current['payload']['sourceSubjectId'],prepared['payload']['facts'][0]['sourceSubjectId'])
+
 class GeographicPublicationTests(unittest.TestCase):
     setUpClass=classmethod(lambda cls:fixtures.PersistenceTests.setUpClass.__func__(cls))
     tearDownClass=classmethod(lambda cls:fixtures.PersistenceTests.tearDownClass.__func__(cls))

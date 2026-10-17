@@ -512,6 +512,8 @@ def prepare(db, version):
     refresh_feature_context(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
+    from .observation_scope import refresh as refresh_observation_scope
+    refresh_observation_scope(db,version['id'])
     refresh_pending_handoffs(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL''',
@@ -1059,6 +1061,8 @@ def completion(db,version_id):
     if remaining: return False
     from .source_links import pending as source_links_pending
     if source_links_pending(db,version_id): return False
+    from .observation_scope import pending as observation_scope_pending
+    if observation_scope_pending(db,version_id): return False
     from .interpretation_views import page_status
     pages=page_status(db,version_id)
     if not pages or any(not page['checked'] for page in pages): return False

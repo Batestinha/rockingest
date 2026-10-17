@@ -1,0 +1,55 @@
+"""Keep independent source readings out of one competing revision chain."""
+from . import fact_revisions
+from .db import audit
+
+POLICY='reading-scoped-identity-observations-v1'
+
+
+def origin(source_key,target,field):
+    # The physical subject is bound separately. Its name/label/parent can be
+    # stated independently in a photograph, catalogue and another edition.
+    return str(source_key)+':'+target+':'+field
+
+
+def eligible_sql():
+    from .interpretation_publish import protected_sql
+    return '''FROM facts f
+        JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        JOIN source_observation_identities o ON o.id=r.observation_id
+        JOIN sources s ON s.id=o.source_id
+        JOIN LATERAL (
+          SELECT i.source_key,p.target,i.id interpretation_id
+          FROM interpretation_publications p JOIN interpretation_units i ON i.id=p.interpretation_id
+          WHERE p.fact_id=f.id AND p.target LIKE 'entity:%%'
+          ORDER BY i.ordinal,p.target LIMIT 1
+        ) reading ON true
+        WHERE f.version_id=%s AND f.ready AND NOT f.superseded AND NOT f.removed
+          AND o.origin_key='identity:'||f.field AND NOT ('''+protected_sql()+')'
+
+
+def pending(db,version_id):
+    return bool(db.execute('SELECT 1 '+eligible_sql()+' LIMIT 1',(version_id,)).fetchone())
+
+
+def refresh(db,version_id):
+    # Same lock order as review preparation and source advancement. Prepared
+    # requests and all actual decisions retain their exact immutable hashes.
+    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
+    rows=db.execute('''SELECT f.*,o.source_id,o.source_subject_id,r.id previous_delivery_revision,
+        reading.source_key,reading.target,reading.interpretation_id,s.fact_visibility '''+
+        eligible_sql()+' ORDER BY f.id LIMIT 128 FOR UPDATE OF f SKIP LOCKED',(version_id,)).fetchall()
+    for fact in rows:
+        observation=fact_revisions.observation_id(db,str(fact['source_id']),str(fact['source_subject_id']),
+            origin(fact['source_key'],fact['target'],fact['field']))
+        updated=fact_revisions.materialize(db,fact,subject_id=str(fact['source_subject_id']),
+            observation=observation,visibility=fact['fact_visibility'])
+        if updated:
+            audit(db,None,'interpretation.observation_scope_updated',fact['id'],
+                {'policy':POLICY,'previousRevisionId':str(fact['previous_delivery_revision']),
+                 'revisionId':updated['revisionId'],'observationId':observation,
+                 'interpretationId':str(fact['interpretation_id']),
+                 'sourceValuesChanged':False,'humanApprovalCreated':False})
+    if rows:
+        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
+    return len(rows)

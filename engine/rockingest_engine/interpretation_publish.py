@@ -340,8 +340,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             if cite['evidenceSha256']==primary['evidenceSha256']: continue
             db.execute('''INSERT INTO fact_evidence(fact_id,page_id,unit_id,citation,evidence_sha256)
                 VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',(fact_id,cite['pageId'],work_id,Jsonb(cite),cite['evidenceSha256']))
+        from .observation_scope import origin
         outgoing=fact_revisions.observation_id(db,str(source['id']),subject['sourceSubjectId'],
-            'identity:'+field if target.startswith('entity:') else str(row['source_key'])+':'+target+':'+field,existing_observation)
+            origin(row['source_key'],target,field),existing_observation)
         saved=db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone()
         fact_revisions.materialize(db,saved,subject_id=subject['sourceSubjectId'],observation=outgoing,
             visibility=source['fact_visibility'])
