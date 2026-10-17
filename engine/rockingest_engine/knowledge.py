@@ -284,6 +284,17 @@ def validate(graph, bundle):
             else:
                 visual=any(anchors.get(ref,{}).get('kind')=='image' for ref in claim['evidence'])
                 missing=spatial.literal_issues(claim['spatial'],source,visual=visual)
+                if claim['spatial']['basis']=='map_link':
+                    url=claim['spatial'].get('coordinateText')
+                    captured={link[field] for ref in claim['evidence']
+                        for link in anchors.get(ref,{}).get('sourceLinks',[])
+                        for field in ('url','sourceHref') if link.get(field)}
+                    if not url:
+                        issues.append(finding(key,'value','missing_map_link',
+                            'For spatial basis=map_link, retain the exact source URL in coordinateText, '
+                            'even when it supplies no geographic coordinates.',claim['evidence']))
+                    elif url in captured:
+                        missing=[field for field in missing if field!='coordinateText']
                 if missing:
                     issues.append(finding(key,'value','unsupported_location_metadata',
                         'Copy these source values literally from cited evidence, or use null: '+', '.join(missing),claim['evidence']))

@@ -98,6 +98,23 @@ class SourceLinkTests(unittest.TestCase):
         self.assertNotIn('domPath', link)
         self.assertEqual(packet, before)
 
+    def test_map_url_is_checked_against_captured_attributes_without_invented_metadata(self):
+        packet, graph = fixtures.sample()
+        url = 'https://earth.google.com/earth/d/original-project'
+        packet['anchors'][0]['sourceLinks'] = [{'text': 'Map', 'url': url, 'sourceHref': url}]
+        claim = graph['claims'][0]
+        claim.update(field='location', value='Map', spatial={key: None for key in
+            ('coordinateText','sourceCrs','sourceDatum','sourceAxisOrder','geometryText',
+             'precisionText','uncertaintyText','extentText','relativeLocation')})
+        claim['spatial'].update(basis='map_link',role='area_reference',coordinateText=url)
+        self.assertNotIn('unsupported_location_metadata', {i['code'] for i in k.validate(graph,packet)})
+        claim['spatial']['sourceDatum'] = 'Invented datum'
+        self.assertIn('unsupported_location_metadata', {i['code'] for i in k.validate(graph,packet)})
+        claim['spatial'].update(sourceDatum=None,coordinateText='https://earth.google.com/earth/d/other-project')
+        self.assertIn('unsupported_location_metadata', {i['code'] for i in k.validate(graph,packet)})
+        claim['spatial']['coordinateText'] = None
+        self.assertIn('missing_map_link', {i['code'] for i in k.validate(graph,packet)})
+
 
 class SourceLinkPersistenceTests(unittest.TestCase):
     setUpClass = classmethod(fixtures.InterpretationPersistenceTests.setUpClass.__func__)
