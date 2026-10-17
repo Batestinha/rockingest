@@ -489,6 +489,11 @@ def identity_support(item):
 
 
 def dependencies(graph, bundle):
+    from .claim_meanings import dependencies as field_dependencies
+    return field_dependencies(source_dependencies(graph,bundle),graph,bundle)
+
+
+def source_dependencies(graph, bundle):
     """A check depends on the source and transitive physical/feature relations."""
     if bundle.get('dependencyPolicy') == DEPENDENCY_POLICY:
         return identity_dependencies(support_dependencies(graph,bundle),bundle,graph)

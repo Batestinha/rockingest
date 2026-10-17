@@ -391,6 +391,8 @@ def handoff_context(db, row, packet,identity_scope=None):
     them prevents each partial publication from invalidating its own next review.
     Explicit existing keys remain available for their normal source-based check.
     """
+    from .claim_meanings import pin
+    packet=pin(packet)
     from .source_links import enrich as source_link_evidence
     packet=source_link_evidence(db,row['version_id'],packet)
     current={i['key']:i for i in identities(db,row['version_id'],packet)}
@@ -547,6 +549,8 @@ def prepare(db, version):
     refresh(db,version['id'])
     from .identity_comparisons import refresh as compare_identities
     compare_identities(db,version['id'])
+    from .claim_meanings import refresh as review_claim_meanings
+    review_claim_meanings(db,version['id'])
     from .observation_scope import refresh as refresh_observation_scope
     refresh_observation_scope(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
@@ -630,7 +634,7 @@ locators saves context without summarizing or dropping source evidence.
 """
     result={key:packet[key] for key in ('recipe','sourceKey','title','path','role','language','targets',
         'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext',
-        'identityComparisons') if key in packet}
+        'identityComparisons','claimFieldMeanings') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}
                        for a in packet['anchors']]
     for anchor in result['anchors']:
@@ -736,6 +740,9 @@ scope, not permission to omit other supported data. Return only changed records 
 Preserve unfinished coverage as unfinished; never classify deferred supported content as non-factual or
 source-ambiguous. The application will verify this patch and execute all remaining steps before completion.'''
     response_kind=data.get('responseKind',kind)
+    if kind!='format_interpretation':
+        from .claim_meanings import GUIDANCE
+        instruction+='\n'+GUIDANCE
     from .native_validate import CONTRACT
     payload.update(validationContract=CONTRACT,responseKind=response_kind)
     if packet.get('reconciliation'):

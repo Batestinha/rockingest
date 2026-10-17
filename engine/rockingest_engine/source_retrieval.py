@@ -40,8 +40,8 @@ def comparison_references(packet, obligations=None):
         target=question['target']
         if selected is not None and target not in selected:continue
         for candidate in question['candidates']:
-            ref=candidate.get('anchorId')
-            if ref:groups.setdefault(ref,set()).add(target)
+            for ref in candidate.get('sourceAnchors',[candidate.get('anchorId')]):
+                if ref:groups.setdefault(ref,set()).add(target)
     return groups
 
 

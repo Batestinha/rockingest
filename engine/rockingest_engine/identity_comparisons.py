@@ -14,7 +14,7 @@ POLICY='competing-source-identities-v1'
 
 
 def candidates(db,version_id):
-    rows=db.execute('''SELECT DISTINCT e.key,e.kind,e.parent_key,f.value AS label,
+    rows=db.execute('''SELECT DISTINCT e.key,e.kind,e.name,e.parent_key,f.value AS label,
         p.interpretation_id,p.target,i.ordinal,
         f.citation->'locator'->>'anchorId' AS anchor
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
@@ -41,7 +41,86 @@ def candidates(db,version_id):
                 'key':first['key'],'rootId':str(first['interpretation_id']),
                 'target':first['target'],'anchorId':first['anchor'],
                 'parentKey':first['parent_key'],'kind':first['kind'],'label':first['label']})
+    # A map/summary can correctly refrain from defining a climb and still
+    # refer to an obsolete technical key. Such references have no source_label
+    # publication of their own and their display index may have no parent.
+    # Compare their actual graph ancestry against a defining source reading.
+    definitions=defaultdict(list)
+    for row in rows:
+        for token in identity_tokens(row):
+            definitions[(row['parent_key'],row['kind'],token)].append(row)
+    from .interpretation import graph_for
+    cache={}
+    for reference in referenced_entities(db,version_id,{row['key'] for row in rows}):
+        matches={}
+        for token in identity_tokens(reference):
+            for row in definitions[(reference['parent_key'],reference['kind'],token)]:
+                if row['interpretation_id']!=reference['interpretation_id']:
+                    matches.setdefault(row['key'],row)
+        if not matches or reference['key'] in matches:continue
+        defining=min(matches.values(),key=lambda row:(row['ordinal'],str(row['interpretation_id']),row['target']))
+        identifier=str(defining['interpretation_id'])
+        if identifier not in cache:
+            root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            cache[identifier]=(graph_for(db,root),json.loads(blobs.read(root['evidence_blob'])))
+        graph,packet=cache[identifier]
+        item=k.index_graph(graph)['entities'].get(defining['target'].removeprefix('entity:'))
+        anchors=k.definition_evidence(item,packet) if item else []
+        candidate={'key':defining['key'],'rootId':identifier,'target':defining['target'],
+            'anchorId':defining['anchor'],'parentKey':defining['parent_key'],
+            'kind':defining['kind'],'label':defining['label'],
+            'sourceAnchors':sorted(set(anchors)|({defining['anchor']} if defining['anchor'] else set())),
+            'sourceRole':'definition'}
+        obligations[str(reference['interpretation_id'])].setdefault(reference['target'],[]).append(candidate)
     return obligations
+
+
+def identity_tokens(row):
+    label=normalize(str(row['label'])).casefold()
+    name=normalize(row.get('name') or '').casefold()
+    if label:yield ('label',label)
+    if name and not k.placeholder(name):yield ('name',name)
+
+
+def referenced_entities(db,version_id,defined_keys):
+    """Read source graph references actually used by current ready proposals."""
+    rows=db.execute('''WITH used AS (
+        SELECT t.interpretation_id,jsonb_array_elements_text(t.relationships->'subjectKeys') AS key
+        FROM topo_features t JOIN interpretation_units i ON i.id=t.interpretation_id
+        WHERE i.version_id=%s AND i.state<>'excluded' AND t.ready AND NOT t.superseded
+        UNION SELECT p.interpretation_id,f.value->>'subjectKey' FROM facts f
+        JOIN interpretation_publications p ON p.fact_id=f.id
+        WHERE f.version_id=%s AND f.ready AND NOT f.superseded AND NOT f.removed
+        AND f.field='climb_reference'
+        UNION SELECT p.interpretation_id,b.entity_key FROM facts f
+        JOIN interpretation_publications p ON p.fact_id=f.id
+        JOIN source_entity_bindings b ON b.source_subject_id::text=f.value->>'targetSourceSubjectId'
+        WHERE f.version_id=%s AND f.ready AND NOT f.superseded AND NOT f.removed
+        AND f.field='subject_relation' AND f.value->>'relation'='climb_reference')
+        SELECT DISTINCT u.interpretation_id,u.key FROM used u JOIN entities e ON e.key=u.key
+        WHERE e.version_id=%s AND e.kind IN ('boulder','problem','route','pitch')
+        AND NOT(u.key=ANY(%s)) ORDER BY u.interpretation_id,u.key''',
+        (version_id,version_id,version_id,version_id,sorted(defined_keys))).fetchall()
+    roots=defaultdict(set)
+    for row in rows:roots[str(row['interpretation_id'])].add(row['key'])
+    from .interpretation import graph_for
+    from .interpretation_publish import projected_identities
+    result=[]
+    for identifier,keys in roots.items():
+        root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+        graph=graph_for(db,root);packet=json.loads(blobs.read(root['evidence_blob']))
+        projections=projected_identities(root,graph,packet)
+        targets=set(packet['targets'])
+        for item in graph['entities']:
+            projection=projections.get(item['id'])
+            if not projection or projection['key'] not in keys or not projection['parentKey']:continue
+            # Defining records temporarily withheld by their own review are
+            # not reference-only readings to be compared a second time.
+            if set(k.definition_evidence(item,packet))&targets:continue
+            result.append({'key':projection['key'],'kind':item['kind'],'name':item['name'],
+                'label':item['label'],'parent_key':projection['parentKey'],
+                'interpretation_id':root['id'],'target':'entity:'+item['id'],'ordinal':root['ordinal']})
+    return result
 
 
 def refresh(db,version_id):
@@ -72,7 +151,7 @@ def refresh(db,version_id):
         for target,(comparisons,signature) in pending.items():
             item=index['entities'][target.removeprefix('entity:')]
             refs=list(dict.fromkeys([*item['evidence'],
-                *(c['anchorId'] for c in comparisons if c['anchorId'])]))
+                *(ref for c in comparisons for ref in c.get('sourceAnchors',[c['anchorId']]) if ref)]))
             issues.append(k.finding(target,'record','identity',
                 'Another independently interpreted source region supplies a different technical identity '
                 'with the same printed identifier under the same supported physical parent. Compare '
