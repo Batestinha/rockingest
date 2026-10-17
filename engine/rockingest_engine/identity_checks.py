@@ -38,6 +38,10 @@ def relevant(graph,bundle,target):
             if not parent_matches:continue
             if same_name(e['name'],candidate['name']) or e['label'] and e['label']==candidate['label']:
                 result[candidate['key']]=candidate
+    for question in bundle.get('identityComparisons',{}).get('questions',[]):
+        if question['target'] not in {'entity:'+ref for ref in entities}:continue
+        for candidate in question['candidates']:
+            if candidate['key'] in known:result[candidate['key']]=known[candidate['key']]
     return result
 
 def dependencies(graph,bundle,base):

@@ -114,6 +114,23 @@ class OriginalSourceRetrievalTests(unittest.TestCase):
         self.assertEqual({a['id'] for a in scoped['anchors']},{a['id'] for a in result['anchors']})
         self.assertEqual(interpretation.prompt_packet(scoped,False)['imageAttachments'],[{'anchorId':'photo4','attachment':1}])
 
+    def test_explicit_comparison_original_has_priority_over_other_identity_images(self):
+        packet,graph=self.identity_case();pool=[];packet['identities']=[];graph['entities']=[]
+        for i in range(6):
+            identifier='subject'+str(i);key='k'+str(i);ref='photo'+str(i)
+            graph['entities'].append({'id':identifier,'kind':'problem','name':'Alica'+str(i),
+                'label':str(i),'parentId':None,'existingKey':key,'evidence':['target']})
+            packet['identities'].append({'key':key,'kind':'problem','name':'Alica'+str(i),
+                'label':str(i),'parent_key':None,'citation':{'anchorId':ref}})
+            pool.append({**anchor(ref,'','image'),'imageSha256':str(i)*64})
+        packet['identityComparisons']={'questions':[{'target':'entity:subject5',
+            'candidates':[{'key':'k5','anchorId':'photo5'}]}]}
+        result=source_retrieval.identity_images(packet,pool,graph,['entity:'+e['id'] for e in graph['entities']])
+        self.assertEqual(result['identityImageAttachments'][0],'photo5')
+        self.assertEqual(len(result['identityImageAttachments']),4)
+        self.assertNotIn('photo5',result['identityImageContext']['deferred'])
+        self.assertEqual(result['targets'],['target'])
+
     def test_target_images_are_always_attached_and_original_aliases_share_a_file(self):
         from rockingest_engine import interpretation
         packet,graph=self.identity_case()

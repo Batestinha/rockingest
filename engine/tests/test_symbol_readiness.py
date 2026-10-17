@@ -143,3 +143,30 @@ class SymbolReadinessTests(unittest.TestCase):
             self.assertEqual(engine.graph_for(db,current)['features'][2]['meaning'],corrected['meaning'])
             self.assertFalse(db.execute('SELECT 1 FROM interpretation_checks WHERE interpretation_id=%s AND revision_id=%s',
                                         (row['id'],current['revision_id'])).fetchone())
+
+    def test_unnamed_parent_waits_for_the_full_dependency_closure_of_its_identifying_region(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True,definition_policy=True)
+        graph['entities'][0].update(name='',label='',evidence=['i1'],definitionEvidence=['i1'])
+        graph['features'].append({'id':'rock','anchorId':'i1','kind':'map_marker','label':'The physical rock',
+            'geometry':{'type':'box','points':[{'x':.1,'y':.1},{'x':.8,'y':.8}]},
+            'subjectIds':['c'],'relatedFeatures':['a'],'meaning':'The rock carrying the numbered line.'})
+        graph['coverage'][-1]['featureIds'].append('rock')
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            before=self.facts(db,row['id'])
+            review_work=engine.work(db,row,'review_interpretation',json.loads(blobs.read(row['evidence_blob'])),
+                                    targets=['feature:a'],cycle=uid())
+            queued=db.execute('SELECT * FROM units WHERE id=%s',(review_work,)).fetchone()
+        assessment=self.accepted(queued)
+        assessment['checks'][0].update(status='rejected',reason='The identifying line is disputed in the synthetic original.')
+        assessment['findings']=[k.finding('feature:a','meaning','identity','Synthetic disputed line identity.',
+            ['i1'],resolution='Verify against the original photograph.')]
+        self.execute(review_work,assessment)
+        with connect() as db:
+            after=self.facts(db,row['id'])
+            for target in ('entity:3','claim:grade3','feature:rock'):
+                self.assertFalse(after[target]['ready'],target)
+                self.assertEqual(after[target]['value'],before[target]['value'])

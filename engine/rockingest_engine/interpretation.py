@@ -372,7 +372,9 @@ def resolve_existing_references(db, version_id, packet, graph):
     proposed meaning; the independent review still verifies all relationships.
     """
     known={item['key']:item for item in packet.get('identities',[])}
-    needed={item['existingKey'] for item in graph['entities'] if item['existingKey']} - set(known)
+    needed=({item['existingKey'] for item in graph['entities'] if item['existingKey']} |
+        {candidate['key'] for question in packet.get('identityComparisons',{}).get('questions',[])
+         for candidate in question['candidates']}) - set(known)
     while needed:
         rows=db.execute('''SELECT key,kind,name,source_label AS label,parent_key,citation FROM entities
             WHERE version_id=%s AND key=ANY(%s)''',(version_id,list(needed))).fetchall()
@@ -428,9 +430,11 @@ def handoff_context(db, row, packet,identity_scope=None):
         parent=item['parent_key'];seen=set()
         while parent in available and parent not in seen:
             seen.add(parent);current[parent]=available[parent];parent=available[parent]['parent_key']
-    needed={e['existingKey'] for e in graph['entities'] if e['existingKey']} - current.keys()
+    needed=({e['existingKey'] for e in graph['entities'] if e['existingKey']} |
+        {candidate['key'] for question in packet.get('identityComparisons',{}).get('questions',[])
+         for candidate in question['candidates']}) - current.keys()
     if needed:
-        retained=resolve_existing_references(db,row['version_id'],{'identities':list(current.values())},graph)
+        retained=resolve_existing_references(db,row['version_id'],{**packet,'identities':list(current.values())},graph)
         current={i['key']:i for i in retained['identities']}
     selected=[current[key] for key in sorted(current)]
     from .fact_revisions import source_history

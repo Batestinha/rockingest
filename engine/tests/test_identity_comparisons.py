@@ -1,4 +1,5 @@
 import copy,json,unittest
+from unittest.mock import patch
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import blobs,interpretation as engine,identity_comparisons as comparisons
@@ -85,6 +86,18 @@ class IdentityComparisonTests(unittest.TestCase):
             self.assertEqual(before,db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id IN (%s,%s) ORDER BY id',(first,second)).fetchall())
             self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id IN (%s,%s) ORDER BY interpretation_id,target,dependency_sha256',(first,second)).fetchall())
             self.assertFalse(engine.completion(db,version))
+
+    def test_comparison_retrieves_exact_original_and_key_omitted_from_general_identity_context(self):
+        _,second,version,child,_=self.pair()
+        with connect() as db:
+            db.execute("UPDATE entities SET citation=jsonb_set(citation,'{locator,anchorId}','\"t1\"'::jsonb) WHERE version_id=%s AND key=%s",(version,child))
+            with patch('rockingest_engine.interpretation.identities',return_value=[]):
+                self.assertEqual(comparisons.refresh(db,version),1)
+            work=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(second,)).fetchone()
+            packet=json.loads(blobs.read(work['input']['evidenceBlob']))
+            self.assertIn(child,{item['key'] for item in packet['identities']})
+            self.assertEqual({a['id'] for a in engine.attached_images(packet)},{'i1','i2'})
+            self.assertEqual(packet['targets'],['t2','i2'])
 
     def test_equal_numbers_under_different_physical_parents_do_not_queue_a_comparison(self):
         _,second,version,_,_=self.pair(different_parent=True)

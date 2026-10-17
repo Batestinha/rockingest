@@ -32,14 +32,27 @@ def referenced(graph):
     return refs
 
 
+def comparison_references(packet, obligations=None):
+    """Exact originals named by version-scoped native comparison questions."""
+    selected=None if obligations is None else set(obligations)
+    groups={}
+    for question in packet.get('identityComparisons',{}).get('questions',[]):
+        target=question['target']
+        if selected is not None and target not in selected:continue
+        for candidate in question['candidates']:
+            ref=candidate.get('anchorId')
+            if ref:groups.setdefault(ref,set()).add(target)
+    return groups
+
+
 def identity_references(graph, packet):
     """Exact source passages needed to inspect the suggested identities."""
-    if not graph or not graph.get('entities') or not packet.get('identities'):return set()
+    if not graph or not graph.get('entities') or not packet.get('identities'):return set(comparison_references(packet))
     from .identity_checks import relevant
     candidates={}
     for entity in graph['entities']:
         candidates.update(relevant(graph,packet,'entity:'+entity['id']))
-    return {item.get('citation',{}).get('anchorId') for item in candidates.values()}-{None}
+    return ({item.get('citation',{}).get('anchorId') for item in candidates.values()}-{None}) | set(comparison_references(packet))
 
 
 def enrich(packet, pool, *, graph=None, maximum=36000,feature_context=False):
@@ -161,13 +174,14 @@ def identity_images(packet,pool,graph,obligations):
     known={a['id']:a for a in packet['anchors']}
     images={a['id']:a for a in pool if a['kind']=='image'}
     images.update({key:a for key,a in known.items() if a['kind']=='image'})
-    groups={}
+    explicit=comparison_references(packet,obligations)
+    groups={ref:set(targets) for ref,targets in explicit.items() if ref in images}
     for target in sorted(set(obligations)):
         for candidate in relevant(graph,packet,target).values():
             ref=candidate.get('citation',{}).get('anchorId')
             if ref in images:groups.setdefault(ref,set()).add(target)
     if not groups:return packet
-    ordered=sorted(groups)
+    ordered=sorted(groups,key=lambda ref:(ref not in explicit,ref))
     # Multiple source aliases of one original image consume one attachment.
     selected=[];hashes=set();deferred=[]
     for ref in ordered:
@@ -189,6 +203,7 @@ def from_identity_images(db,version_id,packet,graph,obligations):
     from .identity_checks import relevant
     refs={c.get('citation',{}).get('anchorId') for target in obligations
           for c in relevant(graph,packet,target).values()}-{None}
+    refs |= set(comparison_references(packet,obligations))
     if not refs:return packet
     from .web_languages import inventory
     _,excluded=inventory(db,version_id)

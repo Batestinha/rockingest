@@ -11,7 +11,7 @@ IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
 PUBLICATION_RECIPE = 'source-spatial-definitions-v2'
 PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v1'
 SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v1'
-READINESS_POLICY = 'current-native-dependencies-v1'
+READINESS_POLICY = 'current-native-dependencies-v2'
 
 
 def unparented_climb(item):
@@ -242,27 +242,29 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
 
     def accepted(target): return checks.get(target)=='accepted' and target not in blocked and 'graph' not in blocked
 
-    def entity_accepted(ref,seen=None):
+    def verified(target,seen=None):
+        # Anonymous identity regions can reference their own subject. Visit the
+        # whole accepted dependency closure, including those reciprocal edges,
+        # before releasing the subject or its descendants.
+        if not accepted(target):return False
         seen=set() if seen is None else seen
-        if ref in seen or not accepted('entity:'+ref): return False
-        seen.add(ref);item=index['entities'].get(ref)
-        if item and not (item['name'].strip() or item['label'].strip()):
-            if not any(accepted('feature:'+f['id']) for f in k.anonymous_identity_features(item,graph,packet)):
-                return False
-        return bool(item and (not item['parentId'] or entity_accepted(item['parentId'],seen)))
+        if target in seen:return True
+        seen=seen|{target};kind,_,ref=target.partition(':')
+        if kind=='entity':
+            item=index['entities'].get(ref)
+            if not item:return False
+            if not (item['name'].strip() or item['label'].strip()):
+                if not any(verified('feature:'+f['id'],seen)
+                           for f in k.anonymous_identity_features(item,graph,packet)):return False
+            return not item['parentId'] or verified('entity:'+item['parentId'],seen)
+        item=index['features'].get(ref)
+        if not item:return False
+        if item['kind'] in ('symbol','legend') and not accepted('coverage:'+item['anchorId']):return False
+        return (all(verified('entity:'+subject,seen) for subject in item['subjectIds'])
+                and all(verified('feature:'+feature,seen) for feature in item['relatedFeatures']))
 
-    def feature_accepted(ref,seen=None):
-        seen=set() if seen is None else seen
-        if ref in seen: return True  # Linked legends/lines may be reciprocal.
-        if not accepted('feature:'+ref): return False
-        seen.add(ref);item=index['features'].get(ref)
-        # A symbol's meaning can be disputed by the image-completeness check
-        # when a legend supplies missing context. Its old per-feature receipt
-        # does not make that disputed meaning ready for human approval.
-        if item and item['kind'] in ('symbol','legend') and not accepted('coverage:'+item['anchorId']):
-            return False
-        return bool(item and all(entity_accepted(s) for s in item['subjectIds'])
-                    and all(feature_accepted(f,seen) for f in item['relatedFeatures']))
+    def entity_accepted(ref):return verified('entity:'+ref)
+    def feature_accepted(ref):return verified('feature:'+ref)
 
     def feature_subjects(item):
         # A map locates a referenced climb even when its description lives on
