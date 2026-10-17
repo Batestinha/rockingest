@@ -1,0 +1,49 @@
+"""Recheck old symbol interpretations when their original legend becomes available."""
+import json
+
+from . import blobs,knowledge as k,source_retrieval
+from .db import audit,canonical
+
+POLICY=source_retrieval.FEATURE_CONTEXT_POLICY
+
+
+def refresh(db,version_id):
+    from .interpretation import graph_for,save_findings,next_review
+    rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+        AND i.state='complete' AND i.revision_id IS NOT NULL AND EXISTS(
+          SELECT 1 FROM topo_features f WHERE f.interpretation_id=i.id
+          AND f.kind IN ('symbol','legend') AND NOT f.superseded)
+        AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id
+          AND a.action='interpretation.feature_context_checked' AND a.details->>'policy'=%s)
+        ORDER BY i.ordinal LIMIT 8 FOR UPDATE OF i''',(version_id,POLICY)).fetchall()
+    for row in rows:
+        packet=json.loads(blobs.read(row['evidence_blob']));reviewed={}
+        if packet.get('featureContextPolicy')!=POLICY:
+            graph=graph_for(db,row)
+            enriched=source_retrieval.from_source(db,version_id,packet,graph=graph)
+            known={a['id'] for a in packet['anchors']}
+            symbols={f['id']:f for f in graph['features'] if f['kind'] in ('symbol','legend')}
+            for identifier,refs in enriched.get('featureSourceContext',{}).items():
+                added=set(refs)-known
+                if identifier in symbols and added:
+                    reviewed.setdefault(symbols[identifier]['anchorId'],set()).update(added)
+            if reviewed:
+                from .source_links import enrich
+                enriched=enrich(db,version_id,enriched)
+                issues=[k.finding('coverage:'+anchor,'meaning','additional_symbol_context',
+                    'Additional original source context is now available for the retained symbols. Independently '
+                    'check their meanings and relationships against those complete passages; do not retain '
+                    'an unexplained-symbol limitation when the source actually defines it.',[anchor,*sorted(refs)],
+                    resolution='Inspect the supplied original passages and image. Correct only meanings, '
+                    'evidence bindings or relationships that the source supports. Preserve valid line geometry '
+                    'and do not infer a safety instruction or a specific route association without source support.')
+                    for anchor,refs in sorted(reviewed.items())]
+                save_findings(db,row,row['revision_id'],issues,'source_context_upgrade')
+                db.execute('UPDATE interpretation_units SET evidence_blob=%s,completed_at=NULL WHERE id=%s',
+                           (blobs.put(canonical(enriched)),row['id']))
+                next_review(db,row,enriched,graph,cycle=POLICY)
+                db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
+                db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+        audit(db,None,'interpretation.feature_context_checked',row['id'],
+              {'policy':POLICY,'reviewedAnchors':{key:sorted(refs) for key,refs in reviewed.items()},
+               'candidateChanged':False,'humanApprovalCreated':False})

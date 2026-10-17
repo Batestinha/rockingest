@@ -13,6 +13,7 @@ from .knowledge import COLLECTIONS
 RECIPE='cross-article-source-context-v1'
 IDENTITY_SUPPORT_POLICY='original-identity-support-v1'
 MAX_IDENTITY_IMAGES=4
+FEATURE_CONTEXT_POLICY='original-feature-context-v1'
 
 
 def terms(text):
@@ -41,7 +42,7 @@ def identity_references(graph, packet):
     return {item.get('citation',{}).get('anchorId') for item in candidates.values()}-{None}
 
 
-def enrich(packet, pool, *, graph=None, maximum=36000):
+def enrich(packet, pool, *, graph=None, maximum=36000,feature_context=False):
     known={a['id']:a for a in packet['anchors']}
     candidates={a['id']:a for a in pool if a['kind']=='text'}
     candidates.update({key:a for key,a in known.items() if a['kind']=='text'})
@@ -49,35 +50,62 @@ def enrich(packet, pool, *, graph=None, maximum=36000):
     targets=set(packet['targets'])
     identity_refs=identity_references(graph,packet)&candidates.keys()
     protected=targets|referenced(graph)|identity_refs
+    if not feature_context:
+        protected.update(ref for refs in packet.get('featureSourceContext',{}).values() for ref in refs if ref in known)
     query_anchors=[known[key] for key in targets if key in known]
     # A picture may have no readable alt text. Its existing article context
     # supplies search terms; no generated summary replaces that source text.
     if not any(a.get('text','').strip() for a in query_anchors):
         query_anchors=list(known.values())
     query=set(terms(' '.join(a.get('text','')+' '+' '.join(a.get('headings',[])) for a in query_anchors)))
-    query.update(terms(' '.join(e['name']+' '+e['label'] for e in (graph or {}).get('entities',[]))))
+    subject_terms=set(terms(' '.join(e['name']+' '+e['label'] for e in (graph or {}).get('entities',[]))))
+    query.update(subject_terms)
+    stable_terms=subject_terms|set(terms(' '.join(known[key].get('text','')+' '+' '.join(known[key].get('headings',[]))
+                                                  for key in targets if key in known)))
+    feature_terms={f['id']:set(terms(f.get('label','')+' '+f.get('meaning','')))-stable_terms
+                   for f in (graph or {}).get('features',[])} if feature_context else {}
+    query.update(word for words in feature_terms.values() for word in words)
     documents={key:Counter(terms(a.get('text','')+' '+' '.join(a.get('headings',[])))) for key,a in candidates.items()}
     frequency=Counter(term for words in documents.values() for term in words)
     count=max(1,len(documents));average=sum(sum(words.values()) for words in documents.values())/count or 1
 
-    def score(key):
+    def score(key,query=query):
         words=documents[key];length=sum(words.values())
         return sum(math.log(1+(count-frequency[word]+.5)/(frequency[word]+.5))
             * words[word]*2.2/(words[word]+1.2*(.25+.75*length/average)) for word in query&words.keys())
 
+    rare_features={identifier:{word for word in words if frequency[word]<=max(1,count//20)}
+                   for identifier,words in feature_terms.items()}
+    feature_matches={key:{identifier for identifier,words in rare_features.items() if words&documents[key].keys()}
+                     for key in candidates}
+    feature_scores={key:max((score(key,rare_features[identifier]) for identifier in matches),default=0)
+                    for key,matches in feature_matches.items()}
+    feature_refs=set();feature_cost=0
+    for key in sorted((key for key,matches in feature_matches.items() if matches),key=lambda key:(-feature_scores[key],key)):
+        size=len(candidates[key].get('text',''))
+        if feature_cost+size>maximum//4:continue
+        feature_refs.add(key);feature_cost+=size
+    protected|=feature_refs
+    priority_refs=identity_refs|feature_refs
     ranked=sorted(((score(key),key) for key in candidates if key not in known),
-                  key=lambda item:(item[1] not in identity_refs,-item[0],item[1]))
+                  key=lambda item:(item[1] not in identity_refs,item[1] not in feature_refs,
+                                   -feature_scores[item[1]] if item[1] in feature_refs else -item[0],item[1]))
     selected=[];cost=0
     protected_context=sum(len(a.get('text','')) for key,a in known.items() if key in protected-targets)
     budget=max(0,min(maximum//4,maximum-protected_context))
     # Preserve complete paragraphs/rows. A related passage cannot be replaced
     # with snippets that lose a negation, qualification or containment clause.
     for relevance,key in ranked:
-        if relevance<=0 and key not in identity_refs:break
+        if relevance<=0 and key not in priority_refs:break
         anchor=candidates[key];size=len(anchor.get('text',''))
         if cost+size>budget:continue
         selected.append(anchor);cost+=size
-    if not selected:return packet
+    if not selected:
+        if not feature_context:return packet
+        present=feature_refs&known.keys()
+        return {**packet,'featureContextPolicy':FEATURE_CONTEXT_POLICY,
+            'featureSourceContext':{identifier:sorted(key for key in present if identifier in feature_matches[key])
+                                    for identifier in feature_terms}}
     remaining=max(0,maximum-cost-protected_context)
     retained=[]
     for anchor in packet['anchors']:
@@ -89,7 +117,11 @@ def enrich(packet, pool, *, graph=None, maximum=36000):
     support=({'identitySupportPolicy':IDENTITY_SUPPORT_POLICY,
               'identitySupportAnchors':sorted(set(packet.get('identitySupportAnchors',[]))|added_identity_refs)}
              if added_identity_refs else {})
-    return {**packet,'anchors':[*retained,*selected],**support,
+    present=feature_refs&{a['id'] for a in [*retained,*selected]}
+    feature_support=({'featureContextPolicy':FEATURE_CONTEXT_POLICY,
+        'featureSourceContext':{identifier:sorted(key for key in present if identifier in feature_matches[key])
+                                for identifier in feature_terms}} if feature_context else {})
+    return {**packet,'anchors':[*retained,*selected],**support,**feature_support,
             'contextRetrieval':{'recipe':RECIPE,'anchorIds':[a['id'] for a in selected],
                                 'authority':'original_source_context_only'}}
 
@@ -101,7 +133,7 @@ def from_source(db, version_id, packet, *, graph=None, maximum=36000):
         JOIN interpretation_units i ON i.id=a.interpretation_id
         WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='text'
         AND NOT(a.page_id=ANY(%s::uuid[])) ORDER BY a.id,i.ordinal''',(version_id,list(excluded))).fetchall()
-    return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum)
+    return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum,feature_context=True)
 
 
 def from_identity_source(db,version_id,packet,graph,maximum=36000):

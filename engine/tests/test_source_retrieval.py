@@ -9,6 +9,39 @@ def anchor(identifier,text,kind='text'):
 
 
 class OriginalSourceRetrievalTests(unittest.TestCase):
+    def test_symbol_descriptions_retrieve_the_original_global_legend_and_keep_it_on_repeated_handoffs(self):
+        packet={'targets':['photo'],'anchors':[anchor('photo','Cabo wall photograph','image')],
+                'identities':[]}
+        graph={'entities':[],'claims':[],'coverage':[],
+            'features':[{'id':'star','kind':'symbol','label':'*',
+                         'meaning':'A red asterisk; its technical meaning is unknown.'}]}
+        legend=anchor('legend','A red asterisk marks a fixed anchor point along these routes.')
+        unrelated=[anchor('other'+str(i),'Unrelated access information.') for i in range(25)]
+        before=copy.deepcopy(packet)
+        old=source_retrieval.enrich(packet,[legend,*unrelated],graph=graph)
+        self.assertNotIn(legend,old['anchors'],'Reproduce entity-only context retrieval')
+        result=source_retrieval.enrich(packet,[legend,*unrelated],graph=graph,feature_context=True)
+        self.assertIn(legend,result['anchors'])
+        self.assertEqual(result['featureSourceContext']['star'],['legend'])
+        self.assertEqual(result['targets'],['photo'])
+        repeated=source_retrieval.enrich(result,[legend,*unrelated],graph=graph,feature_context=True)
+        self.assertIn(legend,repeated['anchors'])
+        self.assertEqual(repeated['featureSourceContext']['star'],['legend'])
+        self.assertEqual(packet,before)
+
+    def test_feature_context_budget_ranks_symbol_terms_before_entity_name_overlap(self):
+        packet={'targets':['photo'],'anchors':[anchor('photo','Alpha wall photograph','image')],
+                'identities':[]}
+        graph={'entities':[{'name':'Alpha','label':'wall'}],'claims':[],'coverage':[],
+            'features':[{'id':'star','kind':'symbol','label':'*',
+                         'meaning':'A red asterisk; meaning unknown.'}]}
+        legend=anchor('legend','A red asterisk marks a fixed anchor point.')
+        distractions=[anchor('other'+str(i),'Alpha wall red '+('Alpha wall '*50)) for i in range(20)]
+        result=source_retrieval.enrich(packet,[legend,*distractions],graph=graph,
+                                       maximum=1200,feature_context=True)
+        self.assertIn(legend,result['anchors'])
+        self.assertIn('legend',result['featureSourceContext']['star'])
+
     def identity_case(self):
         packet={'targets':['target'],'anchors':[anchor('target','Alica')],
             'identities':[{'key':'known','kind':'problem','name':'Alica','label':'3','parent_key':None,

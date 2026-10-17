@@ -608,6 +608,42 @@ class InterpretationPersistenceTests(unittest.TestCase):
                 engine.queue_repair(db,row,packet,engine.graph_for(db,row))
                 self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'diagnosing')
 
+    def test_new_global_symbol_context_requests_native_coverage_review_without_rewriting_the_graph(self):
+        from rockingest_engine import feature_context
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        graph['features'].append({'id':'unexplained','anchorId':'i1','kind':'symbol','label':'flare',
+            'geometry':{'type':'point','points':[{'x':.6,'y':.7}]},'subjectIds':['3'],
+            'relatedFeatures':[],'meaning':'An amber flare; technical meaning is unknown.'})
+        self.execute(work,graph);review=self.next_work(identifier)
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            original=json.loads(blobs.read(row['evidence_blob']))
+            original.pop('featureContextPolicy',None);original.pop('featureSourceContext',None)
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+                       (blobs.put(canonical(original)),identifier))
+            paragraph={'id':'original-symbol-legend','kind':'text',
+                'text':'An amber flare marks the assembly point.','headings':[],
+                'pageId':packet['anchors'][0]['pageId'],'sourceSha256':digest('symbol-legend')}
+            db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                VALUES(%s,%s,%s,%s,'text',%s)''',
+                (paragraph['id'],identifier,paragraph['pageId'],digest(paragraph),Jsonb(paragraph)))
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(identifier,)).fetchall()
+            feature_context.refresh(db,row['version_id']);feature_context.refresh(db,row['version_id'])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(current['state'],'verifying')
+            self.assertEqual(current['revision_id'],row['revision_id'])
+            self.assertEqual(engine.graph_for(db,current),engine.graph_for(db,row))
+            pending=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchall()
+            self.assertEqual(len(pending),1)
+            self.assertEqual(pending[0]['kind'],'review_interpretation')
+            self.assertEqual(pending[0]['input']['targets'],['coverage:i1'])
+            supplied=json.loads(blobs.read(pending[0]['input']['evidenceBlob']))
+            self.assertIn(paragraph,supplied['anchors'])
+            self.assertEqual(supplied['targets'],packet['targets'])
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(identifier,)).fetchall())
+
     def test_queued_image_receives_catalogue_identities_published_after_admission(self):
         identifier,work,packet,graph=self.fixture()
         with connect() as db:

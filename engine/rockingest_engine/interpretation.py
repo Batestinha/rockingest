@@ -504,6 +504,8 @@ def prepare(db, version):
     refresh_geography(db,version['id'])
     refresh_identity_citations(db,version['id'])
     refresh_identity_support(db,version['id'])
+    from .feature_context import refresh as refresh_feature_context
+    refresh_feature_context(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
     refresh_pending_handoffs(db,version['id'])
