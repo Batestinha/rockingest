@@ -748,6 +748,15 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(before['feature:a'],after['feature:a'])
             self.assertEqual(status['feature:a'],'accepted')
             self.assertEqual(before['claim:grade3'],after['claim:grade3'])
+            # Its grade/geometry checks are unchanged, but their subject's
+            # identity is no longer accepted. Withdraw the whole dependent
+            # review projection in the same transaction as the new context.
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",
+                                        (row['version_id'],)).fetchone())
+            self.assertFalse(db.execute('SELECT 1 FROM topo_features WHERE interpretation_id=%s AND ready AND NOT superseded',
+                                        (identifier,)).fetchone())
+            self.assertTrue(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND subject_kind='boulder' AND field='name' AND ready AND NOT superseded",
+                                       (row['version_id'],)).fetchone())
         with patch.object(engine,'identities',return_value=[candidate]):
             self.execute(next_id,{'checks':[],'findings':[],'dispositions':[]})
             with connect() as db:
@@ -770,6 +779,56 @@ class InterpretationPersistenceTests(unittest.TestCase):
             row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
             pinned=json.loads(blobs.read(row['evidence_blob']))
             self.assertEqual(engine.handoff_context(db,row,pinned),pinned)
+
+    def test_corrected_draft_withdraws_changed_values_before_its_independent_review(self):
+        identifier,work,packet,graph=self.fixture()
+        graph['claims'][0].update(field='description',value='Sit start from pinch and undercling and exit a bit to the left.')
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            old=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='description' AND ready",(row['version_id'],)).fetchone()
+            unaffected=db.execute("SELECT * FROM facts WHERE version_id=%s AND subject_kind='boulder' AND field='name' AND ready",(row['version_id'],)).fetchone()
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(identifier,)).fetchall()
+            fixed=engine.work(db,row,'understand',json.loads(blobs.read(row['evidence_blob'])),cycle='corrected-value')
+        graph['claims'][0]['value']='Start sitting with pinch and undercling holds, then exit slightly left.'
+        self.assertEqual(self.execute(fixed,graph)['validation'],[])
+        with connect() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='description' AND ready AND NOT superseded",(row['version_id'],)).fetchone())
+            retained=db.execute('SELECT * FROM facts WHERE id=%s',(old['id'],)).fetchone()
+            self.assertEqual({k:v for k,v in retained.items() if k not in ('ready','superseded')},
+                             {k:v for k,v in old.items() if k not in ('ready','superseded')})
+            self.assertEqual(unaffected,db.execute('SELECT * FROM facts WHERE id=%s',(unaffected['id'],)).fetchone())
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(identifier,)).fetchall())
+            self.assertFalse(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s',(old['id'],)).fetchone())
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            current=db.execute("SELECT value FROM facts WHERE version_id=%s AND field='description' AND ready AND NOT superseded",(row['version_id'],)).fetchall()
+            self.assertEqual([f['value'] for f in current],[graph['claims'][0]['value']])
+
+    def test_maintenance_repairs_old_readiness_after_context_changes_without_rewriting_checks(self):
+        from rockingest_engine import interpretation_publish as publication
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            candidate={'key':uid(),'kind':'problem','name':'Alicate de Crimpar','label':'3',
+                       'parent_key':None,'citation':{'pageId':packet['anchors'][0]['pageId'],'pageNumber':1}}
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(identifier,)).fetchall()
+            with patch.object(engine,'identities',return_value=[candidate]),patch.object(publication,'reconcile'):
+                engine.work(db,row,'review_interpretation',packet,targets=[],cycle='old-readiness-bug')
+            self.assertTrue(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(row['version_id'],)).fetchone())
+            self.assertTrue(publication.pending(db,row['version_id']))
+            publication.refresh(db,row['version_id'])
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(row['version_id'],)).fetchone())
+            self.assertFalse(db.execute('SELECT 1 FROM topo_features WHERE interpretation_id=%s AND ready AND NOT superseded',(identifier,)).fetchone())
+            self.assertFalse(publication.pending(db,row['version_id']))
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(identifier,)).fetchall())
+            count=db.execute("SELECT count(*) n FROM audit WHERE resource_id=%s AND action='interpretation.projection_updated'",(identifier,)).fetchone()['n']
+            publication.refresh(db,row['version_id'])
+            self.assertEqual(count,db.execute("SELECT count(*) n FROM audit WHERE resource_id=%s AND action='interpretation.projection_updated'",(identifier,)).fetchone()['n'])
 
     def test_ambiguous_completed_identity_is_rechecked_without_rewriting_paid_work(self):
         identifier,work,packet,graph=self.fixture(with_topo=True)
@@ -794,7 +853,11 @@ class InterpretationPersistenceTests(unittest.TestCase):
             queued=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchall()
             self.assertEqual(len(queued),1);self.assertIn('entity:3',queued[0]['input']['targets'])
             self.assertEqual(queued[0]['kind'],'review_interpretation')
-            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND ready',(row['version_id'],)).fetchone()['n'],0)
+            ready=db.execute('SELECT subject_kind FROM facts WHERE version_id=%s AND ready AND NOT superseded',
+                             (row['version_id'],)).fetchall()
+            self.assertTrue(ready)
+            self.assertEqual({f['subject_kind'] for f in ready},{'boulder'},
+                             'An identity challenge holds the climb and its dependents, preserving the independently checked rock.')
             engine.refresh_identity_citations(db,row['version_id'])
             self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchone()['n'],1)
 
@@ -1504,14 +1567,20 @@ class InterpretationPersistenceTests(unittest.TestCase):
             correction=engine.work(db,row,'understand',packet)
         self.assertEqual(self.execute(correction,graph)['validation'],[])
         with connect() as db:
-            self.assertEqual(db.execute('SELECT kind FROM entities WHERE key=%s',(known['C'],)).fetchone()['kind'],'sector')
+            # The previously accepted source graph already proves this rock is
+            # a boulder. Readiness reconciliation also heals its fallible
+            # derived index without inventing a new semantic check.
+            self.assertEqual(db.execute('SELECT kind FROM entities WHERE key=%s',(known['C'],)).fetchone()['kind'],'boulder')
+            self.assertEqual(db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone(),approved)
         review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
         with connect() as db:
             self.assertEqual(db.execute('SELECT kind FROM entities WHERE key=%s',(known['C'],)).fetchone()['kind'],'boulder')
             self.assertEqual(db.execute('SELECT parent_key FROM entities WHERE key=%s',(known['3'],)).fetchone()['parent_key'],known['C'])
             self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(grade['id'],)).fetchone(),grade)
             self.assertEqual(db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone(),approved)
-            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='interpretation.identity_corrected' AND resource_id=%s",(identifier,)).fetchone()['n'],2)
+            corrections=db.execute("SELECT details FROM audit WHERE action='interpretation.identity_corrected' AND resource_id=%s",
+                                   (identifier,)).fetchall()
+            self.assertEqual({r['details']['key'] for r in corrections},set(known.values()))
             from rockingest_engine import views
             source=db.execute('SELECT source_id FROM versions WHERE id=%s',(row['version_id'],)).fetchone()['source_id']
             subjects={s['key']:s for s in views.workspace(db,source)['subjects']}

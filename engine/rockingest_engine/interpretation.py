@@ -196,6 +196,8 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
         if packet!=original:
             db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
                        (blobs.put(canonical(packet)),row['id']))
+            from .interpretation_publish import reconcile
+            reconcile(db,row)
     if kind=='repair_interpretation' and packet.get('identityImageContext',{}).get('deferred') and not extra.get('scope'):
         kind='diagnose_interpretation'
         extra['instructions']=(extra.get('instructions') or '')+'\nGroup the supplied identityImageContext obligations into source-coherent steps. '
@@ -397,6 +399,28 @@ def handoff_context(db, row, packet,identity_scope=None):
             WHERE other.version_id=%s AND other.subject_key=f.subject_key AND NOT other.superseded
             AND NOT other.removed AND op.interpretation_id<>%s)''',
         (row['id'],row['version_id'],row['id'])).fetchall()}
+    # A reference-only subject can have a retrieval index without a defining
+    # name fact of its own. It is still this graph's projection, not new
+    # independent identity evidence discovered after publication.
+    graph=graph_for(db,row)
+    from .interpretation_publish import projected_identities
+    projected={item['key'] for item in projected_identities(row,graph,packet).values()}
+    independent={r['key'] for r in db.execute('''
+        SELECT f.subject_key AS key FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+            WHERE f.version_id=%s AND p.interpretation_id<>%s AND NOT f.superseded AND NOT f.removed
+        UNION SELECT f.value->>'subjectKey' FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+            WHERE f.version_id=%s AND p.interpretation_id<>%s AND NOT f.superseded AND NOT f.removed
+            AND f.field IN ('parent','climb_reference')
+        UNION SELECT b.entity_key FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+            JOIN source_entity_bindings b ON b.source_subject_id::text=f.value->>'targetSourceSubjectId'
+            WHERE f.version_id=%s AND p.interpretation_id<>%s AND NOT f.superseded AND NOT f.removed
+            AND f.field='subject_relation'
+        UNION SELECT jsonb_array_elements_text(f.relationships->'subjectKeys') FROM topo_features f
+            JOIN interpretation_units i ON i.id=f.interpretation_id WHERE i.version_id=%s AND i.id<>%s
+            AND i.state<>'excluded' AND f.ready AND NOT f.superseded''',
+        (row['version_id'],row['id'],row['version_id'],row['id'],row['version_id'],row['id'],
+         row['version_id'],row['id'])).fetchall() if r['key']}
+    own_only|=projected-independent
     available=current
     current={key:item for key,item in available.items() if key not in own_only}
     # An independently supplied child still needs its known physical ancestry.
@@ -404,7 +428,6 @@ def handoff_context(db, row, packet,identity_scope=None):
         parent=item['parent_key'];seen=set()
         while parent in available and parent not in seen:
             seen.add(parent);current[parent]=available[parent];parent=available[parent]['parent_key']
-    graph=graph_for(db,row)
     needed={e['existingKey'] for e in graph['entities'] if e['existingKey']} - current.keys()
     if needed:
         retained=resolve_existing_references(db,row['version_id'],{'identities':list(current.values())},graph)
@@ -813,6 +836,8 @@ def next_review(db, row, packet, graph, **extra):
     required=sorted(set(required)|{f['target'] for f in issues if f['target'] in deps})
     work(db,row,'review_interpretation',packet,targets=required,findings=issues,**extra)
     db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s",(row['id'],))
+    from .interpretation_publish import reconcile
+    reconcile(db,row)
 
 
 def request_claim_recheck(db, identifier, targets, reason, request_id):
@@ -1060,6 +1085,8 @@ def commit(db,unit,version,result):
 
 
 def completion(db,version_id):
+    from .interpretation_publish import pending as readiness_pending
+    if readiness_pending(db,version_id):return False
     run=db.execute('SELECT * FROM interpretation_runs WHERE version_id=%s',(version_id,)).fetchone()
     if not run: return False
     remaining=db.execute("SELECT count(*) n FROM interpretation_units WHERE version_id=%s AND state NOT IN ('complete','excluded')",(version_id,)).fetchone()['n']

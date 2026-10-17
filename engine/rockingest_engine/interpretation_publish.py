@@ -11,6 +11,7 @@ IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
 PUBLICATION_RECIPE = 'source-spatial-definitions-v2'
 PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v1'
 SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v1'
+READINESS_POLICY = 'current-native-dependencies-v1'
 
 
 def unparented_climb(item):
@@ -427,15 +428,52 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     refresh_parent_projections(db,version_id,[item['key'] for item in entities.values()])
     audit(db,None,'interpretation.projection_updated',row['id'],
           {'recipe':PUBLICATION_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
+           'readinessPolicy':READINESS_POLICY,'evidenceSha256':row['evidence_blob'],
            'meaning':'Reproject existing native checks; no source interpretation or human decision changed.'})
     return count
 
 
-def refresh(db, version_id):
-    """Adopt identity projection changes without repeating paid interpretation."""
+def pending_sql():
+    return '''i.revision_id IS NOT NULL AND i.state<>'excluded' AND NOT EXISTS(
+        SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.projection_updated'
+        AND a.details->>'recipe'=%s AND a.details->>'revisionId'=i.revision_id::text
+        AND a.details->>'readinessPolicy'=%s AND a.details->>'evidenceSha256'=i.evidence_blob)'''
+
+
+def pending(db,version_id):
+    return bool(db.execute('SELECT 1 FROM interpretation_units i WHERE i.version_id=%s AND '+
+        pending_sql()+' LIMIT 1',(version_id,PUBLICATION_RECIPE,READINESS_POLICY)).fetchone())
+
+
+def reconcile(db,row):
+    """Withdraw obsolete readiness before a changed native input is observable.
+
+    Historical native checks can still prove unchanged portions of a corrected
+    draft. Every emitted target must match its current dependency and the full
+    accepted parent/feature closure. A missing new review supplies no authority.
+    """
     from . import blobs
-    from .interpretation import graph_for, check_status, findings
+    from .interpretation import graph_for,check_status,findings
     import json
+
+    current=db.execute('SELECT i.* FROM interpretation_units i WHERE i.id=%s AND '+pending_sql(),
+                       (row['id'],PUBLICATION_RECIPE,READINESS_POLICY)).fetchone()
+    if not current:return
+    graph=graph_for(db,current);packet=json.loads(blobs.read(current['evidence_blob']))
+    deps,checks=check_status(db,current,graph,packet)
+    # Keep attribution to real retained native work. Publication's gates, not
+    # the existence of this ID, decide whether anything is eligible to emit.
+    reviewed=db.execute('''SELECT c.work_id FROM interpretation_checks c JOIN units u ON u.id=c.work_id
+        WHERE c.interpretation_id=%s ORDER BY u.ordinal DESC LIMIT 1''',(current['id'],)).fetchone()
+    if not reviewed:
+        reviewed=db.execute('SELECT work_id FROM interpretation_revisions WHERE id=%s',
+                            (current['revision_id'],)).fetchone()
+    blocked={f['target'] for f in findings(db,current['id'])}|{f['target'] for f in k.validate(graph,packet)}
+    publish(db,current,graph,packet,checks,deps,reviewed['work_id'],blocked)
+
+
+def refresh(db, version_id):
+    """Reconcile retained publication readiness in bounded automatic passes."""
 
     if not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
             AND action='interpretation.parent_projection_upgraded' AND details->>'recipe'=%s''',
@@ -451,19 +489,8 @@ def refresh(db, version_id):
               {'recipe':PARENT_PROJECTION_RECIPE,'subjects':len(keys),
                'meaning':'Rebuild only derived hierarchy from existing verified relationship facts; no candidate or fact replay.'})
 
-    rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
-        AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND NOT EXISTS(
-            SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.projection_updated'
-            AND a.details->>'recipe'=%s AND a.details->>'revisionId'=i.revision_id::text)
-        ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,PUBLICATION_RECIPE)).fetchall()
+    rows=db.execute('SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND '+pending_sql()+
+        ' ORDER BY i.ordinal LIMIT 8 FOR UPDATE OF i',
+        (version_id,PUBLICATION_RECIPE,READINESS_POLICY)).fetchall()
     for row in rows:
-        graph=graph_for(db,row)
-        packet=json.loads(blobs.read(row['evidence_blob']))
-        deps,checks=check_status(db,row,graph,packet)
-        reviewed=db.execute('''SELECT c.work_id FROM interpretation_checks c JOIN units u ON u.id=c.work_id
-            WHERE c.interpretation_id=%s AND c.revision_id=%s ORDER BY u.ordinal DESC LIMIT 1''',
-            (row['id'],row['revision_id'])).fetchone()
-        if not reviewed:
-            continue  # A draft gains no publication authority from this upgrade.
-        blocked={f['target'] for f in findings(db,row['id'])}|{f['target'] for f in k.validate(graph,packet)}
-        publish(db,row,graph,packet,checks,deps,reviewed['work_id'],blocked)
+        reconcile(db,row)
