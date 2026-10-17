@@ -209,6 +209,18 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
             graph=graph_for(db,row);deps,checks=check_status(db,row,graph,packet)
             renewed={t for t in deps if t.startswith(('entity:','coverage:')) and checks.get(t)!='accepted'}
             extra['targets']=sorted(set(extra.get('targets',[]))|renewed)
+        if kind=='review_interpretation' and not extra.get('scope') and not extra.get('repairPlan'):
+            # New comparisons join only a new, unattempted review request.
+            # A running paid call keeps its exact targets and input bytes.
+            graph=graph_for(db,row)
+            valid={'entity:'+e['id'] for e in graph['entities']}
+            comparisons=[f for f in findings(db,row['id'])
+                if f.get('origin')=='source_identity_comparison' and f['target'] in valid]
+            if comparisons:
+                extra['targets']=sorted(set(extra.get('targets',[]))|{f['target'] for f in comparisons})
+                supplied={f['id']:f for f in extra.get('findings',[])}
+                supplied.update({f['id']:f for f in comparisons})
+                extra['findings']=[supplied[key] for key in sorted(supplied)]
         if packet!=original:
             db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
                        (blobs.put(canonical(packet)),row['id']))
@@ -409,8 +421,8 @@ def handoff_context(db, row, packet,identity_scope=None):
     """
     from .claim_meanings import pin
     packet=pin(packet)
-    from .identity_comparisons import pin_bindings
-    packet=pin_bindings(packet)
+    from .identity_comparisons import pin_bindings,inherit_questions
+    packet=pin_bindings(inherit_questions(db,row,packet))
     from .source_links import enrich as source_link_evidence
     packet=source_link_evidence(db,row['version_id'],packet)
     current={i['key']:i for i in identities(db,row['version_id'],packet)}
@@ -1053,6 +1065,12 @@ def commit(db,unit,version,result):
              cycle=str(unit['id']),repairPlan=data.get('repairPlan'),lane=data.get('lane','recovery'),formatFailures=failures)
         return
     if 'graph' in result:
+        # A new source comparison registered during this call must survive
+        # the old request's result. The native candidate and input stay exact;
+        # only the next call acquires the newly available source questions.
+        from .identity_comparisons import inherit_questions
+        packet=inherit_questions(db,row,packet)
+        data={**data,'evidenceBlob':blobs.put(canonical(packet))}
         graph=result.pop('graph')
         revision=stable_id(row['id'],unit['id'],'revision')
         blob=blobs.put(canonical(graph))

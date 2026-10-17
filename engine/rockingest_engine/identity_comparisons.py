@@ -74,6 +74,10 @@ def candidates(db,version_id):
             'sourceAnchors':sorted(set(anchors)|({defining['anchor']} if defining['anchor'] else set())),
             'sourceRole':'definition','bindingPolicy':REFERENCE_BINDING_POLICY}
         obligations[str(reference['interpretation_id'])].setdefault(reference['target'],[]).append(candidate)
+    from .named_places import candidates as named_places
+    for identifier,targets in named_places(db,version_id).items():
+        for target,choices in targets.items():
+            obligations[identifier].setdefault(target,[]).extend(choices)
     return obligations
 
 
@@ -134,6 +138,26 @@ def pin_bindings(packet):
     return packet if updated==comparisons else {**packet,'identityComparisons':updated}
 
 
+def inherit_questions(db,row,packet):
+    """Carry registered source questions across handoffs, never alter paid input.
+
+    A comparison can arrive while a retained native call is still running. Its
+    result remains attributable to the original request; the next request must
+    also receive the questions now registered in the canonical source packet.
+    """
+    if not row.get('revision_id'):return packet
+    current=db.execute('SELECT evidence_blob FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+    if not current:return packet
+    canonical=json.loads(blobs.read(current['evidence_blob']))
+    registered=canonical.get('identityComparisons',{})
+    if registered.get('policy')!=POLICY:return packet
+    previous=packet.get('identityComparisons',{})
+    questions={q['target']:q for q in previous.get('questions',[])}
+    questions.update({q['target']:q for q in registered.get('questions',[])})
+    combined={'policy':POLICY,'questions':[questions[key] for key in sorted(questions)]}
+    return packet if previous==combined else {**packet,'identityComparisons':combined}
+
+
 def resolution_issues(packet,graph,assessment,findings,projections=None):
     """A resolved reference obligation must have its actual wire binding fixed.
 
@@ -178,8 +202,8 @@ def refresh(db,version_id):
     queued=0
     for identifier,targets in candidates(db,version_id).items():
         if queued>=8:break
-        row=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.id=%s AND i.state='complete'
-            AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL)
+        row=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.id=%s
+            AND i.revision_id IS NOT NULL AND i.state NOT IN ('pending','excluded')
             FOR UPDATE OF i SKIP LOCKED''',(identifier,)).fetchone()
         if not row:continue
         graph=graph_for(db,row);index=k.index_graph(graph)
@@ -215,8 +239,8 @@ def refresh(db,version_id):
                 *(ref for c in comparisons for ref in c.get('sourceAnchors',[c['anchorId']]) if ref)]))
             issues.append(k.finding(target,'record','identity',
                 'Another independently interpreted source region supplies a different technical identity '
-                'with the same printed identifier under the same supported physical parent. Compare '
-                'the original source regions before treating them as separate climbs or rocks. '
+                'with the same printed identifier or place name in compatible physical context. Compare '
+                'the original source regions before treating them as separate physical subjects. '
                 'This is a comparison obligation, not proof of a duplicate. Candidate references: '+
                 json.dumps(comparisons,ensure_ascii=False),refs,
                 resolution='Inspect the actual source photographs/passages for both readings. If they '
@@ -230,19 +254,30 @@ def refresh(db,version_id):
                 'resolved. A reviewer cannot keep the reference key and ask the other graph to '
                 'change instead. Source-proven distinct subjects may remain not_applicable.'))
         save_findings(db,row,row['revision_id'],issues,'source_identity_comparison')
-        packet={**packet,'identityComparisons':{'policy':POLICY,'questions':[
-            {'target':target,'candidates':comparisons,'signature':signature}
-            for target,(comparisons,signature) in pending.items()]}}
-        next_review(db,row,packet,graph,cycle=POLICY,
-            instructions='Compare the competing identity readings against their supplied originals. '
-            'Earlier publication is only stable key/reference ordering, not greater source authority. '
-            'Preserve compatible alternative views and genuine source distinctions; repair only '
-            'source-supported identities and relationships.')
+        questions={q['target']:q for q in packet.get('identityComparisons',{}).get('questions',[])}
+        questions.update({target:{'target':target,'candidates':comparisons,'signature':signature}
+                          for target,(comparisons,signature) in pending.items()})
+        packet={**packet,'identityComparisons':{'policy':POLICY,'questions':[questions[t] for t in sorted(questions)]}}
+        waiting=db.execute("SELECT 1 FROM units WHERE input->>'rootId'=%s AND receipt IS NULL LIMIT 1",(identifier,)).fetchone()
+        if waiting:
+            from .db import canonical
+            db.execute('''UPDATE interpretation_units SET evidence_blob=%s,completed_at=NULL,
+                state=CASE WHEN state='complete' THEN 'verifying' ELSE state END WHERE id=%s''',
+                (blobs.put(canonical(packet)),row['id']))
+            from .interpretation_publish import reconcile
+            reconcile(db,row,force=True)
+        else:
+            next_review(db,row,packet,graph,cycle=POLICY,
+                instructions='Compare the competing identity readings against their supplied originals. '
+                'Earlier publication is only stable key/reference ordering, not greater source authority. '
+                'Preserve compatible alternative views and genuine source distinctions; repair only '
+                'source-supported identities and relationships.')
         db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
         db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
         for target,(comparisons,signature) in pending.items():
             audit(db,None,'interpretation.identity_comparison_queued',row['id'],{
                 'policy':POLICY,'signature':signature,'target':target,'comparisons':comparisons,
+                'pendingWorkPreserved':bool(waiting),
                 'candidateChanged':False,'nativeChecksAuthored':False,'humanApprovalCreated':False})
         queued+=1
     return queued
