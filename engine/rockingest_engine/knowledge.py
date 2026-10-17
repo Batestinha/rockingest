@@ -372,7 +372,11 @@ def validate(graph, bundle):
                 [feature['anchorId']]))
     for coverage in graph['coverage']:
         key = 'coverage:'+coverage['anchorId']
-        if coverage['anchorId'] not in targets or not coverage['reason'].strip():
+        if coverage['anchorId'] not in targets:
+            issues.append(finding(key,'classification','invalid_coverage',
+                'This anchor is not an extraction target. Context anchors cannot have coverage records.',
+                resolution='Remove this coverage entry. Use only the exact source.targets IDs; retain their supported records and source-based explanations.'))
+        elif not coverage['reason'].strip():
             issues.append(finding(key,'classification','invalid_coverage','Account for a target anchor with a concrete source-based reason.'))
         if set(coverage['claimIds'])-set(index['claims']) or set(coverage['featureIds'])-set(index['features']):
             issues.append(finding(key,'references','invalid_coverage_reference','Reference only retained claims and features.'))

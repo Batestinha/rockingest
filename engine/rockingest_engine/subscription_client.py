@@ -163,6 +163,14 @@ Do not print or recopy the task JSON into the final message. The application rea
             if task is not None:
                 from .native_validate import CONTRACT
                 if task.get('input',{}).get('validationContract')==CONTRACT:
+                    prompt+='''\nTASK FILE LAYOUT:
+task-input.json is an envelope: load it, then assign payload = document["input"].
+candidate, source, requiredChecks, findings and baseRevision are inside payload, not the document root.
+Use payload["source"]["targets"] for exact coverage IDs and payload["source"]["anchors"] for their
+literal evidence. Other anchors are read-only context: do not add coverage entries or claims for them.
+Read IDs and values from this file rather than reconstructing them from memory. document["images"]
+contains the original image filenames. This is the same task shown in the prompt, not another input.
+'''
                     finish_command=' '.join(shlex.quote(str(part)) for part in (
                         'python',Path(__file__).with_name('native_finish.py'),
                         input_path,artifact_path,output_schema,scratch/'result-diagnostics'))

@@ -34,6 +34,17 @@ class NativeValidationTests(unittest.TestCase):
         self.assertIn('invalid_identity', {issue['code'] for issue in
                       native_validate.validate(task, graph, k.GRAPH_OUTPUT_SCHEMA)})
 
+    def test_context_coverage_is_rejected_even_with_a_concrete_reason(self):
+        task,graph=self.task()
+        task['source']['anchors'].append({**task['source']['anchors'][0],'id':'context'})
+        graph['coverage'].append({'anchorId':'context','classification':'non_factual',
+            'claimIds':[],'featureIds':[],'reason':'A genuine editorial heading used only as context.'})
+        issues=native_validate.validate(task,graph,k.GRAPH_OUTPUT_SCHEMA)
+        self.assertEqual([(i['target'],i['code']) for i in issues],[('coverage:context','invalid_coverage')])
+        self.assertIn('Remove this coverage entry',issues[0]['resolution'])
+        graph['coverage'].pop()
+        self.assertEqual(native_validate.validate(task,graph,k.GRAPH_OUTPUT_SCHEMA),[])
+
     def test_patch_check_uses_exact_revision_and_preserves_candidate(self):
         task, graph = self.task()
         task['responseKind'] = 'repair_interpretation'
