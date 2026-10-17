@@ -105,30 +105,40 @@ def refresh(db, version_id):
     from . import blobs, interpretation as engine
     from .interpretation_publish import reconcile
 
-    rows = db.execute('''SELECT i.*,native.id AS latest_native_id
-        FROM interpretation_units i LEFT JOIN LATERAL (
-            SELECT u.id,u.input FROM units u WHERE u.input->>'rootId'=i.id::text
+    # Source-indexed receipt history is read once. A correlated rootId lookup
+    # otherwise rescans every work item for every root on each maintenance pass.
+    rows = db.execute('''WITH native AS MATERIALIZED (
+            SELECT DISTINCT ON(u.input->>'interpretationId')
+                u.input->>'interpretationId' AS root,u.id,u.input
+            FROM units u WHERE u.version_id=%s
             AND u.kind='review_interpretation' AND u.receipt ? 'assessment'
-            ORDER BY u.ordinal DESC LIMIT 1) native ON true
+            ORDER BY u.input->>'interpretationId',u.ordinal DESC),
+        adopted AS MATERIALIZED (
+            SELECT resource_id,details FROM audit
+            WHERE action='interpretation.source_support_adopted'
+            AND details->>'reconciliation'=%s)
+        SELECT i.*,native.id AS latest_native_id
+        FROM interpretation_units i LEFT JOIN native ON native.root=i.id::text
         WHERE i.version_id=%s
         AND i.revision_id IS NOT NULL AND i.state<>'excluded'
-        AND (EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text
+        AND (EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text
             AND u.receipt IS NULL AND u.kind='review_interpretation')
             OR native.input->>'evidenceBlob'<>i.evidence_blob)
         AND NOT EXISTS(SELECT 1 FROM units u JOIN dbos.workflow_status w
-            ON w.workflow_uuid=u.workflow_id WHERE u.input->>'rootId'=i.id::text
+            ON w.workflow_uuid=u.workflow_id WHERE u.input->>'interpretationId'=i.id::text
             AND u.receipt IS NULL AND w.status IN ('PENDING','ENQUEUED'))
-        AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id
-            AND a.action='interpretation.source_support_adopted' AND a.details->>'reconciliation'=%s
+        AND NOT EXISTS(SELECT 1 FROM adopted a WHERE a.resource_id=i.id
             AND a.details->>'revisionId'=i.revision_id::text
             AND a.details->>'evidenceBlob'=i.evidence_blob
             AND coalesce(a.details->>'nativeWorkId','')=coalesce(native.id::text,''))
-        ORDER BY NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text
+        ORDER BY (i.state='complete' AND native.input->>'evidenceBlob'<>i.evidence_blob) DESC,
+            NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text
             AND u.receipt IS NULL AND u.kind='review_interpretation'),i.ordinal
-        LIMIT 8 FOR UPDATE OF i SKIP LOCKED''', (version_id, RECONCILIATION)).fetchall()
+        LIMIT 8 FOR UPDATE OF i SKIP LOCKED''',
+        (version_id, RECONCILIATION, version_id)).fetchall()
     for row in rows:
         before = json.loads(blobs.read(row['evidence_blob']))
-        pending = db.execute('''SELECT 1 FROM units WHERE input->>'rootId'=%s
+        pending = db.execute('''SELECT 1 FROM units WHERE input->>'interpretationId'=%s
             AND receipt IS NULL LIMIT 1''', (str(row['id']),)).fetchone()
         # Idle legacy completions keep their packet and fact identifiers. A
         # late native reply to an already pinned packet still needs adoption.
@@ -144,7 +154,7 @@ def refresh(db, version_id):
             _, checks = engine.check_status(db, row, graph, after)
             from .knowledge import dependencies
             missing = [t for t in dependencies(graph, after) if checks.get(t) != 'accepted']
-            pending = db.execute('''SELECT 1 FROM units WHERE input->>'rootId'=%s
+            pending = db.execute('''SELECT 1 FROM units WHERE input->>'interpretationId'=%s
                 AND receipt IS NULL LIMIT 1''', (str(row['id']),)).fetchone()
             if missing:
                 db.execute("UPDATE interpretation_units SET state=CASE WHEN state='complete' THEN 'verifying' ELSE state END,completed_at=NULL WHERE id=%s",
@@ -157,7 +167,7 @@ def refresh(db, version_id):
                            (version_id,))
                 db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
             elif not engine.findings(db, row['id']) and not engine.k.validate(graph, after):
-                waiting = db.execute('''SELECT u.* FROM units u WHERE u.input->>'rootId'=%s
+                waiting = db.execute('''SELECT u.* FROM units u WHERE u.input->>'interpretationId'=%s
                     AND u.receipt IS NULL ORDER BY u.ordinal FOR UPDATE''', (str(row['id']),)).fetchall()
                 eligible = all(u['kind']=='review_interpretation' and u['attempt']==0
                     and u['workflow_id'] is None and not any(u['input'].get(f) for f in ('scope','instructions','repairPlan'))
