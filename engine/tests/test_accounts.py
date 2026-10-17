@@ -10,6 +10,10 @@ class AccountQueueTests(unittest.TestCase):
     setUpClass=classmethod(lambda cls:fixtures.PersistenceTests.setUpClass.__func__(cls))
     tearDownClass=classmethod(lambda cls:fixtures.PersistenceTests.tearDownClass.__func__(cls))
 
+    def setUp(self):
+        with connect() as db:
+            db.execute("INSERT INTO settings(id,configuration,paused) VALUES(1,'{}',false) ON CONFLICT(id) DO UPDATE SET paused=false")
+
     def test_login_and_catalog_requests_share_the_live_official_client_queue(self):
         with connect() as db:
             for kind in ('login','catalog','test'):
@@ -42,4 +46,16 @@ class AccountQueueTests(unittest.TestCase):
             before=db.execute("SELECT workflow_uuid,queue_name,status FROM dbos.workflow_status WHERE application_name=%s ORDER BY workflow_uuid",(APP,)).fetchall()
             self.assertEqual(accounts.route_pending_tasks(db),[])
             self.assertEqual(db.execute("SELECT workflow_uuid,queue_name,status FROM dbos.workflow_status WHERE application_name=%s ORDER BY workflow_uuid",(APP,)).fetchall(),before)
+            db.rollback()
+
+    def test_legacy_account_recovery_waits_for_release_hold_to_be_released(self):
+        with connect() as db:
+            identifier=accounts.task(db,uid(),'login',{})
+            key='account:'+identifier
+            db.execute("UPDATE dbos.workflow_status SET queue_name='extract' WHERE workflow_uuid=%s",(key,))
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            self.assertEqual(accounts.route_pending_tasks(db),[])
+            self.assertEqual(db.execute('SELECT queue_name FROM dbos.workflow_status WHERE workflow_uuid=%s',(key,)).fetchone()['queue_name'],'extract')
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            self.assertEqual(accounts.route_pending_tasks(db),[{'workflow_uuid':key}])
             db.rollback()

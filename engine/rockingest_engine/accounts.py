@@ -79,7 +79,9 @@ def route_pending_tasks(db):
     return db.execute("""UPDATE dbos.workflow_status w SET queue_name='inference'
         FROM account_tasks t WHERE w.workflow_uuid='account:'||t.id::text
         AND w.application_name=%s AND w.name='account' AND w.queue_name='extract'
-        AND w.status='ENQUEUED' AND t.state='queued' RETURNING w.workflow_uuid""", (APP,)).fetchall()
+        AND w.status='ENQUEUED' AND t.state='queued'
+        AND EXISTS(SELECT 1 FROM settings WHERE id=1 AND NOT paused)
+        RETURNING w.workflow_uuid""", (APP,)).fetchall()
 
 
 @router.post('/agent-connections')
