@@ -81,14 +81,31 @@ def schedule(db):
         AND (s.finished_at>now()-interval '15 minutes' OR s.finished_at IS NULL)
         GROUP BY s.version_id,u.input->>'rootId',u.input->>'lane' ''',(list(KINDS),)).fetchall():
         costs[(str(row['version_id']),row['root'],row['lane'] or 'recovery')]=float(row['seconds'])
-    for _ in range(CAPACITY-len(running)):
-        eligible=[c for c in candidates if c['input']['rootId'] not in occupied]
+    deferred_versions=set();reserved=0
+    while reserved<CAPACITY-len(running):
+        eligible=[c for c in candidates if c['input']['rootId'] not in occupied
+                  and str(c['version_id']) not in deferred_versions]
         selected=choose(eligible,costs,last_served)
         if not selected:break
+        # Preparation and human review lock the source before its records.
+        # Stand aside while another transaction owns it; never wait here with
+        # the selected queue rows locked, and never dispatch stale context.
+        if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
+                          (selected['version_id'],)).fetchone():
+            deferred_versions.add(str(selected['version_id']));continue
+        # Pin fresh identity/source context at the actual handoff. Refreshing
+        # every waiting root on every maintenance pass holds the source lock
+        # and churns immutable inputs that cannot use an inference slot yet.
+        from .interpretation import refresh_pending_handoffs
+        replacements=refresh_pending_handoffs(db,selected['version_id'],selected['id'])
+        replacement=replacements.get(str(selected['id']))
+        if replacement:
+            selected=db.execute('SELECT * FROM units WHERE id=%s',(replacement,)).fetchone()
         key=f"unit:{selected['id']}:{selected['attempt']}"
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,selected['id']))
         enqueue(db,'unit',key,[str(selected['id']),selected['attempt']],queue=QUEUE)
         occupied.add(selected['input']['rootId'])
+        reserved+=1
         # A just-reserved slot counts toward fairness before it starts a span.
         source=str(selected['version_id']);root=selected['input']['rootId'];lane=selected['input'].get('lane','recovery')
         costs[source,root,lane]=costs.get((source,root,lane),0)+1

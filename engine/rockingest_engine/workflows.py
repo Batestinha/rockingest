@@ -535,10 +535,6 @@ def commit_result(db, unit, source, version, result):
             WHERE id=%s''',(Jsonb(receipt),unit['id']))
         # Release this result promptly. Source-wide completion/reconciliation
         # runs durably on the control queue, outside the paid inference slot.
-        from .interpretation import admit_fresh
-        admit_fresh(db,version_id)
-        from .interpretation_schedule import schedule
-        schedule(db)
         enqueue(db,'advance_source','advance:'+str(unit['id'])+':'+str(unit['attempt']),[str(version_id),str(unit['id'])])
         return
     if kind=='verify':

@@ -181,10 +181,11 @@ def findings(db, identifier):
         WHERE interpretation_id=%s AND state='open' ORDER BY target,property,code''',(identifier,)).fetchall()]
 
 
-def work(db, row, kind, packet, **extra):
+def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
     if kind!='format_interpretation':
         original=packet
-        packet=handoff_context(db,row,packet,**({'identity_scope':extra['scope']} if extra.get('scope') is not None else {}))
+        packet=_prepared_handoff if _prepared_handoff is not None else handoff_context(
+            db,row,packet,**({'identity_scope':extra['scope']} if extra.get('scope') is not None else {}))
         if packet!=original:
             from .identity_checks import adopt
             adopt(db,row,graph_for(db,row),original,packet)
@@ -423,26 +424,30 @@ def handoff_context(db, row, packet,identity_scope=None):
     return source_link_evidence(db,row['version_id'],result)
 
 
-def refresh_pending_handoffs(db, version_id):
+def refresh_pending_handoffs(db, version_id,unit_id=None):
     """Replace stale unstarted work with a fresh immutable input and receipt.
 
     Native attempts, including failures awaiting replay, keep their exact input.
-    Completed interpretations are unaffected by this queue maintenance.
+    Admission refreshes only the selected unit. Queued roots retain their
+    position without repeatedly rebuilding context before they can run.
     """
     pending=db.execute('''SELECT u.* FROM units u WHERE u.version_id=%s AND u.receipt IS NULL
         AND u.kind=ANY(%s) AND u.kind<>'format_interpretation'
+        AND (%s::uuid IS NULL OR u.id=%s::uuid)
         AND NOT EXISTS(SELECT 1 FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id AND w.status='PENDING')
         AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)
-        ORDER BY u.ordinal FOR UPDATE''',(version_id,list(KINDS))).fetchall()
+        ORDER BY u.ordinal FOR UPDATE''',(version_id,list(KINDS),unit_id,unit_id)).fetchall()
+    replacements={}
     for unit in pending:
         row,packet,_=request_context(db,unit)
         if str(row['revision_id'])!=str(unit['input']['revisionId']):continue
-        refreshed=handoff_context(db,row,packet)
+        refreshed=handoff_context(db,row,packet,identity_scope=unit['input'].get('scope'))
         if refreshed==packet:continue
         extra={key:value for key,value in unit['input'].items() if key not in
                ('recipe','interpretationId','rootId','evidenceBlob','revisionId','strategy')}
         extra['handoffFrom']=str(unit['id'])
-        replacement=work(db,row,unit['kind'],packet,**extra)
+        replacement=work(db,row,unit['kind'],packet,_prepared_handoff=refreshed,**extra)
+        replacements[str(unit['id'])]=str(replacement)
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s''',(Jsonb({'replacedByIdentityHandoff':str(replacement),
                 'policy':IDENTITY_HANDOFF_POLICY,'acceptedCoverage':False}),unit['id']))
@@ -451,6 +456,7 @@ def refresh_pending_handoffs(db, version_id):
                'previousEvidenceBlob':unit['input']['evidenceBlob'],
                'evidenceBlob':blobs.put(canonical(refreshed)),
                'candidateChanged':False,'nativeChecksChanged':False})
+    return replacements
 
 
 def prior_work(db, row, packet):
@@ -514,7 +520,6 @@ def prepare(db, version):
     refresh(db,version['id'])
     from .observation_scope import refresh as refresh_observation_scope
     refresh_observation_scope(db,version['id'])
-    refresh_pending_handoffs(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL''',
         (Jsonb({'replacedByRecipe':k.RECIPE,'meaning':'Work replaced by source interpretation manifest; not accepted coverage.'}),version['id'],list(LEGACY)))
