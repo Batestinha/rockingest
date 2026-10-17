@@ -5,16 +5,44 @@ packets remain retained; only a new native handoff can use the added evidence.
 """
 import json
 import re
+import threading
+from collections import OrderedDict
 from urllib.parse import urljoin, urlsplit
 from uuid import UUID
 
 from bs4 import BeautifulSoup, Tag
 
 from . import blobs
-from .db import audit, canonical
+from .db import audit, canonical, digest
 
 POLICY = 'captured-source-links-v2'
 PATH_PART = re.compile(r'([\w:-]+):nth-of-type\(([1-9]\d*)\)')
+CACHE_ENTRIES = 8192
+CACHE_BYTES = 16 * 1024 * 1024
+_cache = OrderedDict()
+_cache_bytes = 0
+_cache_lock = threading.Lock()
+
+
+def cached_links(key):
+    with _cache_lock:
+        value = _cache.get(key)
+        if value is not None:
+            _cache.move_to_end(key)
+    return json.loads(value) if value is not None else None
+
+
+def remember_links(key, links):
+    global _cache_bytes
+    value = canonical(links)
+    if len(value) > CACHE_BYTES:
+        return
+    with _cache_lock:
+        previous = _cache.pop(key, None)
+        _cache_bytes -= len(previous) if previous is not None else 0
+        _cache[key] = value; _cache_bytes += len(value)
+        while len(_cache) > CACHE_ENTRIES or _cache_bytes > CACHE_BYTES:
+            _, removed = _cache.popitem(last=False); _cache_bytes -= len(removed)
 
 
 class CapturedLocator:
@@ -139,7 +167,15 @@ def block_links(db, version_id, identifiers):
             if 'sourceLinks' in row['block']:
                 result[str(row['id'])] = row['block']['sourceLinks']
             else:
-                remaining.append(row)
+                # Only immutable captured attributes are cached, never agent
+                # output, decisions or source interpretation. The content
+                # hashes bind both the original HTML and exact block locator.
+                key = (POLICY, inventory_blob, row['blob'], str(row['id']), digest(row['block']))
+                cached = cached_links(key)
+                if cached is not None:
+                    result[str(row['id'])] = cached
+                else:
+                    remaining.append({**row, 'cache_key': key})
         if not remaining:
             continue
         inventory = json.loads(blobs.read(inventory_blob))
@@ -162,6 +198,7 @@ def block_links(db, version_id, identifiers):
                 parents = {id(n) for n in [node, *node.parents] if isinstance(n, Tag)}
                 found = [link for link in found if id(locate(link['domPath'])) in parents]
             result[str(row['id'])] = found
+            remember_links(row['cache_key'], found)
     return result
 
 

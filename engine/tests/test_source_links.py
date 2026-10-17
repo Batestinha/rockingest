@@ -118,6 +118,31 @@ class SourceLinkTests(unittest.TestCase):
         self.assertEqual(updated['sourceLinkPolicy'], links.POLICY)
         self.assertIn('sourceLinks', packet['anchors'][0], 'Old immutable input remains unchanged')
 
+    def test_immutable_link_cache_avoids_reparsing_without_sharing_mutable_results(self):
+        block = uid(); row = {'id':block,'inventory_blob':'inventory-'+uid(),'blob':'original',
+            'block':{'kind':'text','text':'Map','domPath':'main:nth-of-type(1) > a:nth-of-type(1)'}}
+        db=Mock();db.execute.return_value.fetchall.return_value=[row]
+        source=b'<main><a href="/map">Map</a><a href="/other">Other</a></main>'
+        with patch.object(blobs,'read',side_effect=lambda sha:source if sha=='original' else
+                          canonical({'url':'https://example.org/'})), \
+             patch.object(links,'retained_dom',wraps=links.retained_dom) as parse:
+            first=links.block_links(db,uid(),[block]);first[block][0]['url']='changed by caller'
+            second=links.block_links(db,uid(),[block])
+            self.assertEqual(second[block][0]['url'],'https://example.org/map')
+            self.assertEqual(parse.call_count,1)
+            row['block'].update(text='Other',domPath='main:nth-of-type(1) > a:nth-of-type(2)')
+            third=links.block_links(db,uid(),[block])
+            self.assertEqual(third[block][0]['url'],'https://example.org/other')
+            self.assertEqual(parse.call_count,2,'Changed block content must miss the cache')
+
+    def test_link_cache_eviction_is_bounded(self):
+        first,second=uid(),uid()
+        with patch.object(links,'CACHE_ENTRIES',1):
+            links.remember_links(first,[{'url':'https://example.org/first'}])
+            links.remember_links(second,[{'url':'https://example.org/second'}])
+            self.assertIsNone(links.cached_links(first))
+            self.assertEqual(links.cached_links(second),[{'url':'https://example.org/second'}])
+
     def test_executable_links_are_not_resources_and_malformed_source_urls_do_not_crash(self):
         soup = BeautifulSoup('<p><a href="javascript:bad()">Run</a><a href="https://[broken">Map</a></p>', 'html.parser')
         found = links.links_for_node(soup, 'https://example.org/')
