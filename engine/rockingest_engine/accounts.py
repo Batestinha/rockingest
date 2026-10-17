@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 from .db import APP, connect, uid, enqueue, audit, canonical, digest
 from .intake import fail
 from . import provider
-from climbing_ingest_worker.agent_catalog import catalog_entries, openai_session_identity, openai_subscription_catalog
+from climbing_ingest_worker.agent_catalog import catalog_entries, openai_session_identity, openai_subscription_catalog, openai_subscription_rate_limits
 from climbing_ingest_worker.agent_runtime import load_credential
 from climbing_ingest_worker.codex_environment import codex_child_process_config, codex_popen_kwargs, disposable_codex_directory, require_child_uid_reaped, validate_codex_auth_file
 
@@ -485,7 +485,7 @@ def run_account(identifier):
         account = lookup(settings['configuration'], row['connection_id'])
         db.execute("UPDATE account_tasks SET state='running',error_code=NULL,public='{}' WHERE id=%s", (identifier,))
     try:
-        patch = {}; credential = None
+        patch = {}; credential = None; quota = None
         if row['kind'] == 'login':
             credential = official_login(identifier, account)
             if credential is None: return
@@ -494,6 +494,8 @@ def run_account(identifier):
             patch = {**login_capabilities(account), 'credentialFingerprintSuffix': credential[1]}
         elif row['kind'] == 'catalog':
             patch = catalog(account)
+        elif row['kind'] == 'quota':
+            quota = openai_subscription_rate_limits(account['credential_file'])
         else:
             config = settings['configuration']; body = row['input']
             config['routing']['tasks']['topo_verification'] = {'primary': {'provider': account['provider'], 'accessType': account['access_type'],
@@ -521,6 +523,9 @@ def run_account(identifier):
                 target = finish_login(db, config, target, credential, patch)
             else:
                 target['capabilities'].update(patch)
+            if quota is not None:
+                from .account_health import apply_quota_snapshot
+                apply_quota_snapshot(db, target, row['input'], quota)
             save(db, current, config)
             db.execute("UPDATE account_tasks SET state=%s,public='{}',login_code=NULL WHERE id=%s AND state<>'cancelled'", ('connected' if credential else 'succeeded', identifier))
     except Exception as error:

@@ -937,6 +937,8 @@ def maintain_once():
         route_pending_tasks(db)
         reconcile_connections(db)
         backfill_identities(db)
+        from .account_health import schedule_quota_refresh
+        schedule_quota_refresh(db)
         from .web_documents import upgrade
         upgrade(db)
         from .web_order import maintain as maintain_order

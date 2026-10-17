@@ -12,6 +12,7 @@ from climbing_ingest_worker.codex_environment import (
 from . import blobs
 from .subscription_client import openai_subscription, IMAGE_INSPECTION_POLICY
 from . import inference_capture
+from .account_health import available_accounts, provider_retry_delay, record_success, work_retry_delay
 from .native_artifact import PROTOCOL as ARTIFACT_PROTOCOL
 from .db import connect, stable_id, digest, canonical
 
@@ -21,6 +22,13 @@ def endpoint(provider, access, value):
         return None
     defaults = json.loads(Path('/app/providerRegistry.json').read_text())['providers']
     return (value or defaults[provider]['endpoint']).rstrip('/')
+
+
+def configured_accounts(configuration, choice):
+    return [item for item in configuration['connections'] if item['enabled'] and item.get('credential_file')
+        and item['provider'] == choice['provider'] and item['access_type'] == choice['accessType']
+        and endpoint(item['provider'], item['access_type'], item.get('endpoint')) ==
+            endpoint(choice['provider'], choice['accessType'], choice.get('endpoint'))]
 
 
 def evidence_images(directory, image_blob, region=None, original_detail=None):
@@ -163,16 +171,14 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 raise RuntimeError('provider_route_unconfigured')
             start = 0 if quality_first else (attempt + route_offset) % len(choices)
             choices = choices[start:] + choices[:start]
-            limited = db.execute('SELECT key,extract(epoch FROM until_at-now())::int AS seconds FROM cooldowns WHERE until_at>now()').fetchall()
-            cooldowns = {row['key']: row['seconds'] for row in limited}
+            limited = db.execute('''SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds,
+                reason FROM cooldowns''').fetchall()
+            cooldowns = {row['key']: row['seconds'] for row in limited if row['seconds'] > 0}
             chosen = None
             for choice in choices:
-                accounts = [item for item in configuration['connections'] if item['enabled'] and item.get('credential_file')
-                    and item['provider'] == choice['provider'] and item['access_type'] == choice['accessType']
-                    and endpoint(item['provider'], item['access_type'], item.get('endpoint')) == endpoint(choice['provider'], choice['accessType'], choice.get('endpoint'))]
+                accounts = configured_accounts(configuration, choice)
                 preferences = [*choice.get('accountPreferences', []), routing.get('preferredAccountId')]
-                accounts.sort(key=lambda item: preferences.index(item['id']) if item['id'] in preferences else len(preferences))
-                available = [item for item in accounts if 'provider:' + item['id'] not in cooldowns]
+                available = available_accounts(accounts, preferences, limited)
                 if available:
                     chosen = available[0], choice
                     break
@@ -258,6 +264,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 completed=inference_capture.completed_message(db,attempt_id)
                 if completed and not usage: usage=completed[1]
                 inference_capture.store_response(db, attempt_id, text, usage)
+                record_success(db, connection['id'])
     except Exception as error:
         # The official client can finish its turn before a wrapper/process
         # teardown fails. Recover that completion before considering a retry.
@@ -269,7 +276,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
         code = str(getattr(error, 'error_code', 'provider_execution_failed'))
         if len(code) > 100 or not all(c.isalnum() or c == '_' for c in code):
             code = 'provider_execution_failed'
-        delay = int(getattr(error, 'retry_after_seconds', 0) or 0)
+        delay = provider_retry_delay(connection, code, getattr(error, 'retry_after_seconds', 0))
+        retry = delay or 60
         with connect() as db:
             partial=db.execute("SELECT raw_output_blob FROM agent_attempts WHERE id=%s AND state='partial'",(attempt_id,)).fetchone()
             if partial:
@@ -280,6 +288,12 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)
                     ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at),reason=excluded.reason''',
                            ('provider:' + connection['id'], delay, code))
-        error.retry_after = delay or 60
+                limited = db.execute('''SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds
+                    FROM cooldowns WHERE until_at>now()''').fetchall()
+                policy = settings['configuration']['routing']['tasks'][task]
+                eligible = {a['id'] for option in [policy['primary'], *policy.get('fallbacks', [])] if option
+                            for a in configured_accounts(settings['configuration'], option)}
+                retry = work_retry_delay(eligible, limited)
+        error.retry_after = retry
         raise
     return parsed_response(attempt_id, text, usage, connection, choice, revision)

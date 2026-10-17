@@ -91,6 +91,16 @@ def openai_session_identity(credential_file: str) -> dict[str,Any]:
 
 
 def openai_subscription_catalog(credential_file: str, identity: dict[str,Any] | None = None) -> list[dict[str, Any]]:
+    return _openai_subscription_query(credential_file, identity)
+
+
+def openai_subscription_rate_limits(credential_file: str) -> dict[str, Any]:
+    """Read quota metadata through the same isolated official client, no turn."""
+    return _openai_subscription_query(credential_file, rate_limits=True)
+
+
+def _openai_subscription_query(credential_file: str, identity: dict[str,Any] | None = None,
+                               *, rate_limits: bool = False) -> Any:
     if identity is not None:identity.update(openai_session_identity(credential_file))
     child = codex_child_process_config()
     with disposable_codex_directory(prefix='agent-catalog-') as workspace:
@@ -104,15 +114,15 @@ def openai_subscription_catalog(credential_file: str, identity: dict[str,Any] | 
         selector.register(process.stderr, selectors.EVENT_READ)
         buffer = b''
         total = 0
-        deadline = time.monotonic() + 22
+        deadline = time.monotonic() + (8 if rate_limits else 22)
 
         def send(message: dict[str, Any]) -> None:
             process.stdin.write(json.dumps(message).encode() + b'\n')
             process.stdin.flush()
 
-        def rpc(identifier: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        def rpc(identifier: int, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
             nonlocal buffer, total
-            send({'id': identifier, 'method': method, 'params': params})
+            send({'id': identifier, 'method': method, **({'params': params} if params is not None else {})})
             while time.monotonic() < deadline:
                 while b'\n' in buffer:
                     line, buffer = buffer.split(b'\n', 1)
@@ -141,6 +151,8 @@ def openai_subscription_catalog(credential_file: str, identity: dict[str,Any] | 
         try:
             rpc(1, 'initialize', {'clientInfo': {'name': 'rockingest', 'title': 'Rockingest', 'version': '1.0'}})
             send({'method': 'initialized', 'params': {}})
+            if rate_limits:
+                return rpc(101, 'account/rateLimits/read')
             if identity is not None:
                 catalog_deadline=deadline
                 deadline=min(deadline,time.monotonic()+3)
