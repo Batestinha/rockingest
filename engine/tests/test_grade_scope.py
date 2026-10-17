@@ -99,6 +99,13 @@ class CompoundGradeScopeTests(unittest.TestCase):
         packet, graph = table_sample('6a, IV;', 'Single')
         self.assertTrue(self.defects(packet, graph))
 
+    def test_selecting_one_grade_cannot_hide_a_conflicting_single_type_cell(self):
+        for value in ('6a', 'IV', None):
+            packet, graph = table_sample('6a, IV;', 'Single')
+            graph['claims'][0].update(value=value, uncertain=value is None,
+                alternatives=[{'value':v,'evidence':['t1']} for v in ('6a','IV')] if value is None else [])
+            self.assertTrue(self.defects(packet, graph), value)
+
     def test_compound_values_on_problems_and_pitches_also_need_meaning(self):
         for kind in ('problem', 'pitch'):
             packet, graph = table_sample('6a; 6b', 'Single')
@@ -109,6 +116,8 @@ class CompoundGradeScopeTests(unittest.TestCase):
         packet, graph = table_sample('6a, 6b', 'Single')
         graph['claims'][0]['field'] = 'source_attribute'
         self.assertEqual(k.validate(graph, packet), [])
+        packet['anchors'][0]['text'] = packet['anchors'][0]['text'].replace(
+            'Grade: 6a, 6b', 'Grade: 6a or 6b (explicit alternative overall grades)')
         graph['claims'][0].update(field='grade', value=None, uncertain=True,
             note='The source explicitly gives alternative overall grades.',
             alternatives=[{'value':v,'evidence':['t1']} for v in ('6a','6b')])

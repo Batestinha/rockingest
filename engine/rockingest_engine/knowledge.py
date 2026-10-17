@@ -215,6 +215,20 @@ def compound_grade_value(claim, subject):
     return sum(bool(re.match(grade, part, re.I)) for part in parts) >= 2
 
 
+def compound_grade_cells(claim, subject, anchors):
+    """Selecting one item cannot hide a compound cell cited as its support."""
+    found = []
+    for ref in claim['evidence']:
+        anchor = anchors.get(ref, {})
+        text = anchor.get('text', '')
+        if anchor.get('kind') != 'text' or not text.startswith('#:'):
+            continue
+        cells = dict(part.split(': ', 1) for part in text.split(' | ') if ': ' in part)
+        if compound_grade_value({**claim, 'value':cells.get('Grade')}, subject):
+            found.append(ref)
+    return found
+
+
 def geometry_bounds(geometry):
     points = geometry['points']
     counts = {'point':(1,1),'box':(2,2),'polyline':(2,500),'polygon':(3,500)}
@@ -377,7 +391,7 @@ def validate(graph, bundle):
                 'Grade heading and multipitch context. Do not choose its first or hardest grade, turn the sequence '
                 'into overall-grade alternatives, or invent unnamed pitches. Individual pitch grades require '
                 'independently supported pitch identities and boundaries.'))
-        elif compound_grade_value(claim, subject):
+        elif compound_grade_value(claim, subject) or compound_grade_cells(claim, subject, anchors):
             issues.append(finding(key,'value','compound_grade_requires_scope',
                 'Several grade readings were stored as one unqualified climb grade.', claim['evidence'],
                 resolution='Inspect the original source, including images and any conflicting Type label. '
