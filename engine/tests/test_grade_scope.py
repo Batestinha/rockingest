@@ -82,6 +82,44 @@ class GradeScopeTests(unittest.TestCase):
         self.assertFalse(self.defects(packet, graph))
 
 
+class CompoundGradeScopeTests(unittest.TestCase):
+    def defects(self, packet, graph):
+        return [f for f in k.validate(graph, packet) if f['code']=='compound_grade_requires_scope']
+
+    def test_image_catalogue_without_type_column_keeps_grade_scope(self):
+        packet, graph = table_sample('V+, 6a+', 'Single')
+        packet['anchors'][0].update(kind='image', text='', imageSha256='f'*64)
+        original = copy.deepcopy(graph)
+        issues = self.defects(packet, graph)
+        self.assertEqual([(f['target'], f['property']) for f in issues], [('claim:grade3', 'value')])
+        self.assertEqual(issues[0]['evidence'], ['t1'])
+        self.assertEqual(graph, original)
+
+    def test_single_type_label_cannot_authorize_an_unqualified_sequence(self):
+        packet, graph = table_sample('6a, IV;', 'Single')
+        self.assertTrue(self.defects(packet, graph))
+
+    def test_compound_values_on_problems_and_pitches_also_need_meaning(self):
+        for kind in ('problem', 'pitch'):
+            packet, graph = table_sample('6a; 6b', 'Single')
+            graph['entities'][1]['kind'] = kind
+            self.assertTrue(self.defects(packet, graph), kind)
+
+    def test_attributed_literal_and_explicit_alternatives_are_preserved(self):
+        packet, graph = table_sample('6a, 6b', 'Single')
+        graph['claims'][0]['field'] = 'source_attribute'
+        self.assertEqual(k.validate(graph, packet), [])
+        graph['claims'][0].update(field='grade', value=None, uncertain=True,
+            note='The source explicitly gives alternative overall grades.',
+            alternatives=[{'value':v,'evidence':['t1']} for v in ('6a','6b')])
+        self.assertEqual(k.validate(graph, packet), [])
+
+    def test_single_slash_and_decimal_readings_are_not_reclassified(self):
+        for value in ('6a+', 'IV+', '6c/A0', '5,10a', '5,5'):
+            packet, graph = table_sample(value, 'Single')
+            self.assertEqual(self.defects(packet, graph), [], value)
+
+
 class GradeScopePersistenceTests(unittest.TestCase):
     setUpClass = classmethod(lambda cls: Helpers.setUpClass.__func__(cls))
     tearDownClass = classmethod(lambda cls: Helpers.tearDownClass.__func__(cls))
@@ -94,7 +132,8 @@ class GradeScopePersistenceTests(unittest.TestCase):
 
     def legacy(self):
         with patch('test_interpretation_v2.sample', side_effect=table_sample), \
-                patch.object(k, 'pitch_grade_cells', return_value=[]):
+                patch.object(k, 'pitch_grade_cells', return_value=[]), \
+                patch.object(k, 'compound_grade_value', return_value=False):
             identifier, work, packet, graph = self.fixture()
             self.assertEqual(self.execute(work, graph)['validation'], [])
             review = self.next_work(identifier)
@@ -157,3 +196,23 @@ class GradeScopePersistenceTests(unittest.TestCase):
             row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
             self.assertEqual(row['state'], 'repairing')
             self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready", (row['version_id'],)).fetchone())
+
+    def test_legacy_single_label_is_reopened_without_overwriting_native_evidence(self):
+        fixture = lambda: table_sample('6a, IV;', 'Single')
+        with patch('test_interpretation_v2.sample', side_effect=fixture), \
+                patch.object(k, 'compound_grade_value', return_value=False):
+            identifier, work, _, graph = self.fixture()
+            self.assertEqual(self.execute(work, graph)['validation'], [])
+            review = self.next_work(identifier)
+            self.execute(str(review['id']), self.accepted(review))
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(row['state'], 'complete')
+            checks = db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target', (identifier,)).fetchall()
+            engine.refresh_contract(db, row['version_id'])
+            self.assertEqual(checks, db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target', (identifier,)).fetchall())
+            self.assertEqual(engine.graph_for(db, row), graph)
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready", (row['version_id'],)).fetchone())
+        repair = self.next_work(identifier)
+        self.assertEqual(repair['kind'], 'repair_interpretation')
+        self.assertIn('compound_grade_requires_scope', {f['code'] for f in repair['input']['findings']})

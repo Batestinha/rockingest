@@ -89,6 +89,11 @@ sourceField=Grade and its multipitch context. It is not an overall route grade o
 overall-grade alternatives. Do not select its first or hardest entry, or invent unnamed pitches.
 An independently printed single overall grade and a free/aid alternative such as "6c/A0" retain
 their own source-supported meaning; a slash alone does not establish a pitch sequence.
+This distinction also applies to image catalogues with no Type column and to contradictory Type labels.
+Never store a comma/semicolon list of grade readings as one unqualified grade on a climb. Keep its
+complete literal reading as source_attribute under its original grade heading while interpreting its
+meaning. Individual pitches, alternatives and starting-position conditions require their own source
+support; do not infer them from punctuation or select an arbitrary first or hardest grade.
 An entity's label is its printed local identifier alone, not a compound display title. For a table row
 "#: 2.1 | Name: Example | Grade: 6A", use label "2.1" and name "Example". Do not concatenate
 the number with the name or table headings. Keep fractional identifiers exact; use an empty label
@@ -612,7 +617,8 @@ def refresh_contract(db, version_id):
           SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.contract_validated'
           AND a.details->>'policy'=%s AND a.details->>'revisionId'=i.revision_id::text)
         ORDER BY NOT EXISTS(SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
-            WHERE p.interpretation_id=i.id AND f.field='grade' AND jsonb_typeof(f.value)='string'
+            WHERE p.interpretation_id=i.id AND f.ready AND NOT f.superseded AND NOT f.removed
+            AND f.field='grade' AND jsonb_typeof(f.value)='string'
             AND (f.value#>>'{}' LIKE '%%,%%' OR f.value#>>'{}' LIKE '%%;%%')),
             i.ordinal LIMIT 8 FOR UPDATE OF i SKIP LOCKED''',(version_id,k.REFERENCE_POLICY)).fetchall()
     for row in rows:
