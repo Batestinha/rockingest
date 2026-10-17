@@ -1,0 +1,183 @@
+"""Value-check reuse cannot substitute for current identity/coverage review."""
+import copy
+import json
+import unittest
+from unittest.mock import patch
+
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import blobs, interpretation as engine, knowledge as k, support_scope as scope
+from rockingest_engine.db import canonical, connect, uid
+from test_interpretation_v2 import sample
+from test_identity_comparisons import IdentityComparisonTests as Helpers
+
+
+def supported_sample():
+    packet, graph = sample()
+    graph['entities'][0]['existingKey'] = 'known-rock'
+    packet['identities'] = [{'key':'known-rock','kind':'boulder','name':'Boulder C',
+        'label':'C','parent_key':None,'citation':{'pageId':'old-page','pageNumber':1}}]
+    packet['anchors'].append({'id':'image','kind':'image','pageId':uid(),'imageSha256':'b'*64})
+    packet['targets'].append('image')
+    graph['features'] = [{'id':'line','anchorId':'image','kind':'route_line','label':'3',
+        'geometry':{'type':'polyline','points':[{'x':.1,'y':.2},{'x':.3,'y':.4}]},
+        'subjectIds':['3'],'relatedFeatures':[],'meaning':'The printed line for problem3.'}]
+    graph['coverage'].append({'anchorId':'image','classification':'represented','claimIds':[],
+        'featureIds':['line'],'reason':'Printed line3.'})
+    return packet, graph
+
+
+class SupportScopeTests(unittest.TestCase):
+    def test_external_parent_name_label_and_citation_changes_keep_local_checks(self):
+        packet, graph = supported_sample()
+        pinned = scope.pin(packet)
+        changed = copy.deepcopy(pinned)
+        changed['identities'][0].update(name='A changed suggestion', label='D', parent_key='other')
+        changed['identities'][0]['citation']['pageNumber'] = 99
+        a, b = k.dependencies(graph, pinned), k.dependencies(graph, changed)
+        for target in ('claim:grade3','feature:line'):
+            self.assertEqual(a[target], b[target], target)
+        for target in ('entity:c','coverage:t1','coverage:image'):
+            self.assertNotEqual(a[target], b[target], target)
+        self.assertEqual(scope.pin(pinned), pinned)
+        self.assertNotIn('independentSupportPolicy', packet)
+
+    def test_legacy_packet_fingerprints_remain_readable(self):
+        packet, graph = supported_sample()
+        changed = copy.deepcopy(packet)
+        changed['identities'][0]['citation']['pageNumber'] = 99
+        self.assertNotEqual(k.dependencies(graph, packet)['claim:grade3'],
+                            k.dependencies(graph, changed)['claim:grade3'])
+
+    def test_local_value_source_and_geometry_edits_still_need_native_checks(self):
+        packet, graph = supported_sample(); packet = scope.pin(packet)
+        before = k.dependencies(graph, packet)
+        changed = copy.deepcopy(graph); changed['claims'][0]['value']='6a'
+        self.assertNotEqual(before['claim:grade3'], k.dependencies(changed, packet)['claim:grade3'])
+        changed = copy.deepcopy(packet); changed['anchors'][0]['text']+=' Changed source qualification.'
+        self.assertNotEqual(before['claim:grade3'], k.dependencies(graph, changed)['claim:grade3'])
+        changed = copy.deepcopy(graph); changed['features'][0]['geometry']['points'][0]['x']=.2
+        self.assertNotEqual(before['feature:line'], k.dependencies(changed, packet)['feature:line'])
+
+    def test_declared_name_parent_and_key_changes_still_need_native_checks(self):
+        packet, graph = supported_sample(); packet=scope.pin(packet)
+        before=k.dependencies(graph, packet)
+        for field,value in [('name','Different physical rock'),('existingKey','another-key')]:
+            changed=copy.deepcopy(graph);changed['entities'][0][field]=value
+            after=k.dependencies(changed,packet)
+            for target in ('claim:grade3','feature:line'):
+                self.assertNotEqual(before[target],after[target],(field,target))
+        changed=copy.deepcopy(graph);changed['entities'][1]['parentId']=None
+        self.assertNotEqual(before['claim:grade3'],k.dependencies(changed,packet)['claim:grade3'])
+
+    def test_map_link_values_still_depend_on_captured_destination(self):
+        packet,graph=supported_sample();packet=scope.pin(packet)
+        graph['claims'][0]['field']='location'
+        packet['anchors'][0]['sourceLinks']=[{'url':'https://example.test/map-a'}]
+        before=k.dependencies(graph,packet)
+        changed=copy.deepcopy(packet);changed['anchors'][0]['sourceLinks'][0]['url']='https://example.test/map-b'
+        self.assertNotEqual(before['claim:grade3'],k.dependencies(graph,changed)['claim:grade3'])
+
+
+class SupportScopePersistenceTests(unittest.TestCase):
+    setUpClass=classmethod(lambda cls: Helpers.setUpClass.__func__(cls))
+    tearDownClass=classmethod(lambda cls: Helpers.tearDownClass.__func__(cls))
+    setUp=Helpers.setUp
+    tearDown=Helpers.tearDown
+    fixture=Helpers.fixture
+    execute=Helpers.execute
+    next_work=Helpers.next_work
+    accepted=Helpers.accepted
+    pair=Helpers.pair
+
+    def legacy(self):
+        with patch.object(scope,'pin',side_effect=lambda p:p):
+            first,second,version,child,graph=self.pair()
+        return second,version,graph
+
+    def frame(self,db,identifier):
+        row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+        graph=engine.graph_for(db,row)
+        before=json.loads(blobs.read(row['evidence_blob']))
+        after=scope.pin(copy.deepcopy(before))
+        self.assertTrue(graph['entities'][0]['existingKey'])
+        key=graph['entities'][0]['existingKey']
+        next(e for e in after['identities'] if e['key']==key)['citation']['pageNumber']=999
+        return row,graph,before,after
+
+    def test_reuses_exact_native_history_without_accepting_identity_or_coverage(self):
+        identifier,version,_=self.legacy()
+        with connect() as db:
+            row,graph,before,after=self.frame(db,identifier)
+            revisions=db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall()
+            old_checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(identifier,)).fetchall()
+            proof=scope.proof_sources(db,row,graph,before,after)
+            self.assertIn('claim:grade3',proof)
+            self.assertFalse(any(t.startswith(('entity:','coverage:')) for t in proof))
+            reused=scope.adopt(db,row,graph,before,after)
+            self.assertEqual(reused,set(proof))
+            deps,checks=engine.check_status(db,row,graph,after)
+            self.assertEqual(checks['claim:grade3'],'accepted')
+            self.assertNotEqual(checks.get('entity:c'),'accepted')
+            self.assertNotEqual(checks.get('coverage:t2'),'accepted')
+            for target,p in proof.items():
+                old=next(c for c in old_checks if c['target']==target and c['dependency_sha256']==p['oldDependency'])
+                new=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s AND target=%s AND dependency_sha256=%s',(identifier,target,p['newDependency'])).fetchone()
+                for field in ('revision_id','work_id','status','evidence'):
+                    self.assertEqual(old[field],new[field],field)
+            self.assertEqual(revisions,db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall())
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',(blobs.put(canonical(after)),identifier))
+            from rockingest_engine.interpretation_publish import reconcile
+            reconcile(db,row)
+            self.assertFalse(db.execute("SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND p.target='claim:grade3' AND f.ready AND NOT f.superseded",(identifier,)).fetchone())
+
+    def test_changed_value_or_original_cannot_inherit_an_earlier_check(self):
+        identifier,_,_=self.legacy()
+        with connect() as db:
+            row,graph,before,after=self.frame(db,identifier)
+            changed=copy.deepcopy(graph);changed['claims'][0]['value']='6a'
+            self.assertNotIn('claim:grade3',scope.proof_sources(db,row,changed,before,after))
+            changed=copy.deepcopy(after);changed['anchors'][0]['text']+=' New qualification.'
+            self.assertNotIn('claim:grade3',scope.proof_sources(db,row,graph,before,changed))
+
+    def test_current_rejection_pending_recheck_and_open_finding_prevent_reuse(self):
+        for block in ('rejected','pending','finding'):
+            identifier,_,_=self.legacy()
+            with connect() as db:
+                row,graph,before,after=self.frame(db,identifier)
+                deps=k.dependencies(graph,before)
+                if block=='finding':
+                    engine.save_findings(db,row,row['revision_id'],[k.finding('claim:grade3','field','pitch_grade_sequence_on_route','Synthetic current source-scope rejection.')],'structural')
+                else:
+                    db.execute('UPDATE interpretation_checks SET status=%s WHERE interpretation_id=%s AND target=%s AND dependency_sha256=%s',(block,identifier,'claim:grade3',deps['claim:grade3']))
+                self.assertNotIn('claim:grade3',scope.adopt(db,row,graph,before,after),block)
+
+    def test_normal_handoff_removes_only_reused_value_targets(self):
+        identifier,_,_=self.legacy()
+        with connect() as db:
+            row,graph,before,after=self.frame(db,identifier)
+            work=engine.work(db,row,'review_interpretation',before,_prepared_handoff=after,
+                targets=['claim:grade3','entity:c','coverage:t2'],findings=[])
+            queued=db.execute('SELECT input FROM units WHERE id=%s',(work,)).fetchone()['input']
+            self.assertNotIn('claim:grade3',queued['targets'])
+            self.assertIn('entity:c',queued['targets'])
+            self.assertIn('coverage:t2',queued['targets'])
+
+    def test_explicit_review_instructions_keep_the_requested_targets(self):
+        identifier,_,_=self.legacy()
+        with connect() as db:
+            row,graph,before,after=self.frame(db,identifier)
+            work=engine.work(db,row,'review_interpretation',before,_prepared_handoff=after,
+                targets=['claim:grade3'],instructions='Explicit independent recheck of this claim.')
+            self.assertIn('claim:grade3',db.execute('SELECT input FROM units WHERE id=%s',(work,)).fetchone()['input']['targets'])
+
+    def test_automatic_upgrade_is_idempotent_and_keeps_paid_request_input(self):
+        identifier,version,_=self.legacy()
+        with connect() as db:
+            row,graph,before,_=self.frame(db,identifier)
+            original=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s ORDER BY ordinal LIMIT 1",(identifier,)).fetchone()
+            scope.refresh(db,version)
+            self.assertEqual(original,db.execute('SELECT * FROM units WHERE id=%s',(original['id'],)).fetchone())
+            first=db.execute('SELECT count(*) n FROM interpretation_checks WHERE interpretation_id=%s',(identifier,)).fetchone()['n']
+            scope.refresh(db,version)
+            self.assertEqual(first,db.execute('SELECT count(*) n FROM interpretation_checks WHERE interpretation_id=%s',(identifier,)).fetchone()['n'])

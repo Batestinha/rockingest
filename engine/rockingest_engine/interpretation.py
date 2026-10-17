@@ -193,6 +193,11 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
         packet=_prepared_handoff if _prepared_handoff is not None else handoff_context(
             db,row,packet,**({'identity_scope':extra['scope']} if extra.get('scope') is not None else {}))
         if packet!=original:
+            from .support_scope import adopt as adopt_source_support
+            reused = adopt_source_support(db,row,graph_for(db,row),original,packet)
+            if (kind=='review_interpretation' and not extra.get('scope')
+                    and not extra.get('instructions') and not extra.get('repairPlan')):
+                extra['targets']=sorted(set(extra.get('targets',[]))-reused)
             from .identity_checks import adopt
             adopt(db,row,graph_for(db,row),original,packet)
         if kind=='review_interpretation' and packet!=original:
@@ -458,7 +463,8 @@ def handoff_context(db, row, packet,identity_scope=None):
     from .source_retrieval import from_identity_images
     obligations=identity_scope if identity_scope is not None else [f['target'] for f in findings(db,row['id']) if f['target'].startswith('entity:')]
     result=from_identity_images(db,row['version_id'],result,graph,obligations)
-    return source_link_evidence(db,row['version_id'],result)
+    from .support_scope import pin as pin_source_support
+    return pin_source_support(source_link_evidence(db,row['version_id'],result))
 
 
 def refresh_pending_handoffs(db, version_id,unit_id=None):
@@ -553,6 +559,8 @@ def prepare(db, version):
     refresh_identity_support(db,version['id'])
     from .feature_context import refresh as refresh_feature_context
     refresh_feature_context(db,version['id'])
+    from .support_scope import refresh as refresh_source_support
+    refresh_source_support(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
     from .identity_comparisons import refresh as compare_identities

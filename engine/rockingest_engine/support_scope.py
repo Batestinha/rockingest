@@ -1,0 +1,129 @@
+"""Reuse native value/geometry checks independently of identity suggestions.
+
+Identity and coverage still require current native checks. This module never
+changes a candidate or decides a source reading: it can only retain a stronger
+accepted native check for the exact same local records and original evidence.
+"""
+import json
+
+from .db import audit, canonical
+
+POLICY = 'independent-source-support-v1'
+
+
+def pin(packet):
+    return packet if packet.get('independentSupportPolicy') == POLICY else {
+        **packet, 'independentSupportPolicy': POLICY}
+
+
+def proof_sources(db, row, graph, before, after):
+    """Return retained native receipts proving the narrower obligations; read-only."""
+    from . import blobs, knowledge as k
+
+    if after.get('independentSupportPolicy') != POLICY or not row.get('revision_id'):
+        return {}
+    prior = k.dependencies(graph, before)
+    current = k.dependencies(graph, after)
+    candidates = {t for t in prior.keys() & current.keys()
+                  if t.startswith(('claim:', 'feature:')) and prior[t] != current[t]}
+    if not candidates:
+        return {}
+    saved = db.execute('''SELECT target,dependency_sha256,status,work_id
+        FROM interpretation_checks WHERE interpretation_id=%s AND target=ANY(%s)''',
+        (row['id'], sorted(candidates))).fetchall()
+    states = {(s['target'], s['dependency_sha256']): s['status'] for s in saved}
+    owners = {(s['target'], s['dependency_sha256']): s['work_id'] for s in saved}
+    # A new finding, rejection or explicitly requested pending recheck wins
+    # over an older acceptance, even when the local source bytes are unchanged.
+    blocked = {f['target'] for f in db.execute('''SELECT target FROM interpretation_findings
+        WHERE interpretation_id=%s AND state='open' ''', (row['id'],)).fetchall()}
+    candidates -= blocked
+    candidates = {t for t in candidates if all(
+        states.get((t, signature)) not in ('pending', 'rejected')
+        for signature in (prior[t], current[t]))}
+    if not candidates:
+        return {}
+    work = db.execute('''SELECT u.id,u.input,u.receipt,count(*) AS covered FROM units u
+        JOIN interpretation_checks c ON c.work_id=u.id
+        WHERE c.interpretation_id=%s AND c.status='accepted' AND c.target=ANY(%s)
+        AND u.kind='review_interpretation' AND u.receipt IS NOT NULL
+        GROUP BY u.id ORDER BY covered DESC,u.ordinal DESC LIMIT 8''',
+        (row['id'], sorted(candidates))).fetchall()
+    proven = {}
+    for source in work:
+        accepted = {check['target'] for check in
+                    source['receipt'].get('assessment', {}).get('checks', [])
+                    if check.get('status') == 'accepted'}
+        packet = json.loads(blobs.read(source['input']['evidenceBlob']))
+        # Recompute both obligations with the CURRENT graph. A saved legacy
+        # hash must match exactly; edits to any supporting record/evidence or
+        # field meaning cannot inherit that earlier check.
+        legacy = k.dependencies(graph, packet)
+        narrowed = k.dependencies(graph, pin(packet))
+        for target in sorted(candidates - proven.keys()):
+            old = legacy.get(target)
+            if (not old or narrowed.get(target) != current[target]
+                    or target not in accepted
+                    or states.get((target, old)) != 'accepted'
+                    or owners.get((target, old)) != source['id']):
+                continue
+            proven[target] = {'oldDependency': old, 'newDependency': current[target],
+                              'nativeWorkId': source['id']}
+    return proven
+
+
+def adopt(db, row, graph, before, after):
+    proven = set()
+    for target, proof in proof_sources(db, row, graph, before, after).items():
+        copied = db.execute('''INSERT INTO interpretation_checks
+            (interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence)
+            SELECT interpretation_id,target,%s,revision_id,work_id,status,evidence
+            FROM interpretation_checks WHERE interpretation_id=%s AND target=%s
+                AND dependency_sha256=%s AND work_id=%s AND status='accepted'
+            ON CONFLICT DO NOTHING''',
+            (proof['newDependency'], row['id'], target, proof['oldDependency'],
+             proof['nativeWorkId'])).rowcount
+        if copied:
+            audit(db, None, 'interpretation.source_support_reused', row['id'], {
+                'policy': POLICY, 'target': target,
+                **{key: str(value) for key,value in proof.items()},
+                'candidateChanged': False, 'nativeResponseChanged': False,
+                'identityAndCoverageChecksReused': False})
+        current = db.execute('''SELECT status FROM interpretation_checks
+            WHERE interpretation_id=%s AND target=%s AND dependency_sha256=%s''',
+            (row['id'], target, proof['newDependency'])).fetchone()
+        if current and current['status'] == 'accepted':
+            proven.add(target)
+    return proven
+
+
+def refresh(db, version_id):
+    """Bounded automatic policy adoption; paid requests keep their exact input."""
+    from . import blobs, interpretation as engine
+    from .interpretation_publish import reconcile
+
+    rows = db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+        AND i.revision_id IS NOT NULL AND i.state<>'excluded'
+        AND NOT EXISTS(SELECT 1 FROM units u JOIN dbos.workflow_status w
+            ON w.workflow_uuid=u.workflow_id WHERE u.input->>'rootId'=i.id::text
+            AND u.receipt IS NULL AND w.status IN ('PENDING','ENQUEUED'))
+        AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id
+            AND a.action='interpretation.source_support_adopted' AND a.details->>'policy'=%s
+            AND a.details->>'revisionId'=i.revision_id::text)
+        ORDER BY NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text
+            AND u.receipt IS NULL AND u.kind='review_interpretation'),i.ordinal
+        LIMIT 8 FOR UPDATE OF i SKIP LOCKED''', (version_id, POLICY)).fetchall()
+    for row in rows:
+        before = json.loads(blobs.read(row['evidence_blob']))
+        after = pin(before)
+        graph = engine.graph_for(db, row)
+        reused = adopt(db, row, graph, before, after)
+        if after != before:
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+                       (blobs.put(canonical(after)), row['id']))
+            reconcile(db, row)
+        audit(db, None, 'interpretation.source_support_adopted', row['id'], {
+            'policy': POLICY, 'revisionId': str(row['revision_id']),
+            'reused': sorted(reused), 'candidateChanged': False,
+            'nativeResponseChanged': False, 'humanApprovalCreated': False})
+    return len(rows)

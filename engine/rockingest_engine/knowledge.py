@@ -656,11 +656,15 @@ def support_dependencies(graph,bundle):
         if not link_sensitive:
             evidence = {key:({field:value for field,value in anchor.items() if field!='sourceLinks'}
                              if anchor else anchor) for key,anchor in evidence.items()}
+        from .support_scope import POLICY as SUPPORT_POLICY
+        independent = (bundle.get('independentSupportPolicy') == SUPPORT_POLICY
+                       and kind in ('claim', 'feature'))
         result[target]=digest({'recipe':RECIPE,'policy':DEPENDENCY_POLICY,'records':selected,
             **({'definitionPolicy':bundle['definitionPolicy']} if 'definitionPolicy' in bundle else {}),
             'evidence':evidence,
-            'existing':{item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
-                        if item and item.get('existingKey')}})
+            'existing':{} if independent else {
+                item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
+                if item and item.get('existingKey')}})
     return result
 
 
