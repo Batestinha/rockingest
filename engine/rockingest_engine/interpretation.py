@@ -38,6 +38,14 @@ Classify each source region by its function, not the page title or the fact that
 A detailed route/problem catalogue row is a climb definition: its number, name, grade, quality,
 rock type, opener, date and other columns are supported climb attributes even without prose or a photo.
 Do not downgrade detailed catalogue rows to overview references or discard their relationships.
+A numbered climb with its own drawn line on an ordinary topo image is also a local definition.
+Include that target image in the climb's definitionEvidence and evidence, even when its name or existingKey
+comes from a detailed catalogue in read-only context; cite that catalogue as well for the supported name.
+The original photo's printed grade is a grade claim on that climb, bound to its own annotation. It is not
+an area climb_reference merely because the climb is already known from another source region.
+A missing definitionEvidence declaration is a candidate binding defect, not proof that the source is an
+overview. Inspect the source and repair that declaration when appropriate. In retained drafts, correct
+any grade-to-reference conversion caused by that missing declaration; retain genuine summary references.
 Claim evidence cites the precise supporting paragraph or image. It need not repeat the paragraph
 identifying the subject. Area access, protection and history remain valid when the area's name comes
 from source context. Standalone climb attributes still require a climb description among the targets.

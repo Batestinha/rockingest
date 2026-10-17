@@ -303,6 +303,31 @@ class KnowledgeTests(unittest.TestCase):
         graph['claims'][0].update(field='grade',value='7a')
         self.assertIn('value_not_in_evidence',{f['code'] for f in k.validate(graph,packet)})
 
+    def test_context_definition_does_not_reclassify_a_numbered_topo_as_an_overview(self):
+        packet,graph=sample();packet['definitionPolicy']=k.DEFINITION_POLICY
+        image={'id':'photo','kind':'image','pageId':uid(),'imageSha256':'b'*64}
+        packet['anchors'].append(image);packet['targets']=['photo']
+        for entity in graph['entities']:
+            entity.update(evidence=['t1','photo'],definitionEvidence=['t1'])
+        graph['claims'][0].update(evidence=['photo'],featureId='entry')
+        graph['features']=[{'id':'entry','anchorId':'photo','kind':'annotation','label':'3 — 6c+',
+            'geometry':{'type':'box','points':[{'x':.1,'y':.1},{'x':.3,'y':.2}]},
+            'subjectIds':['3'],'relatedFeatures':[],'meaning':'Printed numbered climb and grade.'}]
+        graph['coverage']=[{'anchorId':'photo','classification':'represented','claimIds':['grade3'],
+            'featureIds':['entry'],'reason':'The numbered topo identifies this climb and its printed grade.'}]
+        issue=next(f for f in k.validate(graph,packet) if f['code']=='attribute_from_reference')
+        self.assertIn('declared defining target',issue['reason'])
+        self.assertNotIn('This evidence only references',issue['reason'])
+        self.assertIn('numbered topo line',issue['resolution'])
+        # A native declaration of the image's actual role fixes the binding;
+        # the application must not turn this supported grade into a reference.
+        graph['entities'][1]['definitionEvidence'].append('photo')
+        self.assertEqual(k.validate(graph,packet),[])
+        self.assertEqual(graph['claims'][0]['field'],'grade')
+        # A context-only definition remains insufficient, as for an overview.
+        graph['entities'][1]['definitionEvidence']=['t1']
+        self.assertIn('attribute_from_reference',{f['code'] for f in k.validate(graph,packet)})
+
     def test_precise_claim_citations_can_differ_from_the_subject_heading(self):
         packet,graph=sample();packet['definitionPolicy']=k.DEFINITION_POLICY
         packet['anchors'].append({**packet['anchors'][0],'id':'body','text':'6c+'})

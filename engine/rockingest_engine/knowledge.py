@@ -309,8 +309,14 @@ def validate(graph, bundle):
             issues.append(finding(key,'subjectId','unknown_subject','Include the subject declaration.',claim['evidence']))
         elif not supports_definition(subject,set(claim['evidence'])&targets,bundle):
             issues.append(finding(key,'evidence','attribute_from_reference',
-                'This evidence only references the subject. Keep a summary entry, including its printed grade, '
-                'in the area\'s climb_reference value instead of creating standalone climb attributes.',claim['evidence']))
+                'This claim lacks a declared defining target anchor for its subject. This does not establish '
+                'that the source is an overview reference.',claim['evidence'],
+                resolution='Inspect the actual target region. If it defines the climb through its own numbered '
+                'topo line, detailed image, catalogue row or description, cite that target in the subject\'s '
+                'definitionEvidence and evidence, retaining its supported attributes. A definition in read-only '
+                'context does not replace the target\'s own definition. Only when the target is actually a '
+                'summary or mention should its complete entry, including grade and qualifiers, become the '
+                'area\'s climb_reference. Do not relabel a genuine topo grade as a reference to bypass validation.'))
         if not set(claim['evidence'])&targets:
             issues.append(finding(key,'evidence','context_only_attribute','Read-only context does not add extraction targets.',claim['evidence']))
         if claim['field']=='grade' and subject and subject['kind'] not in ('problem','route','pitch'):
