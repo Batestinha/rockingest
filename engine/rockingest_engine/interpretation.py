@@ -42,6 +42,10 @@ originals deferred by the current call's bounded scope. Deferral is a processing
 ambiguity: preserve unfinished findings and supported identities for the remaining scoped steps. Do not
 discard an identity merely because its original is deferred from this call. Judge genuine uncertainty
 from the source after inspecting the relevant original evidence.
+identityImageContext.requiredDeferred lists requested originals that still need a scoped step.
+optionalDeferred lists additional index hints; their deferral alone is not a source omission.
+Never use an unseen hint as proof of an identity match. If a correction needs that original,
+request its exact anchor in a finding or repair step so the next call can supply it.
 Text-derived claims may also cite a context photograph to establish the identity of their subject or
 related entity. Their values still come from the target text. That supporting citation does not require
 or permit creating a feature on the context photograph. Primary-image attributes, including PDF printed
@@ -261,7 +265,11 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
         kind='diagnose_interpretation'
         db.execute("UPDATE interpretation_units SET state='diagnosing',completed_at=NULL WHERE id=%s",(row['id'],))
         extra['instructions']=(extra.get('instructions') or '')+'\nRequested original context images remain outside this call. Replan the current and remaining steps within four context originals per step; primary target images are always supplied separately. Never resolve an image comparison without its original.'
-    if kind in ('repair_interpretation','review_interpretation') and packet.get('identityImageContext',{}).get('deferred') and not extra.get('scope') and not extra.get('repairPlan'):
+    image_context=packet.get('identityImageContext',{})
+    # Optional retrieval hints are not a native request to compare every image.
+    # Retained legacy packets without this classification stay conservative.
+    required_deferred=image_context.get('requiredDeferred',image_context.get('deferred',[]))
+    if kind in ('repair_interpretation','review_interpretation') and required_deferred and not extra.get('scope') and not extra.get('repairPlan'):
         kind='diagnose_interpretation'
         db.execute("UPDATE interpretation_units SET state='diagnosing',completed_at=NULL WHERE id=%s",(row['id'],))
         extra['instructions']=(extra.get('instructions') or '')+'\nGroup the supplied identityImageContext obligations into source-coherent steps. '

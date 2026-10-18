@@ -237,8 +237,8 @@ def from_identity_source(db,version_id,packet,graph,maximum=36000,*,findings=(),
     return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum,requested=requested)
 
 
-def image_references(packet,graph,obligations,findings=(),evidence_scope=None):
-    from .identity_checks import relevant
+def required_image_references(packet,graph,obligations,findings=(),evidence_scope=None):
+    """Actual source citations and requested comparisons, excluding index hints."""
     from .image_sources import record_references
     selected=set(obligations);groups=comparison_references(packet,selected)
     for ref in evidence_scope or ():groups.setdefault(ref,set()).update(selected)
@@ -247,6 +247,13 @@ def image_references(packet,graph,obligations,findings=(),evidence_scope=None):
     for finding in findings:
         if finding['target'] in selected or finding['target']=='graph':
             for ref in finding.get('evidence',[]):groups.setdefault(ref,set()).add(finding['target'])
+    return groups
+
+
+def image_references(packet,graph,obligations,findings=(),evidence_scope=None):
+    from .identity_checks import relevant
+    selected=set(obligations)
+    groups=required_image_references(packet,graph,obligations,findings,evidence_scope)
     for target in selected:
         for candidate in relevant(graph,packet,target).values():
             ref=candidate.get('citation',{}).get('anchorId')
@@ -265,14 +272,16 @@ def identity_images(packet,pool,graph,obligations,findings=(),evidence_scope=Non
     images={a['id']:a for a in pool if a['kind']=='image'}
     images.update({key:a for key,a in known.items() if a['kind']=='image'})
     explicit=comparison_references(packet,obligations)
+    required=set(required_image_references(packet,graph,obligations,findings,evidence_scope))&images.keys()
     groups={ref:set(targets) for ref,targets in image_references(packet,graph,obligations,findings,evidence_scope).items() if ref in images}
     if not groups:
         if evidence_scope is None:return packet
         return {**packet,'identityImageAttachments':[],
             'identityImageContext':{'maximumOriginals':MAX_IDENTITY_IMAGES,'groups':[],
-                'deferred':[],'authority':'original_read_only_identity_context'}}
+                'deferred':[],'requiredDeferred':[],'optionalDeferred':[],
+                'authority':'original_read_only_identity_context'}}
     planned=set(evidence_scope or ())
-    ordered=sorted(groups,key=lambda ref:(ref not in planned,ref not in explicit,ref))
+    ordered=sorted(groups,key=lambda ref:(ref not in planned,ref not in explicit,ref not in required,ref))
     # Multiple source aliases of one original image consume one attachment.
     primary={a.get('originalImageSha256',a.get('imageSha256',a['id']))
              for a in packet['anchors'] if a['kind']=='image' and a['id'] in packet['targets']}
@@ -290,7 +299,9 @@ def identity_images(packet,pool,graph,obligations,findings=(),evidence_scope=Non
         'identityImageAttachments':selected,
         'identityImageContext':{'maximumOriginals':MAX_IDENTITY_IMAGES,
             'groups':[{'anchorId':ref,'targets':sorted(groups[ref]),'attached':ref in selected} for ref in ordered],
-            'deferred':deferred,'authority':'original_read_only_identity_context'}}
+            'deferred':deferred,'requiredDeferred':[ref for ref in deferred if ref in required],
+            'optionalDeferred':[ref for ref in deferred if ref not in required],
+            'authority':'original_read_only_identity_context'}}
 
 
 def from_identity_images(db,version_id,packet,graph,obligations,findings=(),evidence_scope=None):

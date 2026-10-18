@@ -17,6 +17,42 @@ def image(ref,sha):
 
 
 class PlanImageTests(unittest.TestCase):
+    def hinted(self):
+        packet,graph=fixtures.sample();pool=[image('photo'+str(n),str(n)*64) for n in range(5)]
+        packet['identities']=[{'key':'key'+str(n),'kind':'problem','name':'Alicate de Crimpar',
+            'label':'3','parent_key':None,'citation':{'anchorId':a['id']}} for n,a in enumerate(pool)]
+        return packet,graph,pool
+
+    def test_optional_photo_hints_do_not_become_required_comparisons(self):
+        packet,graph,pool=self.hinted()
+        result=source_retrieval.identity_images(packet,pool,graph,['entity:3'])
+        self.assertEqual(result['identityImageContext']['deferred'],['photo4'])
+        self.assertEqual(result['identityImageContext']['optionalDeferred'],['photo4'])
+        self.assertEqual(result['identityImageContext']['requiredDeferred'],[])
+        self.assertEqual(len(image_sources.attached(result)),4)
+        self.assertEqual(result['targets'],packet['targets'])
+
+    def test_actual_record_citations_still_require_all_their_originals(self):
+        packet,graph,pool=self.hinted();graph['entities'][1]['evidence']+=[a['id'] for a in pool]
+        result=source_retrieval.identity_images(packet,pool,graph,['entity:3'])
+        self.assertEqual(result['identityImageContext']['requiredDeferred'],['photo4'])
+        self.assertEqual(result['identityImageContext']['optionalDeferred'],[])
+
+    def test_native_finding_original_precedes_optional_index_hints(self):
+        packet,graph,pool=self.hinted();wanted=image('z-required','z'*64);pool.append(wanted)
+        findings=[{'target':'entity:3','evidence':['z-required']}]
+        result=source_retrieval.identity_images(packet,pool,graph,['entity:3'],findings)
+        self.assertIn('z-required',result['identityImageAttachments'])
+        self.assertEqual(result['identityImageContext']['requiredDeferred'],[])
+        self.assertEqual(len(result['identityImageContext']['optionalDeferred']),2)
+
+    def test_registered_comparison_original_is_required_even_when_not_cited_by_record(self):
+        packet,graph,pool=self.hinted()
+        packet['identityComparisons']={'questions':[{'target':'entity:3',
+            'candidates':[{'key':'key'+str(n),'anchorId':a['id']} for n,a in enumerate(pool)]}]}
+        result=source_retrieval.identity_images(packet,pool,graph,['entity:3'])
+        self.assertEqual(result['identityImageContext']['requiredDeferred'],['photo4'])
+
     def test_requested_original_precedes_optional_hints_for_the_same_entity(self):
         packet,graph=fixtures.sample();pool=[]
         for n in range(6):
@@ -85,6 +121,34 @@ class PlanEvidencePersistenceTests(unittest.TestCase):
     execute=fixtures.InterpretationPersistenceTests.execute
     next_work=fixtures.InterpretationPersistenceTests.next_work
     accepted=fixtures.InterpretationPersistenceTests.accepted
+
+    def test_optional_hints_allow_direct_native_correction_and_independent_review(self):
+        root,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(root);self.execute(str(review['id']),self.accepted(review))
+        _,_,pool=PlanImageTests().hinted()
+        packet['identities']=[{'key':'key'+str(n),'kind':'problem','name':'Alicate de Crimpar',
+            'label':'3','parent_key':None,'citation':{'anchorId':a['id']}} for n,a in enumerate(pool)]
+        hinted=source_retrieval.identity_images(packet,pool,graph,['entity:3'])
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
+            revisions=db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(root,)).fetchall()
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(root,)).fetchall()
+            correction=engine.work(db,row,'repair_interpretation',packet,_prepared_handoff=hinted)
+            self.assertEqual(db.execute('SELECT kind FROM units WHERE id=%s',(correction,)).fetchone()['kind'],'repair_interpretation')
+            independent=engine.work(db,row,'review_interpretation',hinted,_prepared_handoff=hinted,targets=['entity:3'])
+            self.assertEqual(db.execute('SELECT kind FROM units WHERE id=%s',(independent,)).fetchone()['kind'],'review_interpretation')
+            self.assertEqual(revisions,db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(root,)).fetchall())
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(root,)).fetchall())
+
+    def test_five_required_originals_still_require_native_source_grouping(self):
+        root,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(root);self.execute(str(review['id']),self.accepted(review))
+        _,_,pool=PlanImageTests().hinted()
+        hinted=source_retrieval.identity_images(packet,pool,graph,['entity:3'],evidence_scope=[a['id'] for a in pool])
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
+            correction=engine.work(db,row,'repair_interpretation',packet,_prepared_handoff=hinted)
+            self.assertEqual(db.execute('SELECT kind FROM units WHERE id=%s',(correction,)).fetchone()['kind'],'diagnose_interpretation')
 
     def planned(self,repeated_scope=False):
         root,work,packet,graph=self.fixture();original=image('wanted',blobs.put(b'isolated native plan original'))
