@@ -78,6 +78,104 @@ class AccountHealthTests(unittest.TestCase):
         self.assertEqual(account_health.work_retry_delay(['exhausted', 'other'],
             states+[{'key': 'provider:other', 'seconds': 900}]), 900)
 
+    def test_reopening_requires_explicit_capacity_and_every_reported_bucket(self):
+        available = {'ordinaryUsageAllowed': True,
+                     'rateLimits': {'primary': {'usedPercent': 0}}}
+        self.assertTrue(account_health.quota_restored(available))
+        for snapshot in ({}, {'rateLimits': available['rateLimits']},
+                         {**available, 'ordinaryUsageAllowed': False},
+                         {**available, 'rateLimits': {}},
+                         {**available, 'rateLimitsByLimitId': {'other': {'primary': {'usedPercent': 100}}}},
+                         {**available, 'rateLimits': {'primary': {'usedPercent': float('nan')}}},
+                         {**available, 'rateLimits': {'primary': {'usedPercent': True}}},
+                         {**available, 'rateLimits': {'primary': {'usedPercent': 0}, 'spendControlReached': True}},
+                         {**available, 'rateLimits': {'primary': {'usedPercent': 0}, 'rateLimitReachedType': 'weekly'}}):
+            with self.subTest(snapshot=snapshot):
+                self.assertFalse(account_health.quota_restored(snapshot))
+
+    def test_future_cooldown_is_rechecked_without_duplicate_pending_metadata_jobs(self):
+        from rockingest_engine import accounts
+        from rockingest_engine.db import connect, uid
+        from psycopg.types.json import Jsonb
+        with connect() as db:
+            db.execute('SET LOCAL search_path=pg_temp')
+            db.execute('CREATE TEMP TABLE settings(id int,paused boolean,configuration jsonb) ON COMMIT DROP')
+            db.execute('CREATE TEMP TABLE cooldowns(key text,until_at timestamptz,reason text) ON COMMIT DROP')
+            db.execute('CREATE TEMP TABLE account_tasks(connection_id text,kind text,input jsonb,state text,created_at timestamptz) ON COMMIT DROP')
+            account = {'id': uid(), 'provider': 'openai', 'access_type': 'subscription', 'enabled': True,
+                       'credential_file': '/private/fixture', 'capabilities': {'credentialFingerprintSuffix': 'one'}}
+            db.execute('INSERT INTO settings VALUES(1,false,%s)', (Jsonb({'connections': [account]}),))
+            db.execute("INSERT INTO cooldowns VALUES(%s,now()+interval '6 days','subscription_rate_limited')",
+                       ('provider:' + account['id'],))
+            def schedule(db, identifier, kind, body):
+                db.execute("INSERT INTO account_tasks VALUES(%s,%s,%s,'queued',now())", (identifier, kind, Jsonb(body)))
+                return 'metadata-task'
+            with patch.object(accounts, 'task', side_effect=schedule) as enqueue:
+                self.assertEqual(account_health.schedule_quota_refresh(db), ['metadata-task'])
+                self.assertEqual(account_health.schedule_quota_refresh(db), [])
+                db.execute("UPDATE account_tasks SET state='succeeded',created_at=now()-interval '4 minutes'")
+                db.execute("UPDATE cooldowns SET until_at=until_at+interval '1 second'")
+                self.assertEqual(account_health.schedule_quota_refresh(db), [])
+                db.execute("UPDATE account_tasks SET created_at=now()-interval '6 minutes'")
+                self.assertEqual(account_health.schedule_quota_refresh(db), ['metadata-task'])
+                db.execute('UPDATE settings SET paused=true')
+                self.assertEqual(account_health.schedule_quota_refresh(db), [])
+                self.assertEqual(enqueue.call_count, 2)
+            db.rollback()
+
+    def test_restored_capacity_releases_only_native_retry_waits_on_compatible_current_routes(self):
+        from rockingest_engine.db import connect, uid
+        from psycopg.types.json import Jsonb
+        with connect() as db:
+            db.execute('SET LOCAL search_path=pg_temp')
+            db.execute('CREATE TEMP TABLE settings(id int,configuration jsonb) ON COMMIT DROP')
+            db.execute('CREATE TEMP TABLE cooldowns(key text,until_at timestamptz,reason text) ON COMMIT DROP')
+            db.execute('CREATE TEMP TABLE sources(id uuid,retired_at timestamptz) ON COMMIT DROP')
+            db.execute('CREATE TEMP TABLE versions(id uuid,source_id uuid,current boolean) ON COMMIT DROP')
+            db.execute('CREATE TEMP TABLE units(id uuid,version_id uuid,kind text,receipt jsonb,error_code text,workflow_id text,attempt int,ordinal int,retry_at timestamptz) ON COMMIT DROP')
+            account = {'id': uid(), 'provider': 'openai', 'access_type': 'subscription', 'enabled': True,
+                       'credential_file': '/private/fixture', 'capabilities': {'credentialFingerprintSuffix': 'one'}}
+            choice = {'provider': 'openai', 'accessType': 'subscription', 'model': 'fixture'}
+            config = {'connections': [account], 'routing': {'tasks': {'fact_correction': {'primary': choice},
+                       'topo_verification': {'primary': {**choice, 'provider': 'anthropic'}}}}}
+            db.execute('INSERT INTO settings VALUES(1,%s)', (Jsonb(config),))
+            source, current, old = uid(), uid(), uid()
+            db.execute('INSERT INTO sources VALUES(%s,NULL)', (source,))
+            db.execute('INSERT INTO versions VALUES(%s,%s,true),(%s,%s,false)', (current, source, old, source))
+            identifiers = [uid() for _ in range(7)]
+            for ordinal, identifier in enumerate(identifiers):
+                db.execute("""INSERT INTO units VALUES(%s,%s,%s,%s,%s,%s,4,%s,now()+interval '1 hour')""",
+                    (identifier, old if ordinal == 4 else current,
+                     'review_interpretation' if ordinal == 1 else 'repair_interpretation',
+                     Jsonb({'complete': True}) if ordinal == 3 else None,
+                     'processing_error' if ordinal == 2 else 'provider_rate_limited',
+                     'active-paid-work' if ordinal == 5 else f'retry:{identifier}:4', ordinal))
+            until = db.execute("INSERT INTO cooldowns VALUES(%s,now()+interval '6 days','subscription_rate_limited') RETURNING until_at",
+                               ('provider:' + account['id'],)).fetchone()['until_at']
+            revision = db.execute('SELECT xmin::text revision FROM cooldowns').fetchone()['revision']
+            body = {'cooldownUntil': until.isoformat(), 'cooldownRevision': revision, 'credentialFingerprintSuffix': 'one'}
+            snapshot = {'ordinaryUsageAllowed': True, 'rateLimits': {'primary': {'usedPercent': 0}}}
+            account_health.apply_quota_snapshot(db, account, {**body, 'credentialFingerprintSuffix': 'stale'}, snapshot)
+            self.assertEqual(db.execute('SELECT count(*) n FROM cooldowns').fetchone()['n'], 1)
+            account_health.apply_quota_snapshot(db, account, {**body, 'cooldownRevision': '0'}, snapshot)
+            self.assertEqual(db.execute('SELECT count(*) n FROM cooldowns').fetchone()['n'], 1)
+            # A newer native failure cannot be cleared by an older metadata job.
+            db.execute("UPDATE cooldowns SET until_at=until_at+interval '1 minute'")
+            account_health.apply_quota_snapshot(db, account, body, snapshot)
+            self.assertEqual(db.execute('SELECT count(*) n FROM cooldowns').fetchone()['n'], 1)
+            db.execute('UPDATE cooldowns SET until_at=%s', (until,))
+            account_health.apply_quota_snapshot(db, account, body, snapshot)
+            self.assertEqual(db.execute('SELECT count(*) n FROM cooldowns').fetchone()['n'], 0)
+            rows = db.execute('SELECT * FROM units ORDER BY ordinal').fetchall()
+            for ordinal, row in enumerate(rows):
+                self.assertEqual(row['attempt'], 4, 'No fabricated attempt or lost durable attempt')
+                self.assertEqual(row['error_code'], 'processing_error' if ordinal == 2 else 'provider_rate_limited')
+                if ordinal in (0, 6):
+                    self.assertIsNone(row['workflow_id']);self.assertIsNone(row['retry_at'])
+                else:
+                    self.assertIsNotNone(row['workflow_id']);self.assertIsNotNone(row['retry_at'])
+            db.rollback()
+
     def protocol(self, operation):
         quota = {'rateLimits': {'primary': {'usedPercent': 100, 'resetsAt': 2000000000}}}
         responses = [{'id': 1, 'result': {}},
@@ -119,7 +217,7 @@ class AccountHealthTests(unittest.TestCase):
             if 'FROM settings' in sql:
                 return Mock(fetchone=Mock(return_value=row))
             if 'FROM cooldowns' in sql:
-                return Mock(fetchall=Mock(return_value=[{'key': 'provider:fixture', 'until_at': until}]))
+                return Mock(fetchall=Mock(return_value=[{'key': 'provider:fixture', 'until_at': until, 'cooldown_revision': '1'}]))
             return Mock(fetchone=Mock(return_value={'exists': True} if recorded else None))
 
         db = Mock(); db.execute.side_effect = execute

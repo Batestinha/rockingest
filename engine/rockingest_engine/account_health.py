@@ -66,7 +66,7 @@ def work_retry_delay(connection_ids, states):
 
 
 def schedule_quota_refresh(db):
-    """Upgrade legacy short cooldowns using one durable metadata read per event."""
+    """Recheck native quota pauses, including capacity restored before reset."""
     row = db.execute('SELECT paused,configuration FROM settings WHERE id=1').fetchone()
     if not row or row['paused']:
         return []
@@ -74,20 +74,70 @@ def schedule_quota_refresh(db):
         if a['provider'] == 'openai' and a['access_type'] == 'subscription' and a.get('credential_file') and a['enabled']}
     if not accounts:
         return []
-    limits = db.execute("""SELECT key,until_at FROM cooldowns WHERE key=ANY(%s)
-        AND until_at<=now()+interval '60 seconds' AND position('rate_limit' in reason)>0""",
+    limits = db.execute("""SELECT key,until_at,xmin::text AS cooldown_revision FROM cooldowns WHERE key=ANY(%s)
+        AND position('rate_limit' in reason)>0""",
         (['provider:' + identifier for identifier in accounts],)).fetchall()
     scheduled = []
     for limit in limits[:20]:
         identifier = limit['key'].removeprefix('provider:')
         body = {'cooldownUntil': limit['until_at'].isoformat(),
+                'cooldownRevision': limit['cooldown_revision'],
                 'credentialFingerprintSuffix': accounts[identifier]['capabilities'].get('credentialFingerprintSuffix')}
         exists = db.execute("""SELECT 1 FROM account_tasks WHERE connection_id=%s AND kind='quota'
-            AND input @> %s LIMIT 1""", (identifier, Jsonb(body))).fetchone()
+            AND input @> %s AND (state IN ('queued','running')
+                OR created_at>now()-interval '5 minutes') LIMIT 1""",
+            (identifier, Jsonb({'credentialFingerprintSuffix': body['credentialFingerprintSuffix']}))).fetchone()
         if not exists:
             from .accounts import task
             scheduled.append(task(db, identifier, 'quota', body))
     return scheduled
+
+
+def quota_restored(snapshot):
+    """Only explicit native availability plus valid, unexhausted quota can reopen."""
+    if not isinstance(snapshot, dict) or snapshot.get('ordinaryUsageAllowed') is not True:
+        return False
+    buckets = snapshot.get('rateLimitsByLimitId')
+    buckets = list(buckets.values()) if isinstance(buckets, dict) else []
+    if isinstance(snapshot.get('rateLimits'), dict):
+        buckets.append(snapshot['rateLimits'])
+    if not buckets:
+        return False
+    for bucket in buckets:
+        if not isinstance(bucket, dict) or bucket.get('spendControlReached') or bucket.get('rateLimitReachedType'):
+            return False
+        windows = [bucket.get(name) for name in ('primary', 'secondary') if bucket.get(name) is not None]
+        if not windows:
+            return False
+        for window in windows:
+            used = window.get('usedPercent') if isinstance(window, dict) else None
+            if type(used) not in (int, float) or not math.isfinite(used) or not 0 <= used < 100:
+                return False
+    return True
+
+
+def release_quota_waits(db, account):
+    """Restore normal arbitration; old delayed retries become harmless no-ops."""
+    from .provider import configured_accounts
+    row = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+    routes = row['configuration']['routing']['tasks']
+    tasks = {'understand': 'topo_extraction', 'review_interpretation': 'topo_verification',
+             'repair_interpretation': 'fact_correction', 'diagnose_interpretation': 'fact_correction',
+             'format_interpretation': 'fact_correction'}
+    kinds = [kind for kind, task in tasks.items() if task in routes and any(
+        a['id'] == account['id'] for choice in [routes[task]['primary'], *routes[task].get('fallbacks', [])]
+        if choice for a in configured_accounts(row['configuration'], choice))]
+    if not kinds:
+        return []
+    return db.execute("""WITH waiting AS (
+        SELECT u.id FROM units u JOIN versions v ON v.id=u.version_id
+        JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+        AND u.kind=ANY(%s) AND u.receipt IS NULL
+        AND u.error_code IN ('provider_rate_limited','subscription_rate_limited')
+        AND u.workflow_id='retry:'||u.id::text||':'||u.attempt::text
+        ORDER BY u.ordinal FOR UPDATE OF u SKIP LOCKED)
+        UPDATE units u SET workflow_id=NULL,retry_at=NULL FROM waiting w
+        WHERE u.id=w.id RETURNING u.id""", (kinds,)).fetchall()
 
 
 def apply_quota_snapshot(db, account, body, snapshot):
@@ -99,6 +149,12 @@ def apply_quota_snapshot(db, account, body, snapshot):
         db.execute("""UPDATE cooldowns SET until_at=greatest(until_at,now()+make_interval(secs=>%s))
             WHERE key=%s AND until_at=%s::timestamptz AND position('rate_limit' in reason)>0""",
             (delay, 'provider:' + account['id'], body['cooldownUntil']))
+    elif body.get('cooldownRevision') and quota_restored(snapshot):
+        cleared = db.execute("""DELETE FROM cooldowns WHERE key=%s AND until_at=%s::timestamptz
+            AND xmin::text=%s AND position('rate_limit' in reason)>0 RETURNING key""",
+            ('provider:' + account['id'], body['cooldownUntil'], body['cooldownRevision'])).fetchone()
+        if cleared:
+            release_quota_waits(db, account)
 
 
 def record_success(db, connection_id):
