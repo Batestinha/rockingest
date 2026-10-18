@@ -132,6 +132,35 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertEqual(credential_account('anthropic',{'claudeAiOauth':{'accountUuid':'a','accessToken':'changed'}}),'a')
         self.assertEqual(credential_account('anthropic',{'accountUuid':'a','claudeAiOauth':{'refreshToken':'rotated'}}),'a')
 
+    def test_claude_subscription_prepares_its_home_before_the_child_owns_it(self):
+        import types
+        from climbing_ingest_worker import agent_runtime,codex_environment
+        events=[]
+        def chown(path,uid,gid,**reclaim):
+            if reclaim:return  # the disposable tree's own cleanup
+            path=Path(path)
+            events.append((path.name,sorted(p.name for p in path.iterdir()) if path.is_dir() else None))
+        class Finished:
+            returncode=0
+            def poll(self):return 0
+        child=types.SimpleNamespace(uid=62010,gid=62010,environment={})
+        reply=json.dumps({'structured_output':{'ok':True},'modelUsage':{'claude-opus-5-5':{}}})
+        with TemporaryDirectory() as temp, \
+                patch.object(codex_environment,'codex_child_process_config',return_value=child), \
+                patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
+                patch.object(codex_environment,'require_child_uid_reaped'), \
+                patch.object(agent_runtime,'load_credential',return_value={'accountUuid':'a','claudeAiOauth':{'refreshToken':'r'}}), \
+                patch.object(agent_runtime.os,'chown',side_effect=chown), \
+                patch.object(agent_runtime.subprocess,'Popen',return_value=Finished()) as popen, \
+                patch.object(agent_runtime,'bounded_communicate',return_value=(reply,'')):
+            request=AgentRequest('test','prompt','job',Path(temp),output_schema={'type':'object'})
+            text,_=agent_runtime.subscription({'provider':'anthropic','access_type':'subscription','credential_file':'unused','capabilities':{}},'claude-opus-5-5',request,None)
+        self.assertEqual(json.loads(text),{'ok':True})
+        # The controller lacks DAC override: every client file exists before
+        # the home directory is handed to the child, and that happens last.
+        self.assertEqual(events[-1],('home',['.claude','.claude.json']))
+        self.assertNotIn('--bare',popen.call_args.args[0])
+
     def test_pipe_drain_handles_output_before_stdin_is_consumed(self):
         script="import sys;sys.stdout.write('x'*200000);sys.stdout.flush();data=sys.stdin.read();sys.stderr.write(str(len(data)))"
         process=subprocess.Popen([sys.executable,'-c',script],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)

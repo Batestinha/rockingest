@@ -449,7 +449,6 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
         directory.chmod(0o711)
         home = directory / "home"
         home.mkdir(mode=0o700)
-        os.chown(home, child.uid, child.gid)
         env = {**child.environment, "HOME": str(home), "NO_BROWSER": "true",
                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1","DISABLE_AUTOUPDATER":"1",
                "GEMINI_TELEMETRY_ENABLED":"false","GEMINI_TELEMETRY_LOG_PROMPTS":"false"}
@@ -519,6 +518,9 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
         cache_file.chmod(0o600)
         os.chown(cache, child.uid, child.gid)
         os.chown(cache_file, child.uid, child.gid)
+        # Hand the home over last: the controller cannot write into a
+        # child-owned directory without DAC override, only read it.
+        os.chown(home, child.uid, child.gid)
         process = None
         try:
             process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
