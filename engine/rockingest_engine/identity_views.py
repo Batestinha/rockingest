@@ -1,7 +1,93 @@
 """Keep a consumer's own publication out of its independent identity hints."""
 import json
+import re
 
 from . import blobs
+
+
+def pending_definitions(db,row,packet,current,graph,active,*,maximum=8192):
+    """Supply current source-defined comparison candidates during peer repair.
+
+    Publication readiness is not a technical ID registry. A withheld catalogue
+    can still define a registered candidate named by a native identity finding.
+    Its CURRENT graph and primary originals, never an old display projection,
+    supply the fallible reading. At most 8 KiB is added to the established
+    context, preserving existing explicit references even when their ordinary
+    retrieval budget is full. This function accepts nothing and writes nothing.
+    """
+    from . import knowledge as k
+    from .db import canonical
+    from .interpretation import graph_for
+    from .interpretation_publish import projected_identities
+    from .semantics import normalize
+
+    wanted={e['existingKey'] for e in graph['entities'] if e.get('existingKey')}
+    wanted.update(c['key'] for q in packet.get('identityComparisons',{}).get('questions',[]) for c in q['candidates'])
+    names={};preferred={};subjects={e['id']:e for e in graph['entities']}
+    for finding in active:
+        if finding.get('code')!='identity':continue
+        mentioned={value.lower() for value in re.findall(
+            r'\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b',
+            finding.get('reason','')+' '+finding.get('resolution',''))}
+        wanted.update(mentioned)
+        subject=subjects.get(finding.get('target','').removeprefix('entity:'))
+        for key in mentioned:
+            if subject and subject['name']:names.setdefault(key,set()).add(normalize(subject['name']).casefold())
+            preferred.setdefault(key,set()).update(finding.get('evidence',[]))
+    wanted=sorted(wanted-current.keys())[:64]
+    if not wanted:return current,{}
+    records=db.execute('SELECT key,citation FROM entities WHERE version_id=%s AND key=ANY(%s)',
+                       (row['version_id'],wanted)).fetchall()
+    registered={r['key'] for r in records}
+    if not registered:return current,{}
+    # A checked entity can be indexed before its image coverage allows any
+    # fact publication. Its original anchor (and native finding evidence)
+    # locates the defining unit in that case. These are lookup hints only;
+    # the current foreign graph must still project the exact requested key.
+    refs={r['citation'].get('locator',{}).get('anchorId',r['citation'].get('anchorId')) for r in records}
+    refs.update(ref for f in active if f.get('code')=='identity' for ref in f.get('evidence',[]))
+    refs=sorted(refs-{None})[:64]
+    owners=db.execute('''WITH owners AS MATERIALIZED (
+        SELECT p.interpretation_id FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+            WHERE f.version_id=%s AND f.subject_key=ANY(%s) AND NOT f.removed AND p.target LIKE 'entity:%%'
+        UNION SELECT a.interpretation_id FROM evidence_anchors a WHERE a.id=ANY(%s))
+        SELECT i.* FROM owners o JOIN interpretation_units i ON i.id=o.interpretation_id
+        JOIN versions v ON v.id=i.version_id
+        WHERE i.version_id=%s AND v.current AND i.id<>%s AND i.state<>'excluded'
+        AND i.revision_id IS NOT NULL ORDER BY i.ordinal,i.id LIMIT 32''',
+        (row['version_id'],sorted(registered),refs,row['version_id'],row['id'])).fetchall()
+    result=dict(current);origins={};cost=0;numbers={};candidates={}
+    for owner in owners:
+        source=json.loads(blobs.read(owner['evidence_blob']));draft=graph_for(db,owner)
+        projections=projected_identities(owner,draft,source);anchors={a['id']:a for a in source['anchors']}
+        for entity in draft['entities']:
+            projection=projections.get(entity['id'])
+            if not projection or projection['key'] not in registered-result.keys():continue
+            local=[ref for ref in k.definition_evidence(entity,source) if ref in source['targets'] and ref in anchors]
+            if not local:continue
+            anchor=anchors[local[0]];page=anchor['pageId']
+            if page not in numbers:
+                original=db.execute('SELECT number FROM pages WHERE id=%s AND version_id=%s',
+                                    (page,row['version_id'])).fetchone()
+                if not original:continue
+                numbers[page]=original['number']
+            key=projection['key']
+            hint={'key':key,'kind':entity['kind'],
+                'name':entity['name'] or (entity['kind'].title()+' '+entity['label'] if entity['label'] else 'Unnamed '+entity['kind']),
+                'label':entity['label'],'parent_key':projection['parentKey'],
+                'citation':{'pageId':page,'pageNumber':numbers[page],'anchorId':anchor['id'],
+                    **{field:anchor[field] for field in ('sourceBlock','sourcePart') if anchor.get(field) is not None}}}
+            # Matching a native finding's subject name and original anchor
+            # ranks retrieval; it never proves that two climbs are the same.
+            rank=(normalize(entity['name']).casefold() not in names.get(key,set()),
+                  anchor['id'] not in preferred.get(key,set()),owner['ordinal'],str(owner['id']))
+            if key not in candidates or rank<candidates[key][0]:
+                candidates[key]=(rank,hint,{'interpretationId':str(owner['id']),'anchorId':anchor['id']})
+    for key,(rank,hint,origin) in sorted(candidates.items(),key=lambda item:(item[1][0][:2],item[0])):
+        size=len(canonical(hint))
+        if cost+size>maximum:continue
+        result[key]=hint;cost+=size;origins[key]=origin
+    return result,origins
 
 
 def independent(db, row, packet, current, keys):

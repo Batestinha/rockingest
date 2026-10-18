@@ -101,6 +101,10 @@ when the source prints no identifier. Source captions and other context determin
 the word "boulder" in a page or section heading alone does not prove that every row belongs to one rock.
 Use existingKey only when the source proves the same identity, never merely because an earlier agent
 accepted it. Source identity context and reused drafts are fallible candidates, not ground truth.
+pendingIdentityContext identifies registered technical keys whose defining source interpretation is
+still under repair. These are unverified current source readings, not published or accepted facts.
+Inspect their exact original citations before deciding identity reuse. Their presence does not establish
+a match, name, kind or physical parent; their source still needs its own independent verification.
 Retain a known key for the same physical subject when correcting its earlier kind or parent. Identity
 reuse does not freeze those attributes; every corrected relationship receives an independent check.
 Match numbered image features to accompanying catalogue records when the original source establishes
@@ -515,12 +519,17 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     if needed:
         retained=resolve_existing_references(db,row['version_id'],{**packet,'identities':list(current.values())},graph,extra_keys=needed)
         current=independent_views(db,row,packet,{i['key']:i for i in retained['identities']},projected&independent)
+    from .identity_views import pending_definitions
+    current,pending_origins=pending_definitions(db,row,packet,current,graph,findings(db,row['id']))
     selected=[current[key] for key in sorted(current)]
     from .fact_revisions import source_history
     history=source_history(db,row['version_id']) if 'sourceIdentities' not in packet else {}
     result={**packet,**history,'identities':selected,'identityContextPolicy':IDENTITY_HANDOFF_POLICY,
             'identityCitationPolicy':IDENTITY_CITATION_POLICY,
             'identityContextSha256':digest({'identities':selected,'citationPolicy':IDENTITY_CITATION_POLICY})}
+    result.pop('pendingIdentityContext',None)
+    if pending_origins:result['pendingIdentityContext']={
+        'authority':'unverified_current_source_candidates','sources':pending_origins}
     from .source_retrieval import from_identity_source,from_legend_source
     result=from_legend_source(db,row['version_id'],result,graph=graph,
                        maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
@@ -739,7 +748,7 @@ locators saves context without summarizing or dropping source evidence.
     result={key:packet[key] for key in ('recipe','sourceKey','title','path','role','language','targets',
         'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext',
         'identityComparisons','claimFieldMeanings','legendMeaningPolicy','legendSourceContext',
-        'legendContextDeferred') if key in packet}
+        'legendContextDeferred','pendingIdentityContext') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}
                        for a in packet['anchors']]
     for anchor in result['anchors']:
