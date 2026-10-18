@@ -179,6 +179,74 @@ class PlanEvidencePersistenceTests(unittest.TestCase):
         with connect() as db:db.execute('UPDATE units SET input=%s WHERE id=%s',(Jsonb(data),work['id']))
         return {**work,'input':data}
 
+    def test_plan_without_findings_runs_required_native_reviews_without_empty_patches(self):
+        root,work,steps,original=self.planned()
+        with connect() as db:
+            revisions=db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(root,)).fetchall()
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(root,)).fetchall()
+            changed=engine.refresh_pending_handoffs(db,work['version_id'],unit_id=work['id'])
+            inspection=db.execute('SELECT * FROM units WHERE id=%s',(changed[str(work['id'])],)).fetchone()
+            self.assertEqual(inspection['kind'],'review_interpretation')
+            self.assertEqual(inspection['input']['scope'],steps[0]['targets'])
+            self.assertEqual(inspection['input']['evidenceScope'],steps[0]['evidence'])
+            self.assertEqual(inspection['input']['repairPlan'],steps[1:])
+            self.assertIn(steps[0]['instructions'],inspection['input']['instructions'])
+            self.assertEqual(db.execute('SELECT input FROM units WHERE id=%s',(work['id'],)).fetchone()['input'],work['input'])
+            self.assertEqual(revisions,db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(root,)).fetchall())
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(root,)).fetchall())
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(root,)).fetchone()['state'],'verifying')
+        self.assertIn(original,image_sources.attached(json.loads(blobs.read(inspection['input']['evidenceBlob']))))
+        self.execute(str(inspection['id']),self.accepted(inspection))
+        following=self.next_work(root)
+        with connect() as db:
+            changed=engine.refresh_pending_handoffs(db,following['version_id'],unit_id=following['id'])
+            final=db.execute('SELECT * FROM units WHERE id=%s',(changed[str(following['id'])],)).fetchone()
+        self.assertEqual(final['kind'],'review_interpretation')
+        self.assertEqual(final['input']['evidenceScope'],steps[1]['evidence'])
+        self.execute(str(final['id']),self.accepted(final))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(root,)).fetchone()['state'],'complete')
+            self.assertEqual(revisions,db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(root,)).fetchall())
+        self.assertIsNone(self.next_work(root))
+
+    def test_existing_findings_preserve_the_native_correction_step(self):
+        root,work,_,_=self.planned()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
+            engine.save_findings(db,row,row['revision_id'],[k.finding('entity:3','record','identity',
+                'The changed original requires an actual candidate correction.',['wanted'])],'semantic')
+            changed=engine.refresh_pending_handoffs(db,work['version_id'],unit_id=work['id'])
+            current=db.execute('SELECT * FROM units WHERE id=%s',(changed.get(str(work['id']),work['id']),)).fetchone()
+            self.assertEqual(current['kind'],'repair_interpretation')
+
+    def test_inspection_rejection_withholds_the_affected_facts_and_keeps_its_finding(self):
+        root,work,_,_=self.planned()
+        with connect() as db:
+            changed=engine.refresh_pending_handoffs(db,work['version_id'],unit_id=work['id'])
+            inspection=db.execute('SELECT * FROM units WHERE id=%s',(changed[str(work['id'])],)).fetchone()
+        assessment=self.accepted(inspection)
+        for check in assessment['checks']:
+            if check['target']=='entity:3':check['status']='rejected'
+        assessment['findings']=[{'target':'entity:3','property':'record','code':'identity',
+            'reason':'The newly inspected original disproves this binding.','evidence':['t1','wanted'],
+            'resolution':'Correct the source identity and preserve the original values.'}]
+        self.execute(str(inspection['id']),assessment)
+        with connect() as db:
+            self.assertTrue(engine.findings(db,root))
+            self.assertFalse(db.execute("SELECT 1 FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND f.subject_kind='problem' AND f.ready AND NOT f.superseded",(root,)).fetchone())
+            self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(root,)).fetchone()['state'],'complete')
+
+    def test_missing_requested_original_still_routes_inspection_to_diagnosis(self):
+        root,work,_,_=self.planned()
+        packet=json.loads(blobs.read(work['input']['evidenceBlob']))
+        packet['identityImageAttachments']=[]
+        with connect() as db,patch.object(engine,'handoff_context',return_value=packet):
+            changed=engine.refresh_pending_handoffs(db,work['version_id'],unit_id=work['id'])
+            current=db.execute('SELECT * FROM units WHERE id=%s',(changed[str(work['id'])],)).fetchone()
+            self.assertEqual(current['kind'],'diagnose_interpretation')
+            self.assertEqual(current['input']['evidenceScope'],work['input']['evidenceScope'])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(root,)).fetchone()['state'],'diagnosing')
+
     def test_native_step_original_reaches_correction_and_real_independent_review(self):
         root,work,steps,original=self.planned()
         self.assertEqual(work['input']['evidenceScope'],steps[0]['evidence'])

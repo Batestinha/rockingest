@@ -573,6 +573,16 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     return pin_source_support(source_link_evidence(db,row['version_id'],result))
 
 
+def planned_verification_targets(db,unit,row,graph,packet,evidence_scope):
+    """An unstarted native plan can need inspection without a candidate patch."""
+    data=unit['input']
+    if (unit['kind']!='repair_interpretation' or not data.get('scope')
+            or not isinstance(data.get('repairPlan'),list) or evidence_scope is None
+            or data.get('feedbackId') or findings(db,row['id']) or k.validate(graph,packet)):
+        return []
+    return sorted(set(data['scope'])&set(k.dependencies(graph,packet)))
+
+
 def refresh_pending_handoffs(db, version_id,unit_id=None):
     """Replace stale unstarted work with a fresh immutable input and receipt.
 
@@ -601,13 +611,32 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         mechanical=k.validate(graph,refreshed) if mechanical_review(unit) else []
         from .comparison_corrections import eligible as correction_first,start as start_comparison_correction
         convert=correction_first(unit,refreshed,graph,findings(db,row['id']))
-        if refreshed==packet and not convert and not mechanical and not restored:continue
+        inspect=planned_verification_targets(db,unit,row,graph,refreshed,evidence_scope)
+        if refreshed==packet and not convert and not mechanical and not restored and not inspect:continue
         extra={key:value for key,value in unit['input'].items() if key not in
                ('recipe','interpretationId','rootId','evidenceBlob','revisionId','strategy')}
         if evidence_scope is not None:extra['evidenceScope']=evidence_scope
         extra['handoffFrom']=str(unit['id'])
         if mechanical:replacement=repair_before_review(db,row,refreshed,graph,mechanical,unit)
         elif convert:replacement=start_comparison_correction(db,row,packet,graph,prepared=refreshed,previous=unit)
+        elif inspect:
+            extra.update(targets=inspect,findings=[],
+                planInspectionPolicy='native-plan-inspection-without-repair-findings-v1',
+                instructions='This retained native plan step has no current repair findings and '
+                    'the candidate passes structural validation. Independently verify the existing '
+                    'candidate against every requested original. Reject actual defects with concrete '
+                    'findings; no candidate rewrite is required merely for unchecked work. '
+                    'The native step instructions and all remaining steps are retained below.\n'+
+                    (extra.get('instructions') or ''))
+            replacement=work(db,row,'review_interpretation',packet,_prepared_handoff=refreshed,**extra)
+            db.execute("""UPDATE interpretation_units SET state=CASE WHEN EXISTS(
+                SELECT 1 FROM units WHERE id=%s AND kind='diagnose_interpretation')
+                THEN 'diagnosing' ELSE 'verifying' END,completed_at=NULL WHERE id=%s""",
+                (replacement,row['id']))
+            audit(db,None,'interpretation.planned_verification_admitted',row['id'],{
+                'previousWorkId':str(unit['id']),'workId':str(replacement),'targets':inspect,
+                'evidenceScope':evidence_scope,'remainingPlanPreserved':True,
+                'candidateChanged':False,'nativeChecksAuthored':False})
         else:replacement=work(db,row,unit['kind'],packet,_prepared_handoff=refreshed,**extra)
         replacements[str(unit['id'])]=str(replacement)
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
