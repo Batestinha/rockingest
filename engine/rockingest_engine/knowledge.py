@@ -482,6 +482,8 @@ def validate(graph, bundle):
                 'Expose the unreadable/conflicting reading as an explicit uncertain claim for human review.',[coverage['anchorId']]))
     for missing in sorted(targets-set(index['coverage'])):
         issues.append(finding('coverage:'+missing,'classification','missing_coverage','Account for this source evidence.',[missing]))
+    from .local_number_identities import issues as local_number_issues
+    issues.extend(local_number_issues(graph,bundle))
     return issues
 
 

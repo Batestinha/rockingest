@@ -125,6 +125,10 @@ when the source prints no identifier. Source captions and other context determin
 the word "boulder" in a page or section heading alone does not prove that every row belongs to one rock.
 Use existingKey only when the source proves the same identity, never merely because an earlier agent
 accepted it. Source identity context and reused drafts are fallible candidates, not ground truth.
+retiredAreaNumberIdentityKeys identifies obsolete technical keys which accidentally combined local
+numbers from different source records under a broad area. Do not reuse those keys. Compare the exact
+current source definitions and source-scoped candidates; select a supported non-retired existingKey,
+or retain existingKey null when no match is established. Retirement does not assert physical distinction.
 pendingIdentityContext identifies registered technical keys whose defining source interpretation is
 still under repair. These are unverified current source readings, not published or accepted facts.
 Inspect their exact original citations before deciding identity reuse. Their presence does not establish
@@ -492,6 +496,8 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     """
     from .claim_meanings import pin
     packet=pin(packet)
+    from .local_number_identities import pin as pin_number_scope
+    packet=pin_number_scope(db,row['version_id'],packet)
     from .identity_comparisons import pin_bindings,inherit_questions
     packet=pin_bindings(inherit_questions(db,row,packet))
     from .source_links import enrich as source_link_evidence
@@ -698,6 +704,8 @@ def activate(db, row):
 def prepare(db, version):
     if not evidence.prepare(db,version): return False
     apply_feedback(db,version['id'])
+    from .local_number_identities import refresh as refresh_number_scope
+    refresh_number_scope(db,version['id'])
     from .image_variants import refresh as refresh_image_variants
     refresh_image_variants(db,version['id'])
     from .resolution_checks import refresh as refresh_resolution_checks
@@ -812,6 +820,7 @@ locators saves context without summarizing or dropping source evidence.
 """
     result={key:packet[key] for key in ('recipe','sourceKey','title','path','role','language','targets',
         'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext',
+        'localNumberIdentityPolicy','retiredAreaNumberIdentityKeys',
         'identityComparisons','claimFieldMeanings','legendMeaningPolicy','legendSourceContext',
         'legendContextDeferred','pendingIdentityContext') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}

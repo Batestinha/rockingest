@@ -9,9 +9,10 @@ from .db import digest, stable_id, audit
 from . import fact_revisions, spatial
 
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
+AREA_NUMBER_RECIPE = 'source-scoped-area-numbered-climbs-v1'
 PUBLICATION_RECIPE = 'source-block-presentation-v4'
 PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v1'
-SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v1'
+SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v2'
 READINESS_POLICY = 'current-native-dependencies-v3'
 
 
@@ -27,7 +28,17 @@ def entity_key(version_id, interpretation_id, item, path):
         # parent is unknown. Only an independently checked existingKey can
         # join such records across source sections or interpretation units.
         return stable_id(version_id, IDENTITY_RECIPE, interpretation_id, item['id'])
+    if area_number(item,path):
+        # "Route 1" under a broad area is a local source number. Separate
+        # photographs do not establish the same climb by that number alone.
+        return stable_id(version_id, AREA_NUMBER_RECIPE, interpretation_id, item['id'])
     return stable_id(version_id, 'entity', *path)
+
+
+def area_number(item,path):
+    return (item['kind'] in ('problem','route','pitch') and bool(item['label'])
+            and (not item['name'].strip() or k.placeholder(item['name']))
+            and len(path)>1 and path[-2].startswith(('area:','place:')))
 
 
 def projected_identities(row,graph,packet):
@@ -53,7 +64,7 @@ def projected_identities(row,graph,packet):
         if item['kind']=='boulder' and not item['label']:token=re.sub(r'^boulder\s+','',token)
         path=[*(parent['path'] if parent else []),item['kind']+':'+token]
         key=entity_key(row['version_id'],row['id'],item,path)
-        if unparented_climb(item):path.insert(0,'source-record:'+key)
+        if unparented_climb(item) or area_number(item,path):path.insert(0,'source-record:'+key)
         result[ref]={'key':key,'parentKey':parent['key'] if parent else None,'path':path}
         resolving.remove(ref);return result[ref]
     for ref in index:resolve(ref)
