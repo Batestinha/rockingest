@@ -298,8 +298,9 @@ def refresh_identity_citations(db, version_id):
                'targets':targets,'candidateChanged':False,'nativeChecksChanged':False})
 
 
-def identities(db, version_id, packet):
+def identities(db, version_id, packet, *, priority_anchors=()):
     """Source-grounded identity retrieval, pinned before a request is enqueued."""
+    priority_anchors=set(priority_anchors)
     pages={a['pageId'] for a in packet['anchors']}
     texts=' '.join(a.get('text','') for a in packet['anchors']).casefold()
     target_pages={a['pageId'] for a in packet['anchors'] if a['id'] in packet['targets']}
@@ -324,10 +325,12 @@ def identities(db, version_id, packet):
             seen.add(key);supported.add(key);key=by_key[key]['parent_key']
     rows=[r for r in rows if r['key'] in supported]
     selected=[];cost=0;included=set();by_key={r['key']:r for r in rows}
-    priority=lambda item:(item['citation']['pageId'] not in target_pages,
+    priority=lambda item:(item['citation'].get('locator',{}).get('anchorId',item['citation'].get('anchorId')) not in priority_anchors,
+        item['citation']['pageId'] not in target_pages,
         not(item['name'] and item['name'].casefold() in target_text),len(item['path']),item['key'])
     for item in sorted(rows,key=priority):
-        if item['citation']['pageId'] not in pages and not(item['name'] and item['name'].casefold() in texts): continue
+        anchor=item['citation'].get('locator',{}).get('anchorId',item['citation'].get('anchorId'))
+        if anchor not in priority_anchors and item['citation']['pageId'] not in pages and not(item['name'] and item['name'].casefold() in texts): continue
         chain=[];current=item;seen=set()
         while current and current['key'] not in seen and current['key'] not in included:
             seen.add(current['key']);chain.append(compact_identity(current));current=by_key.get(current['parent_key'])
@@ -425,7 +428,13 @@ def handoff_context(db, row, packet,identity_scope=None):
     packet=pin_bindings(inherit_questions(db,row,packet))
     from .source_links import enrich as source_link_evidence
     packet=source_link_evidence(db,row['version_id'],packet)
-    current={i['key']:i for i in identities(db,row['version_id'],packet)}
+    graph=graph_for(db,row)
+    # A page can contain hundreds of names. Keep the exact original entries
+    # already cited by this candidate or its native findings ahead of broad
+    # page/name matches, within the same bounded context budget.
+    cited={ref for e in graph['entities'] for ref in [*e['evidence'],*e.get('definitionEvidence',[])]}
+    cited.update(ref for f in findings(db,row['id']) for ref in f.get('evidence',[]))
+    current={i['key']:i for i in identities(db,row['version_id'],packet,priority_anchors=cited)}
     own_only={r['key'] for r in db.execute('''SELECT DISTINCT f.subject_key AS key
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         WHERE p.interpretation_id=%s AND NOT f.superseded AND NOT f.removed
@@ -436,7 +445,6 @@ def handoff_context(db, row, packet,identity_scope=None):
     # A reference-only subject can have a retrieval index without a defining
     # name fact of its own. It is still this graph's projection, not new
     # independent identity evidence discovered after publication.
-    graph=graph_for(db,row)
     from .interpretation_publish import projected_identities
     projected={item['key'] for item in projected_identities(row,graph,packet).values()}
     independent={r['key'] for r in db.execute('''
