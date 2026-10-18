@@ -166,6 +166,60 @@ class IdentityComparisonTests(unittest.TestCase):
         self.finish_reviews(second)
         return second,version
 
+    def test_native_source_ambiguity_can_finish_without_forcing_merge_or_physical_distinction(self):
+        first,second,version,_,graph=self.pair()
+        with connect() as db:self.assertEqual(comparisons.refresh(db,version),1)
+        review=self.next_work(second);assessment=self.accepted(review)
+        for check in assessment['checks']:
+            if check['target']=='entity:3':check['status']='rejected'
+        assessment['findings']=[{'target':'entity:3','property':'record','code':'identity',
+            'reason':'The available originals do not establish whether these documentary entries depict the same physical line.',
+            'evidence':['t1','t2'],'resolution':'Retain both readings and represent their unresolved correspondence explicitly.'}]
+        self.execute(str(review['id']),assessment);repair=self.next_work(second)
+        self.assertEqual(repair['kind'],'repair_interpretation')
+        correction={'baseRevision':repair['input']['revisionId'],
+            **{'upsert'+key.title():[] for key in engine.k.COLLECTIONS},
+            **{'remove'+key.title():[] for key in engine.k.COLLECTIONS}}
+        ambiguity={'id':'correspondence','subjectId':'3','field':'source_attribute',
+            'sourceField':'Identity correspondence','value':None,'targetId':None,
+            'evidence':['t1','t2'],'featureId':None,'uncertain':True,
+            'note':'These source entries may depict the same physical line or different lines; the originals do not settle that correspondence.',
+            'alternatives':[]}
+        correction['upsertClaims']=[ambiguity]
+        correction['upsertCoverage']=[{**graph['coverage'][0],
+            'claimIds':[*graph['coverage'][0]['claimIds'],'correspondence']}]
+        self.assertEqual(self.execute(str(repair['id']),correction)['validation'],[])
+        review=self.next_work(second)
+        dispositions=[{'id':f['id'],'status':'not_applicable',
+            'reason':'The uncertainty is correctly represented. Deterministic matching is inapplicable; no physical distinction or equivalence is asserted.'}
+            for f in review['input']['findings']]
+        self.execute(str(review['id']),self.accepted(review,dispositions));self.finish_reviews(second)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            current=engine.graph_for(db,row)
+            self.assertEqual(current['entities'],graph['entities'])
+            self.assertEqual(current['features'],graph['features'])
+            self.assertEqual([c for c in current['claims'] if c['id']!='correspondence'],graph['claims'])
+            self.assertEqual(comparisons.refresh(db,version),0)
+            self.assertEqual(len({r['subject_key'] for r in db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version,)).fetchall()}),2)
+            fact=db.execute("SELECT f.* FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND p.target='claim:correspondence' AND f.uncertain AND f.ready AND NOT f.superseded",(second,)).fetchone()
+            self.assertIsNotNone(fact)
+            self.assertEqual(fact['verification_note'],ambiguity['note'])
+
+    def test_non_applicable_disposition_cannot_release_a_rejected_identity(self):
+        _,second,version,_,_=self.pair()
+        with connect() as db:self.assertEqual(comparisons.refresh(db,version),1)
+        review=self.next_work(second);assessment=self.accepted(review)
+        for check in assessment['checks']:
+            if check['target']=='entity:3':check['status']='rejected'
+        assessment['dispositions']=[{'id':f['id'],'status':'not_applicable',
+            'reason':'The source uncertainty has not been represented correctly.'} for f in review['input']['findings']]
+        self.execute(str(review['id']),assessment)
+        with connect() as db:
+            self.assertTrue(db.execute("SELECT 1 FROM interpretation_findings WHERE interpretation_id=%s AND target='entity:3' AND state='open'",(second,)).fetchone())
+            self.assertFalse(db.execute("SELECT 1 FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND f.subject_kind='problem' AND f.ready AND NOT f.superseded",(second,)).fetchone())
+
     def test_reviewed_corrected_definition_does_not_restart_the_same_source_comparison(self):
         second,version=self.corrected_distinction()
         with connect() as db:

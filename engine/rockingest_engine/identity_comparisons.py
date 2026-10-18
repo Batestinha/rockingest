@@ -162,7 +162,8 @@ def resolution_issues(packet,graph,assessment,findings,projections=None):
     """A resolved reference obligation must have its actual wire binding fixed.
 
     Native reviewers still decide source equivalence. A not_applicable decision
-    can establish distinct subjects. This check only prevents calling a required
+    can preserve distinct or genuinely undecidable readings. It does not by
+    itself assert physical distinctness. This check prevents calling a required
     reference-key change resolved while asking another graph to do it instead.
     """
     prior={f['id']:f for f in findings}
@@ -194,12 +195,15 @@ def resolution_issues(packet,graph,assessment,findings,projections=None):
             'binding and correct its existingKey to the matching supplied defining identity. '
             'Preserve the defining graph, all map geometry and source values. Mark resolved only '
             'after the reference actually uses that key. If the sources establish distinct '
-            'subjects, use not_applicable with their source evidence; preserve genuine uncertainty.'))
+            'subjects, use not_applicable with their source evidence. If the inspected originals '
+            'cannot establish same or different, preserve the source-qualified uncertainty in the '
+            'candidate and use not_applicable for deterministic matching; do not assert a physical '
+            'distinction. Missing evidence or unfinished interpretation remains unresolved.'))
     return issues
 
 
 def reviewed_distinction(db,row,target,dependency):
-    """Reuse an actual native answer for the current accepted source reading.
+    """Reuse an actual native non-merge answer for the current source reading.
 
     Registration signatures can predate a native correction to definitionEvidence.
     They are queue bookkeeping, not another source question. Never infer a
@@ -284,7 +288,14 @@ def refresh(db,version_id):
                 'For a candidate with a bindingPolicy, a same-subject '
                 'reading must use its matching supplied comparison key before this finding can be '
                 'resolved. A reviewer cannot keep the reference key and ask the other graph to '
-                'change instead. Source-proven distinct subjects may remain not_applicable.'))
+                'change instead. Source-proven distinct subjects may remain not_applicable. '
+                'If all required originals have been inspected but do not establish equivalence or '
+                'physical distinction, retain both documentary readings, their supported attributes '
+                'and explicit source uncertainty. Accept a correct representation and mark this '
+                'comparison not_applicable to deterministic matching, rather than repeatedly '
+                'seeking a universal decision. This does not assert physical distinctness. '
+                'Keep unresolved only for missing evidence, unfinished inspection/correction or '
+                'uncertainty not yet correctly represented.'))
         save_findings(db,row,row['revision_id'],issues,'source_identity_comparison')
         questions={q['target']:q for q in packet.get('identityComparisons',{}).get('questions',[])}
         questions.update({target:{'target':target,'candidates':comparisons,'signature':signature}

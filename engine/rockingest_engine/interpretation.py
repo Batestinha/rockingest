@@ -46,6 +46,14 @@ identityImageContext.requiredDeferred lists requested originals that still need 
 optionalDeferred lists additional index hints; their deferral alone is not a source omission.
 Never use an unseen hint as proof of an identity match. If a correction needs that original,
 request its exact anchor in a finding or repair step so the next call can supply it.
+In an independent review, an identity comparison does not require a definitive same/different answer that the originals cannot
+support. Once all required originals have been inspected, preserve both documentary readings and any
+genuine uncertainty explicitly in the candidate. If that representation is correct, accept its checks
+and dispose of the comparison as not_applicable, explaining that deterministic matching is inapplicable.
+This disposition does not assert that the physical subjects are distinct. Keep their supported keys,
+local definitions and source-qualified attributes; do not force a merge, transfer a name, or invent a
+physical distinction. Use unresolved while evidence is missing, inspection or correction is unfinished,
+or the source uncertainty is not yet correctly represented. A technical limitation is not source ambiguity.
 Text-derived claims may also cite a context photograph to establish the identity of their subject or
 related entity. Their values still come from the target text. That supporting citation does not require
 or permit creating a feature on the context photograph. Primary-image attributes, including PDF printed
