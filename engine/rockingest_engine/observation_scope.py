@@ -13,7 +13,22 @@ def origin(source_key,target,field):
 
 def eligible_sql():
     from .interpretation_publish import protected_sql
-    return '''FROM facts f
+    # Retained delivery history grows with every source reading. Most current
+    # facts already use reading-scoped observations. Find the remaining legacy
+    # observations before testing per-fact approval payloads or resolving their
+    # publications; neither lookup should run for already migrated facts.
+    return '''WITH current_observations AS MATERIALIZED (
+        SELECT f.id,f.field,r.observation_id FROM facts f
+        JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        WHERE f.version_id=%s AND f.ready AND NOT f.superseded AND NOT f.removed
+        ), legacy AS MATERIALIZED (
+        SELECT current.id FROM current_observations current
+        JOIN source_observation_identities o ON o.id=current.observation_id
+        WHERE o.origin_key='identity:'||current.field
+        )
+        SELECT f.*,o.source_id,o.source_subject_id,r.id previous_delivery_revision,
+          reading.source_key,reading.target,reading.interpretation_id,s.fact_visibility
+        FROM legacy candidate JOIN facts f ON f.id=candidate.id
         JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         JOIN source_observation_identities o ON o.id=r.observation_id
         JOIN sources s ON s.id=o.source_id
@@ -23,21 +38,19 @@ def eligible_sql():
           WHERE p.fact_id=f.id AND p.target LIKE 'entity:%%'
           ORDER BY i.ordinal,p.target LIMIT 1
         ) reading ON true
-        WHERE f.version_id=%s AND f.ready AND NOT f.superseded AND NOT f.removed
-          AND o.origin_key='identity:'||f.field AND NOT ('''+protected_sql()+')'
+        WHERE NOT ('''+protected_sql()+')'
 
 
 def pending(db,version_id):
-    return bool(db.execute('SELECT 1 '+eligible_sql()+' LIMIT 1',(version_id,)).fetchone())
+    return bool(db.execute('SELECT 1 FROM ('+eligible_sql()+') candidate LIMIT 1',(version_id,)).fetchone())
 
 
 def refresh(db,version_id):
     # Same lock order as review preparation and source advancement. Prepared
     # requests and all actual decisions retain their exact immutable hashes.
     db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
-    rows=db.execute('''SELECT f.*,o.source_id,o.source_subject_id,r.id previous_delivery_revision,
-        reading.source_key,reading.target,reading.interpretation_id,s.fact_visibility '''+
-        eligible_sql()+' ORDER BY f.id LIMIT 128 FOR UPDATE OF f SKIP LOCKED',(version_id,)).fetchall()
+    rows=db.execute(eligible_sql()+' ORDER BY f.id LIMIT 128 FOR UPDATE OF f SKIP LOCKED',
+                    (version_id,)).fetchall()
     for fact in rows:
         observation=fact_revisions.observation_id(db,str(fact['source_id']),str(fact['source_subject_id']),
             origin(fact['source_key'],fact['target'],fact['field']))
