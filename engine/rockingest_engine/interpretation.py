@@ -42,6 +42,10 @@ originals deferred by the current call's bounded scope. Deferral is a processing
 ambiguity: preserve unfinished findings and supported identities for the remaining scoped steps. Do not
 discard an identity merely because its original is deferred from this call. Judge genuine uncertainty
 from the source after inspecting the relevant original evidence.
+Text-derived claims may also cite a context photograph to establish the identity of their subject or
+related entity. Their values still come from the target text. That supporting citation does not require
+or permit creating a feature on the context photograph. Primary-image attributes, including PDF printed
+entries, retain their own precise source features and annotation requirements.
 Classify each source region by its function, not the page title or the fact that it uses a table.
 Coverage reasons describe that source function, represented information and actual source limitations.
 Keep changing technical IDs, key availability, inspection history and deferred-work notes out of coverage

@@ -255,6 +255,7 @@ def validate(graph, bundle):
     index = index_graph(graph)
     anchors = {a['id']:a for a in bundle['anchors']}
     targets = set(bundle['targets'])
+    primary_images={ref for ref in targets if anchors.get(ref,{}).get('kind')=='image'}
     existing = {e['key']:e for e in bundle.get('identities',[])}
     for collection in COLLECTIONS:
         seen = set()
@@ -321,6 +322,15 @@ def validate(graph, bundle):
     for claim in graph['claims']:
         key = 'claim:'+claim['id']
         source = evidence(key,claim['evidence'])
+        feature=index['features'].get(claim['featureId'])
+        # A read-only photo can establish which subject a text value refers to.
+        # It does not turn that value into an image extraction or authorize a
+        # feature on a context image. Actual primary-image values still need
+        # their feature; context pictures cannot bypass literal text checks.
+        visual=bool(set(claim['evidence'])&primary_images or
+                    feature and feature['anchorId'] in primary_images)
+        text_source=' '.join(anchors[ref].get('text','') for ref in claim['evidence']
+                             if anchors.get(ref,{}).get('kind')=='text')
         if claim['field'] in ('latitude','longitude'):
             issues.append(finding(key,'value','unpaired_geographic_coordinate',
                 'Represent the complete cited coordinate pair as field=location with spatial role, reference system, axis order and explicit unknowns. Never inherit a sector point into a boulder.',claim['evidence']))
@@ -343,8 +353,7 @@ def validate(graph, bundle):
                 issues.append(finding(key,'value','missing_location_source',
                     'Retain the source coordinate text, reference system, role and explicit unknowns in spatial.',claim['evidence']))
             else:
-                visual=any(anchors.get(ref,{}).get('kind')=='image' for ref in claim['evidence'])
-                missing=spatial.literal_issues(claim['spatial'],source,visual=visual)
+                missing=spatial.literal_issues(claim['spatial'],text_source,visual=visual)
                 if claim['spatial']['basis']=='map_link':
                     url=claim['spatial'].get('coordinateText')
                     captured={link[field] for ref in claim['evidence']
@@ -408,7 +417,7 @@ def validate(graph, bundle):
         elif claim['featureId'] and index['features'][claim['featureId']]['kind']=='topo_reference':
             issues.append(finding(key,'featureId','unlocated_visual_attribute',
                 'A retained topo reference does not locate a specific attribute. Cite its actual printed text or marking.',claim['evidence']))
-        if any(anchors.get(ref,{}).get('kind')=='image' for ref in claim['evidence']) and claim['featureId'] is None:
+        if visual and claim['featureId'] is None:
             issues.append(finding(key,'featureId','unlocated_visual_attribute','Identify the source feature supporting this image attribute.',claim['evidence']))
         if subject and subject['kind'] in ('problem','route','pitch') and bundle.get('sourceKey','').startswith('pdf:'):
             text_pages={anchors[ref]['pageId'] for ref in claim['evidence'] if ref in anchors and anchors[ref]['kind']=='text'}
@@ -431,8 +440,7 @@ def validate(graph, bundle):
             quoted=evidence(key,alternative['evidence'])
             if claim['field'] in LITERAL_FIELDS and alternative['value'] and all(anchors.get(ref,{}).get('kind')=='text' for ref in alternative['evidence']) and normalize(alternative['value']).casefold() not in normalize(quoted).casefold():
                 issues.append(finding(key,'alternatives','unsupported_alternative','Each alternative must occur in its own source evidence.',alternative['evidence']))
-        if source and claim['value'] and claim['field'] in LITERAL_FIELDS and all(
-                anchors.get(ref,{}).get('kind')=='text' for ref in claim['evidence']) and normalize(claim['value']).casefold() not in normalize(source).casefold():
+        if source and claim['value'] and claim['field'] in LITERAL_FIELDS and not visual and normalize(claim['value']).casefold() not in normalize(text_source).casefold():
             issues.append(finding(key,'value','value_not_in_evidence','Preserve the exact supported value and its qualifications.',claim['evidence']))
     for feature in graph['features']:
         key = 'feature:'+feature['id']
