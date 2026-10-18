@@ -660,11 +660,16 @@ def support_dependencies(graph,bundle):
             result[target]=digest({'policy':DEPENDENCY_POLICY,'completeCoverage':complete_dependencies[target]})
             continue
         selected={}
+        from .support_scope import POLICY as SUPPORT_POLICY,LEGACY_POLICY,defining_subject
+        support_policy=bundle.get('independentSupportPolicy')
+        independent=support_policy in (LEGACY_POLICY,SUPPORT_POLICY) and kind in ('claim','feature')
 
         def entity(identifier):
             key='entity:'+identifier
             if key in selected:return
-            item=index['entities'].get(identifier);selected[key]=item
+            item=index['entities'].get(identifier)
+            selected[key]=(defining_subject(item,bundle)
+                           if item and independent and support_policy==SUPPORT_POLICY else item)
             if item and item['parentId']:entity(item['parentId'])
 
         def feature(identifier,*,own=False):
@@ -700,9 +705,6 @@ def support_dependencies(graph,bundle):
         if not link_sensitive:
             evidence = {key:({field:value for field,value in anchor.items() if field!='sourceLinks'}
                              if anchor else anchor) for key,anchor in evidence.items()}
-        from .support_scope import POLICY as SUPPORT_POLICY
-        independent = (bundle.get('independentSupportPolicy') == SUPPORT_POLICY
-                       and kind in ('claim', 'feature'))
         result[target]=digest({'recipe':RECIPE,'policy':DEPENDENCY_POLICY,'records':selected,
             **({'definitionPolicy':bundle['definitionPolicy']} if 'definitionPolicy' in bundle else {}),
             'evidence':evidence,

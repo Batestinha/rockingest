@@ -43,6 +43,12 @@ ambiguity: preserve unfinished findings and supported identities for the remaini
 discard an identity merely because its original is deferred from this call. Judge genuine uncertainty
 from the source after inspecting the relevant original evidence.
 Classify each source region by its function, not the page title or the fact that it uses a table.
+Coverage reasons describe that source function, represented information and actual source limitations.
+Keep changing technical IDs, key availability, inspection history and deferred-work notes out of coverage
+reasons; the application's findings and repair plan track processing. Independent coverage review checks
+the represented domain knowledge and actual omissions. Do not create a source-coverage rejection solely
+for stale workflow bookkeeping in an old reason. Incorrect factual claims, unsupported identity bindings,
+false source ambiguity and omitted source information still require their normal findings and checks.
 A detailed route/problem catalogue row is a climb definition: its number, name, grade, quality,
 rock type, opener, date and other columns are supported climb attributes even without prose or a photo.
 Do not downgrade detailed catalogue rows to overview references or discard their relationships.

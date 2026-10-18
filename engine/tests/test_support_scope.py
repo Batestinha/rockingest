@@ -62,13 +62,43 @@ class SupportScopeTests(unittest.TestCase):
     def test_declared_name_parent_and_key_changes_still_need_native_checks(self):
         packet, graph = supported_sample(); packet=scope.pin(packet)
         before=k.dependencies(graph, packet)
-        for field,value in [('name','Different physical rock'),('existingKey','another-key')]:
+        for field,value in [('name','Different physical rock'),('kind','sector'),('label','D')]:
             changed=copy.deepcopy(graph);changed['entities'][0][field]=value
             after=k.dependencies(changed,packet)
             for target in ('claim:grade3','feature:line'):
                 self.assertNotEqual(before[target],after[target],(field,target))
         changed=copy.deepcopy(graph);changed['entities'][1]['parentId']=None
         self.assertNotEqual(before['claim:grade3'],k.dependencies(changed,packet)['claim:grade3'])
+
+    def test_technical_key_changes_preserve_values_but_recheck_identity_and_coverage(self):
+        packet,graph=supported_sample();packet=scope.pin(packet)
+        before=k.dependencies(graph,packet)
+        changed=copy.deepcopy(graph);changed['entities'][0]['existingKey']='another-key'
+        after=k.dependencies(changed,packet)
+        for target in ('claim:grade3','feature:line'):
+            self.assertEqual(before[target],after[target],target)
+        for target in ('entity:c','coverage:t1','coverage:image'):
+            self.assertNotEqual(before[target],after[target],target)
+        legacy={**packet,'independentSupportPolicy':scope.LEGACY_POLICY}
+        self.assertNotEqual(k.dependencies(graph,legacy)['claim:grade3'],
+                            k.dependencies(changed,legacy)['claim:grade3'])
+
+    def test_only_additional_identity_evidence_can_retain_value_checks(self):
+        packet,graph=supported_sample();packet=scope.pin(packet)
+        for entity in graph['entities']:entity['definitionEvidence']=['t1']
+        before=k.dependencies(graph,packet)
+        changed=copy.deepcopy(graph)
+        for entity in changed['entities']:entity['evidence'].append('image')
+        after=k.dependencies(changed,packet)
+        for target in ('claim:grade3','feature:line'):
+            self.assertEqual(before[target],after[target],target)
+        self.assertNotEqual(before['entity:3'],after['entity:3'])
+        changed['entities'][1]['definitionEvidence'].append('image')
+        self.assertNotEqual(before['claim:grade3'],k.dependencies(changed,packet)['claim:grade3'])
+        changed=copy.deepcopy(graph);changed['claims'][0]['evidence'].append('image')
+        self.assertNotEqual(before['claim:grade3'],k.dependencies(changed,packet)['claim:grade3'])
+        changed=copy.deepcopy(graph);changed['features'][0]['meaning']='Different physical line.'
+        self.assertNotEqual(before['feature:line'],k.dependencies(changed,packet)['feature:line'])
 
     def test_map_link_values_still_depend_on_captured_destination(self):
         packet,graph=supported_sample();packet=scope.pin(packet)
@@ -139,6 +169,50 @@ class SupportScopePersistenceTests(unittest.TestCase):
             self.assertNotIn('claim:grade3',scope.proof_sources(db,row,changed,before,after))
             changed=copy.deepcopy(after);changed['anchors'][0]['text']+=' New qualification.'
             self.assertNotIn('claim:grade3',scope.proof_sources(db,row,graph,before,changed))
+
+    def append_revision(self,db,row,graph):
+        from rockingest_engine.db import add_unit
+        work=add_unit(db,row['version_id'],'repair_interpretation','isolated-support-fixture:'+uid(),{})
+        revision=uid()
+        db.execute('INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation) VALUES(%s,%s,%s,%s,%s,%s)',
+            (revision,row['id'],row['revision_id'],work,blobs.put(canonical(graph)),Jsonb([])))
+        db.execute("UPDATE interpretation_units SET revision_id=%s,state='verifying',completed_at=NULL WHERE id=%s",
+            (revision,row['id']))
+        return db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+
+    def test_immutable_native_revision_proves_values_after_an_identity_only_patch(self):
+        identifier,_,_=self.legacy()
+        with connect() as db:
+            row,graph,before,after=self.frame(db,identifier)
+            old_revision=db.execute('SELECT * FROM interpretation_revisions WHERE id=%s',(row['revision_id'],)).fetchone()
+            changed=copy.deepcopy(graph);changed['entities'][0]['existingKey']='different-technical-key'
+            row=self.append_revision(db,row,changed)
+            proof=scope.proof_sources(db,row,changed,before,after)
+            self.assertIn('claim:grade3',proof)
+            self.assertEqual(str(proof['claim:grade3']['nativeRevisionId']),str(old_revision['id']))
+            self.assertFalse(any(t.startswith(('entity:','coverage:')) for t in proof))
+            scope.adopt(db,row,changed,before,after)
+            self.assertEqual(old_revision,db.execute('SELECT * FROM interpretation_revisions WHERE id=%s',(old_revision['id'],)).fetchone())
+            self.assertNotEqual(engine.check_status(db,row,changed,after)[1].get('entity:c'),'accepted')
+
+    def test_later_rejection_of_another_fingerprint_cannot_revive_older_acceptance(self):
+        from rockingest_engine.db import add_unit
+        for status in ('pending','rejected'):
+            identifier,_,_=self.legacy()
+            with connect() as db:
+                row,graph,before,after=self.frame(db,identifier)
+                self.assertIn('claim:grade3',scope.proof_sources(db,row,graph,before,after))
+                work=add_unit(db,row['version_id'],'review_interpretation','isolated-later-block:'+uid(),{})
+                db.execute('INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence) VALUES(%s,%s,%s,%s,%s,%s,%s)',
+                    (identifier,'claim:grade3','f'*64,row['revision_id'],work,status,Jsonb({})))
+                self.assertNotIn('claim:grade3',scope.proof_sources(db,row,graph,before,after),status)
+
+    def test_global_open_finding_cannot_reuse_local_value_checks(self):
+        identifier,_,_=self.legacy()
+        with connect() as db:
+            row,graph,before,after=self.frame(db,identifier)
+            engine.save_findings(db,row,row['revision_id'],[k.finding('graph','record','source_contradiction','Synthetic unresolved whole-source contradiction.')],'structural')
+            self.assertEqual(scope.proof_sources(db,row,graph,before,after),{})
 
     def test_current_rejection_pending_recheck_and_open_finding_prevent_reuse(self):
         for block in ('rejected','pending','finding'):
