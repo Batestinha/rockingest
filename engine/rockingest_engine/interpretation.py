@@ -513,14 +513,17 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         row,packet,graph=request_context(db,unit)
         if str(row['revision_id'])!=str(unit['input']['revisionId']):continue
         refreshed=handoff_context(db,row,packet,identity_scope=unit['input'].get('scope'))
+        from .review_preflight import eligible as mechanical_review,start as repair_before_review
+        mechanical=k.validate(graph,refreshed) if mechanical_review(unit) else []
         from .comparison_corrections import eligible as correction_first,start as start_comparison_correction
         convert=correction_first(unit,refreshed,graph,findings(db,row['id']))
-        if refreshed==packet and not convert:continue
+        if refreshed==packet and not convert and not mechanical:continue
         extra={key:value for key,value in unit['input'].items() if key not in
                ('recipe','interpretationId','rootId','evidenceBlob','revisionId','strategy')}
         extra['handoffFrom']=str(unit['id'])
-        replacement=(start_comparison_correction(db,row,packet,graph,prepared=refreshed,previous=unit)
-            if convert else work(db,row,unit['kind'],packet,_prepared_handoff=refreshed,**extra))
+        if mechanical:replacement=repair_before_review(db,row,refreshed,graph,mechanical,unit)
+        elif convert:replacement=start_comparison_correction(db,row,packet,graph,prepared=refreshed,previous=unit)
+        else:replacement=work(db,row,unit['kind'],packet,_prepared_handoff=refreshed,**extra)
         replacements[str(unit['id'])]=str(replacement)
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s''',(Jsonb({'replacedByIdentityHandoff':str(replacement),
@@ -962,13 +965,14 @@ def queue_repair(db,row,packet,graph,**extra):
             row={**row,'strategy':1,'stagnant_rounds':0}
             extra['instructions']='Reassess the affected dependency cluster using the expanded original-source context; retain unaffected checks.'
         else:
-            work(db,row,'diagnose_interpretation',packet,findings=issues,cycle=extra.get('cycle'))
+            queued=work(db,row,'diagnose_interpretation',packet,findings=issues,cycle=extra.get('cycle'))
             db.execute("UPDATE interpretation_units SET state='diagnosing',stagnant_rounds=0 WHERE id=%s",(row['id'],))
-            return
+            return queued
     queued=work(db,row,'repair_interpretation',packet,findings=issues,**extra)
     db.execute("""UPDATE interpretation_units SET state=CASE WHEN EXISTS(
         SELECT 1 FROM units WHERE id=%s AND kind='diagnose_interpretation')
         THEN 'diagnosing' ELSE 'repairing' END WHERE id=%s""",(queued,row['id']))
+    return queued
 
 
 def recover_technical_failure(db, unit, code):
