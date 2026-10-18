@@ -115,9 +115,13 @@ def schedule(db):
         AND (v.current OR w.status='PENDING')
         AND w.queue_name IN ('inference','extract') AND w.status IN ('ENQUEUED','PENDING')
         AND u.kind=ANY(%s)''',(list(AI_KINDS),)).fetchall()
-    occupied={row['root'] for row in running}
+    occupied={root for row in running
+              for root in row['input'].get('imageVariantRoots',[row['root']])}
     if len(running)>=CAPACITY:return
-    candidates=db.execute('''SELECT u.*,extract(epoch FROM i.activated_at) AS root_activated_seconds,
+    candidates=db.execute('''WITH image_comparisons AS MATERIALIZED (
+        SELECT id,input->'imageVariantRoots' roots FROM units
+        WHERE receipt IS NULL AND kind='review_interpretation' AND input ? 'imageVariantComparison')
+        SELECT u.*,extract(epoch FROM i.activated_at) AS root_activated_seconds,
         i.source_key AS root_source_key,
         (u.error_code='processing_error'
          AND (u.input->>'revisionId') IS NOT DISTINCT FROM i.revision_id::text
@@ -129,6 +133,8 @@ def schedule(db):
         JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
         AND u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL
+        AND NOT EXISTS(SELECT 1 FROM image_comparisons c WHERE c.id<>u.id
+            AND c.roots ? (u.input->>'rootId'))
         AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
     reviews=[r for r in running if r['kind']=='review_interpretation']
@@ -191,7 +197,7 @@ def schedule(db):
         key=f"unit:{selected['id']}:{selected['attempt']}"
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,selected['id']))
         enqueue(db,'unit',key,[str(selected['id']),selected['attempt']],queue=QUEUE)
-        occupied.add(selected['input']['rootId'])
+        occupied.update(selected['input'].get('imageVariantRoots',[selected['input']['rootId']]))
         review_occupied=review_occupied or closing_review
         reserved+=1
         # A just-reserved slot counts toward fairness before it starts a span.

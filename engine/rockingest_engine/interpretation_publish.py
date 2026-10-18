@@ -197,7 +197,9 @@ def subject_evidence(item,packet):
 
 def projected_citations(db,version_id,anchor,original):
     """Bind presentation locations to the original anchor and image transform."""
-    blocks=anchor.get('sourceBlocks',[anchor.get('sourceBlock')])
+    aliases=anchor.get('sourceImageProjectionAliases',[])
+    blocks=[*anchor.get('sourceBlocks',[anchor.get('sourceBlock')]),
+            *(block for alias in aliases for block in alias.get('sourceBlocks',[]))]
     if not any(blocks): return []
     rows=db.execute('''SELECT p.* FROM pages p JOIN review_document_pages rp ON rp.page_id=p.id
         JOIN (SELECT DISTINCT ON(language) id FROM review_documents WHERE version_id=%s AND complete
@@ -205,12 +207,14 @@ def projected_citations(db,version_id,anchor,original):
         WHERE rp.source_blocks ?| %s ORDER BY rp.ordinal''',(version_id,[b for b in blocks if b])).fetchall()
     result=[]
     for page in rows:
-        web=page['web_evidence'] or {};region=None;geometry=None
+        web=page['web_evidence'] or {};region=None;geometry=None;placed_image=None
         if anchor['kind']=='image':
             urls={a['url'] for a in web.get('assets',[]) if a.get('blob') in (anchor['imageSha256'],anchor.get('originalImageSha256'))}
             urls.update(anchor.get('sourceUrls',[]))
+            urls.update(url for alias in aliases for url in alias.get('sourceUrls',[]) if url)
             if anchor.get('sourceUrl'): urls.add(anchor['sourceUrl'])
-            placed=next((i['boundingBox'] for i in web.get('imageRegions',[]) if i['url'] in urls),None)
+            placed_image=next((i for i in web.get('imageRegions',[]) if i['url'] in urls),None)
+            placed=placed_image['boundingBox'] if placed_image else None
             if not placed: continue
             raw=original['locator'].get('region',dict(x=0,y=0,width=1,height=1))
             region={axis:placed[axis]+raw[axis]*placed[size] for axis,size in (('x','width'),('y','height'))}
@@ -226,6 +230,12 @@ def projected_citations(db,version_id,anchor,original):
                 continue
         locator={**original['locator'],'originalCitation':original,'webEvidenceSha256':web.get('manifestSha256'),
                  'imageSha256':page['image_blob'],'sourceSha256':page['sha256']}
+        if placed_image and placed_image.get('blockId'):
+            locator['sourceBlock']=placed_image['blockId']
+        if placed_image:
+            alias=next((a for a in aliases if placed_image['url'] in a.get('sourceUrls',[])),None)
+            if alias:
+                locator['imageVariantProjection']={key:alias[key] for key in ('policy','asset','nativeWorkId')}
         if region: locator['region']=region
         if geometry: locator['featureGeometry']=geometry
         cite={**original,'pageId':str(page['id']),'pageNumber':page['number'],

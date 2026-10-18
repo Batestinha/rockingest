@@ -61,18 +61,20 @@ class LanguagePersistenceTests(unittest.TestCase):
             VALUES(%s,%s,%s,100,'Shared image','',%s,%s,%s,600,400)''',(image,version,asset,sha,sha,sha))
         for number,capture in enumerate(captures,1):
             url=capture['metadata']['url'];lang=capture['language'];text='Boulder A. Climb 1.' if lang=='en' else 'Bloco A. Problema 1.'
+            html=blobs.put(('<main><p>'+text+'</p><img src="https://example.org/map.jpg"></main>').encode())
+            inventory=blobs.put(canonical({'url':url,'assembledHtmlSha256':html}))
             work=add_unit(db,version,'capture',url,{'url':url});db.execute("UPDATE units SET receipt='{}' WHERE id=%s",(work,))
             db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,url)
                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)''',(capture['id'],version,work,number,text,text,sha,sha,url))
             db.execute('''INSERT INTO captured_documents(id,version_id,language,inventory_blob,coverage,metadata)
-                VALUES(%s,%s,%s,%s,%s,%s)''',(capture['id'],version,lang,sha,
+                VALUES(%s,%s,%s,%s,%s,%s)''',(capture['id'],version,lang,inventory,
                 Jsonb({'complete':True,'imagePlacements':1,'tableRows':0}),Jsonb(capture['metadata'])))
             blocks=[]
             for ordinal,kind in enumerate(('text','image')):
                 key=uid();blocks.append(key)
                 block={'kind':kind,'text':text if kind=='text' else '', 'html':'<p>'+text+'</p>' if kind=='text' else '<img>',
                        'ordinal':ordinal,'headings':[],'sourceUrl':url,'sourceSha256':sha,
-                       'assets':['https://example.org/map.jpg'] if kind=='image' else []}
+                       'assets':['https://example.org/map.jpg'] if kind=='image' else [],'sourceLinks':[]}
                 db.execute('INSERT INTO web_blocks(id,document_id,ordinal,block) VALUES(%s,%s,%s,%s)',(key,capture['id'],ordinal,Jsonb(block)))
             document,page=uid(),uid();capture.update(document=document,review=page,blocks=blocks)
             db.execute('''INSERT INTO review_documents(id,version_id,language,recipe,revision,outline,coverage,complete)
@@ -148,7 +150,11 @@ class LanguagePersistenceTests(unittest.TestCase):
             self.assertTrue(web_languages.apply(db,version,selected,excluded))
             self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE resource_id=%s AND action='website.language_selected'",(version,)).fetchone()['n'],1)
             db.execute("UPDATE interpretation_units SET state='complete',revision_id=%s WHERE version_id=%s AND state='pending'",(rev,version))
-            with patch('rockingest_engine.interpretation_reconcile.prepare',return_value=False):
+            # This language-only fixture marks synthetic candidates complete;
+            # publication/link qualification is exercised by interpretation tests.
+            with patch('rockingest_engine.interpretation_reconcile.prepare',return_value=False), \
+                 patch('rockingest_engine.interpretation_publish.pending',return_value=False), \
+                 patch('rockingest_engine.source_links.pending',return_value=False):
                 self.assertTrue(engine.completion(db,version),'Excluded English must not prevent completion')
 
     def test_pending_shared_images_use_portuguese_context_with_stable_ids(self):

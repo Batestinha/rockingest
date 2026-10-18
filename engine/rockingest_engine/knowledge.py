@@ -583,7 +583,8 @@ def source_dependencies(graph, bundle):
     if bundle.get('dependencyPolicy') == DEPENDENCY_POLICY:
         return identity_dependencies(support_dependencies(graph,bundle),bundle,graph)
     index = index_graph(graph)
-    anchors = {a['id']:a for a in bundle['anchors']}
+    from .image_variants import semantic_anchor
+    anchors = {a['id']:semantic_anchor(a) for a in bundle['anchors']}
     identities = {e['key']:identity_support(e) for e in bundle.get('identities',[])}
     nodes = {prefix+':'+key: item for prefix,collection in
              (('entity','entities'),('claim','claims'),('feature','features'),('coverage','coverage'))
@@ -656,7 +657,8 @@ def support_dependencies(graph,bundle):
     Coverage retains the complete graph closure. Legacy packets keep their
     previous fingerprints; paid receipts and exact approval payloads stay valid.
     """
-    index=index_graph(graph);anchors={a['id']:a for a in bundle['anchors']}
+    from .image_variants import semantic_anchor
+    index=index_graph(graph);anchors={a['id']:semantic_anchor(a) for a in bundle['anchors']}
     identities={e['key']:identity_support(e) for e in bundle.get('identities',[])}
     legacy={**bundle};legacy.pop('dependencyPolicy',None)
     legacy.pop('identityContextPolicy',None);legacy.pop('identityContextSha256',None)

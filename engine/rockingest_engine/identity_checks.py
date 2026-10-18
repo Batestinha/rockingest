@@ -46,7 +46,8 @@ def relevant(graph,bundle,target):
 
 def dependencies(graph,bundle,base):
     from .source_retrieval import IDENTITY_SUPPORT_POLICY
-    anchors={a['id']:a for a in bundle.get('anchors',[])}
+    from .image_variants import semantic_anchor
+    anchors={a['id']:semantic_anchor(a) for a in bundle.get('anchors',[])}
     def obligation(target,value):
         candidates=relevant(graph,bundle,target)
         support={}

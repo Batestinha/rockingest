@@ -312,7 +312,7 @@ def from_identity_images(db,version_id,packet,graph,obligations,findings=(),evid
     _,excluded=inventory(db,version_id)
     rows=db.execute('''SELECT DISTINCT ON(a.id) a.id,a.data FROM evidence_anchors a
         JOIN interpretation_units i ON i.id=a.interpretation_id
-        WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='image'
+        WHERE i.version_id=%s AND (i.state<>'excluded' OR a.data ? 'imageVariantRepresentative') AND a.kind='image'
         AND a.id=ANY(%s) AND NOT(a.page_id=ANY(%s::uuid[]))
         ORDER BY a.id,i.ordinal''',(version_id,sorted(refs),list(excluded))).fetchall()
     return identity_images(packet,[r['data'] for r in rows],graph,obligations,findings,evidence_scope)

@@ -598,6 +598,8 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         ORDER BY u.ordinal FOR UPDATE''',(version_id,list(KINDS),unit_id,unit_id)).fetchall()
     replacements={}
     for unit in pending:
+        if unit['input'].get('imageVariantComparison'):
+            continue
         row,packet,graph=request_context(db,unit)
         if str(row['revision_id'])!=str(unit['input']['revisionId']):continue
         image_scope=unit['input'].get('scope')
@@ -696,6 +698,8 @@ def activate(db, row):
 def prepare(db, version):
     if not evidence.prepare(db,version): return False
     apply_feedback(db,version['id'])
+    from .image_variants import refresh as refresh_image_variants
+    refresh_image_variants(db,version['id'])
     # Retirement is explicit, after the replacement coverage manifest exists.
     # Drained native outputs and old candidates remain available to activate().
     refresh_contract(db,version['id'])
@@ -842,6 +846,9 @@ def attached_images(packet):
 
 
 def perform(unit, settings):
+    if unit['input'].get('imageVariantComparison'):
+        from .image_variants import perform as compare_images
+        return compare_images(unit,settings)
     from .provider import invoke,retained_response
     with connect() as db:
         row,packet,graph=request_context(db,unit)
@@ -860,6 +867,10 @@ def perform(unit, settings):
              'findings':data.get('findings',[]),'strategy':data.get('strategy',0),
              'scopedInstructions':data.get('instructions'),'repairPlan':data.get('repairPlan'),'scope':data.get('scope'),
              'evidenceScope':data.get('evidenceScope')}
+    if packet.get('retainedImageVariantReadings'):
+        payload['retainedImageVariantReadings']=[
+            {**reading,'candidate':json.loads(blobs.read(reading['graphBlob'])) if reading.get('graphBlob') else None}
+            for reading in packet['retainedImageVariantReadings']]
     if graph.get('entities'):
         from .interpretation_publish import projected_identities,SUBJECT_PROJECTION_POLICY
         payload['subjectProjections']={'policy':SUBJECT_PROJECTION_POLICY,
@@ -935,6 +946,14 @@ Coverage here tests resolution of these readings, not re-extraction of unrelated
 or paragraph. Determine whether values are incompatible alternatives, qualified compatible readings, or
 misidentified subjects. Conflicting editions require uncertain alternatives without a preferred value.
 Do not silently drop a reading or assume the newest source is authoritative. Retain original citations.'''
+    if packet.get('retainedImageVariantReadings'):
+        instruction+='''\nA separate native visual check confirmed the retained image variants show the
+same full frame and annotations. retainedImageVariantReadings contains fallible prior
+agent candidates and their unresolved findings, not additional source editions or
+accepted truth. Inspect the original evidence, retain every supported detail and
+resolve mistakes or omissions in this candidate. Disagreement between earlier agents
+alone is not source ambiguity. Preserve genuine uncertainty in the actual source.
+Context variant photographs are read-only: map features on the primary target only.'''
     try:
         response=retained_response(str(unit['id']),unit['attempt']) or invoke(
             task,POLICY+'\n'+spatial.RULES+'\n'+instruction+'\nINPUT:\n'+canonical(payload).decode(),schema,
@@ -1102,6 +1121,9 @@ def queue_repair(db,row,packet,graph,**extra):
 
 def recover_technical_failure(db, unit, code):
     """A second exhausted call changes the work instead of repeating it forever."""
+    if unit['input'].get('imageVariantComparison') and unit['attempt']>=1:
+        from .image_variants import defer
+        return defer(db,unit,code)
     limits={'agent_timeout','agent_incomplete_output','agent_output_too_large',
             'provider_response_too_large','agent_context_too_large'}
     if unit['kind'] not in KINDS or code not in limits or unit['attempt']<1 or unit['error_code'] not in limits:
@@ -1141,6 +1163,9 @@ def finish_verified(db, row):
 
 
 def commit(db,unit,version,result):
+    if 'imageVariantResult' in result:
+        from .image_variants import commit as commit_image_variants
+        return commit_image_variants(db,unit,result)
     data=unit['input'];row,packet,previous=request_context(db,unit)
     if result.get('contextBlob'):
         packet=json.loads(blobs.read(result['contextBlob']))

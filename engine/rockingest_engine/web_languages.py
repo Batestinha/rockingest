@@ -87,7 +87,9 @@ def apply(db, version_id, captures, excluded):
     if excluded:
         from .interpretation_evidence import website_bundles, placements, placement_index
         units=db.execute('SELECT * FROM interpretation_units WHERE version_id=%s',(version_id,)).fetchall()
-        packets=list(website_bundles(db,version_id)) if units else []
+        # Language selection cannot silently retire a distinct rendered image.
+        # Native image-variant qualification owns that separate transition.
+        packets=list(website_bundles(db,version_id,canonical_images=False)) if units else []
         selected_keys={p['sourceKey'] for p in packets}
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE version_id=%s AND receipt IS NULL AND (

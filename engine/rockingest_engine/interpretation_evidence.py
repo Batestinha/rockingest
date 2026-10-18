@@ -98,7 +98,13 @@ def bundle(key, targets, context, *, title, path, role, language, order):
             'anchors':list(unique.values()),'identities':[]}
 
 
-def website_bundles(db, version_id):
+def website_bundles(db, version_id, *, canonical_images=True):
+    from .image_variants import group_packets
+    packets=list(_website_bundles(db,version_id))
+    yield from group_packets(packets) if canonical_images else packets
+
+
+def _website_bundles(db, version_id):
     version_id=str(version_id)
     # Outline order is presentation metadata, not a source interpretation key.
     # Group original article blocks before pagination and retain complete rows.
@@ -228,10 +234,16 @@ def prepare(db,version):
     for packet in packets:
         identifier=stable_id(version_id,RECIPE,packet['sourceKey'])
         blob=blobs.put(canonical(packet))
-        page_ids=placements(db,version_id,[a for a in packet['anchors'] if a['id'] in packet['targets']],index)
+        from .image_variants import ownership_anchors, primary_anchor, CANDIDATES
+        page_ids=placements(db,version_id,ownership_anchors(packet),index)
+        primary=primary_anchor(packet)
+        state='verifying' if primary and primary.get(CANDIDATES) else 'pending'
         db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
             VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (identifier,version_id,packet['sourceKey'],blob,Jsonb(page_ids),packet['ordinal']))
+        if state!='pending':
+            db.execute("UPDATE interpretation_units SET state=%s WHERE id=%s AND revision_id IS NULL AND activated_at IS NULL",
+                       (state,identifier))
         for anchor in packet['anchors']:
             db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
                 VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
