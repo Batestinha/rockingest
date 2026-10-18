@@ -130,6 +130,7 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertEqual(credential_account('google',{'id_token':token('account-a')}),'account-a')
         self.assertNotEqual(credential_account('google',{'refresh_token':'account-a'}),credential_account('google',{'refresh_token':'account-b'}))
         self.assertEqual(credential_account('anthropic',{'claudeAiOauth':{'accountUuid':'a','accessToken':'changed'}}),'a')
+        self.assertEqual(credential_account('anthropic',{'accountUuid':'a','claudeAiOauth':{'refreshToken':'rotated'}}),'a')
 
     def test_pipe_drain_handles_output_before_stdin_is_consumed(self):
         script="import sys;sys.stdout.write('x'*200000);sys.stdout.flush();data=sys.stdin.read();sys.stderr.write(str(len(data)))"

@@ -472,7 +472,9 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             config_file.write_text('{"hasCompletedOnboarding":true}')
             config_file.chmod(0o600)
             os.chown(config_file, child.uid, child.gid)
-            args = ["claude", "--bare", "-p", "--model", model, "--output-format", "json",
+            # Not --bare: bare mode never reads the subscription's OAuth cache.
+            # The disposable home has no hooks, plugins or memory to skip.
+            args = ["claude", "-p", "--model", model, "--output-format", "json",
                     '--tools','Read','--no-session-persistence','--max-turns','24',
                     "--allowedTools", f"Read({request.cwd}/**)", "--disallowedTools", f'Read({home}/**),Read(/etc/**),Read(/run/**),Read(/proc/**)',
                     '--permission-prompts','none']
@@ -542,6 +544,11 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                 refreshed_value=strict_json(refreshed.decode())
                 if not isinstance(refreshed_value, dict):
                     raise AgentError("agent_credential_invalid")
+                if provider=='anthropic' and 'accountUuid' in credential and 'accountUuid' not in refreshed_value:
+                    # The client rewrites only its own tokens; keep the
+                    # commissioned account UUID recorded at sign-in.
+                    refreshed_value['accountUuid']=credential['accountUuid']
+                    refreshed=canonical(refreshed_value)
                 original_account=credential_account(provider,credential)
                 refreshed_account=credential_account(provider,refreshed_value)
                 if original_account!=refreshed_account:

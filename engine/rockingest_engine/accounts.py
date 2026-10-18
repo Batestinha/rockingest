@@ -22,14 +22,14 @@ from psycopg.types.json import Jsonb
 from .db import APP, connect, uid, enqueue, audit, canonical, digest
 from .intake import fail
 from . import provider
-from climbing_ingest_worker.agent_catalog import catalog_entries, openai_session_identity, openai_subscription_catalog, openai_subscription_rate_limits
+from climbing_ingest_worker.agent_catalog import catalog_entries, openai_session_identity, openai_subscription_catalog, openai_subscription_rate_limits, public_identity
 from climbing_ingest_worker.agent_runtime import load_credential
 from climbing_ingest_worker.codex_environment import codex_child_process_config, codex_popen_kwargs, disposable_codex_directory, require_child_uid_reaped, validate_codex_auth_file
 
 router = APIRouter()
 ROOT = Path('/etc/topomare/rockingest/secrets/agent-connections')
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
-LOGIN_HOSTS = {'openai': {'auth.openai.com'}, 'anthropic': {'claude.ai', 'console.anthropic.com', 'platform.claude.com'},
+LOGIN_HOSTS = {'openai': {'auth.openai.com'}, 'anthropic': {'claude.com', 'claude.ai', 'console.anthropic.com', 'platform.claude.com'},
                'google': {'accounts.google.com', 'codeassist.google.com'}}
 
 
@@ -88,7 +88,16 @@ def route_pending_tasks(db):
 
 def credential_metadata(account):
     """Validate the commissioned account; retain only a scoped opaque hash."""
-    if account['provider'] != 'openai' or account['access_type'] != 'subscription' or not account.get('credential_file'):
+    if account['access_type'] != 'subscription' or not account.get('credential_file'):
+        return None
+    if account['provider'] == 'anthropic':
+        # Sign-in records the provider's stable account UUID beside the tokens.
+        stable = load_credential(account['credential_file']).get('accountUuid')
+        if not isinstance(stable, str) or not stable:
+            return None
+        return {'credentialFingerprintSuffix': account['capabilities'].get('credentialFingerprintSuffix'),
+                'providerAccountKey': digest({'provider': 'anthropic', 'accessType': 'subscription', 'accountId': stable})}
+    if account['provider'] != 'openai':
         return None
     path = Path(account['credential_file'])
     metadata = path.lstat()
@@ -423,6 +432,26 @@ def catalog(account):
     return result
 
 
+class AccountTaskError(RuntimeError):
+    def __init__(self, code):
+        super().__init__(code)
+        self.error_code = code
+
+
+def anthropic_account(home, deadline):
+    """The official client records its signed-in account beside its config."""
+    config = home / '.claude.json'
+    while time.monotonic() < deadline:
+        try:
+            account = json.loads(config.read_text()).get('oauthAccount') or {}
+        except (OSError, ValueError):
+            account = {}
+        if isinstance(account.get('accountUuid'), str) and account['accountUuid']:
+            return account
+        time.sleep(0.5)
+    raise AccountTaskError('provider_identity_unavailable')
+
+
 def official_login(identifier, account):
     child = codex_child_process_config(); process = None; master = None
     with disposable_codex_directory(prefix='engine-login-') as workspace:
@@ -434,8 +463,12 @@ def official_login(identifier, account):
                        'google': (['gemini'], home / '.gemini/oauth_creds.json')}[provider_name]
         try:
             master, slave = pty.openpty()
-            process = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, cwd=home, start_new_session=True,
-                                       **{**codex_popen_kwargs(child), 'env': environment})
+            try:
+                process = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, cwd=home, start_new_session=True,
+                                           **{**codex_popen_kwargs(child), 'env': environment})
+            except FileNotFoundError:
+                os.close(slave)
+                raise AccountTaskError('provider_client_unavailable') from None
             os.close(slave); deadline = time.monotonic() + 480; output = ''; selected = False
             while time.monotonic() < deadline:
                 with connect() as db:
@@ -466,7 +499,15 @@ def official_login(identifier, account):
                     valid = (provider_name == 'openai' and value.get('auth_mode') == 'chatgpt' and value.get('tokens', {}).get('refresh_token') or
                              provider_name == 'anthropic' and value.get('claudeAiOauth', {}).get('refreshToken') or
                              provider_name == 'google' and value.get('refresh_token'))
-                    if valid: return store_credentials(account['id'], value)
+                    if valid and provider_name == 'anthropic':
+                        # Its tokens are opaque and rotate on refresh; keep the
+                        # stable account UUID so refreshes stay bound to it.
+                        signed_in = anthropic_account(home, min(deadline, time.monotonic() + 15))
+                        value['accountUuid'] = signed_in['accountUuid']
+                        identity = public_identity({'email': signed_in.get('emailAddress'),
+                                                    'planType': value['claudeAiOauth'].get('subscriptionType')})
+                        return (*store_credentials(account['id'], value), identity)
+                    if valid: return (*store_credentials(account['id'], value), None)
                 if process.poll() is not None: raise RuntimeError('provider_login_failed')
             raise RuntimeError('provider_login_expired')
         finally:
@@ -492,6 +533,8 @@ def run_account(identifier):
             account['credential_file'] = credential[0]
             account['capabilities']['credentialFingerprintSuffix'] = credential[1]
             patch = {**login_capabilities(account), 'credentialFingerprintSuffix': credential[1]}
+            if credential[2] and credential[2].get('email'):
+                patch['accountIdentity'] = credential[2]
         elif row['kind'] == 'catalog':
             patch = catalog(account)
         elif row['kind'] == 'quota':

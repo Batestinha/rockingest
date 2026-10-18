@@ -7,7 +7,11 @@ COPY --from=clients /usr/local/bin/node /usr/local/bin/node
 COPY --from=clients /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
 COPY --from=clients /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
 COPY --from=clients /usr/local/lib/node_modules/@google /usr/local/lib/node_modules/@google
-RUN ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js /usr/local/bin/claude && ln -s /usr/local/lib/node_modules/@google/gemini-cli/dist/index.js /usr/local/bin/gemini
+# Link each package's declared bin; fail the build if any client is unusable.
+RUN ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude && ln -s /usr/local/lib/node_modules/@google/gemini-cli/bundle/gemini.js /usr/local/bin/gemini \
+  && test "$(codex --version | awk '{print $2}')" = "0.159.3" \
+  && test "$(HOME=/tmp claude --version | awk '{print $1}')" = "2.1.286" \
+  && test "$(HOME=/tmp gemini --version)" = "0.62.0"
 COPY engine/requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY engine /app/engine

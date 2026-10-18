@@ -235,6 +235,30 @@ class AccountDeduplicationTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o644)
 
 
+    def test_anthropic_identity_uses_the_recorded_account_uuid_not_rotating_tokens(self):
+        account = self.account('claude', None); account['provider'] = 'anthropic'
+        account['capabilities']['credentialFingerprintSuffix'] = 'aabbccdd'
+        with patch.object(accounts, 'load_credential', return_value={'accountUuid': 'uuid-a', 'claudeAiOauth': {'refreshToken': 'one'}}):
+            first = accounts.credential_metadata(account)
+        with patch.object(accounts, 'load_credential', return_value={'accountUuid': 'uuid-a', 'claudeAiOauth': {'refreshToken': 'two'}}):
+            self.assertEqual(accounts.credential_metadata(account), first)
+        with patch.object(accounts, 'load_credential', return_value={'accountUuid': 'uuid-b', 'claudeAiOauth': {'refreshToken': 'one'}}):
+            self.assertNotEqual(accounts.credential_metadata(account)['providerAccountKey'], first['providerAccountKey'])
+        with patch.object(accounts, 'load_credential', return_value={'claudeAiOauth': {'refreshToken': 'one'}}):
+            self.assertIsNone(accounts.credential_metadata(account))
+
+    def test_anthropic_sign_in_reads_the_clients_recorded_account(self):
+        with tempfile.TemporaryDirectory(prefix='rockingest-claude-home-') as home:
+            (Path(home)/'.claude.json').write_text('{"oauthAccount":{"accountUuid":"uuid-a","emailAddress":"climber@example.org"}}')
+            self.assertEqual(accounts.anthropic_account(Path(home), accounts.time.monotonic()+1)['emailAddress'], 'climber@example.org')
+            (Path(home)/'.claude.json').write_text('{"hasCompletedOnboarding":true}')
+            with self.assertRaises(accounts.AccountTaskError) as raised:
+                accounts.anthropic_account(Path(home), accounts.time.monotonic()+0.6)
+            self.assertEqual(raised.exception.error_code, 'provider_identity_unavailable')
+
+    def test_current_anthropic_login_page_is_published(self):
+        self.assertIn('claude.com', accounts.LOGIN_HOSTS['anthropic'])
+
     def test_invalid_existing_credential_does_not_reject_a_valid_new_login(self):
         original, new = self.account('invalid-existing', 'old'), self.account('new', 'new-account')
         configuration = self.configuration([original, new])
