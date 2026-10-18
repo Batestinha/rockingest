@@ -42,10 +42,34 @@ def delivered(evidence_blob):
     return frozenset(original(a) for a in attached(packet))
 
 
+@lru_cache(maxsize=128)
+def inspection_history(evidence_blob):
+    if not evidence_blob:return {}
+    try:packet=json.loads(blobs.read(evidence_blob))
+    except (FileNotFoundError,ValueError):return {}
+    return {key:packet[key] for key in ('nativeImageInspections','nativeImageInspectionRequirements',
+            'imageInspectionStage') if key in packet}
+
+
 def unseen(graph,packet,checks):
+    from .image_inspections import prior_originals
     needed=required(graph,packet)
-    return {c['target'] for c in checks if c['status']=='accepted'
-        and not needed.get(c['target'],set())<=delivered(c.get('work_evidence_blob'))}
+    result=set()
+    for check in checks:
+        if check['status']!='accepted':continue
+        source=check.get('work_evidence_blob')
+        history=inspection_history(source)
+        if history.get('imageInspectionStage'):
+            result.add(check['target']);continue
+        # Inspections themselves never enter interpretation_checks. A final
+        # native review can consume their exact dependency-bound observations.
+        seen=set(delivered(source))|prior_originals(history,check['target'],check.get('dependency_sha256'))
+        expected=set(needed.get(check['target'],set()))
+        obligation=history.get('nativeImageInspectionRequirements',{}).get(check['target'],{})
+        if obligation.get('dependency')==check.get('dependency_sha256'):
+            expected.update(obligation.get('originals',[]))
+        if not expected<=seen:result.add(check['target'])
+    return result
 
 
 def statuses(graph,packet,checks):

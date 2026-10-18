@@ -234,7 +234,7 @@ def findings(db, identifier):
         WHERE interpretation_id=%s AND state='open' ORDER BY target,property,code''',(identifier,)).fetchall()]
 
 
-def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
+def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=None, **extra):
     if kind!='format_interpretation':
         original=packet
         image_scope=extra.get('scope')
@@ -271,6 +271,13 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
                        (blobs.put(canonical(packet)),row['id']))
             from .interpretation_publish import reconcile
             reconcile(db,row)
+    if kind=='review_interpretation':
+        from .image_inspections import prepare as prepare_inspection
+        prepared,extra=prepare_inspection(db,row,graph_for(db,row),packet,extra,_native_inspection)
+        if prepared!=packet:
+            packet=prepared
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+                       (blobs.put(canonical(packet)),row['id']))
     from .repair_evidence import missing_images
     if (kind in ('repair_interpretation','review_interpretation')
             and missing_images(packet,extra.get('evidenceScope'))):
@@ -294,10 +301,13 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
         extra['targets']=sorted(set(extra.get('targets',[]))|(set(extra['scope'])&valid))
     if kind=='review_interpretation' and (extra.get('scope') or extra.get('repairPlan')):
         from .image_sources import attached,original,required
+        from .image_inspections import prior_originals,STAGE
         seen={original(a) for a in attached(packet)}
-        needed=required(graph_for(db,row),packet,extra.get('targets',[]))
+        graph=graph_for(db,row);needed=required(graph,packet,extra.get('targets',[]))
+        dependencies=k.dependencies(graph,packet) if packet.get('nativeImageInspections') else {}
         requested=extra.get('targets',[])
-        visible=[t for t in requested if needed.get(t,set())<=seen]
+        visible=[t for t in requested if (extra.get(STAGE) or
+                 needed.get(t,set())<=seen|prior_originals(packet,t,dependencies.get(t)))]
         if requested and not visible:
             kind='diagnose_interpretation'
             extra['instructions']=(extra.get('instructions') or '')+'\nThe current step has no reviewable targets within its available originals. Replan all remaining source-coherent steps within the original-image budget.'
@@ -582,7 +592,8 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
 def planned_verification_targets(db,unit,row,graph,packet,evidence_scope):
     """An unstarted native plan can need inspection without a candidate patch."""
     data=unit['input']
-    if (unit['kind']!='repair_interpretation' or not data.get('scope')
+    recover_diagnosis=(unit['kind']=='diagnose_interpretation' and data.get('planInspectionPolicy'))
+    if ((unit['kind']!='repair_interpretation' and not recover_diagnosis) or not data.get('scope')
             or not isinstance(data.get('repairPlan'),list) or evidence_scope is None
             or data.get('feedbackId') or findings(db,row['id']) or k.validate(graph,packet)):
         return []
@@ -822,7 +833,8 @@ locators saves context without summarizing or dropping source evidence.
         'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext',
         'localNumberIdentityPolicy','retiredAreaNumberIdentityKeys',
         'identityComparisons','claimFieldMeanings','legendMeaningPolicy','legendSourceContext',
-        'legendContextDeferred','pendingIdentityContext') if key in packet}
+        'legendContextDeferred','pendingIdentityContext','nativeImageInspections','imageInspectionStage',
+        'nativeImageInspectionRequirements') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}
                        for a in packet['anchors']]
     for anchor in result['anchors']:
@@ -945,6 +957,22 @@ scope, not permission to omit other supported data. Return only changed records 
 Preserve unfinished coverage as unfinished; never classify deferred supported content as non-factual or
 source-ambiguous. The application will verify this patch and execute all remaining steps before completion.'''
     response_kind=data.get('responseKind',kind)
+    if response_kind=='inspect_interpretation':
+        instruction+='''\nThis is a bounded ORIGINAL INSPECTION, not a whole-record acceptance.
+Inspect every supplied original relevant to each requiredChecks target against the current candidate.
+Return accepted only when that bounded observation is faithful; reject concrete defects with findings.
+Unattached originals are assigned to later inspection calls. Do not reject or replan merely because
+they are absent; do not claim to have inspected them. No accepted interpretation check or fact can
+result from this stage. The application retains these exact observations for a later independent
+whole-record synthesis after all required originals have been inspected. Preserve supported source
+uncertainty and explain the observations precisely enough for that final reviewer.'''
+    elif response_kind=='review_interpretation' and packet.get('nativeImageInspections'):
+        instruction+='''\nThe supplied nativeImageInspections are exact retained native observations bound
+to this current dependency and the original pixels actually supplied to those inspection calls.
+Independently synthesize them with the current originals and candidate. Check that ALL required
+originals and material relationships are accounted for; do not merely endorse earlier conclusions.
+Only this final review can accept the whole record. Reject concrete errors or contradictions with
+actionable findings. Do not require every original in one call or treat bounded delivery as ambiguity.'''
     if kind!='format_interpretation':
         from .claim_meanings import GUIDANCE
         instruction+='\n'+GUIDANCE
@@ -973,9 +1001,13 @@ Context variant photographs are read-only: map features on the primary target on
         output=response['output'];raw_blob=None
     except RuntimeError as error:
         if not hasattr(error,'raw_output'): raise
+        if response_kind=='inspect_interpretation':
+            # Reformatting is not an original inspection. Keep the attempted
+            # bytes and use normal bounded technical retry/replanning.
+            raise RuntimeError('agent_incomplete_output') from error
         raw_blob=blobs.put(error.raw_output.encode())
         if response_kind=='understand': output=k.salvage_json(error.raw_output)
-        elif response_kind=='review_interpretation':
+        elif response_kind in ('review_interpretation','inspect_interpretation'):
             output=k.salvage_review(k.salvage_json(error.raw_output,k.REVIEW_SCHEMA['properties']))
         elif response_kind in ('repair_interpretation','diagnose_interpretation'):
             # A native-written checkpoint can be complete even when the client
@@ -1011,11 +1043,15 @@ Context variant photographs are read-only: map features on the primary target on
         return {'graph':updated,'responseBlob':blobs.put(canonical(output)),
                 'provider':response['provider'],'validation':k.validate(updated,packet),'patch':output,
                 'contextBlob':blobs.put(canonical(packet))}
-    if response_kind=='review_interpretation':
+    if response_kind in ('review_interpretation','inspect_interpretation'):
+        if response_kind=='inspect_interpretation':
+            try:jsonschema.validate(output,k.REVIEW_SCHEMA)
+            except jsonschema.ValidationError as error:raise RuntimeError('agent_incomplete_output') from error
         retained=k.salvage_review(output)
         if retained['checks'] or retained['findings'] or retained['dispositions']:
-            return {'assessment':retained,'responseBlob':raw_blob or blobs.put(canonical(output)),
+            return {'imageInspection' if response_kind=='inspect_interpretation' else 'assessment':retained,'responseBlob':raw_blob or blobs.put(canonical(output)),
                     'provider':response['provider'],'salvaged':retained!=output}
+        if response_kind=='inspect_interpretation':raise RuntimeError('agent_incomplete_output')
         return {'formatFailure':True,'rawResponseBlob':raw_blob or blobs.put(canonical(output)),
                 'responseSchema':k.REVIEW_SCHEMA,'responseKind':response_kind,'provider':response['provider']}
     try: jsonschema.validate(output,k.REVIEW_SCHEMA if response_kind=='review_interpretation' else DIAGNOSIS)
@@ -1192,6 +1228,10 @@ def commit(db,unit,version,result):
         raise ValueError('interpretation_commit_stale_revision')
     before_deps,before_checks=check_status(db,row,previous,packet)
     before_findings=findings(db,row['id'])
+    if 'imageInspection' in result:
+        from .image_inspections import commit as commit_inspection
+        commit_inspection(db,row,packet,previous,unit,result)
+        return
     if result.get('incompletePlanEvidence'):
         # A retained paid input stays immutable. Replace only its unusable
         # context handoff through ordinary native recovery, without checks or
