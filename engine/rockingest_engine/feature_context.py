@@ -2,9 +2,22 @@
 import json
 
 from . import blobs,knowledge as k,source_retrieval
-from .db import audit,canonical
+from .db import audit,canonical,digest
 
-POLICY=source_retrieval.FEATURE_CONTEXT_POLICY
+POLICY='original-symbol-context-review-v2'
+
+
+def legend_dependencies(base,graph,packet):
+    """Global legend meaning needs coverage review, not repeated line tracing."""
+    if packet.get('legendMeaningPolicy')!=source_retrieval.LEGEND_MEANING_POLICY:return base
+    refs=set(packet.get('legendSourceContext',[]))-set(packet['targets'])
+    originals={a['id']:a for a in packet['anchors'] if a['id'] in refs and a.get('text')}
+    if not originals:return base
+    affected={f['anchorId'] for f in graph['features'] if f['kind'] in ('symbol','legend')}
+    return {target:digest({'policy':source_retrieval.LEGEND_MEANING_POLICY,
+                'dependency':value,'originalLegends':originals})
+            if target.startswith('coverage:') and target.removeprefix('coverage:') in affected
+            else value for target,value in base.items()}
 
 
 def withhold_disputed_symbols(db,version_id):
@@ -52,7 +65,8 @@ def refresh(db,version_id):
         ORDER BY i.ordinal LIMIT 8 FOR UPDATE OF i''',(version_id,POLICY)).fetchall()
     for row in rows:
         packet=json.loads(blobs.read(row['evidence_blob']));reviewed={}
-        if packet.get('featureContextPolicy')!=POLICY:
+        if (packet.get('featureContextPolicy')!=source_retrieval.FEATURE_CONTEXT_POLICY
+                or packet.get('legendMeaningPolicy')!=source_retrieval.LEGEND_MEANING_POLICY):
             graph=graph_for(db,row)
             enriched=source_retrieval.from_source(db,version_id,packet,graph=graph)
             known={a['id'] for a in packet['anchors']}
@@ -61,6 +75,13 @@ def refresh(db,version_id):
                 added=set(refs)-known
                 if identifier in symbols and added:
                     reviewed.setdefault(symbols[identifier]['anchorId'],set()).update(added)
+            if packet.get('legendMeaningPolicy')!=source_retrieval.LEGEND_MEANING_POLICY:
+                # Earlier requests could contain the legend as incidental
+                # background while their prompt required image-only meaning.
+                # Recheck that interpretation once even when text was present.
+                legends=set(enriched.get('legendSourceContext',[]))-set(packet['targets'])
+                for symbol in symbols.values():
+                    if legends:reviewed.setdefault(symbol['anchorId'],set()).update(legends)
             if reviewed:
                 from .source_links import enrich
                 enriched=enrich(db,version_id,enriched)

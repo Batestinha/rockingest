@@ -130,6 +130,13 @@ an evidence anchor ID. Use null for a standalone attribute; climb_reference requ
 The original image is the coordinate frame (normalized x,y from its top-left). Read the whole image.
 Represent markings as linked features: route_line connects a printed line and its numbered climb;
 map_marker connects a mapped rock/place; access_path and symbols/legends retain their relationships.
+legendSourceContext identifies original source passages retrieved as possible legends. Check whether
+each legend applies to the target image and use the applicable passage to interpret its symbols and
+relationships. This read-only context can explain a target marking; it does not create another extraction
+target or authorize unrelated claims. Do not retain an image-only "meaning unknown" limitation when an
+applicable supplied source legend explains the symbol. Preserve genuine limits, including condition or
+route association that the legend does not establish. Independent coverage review must check this
+cross-source meaning as well as whether the marking was captured.
 Trace visible lines with a modest polyline, not hundreds of prose facts about each piece of ink.
 For an ordinary boulder photograph, map every clearly associated numbered problem to its drawn line.
 A dense multi-pitch wall diagram is a different scope: preserve the complete diagram as ONE topo_reference
@@ -731,7 +738,8 @@ locators saves context without summarizing or dropping source evidence.
 """
     result={key:packet[key] for key in ('recipe','sourceKey','title','path','role','language','targets',
         'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext',
-        'identityComparisons','claimFieldMeanings') if key in packet}
+        'identityComparisons','claimFieldMeanings','legendMeaningPolicy','legendSourceContext',
+        'legendContextDeferred') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}
                        for a in packet['anchors']]
     for anchor in result['anchors']:

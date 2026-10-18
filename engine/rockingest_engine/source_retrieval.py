@@ -15,6 +15,7 @@ IDENTITY_SUPPORT_POLICY='original-identity-support-v1'
 MAX_IDENTITY_IMAGES=4
 FEATURE_CONTEXT_POLICY='original-feature-context-v1'
 LEGEND_CONTEXT_POLICY='original-legend-context-v1'
+LEGEND_MEANING_POLICY='original-symbol-meaning-v1'
 
 
 def terms(text):
@@ -53,6 +54,7 @@ def legend_context(packet, pool, *, graph=None,maximum=36000):
     present={a['id'] for a in [*retained,*added]}
     return {**packet,'anchors':[*retained,*added],
         'legendContextPolicy':LEGEND_CONTEXT_POLICY,
+        'legendMeaningPolicy':LEGEND_MEANING_POLICY,
         'legendSourceContext':sorted(set(legends)&present),
         'legendContextDeferred':sorted(set(legends)-present)}
 
@@ -190,7 +192,9 @@ def from_legend_source(db,version_id,packet,*,graph=None,maximum=36000):
     """Refresh old unattempted image work at its normal handoff, once per packet."""
     targets=set(packet['targets'])
     if not any(a['kind']=='image' and a['id'] in targets for a in packet['anchors']):return packet
-    if packet.get('legendContextPolicy')==LEGEND_CONTEXT_POLICY and not packet.get('legendContextDeferred'):
+    if (packet.get('legendContextPolicy')==LEGEND_CONTEXT_POLICY
+            and packet.get('legendMeaningPolicy')==LEGEND_MEANING_POLICY
+            and not packet.get('legendContextDeferred')):
         return packet
     from .web_languages import inventory
     _,excluded=inventory(db,version_id)
