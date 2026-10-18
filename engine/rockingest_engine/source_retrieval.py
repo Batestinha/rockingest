@@ -14,12 +14,47 @@ RECIPE='cross-article-source-context-v1'
 IDENTITY_SUPPORT_POLICY='original-identity-support-v1'
 MAX_IDENTITY_IMAGES=4
 FEATURE_CONTEXT_POLICY='original-feature-context-v1'
+LEGEND_CONTEXT_POLICY='original-legend-context-v1'
 
 
 def terms(text):
     folded=unicodedata.normalize('NFKD',text).casefold()
     folded=''.join(c for c in folded if not unicodedata.combining(c))
     return [word for word in re.findall(r'\w+',folded) if any(c.isalpha() for c in word)]
+
+
+def legend_context(packet, pool, *, graph=None,maximum=36000):
+    """Supply original legend sections before drawing or interpreting symbols.
+
+    Heading words select bounded read-only context; they do not establish that
+    a legend applies to a particular image. That remains the agent's judgment.
+    """
+    targets=set(packet['targets'])
+    if not any(a['kind']=='image' and a['id'] in targets for a in packet['anchors']):
+        return packet
+    known={a['id'] for a in packet['anchors']}
+    legends={a['id']:a for a in [*pool,*packet['anchors']] if a['kind']=='text'
+        and {'legend','legends','legenda','legendas'}&set(terms(' '.join(a.get('headings',[]))))}
+    protected=(targets|referenced(graph)|identity_references(graph,packet)
+               |set(packet.get('legendSourceContext',[]))|(set(legends)&known))
+    cost=sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] in protected-targets)
+    budget=max(0,min(maximum//4,maximum-cost))
+    added=[]
+    for key in sorted(legends,key=lambda key:(legends[key].get('sourceUrl',''),legends[key].get('blockOrdinal',0),key)):
+        size=len(legends[key].get('text',''))
+        if key not in known and size<=budget:
+            added.append(legends[key]);known.add(key);budget-=size
+    remaining=max(0,maximum-cost-sum(len(a.get('text','')) for a in added))
+    retained=[]
+    for a in packet['anchors']:
+        size=len(a.get('text',''))
+        if a['id'] in protected or a['kind']=='image':retained.append(a)
+        elif size<=remaining:retained.append(a);remaining-=size
+    present={a['id'] for a in [*retained,*added]}
+    return {**packet,'anchors':[*retained,*added],
+        'legendContextPolicy':LEGEND_CONTEXT_POLICY,
+        'legendSourceContext':sorted(set(legends)&present),
+        'legendContextDeferred':sorted(set(legends)-present)}
 
 
 def referenced(graph):
@@ -62,7 +97,7 @@ def enrich(packet, pool, *, graph=None, maximum=36000,feature_context=False):
     if not candidates:return packet
     targets=set(packet['targets'])
     identity_refs=identity_references(graph,packet)&candidates.keys()
-    protected=targets|referenced(graph)|identity_refs
+    protected=targets|referenced(graph)|identity_refs|set(packet.get('legendSourceContext',[]))
     if not feature_context:
         protected.update(ref for refs in packet.get('featureSourceContext',{}).values() for ref in refs if ref in known)
     query_anchors=[known[key] for key in targets if key in known]
@@ -146,7 +181,25 @@ def from_source(db, version_id, packet, *, graph=None, maximum=36000):
         JOIN interpretation_units i ON i.id=a.interpretation_id
         WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='text'
         AND NOT(a.page_id=ANY(%s::uuid[])) ORDER BY a.id,i.ordinal''',(version_id,list(excluded))).fetchall()
-    return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum,feature_context=True)
+    pool=[row['data'] for row in rows]
+    packet=legend_context(packet,pool,graph=graph,maximum=maximum)
+    return enrich(packet,pool,graph=graph,maximum=maximum,feature_context=True)
+
+
+def from_legend_source(db,version_id,packet,*,graph=None,maximum=36000):
+    """Refresh old unattempted image work at its normal handoff, once per packet."""
+    targets=set(packet['targets'])
+    if not any(a['kind']=='image' and a['id'] in targets for a in packet['anchors']):return packet
+    if packet.get('legendContextPolicy')==LEGEND_CONTEXT_POLICY and not packet.get('legendContextDeferred'):
+        return packet
+    from .web_languages import inventory
+    _,excluded=inventory(db,version_id)
+    rows=db.execute('''SELECT DISTINCT ON(a.id) a.id,a.data FROM evidence_anchors a
+        JOIN interpretation_units i ON i.id=a.interpretation_id
+        WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='text'
+        AND jsonb_typeof(a.data->'headings')='array'
+        AND NOT(a.page_id=ANY(%s::uuid[])) ORDER BY a.id,i.ordinal''',(version_id,list(excluded))).fetchall()
+    return legend_context(packet,[row['data'] for row in rows],graph=graph,maximum=maximum)
 
 
 def from_identity_source(db,version_id,packet,graph,maximum=36000):

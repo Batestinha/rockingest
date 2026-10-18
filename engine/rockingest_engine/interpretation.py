@@ -514,7 +514,9 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     result={**packet,**history,'identities':selected,'identityContextPolicy':IDENTITY_HANDOFF_POLICY,
             'identityCitationPolicy':IDENTITY_CITATION_POLICY,
             'identityContextSha256':digest({'identities':selected,'citationPolicy':IDENTITY_CITATION_POLICY})}
-    from .source_retrieval import from_identity_source
+    from .source_retrieval import from_identity_source,from_legend_source
+    result=from_legend_source(db,row['version_id'],result,graph=graph,
+                       maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
     result=from_identity_source(db,row['version_id'],result,graph,
                        maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
     from .source_retrieval import from_identity_images
