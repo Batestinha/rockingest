@@ -18,7 +18,9 @@ def decision(summary,now=None):
     try:age=(now-datetime.fromisoformat(summary['observedAt'].replace('Z','+00:00'))).total_seconds()
     except (KeyError,ValueError,TypeError):return 'host_state_unavailable'
     if age < -5 or age>120:return 'host_state_stale'
-    if summary.get('state')=='paused':return 'host_maintenance'
+    if summary.get('state')=='paused':
+        codes={r.get('code') for r in summary.get('stateReasons') or [] if isinstance(r,dict)}
+        return 'host_io_pressure' if codes=={'io_pressure'} else 'host_capacity_paused'
     resources=summary.get('resources',{});memory=resources.get('memory',{})
     if not isinstance(memory.get('totalMiB'),(int,float)) or not isinstance(memory.get('usedMiB'),(int,float)):
         return 'host_state_unavailable'

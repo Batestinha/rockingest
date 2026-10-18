@@ -17,7 +17,7 @@ class AdmissionTests(unittest.TestCase):
     def test_emergency_memory_and_maintenance_still_stop_new_calls(self):
         summary=self.summary();summary['resources']['memory']['usedMiB']=6500
         self.assertEqual(admission.decision(summary),'inference_memory_capacity')
-        summary=self.summary();summary['state']='paused';self.assertEqual(admission.decision(summary),'host_maintenance')
+        summary=self.summary();summary['state']='paused';self.assertEqual(admission.decision(summary),'host_capacity_paused')
         summary=self.summary();summary['resources']['ioPressure']['fullAvg10']=70
         self.assertEqual(admission.decision(summary),'host_io_emergency')
     def test_stale_or_missing_host_state_fails_closed(self):

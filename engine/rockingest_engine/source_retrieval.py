@@ -163,10 +163,11 @@ def from_identity_source(db,version_id,packet,graph,maximum=36000):
     return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum)
 
 
-def image_references(packet,graph,obligations,findings=()):
+def image_references(packet,graph,obligations,findings=(),evidence_scope=None):
     from .identity_checks import relevant
     from .image_sources import record_references
     selected=set(obligations);groups=comparison_references(packet,selected)
+    for ref in evidence_scope or ():groups.setdefault(ref,set()).update(selected)
     for target,refs in record_references(graph,selected).items():
         for ref in refs:groups.setdefault(ref,set()).add(target)
     for finding in findings:
@@ -179,7 +180,7 @@ def image_references(packet,graph,obligations,findings=()):
     return groups
 
 
-def identity_images(packet,pool,graph,obligations,findings=()):
+def identity_images(packet,pool,graph,obligations,findings=(),evidence_scope=None):
     """Attach bounded original identity evidence, never extra extraction targets.
 
     Keep all exact anchor metadata so a native diagnosis can group larger work.
@@ -190,15 +191,23 @@ def identity_images(packet,pool,graph,obligations,findings=()):
     images={a['id']:a for a in pool if a['kind']=='image'}
     images.update({key:a for key,a in known.items() if a['kind']=='image'})
     explicit=comparison_references(packet,obligations)
-    groups={ref:set(targets) for ref,targets in image_references(packet,graph,obligations,findings).items() if ref in images}
-    if not groups:return packet
-    ordered=sorted(groups,key=lambda ref:(ref not in explicit,ref))
+    groups={ref:set(targets) for ref,targets in image_references(packet,graph,obligations,findings,evidence_scope).items() if ref in images}
+    if not groups:
+        if evidence_scope is None:return packet
+        return {**packet,'identityImageAttachments':[],
+            'identityImageContext':{'maximumOriginals':MAX_IDENTITY_IMAGES,'groups':[],
+                'deferred':[],'authority':'original_read_only_identity_context'}}
+    planned=set(evidence_scope or ())
+    ordered=sorted(groups,key=lambda ref:(ref not in planned,ref not in explicit,ref))
     # Multiple source aliases of one original image consume one attachment.
+    primary={a.get('originalImageSha256',a.get('imageSha256',a['id']))
+             for a in packet['anchors'] if a['kind']=='image' and a['id'] in packet['targets']}
     selected=[];hashes=set();deferred=[]
     for ref in ordered:
         a=images[ref];sha=a.get('originalImageSha256',a.get('imageSha256',ref))
-        if sha in hashes or len(hashes)<MAX_IDENTITY_IMAGES:
-            selected.append(ref);hashes.add(sha)
+        if sha in primary or sha in hashes or len(hashes)<MAX_IDENTITY_IMAGES:
+            selected.append(ref)
+            if sha not in primary:hashes.add(sha)
         else:deferred.append(ref)
     added=set(groups)-known.keys()
     return {**packet,'anchors':[*packet['anchors'],*(images[ref] for ref in ordered if ref in added)],
@@ -210,9 +219,10 @@ def identity_images(packet,pool,graph,obligations,findings=()):
             'deferred':deferred,'authority':'original_read_only_identity_context'}}
 
 
-def from_identity_images(db,version_id,packet,graph,obligations,findings=()):
-    refs=set(image_references(packet,graph,obligations,findings))
-    if not refs:return packet
+def from_identity_images(db,version_id,packet,graph,obligations,findings=(),evidence_scope=None):
+    refs=set(image_references(packet,graph,obligations,findings,evidence_scope))
+    if not refs:
+        return identity_images(packet,[],graph,obligations,findings,evidence_scope) if evidence_scope is not None else packet
     from .web_languages import inventory
     _,excluded=inventory(db,version_id)
     rows=db.execute('''SELECT DISTINCT ON(a.id) a.id,a.data FROM evidence_anchors a
@@ -220,4 +230,4 @@ def from_identity_images(db,version_id,packet,graph,obligations,findings=()):
         WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='image'
         AND a.id=ANY(%s) AND NOT(a.page_id=ANY(%s::uuid[]))
         ORDER BY a.id,i.ordinal''',(version_id,sorted(refs),list(excluded))).fetchall()
-    return identity_images(packet,[r['data'] for r in rows],graph,obligations,findings)
+    return identity_images(packet,[r['data'] for r in rows],graph,obligations,findings,evidence_scope)
