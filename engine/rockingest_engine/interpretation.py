@@ -477,11 +477,13 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     from .source_links import enrich as source_link_evidence
     packet=source_link_evidence(db,row['version_id'],packet)
     graph=graph_for(db,row)
+    active=findings(db,row['id'])
     # A page can contain hundreds of names. Keep the exact original entries
     # already cited by this candidate or its native findings ahead of broad
     # page/name matches, within the same bounded context budget.
     cited={ref for e in graph['entities'] for ref in [*e['evidence'],*e.get('definitionEvidence',[])]}
-    cited.update(ref for f in findings(db,row['id']) for ref in f.get('evidence',[]))
+    from .source_retrieval import requested_references
+    cited.update(requested_references(active,evidence_scope))
     current={i['key']:i for i in identities(db,row['version_id'],packet,priority_anchors=cited)}
     own_only={r['key'] for r in db.execute('''SELECT DISTINCT f.subject_key AS key
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
@@ -542,9 +544,9 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     result=from_legend_source(db,row['version_id'],result,graph=graph,
                        maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
     result=from_identity_source(db,row['version_id'],result,graph,
-                       maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
+                       maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])),
+                       findings=active,evidence_scope=evidence_scope)
     from .source_retrieval import from_identity_images
-    active=findings(db,row['id'])
     obligations=identity_scope if identity_scope is not None else [f['target'] for f in active]
     result=from_identity_images(db,row['version_id'],result,graph,obligations,active,evidence_scope)
     from .support_scope import pin as pin_source_support

@@ -9,6 +9,44 @@ def anchor(identifier,text,kind='text'):
 
 
 class OriginalSourceRetrievalTests(unittest.TestCase):
+    def test_native_finding_can_request_an_absent_original_in_its_resolution(self):
+        refs=source_retrieval.requested_references([{
+            'evidence':['t111111111111111'],
+            'reason':'The original t222222222222222 is absent.',
+            'resolution':'Read t333333333333333 before changing the record. '
+                'Not a valid ID: t3333333333333334, xt444444444444444.'}],
+            ['t555555555555555','image-context'])
+        self.assertEqual(refs,{'t111111111111111','t222222222222222',
+            't333333333333333','t555555555555555','image-context'})
+
+    def test_explicit_original_precedes_lexical_matches_without_promoting_context(self):
+        packet={'targets':['target'],'anchors':[anchor('target','Alpha wall')],'identities':[]}
+        graph={'entities':[],'claims':[],'coverage':[],'features':[]}
+        original=anchor('t222222222222222','Closed unless accompanied by the landowner.')
+        distractions=[anchor('noise'+str(i),'Alpha wall '*10) for i in range(10)]
+        before=copy.deepcopy(packet)
+        result=source_retrieval.enrich(packet,[*distractions,original],graph=graph,
+            maximum=200,requested=[original['id']])
+        self.assertIn(original,result['anchors'])
+        self.assertEqual(result['targets'],['target'])
+        self.assertEqual(packet,before)
+        self.assertEqual(graph,{'entities':[],'claims':[],'coverage':[],'features':[]})
+        self.assertNotIn('identitySupportAnchors',result)
+        self.assertEqual(source_retrieval.enrich(result,[original],graph=graph,
+            maximum=200,requested=[original['id']]),result)
+
+    def test_explicit_request_preserves_full_cited_passages_and_the_context_budget(self):
+        cited=anchor('cited','The complete cited restriction. '*12)
+        original=anchor('t222222222222222','Only when the tide permits a safe return.')
+        packet={'targets':['target'],'anchors':[anchor('target','A wall'),cited]}
+        graph={'entities':[{'name':'Wall','label':'','evidence':['cited']}],
+            'claims':[],'coverage':[],'features':[]}
+        result=source_retrieval.enrich(packet,[original],graph=graph,maximum=100,
+            requested=[original['id']])
+        self.assertIn(cited,result['anchors'])
+        self.assertNotIn(original,result['anchors'])
+        self.assertEqual(result['targets'],['target'])
+
     def test_symbol_descriptions_retrieve_the_original_global_legend_and_keep_it_on_repeated_handoffs(self):
         packet={'targets':['photo'],'anchors':[anchor('photo','Cabo wall photograph','image')],
                 'identities':[]}

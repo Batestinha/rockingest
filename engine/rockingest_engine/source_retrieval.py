@@ -92,14 +92,30 @@ def identity_references(graph, packet):
     return ({item.get('citation',{}).get('anchorId') for item in candidates.values()}-{None}) | set(comparison_references(packet))
 
 
-def enrich(packet, pool, *, graph=None, maximum=36000,feature_context=False):
+def requested_references(findings=(), evidence_scope=None):
+    """Read exact lookup IDs from native work, without interpreting its claims.
+
+    A verifier can name a missing passage in its reason/resolution even though
+    it cannot cite that absent passage in evidence. Resolve only those opaque
+    text IDs against this version's actual captured anchors below.
+    """
+    refs=set(evidence_scope or ())
+    for finding in findings:
+        refs.update(finding.get('evidence',[]))
+        refs.update(re.findall(r'\bt[0-9a-f]{15}\b',
+            finding.get('reason','')+' '+finding.get('resolution','')))
+    return refs
+
+
+def enrich(packet, pool, *, graph=None, maximum=36000,feature_context=False,requested=()):
     known={a['id']:a for a in packet['anchors']}
     candidates={a['id']:a for a in pool if a['kind']=='text'}
     candidates.update({key:a for key,a in known.items() if a['kind']=='text'})
     if not candidates:return packet
     targets=set(packet['targets'])
     identity_refs=identity_references(graph,packet)&candidates.keys()
-    protected=targets|referenced(graph)|identity_refs|set(packet.get('legendSourceContext',[]))
+    requested_refs=set(requested)&candidates.keys()
+    protected=targets|referenced(graph)|identity_refs|requested_refs|set(packet.get('legendSourceContext',[]))
     if not feature_context:
         protected.update(ref for refs in packet.get('featureSourceContext',{}).values() for ref in refs if ref in known)
     query_anchors=[known[key] for key in targets if key in known]
@@ -136,9 +152,9 @@ def enrich(packet, pool, *, graph=None, maximum=36000,feature_context=False):
         if feature_cost+size>maximum//4:continue
         feature_refs.add(key);feature_cost+=size
     protected|=feature_refs
-    priority_refs=identity_refs|feature_refs
+    priority_refs=requested_refs|identity_refs|feature_refs
     ranked=sorted(((score(key),key) for key in candidates if key not in known),
-                  key=lambda item:(item[1] not in identity_refs,item[1] not in feature_refs,
+                  key=lambda item:(item[1] not in requested_refs,item[1] not in identity_refs,item[1] not in feature_refs,
                                    -feature_scores[item[1]] if item[1] in feature_refs else -item[0],item[1]))
     selected=[];cost=0
     protected_context=sum(len(a.get('text','')) for key,a in known.items() if key in protected-targets)
@@ -206,9 +222,10 @@ def from_legend_source(db,version_id,packet,*,graph=None,maximum=36000):
     return legend_context(packet,[row['data'] for row in rows],graph=graph,maximum=maximum)
 
 
-def from_identity_source(db,version_id,packet,graph,maximum=36000):
+def from_identity_source(db,version_id,packet,graph,maximum=36000,*,findings=(),evidence_scope=None):
     """Resolve exact missing citations without another whole-source search."""
-    missing=identity_references(graph,packet)-{a['id'] for a in packet['anchors']}
+    requested=requested_references(findings,evidence_scope)
+    missing=(identity_references(graph,packet)|requested)-{a['id'] for a in packet['anchors']}
     if not missing:return packet
     from .web_languages import inventory
     _,excluded=inventory(db,version_id)
@@ -217,7 +234,7 @@ def from_identity_source(db,version_id,packet,graph,maximum=36000):
         WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='text'
         AND a.id=ANY(%s) AND NOT(a.page_id=ANY(%s::uuid[]))
         ORDER BY a.id,i.ordinal''',(version_id,sorted(missing),list(excluded))).fetchall()
-    return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum)
+    return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum,requested=requested)
 
 
 def image_references(packet,graph,obligations,findings=(),evidence_scope=None):
