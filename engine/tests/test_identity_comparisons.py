@@ -28,7 +28,7 @@ class IdentityComparisonTests(unittest.TestCase):
             self.execute(str(review['id']),self.accepted(review))
         self.fail('Unchanged source/context review did not converge')
 
-    def pair(self,*,different_parent=False):
+    def pair(self,*,different_parent=False,text_definition=False):
         first,work,packet,graph=self.fixture(with_topo=True,definition_policy=True)
         graph['entities'][1].update(evidence=['i1','t1'],definitionEvidence=['i1','t1'])
         self.execute(work,graph)
@@ -57,6 +57,7 @@ class IdentityComparisonTests(unittest.TestCase):
                 db.execute('INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data) VALUES(%s,%s,%s,%s,%s,%s)',
                            (anchor['id'],second,anchor['pageId'],digest(anchor),anchor['kind'],Jsonb(anchor)))
             other_graph=json.loads(json.dumps(graph).replace('"t1"','"t2"').replace('"i1"','"i2"'))
+            if text_definition:other_graph['entities'][1]['definitionEvidence']=['t2']
             other_graph['entities'][0].update(existingKey=None if different_parent else parent,parentId='coast')
             if different_parent:other_graph['entities'][0].update(name='Boulder D',label='D')
             other_graph['entities'].append({'id':'coast','kind':'area','name':'Coast','label':'','parentId':None,
@@ -135,6 +136,77 @@ class IdentityComparisonTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(second,)).fetchone()['state'],'complete')
             self.assertEqual(comparisons.refresh(db,version),0)
             self.assertEqual(len({r['subject_key'] for r in db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version,)).fetchall()}),2)
+
+    def corrected_distinction(self):
+        _,second,version,_,graph=self.pair(text_definition=True)
+        with connect() as db:self.assertEqual(comparisons.refresh(db,version),1)
+        review=self.next_work(second);assessment=self.accepted(review)
+        for check in assessment['checks']:
+            if check['target']=='entity:3':check['status']='rejected'
+        assessment['findings']=[{'target':'entity:3','property':'evidence','code':'other',
+            'reason':'The current climb definition also needs its actual photograph.',
+            'evidence':['i2','t2'],'resolution':'Include the original photograph in the definition.'}]
+        self.execute(str(review['id']),assessment)
+        repair=self.next_work(second);self.assertEqual(repair['kind'],'repair_interpretation')
+        correction={'baseRevision':repair['input']['revisionId'],
+            **{'upsert'+key.title():[] for key in engine.k.COLLECTIONS},
+            **{'remove'+key.title():[] for key in engine.k.COLLECTIONS}}
+        correction['upsertEntities']=[{**graph['entities'][1],'definitionEvidence':['i2','t2']}]
+        self.assertEqual(self.execute(str(repair['id']),correction)['validation'],[])
+        review=self.next_work(second)
+        self.assertEqual(review['kind'],'review_interpretation',review['input'])
+        dispositions=[{'id':f['id'],
+            'status':'not_applicable' if f['code']=='identity' else 'resolved',
+            'reason':'Both original photographs show distinct physical lines. The definition now includes its photograph.'}
+            for f in review['input']['findings']]
+        self.execute(str(review['id']),self.accepted(review,dispositions))
+        following=self.next_work(second)
+        self.assertTrue(not following or following['kind']=='review_interpretation',
+                        {'review':review['input'],'dispositions':dispositions,'following':following})
+        self.finish_reviews(second)
+        return second,version
+
+    def test_reviewed_corrected_definition_does_not_restart_the_same_source_comparison(self):
+        second,version=self.corrected_distinction()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            saved={table:db.execute('SELECT * FROM '+table+' WHERE '+column+'=%s ORDER BY id',
+                (second,)).fetchall() for table,column in [('interpretation_revisions','interpretation_id'),('units',"input->>'rootId'")]}
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(second,)).fetchall()
+            self.assertEqual(comparisons.refresh(db,version),0)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(second,)).fetchone()['state'],'complete')
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(second,)).fetchall())
+            for table,column in [('interpretation_revisions','interpretation_id'),('units',"input->>'rootId'")]:
+                self.assertEqual(saved[table],db.execute('SELECT * FROM '+table+' WHERE '+column+'=%s ORDER BY id',(second,)).fetchall())
+
+    def test_distinction_reuse_requires_current_check_and_exact_native_receipt(self):
+        second,version=self.corrected_distinction()
+        with connect() as db:
+            for invalidation in ['check','receipt','disposition','evidence','revision']:
+                with self.subTest(invalidation=invalidation):
+                    db.execute('SAVEPOINT before_missing_proof')
+                    if invalidation=='check':
+                        db.execute("UPDATE interpretation_checks SET status='pending' WHERE interpretation_id=%s AND target='entity:3'",(second,))
+                    elif invalidation=='revision':
+                        db.execute("UPDATE interpretation_checks SET revision_id=(SELECT id FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY created_at LIMIT 1) WHERE interpretation_id=%s AND target='entity:3'",(second,second))
+                    else:
+                        review=db.execute("SELECT u.* FROM units u JOIN interpretation_checks c ON c.work_id=u.id WHERE c.interpretation_id=%s AND c.target='entity:3' ORDER BY u.ordinal DESC LIMIT 1",(second,)).fetchone()
+                        receipt=copy.deepcopy(review['receipt'])
+                        if invalidation=='receipt':receipt.pop('assessment')
+                        elif invalidation=='disposition':receipt['assessment']['dispositions']=[]
+                        else:receipt['assessment']['checks']=[]
+                        db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(receipt),review['id']))
+                    self.assertEqual(comparisons.refresh(db,version),1)
+                    db.execute('ROLLBACK TO SAVEPOINT before_missing_proof')
+
+    def test_distinction_does_not_skip_new_competing_source_evidence(self):
+        second,version=self.corrected_distinction()
+        with connect() as db:
+            proposed=copy.deepcopy(comparisons.candidates(db,version))
+            proposed[second]['entity:3'][0]['anchorId']='t1'
+            with patch.object(comparisons,'candidates',return_value=proposed):
+                self.assertEqual(comparisons.refresh(db,version),1)
 
     def test_native_correction_reuses_supported_identity_and_independent_review_releases_both_views(self):
         first,second,version,child,graph=self.pair()

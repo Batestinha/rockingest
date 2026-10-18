@@ -172,6 +172,7 @@ def resolution_issues(packet,graph,assessment,findings,projections=None):
         if disposition['status']!='resolved':continue
         finding=prior.get(disposition['id'])
         if not finding:continue
+        if finding.get('code','identity')!='identity' or finding.get('property','record')!='record':continue
         question=questions.get(finding['target'])
         if not question:continue
         candidates=[c for c in question['candidates'] if c.get('bindingPolicy')==REFERENCE_BINDING_POLICY]
@@ -197,6 +198,33 @@ def resolution_issues(packet,graph,assessment,findings,projections=None):
     return issues
 
 
+def reviewed_distinction(db,row,target,dependency):
+    """Reuse an actual native answer for the current accepted source reading.
+
+    Registration signatures can predate a native correction to definitionEvidence.
+    They are queue bookkeeping, not another source question. Never infer a
+    distinction from a closed finding alone or manufacture a replacement check.
+    """
+    proof=db.execute('''SELECT c.evidence,u.receipt,f.id AS finding_id
+        FROM interpretation_findings f JOIN interpretation_checks c
+        ON c.interpretation_id=f.interpretation_id AND c.target=f.target
+        JOIN units u ON u.id=c.work_id
+        WHERE f.interpretation_id=%s AND f.target=%s AND f.property='record'
+        AND f.code='identity' AND f.state='not_applicable'
+        AND f.resolved_revision_id=%s AND c.revision_id=%s
+        AND c.dependency_sha256=%s AND c.status='accepted'
+        AND u.kind='review_interpretation' AND u.input->>'rootId'=%s
+        AND u.input->>'revisionId'=%s AND u.receipt ? 'assessment' ''',
+        (row['id'],target,row['revision_id'],row['revision_id'],dependency,
+         str(row['id']),str(row['revision_id']))).fetchone()
+    if not proof:return False
+    assessment=proof['receipt']['assessment']
+    return (proof['evidence'].get('target')==target and proof['evidence'].get('status')=='accepted'
+            and proof['evidence'] in assessment.get('checks',[])
+            and any(d.get('id')==str(proof['finding_id']) and d.get('status')=='not_applicable'
+                    for d in assessment.get('dispositions',[])))
+
+
 def refresh(db,version_id):
     from .interpretation import graph_for,save_findings,next_review
     queued=0
@@ -208,7 +236,8 @@ def refresh(db,version_id):
         if not row:continue
         graph=graph_for(db,row);index=k.index_graph(graph)
         packet=json.loads(blobs.read(row['evidence_blob']))
-        pending={}
+        questions={q['target']:q for q in packet.get('identityComparisons',{}).get('questions',[])}
+        pending={};dependencies=None
         for target,comparisons in targets.items():
             item=index['entities'].get(target.removeprefix('entity:'))
             if not item:continue
@@ -219,6 +248,9 @@ def refresh(db,version_id):
             if db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
                 AND action='interpretation.identity_comparison_queued'
                 AND details->>'signature'=%s''',(identifier,signature)).fetchone():continue
+            if questions.get(target,{}).get('candidates')==comparisons:
+                if dependencies is None:dependencies=k.dependencies(graph,packet)
+                if reviewed_distinction(db,row,target,dependencies.get(target)):continue
             # A prior source-proven distinction is unaffected by this new
             # mechanical requirement for same-identity resolutions.
             legacy=[{key:value for key,value in c.items() if key!='bindingPolicy'} for c in comparisons]
