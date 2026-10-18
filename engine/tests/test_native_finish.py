@@ -66,6 +66,23 @@ class NativeFinishTests(unittest.TestCase):
         self.assertNotIn('sha256', result)
         self.assertEqual(result['issues'][0]['code'], 'missing_check')
 
+    def test_bounded_inspection_runs_the_real_validation_overlay_and_finish_contract(self):
+        task,graph=self.task()
+        task['input'].update(responseKind='inspect_interpretation',requiredChecks=['entity:3'])
+        output={'checks':[{'target':'entity:3','status':'accepted','reason':'Current originals inspected.'}],
+                'findings':[],'dispositions':[]}
+        raw=json.dumps(output).encode();before=copy.deepcopy(task)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            result=native_finish.finish(task,raw,k.REVIEW_SCHEMA,root/'input',root/'scratch')
+        self.assertTrue(result['structurallyValid'])
+        self.assertTrue(result['semanticReviewRequired'])
+        self.assertEqual(result['sha256'],hashlib.sha256(raw).hexdigest())
+        self.assertEqual(native_overlay.candidate(task['input'],output),graph)
+        self.assertEqual(task,before)
+        output['checks']=[]
+        self.assertEqual(native_validate.validate(task['input'],output,k.REVIEW_SCHEMA)[0]['code'],'missing_check')
+
     def test_all_helpers_run_without_pythonpath_or_controller_environment(self):
         task, graph = self.task()
         with tempfile.TemporaryDirectory() as directory:
@@ -121,6 +138,15 @@ class CandidateDiagnosticsTests(unittest.TestCase):
                 self.assertNotEqual(overlay.getpixel((20, 78)), (255, 255, 255))
             self.assertEqual((source/'original.png').read_bytes(), original)
         self.assertEqual(task, before)
+
+    def test_bounded_inspection_has_the_same_original_geometry_diagnostic(self):
+        task=self.task();task['input']['responseKind']='inspect_interpretation'
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/'input';source.mkdir()
+            Image.new('RGB',(100,100),'white').save(source/'original.png')
+            images,receipt=candidate_diagnostics(task,source,root/'scratch')
+            self.assertEqual(len(images),1)
+            self.assertTrue(receipt['diagnosticOnly'])
 
     def test_bad_geometry_is_visible_without_blocking_native_review(self):
         task = self.task()

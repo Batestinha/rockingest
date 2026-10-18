@@ -21,7 +21,7 @@ from rockingest_engine.db import canonical
 
 def candidate(payload, result):
     kind = payload['responseKind']
-    if kind in ('review_interpretation', 'diagnose_interpretation'):
+    if kind in ('review_interpretation', 'inspect_interpretation', 'diagnose_interpretation'):
         return payload['candidate']
     if kind == 'repair_interpretation':
         return k.apply_patch(payload['candidate'], result, payload['baseRevision'])

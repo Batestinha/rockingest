@@ -41,7 +41,7 @@ def candidate_diagnostics(task, input_directory, scratch):
     payload = task.get('input', {})
     from .native_validate import CONTRACT
     if (payload.get('validationContract') != CONTRACT
-            or payload.get('responseKind') not in ('review_interpretation', 'diagnose_interpretation')
+            or payload.get('responseKind') not in ('review_interpretation', 'inspect_interpretation', 'diagnose_interpretation')
             or not payload.get('candidate', {}).get('features')):
         return (), None
     from .native_overlay import render

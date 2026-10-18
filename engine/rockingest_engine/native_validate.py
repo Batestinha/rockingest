@@ -37,7 +37,7 @@ def validate(payload, output, schema):
             graph = k.apply_patch(payload['candidate'], output, payload['baseRevision'])
         except (ValueError, KeyError, TypeError, jsonschema.ValidationError) as error:
             return [k.finding('output', 'baseRevision', 'invalid_patch', str(error))]
-    elif kind == 'review_interpretation':
+    elif kind in ('review_interpretation', 'inspect_interpretation'):
         required = set(payload['requiredChecks'])
         supplied = [item['target'] for item in output['checks']]
         issues = [k.finding(target, 'record', 'missing_check',
@@ -49,6 +49,10 @@ def validate(payload, output, schema):
         if len(supplied) != len(set(supplied)):
             issues.append(k.finding('output', 'checks', 'duplicate_check',
                                     'Return one decision per required target.'))
+        if kind=='inspect_interpretation':
+            # This validates bounded observation structure, not dispositions
+            # or acceptance of the complete source interpretation.
+            return issues
         from .identity_comparisons import resolution_issues
         issues.extend(resolution_issues(payload.get('source',{}),payload.get('candidate',k.empty_graph()),
             output,payload.get('findings',[]),payload.get('subjectProjections',{}).get('entities')))
