@@ -163,23 +163,34 @@ def from_identity_source(db,version_id,packet,graph,maximum=36000):
     return enrich(packet,[row['data'] for row in rows],graph=graph,maximum=maximum)
 
 
-def identity_images(packet,pool,graph,obligations):
+def image_references(packet,graph,obligations,findings=()):
+    from .identity_checks import relevant
+    from .image_sources import record_references
+    selected=set(obligations);groups=comparison_references(packet,selected)
+    for target,refs in record_references(graph,selected).items():
+        for ref in refs:groups.setdefault(ref,set()).add(target)
+    for finding in findings:
+        if finding['target'] in selected or finding['target']=='graph':
+            for ref in finding.get('evidence',[]):groups.setdefault(ref,set()).add(finding['target'])
+    for target in selected:
+        for candidate in relevant(graph,packet,target).values():
+            ref=candidate.get('citation',{}).get('anchorId')
+            if ref:groups.setdefault(ref,set()).add(target)
+    return groups
+
+
+def identity_images(packet,pool,graph,obligations,findings=()):
     """Attach bounded original identity evidence, never extra extraction targets.
 
     Keep all exact anchor metadata so a native diagnosis can group larger work.
     Only the current group's originals are sent to the model. Already cited
     anchors remain available to validate unchanged records and their receipts.
     """
-    from .identity_checks import relevant
     known={a['id']:a for a in packet['anchors']}
     images={a['id']:a for a in pool if a['kind']=='image'}
     images.update({key:a for key,a in known.items() if a['kind']=='image'})
     explicit=comparison_references(packet,obligations)
-    groups={ref:set(targets) for ref,targets in explicit.items() if ref in images}
-    for target in sorted(set(obligations)):
-        for candidate in relevant(graph,packet,target).values():
-            ref=candidate.get('citation',{}).get('anchorId')
-            if ref in images:groups.setdefault(ref,set()).add(target)
+    groups={ref:set(targets) for ref,targets in image_references(packet,graph,obligations,findings).items() if ref in images}
     if not groups:return packet
     ordered=sorted(groups,key=lambda ref:(ref not in explicit,ref))
     # Multiple source aliases of one original image consume one attachment.
@@ -199,11 +210,8 @@ def identity_images(packet,pool,graph,obligations):
             'deferred':deferred,'authority':'original_read_only_identity_context'}}
 
 
-def from_identity_images(db,version_id,packet,graph,obligations):
-    from .identity_checks import relevant
-    refs={c.get('citation',{}).get('anchorId') for target in obligations
-          for c in relevant(graph,packet,target).values()}-{None}
-    refs |= set(comparison_references(packet,obligations))
+def from_identity_images(db,version_id,packet,graph,obligations,findings=()):
+    refs=set(image_references(packet,graph,obligations,findings))
     if not refs:return packet
     from .web_languages import inventory
     _,excluded=inventory(db,version_id)
@@ -212,4 +220,4 @@ def from_identity_images(db,version_id,packet,graph,obligations):
         WHERE i.version_id=%s AND i.state<>'excluded' AND a.kind='image'
         AND a.id=ANY(%s) AND NOT(a.page_id=ANY(%s::uuid[]))
         ORDER BY a.id,i.ordinal''',(version_id,sorted(refs),list(excluded))).fetchall()
-    return identity_images(packet,[r['data'] for r in rows],graph,obligations)
+    return identity_images(packet,[r['data'] for r in rows],graph,obligations,findings)

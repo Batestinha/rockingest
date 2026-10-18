@@ -182,9 +182,12 @@ def graph_for(db, row):
 
 def check_status(db, row, graph, packet):
     deps=k.dependencies(graph,packet)
-    saved=db.execute('SELECT target,dependency_sha256,status FROM interpretation_checks WHERE interpretation_id=%s',
+    saved=db.execute('''SELECT c.target,c.dependency_sha256,c.status,
+        u.input->>'evidenceBlob' AS work_evidence_blob FROM interpretation_checks c
+        LEFT JOIN units u ON u.id=c.work_id WHERE c.interpretation_id=%s''',
                      (row['id'],)).fetchall()
-    return deps,{r['target']:r['status'] for r in saved if deps.get(r['target'])==r['dependency_sha256']}
+    from .image_sources import statuses
+    return deps,statuses(graph,packet,[r for r in saved if deps.get(r['target'])==r['dependency_sha256']])
 
 
 def findings(db, identifier):
@@ -195,8 +198,11 @@ def findings(db, identifier):
 def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
     if kind!='format_interpretation':
         original=packet
+        image_scope=extra.get('scope')
+        if image_scope is None and kind=='review_interpretation':
+            image_scope=sorted(set(extra.get('targets',[]))|{f['target'] for f in findings(db,row['id'])})
         packet=_prepared_handoff if _prepared_handoff is not None else handoff_context(
-            db,row,packet,**({'identity_scope':extra['scope']} if extra.get('scope') is not None else {}))
+            db,row,packet,identity_scope=image_scope)
         if packet!=original:
             from .support_scope import adopt as adopt_source_support
             reused = adopt_source_support(db,row,graph_for(db,row),original,packet)
@@ -226,11 +232,23 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
                        (blobs.put(canonical(packet)),row['id']))
             from .interpretation_publish import reconcile
             reconcile(db,row)
-    if kind=='repair_interpretation' and packet.get('identityImageContext',{}).get('deferred') and not extra.get('scope'):
+    if kind in ('repair_interpretation','review_interpretation') and packet.get('identityImageContext',{}).get('deferred') and not extra.get('scope') and not extra.get('repairPlan'):
         kind='diagnose_interpretation'
+        db.execute("UPDATE interpretation_units SET state='diagnosing',completed_at=NULL WHERE id=%s",(row['id'],))
         extra['instructions']=(extra.get('instructions') or '')+'\nGroup the supplied identityImageContext obligations into source-coherent steps. '
         extra['instructions']+='Each step may require at most four distinct original context images; use their exact target/anchor IDs. '
         extra['instructions']+='Do not discard a supported identity because its original is deferred from this bounded call.'
+    if kind=='review_interpretation' and (extra.get('scope') or extra.get('repairPlan')):
+        from .image_sources import attached,original,required
+        seen={original(a) for a in attached(packet)}
+        needed=required(graph_for(db,row),packet,extra.get('targets',[]))
+        requested=extra.get('targets',[])
+        visible=[t for t in requested if needed.get(t,set())<=seen]
+        if requested and not visible:
+            kind='diagnose_interpretation'
+            extra['instructions']=(extra.get('instructions') or '')+'\nThe current step has no reviewable targets within its available originals. Replan all remaining source-coherent steps within the original-image budget.'
+            db.execute("UPDATE interpretation_units SET state='diagnosing',completed_at=NULL WHERE id=%s",(row['id'],))
+        else:extra['targets']=visible
     data={'recipe':k.RECIPE,'interpretationId':str(row['id']),'rootId':str(row['id']),
           'lane':'advance' if kind=='understand' else 'recovery',
           'evidenceBlob':blobs.put(canonical(packet)),'revisionId':str(row['revision_id']) if row.get('revision_id') else None,
@@ -489,8 +507,9 @@ def handoff_context(db, row, packet,identity_scope=None):
     result=from_identity_source(db,row['version_id'],result,graph,
                        maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
     from .source_retrieval import from_identity_images
-    obligations=identity_scope if identity_scope is not None else [f['target'] for f in findings(db,row['id']) if f['target'].startswith('entity:')]
-    result=from_identity_images(db,row['version_id'],result,graph,obligations)
+    active=findings(db,row['id'])
+    obligations=identity_scope if identity_scope is not None else [f['target'] for f in active]
+    result=from_identity_images(db,row['version_id'],result,graph,obligations,active)
     from .support_scope import pin as pin_source_support
     return pin_source_support(source_link_evidence(db,row['version_id'],result))
 
@@ -512,7 +531,10 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
     for unit in pending:
         row,packet,graph=request_context(db,unit)
         if str(row['revision_id'])!=str(unit['input']['revisionId']):continue
-        refreshed=handoff_context(db,row,packet,identity_scope=unit['input'].get('scope'))
+        image_scope=unit['input'].get('scope')
+        if image_scope is None and unit['kind']=='review_interpretation':
+            image_scope=sorted(set(unit['input'].get('targets',[]))|{f['target'] for f in findings(db,row['id'])})
+        refreshed=handoff_context(db,row,packet,identity_scope=image_scope)
         from .review_preflight import eligible as mechanical_review,start as repair_before_review
         mechanical=k.validate(graph,refreshed) if mechanical_review(unit) else []
         from .comparison_corrections import eligible as correction_first,start as start_comparison_correction
@@ -595,6 +617,8 @@ def prepare(db, version):
     refresh_feature_context(db,version['id'])
     from .support_scope import refresh as refresh_source_support
     refresh_source_support(db,version['id'])
+    from .image_review_support import refresh as refresh_original_image_reviews
+    refresh_original_image_reviews(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
     from .identity_comparisons import refresh as compare_identities
@@ -720,17 +744,15 @@ locators saves context without summarizing or dropping source evidence.
 
 
 def attached_images(packet):
-    selected=set(packet.get('identityImageAttachments',[]))|set(packet['targets'])
-    return [a for a in packet['anchors'] if a['kind']=='image'
-            and ('identityImageAttachments' not in packet or a['id'] in selected)]
+    from .image_sources import attached
+    return attached(packet)
 
 
 def perform(unit, settings):
     from .provider import invoke,retained_response
     with connect() as db: row,packet,graph=request_context(db,unit)
     kind,data=unit['kind'],unit['input']
-    if (kind=='review_interpretation' and data.get('targets')==[]
-            and not any(data.get(f) for f in ('scope','instructions','repairPlan'))):
+    if kind=='review_interpretation' and data.get('targets')==[] and not data.get('instructions'):
         # Technical evaluation of already stored native checks. An empty
         # requiredChecks list must not become a paid, empty AI response.
         return {'retainedCheckCompletion':True}
@@ -909,10 +931,13 @@ def next_review(db, row, packet, graph, **extra):
     # A finding on a formerly accepted record invalidates that check even if
     # the object bytes did not change (e.g. new contradictory source evidence).
     required=sorted(set(required)|{f['target'] for f in issues if f['target'] in deps})
-    work(db,row,'review_interpretation',packet,targets=required,findings=issues,**extra)
-    db.execute("UPDATE interpretation_units SET state='verifying',completed_at=NULL WHERE id=%s",(row['id'],))
+    queued=work(db,row,'review_interpretation',packet,targets=required,findings=issues,**extra)
+    db.execute("""UPDATE interpretation_units SET completed_at=NULL,state=CASE WHEN EXISTS(
+        SELECT 1 FROM units WHERE id=%s AND kind='diagnose_interpretation')
+        THEN 'diagnosing' ELSE 'verifying' END WHERE id=%s""",(queued,row['id']))
     from .interpretation_publish import reconcile
     reconcile(db,row)
+    return queued
 
 
 def request_claim_recheck(db, identifier, targets, reason, request_id):
@@ -1031,7 +1056,12 @@ def commit(db,unit,version,result):
         deps,checks=check_status(db,row,previous,live)
         save_findings(db,row,row['revision_id'],k.validate(previous,live),'structural')
         issues=findings(db,row['id'])
-        if issues:
+        if data.get('repairPlan'):
+            step,*rest=data['repairPlan']
+            work(db,row,'repair_interpretation',live,findings=issues,instructions=step['instructions'],
+                 scope=step['targets'],repairPlan=rest,cycle=str(unit['id']))
+            db.execute("UPDATE interpretation_units SET state='repairing' WHERE id=%s",(row['id'],))
+        elif issues:
             queue_repair(db,row,live,previous,cycle=str(unit['id']))
         elif deps and all(checks.get(t)=='accepted' for t in deps):
             from .interpretation_publish import reconcile
@@ -1099,7 +1129,7 @@ def commit(db,unit,version,result):
         result.update(revisionId=revision,graphBlob=blob)
         next_review(db,row,packet,graph,previousChecks=before_checks,
                     previousFindingIds=[f['id'] for f in before_findings],repairPlan=data.get('repairPlan'),
-                    lane=data.get('lane','recovery'))
+                    scope=data.get('scope'),lane=data.get('lane','recovery'))
         audit(db,None,'interpretation.revision',row['id'],{'revisionId':revision,'workId':str(unit['id']),
             'patch':result.get('patch'),'validationFindings':len(result['validation']),'recipe':k.RECIPE})
         return
