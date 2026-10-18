@@ -212,6 +212,54 @@ def review_citation(citation, field, value):
         'contextCitations': [*locator.get('contextCitations', []), citation]}}
 
 
+def _source_block(citation, page, *, whole_quote=False):
+    """Locate a whole captured block after faithful HTML layout changes.
+
+    Rendered tables omit the capture's textual column separators, and a block
+    can continue on another page. The immutable block binding, rather than a
+    whole-page substring search, identifies its actual rendered text. A shorter
+    quote or partial source anchor cannot authorize highlighting the whole block.
+    """
+    layout = page.get('geometry') or {}
+    if not page.get('image_blob') or layout.get('imageSha256') != page['image_blob']:
+        return None
+    original = citation.get('locator', {}).get('originalCitation', citation)
+    locator = original.get('locator', {})
+    block_id = locator.get('sourceBlock')
+    block = next((b for b in (page.get('web_evidence') or {}).get('sourceBlocks', [])
+                  if b['id'] == block_id), None)
+    if not block or block.get('captureId') != original.get('pageId') or \
+            block.get('sourceSha256') != locator.get('sourceSha256'):
+        return None
+    text = block.get('text', '')
+    quote = ' '.join(original.get('sourceText', '').split())
+    normalized = ' '.join(text.split())
+    if not quote or locator.get('sourcePart') != f'span:0:{len(text)}' or \
+            (quote != normalized if whole_quote else quote.casefold() not in normalized.casefold()):
+        return None
+    return block
+
+
+def source_block_spans(citation, page):
+    block = _source_block(citation, page, whole_quote=True)
+    if not block:
+        return []
+    block_id = block['id']
+    layout = page['geometry']
+    return [span for layer in layout.get('layers', []) for span in layer.get('spans', [])
+            if span.get('blockId') == block_id and 0 <= span['start'] < span['end'] <= len(layer['text'])
+            and layer['text'][span['start']:span['end']].strip()]
+
+
+def source_block_images(citation, page):
+    """Image metadata cites its own rendered image, never invented text ink."""
+    block = _source_block(citation, page, whole_quote=True)
+    if not block or block.get('kind') != 'image':
+        return []
+    return [item['boundingBox'] for item in page['web_evidence'].get('imageRegions', [])
+            if item.get('blockId') == block['id'] and item.get('url') in block.get('assets', [])]
+
+
 def locate(citation, page):
     result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': [], 'order': [1, 0]}
     locator = citation.get('locator', {})
@@ -229,24 +277,26 @@ def locate(citation, page):
     if layout.get('imageSha256') != page.get('image_blob'):
         return result
     quote = ' '.join(citation['sourceText'].split())
+    bound_block = _source_block(citation, page)
     for layer in layout.get('layers', []):
         text, offsets = normalized_offsets(layer['text'])
         scopes = [c for c in citation.get('locator', {}).get('contextCitations', [])
-                  if c['pageId'] == str(page['id']) and quote in ' '.join(c['sourceText'].split())
+                  if c['pageId'] == str(page['id']) and quote.casefold() in ' '.join(c['sourceText'].split()).casefold()
                   and len(c['sourceText']) > len(citation['sourceText'])]
         scope = ' '.join(scopes[0]['sourceText'].split()) if scopes else ''
-        scope_starts = [m.start() for m in re.finditer(re.escape(scope), text)] if scope else []
-        if scopes and not scope_starts:
+        scope_starts = [m.start() for m in re.finditer(re.escape(scope), text, re.IGNORECASE)] if scope else []
+        if scopes and not scope_starts and not bound_block:
             continue  # Never widen a missing scoped passage to the whole page.
         spans = []
         # Literal grades and ratings are tokens: V is not V+ or Viva, and a
         # single star is not an occurrence within a three-star rating.
-        matches = re.finditer(r'(?<![\w+*])'+re.escape(quote)+r'(?![\w+*])', text) if quote else []
+        matches = re.finditer(r'(?<![\w+*])'+re.escape(quote)+r'(?![\w+*])', text, re.IGNORECASE) if quote else []
         for match in matches:
             start = match.start()
             lower, upper = offsets[start], offsets[start+len(quote)-1]+1
-            if not scope_starts or any(at <= start and start+len(quote) <= at+len(scope) for at in scope_starts):
-                spans.extend(s for s in layer['spans'] if s['end'] > lower and s['start'] < upper)
+            if bound_block or not scope_starts or any(at <= start and start+len(quote) <= at+len(scope) for at in scope_starts):
+                spans.extend(s for s in layer['spans'] if s['end'] > lower and s['start'] < upper
+                             and (not bound_block or s.get('blockId') == bound_block['id']))
             if len(spans) >= 2048:
                 break
         if spans:
@@ -254,4 +304,13 @@ def locate(citation, page):
             result['boxes'] = boxes
             result['order'] = [boxes[0]['y'], boxes[0]['x']]
             break
+    if not result['boxes']:
+        spans = source_block_spans(citation, page)
+        if spans:
+            boxes = line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
+            result.update(boxes=boxes, order=[boxes[0]['y'], boxes[0]['x']])
+        else:
+            boxes = source_block_images(citation, page)
+            if boxes:
+                result.update(boxes=boxes, order=[boxes[0]['y'], boxes[0]['x']])
     return result
