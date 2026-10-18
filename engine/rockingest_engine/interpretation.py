@@ -172,7 +172,7 @@ It is a declared processing scope, not source ambiguity. A routine boulder photo
 problem-to-line mappings and printed attributes.
 Do not guess a line from its endpoint or assign every nearby number to the same rock. Preserve different
 topo editions and their conflicting readings as explicit uncertain alternatives, without a preferred value.
-Text claims supported by an image require their featureId. Use features themselves for topo geometry;
+Attributes extracted from a target image require their featureId. Use features themselves for topo geometry;
 do not duplicate them as verbose topo_line/map_position/visual_description claims.
 For printed grades, rating stars and descriptions, featureId identifies an annotation enclosing the
 actual printed entry, not the climb's drawn route_line or the whole page. This lets a reviewer highlight
