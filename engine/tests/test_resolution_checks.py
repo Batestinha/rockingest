@@ -118,6 +118,25 @@ class ResolutionCheckTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s', (old['id'],)).fetchone(),
                              {'input': old['input'], 'receipt': None})
 
+    def test_legacy_cycle_labels_are_skipped_without_rewriting_or_failing(self):
+        root, previous, _ = self.pending_resolution(legacy=True)
+        old = self.next_work(root)
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (root,)).fetchone()
+            cycles = [None, '', 'source-contract-v1:' + root, 'not-a-uuid']
+            uppercase_cycle = str(previous['id']).upper()
+            if uppercase_cycle != str(previous['id']):
+                cycles.append(uppercase_cycle)
+            for cycle in cycles:
+                data = {**old['input'], 'cycle': cycle}
+                db.execute('UPDATE units SET input=%s WHERE id=%s', (Jsonb(data), old['id']))
+                self.assertEqual(recovery.refresh(db, row['version_id']), 0)
+                self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s', (old['id'],)).fetchone(),
+                                 {'input': data, 'receipt': None})
+            db.execute('UPDATE units SET input=%s WHERE id=%s', (Jsonb(old['input']), old['id']))
+            self.assertEqual(recovery.refresh(db, row['version_id']), 1)
+
     def test_missing_check_recovery_cannot_repeat_itself_forever(self):
         root, _, finding = self.pending_resolution()
         followup = self.next_work(root)

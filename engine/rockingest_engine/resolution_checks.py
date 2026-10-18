@@ -69,7 +69,9 @@ def refresh(db, version_id):
     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
         return 0
     rows = db.execute('''SELECT u.*,p.id AS review_id,p.input AS review_input,p.receipt AS review_receipt
-        FROM units u JOIN units p ON p.id::text=u.input->>'cycle'
+        FROM units u JOIN units p ON p.id=CASE
+            WHEN u.input->>'cycle' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN (u.input->>'cycle')::uuid END AND p.version_id=u.version_id
         JOIN interpretation_units i ON i.id::text=u.input->>'rootId'
         WHERE u.version_id=%s AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.attempt=0
         AND u.kind IN ('repair_interpretation','diagnose_interpretation')
