@@ -119,5 +119,33 @@ class WebTextPlacementTests(unittest.TestCase):
                 self.assertEqual(self.projections(original,anchor,[changed]),[])
                 self.assertEqual(locations.locate(original,changed)['boxes'],[])
 
+    def test_access_quote_survives_a_line_break_inside_its_hyphenated_word(self):
+        original,anchor,page=self.fixture('Context. Pode fazer-se rapel com cordas duplas. End.',
+                                         'Pode fazer- se rapel com cordas duplas.')
+        original['sourceText']='Pode fazer-se rapel com cordas duplas.'
+        before=copy.deepcopy(original)
+        citations=self.projections(original,anchor,[page])
+        self.assertEqual(len(citations),1)
+        self.assertTrue(locations.locate(citations[0],page)['boxes'])
+        self.assertEqual(original,before)
+
+    def test_hyphen_wrap_matching_does_not_drop_hyphens_or_join_ordinary_words(self):
+        from rockingest_engine.locations import quote_pattern
+        import re
+        pattern=r'(?<!\w)'+quote_pattern('fazer-se')+r'(?!\w)'
+        self.assertIsNotNone(re.search(pattern,'fazer- se'))
+        self.assertIsNotNone(re.search(pattern,'fazer-\nse'))
+        for text in ('fazerse','fazer se','fazer-see'):
+            self.assertIsNone(re.search(pattern,text),text)
+        self.assertIsNone(re.search(quote_pattern('abc'),'ab c'))
+
+    def test_a_quote_cannot_be_completed_using_text_from_a_neighbouring_block(self):
+        original,anchor,page=self.fixture('Context. Fazer-se rapel. End.','Fazer- se')
+        original['sourceText']='Fazer-se rapel.'
+        layer=page['geometry']['layers'][0];layer['text']=layer['text'].replace('Other!','rapel.')
+        layer['spans'][1]['end']=len(layer['text'])
+        self.assertEqual(self.projections(original,anchor,[page]),[])
+        self.assertEqual(locations.locate(original,page)['boxes'],[])
+
 
 if __name__=='__main__':unittest.main()

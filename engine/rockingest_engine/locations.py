@@ -212,6 +212,14 @@ def review_citation(citation, field, value):
         'contextCitations': [*locator.get('contextCitations', []), citation]}}
 
 
+def quote_pattern(quote):
+    """Match unchanged source words across a rendered break after a hyphen."""
+    quote = ' '.join(quote.split())
+    return ''.join(re.escape(char) + (r'\s*' if char == '-' and 0 < index < len(quote)-1
+                   and quote[index-1].isalpha() and quote[index+1].isalpha() else '')
+                   for index,char in enumerate(quote))
+
+
 def _source_block(citation, page, *, whole_quote=False):
     """Locate a whole captured block after faithful HTML layout changes.
 
@@ -284,19 +292,20 @@ def locate(citation, page):
                   if c['pageId'] == str(page['id']) and quote.casefold() in ' '.join(c['sourceText'].split()).casefold()
                   and len(c['sourceText']) > len(citation['sourceText'])]
         scope = ' '.join(scopes[0]['sourceText'].split()) if scopes else ''
-        scope_starts = [m.start() for m in re.finditer(re.escape(scope), text, re.IGNORECASE)] if scope else []
-        if scopes and not scope_starts and not bound_block:
+        scope_ranges = [m.span() for m in re.finditer(quote_pattern(scope), text, re.IGNORECASE)] if scope else []
+        if scopes and not scope_ranges and not bound_block:
             continue  # Never widen a missing scoped passage to the whole page.
         spans = []
         # Literal grades and ratings are tokens: V is not V+ or Viva, and a
         # single star is not an occurrence within a three-star rating.
-        matches = re.finditer(r'(?<![\w+*])'+re.escape(quote)+r'(?![\w+*])', text, re.IGNORECASE) if quote else []
+        matches = re.finditer(r'(?<![\w+*])'+quote_pattern(quote)+r'(?![\w+*])', text, re.IGNORECASE) if quote else []
         for match in matches:
             start = match.start()
-            lower, upper = offsets[start], offsets[start+len(quote)-1]+1
-            if bound_block or not scope_starts or any(at <= start and start+len(quote) <= at+len(scope) for at in scope_starts):
-                spans.extend(s for s in layer['spans'] if s['end'] > lower and s['start'] < upper
-                             and (not bound_block or s.get('blockId') == bound_block['id']))
+            lower, upper = offsets[start], offsets[match.end()-1]+1
+            if bound_block or not scope_ranges or any(lo <= start and match.end() <= hi for lo,hi in scope_ranges):
+                matched = [s for s in layer['spans'] if s['end'] > lower and s['start'] < upper]
+                if not bound_block or all(s.get('blockId') == bound_block['id'] for s in matched):
+                    spans.extend(matched)
             if len(spans) >= 2048:
                 break
         if spans:

@@ -9,7 +9,7 @@ from .db import digest, stable_id, audit
 from . import fact_revisions, spatial
 
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
-PUBLICATION_RECIPE = 'source-block-presentation-v3'
+PUBLICATION_RECIPE = 'source-block-presentation-v4'
 PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v1'
 SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v1'
 READINESS_POLICY = 'current-native-dependencies-v3'
@@ -219,9 +219,10 @@ def projected_citations(db,version_id,anchor,original):
                 geometry={**original['locator']['featureGeometry'],'points':[
                     {'x':placed['x']+point['x']*placed['width'],'y':placed['y']+point['y']*placed['height']}
                     for point in original['locator']['featureGeometry']['points']]}
-        elif semantics.normalize(original['sourceText']).casefold() not in semantics.normalize(semantics.evidence_text(page)).casefold():
-            from .locations import source_block_spans,source_block_images
-            if not source_block_spans(original,page) and not source_block_images(original,page):
+        else:
+            from .locations import locate
+            if semantics.normalize(original['sourceText']).casefold() not in semantics.normalize(semantics.evidence_text(page)).casefold() \
+                    and not locate(original,page)['boxes']:
                 continue
         locator={**original['locator'],'originalCitation':original,'webEvidenceSha256':web.get('manifestSha256'),
                  'imageSha256':page['image_blob'],'sourceSha256':page['sha256']}
