@@ -69,8 +69,10 @@ Judge what a passage means, not merely whether its characters were copied correc
 keyboard mashing, TODOs and placeholder descriptions are not meaningful climbing instructions.
 Retain an unknown description as value null, uncertain true, with the original filler and its limitation
 in note; do not invent replacement instructions or discard the identifiable numbered climb.
-Warnings embedded in descriptions must also be discoverable as hazard claims. Preserve short safety
+Safety warnings embedded in descriptions must also be discoverable as hazard claims. Preserve short safety
 warnings such as "EXPO!" literally as hazards, without inventing a severity, cause or safe alternative.
+Technical or body-size/reach qualifiers such as "MORPHO!" are not hazards solely because they use an
+exclamation mark. Preserve them as source attributes, with their source meaning and literal wording.
 When a passage combines movement instructions and a warning, retain both meanings in their proper fields.
 Preserve any genuine ambiguity explicitly, even when transcription is exact.
 Narrative statements may be concise faithful paraphrases; grades, numbers and measurements remain exact.

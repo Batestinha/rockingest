@@ -1,13 +1,23 @@
 """Version specific field meanings without rechecking unrelated source work."""
 from .db import audit,digest
 
-POLICY='climbing-protection-meaning-v1'
+LEGACY_POLICY='climbing-protection-meaning-v1'
+POLICY='climbing-field-meanings-v2'
+FIELD_POLICIES={'protection':LEGACY_POLICY,'hazard':'climbing-hazard-meaning-v1'}
 DEFINITIONS={'protection':
     'Climbing protection: fixed anchors, bolts, natural/traditional gear, crashpads, '
     'their condition or required climbing safety equipment. This field does not '
     'mean environmental conservation, protected-site status, brushing ethics or '
     'other site-care restrictions. Preserve those meanings as source_attribute '
-    'with their actual source heading, rather than changing or discarding them.'}
+    'with their actual source heading, rather than changing or discarding them.',
+    'hazard':
+    'A source-supported danger, exposure or safety warning. Preserve its exact '
+    'qualifiers; do not invent danger, severity or an injury mechanism. A climbing '
+    'characteristic, difficulty qualifier or body-size/reach dependency (for '
+    'example MORPHO!) is not by itself a safety warning. Retain that information '
+    'as source_attribute under its actual source heading or literal qualifier, '
+    'and preserve any separately supported hazard. Punctuation or an exclamation '
+    'mark alone does not establish a danger.'}
 GUIDANCE='''Judge field meaning as well as literal support. A matching quotation
 does not establish that the chosen category is correct. Preserve geology and
 physical rock characteristics in their appropriate source attributes. A rock
@@ -24,13 +34,16 @@ def pin(packet):
 
 def dependencies(values,graph,packet):
     context=packet.get('claimFieldMeanings',{})
-    if context.get('policy')!=POLICY:return values
+    if context.get('policy') not in (LEGACY_POLICY,POLICY):return values
     result=dict(values)
     for claim in graph['claims']:
         meaning=context.get('fields',{}).get(claim['field'])
         target='claim:'+claim['id']
         if meaning and target in result:
-            result[target]=digest({'dependency':result[target],'fieldMeaning':meaning,'policy':POLICY})
+            # Extending the vocabulary must not invalidate an unchanged field's
+            # exact native acceptance, including retained legacy packets.
+            result[target]=digest({'dependency':result[target],'fieldMeaning':meaning,
+                                   'policy':FIELD_POLICIES.get(claim['field'],context['policy'])})
     return result
 
 
