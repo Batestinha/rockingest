@@ -246,7 +246,7 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, **extra):
                 extra['targets']=sorted(set(extra.get('targets',[]))-reused)
             from .identity_checks import adopt
             adopt(db,row,graph_for(db,row),original,packet)
-        if kind=='review_interpretation' and packet!=original:
+        if kind=='review_interpretation' and packet!=original and not extra.get('resolutionCheckRecovery'):
             graph=graph_for(db,row);deps,checks=check_status(db,row,graph,packet)
             renewed={t for t in deps if t.startswith(('entity:','coverage:')) and checks.get(t)!='accepted'}
             extra['targets']=sorted(set(extra.get('targets',[]))|renewed)
@@ -700,6 +700,8 @@ def prepare(db, version):
     apply_feedback(db,version['id'])
     from .image_variants import refresh as refresh_image_variants
     refresh_image_variants(db,version['id'])
+    from .resolution_checks import refresh as refresh_resolution_checks
+    refresh_resolution_checks(db,version['id'])
     # Retirement is explicit, after the replacement coverage manifest exists.
     # Drained native outputs and old candidates remain available to activate().
     refresh_contract(db,version['id'])
@@ -1371,7 +1373,9 @@ def commit(db,unit,version,result):
              cycle=str(unit['id']),checkBatchSize=batch,lane=data.get('lane','recovery'),
              reviewFollowup=followup(data,unit['id'],gain['advanced'],len(given)))
     else:
-        queue_repair(db,row,packet,previous,cycle=str(unit['id']))
+        from .resolution_checks import recover as recover_resolution_checks
+        if not recover_resolution_checks(db,row,packet,previous,unit,assessment,open_issues):
+            queue_repair(db,row,packet,previous,cycle=str(unit['id']))
     audit(db,None,'interpretation.review',row['id'],{'workId':str(unit['id']),'revisionId':str(row['revision_id']),
         'checked':len(given),'retainedChecks':sum(v=='accepted' for v in current.values()),'openFindings':len(open_issues),
         'progress':gain,'complete':complete,'recipe':k.RECIPE})
