@@ -8,6 +8,13 @@ QUEUE='inference'
 CAPACITY=2
 
 
+def root_family(source_key):
+    # Website text defines shared catalogue/area context across many review
+    # pages. A photograph is a separate interpretation, not an equal-sized
+    # document dependency. Other document roots retain their existing share.
+    return 'context' if (source_key or '').startswith('text:') else 'evidence'
+
+
 def served_history(db,candidates, *, exclude_units=()):
     """Queue order outlives the rolling window used to balance resource cost.
 
@@ -42,7 +49,8 @@ def correction_review(kind,previous):
             and previous.get('outcome')=='completed')
 
 
-def choose(candidates, costs, last_served=None, *, finish_reviews=False):
+def choose(candidates, costs, last_served=None, *, finish_reviews=False,
+           groups=None,occupied_families=()):
     if not candidates: return None
     # Finish a retained paid response after a technical commit failure before
     # another full root rotation. Only its first replay qualifies; another
@@ -55,12 +63,31 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False):
     lanes={c['input'].get('lane','recovery') for c in candidates}
     lane=min(lanes,key=lambda lane:(sum(v for (source,root,l),v in costs.items() if l==lane),lane!='advance'))
     eligible=[c for c in candidates if c['input'].get('lane','recovery')==lane]
+    groups=groups or {(str(c['version_id']),c['input']['rootId']):root_family(c.get('root_source_key'))
+                     for c in candidates}
+    source_times={};family_times={};families={}
+    for (source,root,l),seconds in costs.items():
+        if l!=lane:continue
+        source_times[source]=source_times.get(source,0)+seconds
+        key=(source,groups.get((source,root),'evidence'))
+        family_times[key]=family_times.get(key,0)+seconds
+    for c in eligible:
+        source=str(c['version_id']);root=c['input']['rootId']
+        families.setdefault(source,set()).add(groups.get((source,root),'evidence'))
+    occupied_families=set(occupied_families)
     def score(candidate):
         source=str(candidate['version_id']);root=candidate['input']['rootId']
         # Charge a source inside the selected lane. Otherwise a source with
         # fresh work can permanently lose recovery priority to a source that
         # only has repairs, even while their total shares remain equal.
-        source_time=sum(v for (s,r,l),v in costs.items() if s==source and l==lane)
+        source_time=source_times.get(source,0)
+        family=groups.get((source,root),'evidence')
+        # Keep shared text context and individual images moving together.
+        # With two slots, lend the next slot to the unserved family when both
+        # have work. If a family is empty, all capacity remains available.
+        # Actual active time balances their next admission when neither runs.
+        unserved=any((source,g) not in occupied_families for g in families[source])
+        already_running=unserved and (source,family) in occupied_families
         # Lifetime root cost is not queue priority: a stream of cheaper new
         # repairs would indefinitely postpone an older, expensive review.
         # Rotate roots by their last actual execution, retaining that position
@@ -70,7 +97,7 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False):
         closing=(finish_reviews and lane=='recovery' and candidate['kind']=='review_interpretation'
                  and (candidate.get('review_after_correction',False)
                       or candidate.get('review_after_partial',False)))
-        return source_time,not closing,candidate['kind']=='understand',turn,candidate['ordinal']
+        return source_time,already_running,family_times.get((source,family),0),not closing,candidate['kind']=='understand',turn,candidate['ordinal']
     return min(eligible,key=score)
 
 
@@ -80,8 +107,10 @@ def schedule(db):
     if admission_reason():return
     # Let an existing queued/running inference finish before selecting its
     # successor. DBOS owns execution and its global concurrency limit.
-    running=db.execute('''SELECT u.id,u.version_id,u.input->>'rootId' AS root,u.kind,u.input FROM units u
+    running=db.execute('''SELECT u.id,u.version_id,u.input->>'rootId' AS root,u.kind,u.input,
+        i.source_key AS root_source_key FROM units u
         JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        JOIN interpretation_units i ON i.id::text=u.input->>'rootId'
         JOIN versions v ON v.id=u.version_id WHERE u.receipt IS NULL
         AND (v.current OR w.status='PENDING')
         AND w.queue_name IN ('inference','extract') AND w.status IN ('ENQUEUED','PENDING')
@@ -89,6 +118,7 @@ def schedule(db):
     occupied={row['root'] for row in running}
     if len(running)>=CAPACITY:return
     candidates=db.execute('''SELECT u.*,extract(epoch FROM i.activated_at) AS root_activated_seconds,
+        i.source_key AS root_source_key,
         (u.error_code='processing_error'
          AND (u.input->>'revisionId') IS NOT DISTINCT FROM i.revision_id::text
          AND EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id
@@ -121,19 +151,26 @@ def schedule(db):
     review_occupied=any(correction_review(r['kind'],history.get((str(r['version_id']),r['root']),{}))
                         or preferred_review(r['input'],history.get((str(r['version_id']),r['root']),{}))
                         for r in reviews)
+    groups={(str(r['version_id']),r['input']['rootId']):root_family(r['root_source_key'])
+            for r in [*candidates,*running]}
     for row in db.execute('''SELECT s.version_id,u.input->>'rootId' AS root,u.input->>'lane' AS lane,
+        i.source_key AS root_source_key,
         sum(greatest(0,extract(epoch FROM (coalesce(s.finished_at,
             CASE WHEN s.heartbeat_at>now()-interval '15 seconds' THEN now() ELSE s.heartbeat_at END)
             -greatest(s.started_at,now()-interval '15 minutes'))))) AS seconds
-        FROM execution_spans s JOIN units u ON u.id=s.unit_id WHERE u.kind=ANY(%s)
+        FROM execution_spans s JOIN units u ON u.id=s.unit_id
+        LEFT JOIN interpretation_units i ON i.id::text=u.input->>'rootId' WHERE u.kind=ANY(%s)
         AND (s.finished_at>now()-interval '15 minutes' OR s.finished_at IS NULL)
-        GROUP BY s.version_id,u.input->>'rootId',u.input->>'lane' ''',(list(KINDS),)).fetchall():
+        GROUP BY s.version_id,u.input->>'rootId',u.input->>'lane',i.source_key ''',(list(KINDS),)).fetchall():
         costs[(str(row['version_id']),row['root'],row['lane'] or 'recovery')]=float(row['seconds'])
+        groups[(str(row['version_id']),row['root'])]=root_family(row['root_source_key'])
+    occupied_families={(str(r['version_id']),groups[(str(r['version_id']),r['input']['rootId'])]) for r in running}
     deferred_versions=set();reserved=0
     while reserved<CAPACITY-len(running):
         eligible=[c for c in candidates if c['input']['rootId'] not in occupied
                   and str(c['version_id']) not in deferred_versions]
-        selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied)
+        selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied,
+                        groups=groups,occupied_families=occupied_families)
         if not selected:break
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         # Preparation and human review lock the source before its records.
@@ -159,4 +196,5 @@ def schedule(db):
         reserved+=1
         # A just-reserved slot counts toward fairness before it starts a span.
         source=str(selected['version_id']);root=selected['input']['rootId'];lane=selected['input'].get('lane','recovery')
+        occupied_families.add((source,groups.get((source,root),'evidence')))
         costs[source,root,lane]=costs.get((source,root,lane),0)+1
