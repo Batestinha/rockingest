@@ -150,6 +150,7 @@ def schedule(db):
         replacement=replacements.get(str(selected['id']))
         if replacement:
             selected=db.execute('SELECT * FROM units WHERE id=%s',(replacement,)).fetchone()
+            closing_review=closing_review and selected['kind']=='review_interpretation'
         key=f"unit:{selected['id']}:{selected['attempt']}"
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,selected['id']))
         enqueue(db,'unit',key,[str(selected['id']),selected['attempt']],queue=QUEUE)

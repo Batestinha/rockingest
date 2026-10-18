@@ -125,6 +125,9 @@ class NamedPlaceComparisonTests(unittest.TestCase):
     def test_source_proven_distinction_is_not_repeated_on_the_next_preparation(self):
         _,second,version,_,_=self.pair()
         with connect() as db:self.assertEqual(comparisons.refresh(db,version),1)
+        repair=self.next_work(second);self.assertEqual(repair['kind'],'repair_interpretation')
+        unchanged={'baseRevision':repair['input']['revisionId'],**{'upsert'+k.title():[] for k in engine.k.COLLECTIONS},**{'remove'+k.title():[] for k in engine.k.COLLECTIONS}}
+        self.assertEqual(self.execute(str(repair['id']),unchanged)['validation'],[])
         review=self.next_work(second)
         dispositions=[dict(id=f['id'],status='not_applicable',reason='The synthetic originals establish different physical places.') for f in review['input']['findings']]
         self.execute(str(review['id']),self.accepted(review,dispositions));self.finish_reviews(second)
@@ -137,11 +140,7 @@ class NamedPlaceComparisonTests(unittest.TestCase):
         with connect() as db:
             geometry=db.execute('SELECT id,geometry FROM topo_features WHERE interpretation_id IN (%s,%s) ORDER BY id',(first,second)).fetchall()
             self.assertEqual(comparisons.refresh(db,version),1)
-        review=self.next_work(second);assessment=self.accepted(review)
-        for check in assessment['checks']:
-            if check['target']=='entity:c':check['status']='rejected'
-        assessment['findings']=[engine.k.finding('entity:c','record','identity','The two synthetic views establish the same place.',['t1','t2'],resolution='Reuse the actual defining key.')]
-        self.execute(str(review['id']),assessment);repair=self.next_work(second)
+        repair=self.next_work(second);self.assertEqual(repair['kind'],'repair_interpretation')
         delta={'baseRevision':repair['input']['revisionId'],**{'upsert'+k.title():[] for k in engine.k.COLLECTIONS},**{'remove'+k.title():[] for k in engine.k.COLLECTIONS}}
         delta['upsertEntities']=[{**graph['entities'][0],'existingKey':key}]
         self.assertEqual(self.execute(str(repair['id']),delta)['validation'],[])

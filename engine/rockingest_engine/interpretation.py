@@ -502,14 +502,17 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         ORDER BY u.ordinal FOR UPDATE''',(version_id,list(KINDS),unit_id,unit_id)).fetchall()
     replacements={}
     for unit in pending:
-        row,packet,_=request_context(db,unit)
+        row,packet,graph=request_context(db,unit)
         if str(row['revision_id'])!=str(unit['input']['revisionId']):continue
         refreshed=handoff_context(db,row,packet,identity_scope=unit['input'].get('scope'))
-        if refreshed==packet:continue
+        from .comparison_corrections import eligible as correction_first,start as start_comparison_correction
+        convert=correction_first(unit,refreshed,graph,findings(db,row['id']))
+        if refreshed==packet and not convert:continue
         extra={key:value for key,value in unit['input'].items() if key not in
                ('recipe','interpretationId','rootId','evidenceBlob','revisionId','strategy')}
         extra['handoffFrom']=str(unit['id'])
-        replacement=work(db,row,unit['kind'],packet,_prepared_handoff=refreshed,**extra)
+        replacement=(start_comparison_correction(db,row,packet,graph,prepared=refreshed,previous=unit)
+            if convert else work(db,row,unit['kind'],packet,_prepared_handoff=refreshed,**extra))
         replacements[str(unit['id'])]=str(replacement)
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s''',(Jsonb({'replacedByIdentityHandoff':str(replacement),

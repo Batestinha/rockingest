@@ -267,11 +267,13 @@ def refresh(db,version_id):
             from .interpretation_publish import reconcile
             reconcile(db,row,force=True)
         else:
-            next_review(db,row,packet,graph,cycle=POLICY,
-                instructions='Compare the competing identity readings against their supplied originals. '
-                'Earlier publication is only stable key/reference ordering, not greater source authority. '
-                'Preserve compatible alternative views and genuine source distinctions; repair only '
-                'source-supported identities and relationships.')
+            from .comparison_corrections import start as start_correction
+            if not start_correction(db,row,packet,graph):
+                next_review(db,row,packet,graph,cycle=POLICY,
+                    instructions='Compare the competing identity readings against their supplied originals. '
+                    'Earlier publication is only stable key/reference ordering, not greater source authority. '
+                    'Preserve compatible alternative views and genuine source distinctions; repair only '
+                    'source-supported identities and relationships.')
         db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
         db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
         for target,(comparisons,signature) in pending.items():
