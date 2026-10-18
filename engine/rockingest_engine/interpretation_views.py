@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 
 from . import timing
 from .db import digest
+from .work_issues import CURRENT_ISSUE_SQL
 
 
 def page_status(db,version_id,page_ids=None):
@@ -17,7 +18,7 @@ def page_status(db,version_id,page_ids=None):
     if selected is not None: pages=[p for p in pages if str(p['id']) in selected]
     from .knowledge import empty_graph
     empty_sha=digest(empty_graph())
-    units=db.execute('''SELECT i.*,r.graph_blob AS candidate_graph_blob,count(u.id) FILTER(WHERE u.receipt IS NULL AND u.error_code IS NOT NULL) AS errors,
+    units=db.execute('''SELECT i.*,r.graph_blob AS candidate_graph_blob,count(u.id) FILTER(WHERE '''+CURRENT_ISSUE_SQL+''') AS errors,
         min(u.retry_at) FILTER(WHERE u.receipt IS NULL) AS retry_at FROM interpretation_units i
         LEFT JOIN interpretation_revisions r ON r.id=i.revision_id
         LEFT JOIN units u ON u.input->>'interpretationId'=i.id::text WHERE i.version_id=%s AND i.state<>'excluded'

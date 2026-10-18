@@ -5,6 +5,7 @@ from .db import digest
 from .locations import locate, review_citation
 from .interpretation_locations import publication_contexts, focus_citation
 from .semantics import COMPATIBLE_RECIPES
+from .work_issues import current_unit_issue,CURRENT_ISSUE_SQL
 
 
 def iso(value):
@@ -38,7 +39,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.version_id=%s AND p.container_page_id IS NULL''',
         (version['id'],)).fetchone()
     capture = [unit for unit in units if unit['kind'] in ('page', 'capture')]
-    errors = [unit for unit in units if unit['error_code'] and unit['error_code']!='guidebook_order_pending']
+    errors = [unit for unit in units if current_unit_issue(unit)]
     pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')", (version['id'],)).fetchone()['n']
     awaiting_source = counts['pending'] if version['sha256'] is None else counts['unverified']
     counts['pending'] -= awaiting_source
@@ -143,7 +144,7 @@ def page_status_rows(db, version_id):
         bool_or(u.receipt IS NOT NULL AND u.kind IN ('extract','correct')) AS extracted,
         count(u.id) FILTER(WHERE u.receipt IS NULL AND u.kind='correct') AS repairing,
         count(u.id) FILTER(WHERE u.receipt IS NULL AND u.kind='verify') AS verifying,
-        count(u.id) FILTER(WHERE u.receipt IS NULL AND u.error_code IS NOT NULL) AS issues,
+        count(u.id) FILTER(WHERE '''+CURRENT_ISSUE_SQL+''') AS issues,
         min(u.retry_at) FILTER(WHERE u.receipt IS NULL) AS retry_at,
         bool_or(u.receipt->'assessment'->>'accepted'='true') AS checked
         FROM pages p JOIN pages component ON coalesce(component.container_page_id,component.id)=p.id
