@@ -1,5 +1,5 @@
 FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef AS clients
-RUN npm install -g @openai/codex@0.159.3 @anthropic-ai/claude-code@2.1.286 @google/gemini-cli@0.62.0
+RUN npm install -g @openai/codex@0.159.3 @anthropic-ai/claude-code@2.1.286 @google/gemini-cli@0.62.0 @xai-official/grok@1.0.49
 FROM python@sha256:2fe5997d249a808b8eeea52c58a1dbffbba28754dc11699ef5c029f2d818ce79
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends chromium bubblewrap libseccomp2 ca-certificates tesseract-ocr tesseract-ocr-eng tesseract-ocr-por libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core poppler-utils && rm -rf /var/lib/apt/lists/*
@@ -7,11 +7,14 @@ COPY --from=clients /usr/local/bin/node /usr/local/bin/node
 COPY --from=clients /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
 COPY --from=clients /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
 COPY --from=clients /usr/local/lib/node_modules/@google /usr/local/lib/node_modules/@google
+COPY --from=clients /usr/local/lib/node_modules/@xai-official /usr/local/lib/node_modules/@xai-official
 # Link each package's declared bin; fail the build if any client is unusable.
 RUN ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude && ln -s /usr/local/lib/node_modules/@google/gemini-cli/bundle/gemini.js /usr/local/bin/gemini \
+  && ln -s /usr/local/lib/node_modules/@xai-official/grok/bin/grok-native /usr/local/bin/grok \
   && test "$(codex --version | awk '{print $2}')" = "0.159.3" \
   && test "$(HOME=/tmp claude --version | awk '{print $1}')" = "2.1.286" \
-  && test "$(HOME=/tmp gemini --version)" = "0.62.0"
+  && test "$(HOME=/tmp gemini --version)" = "0.62.0" \
+  && test "$(HOME=/tmp GROK_HOME=/tmp/.grok grok --version | awk '{print $2}')" = "1.0.49" && rm -rf /tmp/.grok
 COPY engine/requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY engine /app/engine

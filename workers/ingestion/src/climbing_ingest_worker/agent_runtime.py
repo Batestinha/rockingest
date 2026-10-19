@@ -393,6 +393,13 @@ def credential_account(provider: str, value: dict[str,Any]) -> str | None:
         stable=oauth.get('accountUuid') or value.get('accountUuid')
         tokens=[oauth.get('accessToken')]
         refresh=oauth.get('refreshToken')
+    elif provider=='xai':
+        # One entry per issuer and client; its user_id is the stable account.
+        entries=[entry for entry in value.values() if isinstance(entry,dict)]
+        oauth=entries[0] if len(entries)==1 else {}
+        stable=oauth.get('user_id')
+        tokens=[oauth.get('key')]
+        refresh=oauth.get('refresh_token')
     elif provider=='openai':
         oauth=value.get('tokens',{})
         stable=value.get('account_id') or oauth.get('account_id') or value.get('email')
@@ -485,6 +492,31 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             if 'effort' in settings:args += ['--effort',settings['effort']]
             if request.output_schema:
                 args += ["--json-schema", canonical(request.output_schema).decode()]
+        elif provider == "xai":
+            cache = home / ".grok"
+            cache.mkdir(mode=0o700)
+            cache_file = cache / "auth.json"
+            cache_file.write_bytes(canonical(credential))
+            env.update({"GROK_HOME": str(cache), "GROK_DISABLE_AUTOUPDATER": "1", "GROK_EXTERNAL_OTEL": "false"})
+            # Deny wins over every allow and covers shell reads too; the
+            # client's own credential cache stays outside what tools may read.
+            config_file = cache / "config.toml"
+            config_file.write_text('[cli]\nauto_update = false\n\n[features]\ntelemetry = "off"\n\n[permission]\n'
+                'allow = ' + json.dumps([f"Read({request.cwd}/**)"]) + '\n'
+                'deny = ' + json.dumps([f"Read({home}/**)", "Read(/etc/**)", "Read(/run/**)", "Read(/proc/**)"]) + '\n')
+            config_file.chmod(0o600)
+            os.chown(config_file, child.uid, child.gid)
+            prompt_file = directory / "prompt.txt"
+            prompt_file.write_text(prompt)
+            prompt_file.chmod(0o444)
+            prompt = ""
+            args = ["grok", "--prompt-file", str(prompt_file), "--model", model, "--output-format", "json",
+                    "--tools", "read_file", "--max-turns", "24", "--disable-web-search", "--no-subagents",
+                    "--no-plan", "--permission-mode", "dontAsk", "--leader-socket", str(cache / "leader.sock")]
+            if "reasoning_effort" in settings:
+                args += ["--reasoning-effort", settings["reasoning_effort"]]
+            if request.output_schema:
+                args += ["--json-schema", canonical(request.output_schema).decode()]
         elif provider == "google":
             cache = home / ".gemini"
             cache.mkdir(mode=0o700)
@@ -532,8 +564,14 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             result = strict_json(stdout)
             if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
                 raise AgentError("agent_subscription_unavailable", retryable=True)
-            text = canonical(result["structured_output"]).decode() if "structured_output" in result else result.get("result", result.get("response", ""))
+            if provider=='xai' and result.get('stopReason')!='end_turn':
+                raise AgentError('agent_subscription_unavailable', retryable=True)
+            structured = result.get("structured_output", result.get("structuredOutput"))
+            text = canonical(structured).decode() if structured is not None else result.get("result", result.get("response", result.get("text", "")))
             if provider=='anthropic' and any(key!=model for key in result.get('modelUsage',{})):
+                raise AgentError('agent_model_substituted')
+            # Grok reports its serving variant, e.g. grok-4.7-build for grok-4.7.
+            if provider=='xai' and any(key!=model and not key.startswith(model+'-') for key in result.get('modelUsage',{})):
                 raise AgentError('agent_model_substituted')
             if provider=='google':
                 reported_models=result.get('stats',{}).get('models',{})

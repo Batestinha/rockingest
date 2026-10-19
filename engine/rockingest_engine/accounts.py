@@ -30,7 +30,13 @@ router = APIRouter()
 ROOT = Path('/etc/topomare/rockingest/secrets/agent-connections')
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 LOGIN_HOSTS = {'openai': {'auth.openai.com'}, 'anthropic': {'claude.com', 'claude.ai', 'console.anthropic.com', 'platform.claude.com'},
-               'google': {'accounts.google.com', 'codeassist.google.com'}}
+               'google': {'accounts.google.com', 'codeassist.google.com'}, 'xai': {'accounts.x.ai'}}
+
+
+def xai_account(value):
+    """Grok keeps one entry per issuer and client; anything else is not a sign-in."""
+    entries = [entry for entry in value.values() if isinstance(entry, dict)] if isinstance(value, dict) else []
+    return entries[0] if len(entries) == 1 else {}
 
 
 def lookup(configuration, connection_id):
@@ -97,6 +103,12 @@ def credential_metadata(account):
             return None
         return {'credentialFingerprintSuffix': account['capabilities'].get('credentialFingerprintSuffix'),
                 'providerAccountKey': digest({'provider': 'anthropic', 'accessType': 'subscription', 'accountId': stable})}
+    if account['provider'] == 'xai':
+        stable = xai_account(load_credential(account['credential_file'])).get('user_id')
+        if not isinstance(stable, str) or not stable:
+            return None
+        return {'credentialFingerprintSuffix': account['capabilities'].get('credentialFingerprintSuffix'),
+                'providerAccountKey': digest({'provider': 'xai', 'accessType': 'subscription', 'accountId': stable})}
     if account['provider'] != 'openai':
         return None
     path = Path(account['credential_file'])
@@ -456,11 +468,14 @@ def official_login(identifier, account):
     child = codex_child_process_config(); process = None; master = None
     with disposable_codex_directory(prefix='engine-login-') as workspace:
         workspace.chmod(0o711); home = workspace / 'home'; home.mkdir(mode=0o700); os.chown(home, child.uid, child.gid)
-        environment = {**child.environment, 'HOME': str(home), 'NO_BROWSER': 'true', 'TERM': 'xterm'}
+        environment = {**child.environment, 'HOME': str(home), 'NO_BROWSER': 'true', 'TERM': 'xterm',
+                       'GROK_HOME': str(home / '.grok'), 'GROK_DISABLE_AUTOUPDATER': '1'}
         provider_name = account['provider']
         args, cache = {'openai': (['codex', 'login', '--device-auth'], home / '.codex/auth.json'),
                        'anthropic': (['claude', 'auth', 'login'], home / '.claude/.credentials.json'),
-                       'google': (['gemini'], home / '.gemini/oauth_creds.json')}[provider_name]
+                       'google': (['gemini'], home / '.gemini/oauth_creds.json'),
+                       'xai': (['grok', 'login', '--device-auth', '--leader-socket', str(home / '.grok/leader.sock')],
+                               home / '.grok/auth.json')}[provider_name]
         try:
             master, slave = pty.openpty()
             try:
@@ -489,6 +504,10 @@ def official_login(identifier, account):
                     if provider_name == 'openai':
                         code = re.search(r'\b[A-Z0-9]{4}-[A-Z0-9]{5}\b', output)
                         if code: public.update(userCode=code.group(), needsCode=False)
+                    if provider_name == 'xai' and public:
+                        # The device URL already carries the code; the user only confirms it.
+                        code = re.search(r'\b[A-Z0-9]{4}-[A-Z0-9]{4}\b', output)
+                        public.update(needsCode=False, **({'userCode': code.group()} if code else {}))
                     if public:
                         with connect() as db:
                             db.execute("UPDATE account_tasks SET state='awaiting_user',public=%s WHERE id=%s AND state<>'cancelled'", (Jsonb(public), identifier))
@@ -498,7 +517,13 @@ def official_login(identifier, account):
                     value = json.loads(cache.read_text())
                     valid = (provider_name == 'openai' and value.get('auth_mode') == 'chatgpt' and value.get('tokens', {}).get('refresh_token') or
                              provider_name == 'anthropic' and value.get('claudeAiOauth', {}).get('refreshToken') or
-                             provider_name == 'google' and value.get('refresh_token'))
+                             provider_name == 'google' and value.get('refresh_token') or
+                             provider_name == 'xai' and xai_account(value).get('refresh_token'))
+                    if valid and provider_name == 'xai':
+                        signed_in = xai_account(value)
+                        if not signed_in.get('user_id'):
+                            raise AccountTaskError('provider_identity_unavailable')
+                        return (*store_credentials(account['id'], value), public_identity({'email': signed_in.get('email')}))
                     if valid and provider_name == 'anthropic':
                         # Its tokens are opaque and rotate on refresh; keep the
                         # stable account UUID so refreshes stay bound to it.

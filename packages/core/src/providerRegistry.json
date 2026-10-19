@@ -1,5 +1,5 @@
 {
-  "version": "2026-10-06.1",
+  "version": "2026-10-19.1",
   "providers": {
     "openai": {
       "name": "OpenAI",
@@ -22,7 +22,8 @@
     "xai": {
       "name": "xAI",
       "endpoint": "https://api.x.ai/v1",
-      "protocol": "chat"
+      "protocol": "chat",
+      "subscription": true
     },
     "deepseek": {
       "name": "DeepSeek",
@@ -1157,7 +1158,19 @@
             ]
           }
         ],
-        "subscription": []
+        "subscription": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          }
+        ]
       }
     },
     {
@@ -1177,7 +1190,18 @@
             ]
           }
         ],
-        "subscription": []
+        "subscription": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
       }
     },
     {
@@ -1806,6 +1830,12 @@
       "gemini-3.5-flash",
       "gemini-2.5-flash",
       "gemini-2.5-pro"
+    ],
+    "xai": [
+      "grok-4.7",
+      "grok-4.7-build-fast",
+      "grok-4.6",
+      "grok-4.5"
     ]
   }
 }

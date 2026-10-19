@@ -66,7 +66,7 @@ export const AgentConnectionInputSchema=z.object({accountEmail:z.string().trim()
   accessType:z.enum(['api','subscription']),endpoint:z.string().url().max(1000).optional(),
   apiKey:z.string().min(1).max(16384).optional()}).strict().superRefine((value,ctx)=>{
   if(value.accessType==='api'&&value.apiKey&&!value.accountEmail)ctx.addIssue({code:'custom',path:['accountEmail'],message:'Account email is required with an API key.'});
-  if(value.accessType==='subscription'&&!['openai','anthropic','google'].includes(value.provider))ctx.addIssue({code:'custom',message:'This provider uses API access.'});
+  if(value.accessType==='subscription'&&!['openai','anthropic','google','xai'].includes(value.provider))ctx.addIssue({code:'custom',message:'This provider uses API access.'});
   if(value.accessType==='subscription'&&value.accountEmail)ctx.addIssue({code:'custom',path:['accountEmail'],message:'Subscription identity comes from the provider.'});
   if(value.provider==='compatible'&&(value.accessType!=='api'||!value.endpoint))
     ctx.addIssue({code:'custom',message:'Compatible connections require an API endpoint.'});

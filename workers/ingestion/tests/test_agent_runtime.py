@@ -161,6 +161,69 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertEqual(events[-1],('home',['.claude','.claude.json']))
         self.assertNotIn('--bare',popen.call_args.args[0])
 
+    def grok_subscription(self,reply,model='grok-4.7'):
+        import types
+        from climbing_ingest_worker import agent_runtime,codex_environment
+        events=[];files={}
+        def chown(path,uid,gid,**reclaim):
+            if reclaim:return
+            path=Path(path)
+            events.append((path.name,sorted(p.name for p in path.iterdir()) if path.is_dir() else None))
+        class Finished:
+            returncode=0
+            def poll(self):return 0
+        def communicate(process,prompt,timeout):
+            arguments=popen.call_args.args[0]
+            files['prompt']=Path(arguments[arguments.index('--prompt-file')+1]).read_text()
+            files['config']=(Path(popen.call_args.kwargs['env']['GROK_HOME'])/'config.toml').read_text()
+            files['stdin']=prompt
+            return json.dumps(reply),''
+        child=types.SimpleNamespace(uid=62010,gid=62010,environment={})
+        credential={'https://auth.x.ai::client':{'user_id':'user-a','refresh_token':'r','key':'k'}}
+        with TemporaryDirectory() as temp, \
+                patch.object(codex_environment,'codex_child_process_config',return_value=child), \
+                patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
+                patch.object(codex_environment,'require_child_uid_reaped'), \
+                patch.object(agent_runtime,'load_credential',return_value=credential), \
+                patch.object(agent_runtime.os,'chown',side_effect=chown), \
+                patch.object(agent_runtime.subprocess,'Popen',return_value=Finished()) as popen, \
+                patch.object(agent_runtime,'bounded_communicate',side_effect=communicate):
+            request=AgentRequest('test','Inspect source','job',Path(temp),output_schema={'type':'object'},
+                                 reasoning_settings={'reasoning_effort':'high'})
+            connection={'provider':'xai','access_type':'subscription','credential_file':'unused','capabilities':{}}
+            text,usage=agent_runtime.subscription(connection,model,request,None)
+            return text,usage,popen.call_args.args[0],events,files,temp
+
+    def test_grok_subscription_reads_only_the_source_and_returns_structured_output(self):
+        reply={'stopReason':'end_turn','structuredOutput':{'ok':True},'usage':{'input_tokens':5},
+               'modelUsage':{'grok-4.7-build':{}}}
+        text,usage,arguments,events,files,cwd=self.grok_subscription(reply)
+        self.assertEqual(json.loads(text),{'ok':True})
+        self.assertEqual(usage,{'input_tokens':5})
+        self.assertEqual(events[-1],('home',['.grok']))
+        for flag in ('--disable-web-search','--no-subagents','--no-plan'):self.assertIn(flag,arguments)
+        self.assertEqual(arguments[arguments.index('--tools')+1],'read_file')
+        self.assertEqual(arguments[arguments.index('--permission-mode')+1],'dontAsk')
+        self.assertEqual(arguments[arguments.index('--reasoning-effort')+1],'high')
+        self.assertIn('--json-schema',arguments)
+        self.assertIn('Inspect source',files['prompt'])
+        self.assertEqual(files['stdin'],'')
+        self.assertIn(f'Read({cwd}/**)',files['config'])
+        self.assertRegex(files['config'],r'deny = \[.*Read\(/[^"]*/home/\*\*\)')
+        self.assertIn('auto_update = false',files['config'])
+
+    def test_grok_subscription_rejects_substituted_models_and_unfinished_turns(self):
+        for reply in ({'stopReason':'end_turn','structuredOutput':{},'modelUsage':{'grok-4.5':{}}},
+                      {'stopReason':'max_turns','structuredOutput':{},'modelUsage':{'grok-4.7':{}}}):
+            with self.subTest(reply=reply),self.assertRaises(AgentError):
+                self.grok_subscription(reply)
+
+    def test_grok_refresh_stays_bound_to_the_signed_in_user(self):
+        value=lambda user,refresh:{'https://auth.x.ai::client':{'user_id':user,'refresh_token':refresh}}
+        self.assertEqual(credential_account('xai',value('user-a','one')),credential_account('xai',value('user-a','rotated')))
+        self.assertNotEqual(credential_account('xai',value('user-a','one')),credential_account('xai',value('user-b','one')))
+        self.assertIsNone(credential_account('xai',{**value('user-a','one'),'https://other::client':{'user_id':'user-b'}}))
+
     def test_pipe_drain_handles_output_before_stdin_is_consumed(self):
         script="import sys;sys.stdout.write('x'*200000);sys.stdout.flush();data=sys.stdin.read();sys.stderr.write(str(len(data)))"
         process=subprocess.Popen([sys.executable,'-c',script],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)

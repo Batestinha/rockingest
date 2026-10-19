@@ -117,8 +117,8 @@ other suitable accounts for that entry. An unconfigured task waits for configura
 
 Native API adapters cover OpenAI, Anthropic, Google, xAI, DeepSeek, Qwen, Mistral,
 Meta, Kimi, Cohere, Z.ai, MiniMax, and compatible endpoints. Official subscription
-clients are release-pinned: Codex `0.159.3`, Claude Code `2.1.286` and Gemini CLI
-`0.62.0`. Account catalogs and documented provider contracts describe their native
+clients are release-pinned: Codex `0.159.3`, Claude Code `2.1.286`, Gemini CLI
+`0.62.0` and Grok Build `1.0.49`. Account catalogs and documented provider contracts describe their native
 controls. Unknown models can use provider defaults and discovered controls after
 an access check; model names never imply a capability category.
 

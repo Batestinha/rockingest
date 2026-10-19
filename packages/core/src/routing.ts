@@ -14,7 +14,7 @@ export const ExactConfigurationSchema=z.object({provider:AgentProviderSchema,mod
   reasoningSettings:NativeSettingsSchema.default({}),accountPreferences:z.array(z.string().uuid()).max(20).default([])
 }).strict().superRefine((value,ctx)=>{
   if(new Set(value.accountPreferences).size!==value.accountPreferences.length)ctx.addIssue({code:'custom',message:'Account preferences must be unique.'});
-  if(value.accessType==='subscription'&&(value.endpoint!==null||!['openai','anthropic','google'].includes(value.provider)))ctx.addIssue({code:'custom',message:'Subscriptions use the provider login flow.'});
+  if(value.accessType==='subscription'&&(value.endpoint!==null||!['openai','anthropic','google','xai'].includes(value.provider)))ctx.addIssue({code:'custom',message:'Subscriptions use the provider login flow.'});
   if(value.endpoint){try{const url=new URL(value.endpoint);if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash)throw new Error();}catch{ctx.addIssue({code:'custom',message:'Use an API endpoint without credentials or query parameters.'});}}
   if(value.provider==='compatible'&&!value.endpoint)ctx.addIssue({code:'custom',message:'A compatible model requires its endpoint.'});
 });
