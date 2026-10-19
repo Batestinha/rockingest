@@ -562,7 +562,9 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             prompt_file.chmod(0o444)
             prompt = ""
             args = ["grok", "--prompt-file", str(prompt_file), "--model", model, "--output-format", "json",
-                    "--tools", "read_file", "--max-turns", "24", "--disable-web-search", "--no-subagents",
+                    # Tool search offers integrations that dontAsk then refuses, which cancels the turn.
+                    "--tools", "read_file", "--disallowed-tools", "search_tool,use_tool",
+                    "--max-turns", "24", "--disable-web-search", "--no-subagents",
                     "--no-plan", "--permission-mode", "dontAsk", "--leader-socket", str(cache / "leader.sock")]
             if "reasoning_effort" in settings:
                 args += ["--reasoning-effort", settings["reasoning_effort"]]

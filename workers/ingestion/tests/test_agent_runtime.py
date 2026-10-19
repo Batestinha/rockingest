@@ -203,6 +203,7 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertEqual(events[-1],('home',['.grok']))
         for flag in ('--disable-web-search','--no-subagents','--no-plan'):self.assertIn(flag,arguments)
         self.assertEqual(arguments[arguments.index('--tools')+1],'read_file')
+        self.assertEqual(arguments[arguments.index('--disallowed-tools')+1],'search_tool,use_tool')
         self.assertEqual(arguments[arguments.index('--permission-mode')+1],'dontAsk')
         self.assertEqual(arguments[arguments.index('--reasoning-effort')+1],'high')
         self.assertIn('--json-schema',arguments)
