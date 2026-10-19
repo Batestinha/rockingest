@@ -130,6 +130,25 @@ class EntryBoxTests(unittest.TestCase):
         context = {**packet, 'targets': []}
         self.assertEqual(k.bind_coverage(graph, context)['entities'][0]['definitionEvidence'], ['row'])
 
+    def test_geometry_slips_are_canonicalized_without_moving_the_feature(self):
+        four = {'type': 'box', 'points': [{'x': .58, 'y': .445}, {'x': .82, 'y': .445},
+                                          {'x': .82, 'y': .475}, {'x': .58, 'y': .475}]}
+        self.assertEqual(k.canonical_geometry(four)['points'], [{'x': .58, 'y': .445}, {'x': .82, 'y': .475}])
+        pixels = {'type': 'polyline', 'points': [{'x': 84, 'y': 119.1}, {'x': 420, 'y': 595.5}]}
+        scaled = k.canonical_geometry(pixels, (840, 1191))['points']
+        for point, expected in zip(scaled, [(.1, .1), (.5, .5)]):
+            self.assertAlmostEqual(point['x'], expected[0]); self.assertAlmostEqual(point['y'], expected[1])
+        over = {'type': 'point', 'points': [{'x': 1.004, 'y': -.001}]}
+        self.assertEqual(k.canonical_geometry(over)['points'], [{'x': 1.0, 'y': 0.0}])
+        wild = {'type': 'point', 'points': [{'x': 7, 'y': 3}]}
+        self.assertEqual(k.canonical_geometry(wild), {'type': 'point', 'points': [{'x': 7.0, 'y': 3.0}]})
+        graph = {'entities': [], 'claims': [], 'coverage': [], 'features': [
+            {'id': 'f', 'anchorId': 'i', 'kind': 'annotation', 'label': '', 'subjectIds': [], 'relatedFeatures': [],
+             'meaning': '', 'geometry': four}]}
+        bound = k.bind_coverage(graph, {'anchors': [{'id': 'i', 'kind': 'image', 'width': 840, 'height': 1191}], 'targets': ['i']})
+        self.assertEqual(len(bound['features'][0]['geometry']['points']), 2)
+        self.assertEqual(len(graph['features'][0]['geometry']['points']), 4)
+
 
 if __name__ == '__main__':
     unittest.main()

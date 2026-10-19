@@ -509,6 +509,31 @@ def salvage(value):
     return result
 
 
+def canonical_geometry(geometry, size=None):
+    """Mechanical geometry fixes that never change what a feature marks.
+
+    A box is its two extreme corners (models often send four); pixel
+    coordinates on a known image become normalized; rounding overshoot just
+    outside the frame is clamped. Anything else is left for validation.
+    """
+    try:
+        points=[{'x':float(p['x']),'y':float(p['y'])} for p in geometry['points']]
+    except (KeyError,TypeError,ValueError):
+        return geometry
+    if not points or not all(math.isfinite(v) for p in points for v in p.values()):
+        return geometry
+    width,height=size or (None,None)
+    if width and height and any(p['x']>1.02 or p['y']>1.02 for p in points) and \
+            all(-1<=p['x']<=width+1 and -1<=p['y']<=height+1 for p in points):
+        points=[{'x':p['x']/width,'y':p['y']/height} for p in points]
+    if all(-.02<=v<=1.02 for p in points for v in p.values()):
+        points=[{'x':min(1.0,max(0.0,p['x'])),'y':min(1.0,max(0.0,p['y']))} for p in points]
+    if geometry.get('type')=='box' and len(points)>2:
+        xs,ys=[p['x'] for p in points],[p['y'] for p in points]
+        points=[{'x':min(xs),'y':min(ys)},{'x':max(xs),'y':max(ys)}]
+    return {**geometry,'points':points}
+
+
 def bind_coverage(graph, bundle=None):
     """Compile evidence edges from the agent's explicit evidence citations.
 
@@ -517,6 +542,10 @@ anchor, feature or classification. Keeping a redundant handwritten edge list
 in sync must not require another paid semantic repair.
 """
     result=copy.deepcopy(graph)
+    sizes={a['id']:(a.get('width'),a.get('height')) for a in (bundle or {}).get('anchors',[]) if a.get('kind')=='image'}
+    for feature in result['features']:
+        if isinstance(feature.get('geometry'),dict):
+            feature['geometry']=canonical_geometry(feature['geometry'],sizes.get(feature.get('anchorId')))
     if (bundle or {}).get('definitionPolicy') == DEFINITION_POLICY:
         # A numbered climb with its own drawn line on a target image is defined
         # there (POLICY). Declaring that image is bookkeeping, not a judgement.
