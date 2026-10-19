@@ -394,9 +394,10 @@ def credential_account(provider: str, value: dict[str,Any]) -> str | None:
         tokens=[oauth.get('accessToken')]
         refresh=oauth.get('refreshToken')
     elif provider=='xai':
-        # One entry per issuer and client; its user_id is the stable account.
-        entries=[entry for entry in value.values() if isinstance(entry,dict)]
-        oauth=entries[0] if len(entries)==1 else {}
+        # Entries per issuer and client; one user_id is the stable account.
+        entries=[entry for entry in value.values() if isinstance(entry,dict) and entry.get('refresh_token')]
+        oauth=max(entries,key=lambda entry:str(entry.get('expires_at') or '')) \
+            if len({entry.get('user_id') for entry in entries})==1 else {}
         stable=oauth.get('user_id')
         tokens=[oauth.get('key')]
         refresh=oauth.get('refresh_token')

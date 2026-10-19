@@ -222,7 +222,12 @@ class AgentRuntimeTest(unittest.TestCase):
         value=lambda user,refresh:{'https://auth.x.ai::client':{'user_id':user,'refresh_token':refresh}}
         self.assertEqual(credential_account('xai',value('user-a','one')),credential_account('xai',value('user-a','rotated')))
         self.assertNotEqual(credential_account('xai',value('user-a','one')),credential_account('xai',value('user-b','one')))
-        self.assertIsNone(credential_account('xai',{**value('user-a','one'),'https://other::client':{'user_id':'user-b'}}))
+        # A second client entry of the same user is one sign-in; two users are not.
+        self.assertEqual(credential_account('xai',{**value('user-a','one'),'https://other::client':{'user_id':'user-a','refresh_token':'two'}}),
+                         credential_account('xai',value('user-a','one')))
+        self.assertEqual(credential_account('xai',{**value('user-a','one'),'https://other::client':{'user_id':'user-b'}}),
+                         credential_account('xai',value('user-a','one')))
+        self.assertIsNone(credential_account('xai',{**value('user-a','one'),'https://other::client':{'user_id':'user-b','refresh_token':'r'}}))
 
     def test_pipe_drain_handles_output_before_stdin_is_consumed(self):
         script="import sys;sys.stdout.write('x'*200000);sys.stdout.flush();data=sys.stdin.read();sys.stderr.write(str(len(data)))"

@@ -34,9 +34,26 @@ LOGIN_HOSTS = {'openai': {'auth.openai.com'}, 'anthropic': {'claude.com', 'claud
 
 
 def xai_account(value):
-    """Grok keeps one entry per issuer and client; anything else is not a sign-in."""
-    entries = [entry for entry in value.values() if isinstance(entry, dict)] if isinstance(value, dict) else []
-    return entries[0] if len(entries) == 1 else {}
+    """The signed-in Grok entry: one user across its issuer/client entries, latest expiry first.
+
+    Entries for different users are not one sign-in and yield nothing.
+    """
+    entries = [entry for entry in value.values() if isinstance(entry, dict) and entry.get('refresh_token')] \
+        if isinstance(value, dict) else []
+    if len({entry.get('user_id') for entry in entries}) != 1:
+        return {}
+    return max(entries, key=lambda entry: str(entry.get('expires_at') or ''))
+
+
+def xai_login_shape(value):
+    """Non-secret shape of a Grok credential file, for a failed sign-in's error code."""
+    if not isinstance(value, dict) or not value:
+        return 'provider_login_credential_empty'
+    entries = [entry for entry in value.values() if isinstance(entry, dict)]
+    if not any(entry.get('refresh_token') for entry in entries):
+        return 'provider_login_credential_unrefreshable'
+    return 'provider_login_credential_ambiguous'
+
 
 
 def lookup(configuration, connection_id):
@@ -514,7 +531,8 @@ def official_login(identifier, account):
                     if provider_name == 'google' and not selected and 'Login with Google' in output:
                         os.write(master, b'\r'); selected = True
                 if cache.exists() and cache.stat().st_size:
-                    value = json.loads(cache.read_text())
+                    try: value = json.loads(cache.read_text())
+                    except ValueError: continue  # the client is still writing it
                     valid = (provider_name == 'openai' and value.get('auth_mode') == 'chatgpt' and value.get('tokens', {}).get('refresh_token') or
                              provider_name == 'anthropic' and value.get('claudeAiOauth', {}).get('refreshToken') or
                              provider_name == 'google' and value.get('refresh_token') or
@@ -533,8 +551,11 @@ def official_login(identifier, account):
                                                     'planType': value['claudeAiOauth'].get('subscriptionType')})
                         return (*store_credentials(account['id'], value), identity)
                     if valid: return (*store_credentials(account['id'], value), None)
-                if process.poll() is not None: raise RuntimeError('provider_login_failed')
-            raise RuntimeError('provider_login_expired')
+                if process.poll() is not None: raise AccountTaskError('provider_login_failed')
+            if provider_name == 'xai' and cache.exists() and cache.stat().st_size:
+                try: raise AccountTaskError(xai_login_shape(json.loads(cache.read_text())))
+                except ValueError: raise AccountTaskError('provider_login_credential_unreadable') from None
+            raise AccountTaskError('provider_login_expired')
         finally:
             if process and process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL); process.wait(timeout=10)
@@ -597,7 +618,8 @@ def run_account(identifier):
             save(db, current, config)
             db.execute("UPDATE account_tasks SET state=%s,public='{}',login_code=NULL WHERE id=%s AND state<>'cancelled'", ('connected' if credential else 'succeeded', identifier))
     except Exception as error:
-        code = getattr(error, 'error_code', 'provider_account_task_failed')
+        # A fixed code naming the failure class; never the message, which may quote provider output.
+        code = getattr(error, 'error_code', None) or 'provider_account_' + re.sub(r'[^a-z0-9]+', '_', type(error).__name__.lower())
         with connect() as db:
             db.execute("UPDATE account_tasks SET state='failed',error_code=%s,public='{}',login_code=NULL WHERE id=%s AND state<>'cancelled'", (code, identifier))
 
