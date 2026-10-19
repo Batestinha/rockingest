@@ -215,8 +215,10 @@ class AgentRuntimeTest(unittest.TestCase):
     def test_grok_subscription_rejects_substituted_models_and_unfinished_turns(self):
         for reply in ({'stopReason':'end_turn','structuredOutput':{},'modelUsage':{'grok-4.5':{}}},
                       {'stopReason':'max_turns','structuredOutput':{},'modelUsage':{'grok-4.7':{}}}):
-            with self.subTest(reply=reply),self.assertRaises(AgentError):
+            with self.subTest(reply=reply),self.assertRaises(AgentError) as raised:
                 self.grok_subscription(reply)
+            if reply['stopReason']!='end_turn':
+                self.assertEqual(raised.exception.error_code,'agent_incomplete_output')
 
     def test_grok_refresh_stays_bound_to_the_signed_in_user(self):
         value=lambda user,refresh:{'https://auth.x.ai::client':{'user_id':user,'refresh_token':refresh}}

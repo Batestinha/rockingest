@@ -565,8 +565,9 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             result = strict_json(stdout)
             if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
                 raise AgentError("agent_subscription_unavailable", retryable=True)
+            # A turn or output cap is the page's size, not the account: let recovery split the work.
             if provider=='xai' and result.get('stopReason')!='end_turn':
-                raise AgentError('agent_subscription_unavailable', retryable=True)
+                raise AgentError('agent_incomplete_output', retryable=True)
             structured = result.get("structured_output", result.get("structuredOutput"))
             text = canonical(structured).decode() if structured is not None else result.get("result", result.get("response", result.get("text", "")))
             if provider=='anthropic' and any(key!=model for key in result.get('modelUsage',{})):
