@@ -108,6 +108,14 @@ def reset(args):
         raise SystemExit('refusing to reset: the restored database holds human decisions or deliveries')
     statement = f'''BEGIN;
     DELETE FROM execution_spans s USING units u WHERE s.unit_id=u.id AND u.kind=ANY(ARRAY{AI_UNIT_KINDS!r});
+    -- Unit IDs are deterministic, so a rerun would reuse these finished workflow IDs and never execute.
+    CREATE TEMP TABLE stale ON COMMIT DROP AS SELECT w.workflow_uuid FROM dbos.workflow_status w
+      WHERE w.workflow_uuid LIKE 'unit:%' AND NOT EXISTS (SELECT 1 FROM units u
+        WHERE w.workflow_uuid LIKE 'unit:' || u.id || ':%' AND u.kind<>ALL(ARRAY{AI_UNIT_KINDS!r}));
+    DELETE FROM dbos.operation_outputs WHERE workflow_uuid IN (SELECT workflow_uuid FROM stale);
+    DELETE FROM dbos.workflow_input WHERE workflow_uuid IN (SELECT workflow_uuid FROM stale);
+    DELETE FROM dbos.workflow_output WHERE workflow_uuid IN (SELECT workflow_uuid FROM stale);
+    DELETE FROM dbos.workflow_status WHERE workflow_uuid IN (SELECT workflow_uuid FROM stale);
     TRUNCATE decisions, {', '.join(AI_TABLES)};
     DELETE FROM units WHERE kind=ANY(ARRAY{AI_UNIT_KINDS!r});
     DELETE FROM dbos.workflow_status WHERE status IN ('ENQUEUED','PENDING');
