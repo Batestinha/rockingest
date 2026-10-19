@@ -73,8 +73,8 @@ Use parentRef for the actual area/sector/boulder/route containing an entity. Pre
 all such headings, including continued headings and parents with no other attributes.
 Do not flatten problems into sibling boulders, or treat every heading as a sector.
 Document structure is not physical containment. Article titles, captions and topic
-headings (for example "Another account of Ursa's first ascent" or "Rock types along
-Cabo da Roca") are NOT extra places or parents. Preserve their information as cited
+headings (for example "Another account of a first ascent" or "Rock types along
+Example Coast") are NOT extra places or parents. Preserve their information as cited
 attributes/history of the named real subjects; do not create a heading entity.
 A heading such as "Climbing at Example Valley" names the real area "Example Valley";
 the activity phrase is not part of its geographic name. Use captured context pages
@@ -90,10 +90,10 @@ Include the named guide area as the root when the source establishes it. Use the
 complete supplied guide context to resolve overview references to the SAME numbered
 climbs under their actual boulders on detail pages; do not create unscoped duplicates.
 Name is the exact source name (empty for unnamed entries); label is the exact printed
-identifier WITHOUT punctuation used as a separator: use label="S" for Boulder S,
+identifier WITHOUT punctuation used as a separator: use label="X" for Boulder X,
 label="5" for problem 5, label="3’" or "4.1" for variants. Keep apostrophes and variants.
-Boulder S and Boulder S - Muro dos Fetiches
-are the SAME labelled rock across pages. Two separately numbered climbs sharing a
+A labelled rock repeated with an added name, such as Boulder X and Boulder X - Example
+Wall, is the SAME labelled rock across pages. Two separately numbered climbs sharing a
 name are DISTINCT entries. Different named entries with a duplicated printed number
 are ALSO distinct; preserve that source numbering instead of inventing new numbers.
 A physical boulder and a climb sharing its name are distinct.

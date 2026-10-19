@@ -1,0 +1,1165 @@
+{
+ "sources": {
+  "Baia do Mexilhoeiro": {
+   "readyFacts": 1474,
+   "classes": {
+    "parent": {
+     "reference": 174,
+     "found": 159,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 0.914,
+     "precision": null
+    },
+    "name": {
+     "reference": 127,
+     "found": 114,
+     "absentExpected": 22,
+     "placeholderViolations": 0,
+     "agree": 126,
+     "contradict": 0,
+     "recall": 0.898,
+     "precision": 1.0
+    },
+    "grade": {
+     "reference": 133,
+     "found": 119,
+     "absentExpected": 7,
+     "placeholderViolations": 3,
+     "agree": 119,
+     "contradict": 0,
+     "recall": 0.895,
+     "precision": 1.0
+    },
+    "quality": {
+     "reference": 136,
+     "found": 122,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 122,
+     "contradict": 0,
+     "recall": 0.897,
+     "precision": 1.0
+    },
+    "description": {
+     "reference": 136,
+     "found": 118,
+     "absentExpected": 2,
+     "placeholderViolations": 2,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 0.868,
+     "precision": null
+    },
+    "hazard": {
+     "reference": 45,
+     "found": 45,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "access": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "location": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "approach_time": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "style": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "rock_type": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "landing": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "drying_time": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "boulder_count": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "restriction": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "conditions": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "variant": {
+     "reference": 0,
+     "found": 0,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "optionalFound": 1,
+     "recall": null,
+     "precision": null
+    },
+    "topo_line": {
+     "reference": 4,
+     "found": 4,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    }
+   },
+   "safety": {
+    "reference": 47,
+    "found": 47,
+    "recall": 1.0
+   },
+   "extraSubjects": {
+    "count": 18,
+    "examples": [
+     "area:baía do mexilhoeiro > place:p",
+     "area:baía do mexilhoeiro > place:parking",
+     "area:baía do mexilhoeiro > place:roulote hot dogs",
+     "boulder:p > problem:10",
+     "boulder:p > problem:11",
+     "boulder:p > problem:12",
+     "boulder:p > problem:13",
+     "boulder:p > problem:14",
+     "boulder:p > problem:15",
+     "boulder:p > problem:16",
+     "boulder:p > problem:17",
+     "boulder:p > problem:18",
+     "boulder:p > problem:19",
+     "boulder:p > problem:20",
+     "boulder:p > problem:9",
+     "boulder:q > problem:1",
+     "boulder:q > problem:2",
+     "boulder:q > problem:3"
+    ]
+   },
+   "failures": [
+    {
+     "id": "baia-0004",
+     "kind": "placeholder_published",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:a",
+      "problem:1"
+     ],
+     "field": "grade"
+    },
+    {
+     "id": "baia-0006",
+     "kind": "placeholder_published",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:a",
+      "problem:1"
+     ],
+     "field": "description"
+    },
+    {
+     "id": "baia-0009",
+     "kind": "placeholder_published",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:a",
+      "problem:2"
+     ],
+     "field": "grade"
+    },
+    {
+     "id": "baia-0014",
+     "kind": "placeholder_published",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:a",
+      "problem:3"
+     ],
+     "field": "grade"
+    },
+    {
+     "id": "baia-0016",
+     "kind": "placeholder_published",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:a",
+      "problem:3"
+     ],
+     "field": "description"
+    },
+    {
+     "id": "baia-0328",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:9"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0329",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:9"
+     ],
+     "field": "name",
+     "expected": "Variante Dominante",
+     "got": []
+    },
+    {
+     "id": "baia-0330",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:9"
+     ],
+     "field": "grade",
+     "expected": "6a+",
+     "got": []
+    },
+    {
+     "id": "baia-0331",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:9"
+     ],
+     "field": "quality",
+     "expected": "**",
+     "got": []
+    },
+    {
+     "id": "baia-0332",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:9"
+     ],
+     "field": "description",
+     "expected": "Same start as 7 and exit with right cracks",
+     "got": []
+    },
+    {
+     "id": "baia-0333",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:10"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0334",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:10"
+     ],
+     "field": "name",
+     "expected": "Variante Pujante",
+     "got": []
+    },
+    {
+     "id": "baia-0335",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:10"
+     ],
+     "field": "grade",
+     "expected": "6c",
+     "got": []
+    },
+    {
+     "id": "baia-0336",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:10"
+     ],
+     "field": "quality",
+     "expected": "*",
+     "got": []
+    },
+    {
+     "id": "baia-0337",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:10"
+     ],
+     "field": "description",
+     "expected": "Same start as 7 and exit with underclings to the right",
+     "got": []
+    },
+    {
+     "id": "baia-0338",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:11"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0339",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:11"
+     ],
+     "field": "name",
+     "expected": "Doggy Style",
+     "got": []
+    },
+    {
+     "id": "baia-0340",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:11"
+     ],
+     "field": "grade",
+     "expected": "6c+",
+     "got": []
+    },
+    {
+     "id": "baia-0341",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:11"
+     ],
+     "field": "quality",
+     "expected": "*",
+     "got": []
+    },
+    {
+     "id": "baia-0342",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:11"
+     ],
+     "field": "description",
+     "expected": "Start with small flakes and throw to the lip",
+     "got": []
+    },
+    {
+     "id": "baia-0343",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:12"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0344",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:12"
+     ],
+     "field": "name",
+     "expected": "Bloco Operatório",
+     "got": []
+    },
+    {
+     "id": "baia-0345",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:12"
+     ],
+     "field": "grade",
+     "expected": "6c",
+     "got": []
+    },
+    {
+     "id": "baia-0346",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:12"
+     ],
+     "field": "quality",
+     "expected": "**",
+     "got": []
+    },
+    {
+     "id": "baia-0347",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:12"
+     ],
+     "field": "description",
+     "expected": "Sit start with slopers, traverse to the left with pocket and exit using left sidepull",
+     "got": []
+    },
+    {
+     "id": "baia-0348",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:13"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0349",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:13"
+     ],
+     "field": "name",
+     "expected": "Lixo Tóxico",
+     "got": []
+    },
+    {
+     "id": "baia-0350",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:13"
+     ],
+     "field": "grade",
+     "expected": "6a",
+     "got": []
+    },
+    {
+     "id": "baia-0351",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:13"
+     ],
+     "field": "quality",
+     "expected": "**",
+     "got": []
+    },
+    {
+     "id": "baia-0352",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:13"
+     ],
+     "field": "description",
+     "expected": "Sit start with slopers and straight exit",
+     "got": []
+    },
+    {
+     "id": "baia-0353",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:14"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0356",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:14"
+     ],
+     "field": "description",
+     "expected": "Same start as 13, traverse felt using small flakes and finish the same as 10",
+     "got": []
+    },
+    {
+     "id": "baia-0357",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:15"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0358",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:15"
+     ],
+     "field": "name",
+     "expected": "Gasoduto",
+     "got": []
+    },
+    {
+     "id": "baia-0359",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:15"
+     ],
+     "field": "grade",
+     "expected": "V+",
+     "got": []
+    },
+    {
+     "id": "baia-0360",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:15"
+     ],
+     "field": "quality",
+     "expected": "*",
+     "got": []
+    },
+    {
+     "id": "baia-0361",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:15"
+     ],
+     "field": "description",
+     "expected": "Sit start with sidepulls and straight exit",
+     "got": []
+    },
+    {
+     "id": "baia-0362",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:16"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0363",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:16"
+     ],
+     "field": "name",
+     "expected": "Febre Amarela",
+     "got": []
+    },
+    {
+     "id": "baia-0364",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:16"
+     ],
+     "field": "grade",
+     "expected": "6a+",
+     "got": []
+    },
+    {
+     "id": "baia-0365",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:16"
+     ],
+     "field": "quality",
+     "expected": "*",
+     "got": []
+    },
+    {
+     "id": "baia-0366",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:16"
+     ],
+     "field": "description",
+     "expected": "Sit start with arête and traverse right",
+     "got": []
+    },
+    {
+     "id": "baia-0367",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:17"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0368",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:17"
+     ],
+     "field": "name",
+     "expected": "Soma e Segue",
+     "got": []
+    },
+    {
+     "id": "baia-0369",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:17"
+     ],
+     "field": "grade",
+     "expected": "6a+",
+     "got": []
+    },
+    {
+     "id": "baia-0370",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:17"
+     ],
+     "field": "quality",
+     "expected": "*",
+     "got": []
+    },
+    {
+     "id": "baia-0371",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:17"
+     ],
+     "field": "description",
+     "expected": "Sit start from shelf and make large move to the top",
+     "got": []
+    },
+    {
+     "id": "baia-0372",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:18"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0373",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:18"
+     ],
+     "field": "name",
+     "expected": "Crise Digestiva",
+     "got": []
+    },
+    {
+     "id": "baia-0374",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:18"
+     ],
+     "field": "grade",
+     "expected": "6c",
+     "got": []
+    },
+    {
+     "id": "baia-0375",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:18"
+     ],
+     "field": "quality",
+     "expected": "**",
+     "got": []
+    },
+    {
+     "id": "baia-0376",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:18"
+     ],
+     "field": "description",
+     "expected": "Sit start with sidepull and undercling, throw to right sidepull and exit",
+     "got": []
+    },
+    {
+     "id": "baia-0377",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:19"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0378",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:19"
+     ],
+     "field": "name",
+     "expected": "Pipeline",
+     "got": []
+    },
+    {
+     "id": "baia-0379",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:19"
+     ],
+     "field": "grade",
+     "expected": "6a+",
+     "got": []
+    },
+    {
+     "id": "baia-0380",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:19"
+     ],
+     "field": "quality",
+     "expected": "*",
+     "got": []
+    },
+    {
+     "id": "baia-0381",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:19"
+     ],
+     "field": "description",
+     "expected": "Sit start with good arête sidepull and exit with pocket far left",
+     "got": []
+    },
+    {
+     "id": "baia-0382",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:20"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": []
+    },
+    {
+     "id": "baia-0383",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:20"
+     ],
+     "field": "name",
+     "expected": "Crise Intestinal",
+     "got": []
+    },
+    {
+     "id": "baia-0384",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:20"
+     ],
+     "field": "grade",
+     "expected": "7a",
+     "got": []
+    },
+    {
+     "id": "baia-0385",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:20"
+     ],
+     "field": "quality",
+     "expected": "**",
+     "got": []
+    },
+    {
+     "id": "baia-0386",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:20"
+     ],
+     "field": "description",
+     "expected": "Sit start from shelf, traverse right and finish the same as “Crise Digestiva”",
+     "got": []
+    },
+    {
+     "id": "baia-0388",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:1"
+     ],
+     "field": "parent",
+     "expected": "boulder:q",
+     "got": []
+    },
+    {
+     "id": "baia-0389",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:1"
+     ],
+     "field": "name",
+     "expected": "Lacrau",
+     "got": []
+    },
+    {
+     "id": "baia-0390",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:1"
+     ],
+     "field": "grade",
+     "expected": "V",
+     "got": []
+    },
+    {
+     "id": "baia-0391",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:1"
+     ],
+     "field": "quality",
+     "expected": "*",
+     "got": []
+    },
+    {
+     "id": "baia-0392",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:1"
+     ],
+     "field": "description",
+     "expected": "Sit start with crimps and follow the crack",
+     "got": []
+    },
+    {
+     "id": "baia-0393",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:2"
+     ],
+     "field": "parent",
+     "expected": "boulder:q",
+     "got": []
+    },
+    {
+     "id": "baia-0395",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:2"
+     ],
+     "field": "grade",
+     "expected": "IV",
+     "got": []
+    },
+    {
+     "id": "baia-0396",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:2"
+     ],
+     "field": "quality",
+     "expected": "*",
+     "got": []
+    },
+    {
+     "id": "baia-0397",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:2"
+     ],
+     "field": "description",
+     "expected": "Sit start from jug/crack and exit to the right",
+     "got": []
+    },
+    {
+     "id": "baia-0398",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:3"
+     ],
+     "field": "parent",
+     "expected": "boulder:q",
+     "got": []
+    },
+    {
+     "id": "baia-0399",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:3"
+     ],
+     "field": "name",
+     "expected": "Fakir",
+     "got": []
+    },
+    {
+     "id": "baia-0400",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:3"
+     ],
+     "field": "grade",
+     "expected": "6a+",
+     "got": []
+    },
+    {
+     "id": "baia-0401",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:3"
+     ],
+     "field": "quality",
+     "expected": "**",
+     "got": []
+    },
+    {
+     "id": "baia-0402",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:3"
+     ],
+     "field": "description",
+     "expected": "Sit start with sidepulls and climb the small prow",
+     "got": []
+    },
+    {
+     "id": "baia-0475",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:s",
+      "problem:6"
+     ],
+     "field": "description",
+     "expected": "Sit start with crimp, throw to shelf and straight exit PORCO VOADOR & PRETO E BRANCO",
+     "got": [
+      "Sit start with crimp, throw to shelf and straight exit"
+     ]
+    },
+    {
+     "id": "baia-0665",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:f'",
+      "problem:3"
+     ],
+     "field": "description",
+     "expected": "Sit start with pockets, throw to crimp/crack and straight exit. EXPO! MORPHO!",
+     "got": [
+      "Sit start with pockets, throw to crimp/crack and straight exit."
+     ]
+    },
+    {
+     "id": "baia-0714",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:g'",
+      "problem:8"
+     ],
+     "field": "description",
+     "expected": "Climb the obvious prow/corner. EXPO!",
+     "got": [
+      "Climb the obvious prow/corner."
+     ]
+    }
+   ],
+   "failureCount": 79
+  }
+ }
+}

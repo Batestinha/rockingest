@@ -1,0 +1,181 @@
+{
+ "observedAt": "2026-10-19 01:58:10.585973+00:00",
+ "settings": {
+  "revision": 332,
+  "interpretation_recipe": "source-understanding-v2",
+  "paused": false
+ },
+ "sources": [
+  {
+   "source": "Baia do Mexilhoeiro",
+   "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+   "versionId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+   "completeAt": "2026-10-18 12:28:43.049463+00:00",
+   "pages": {
+    "total": 20,
+    "extracted": 20,
+    "verified": 20
+   },
+   "roots": {
+    "total": 20,
+    "complete": 20,
+    "firstPassAccepted": 1,
+    "meanRevisions": 3.6,
+    "maxRevisions": 7,
+    "callsP50": 9,
+    "callsMax": 20
+   },
+   "findings": {
+    "not_applicable": 1,
+    "resolved": 650
+   },
+   "readyFacts": 1474,
+   "stages": {
+    "extraction": {
+     "calls": 242,
+     "failed": 98,
+     "reused": 0,
+     "modelMinutes": 108.4,
+     "events": 292,
+     "inputTokens": 11091473,
+     "cachedInputTokens": 9960192,
+     "outputTokens": 84976
+    },
+    "verification": {
+     "calls": 259,
+     "failed": 4,
+     "reused": 0,
+     "modelMinutes": 290.8,
+     "events": 1294,
+     "inputTokens": 47081901,
+     "cachedInputTokens": 40779136,
+     "outputTokens": 322003
+    },
+    "correction": {
+     "calls": 181,
+     "failed": 5,
+     "reused": 0,
+     "modelMinutes": 223.2,
+     "events": 711,
+     "inputTokens": 27063180,
+     "cachedInputTokens": 23798400,
+     "outputTokens": 145117
+    }
+   },
+   "totals": {
+    "calls": 682,
+    "failed": 107,
+    "reused": 0,
+    "modelMinutes": 622.3,
+    "events": 2297,
+    "inputTokens": 85236554,
+    "cachedInputTokens": 74537728,
+    "outputTokens": 552096
+   },
+   "perPage": {
+    "calls": 34.1,
+    "inputTokens": 4261828,
+    "uncachedInputTokens": 534941,
+    "outputTokens": 27605,
+    "modelMinutes": 31.12
+   },
+   "reviewAndRepairShare": 0.826,
+   "aiWindow": {
+    "first": "2026-10-13 18:44:33.320627+00:00",
+    "last": "2026-10-18 12:28:41.589354+00:00",
+    "hours": 113.74
+   }
+  },
+  {
+   "source": "Cabo da Roca",
+   "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+   "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+   "completeAt": null,
+   "pages": {
+    "total": 664,
+    "extracted": 664,
+    "verified": 631
+   },
+   "roots": {
+    "total": 534,
+    "complete": 515,
+    "firstPassAccepted": 134,
+    "meanRevisions": 2.61,
+    "maxRevisions": 25,
+    "callsP50": 4,
+    "callsMax": 59
+   },
+   "findings": {
+    "open": 61,
+    "not_applicable": 121,
+    "resolved": 5688
+   },
+   "readyFacts": 16520,
+   "stages": {
+    "correction": {
+     "calls": 1142,
+     "failed": 48,
+     "reused": 0,
+     "modelMinutes": 1411.0,
+     "events": 10353,
+     "inputTokens": 499271841,
+     "cachedInputTokens": 408665483,
+     "outputTokens": 2713492
+    },
+    "verification": {
+     "calls": 2019,
+     "failed": 53,
+     "reused": 2,
+     "modelMinutes": 2419.0,
+     "events": 17655,
+     "inputTokens": 749330604,
+     "cachedInputTokens": 602156351,
+     "outputTokens": 5160289
+    },
+    "extraction": {
+     "calls": 616,
+     "failed": 9,
+     "reused": 0,
+     "modelMinutes": 366.7,
+     "events": 6551,
+     "inputTokens": 216304828,
+     "cachedInputTokens": 187950080,
+     "outputTokens": 1626276
+    },
+    "preparation": {
+     "calls": 96,
+     "failed": 0,
+     "reused": 0,
+     "modelMinutes": 38.5,
+     "events": 0,
+     "inputTokens": 0,
+     "cachedInputTokens": 0,
+     "outputTokens": 0
+    }
+   },
+   "totals": {
+    "calls": 3873,
+    "failed": 110,
+    "reused": 2,
+    "modelMinutes": 4235.1,
+    "events": 34559,
+    "inputTokens": 1464907273,
+    "cachedInputTokens": 1198771914,
+    "outputTokens": 9500057
+   },
+   "perPage": {
+    "calls": 5.83,
+    "inputTokens": 2206186,
+    "uncachedInputTokens": 400806,
+    "outputTokens": 14307,
+    "modelMinutes": 6.38
+   },
+   "reviewAndRepairShare": 0.904,
+   "aiWindow": {
+    "first": "2026-10-15 03:57:00.079773+00:00",
+    "last": "2026-10-19 01:03:11.872841+00:00",
+    "hours": 93.1
+   }
+  }
+ ]
+}
