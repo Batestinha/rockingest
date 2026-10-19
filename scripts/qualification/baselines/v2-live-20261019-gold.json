@@ -198,7 +198,42 @@
     "subjects": 175,
     "meanPaths": 1.03,
     "maxPaths": 3,
-    "split": 4
+    "split": 4,
+    "examples": [
+     [
+      "area:baía do mexilhoeiro > boulder:p",
+      "area:baía do mexilhoeiro > place:p",
+      "boulder:p"
+     ],
+     [
+      "area:baía do mexilhoeiro > boulder:q",
+      "boulder:q"
+     ],
+     [
+      "area:baía do mexilhoeiro > boulder:h' > problem:5:impulso cardíaco",
+      "area:baía do mexilhoeiro > boulder:h' > problem:6:impulso cardíaco"
+     ],
+     [
+      "area:baía do mexilhoeiro > boulder:h' > problem:5:impulso cardíaco",
+      "area:baía do mexilhoeiro > boulder:h' > problem:6:impulso cardíaco"
+     ]
+    ],
+    "duplicateIdentities": 3,
+    "duplicateExamples": [
+     [
+      "area:baía do mexilhoeiro > boulder:p",
+      "area:baía do mexilhoeiro > place:p",
+      "boulder:p"
+     ],
+     [
+      "area:baía do mexilhoeiro > boulder:h' > problem:5:impulso cardíaco",
+      "area:baía do mexilhoeiro > boulder:h' > problem:6:impulso cardíaco"
+     ],
+     [
+      "area:baía do mexilhoeiro > boulder:h' > problem:5:impulso cardíaco",
+      "area:baía do mexilhoeiro > boulder:h' > problem:6:impulso cardíaco"
+     ]
+    ]
    },
    "failures": [
     {
@@ -212,9 +247,9 @@
      "field": "parent",
      "expected": "boulder:p",
      "got": [
+      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2",
       "Variante Dominante",
-      "9",
-      "6a+"
+      "9"
      ]
     },
     {
@@ -260,9 +295,9 @@
      "field": "parent",
      "expected": "boulder:p",
      "got": [
+      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2",
       "12",
-      "Bloco Operatório",
-      "6c"
+      "Bloco Operatório"
      ]
     },
     {
@@ -276,9 +311,9 @@
      "field": "parent",
      "expected": "boulder:p",
      "got": [
+      "route_line topo_feature p13 Yellow dashed problem 13 line: shared lower stem with problem 14, then the right branch and ",
       "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2",
-      "Lixo Tóxico",
-      "Sit start with slopers and straight exit"
+      "Lixo Tóxico"
      ]
     },
     {
@@ -372,9 +407,9 @@
      "field": "parent",
      "expected": "boulder:p",
      "got": [
+      "route_line topo_feature p19 Yellow dashed problem line drawn over the boulder photograph. c22d2ba8-96e6-5273-baeb-b08cbd",
       "19",
-      "Pipeline",
-      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2"
+      "Pipeline"
      ]
     },
     {
@@ -584,7 +619,150 @@
     "subjects": 104,
     "meanPaths": 1.68,
     "maxPaths": 5,
-    "split": 55
+    "split": 55,
+    "examples": [
+     [
+      "area:espinhaço > sector:h > route:1:baieta",
+      "area:espinhaço > sector:sector baieta > route:1:baieta"
+     ],
+     [
+      "area:espinhaço > sector:h > route:2:o raspador",
+      "area:espinhaço > sector:sector baieta > route:2:o raspador"
+     ],
+     [
+      "area:espinhaço > sector:h > route:3:a raspadinha",
+      "area:espinhaço > sector:sector baieta > route:3:a raspadinha"
+     ],
+     [
+      "area:espinhaço > sector:h > route:4:nadador-escalador",
+      "area:espinhaço > sector:sector baieta > route:4:nadador-escalador"
+     ],
+     [
+      "area:espinhaço > sector:h > route:5:escalador-salvador",
+      "area:espinhaço > sector:sector baieta > route:5:escalador-salvador"
+     ],
+     [
+      "area:espinhaço > sector:c > route:1:cavalgar o tigre",
+      "source-record:0590dbaf-c929-5396-bb7e-1407742bf526 > area:espinhaço > route:1:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:14:via da direita",
+      "sector:espinhaço > problem:14:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:15:cuba livre",
+      "sector:espinhaço > problem:15:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:16:miradouro",
+      "sector:espinhaço > problem:16:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:17:le vagabound",
+      "sector:espinhaço > problem:17:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:18:herói cornudo",
+      "sector:espinhaço > problem:18:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:19:cornudo",
+      "sector:espinhaço > problem:19:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:2:já não há heróis",
+      "source-record:921c6180-634a-55ff-bf72-6bf8ee80b5fc > area:espinhaço > route:2:"
+     ],
+     [
+      "area:cabo da roca > area:forte espinhaço > sector:espinhaço > route:21:long life",
+      "area:espinhaço > sector:c > route:21:long life"
+     ],
+     [
+      "area:cabo da roca > area:forte espinhaço > sector:espinhaço > route:22:logicamente ilógica",
+      "area:espinhaço > sector:c > route:22:logicamente ilógica"
+     ],
+     [
+      "area:cabo da roca > area:forte espinhaço > sector:espinhaço > route:26:corredor 8",
+      "area:espinhaço > sector:c > route:26:corredor 8 (proj.)"
+     ],
+     [
+      "area:cabo da roca > area:forte espinhaço > sector:espinhaço > route:27:guantanamo",
+      "area:espinhaço > sector:c > route:27:guantanamo"
+     ],
+     [
+      "area:cabo da roca > area:forte espinhaço > sector:espinhaço > route:30:e tu tens força na verga? (proj.)",
+      "area:espinhaço > sector:c > route:30:e tu tens força na verga? (proj.)"
+     ],
+     [
+      "area:cabo da roca > area:forte do espinhaço",
+      "area:cabo da roca > place:forte do espinhaço",
+      "area:forte do espinhaço"
+     ],
+     [
+      "area:cabo da roca > area:espinhaço > sector:espinhaço",
+      "area:cabo da roca > sector:espinhaço",
+      "area:espinhaço",
+      "sector:espinhaço"
+     ]
+    ],
+    "duplicateIdentities": 12,
+    "duplicateExamples": [
+     [
+      "area:espinhaço > sector:c > route:1:cavalgar o tigre",
+      "source-record:0590dbaf-c929-5396-bb7e-1407742bf526 > area:espinhaço > route:1:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:14:via da direita",
+      "sector:espinhaço > problem:14:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:15:cuba livre",
+      "sector:espinhaço > problem:15:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:16:miradouro",
+      "sector:espinhaço > problem:16:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:17:le vagabound",
+      "sector:espinhaço > problem:17:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:18:herói cornudo",
+      "sector:espinhaço > problem:18:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:19:cornudo",
+      "sector:espinhaço > problem:19:"
+     ],
+     [
+      "area:espinhaço > sector:c > route:2:já não há heróis",
+      "source-record:921c6180-634a-55ff-bf72-6bf8ee80b5fc > area:espinhaço > route:2:"
+     ],
+     [
+      "area:cabo da roca > area:forte do espinhaço",
+      "area:cabo da roca > place:forte do espinhaço",
+      "area:forte do espinhaço"
+     ],
+     [
+      "area:cabo da roca > area:espinhaço > sector:espinhaço",
+      "area:cabo da roca > sector:espinhaço",
+      "area:espinhaço",
+      "sector:espinhaço"
+     ],
+     [
+      "area:cabo da roca > area:espinhaço > boulder:moedinhas",
+      "area:espinhaço > boulder:moedinhas",
+      "area:espinhaço > sector:moedinhas",
+      "boulder:moedinhas",
+      "sector:espinhaço > boulder:moedinhas"
+     ],
+     [
+      "area:cabo da roca > area:espinhaço > boulder:moedinhas > problem:5:",
+      "area:cabo da roca > sector:espinhaço > boulder:moedinhas > problem:5:",
+      "area:espinhaço > boulder:moedinhas > problem:5:"
+     ]
+    ]
    },
    "failures": [
     {
@@ -637,9 +815,9 @@
      "field": "parent",
      "expected": "sector:força na verga",
      "got": [
-      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5",
-      "6c",
-      "Hard-grito"
+      "Hard-grito",
+      "2",
+      "route_line topo_feature 2 Traçado verde da via 2, entre o círculo numerado de início e o círculo terminal superior; acom"
      ]
     },
     {
@@ -665,9 +843,9 @@
      "field": "parent",
      "expected": "sector:força na verga",
      "got": [
-      "3",
-      "route_line topo_feature 3 Traçado verde da via 3, entre o círculo numerado de início e o círculo terminal superior; acom",
-      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5"
+      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5",
+      "6c+",
+      "3"
      ]
     },
     {
@@ -693,9 +871,9 @@
      "field": "parent",
      "expected": "sector:força na verga",
      "got": [
-      "route_line topo_feature 4 Traçado verde da via 4, entre o círculo numerado de início e o círculo terminal superior; acom",
       "Festival porno de Barcelona",
-      "4"
+      "4",
+      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5"
      ]
     },
     {
@@ -747,9 +925,9 @@
      "field": "parent",
      "expected": "sector:força na verga",
      "got": [
+      "6b",
       "5",
-      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5",
-      "route_line topo_feature 5 Traçado verde da via 5, entre o círculo numerado de início e o círculo terminal superior; acom"
+      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5"
      ]
     },
     {
@@ -977,9 +1155,9 @@
      "field": "parent",
      "expected": "area:forte do espinhaço",
      "got": [
-      "O percurso à direita do croqui, junto da parede principal do espinhaço, está assinalado «Subida aconselhada».",
-      "info Paulo Roxo",
-      "Sector Perdido"
+      "Sector Perdido",
+      "O mapa de acesso assinala «Rappel 30mts» junto do Sector Perdido.",
+      "O croqui assinala «Rappel (30 mts)» no acesso pelo Canal de Chorões."
      ]
     },
     {

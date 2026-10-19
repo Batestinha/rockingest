@@ -209,7 +209,7 @@ def main():
         db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         for source in sorted({row['source'] for row in rows}):
             wanted = [row for row in rows if row['source'] == source]
-            facts = db.execute('''SELECT f.field, f.value, f.citation->'locator'->'subject'->'path' AS path
+            facts = db.execute('''SELECT f.field, f.value, f.subject_key, f.citation->'locator'->'subject'->'path' AS path
                 FROM facts f JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
                 WHERE s.display_name=%s AND f.ready AND NOT f.superseded AND NOT f.removed''', (source,)).fetchall()
             by_key, by_name, by_leaf = {}, {}, {}
@@ -301,6 +301,10 @@ def main():
                             and not any(name_key(f['path']) in reference_names for f in items)})
             routes = {k: sorted({' > '.join(f['path']) for f in subject(list(paths[k]))}) for k in sorted(reference_keys)}
             spread = [len(found) for found in routes.values() if found]
+            # Paths can differ only in placement detail (area vs area > sector) for one subject key;
+            # separate keys for one reference subject are duplicate identities a reviewer would see twice.
+            keys = {k: sorted({f['subject_key'] for f in subject(list(paths[k]))}) for k in sorted(reference_keys)}
+            duplicated = [routes[k] for k, found in keys.items() if len(found) > 1]
             report['sources'][source] = {
                 'readyFacts': len(facts), 'classes': classes,
                 'safety': {'reference': len(safety), 'found': safety_found,
@@ -308,7 +312,8 @@ def main():
                 'extraSubjects': {'count': len(extra), 'examples': extra[:20]},
                 'fragmentation': {'subjects': len(spread), 'meanPaths': round(sum(spread) / len(spread), 2) if spread else None,
                                   'maxPaths': max(spread, default=0), 'split': sum(n > 1 for n in spread),
-                                  'examples': [found for found in routes.values() if len(found) > 1][:20]},
+                                  'examples': [found for found in routes.values() if len(found) > 1][:20],
+                                  'duplicateIdentities': len(duplicated), 'duplicateExamples': duplicated[:20]},
                 'failures': failures[:200], 'failureCount': len(failures)}
     print(json.dumps(report, ensure_ascii=False, indent=1, default=str))
 
