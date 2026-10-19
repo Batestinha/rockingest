@@ -299,16 +299,16 @@ def main():
             extra = sorted({' > '.join(k) for k, items in by_key.items() if len(k) == 2 and k not in reference_keys
                             and k[-1].startswith('#') and k[0] in containers and k[-1][1:] not in variants
                             and not any(name_key(f['path']) in reference_names for f in items)})
-            spread = [len({json.dumps(f['path'], ensure_ascii=False) for f in subject(list(paths[k]))})
-                      for k in reference_keys]
-            spread = [n for n in spread if n]
+            routes = {k: sorted({' > '.join(f['path']) for f in subject(list(paths[k]))}) for k in sorted(reference_keys)}
+            spread = [len(found) for found in routes.values() if found]
             report['sources'][source] = {
                 'readyFacts': len(facts), 'classes': classes,
                 'safety': {'reference': len(safety), 'found': safety_found,
                            'recall': round(safety_found / len(safety), 3) if safety else None},
                 'extraSubjects': {'count': len(extra), 'examples': extra[:20]},
                 'fragmentation': {'subjects': len(spread), 'meanPaths': round(sum(spread) / len(spread), 2) if spread else None,
-                                  'maxPaths': max(spread, default=0), 'split': sum(n > 1 for n in spread)},
+                                  'maxPaths': max(spread, default=0), 'split': sum(n > 1 for n in spread),
+                                  'examples': [found for found in routes.values() if len(found) > 1][:20]},
                 'failures': failures[:200], 'failureCount': len(failures)}
     print(json.dumps(report, ensure_ascii=False, indent=1, default=str))
 
