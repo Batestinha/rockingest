@@ -426,8 +426,9 @@ def credential_account(provider: str, value: dict[str,Any]) -> str | None:
 def grok_turn_shape(grok_home: Path, cwd: Path) -> str:
     """Summarize an unfinished Grok session's tool calls from its update stream, without any text."""
     counts: dict[str, int] = {}
+    calls: dict[str, dict[str, str]] = {}
     def note(key: str) -> None:
-        key = re.sub(r'[^A-Za-z0-9_.:/-]', '', key)[:48]
+        key = re.sub(r'[^A-Za-z0-9_.:/-]', '', key)[:64]
         counts[key] = counts.get(key, 0) + 1
     def path_class(value: Any) -> str:
         if not isinstance(value, str) or not value: return 'none'
@@ -451,13 +452,23 @@ def grok_turn_shape(grok_home: Path, cwd: Path) -> str:
                     continue
                 kind = str(update['sessionUpdate'])
                 if kind.startswith('tool_call'):
+                    call = calls.setdefault(str(update.get('toolCallId', len(calls))), {})
                     raw = update.get('rawInput') if isinstance(update.get('rawInput'), dict) else {}
                     target = raw.get('file_path', raw.get('path', raw.get('target_file')))
-                    note(f"{kind}:{update.get('kind', '-')}:{update.get('status', '-')}:{path_class(target) if raw else '-'}")
+                    if raw and 'target' not in call:
+                        # Without a path, name only the input fields, never their values.
+                        call['target'] = path_class(target) if target else '.'.join(sorted(map(str, raw))[:4])
+                    # A tool title starts with the tool's label; keep only that bare word.
+                    label = str(update.get('title') or '').split(' ', 1)[0]
+                    if re.fullmatch(r'[A-Za-z_]{1,16}', label): call.setdefault('tool', label)
+                    if update.get('kind'): call['kind'] = str(update['kind'])
+                    if update.get('status'): call['status'] = str(update['status'])
                 elif kind not in ('agent_message_chunk', 'agent_thought_chunk', 'user_message_chunk'):
                     note(kind)
     except OSError:
         note('unreadable')
+    for call in calls.values():
+        note(':'.join(call.get(k, '-') for k in ('tool', 'kind', 'status', 'target')))
     return 'shape=' + (','.join(f'{k}*{n}' for k, n in sorted(counts.items())[:24]) or 'empty')
 
 

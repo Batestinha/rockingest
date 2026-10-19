@@ -226,19 +226,25 @@ class AgentRuntimeTest(unittest.TestCase):
             home,cwd=Path(root)/'grok',Path(root)/'work'
             stream=home/'sessions'/'encoded'/'session'/'updates.jsonl';stream.parent.mkdir(parents=True);cwd.mkdir()
             (cwd/'page.png').write_bytes(b'x')
-            events=[{'update':{'sessionUpdate':'agent_message_chunk','content':{'text':'secret source words'}}},
-                    {'update':{'sessionUpdate':'tool_call','kind':'read','status':'pending','rawInput':{'file_path':str(cwd/'page.png')}}},
-                    {'update':{'sessionUpdate':'tool_call_update','kind':'read','status':'failed','rawInput':{'file_path':'/etc/passwd'}}}]
-            events.append({'type':'message','role':'assistant','content':'secret answer'})
-            events.append({'method':'session/update','timestamp':1,'params':{'sessionId':'s','update':{'sessionUpdate':'tool_call_update','kind':'read','status':'completed','rawInput':{'path':'page.png'}}}})
+            wrap=lambda update:{'method':'session/update','timestamp':1,'params':{'sessionId':'s','update':update}}
+            events=[wrap({'sessionUpdate':'agent_message_chunk','content':{'text':'secret source words'}}),
+                    wrap({'sessionUpdate':'tool_call','toolCallId':'1','title':'Read page.png','kind':'read',
+                          'rawInput':{'file_path':str(cwd/'page.png')}}),
+                    wrap({'sessionUpdate':'tool_call_update','toolCallId':'1','status':'completed'}),
+                    wrap({'sessionUpdate':'tool_call','toolCallId':'2','title':'grep secret words','kind':'search',
+                          'rawInput':{'pattern':'secret words','glob':'*.json'}}),
+                    wrap({'sessionUpdate':'tool_call_update','toolCallId':'2','status':'failed'}),
+                    wrap({'sessionUpdate':'tool_call','toolCallId':'3','title':'/etc/passwd','rawInput':{'path':'/etc/passwd'}}),
+                    wrap({'sessionUpdate':'tool_call_update','toolCallId':'3','status':'failed'}),
+                    {'type':'message','role':'assistant','content':'secret answer'}]
             stream.write_text('\n'.join(json.dumps(e) for e in events)+'\nnot json\n')
             shape=grok_turn_shape(home,cwd)
         self.assertNotIn('secret',shape)
-        self.assertIn('tool_call:read:pending:cwd:file:.png*1',shape)
-        self.assertIn('tool_call_update:read:failed:outside:',shape)
-        self.assertIn('unparsed*1',shape)
-        self.assertIn('tool_call_update:read:completed:cwd:file:.png*1',shape)
+        self.assertIn('Read:read:completed:cwd:file:.png*1',shape)
+        self.assertIn('grep:search:failed:glob.pattern*1',shape)
+        self.assertIn('-:-:failed:outside:',shape)
         self.assertIn('message:content.role.type*1',shape)
+        self.assertIn('unparsed*1',shape)
         self.assertEqual(grok_turn_shape(Path(root)/'gone',Path(root)),'shape=empty')
 
     def test_grok_refresh_stays_bound_to_the_signed_in_user(self):
