@@ -43,7 +43,7 @@ class IdentityDependencyTests(unittest.TestCase):
         packet['identities'].append({**irrelevant,'key':'matching','name':'Boulder C','label':'C'})
         after=k.dependencies(graph,packet)
         self.assertNotEqual(before['entity:c'],after['entity:c'])
-        self.assertNotEqual(before['coverage:t1'],after['coverage:t1'])
+        self.assertEqual(before['coverage:t1'],after['coverage:t1'])
         self.assertEqual(before['claim:grade3'],after['claim:grade3'])
 
 class PersistenceTests(unittest.TestCase):

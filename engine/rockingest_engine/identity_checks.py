@@ -59,7 +59,9 @@ def dependencies(graph,bundle,base):
             refs={c.get('citation',{}).get('anchorId') for c in candidates.values()}&introduced
             support={'identitySourceEvidence':{ref:anchors[ref] for ref in sorted(refs) if ref in anchors}} if refs else {}
         return digest({'policy':POLICY,'dependency':value,'identityCandidates':candidates,**support})
-    return {target:obligation(target,value) if target.startswith(('entity:','coverage:')) else value
+    # Completeness of an anchor does not depend on identities offered from
+    # elsewhere in the source; the entity checks review those relationships.
+    return {target:obligation(target,value) if target.startswith('entity:') else value
             for target,value in base.items()}
 
 def adopt(db,row,graph,before,after):

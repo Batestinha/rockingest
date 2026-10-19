@@ -93,7 +93,7 @@ class KnowledgeTests(unittest.TestCase):
         packet['identityContextSha256']=digest(packet['identities'])
         after=k.dependencies(graph,packet)
         self.assertNotEqual(before['entity:3'],after['entity:3'])
-        self.assertNotEqual(before['coverage:t1'],after['coverage:t1'])
+        self.assertEqual(before['coverage:t1'],after['coverage:t1'])
         self.assertEqual(before['feature:line'],after['feature:line'])
         self.assertEqual(before['claim:grade3'],after['claim:grade3'])
 
@@ -228,7 +228,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(graph['claims'][0]['value'],'6c+')
         self.assertEqual(before['entity:c'],after['entity:c'])
         self.assertNotEqual(before['claim:grade3'],after['claim:grade3'])
-        self.assertNotEqual(before['coverage:t1'],after['coverage:t1'])
+        self.assertEqual(before['coverage:t1'],after['coverage:t1'])
         self.assertTrue(any(i['code']=='value_not_in_evidence' for i in k.validate(revised,packet)))
         with self.assertRaisesRegex(ValueError,'stale_revision'): k.apply_patch(graph,delta,'r2')
 
@@ -258,7 +258,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(before['feature:a'],after['feature:a'])
         self.assertNotEqual(before['feature:b'],after['feature:b'])
         self.assertNotEqual(before['feature:c'],after['feature:c'])
-        self.assertNotEqual(before['coverage:i1'],after['coverage:i1'])
+        self.assertEqual(before['coverage:i1'],after['coverage:i1'])
         graph['features'][0]['geometry']['points'][0]['x']=.2
         self.assertNotEqual(after['claim:grade3'],k.dependencies(graph,packet)['claim:grade3'])
         # Retained packets explicitly preserve the original fingerprint policy.
@@ -391,10 +391,15 @@ class KnowledgeTests(unittest.TestCase):
         graph['entities'][1]['definitionEvidence']=['invented']
         self.assertIn('unknown_evidence',{f['code'] for f in k.validate(k.bind_coverage(graph,packet),packet)})
 
-    def test_coverage_changes_when_an_unlisted_claim_changes(self):
+    def test_coverage_tracks_the_supported_record_set_not_values(self):
         packet,graph=sample();graph['coverage'][0]['claimIds']=[]
         before=k.dependencies(graph,packet)
         graph['claims'][0]['value']='6b+'
+        # A corrected value is that claim's own check, not the anchor's completeness.
+        self.assertEqual(before['coverage:t1'],k.dependencies(graph,packet)['coverage:t1'])
+        graph['claims'].append({**graph['claims'][0],'id':'quality3','field':'quality','value':'**'})
+        self.assertNotEqual(before['coverage:t1'],k.dependencies(graph,packet)['coverage:t1'])
+        graph['claims'].pop();graph['coverage'][0]['classification']='non_factual'
         self.assertNotEqual(before['coverage:t1'],k.dependencies(graph,packet)['coverage:t1'])
 
     def test_partial_review_retains_only_complete_schema_valid_checks(self):

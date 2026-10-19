@@ -16,11 +16,12 @@ from .db import digest, stable_id
 from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder
 from . import spatial
 
-RECIPE = 'source-understanding-v2'
+RECIPE = 'source-understanding-v3'
 DEPENDENCY_POLICY = 'direct-feature-support-v1'
 DEFINITION_POLICY = 'subject-definition-evidence-v2'
 DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
 REFERENCE_POLICY = 'entity-reference-spatial-and-compound-grade-scope-v4'
+COVERAGE_SET_POLICY = 'coverage-record-set-v1'
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
 GEOMETRY = obj({'type': {'type': 'string', 'enum': ['point','box','polyline','polygon']},
@@ -517,6 +518,15 @@ in sync must not require another paid semantic repair.
 """
     result=copy.deepcopy(graph)
     if (bundle or {}).get('definitionPolicy') == DEFINITION_POLICY:
+        # A numbered climb with its own drawn line on a target image is defined
+        # there (POLICY). Declaring that image is bookkeeping, not a judgement.
+        targets=set(bundle['targets'])
+        for feature in result['features']:
+            if feature['kind']=='route_line' and feature['anchorId'] in targets:
+                for entity in result['entities']:
+                    if entity['id'] in feature['subjectIds'] and entity['kind'] in ('problem','route','pitch') \
+                            and 'definitionEvidence' in entity and feature['anchorId'] not in entity['definitionEvidence']:
+                        entity['definitionEvidence']=[*entity['definitionEvidence'],feature['anchorId']]
         for entity in result['entities']:
             # A declared definition is also an identity citation. Preserve the
             # native declaration; do not invent scope or discard unknown IDs,
@@ -669,7 +679,7 @@ def support_dependencies(graph,bundle):
     for target in complete_dependencies:
         kind,_,ref=target.partition(':')
         if kind=='coverage':
-            result[target]=digest({'policy':DEPENDENCY_POLICY,'completeCoverage':complete_dependencies[target]})
+            result[target]=coverage_set(graph,bundle,ref,anchors)
             continue
         selected={}
         from .support_scope import POLICY as SUPPORT_POLICY,LEGACY_POLICY,defining_subject
@@ -724,6 +734,22 @@ def support_dependencies(graph,bundle):
                 item['existingKey']:identities.get(item['existingKey']) for item in selected.values()
                 if item and item.get('existingKey')}})
     return result
+
+
+def coverage_set(graph, bundle, anchor_id, anchors):
+    """Completeness of one anchor depends on WHICH records it supports, not their values.
+
+    Correcting a grade or a line leaves the set of represented records, and so
+    the anchor's completeness, unchanged; that record's own check covers the
+    value. Adding, removing or re-linking a record changes the set and renews
+    this check. The anchor's evidence and its coverage entry are included.
+    """
+    entry=next((c for c in graph['coverage'] if c['anchorId']==anchor_id),None)
+    return digest({'recipe':RECIPE,'policy':COVERAGE_SET_POLICY,'anchor':anchors.get(anchor_id),
+        'coverage':entry and {key:entry[key] for key in ('classification','reason')},
+        'entities':sorted((e['id'],e['kind'],e['parentId']) for e in graph['entities'] if anchor_id in e['evidence']),
+        'claims':sorted((c['id'],c['subjectId'],c['field'],c['sourceField']) for c in graph['claims'] if anchor_id in c['evidence']),
+        'features':sorted((f['id'],f['kind'],tuple(f['subjectIds'])) for f in graph['features'] if f['anchorId']==anchor_id)})
 
 
 def progress(previous_checks, current_checks, previous_findings, current_findings):

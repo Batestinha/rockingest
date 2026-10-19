@@ -99,6 +99,16 @@ immutable work input, nor silently issues a replacement paid call.
         reused_from=row.get('reused_from_id'))
 
 
+# Tasks whose results are small: the client's own structured final message is
+# enough. Graphs and patches keep the file handoff for their large outputs.
+DIRECT_TASKS = {'topo_verification'}
+
+
+def artifact_transport(task, schema, quality_first):
+    from .interpretation import DIAGNOSIS
+    return quality_first and task not in DIRECT_TASKS and schema is not DIAGNOSIS
+
+
 def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None):
     # Session lock only; no transaction/source lock is held across inference.
     # Duplicate DBOS deliveries and different jobs with identical inputs share
@@ -106,7 +116,7 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
     key=digest({'task':task,'prompt':prompt,'schema':schema,'image':image_blob,
                 'images':image_blobs,'region':image_region,'detail':image_detail,
                 'structuredInput':structured_input,
-                **({'responseTransport':ARTIFACT_PROTOCOL} if quality_first else {})})
+                **({'responseTransport':ARTIFACT_PROTOCOL} if artifact_transport(task,schema,quality_first) else {})})
     with connect() as lock:
         lock.autocommit=True
         lock.execute('SELECT pg_advisory_lock(hashtextextended(%s,0))',(key,))
@@ -126,8 +136,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
     request_data = {'prompt': prompt, 'schema': schema, 'image': image_blob,
                          **({'structuredInputBlob':blobs.put(canonical(structured_input))} if structured_input is not None else {}),
                          **({'execution':limits} if quality_first else {}),
-                         **({'responseTransport':ARTIFACT_PROTOCOL} if quality_first else {}),
-                         **({'imageInspectionPolicy':IMAGE_INSPECTION_POLICY} if quality_first and (image_blob or image_blobs) else {}),
+                         **({'responseTransport':ARTIFACT_PROTOCOL} if artifact_transport(task,schema,quality_first) else {}),
+                         **({'imageInspectionPolicy':IMAGE_INSPECTION_POLICY} if artifact_transport(task,schema,quality_first) and (image_blob or image_blobs) else {}),
                          **({'images': image_blobs} if image_blobs else {}),
                          **({'imageDetail': image_detail} if image_detail else {}),
                          **({'imageRegion': image_region, 'detailRecipe': 'visual-detail-v1'} if image_region else {})}
@@ -258,7 +268,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 if connection['access_type'] == 'api':
                     text, usage = native_api(connection, choice['model'], request)
                 else:
-                    executor=bind_executor(openai_subscription,artifact_output=True) if quality_first else openai_subscription
+                    executor=bind_executor(openai_subscription,artifact_output=True) if artifact_transport(task,schema,quality_first) else openai_subscription
                     text, usage = subscription(connection, choice['model'], request, executor)
             with connect() as db:
                 completed=inference_capture.completed_message(db,attempt_id)

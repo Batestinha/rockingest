@@ -35,10 +35,9 @@ class SupportScopeTests(unittest.TestCase):
         changed['identities'][0].update(name='A changed suggestion', label='D', parent_key='other')
         changed['identities'][0]['citation']['pageNumber'] = 99
         a, b = k.dependencies(graph, pinned), k.dependencies(graph, changed)
-        for target in ('claim:grade3','feature:line'):
+        for target in ('claim:grade3','feature:line','coverage:t1','coverage:image'):
             self.assertEqual(a[target], b[target], target)
-        for target in ('entity:c','coverage:t1','coverage:image'):
-            self.assertNotEqual(a[target], b[target], target)
+        self.assertNotEqual(a['entity:c'], b['entity:c'])
         self.assertEqual(scope.pin(pinned), pinned)
         self.assertNotIn('independentSupportPolicy', packet)
 
@@ -70,15 +69,14 @@ class SupportScopeTests(unittest.TestCase):
         changed=copy.deepcopy(graph);changed['entities'][1]['parentId']=None
         self.assertNotEqual(before['claim:grade3'],k.dependencies(changed,packet)['claim:grade3'])
 
-    def test_technical_key_changes_preserve_values_but_recheck_identity_and_coverage(self):
+    def test_technical_key_changes_preserve_values_and_coverage_but_recheck_identity(self):
         packet,graph=supported_sample();packet=scope.pin(packet)
         before=k.dependencies(graph,packet)
         changed=copy.deepcopy(graph);changed['entities'][0]['existingKey']='another-key'
         after=k.dependencies(changed,packet)
-        for target in ('claim:grade3','feature:line'):
+        for target in ('claim:grade3','feature:line','coverage:t1','coverage:image'):
             self.assertEqual(before[target],after[target],target)
-        for target in ('entity:c','coverage:t1','coverage:image'):
-            self.assertNotEqual(before[target],after[target],target)
+        self.assertNotEqual(before['entity:c'],after['entity:c'])
         legacy={**packet,'independentSupportPolicy':scope.LEGACY_POLICY}
         self.assertNotEqual(k.dependencies(graph,legacy)['claim:grade3'],
                             k.dependencies(changed,legacy)['claim:grade3'])

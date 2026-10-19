@@ -29,6 +29,13 @@ to determine whether it communicates factual information. An overlay is a diagno
 never source evidence and never a reason to accept it.
 '''
 
+DIRECT_ANSWER_POLICY = '''Direct answer runtime v1: this task returns a small JSON result as your final
+message, validated against the output schema. The complete task input is in the prompt (INPUT); you do not
+need to read task-input.json. Original images and any initial candidate overlays are attached. Inspect
+them directly; crop or magnify only when a specific detail is unreadable at the attached size. Do not
+re-render unchanged overlays. Answer once you have checked every required item.
+'''
+
 SHELL_EXECUTION_POLICY = '''The runtime uses non-login shells. Omit login or set login=false in shell tools;
 do not wrap commands in a login shell (sh -l or bash -l). Source inputs and schemas are readable in the
 provided task directory. Authentication directories remain unavailable to tools. If a tool cannot run,
@@ -121,17 +128,25 @@ def openai_subscription(
         isolated_root.chmod(0o711)
         artifact_path=None;artifact_body=None;artifact_hash=None
         input_path=cwd/'task-input.json';task=None;diagnostics=None;native_images=images
-        if artifact_output and output_schema is not None:
-            from . import native_artifact
-            if input_path.is_file():
-                task=json.loads(input_path.read_text())
-                overlays,diagnostics=candidate_diagnostics(task,cwd,scratch/'initial-candidate-overlays')
-                native_images=images+overlays
+        if output_schema is not None and input_path.is_file():
             # Render before ownership transfer: the controller has no write
             # override into child-owned scratch. Everything is disposable.
+            task=json.loads(input_path.read_text())
+            overlays,diagnostics=candidate_diagnostics(task,cwd,scratch/'initial-candidate-overlays')
+            native_images=images+overlays
+        if artifact_output and output_schema is not None:
+            from . import native_artifact
             artifact_path=native_artifact.prepare_workspace(scratch,child)
         else:
             prepare_codex_workspace(scratch, child, writable=True)
+            if output_schema is not None:
+                prompt+='\n'+DIRECT_ANSWER_POLICY
+                if diagnostics is not None:
+                    manifest={**diagnostics,'attachments':[
+                        {'attachment':len(images)+index,'file':str(path)}
+                        for index,path in enumerate(native_images[len(images):],1)]}
+                    prompt+='Initial candidate overlays, attached after all original source images:\n'+json.dumps(manifest)+'\n'
+                    prompt+='These are provisional candidate diagnostics, never source evidence or approval.\n'
         runtime_root = isolated_root / "runtime"
         child_environment = stage_codex_home(child, runtime_root, canonical_auth_path=Path(credential_file))
         output_path = create_child_handoff_file(isolated_root, child)
@@ -212,8 +227,10 @@ diagnostics, never source markings or approval. The original source still determ
             canonical_auth_path=Path(credential_file),
             scratch=scratch,
         )
-        if images:
+        if images and artifact_path is not None:
             prompt = IMAGE_INSPECTION_POLICY + f"Image scratch directory: {scratch}\n\n" + prompt
+        elif images:
+            prompt = f"Source images are read-only. Image scratch directory, if a crop is needed: {scratch}\n\n" + prompt
         process: subprocess.Popen[str] | None = None
         try:
             popen_kwargs = codex_popen_kwargs(child)

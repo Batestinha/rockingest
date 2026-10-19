@@ -118,7 +118,7 @@ class OriginalSourceRetrievalTests(unittest.TestCase):
         result=source_retrieval.enrich(packet,[anchor('exact-source','A different original passage.')],graph=graph)
         after=identity_checks.dependencies(graph,result,base)
         self.assertNotEqual(before['entity:climb'],after['entity:climb'])
-        self.assertNotEqual(before['coverage:target'],after['coverage:target'])
+        self.assertEqual(before['coverage:target'],after['coverage:target'])
         self.assertEqual(before['feature:line'],after['feature:line'])
         self.assertEqual(before['claim:grade'],after['claim:grade'])
         self.assertEqual(after,identity_checks.dependencies(graph,

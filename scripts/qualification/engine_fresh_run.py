@@ -13,6 +13,7 @@ Usage (on the host, as a sudo-capable user):
   engine_fresh_run.py sql   --run ID "SELECT ..."
   engine_fresh_run.py metrics --run ID --image IMAGE  # run_metrics.py, read-only
   engine_fresh_run.py gold  --run ID --image IMAGE FILE.jsonl...  # gold_eval.py, read-only
+  engine_fresh_run.py script --run ID --image IMAGE FILE.py [ARG...]  # any read-only analysis script
   engine_fresh_run.py stop  --run ID
   engine_fresh_run.py down  --run ID [--purge]
 """
@@ -186,6 +187,20 @@ def gold(args):
                  '--entrypoint', 'python', args.image, '-c', script, input=reference))
 
 
+def script(args):
+    """Run a local analysis script read-only, with the run's evidence mounted read-only for blob reads."""
+    n = names(args.run)
+    source = ['-v', f'{args.engine_src}/engine/rockingest_engine:/app/engine/rockingest_engine:ro',
+              '-v', f'{args.engine_src}/workers/ingestion/src/climbing_ingest_worker:/app/adapters/climbing_ingest_worker:ro'
+              ] if args.engine_src else []
+    print(docker('run', '--rm', '-i', '--network', n['net'], '--read-only', '--tmpfs', '/tmp', '--user', '0:0',
+                 '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH',
+                 '-e', f'ENGINE_DATABASE_URL=postgresql://postgres@{n["db"]}/rockingest_engine_v1',
+                 '-e', 'ENGINE_EVIDENCE_DIR=/var/lib/rockingest/engine',
+                 '-v', f'{n["dir"] / "merged"}:/var/lib/rockingest/engine:ro', *source,
+                 '--entrypoint', 'python', args.image, '-', *args.args, input=Path(args.file).read_text()))
+
+
 def stop(args):
     n = names(args.run)
     for suffix in ('inference-a', 'inference-b', 'engine'):
@@ -213,16 +228,20 @@ def down(args):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
-    for command in ('up', 'reset', 'start', 'sql', 'metrics', 'gold', 'stop', 'down'):
+    for command in ('up', 'reset', 'start', 'sql', 'metrics', 'gold', 'script', 'stop', 'down'):
         sub = commands.add_parser(command)
         sub.add_argument('--run', required=True)
         if command == 'up':
             sub.add_argument('--dump', required=True)
             sub.add_argument('--slot', type=int, default=0, choices=range(16))
-        if command in ('start', 'metrics', 'gold'):
+        if command in ('start', 'metrics', 'gold', 'script'):
             sub.add_argument('--image', required=True)
         if command == 'gold':
             sub.add_argument('reference', nargs='+')
+        if command == 'script':
+            sub.add_argument('--engine-src')
+            sub.add_argument('file')
+            sub.add_argument('args', nargs='*')
         if command == 'start':
             sub.add_argument('--engine-src')
         if command == 'sql':
@@ -233,7 +252,8 @@ def main():
     if args.command == 'sql':
         print(psql(args.run, args.statement))
     else:
-        {'up': up, 'reset': reset, 'start': start, 'metrics': metrics, 'gold': gold, 'stop': stop, 'down': down}[args.command](args)
+        {'up': up, 'reset': reset, 'start': start, 'metrics': metrics, 'gold': gold, 'script': script,
+         'stop': stop, 'down': down}[args.command](args)
 
 
 if __name__ == '__main__':
