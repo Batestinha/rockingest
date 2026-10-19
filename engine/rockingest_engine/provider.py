@@ -77,6 +77,20 @@ def attach_overlays(directory, images, prompt):
     return images + tuple(attached), prompt
 
 
+def repeated_answer(text):
+    """Grok can print its final answer twice verbatim; collapse only an exact repeat of invalid output."""
+    try:
+        strict_json(text)
+        return text
+    except Exception:
+        stripped = text.strip() if isinstance(text, str) else ''
+        try:
+            _, end = json.JSONDecoder().raw_decode(stripped)
+        except ValueError:
+            return text
+        return stripped[:end] if stripped[end:].strip() == stripped[:end] else text
+
+
 def parsed_response(attempt_id, text, usage, connection, choice, revision, *, reused_from=None):
     """Parsing failure does not discard a paid response or its reported usage."""
     with connect() as db:
@@ -85,7 +99,7 @@ def parsed_response(attempt_id, text, usage, connection, choice, revision, *, re
         failure=RuntimeError('provider_output_incomplete');failure.raw_output=text;failure.attempt_id=str(attempt_id)
         raise failure
     try:
-        output = strict_json(text)
+        output = strict_json(repeated_answer(text))
     except Exception as error:
         with connect() as db:
             db.execute("UPDATE agent_attempts SET state='failed',error_code='provider_output_invalid_json' WHERE id=%s", (attempt_id,))
