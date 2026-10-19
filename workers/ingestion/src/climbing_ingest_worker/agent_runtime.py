@@ -540,12 +540,13 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             # Deny wins over every allow and covers shell reads too; the
             # client's own credential cache stays outside what tools may read.
             config_file = cache / "config.toml"
+            prompt_file = directory / "prompt.txt"
+            # Grok rereads its own prompt file; a refused read cancels the whole turn.
             config_file.write_text('[cli]\nauto_update = false\n\n[features]\ntelemetry = "off"\n\n[permission]\n'
-                'allow = ' + json.dumps([f"Read({request.cwd}/**)"]) + '\n'
+                'allow = ' + json.dumps([f"Read({request.cwd}/**)", f"Read({prompt_file})"]) + '\n'
                 'deny = ' + json.dumps([f"Read({home}/**)", "Read(/etc/**)", "Read(/run/**)", "Read(/proc/**)"]) + '\n')
             config_file.chmod(0o600)
             os.chown(config_file, child.uid, child.gid)
-            prompt_file = directory / "prompt.txt"
             prompt_file.write_text(prompt)
             prompt_file.chmod(0o444)
             prompt = ""

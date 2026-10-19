@@ -209,6 +209,7 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertIn('Inspect source',files['prompt'])
         self.assertEqual(files['stdin'],'')
         self.assertIn(f'Read({cwd}/**)',files['config'])
+        self.assertRegex(files['config'],r'allow = \[.*Read\(/[^"]*/prompt\.txt\)')
         self.assertRegex(files['config'],r'deny = \[.*Read\(/[^"]*/home/\*\*\)')
         self.assertIn('auto_update = false',files['config'])
 
