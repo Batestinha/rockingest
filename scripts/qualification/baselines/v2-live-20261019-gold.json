@@ -1,0 +1,1189 @@
+{
+ "sources": {
+  "Baia do Mexilhoeiro": {
+   "readyFacts": 1474,
+   "classes": {
+    "parent": {
+     "reference": 174,
+     "found": 159,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 0.914,
+     "precision": null
+    },
+    "name": {
+     "reference": 127,
+     "found": 127,
+     "absentExpected": 22,
+     "placeholderViolations": 0,
+     "agree": 142,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "grade": {
+     "reference": 133,
+     "found": 133,
+     "absentExpected": 7,
+     "placeholderViolations": 0,
+     "agree": 135,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "quality": {
+     "reference": 136,
+     "found": 136,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 138,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "description": {
+     "reference": 136,
+     "found": 133,
+     "absentExpected": 2,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 0.978,
+     "precision": null
+    },
+    "hazard": {
+     "reference": 45,
+     "found": 45,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "access": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "location": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "approach_time": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "style": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "rock_type": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "landing": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "drying_time": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "boulder_count": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "restriction": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "conditions": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "variant": {
+     "reference": 0,
+     "found": 0,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "optionalFound": 1,
+     "recall": null,
+     "precision": null
+    },
+    "topo_line": {
+     "reference": 4,
+     "found": 4,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    }
+   },
+   "safety": {
+    "reference": 47,
+    "found": 47,
+    "recall": 1.0
+   },
+   "extraSubjects": {
+    "count": 0,
+    "examples": []
+   },
+   "fragmentation": {
+    "subjects": 175,
+    "meanPaths": 1.03,
+    "maxPaths": 3,
+    "split": 4
+   },
+   "failures": [
+    {
+     "id": "baia-0328",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:9"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "Variante Dominante",
+      "9",
+      "6a+"
+     ]
+    },
+    {
+     "id": "baia-0333",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:10"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "Variante Pujante",
+      "10",
+      "6c"
+     ]
+    },
+    {
+     "id": "baia-0338",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:11"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "Doggy Style",
+      "11",
+      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2"
+     ]
+    },
+    {
+     "id": "baia-0343",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:12"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "12",
+      "Bloco Operatório",
+      "6c"
+     ]
+    },
+    {
+     "id": "baia-0348",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:13"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2",
+      "Lixo Tóxico",
+      "Sit start with slopers and straight exit"
+     ]
+    },
+    {
+     "id": "baia-0353",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:14"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "14",
+      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2",
+      "Same start as 13, traverse felt using small flakes and finish the same as 10"
+     ]
+    },
+    {
+     "id": "baia-0357",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:15"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "*",
+      "route_line topo_feature p15 Yellow dashed problem line drawn over the boulder photograph. d665d144-2d82-5051-9d78-5dbd8d",
+      "Gasoduto"
+     ]
+    },
+    {
+     "id": "baia-0362",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:16"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "16",
+      "route_line topo_feature p16 Yellow dashed problem line drawn over the boulder photograph. 8f4e3735-17e3-54f3-ad18-5a9186",
+      "Febre Amarela"
+     ]
+    },
+    {
+     "id": "baia-0367",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:17"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "17",
+      "*",
+      "route_line topo_feature p17 Yellow dashed problem 17 line, sharing its lower start with problem 20 before the vertical e"
+     ]
+    },
+    {
+     "id": "baia-0372",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:18"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "Crise Digestiva",
+      "18",
+      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2"
+     ]
+    },
+    {
+     "id": "baia-0377",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:19"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "19",
+      "Pipeline",
+      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2"
+     ]
+    },
+    {
+     "id": "baia-0382",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:p",
+      "problem:20"
+     ],
+     "field": "parent",
+     "expected": "boulder:p",
+     "got": [
+      "Crise Intestinal",
+      "20",
+      "source.subject-relation.v1 parent 1 72d0e15a-7d12-5cb8-bda4-9d1bfc1d7da2"
+     ]
+    },
+    {
+     "id": "baia-0388",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:1"
+     ],
+     "field": "parent",
+     "expected": "boulder:q",
+     "got": [
+      "1",
+      "Lacrau",
+      "source.subject-relation.v1 parent 1 fbc683dc-fd33-5f78-b972-41225047452a"
+     ]
+    },
+    {
+     "id": "baia-0393",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:2"
+     ],
+     "field": "parent",
+     "expected": "boulder:q",
+     "got": [
+      "IV",
+      "2",
+      "source.subject-relation.v1 parent 1 fbc683dc-fd33-5f78-b972-41225047452a"
+     ]
+    },
+    {
+     "id": "baia-0398",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:q",
+      "problem:3"
+     ],
+     "field": "parent",
+     "expected": "boulder:q",
+     "got": [
+      "Fakir",
+      "**",
+      "3"
+     ]
+    },
+    {
+     "id": "baia-0475",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:s",
+      "problem:6"
+     ],
+     "field": "description",
+     "expected": "Sit start with crimp, throw to shelf and straight exit PORCO VOADOR & PRETO E BRANCO",
+     "got": [
+      "Sit start with crimp, throw to shelf and straight exit"
+     ]
+    },
+    {
+     "id": "baia-0665",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:f'",
+      "problem:3"
+     ],
+     "field": "description",
+     "expected": "Sit start with pockets, throw to crimp/crack and straight exit. EXPO! MORPHO!",
+     "got": [
+      "Sit start with pockets, throw to crimp/crack and straight exit."
+     ]
+    },
+    {
+     "id": "baia-0714",
+     "kind": "missing",
+     "path": [
+      "area:baía do mexilhoeiro",
+      "boulder:g'",
+      "problem:8"
+     ],
+     "field": "description",
+     "expected": "Climb the obvious prow/corner. EXPO!",
+     "got": [
+      "Climb the obvious prow/corner."
+     ]
+    }
+   ],
+   "failureCount": 18
+  },
+  "Cabo da Roca": {
+   "readyFacts": 16520,
+   "classes": {
+    "parent": {
+     "reference": 110,
+     "found": 97,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 0.882,
+     "precision": null
+    },
+    "name": {
+     "reference": 73,
+     "found": 71,
+     "absentExpected": 28,
+     "placeholderViolations": 0,
+     "agree": 112,
+     "contradict": 0,
+     "recall": 0.973,
+     "precision": 1.0
+    },
+    "grade": {
+     "reference": 80,
+     "found": 73,
+     "absentExpected": 16,
+     "placeholderViolations": 0,
+     "agree": 101,
+     "contradict": 3,
+     "optionalFound": 0,
+     "recall": 0.912,
+     "precision": 0.971
+    },
+    "quality": {
+     "reference": 84,
+     "found": 62,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 71,
+     "contradict": 0,
+     "recall": 0.738,
+     "precision": 1.0
+    },
+    "restriction": {
+     "reference": 6,
+     "found": 6,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "access": {
+     "reference": 2,
+     "found": 2,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "hazard": {
+     "reference": 1,
+     "found": 1,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 1.0,
+     "precision": null
+    },
+    "description": {
+     "reference": 1,
+     "found": 0,
+     "absentExpected": 0,
+     "placeholderViolations": 0,
+     "agree": 0,
+     "contradict": 0,
+     "recall": 0.0,
+     "precision": null
+    }
+   },
+   "safety": {
+    "reference": 9,
+    "found": 9,
+    "recall": 1.0
+   },
+   "extraSubjects": {
+    "count": 0,
+    "examples": []
+   },
+   "fragmentation": {
+    "subjects": 104,
+    "meanPaths": 1.68,
+    "maxPaths": 5,
+    "split": 55
+   },
+   "failures": [
+    {
+     "id": "cabo-0001",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga"
+     ],
+     "field": "parent",
+     "expected": "area:forte do espinhaço",
+     "got": []
+    },
+    {
+     "id": "cabo-0002",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:1"
+     ],
+     "field": "parent",
+     "expected": "sector:força na verga",
+     "got": [
+      "1",
+      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5",
+      "6b+"
+     ]
+    },
+    {
+     "id": "cabo-0005",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:1"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0006",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:2"
+     ],
+     "field": "parent",
+     "expected": "sector:força na verga",
+     "got": [
+      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5",
+      "6c",
+      "Hard-grito"
+     ]
+    },
+    {
+     "id": "cabo-0009",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:2"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0010",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:3"
+     ],
+     "field": "parent",
+     "expected": "sector:força na verga",
+     "got": [
+      "3",
+      "route_line topo_feature 3 Traçado verde da via 3, entre o círculo numerado de início e o círculo terminal superior; acom",
+      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5"
+     ]
+    },
+    {
+     "id": "cabo-0013",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:3"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0014",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:4"
+     ],
+     "field": "parent",
+     "expected": "sector:força na verga",
+     "got": [
+      "route_line topo_feature 4 Traçado verde da via 4, entre o círculo numerado de início e o círculo terminal superior; acom",
+      "Festival porno de Barcelona",
+      "4"
+     ]
+    },
+    {
+     "id": "cabo-0016",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:4"
+     ],
+     "field": "grade",
+     "expected": "6b+",
+     "got": [
+      "source_alternatives A fotografia imprime «6b»; o catálogo contextual imprime «6b+» para a mesma via. Mantêm-se as leitur"
+     ]
+    },
+    {
+     "id": "cabo-0016",
+     "kind": "contradicted",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:4"
+     ],
+     "field": "grade",
+     "expected": "6b+",
+     "got": "source_alternatives A fotografia imprime «6b»; o catálogo contextual imprime «6b+» para a mesma via. Mantêm-se as leitur"
+    },
+    {
+     "id": "cabo-0017",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:4"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0018",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:5"
+     ],
+     "field": "parent",
+     "expected": "sector:força na verga",
+     "got": [
+      "5",
+      "source.subject-relation.v1 parent 1 1163fbe8-9d40-5905-9163-28614ad6c6f5",
+      "route_line topo_feature 5 Traçado verde da via 5, entre o círculo numerado de início e o círculo terminal superior; acom"
+     ]
+    },
+    {
+     "id": "cabo-0021",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:força na verga",
+      "route:5"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0022",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior"
+     ],
+     "field": "parent",
+     "expected": "area:forte do espinhaço",
+     "got": []
+    },
+    {
+     "id": "cabo-0023",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:1"
+     ],
+     "field": "parent",
+     "expected": "sector:bloco superior",
+     "got": []
+    },
+    {
+     "id": "cabo-0024",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:1"
+     ],
+     "field": "name",
+     "expected": "Aresta sem nome",
+     "got": []
+    },
+    {
+     "id": "cabo-0025",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:1"
+     ],
+     "field": "grade",
+     "expected": "6a+",
+     "got": []
+    },
+    {
+     "id": "cabo-0026",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:1"
+     ],
+     "field": "quality",
+     "expected": "5",
+     "got": []
+    },
+    {
+     "id": "cabo-0027",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:2"
+     ],
+     "field": "parent",
+     "expected": "sector:bloco superior",
+     "got": []
+    },
+    {
+     "id": "cabo-0028",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:2"
+     ],
+     "field": "name",
+     "expected": "Fendinha",
+     "got": []
+    },
+    {
+     "id": "cabo-0029",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:2"
+     ],
+     "field": "grade",
+     "expected": "V+",
+     "got": []
+    },
+    {
+     "id": "cabo-0030",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:2"
+     ],
+     "field": "quality",
+     "expected": "5",
+     "got": []
+    },
+    {
+     "id": "cabo-0033",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:3"
+     ],
+     "field": "grade",
+     "expected": "V",
+     "got": []
+    },
+    {
+     "id": "cabo-0034",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:3"
+     ],
+     "field": "quality",
+     "expected": "5",
+     "got": []
+    },
+    {
+     "id": "cabo-0037",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:4"
+     ],
+     "field": "grade",
+     "expected": "7b+",
+     "got": []
+    },
+    {
+     "id": "cabo-0038",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:4"
+     ],
+     "field": "quality",
+     "expected": "5",
+     "got": []
+    },
+    {
+     "id": "cabo-0041",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:5"
+     ],
+     "field": "grade",
+     "expected": "7b",
+     "got": []
+    },
+    {
+     "id": "cabo-0042",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:5"
+     ],
+     "field": "quality",
+     "expected": "5",
+     "got": []
+    },
+    {
+     "id": "cabo-0045",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:6"
+     ],
+     "field": "grade",
+     "expected": "6c+",
+     "got": []
+    },
+    {
+     "id": "cabo-0046",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior",
+      "route:6"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0047",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido"
+     ],
+     "field": "parent",
+     "expected": "area:forte do espinhaço",
+     "got": [
+      "O percurso à direita do croqui, junto da parede principal do espinhaço, está assinalado «Subida aconselhada».",
+      "info Paulo Roxo",
+      "Sector Perdido"
+     ]
+    },
+    {
+     "id": "cabo-0051",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:1"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0055",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:2"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0059",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:3"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0063",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:4"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0067",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:5"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0071",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:6"
+     ],
+     "field": "quality",
+     "expected": "3",
+     "got": []
+    },
+    {
+     "id": "cabo-0075",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:7"
+     ],
+     "field": "quality",
+     "expected": "4",
+     "got": []
+    },
+    {
+     "id": "cabo-0079",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:8"
+     ],
+     "field": "quality",
+     "expected": "4",
+     "got": []
+    },
+    {
+     "id": "cabo-0083",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:9"
+     ],
+     "field": "quality",
+     "expected": "4",
+     "got": []
+    },
+    {
+     "id": "cabo-0087",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:10"
+     ],
+     "field": "quality",
+     "expected": "4",
+     "got": []
+    },
+    {
+     "id": "cabo-0091",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector perdido",
+      "route:11"
+     ],
+     "field": "quality",
+     "expected": "4",
+     "got": []
+    },
+    {
+     "id": "cabo-0175",
+     "kind": "contradicted",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:espinhaço",
+      "route:18"
+     ],
+     "field": "grade",
+     "expected": "6b",
+     "got": "source_alternatives A anotação impressa é “?”; o grau não está especificado."
+    },
+    {
+     "id": "cabo-0328",
+     "kind": "contradicted",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:vale de ordes",
+      "route:4"
+     ],
+     "field": "grade",
+     "expected": "V+",
+     "got": "6a."
+    },
+    {
+     "id": "cabo-0334",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sérgio bruno 1"
+     ],
+     "field": "parent",
+     "expected": "area:forte do espinhaço",
+     "got": []
+    },
+    {
+     "id": "cabo-0355",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sérgio bruno 2"
+     ],
+     "field": "parent",
+     "expected": "area:forte do espinhaço",
+     "got": []
+    },
+    {
+     "id": "cabo-0372",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:sector baieta"
+     ],
+     "field": "parent",
+     "expected": "area:forte do espinhaço",
+     "got": []
+    },
+    {
+     "id": "cabo-0406",
+     "kind": "missing",
+     "path": [
+      "area:forte do espinhaço",
+      "sector:bloco superior"
+     ],
+     "field": "description",
+     "expected": "excellent routes for learning to place cams and wires",
+     "got": []
+    }
+   ],
+   "failureCount": 48
+  }
+ }
+}
