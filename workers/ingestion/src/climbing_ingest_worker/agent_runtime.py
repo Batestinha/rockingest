@@ -442,7 +442,12 @@ def grok_turn_shape(grok_home: Path, cwd: Path) -> str:
                 except ValueError: note('unparsed'); continue
                 update = event.get('update', event) if isinstance(event, dict) else {}
                 if not isinstance(update, dict): continue
-                kind = str(update.get('sessionUpdate', 'unknown'))
+                if 'sessionUpdate' not in update:
+                    # An unrecognized layout: field names and event types only, never values.
+                    label = next((str(update[k]) for k in ('type', 'kind', 'event') if isinstance(update.get(k), str)), '')
+                    note(label[:24] + ':' + '.'.join(sorted(map(str, update))[:6]))
+                    continue
+                kind = str(update['sessionUpdate'])
                 if kind.startswith('tool_call'):
                     raw = update.get('rawInput') if isinstance(update.get('rawInput'), dict) else {}
                     target = raw.get('file_path', raw.get('path', raw.get('target_file')))

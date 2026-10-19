@@ -228,12 +228,14 @@ class AgentRuntimeTest(unittest.TestCase):
             events=[{'update':{'sessionUpdate':'agent_message_chunk','content':{'text':'secret source words'}}},
                     {'update':{'sessionUpdate':'tool_call','kind':'read','status':'pending','rawInput':{'file_path':str(cwd/'page.png')}}},
                     {'update':{'sessionUpdate':'tool_call_update','kind':'read','status':'failed','rawInput':{'file_path':'/etc/passwd'}}}]
+            events.append({'type':'message','role':'assistant','content':'secret answer'})
             stream.write_text('\n'.join(json.dumps(e) for e in events)+'\nnot json\n')
             shape=grok_turn_shape(home,cwd)
         self.assertNotIn('secret',shape)
         self.assertIn('tool_call:read:pending:cwd:file:.png*1',shape)
         self.assertIn('tool_call_update:read:failed:outside:',shape)
         self.assertIn('unparsed*1',shape)
+        self.assertIn('message:content.role.type*1',shape)
         self.assertEqual(grok_turn_shape(Path(root)/'gone',Path(root)),'shape=empty')
 
     def test_grok_refresh_stays_bound_to_the_signed_in_user(self):
