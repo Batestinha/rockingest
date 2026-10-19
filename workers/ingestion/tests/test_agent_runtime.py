@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from climbing_ingest_worker.agent_runtime import (AgentError,AgentRequest,bounded_communicate,
     canonical,credential_account,image_content,native_api,
-    strict_json,validated_images,reported_usage,gemini_read_policy_pattern,subscription_failure,is_waiting_error)
+    strict_json,validated_images,reported_usage,gemini_read_policy_pattern,grok_turn_shape,subscription_failure,is_waiting_error)
 
 
 class AgentRuntimeTest(unittest.TestCase):
@@ -219,6 +219,22 @@ class AgentRuntimeTest(unittest.TestCase):
                 self.grok_subscription(reply)
             if reply['stopReason']!='end_turn':
                 self.assertEqual(raised.exception.error_code,'agent_incomplete_output')
+
+    def test_grok_turn_shape_reports_tool_outcomes_without_text(self):
+        with TemporaryDirectory() as root:
+            home,cwd=Path(root)/'grok',Path(root)/'work'
+            stream=home/'sessions'/'encoded'/'session'/'updates.jsonl';stream.parent.mkdir(parents=True);cwd.mkdir()
+            (cwd/'page.png').write_bytes(b'x')
+            events=[{'update':{'sessionUpdate':'agent_message_chunk','content':{'text':'secret source words'}}},
+                    {'update':{'sessionUpdate':'tool_call','kind':'read','status':'pending','rawInput':{'file_path':str(cwd/'page.png')}}},
+                    {'update':{'sessionUpdate':'tool_call_update','kind':'read','status':'failed','rawInput':{'file_path':'/etc/passwd'}}}]
+            stream.write_text('\n'.join(json.dumps(e) for e in events)+'\nnot json\n')
+            shape=grok_turn_shape(home,cwd)
+        self.assertNotIn('secret',shape)
+        self.assertIn('tool_call:read:pending:cwd:file:.png*1',shape)
+        self.assertIn('tool_call_update:read:failed:outside:',shape)
+        self.assertIn('unparsed*1',shape)
+        self.assertEqual(grok_turn_shape(Path(root)/'gone',Path(root)),'shape=empty')
 
     def test_grok_refresh_stays_bound_to_the_signed_in_user(self):
         value=lambda user,refresh:{'https://auth.x.ai::client':{'user_id':user,'refresh_token':refresh}}

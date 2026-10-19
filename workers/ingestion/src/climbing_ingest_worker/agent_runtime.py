@@ -423,6 +423,37 @@ def credential_account(provider: str, value: dict[str,Any]) -> str | None:
     return 'refresh:'+hashlib.sha256(refresh.encode()).hexdigest() if isinstance(refresh,str) and refresh else None
 
 
+def grok_turn_shape(grok_home: Path, cwd: Path) -> str:
+    """Summarize an unfinished Grok session's tool calls from its update stream, without any text."""
+    counts: dict[str, int] = {}
+    def note(key: str) -> None:
+        key = re.sub(r'[^A-Za-z0-9_.:/-]', '', key)[:48]
+        counts[key] = counts.get(key, 0) + 1
+    def path_class(value: Any) -> str:
+        if not isinstance(value, str) or not value: return 'none'
+        path = Path(value) if Path(value).is_absolute() else cwd / value
+        place = 'cwd' if path.resolve().is_relative_to(cwd.resolve()) else 'outside'
+        exists = 'file' if path.is_file() else 'dir' if path.is_dir() else 'missing'
+        return f'{place}:{exists}:{path.suffix.casefold()[:6] or "-"}'
+    try:
+        for stream in sorted((grok_home / 'sessions').glob('**/updates.jsonl')):
+            for line in stream.read_text(errors='replace').splitlines():
+                try: event = json.loads(line)
+                except ValueError: note('unparsed'); continue
+                update = event.get('update', event) if isinstance(event, dict) else {}
+                if not isinstance(update, dict): continue
+                kind = str(update.get('sessionUpdate', 'unknown'))
+                if kind.startswith('tool_call'):
+                    raw = update.get('rawInput') if isinstance(update.get('rawInput'), dict) else {}
+                    target = raw.get('file_path', raw.get('path', raw.get('target_file')))
+                    note(f"{kind}:{update.get('kind', '-')}:{update.get('status', '-')}:{path_class(target) if raw else '-'}")
+                elif kind not in ('agent_message_chunk', 'agent_thought_chunk', 'user_message_chunk'):
+                    note(kind)
+    except OSError:
+        note('unreadable')
+    return 'shape=' + (','.join(f'{k}*{n}' for k, n in sorted(counts.items())[:24]) or 'empty')
+
+
 def gemini_read_policy_pattern(root: Path) -> str:
     path=re.escape(json.dumps(str(root.resolve())+'/')[:-1])+r'(?![^"\n]*(?:\.\.|\\))[^"\n]+"'
     filename=r'"file_path"\s*:\s*'+path
@@ -569,7 +600,8 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             if provider=='xai' and result.get('stopReason')!='end_turn':
                 # The stop reason is a client enum, never task text; keep it bounded for diagnosis.
                 reason=re.sub(r'[^a-z_]','',str(result.get('stopReason')).casefold())[:32]
-                print(f'xai unfinished turn: stopReason={reason or "none"}',file=sys.stderr,flush=True)
+                print(f'xai unfinished turn: stopReason={reason or "none"} {grok_turn_shape(cache,request.cwd)}',
+                      file=sys.stderr,flush=True)
                 raise AgentError('agent_incomplete_output', retryable=True)
             structured = result.get("structured_output", result.get("structuredOutput"))
             text = canonical(structured).decode() if structured is not None else result.get("result", result.get("response", result.get("text", "")))
