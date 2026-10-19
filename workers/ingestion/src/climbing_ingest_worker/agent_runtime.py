@@ -440,6 +440,8 @@ def grok_turn_shape(grok_home: Path, cwd: Path) -> str:
             for line in stream.read_text(errors='replace').splitlines():
                 try: event = json.loads(line)
                 except ValueError: note('unparsed'); continue
+                # Grok 1.0.49 wraps each ACP update in a JSON-RPC notification.
+                if isinstance(event, dict) and isinstance(event.get('params'), dict): event = event['params']
                 update = event.get('update', event) if isinstance(event, dict) else {}
                 if not isinstance(update, dict): continue
                 if 'sessionUpdate' not in update:
