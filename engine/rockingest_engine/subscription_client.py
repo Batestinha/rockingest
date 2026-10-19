@@ -29,7 +29,7 @@ to determine whether it communicates factual information. An overlay is a diagno
 never source evidence and never a reason to accept it.
 '''
 
-DIRECT_ANSWER_POLICY = '''Direct answer runtime v1: this task returns a small JSON result as your final
+DIRECT_ANSWER_POLICY = '''Direct answer runtime v1: this task returns its JSON result as your final
 message, validated against the output schema. The complete task input is in the prompt (INPUT); you do not
 need to read task-input.json. Original images and any initial candidate overlays are attached. Inspect
 them directly; crop or magnify only when a specific detail is unreadable at the attached size. Do not

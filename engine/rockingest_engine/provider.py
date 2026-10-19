@@ -52,6 +52,31 @@ def evidence_images(directory, image_blob, region=None, original_detail=None):
     return image, detail
 
 
+def attach_overlays(directory, images, prompt):
+    """Claude and Grok clients: the controller renders candidate overlays up front.
+
+    Each tool turn re-reads the whole prompt, so the agent should only open the
+    images it needs, never draw its own diagnostics or reread the task file.
+    """
+    import tempfile
+    from .subscription_client import candidate_diagnostics, DIRECT_ANSWER_POLICY
+    task = json.loads((directory / 'task-input.json').read_bytes())
+    with tempfile.TemporaryDirectory(prefix='engine-overlays-') as scratch:
+        overlays, diagnostics = candidate_diagnostics(task, directory, Path(scratch) / 'overlays')
+        attached = []
+        for index, path in enumerate(overlays, 1):
+            target = directory / f'candidate-overlay-{index}{path.suffix}'
+            target.write_bytes(path.read_bytes())
+            attached.append(target)
+    prompt += '\n' + DIRECT_ANSWER_POLICY
+    if attached:
+        prompt += ('Candidate overlay images (provisional diagnostics of the current candidate drawn on the originals, '
+                   'never source evidence or approval): ' + ', '.join(p.name for p in attached) + '\n')
+        if diagnostics:
+            prompt += json.dumps({key: value for key, value in diagnostics.items() if key != 'images'}) + '\n'
+    return images + tuple(attached), prompt
+
+
 def parsed_response(attempt_id, text, usage, connection, choice, revision, *, reused_from=None):
     """Parsing failure does not discard a paid response or its reported usage."""
     with connect() as db:
@@ -258,7 +283,10 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                     (directory/'task-input.json').write_bytes(canonical({
                         'input':structured_input,
                         'images':[{'attachment':i+1,'file':path.name} for i,path in enumerate(images)]}))
-                    prompt+='\nExact structured task input and original image filenames are in task-input.json in the working directory.'
+                    if connection['provider']=='openai':
+                        prompt+='\nExact structured task input and original image filenames are in task-input.json in the working directory.'
+                    else:
+                        images,prompt=attach_overlays(directory,images,prompt)
                 prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
             request = AgentRequest(task=task, prompt=prompt, job_id=job_id, cwd=directory,
                                    timeout_seconds=limits['callSeconds'], images=images, output_schema=schema,
