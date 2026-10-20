@@ -17,7 +17,6 @@ import re
 import sys
 import unicodedata
 
-from rockingest_engine.db import connect
 
 FIELD_ALIASES = {
     'access': {'access'}, 'hazard': {'hazard'}, 'restriction': {'restriction', 'access', 'hazard', 'status', 'ethics'},
@@ -203,6 +202,7 @@ def violates_absence(row, facts):
 
 
 def main():
+    from rockingest_engine.db import connect
     rows = [json.loads(line) for line in sys.stdin if line.strip()]
     report = {'sources': {}}
     with connect() as db:
@@ -212,110 +212,116 @@ def main():
             facts = db.execute('''SELECT f.field, f.value, f.subject_key, f.citation->'locator'->'subject'->'path' AS path
                 FROM facts f JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
                 WHERE s.display_name=%s AND f.ready AND NOT f.superseded AND NOT f.removed''', (source,)).fetchall()
-            by_key, by_name, by_leaf = {}, {}, {}
-            for fact in facts:
-                if isinstance(fact['path'], list) and fact['path']:
-                    by_key.setdefault(key(fact['path']), []).append(fact)
-                    by_leaf.setdefault(segment(fact['path'][-1]), []).append(fact)
-                    if name_key(fact['path']):
-                        by_name.setdefault(name_key(fact['path']), []).append(fact)
-            names = {key(row['path']): row['value'] for row in wanted if row['field'] == 'name' and isinstance(row['value'], str)}
-
-            aliases = {}
-            for row in wanted:
-                for alias in row.get('containerAliases', []):
-                    aliases.setdefault(segment(row['path'][-2] if len(row['path']) >= 2 else row['path'][-1]), set()).add(norm(alias))
-            alias_roots = {segment(item) for row in wanted for item in row.get('aliasRoots', [])}
-
-            def subject(path):
-                found, seen = [], set()
-
-                named = name_key(path, names.get(key(path), ''))
-
-                def take(items, rooted=False):
-                    for fact in items:
-                        other = name_key(fact['path'])
-                        # Same number but a different printed name is another climb (topo and table numberings differ).
-                        if named and other and not (other[1].startswith(named[1]) or named[1].startswith(other[1])):
-                            continue
-                        if id(fact) not in seen and (not rooted or alias_roots & {segment(item) for item in fact['path']}):
-                            seen.add(id(fact)); found.append(fact)
-                take(by_key.get(key(path), []))
-                take(by_name.get(named, []))
-                if not segment(path[-1]).startswith('#'):
-                    take(by_leaf.get(segment(path[-1]), []))  # a named place, however deep the engine nested it
-                # A printed letter label ("C / ESPINHAÇO") may name the container, but only under the reference root.
-                for alias in aliases.get(segment(path[-2]) if len(path) >= 2 else None, ()):
-                    take(by_key.get((alias, segment(path[-1])), []), rooted=True)
-                    if named:
-                        take(by_name.get((alias, named[1]), []), rooted=True)
-                return found
-            classes = {}
-            failures = []
-            for row in wanted:
-                subject_facts = subject(row['path'])
-                cls = classes.setdefault(row['field'], {'reference': 0, 'found': 0, 'absentExpected': 0,
-                                                        'placeholderViolations': 0, 'agree': 0, 'contradict': 0})
-                if row.get('expect') == 'absent':
-                    cls['absentExpected'] += 1
-                    if violates_absence(row, subject_facts):
-                        cls['placeholderViolations'] += 1
-                        failures.append({'id': row['id'], 'kind': 'placeholder_published', 'path': row['path'], 'field': row['field']})
-                    continue
-                if row.get('optional'):
-                    cls.setdefault('optionalFound', 0)
-                    cls['optionalFound'] += satisfied(row, subject_facts, facts)
-                    continue
-                cls['reference'] += 1
-                if satisfied(row, subject_facts, facts):
-                    cls['found'] += 1
-                else:
-                    failures.append({'id': row['id'], 'kind': 'missing', 'path': row['path'], 'field': row['field'],
-                                     'expected': row['value'], 'got': [fact_text(f['value'])[:120] for f in candidates(row, subject_facts)][:3]})
-                if row['field'] in ('name', 'grade', 'quality') and row.get('expect') != 'absent':
-                    for fact in subject_facts:
-                        if fact['field'] == row['field']:
-                            if agrees(row, fact):
-                                cls['agree'] += 1
-                            else:
-                                cls['contradict'] += 1
-                                failures.append({'id': row['id'], 'kind': 'contradicted', 'path': row['path'],
-                                                 'field': row['field'], 'expected': row['value'],
-                                                 'got': fact_text(fact['value'])[:120]})
-            for cls in classes.values():
-                cls['recall'] = round(cls['found'] / cls['reference'], 3) if cls['reference'] else None
-                judged = cls['agree'] + cls['contradict']
-                cls['precision'] = round(cls['agree'] / judged, 3) if judged else None
-            safety = [row for row in wanted if row.get('safety') and row.get('expect') != 'absent']
-            safety_found = sum(satisfied(row, subject(row['path']), facts) for row in safety)
-            reference_keys = {key(row['path']) for row in wanted}
-            paths = {key(row['path']): row['path'] for row in wanted}
-            reference_names = {name_key(row['path'], names.get(key(row['path']), '')) for row in wanted}
-            # Containers whose numbered climbs the reference lists completely.
-            complete = {key(row['path'][:-1]) for row in wanted if len(row['path']) >= 2 and segment(row['path'][-1]).startswith('#')}
-            # A documented variant may be modelled as its own subject.
-            variants = {norm(row['value']) for row in wanted if row['field'] == 'variant'}
-            containers = {c[-1] for c in complete}
-            extra = sorted({' > '.join(k) for k, items in by_key.items() if len(k) == 2 and k not in reference_keys
-                            and k[-1].startswith('#') and k[0] in containers and k[-1][1:] not in variants
-                            and not any(name_key(f['path']) in reference_names for f in items)})
-            routes = {k: sorted({' > '.join(f['path']) for f in subject(list(paths[k]))}) for k in sorted(reference_keys)}
-            spread = [len(found) for found in routes.values() if found]
-            # Paths can differ only in placement detail (area vs area > sector) for one subject key;
-            # separate keys for one reference subject are duplicate identities a reviewer would see twice.
-            keys = {k: sorted({f['subject_key'] for f in subject(list(paths[k]))}) for k in sorted(reference_keys)}
-            duplicated = [routes[k] for k, found in keys.items() if len(found) > 1]
-            report['sources'][source] = {
-                'readyFacts': len(facts), 'classes': classes,
-                'safety': {'reference': len(safety), 'found': safety_found,
-                           'recall': round(safety_found / len(safety), 3) if safety else None},
-                'extraSubjects': {'count': len(extra), 'examples': extra[:20]},
-                'fragmentation': {'subjects': len(spread), 'meanPaths': round(sum(spread) / len(spread), 2) if spread else None,
-                                  'maxPaths': max(spread, default=0), 'split': sum(n > 1 for n in spread),
-                                  'examples': [found for found in routes.values() if len(found) > 1][:20],
-                                  'duplicateIdentities': len(duplicated), 'duplicateExamples': duplicated[:20]},
-                'failures': failures[:200], 'failureCount': len(failures)}
+            report['sources'][source] = score(wanted, facts)
     print(json.dumps(report, ensure_ascii=False, indent=1, default=str))
 
 
-main()
+def score(wanted, facts):
+    """Score one source's reference rows against its facts (dicts with field, value, subject_key, path)."""
+    by_key, by_name, by_leaf = {}, {}, {}
+    for fact in facts:
+        if isinstance(fact['path'], list) and fact['path']:
+            by_key.setdefault(key(fact['path']), []).append(fact)
+            by_leaf.setdefault(segment(fact['path'][-1]), []).append(fact)
+            if name_key(fact['path']):
+                by_name.setdefault(name_key(fact['path']), []).append(fact)
+    names = {key(row['path']): row['value'] for row in wanted if row['field'] == 'name' and isinstance(row['value'], str)}
+
+    aliases = {}
+    for row in wanted:
+        for alias in row.get('containerAliases', []):
+            aliases.setdefault(segment(row['path'][-2] if len(row['path']) >= 2 else row['path'][-1]), set()).add(norm(alias))
+    alias_roots = {segment(item) for row in wanted for item in row.get('aliasRoots', [])}
+
+    def subject(path):
+        found, seen = [], set()
+
+        named = name_key(path, names.get(key(path), ''))
+
+        def take(items, rooted=False):
+            for fact in items:
+                other = name_key(fact['path'])
+                # Same number but a different printed name is another climb (topo and table numberings differ).
+                if named and other and not (other[1].startswith(named[1]) or named[1].startswith(other[1])):
+                    continue
+                if id(fact) not in seen and (not rooted or alias_roots & {segment(item) for item in fact['path']}):
+                    seen.add(id(fact)); found.append(fact)
+        take(by_key.get(key(path), []))
+        take(by_name.get(named, []))
+        if not segment(path[-1]).startswith('#'):
+            take(by_leaf.get(segment(path[-1]), []))  # a named place, however deep the engine nested it
+        # A printed letter label ("C / ESPINHAÇO") may name the container, but only under the reference root.
+        for alias in aliases.get(segment(path[-2]) if len(path) >= 2 else None, ()):
+            take(by_key.get((alias, segment(path[-1])), []), rooted=True)
+            if named:
+                take(by_name.get((alias, named[1]), []), rooted=True)
+        return found
+    classes = {}
+    failures = []
+    for row in wanted:
+        subject_facts = subject(row['path'])
+        cls = classes.setdefault(row['field'], {'reference': 0, 'found': 0, 'absentExpected': 0,
+                                                'placeholderViolations': 0, 'agree': 0, 'contradict': 0})
+        if row.get('expect') == 'absent':
+            cls['absentExpected'] += 1
+            if violates_absence(row, subject_facts):
+                cls['placeholderViolations'] += 1
+                failures.append({'id': row['id'], 'kind': 'placeholder_published', 'path': row['path'], 'field': row['field']})
+            continue
+        if row.get('optional'):
+            cls.setdefault('optionalFound', 0)
+            cls['optionalFound'] += satisfied(row, subject_facts, facts)
+            continue
+        cls['reference'] += 1
+        if satisfied(row, subject_facts, facts):
+            cls['found'] += 1
+        else:
+            failures.append({'id': row['id'], 'kind': 'missing', 'path': row['path'], 'field': row['field'],
+                             'expected': row['value'], 'got': [fact_text(f['value'])[:120] for f in candidates(row, subject_facts)][:3]})
+        if row['field'] in ('name', 'grade', 'quality') and row.get('expect') != 'absent':
+            for fact in subject_facts:
+                if fact['field'] == row['field']:
+                    if agrees(row, fact):
+                        cls['agree'] += 1
+                    else:
+                        cls['contradict'] += 1
+                        failures.append({'id': row['id'], 'kind': 'contradicted', 'path': row['path'],
+                                         'field': row['field'], 'expected': row['value'],
+                                         'got': fact_text(fact['value'])[:120]})
+    for cls in classes.values():
+        cls['recall'] = round(cls['found'] / cls['reference'], 3) if cls['reference'] else None
+        judged = cls['agree'] + cls['contradict']
+        cls['precision'] = round(cls['agree'] / judged, 3) if judged else None
+    safety = [row for row in wanted if row.get('safety') and row.get('expect') != 'absent']
+    safety_found = sum(satisfied(row, subject(row['path']), facts) for row in safety)
+    reference_keys = {key(row['path']) for row in wanted}
+    paths = {key(row['path']): row['path'] for row in wanted}
+    reference_names = {name_key(row['path'], names.get(key(row['path']), '')) for row in wanted}
+    # Containers whose numbered climbs the reference lists completely.
+    complete = {key(row['path'][:-1]) for row in wanted if len(row['path']) >= 2 and segment(row['path'][-1]).startswith('#')}
+    # A documented variant may be modelled as its own subject.
+    variants = {norm(row['value']) for row in wanted if row['field'] == 'variant'}
+    containers = {c[-1] for c in complete}
+    extra = sorted({' > '.join(k) for k, items in by_key.items() if len(k) == 2 and k not in reference_keys
+                    and k[-1].startswith('#') and k[0] in containers and k[-1][1:] not in variants
+                    and not any(name_key(f['path']) in reference_names for f in items)})
+    routes = {k: sorted({' > '.join(f['path']) for f in subject(list(paths[k]))}) for k in sorted(reference_keys)}
+    spread = [len(found) for found in routes.values() if found]
+    # Paths can differ only in placement detail (area vs area > sector) for one subject key;
+    # separate keys for one reference subject are duplicate identities a reviewer would see twice.
+    keys = {k: sorted({f['subject_key'] for f in subject(list(paths[k]))}) for k in sorted(reference_keys)}
+    duplicated = [routes[k] for k, found in keys.items() if len(found) > 1]
+    return {
+        'readyFacts': len(facts), 'classes': classes,
+        'safety': {'reference': len(safety), 'found': safety_found,
+                   'recall': round(safety_found / len(safety), 3) if safety else None},
+        'extraSubjects': {'count': len(extra), 'examples': extra[:20]},
+        'fragmentation': {'subjects': len(spread), 'meanPaths': round(sum(spread) / len(spread), 2) if spread else None,
+                          'maxPaths': max(spread, default=0), 'split': sum(n > 1 for n in spread),
+                          'examples': [found for found in routes.values() if len(found) > 1][:20],
+                          'duplicateIdentities': len(duplicated), 'duplicateExamples': duplicated[:20]},
+        'failures': failures[:200], 'failureCount': len(failures)}
+
+
+if __name__ == '__main__':
+    main()

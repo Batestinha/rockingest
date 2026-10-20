@@ -14,12 +14,14 @@ Usage (on the host, as a sudo-capable user):
   engine_fresh_run.py metrics --run ID --image IMAGE  # run_metrics.py, read-only
   engine_fresh_run.py gold  --run ID --image IMAGE FILE.jsonl...  # gold_eval.py, read-only
   engine_fresh_run.py script --run ID --image IMAGE FILE.py [ARG...]  # any read-only analysis script
+  engine_fresh_run.py bench --run ID --image IMAGE --label NAME FILE.py [ARG...]  # model bench, writes runs/ID/bench/NAME
   engine_fresh_run.py stop  --run ID
   engine_fresh_run.py down  --run ID [--purge]
 """
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -127,8 +129,8 @@ def reset(args):
     print(json.dumps({'run': args.run, 'reset': True, 'counts': counts}))
 
 
-def start(args):
-    n = names(args.run)
+def worker_common(args, n):
+    """Container settings shared by the run's engine, inference workers and bench."""
     root = n['dir']
     url = f'postgresql://postgres@{n["db"]}/rockingest_engine_v1'
     token = root / 'secrets' / 'engine-token'
@@ -150,6 +152,23 @@ def start(args):
                    '-v', f'{args.engine_src}/workers/ingestion/src/climbing_ingest_worker:'
                          '/app/adapters/climbing_ingest_worker:ro',
                    '-v', f'{args.engine_src}/packages/core/src/providerRegistry.json:/app/providerRegistry.json:ro']
+    return common, token
+
+
+def inference_args(args, n, suffix):
+    return [*worker_common(args, n)[0], '--user', '0:62005',
+            '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'DAC_READ_SEARCH', '--cap-add', 'KILL',
+            '--cap-add', 'SETGID', '--cap-add', 'SETUID', '--security-opt', 'apparmor=unconfined',
+            '--security-opt', 'seccomp=unconfined', '--security-opt', 'systempaths=unconfined',
+            '--memory', '1g', '--cpus', '1.0', '--pids-limit', '256',
+            '-e', 'ENGINE_EXECUTOR_ID=engine-inference-' + suffix, '-e', 'ENGINE_QUEUES=inference',
+            '-e', 'HOME=/tmp/controller', '-e', 'CODEX_CHILD_UID=62010', '-e', 'CODEX_CHILD_GID=62010',
+            '-e', 'CODEX_SUBSCRIPTION_AUTH_FILE=/etc/topomare/rockingest/secrets/codex-subscription/auth.json']
+
+
+def start(args):
+    n = names(args.run)
+    common, token = worker_common(args, n)
     control = n['prefix'] + '-engine'
     if not docker('ps', '-aq', '--filter', 'name=^' + control + '$'):
         docker('run', '-d', '--name', control, '--network', n['net'], *common, '--user', '0:0',
@@ -161,14 +180,7 @@ def start(args):
         name = f'{n["prefix"]}-inference-{suffix}'
         if docker('ps', '-aq', '--filter', 'name=^' + name + '$'):
             continue
-        docker('create', '--name', name, '--network', n['net'], *common, '--user', '0:62005',
-               '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'DAC_READ_SEARCH', '--cap-add', 'KILL',
-               '--cap-add', 'SETGID', '--cap-add', 'SETUID', '--security-opt', 'apparmor=unconfined',
-               '--security-opt', 'seccomp=unconfined', '--security-opt', 'systempaths=unconfined',
-               '--memory', '1g', '--cpus', '1.0', '--pids-limit', '256',
-               '-e', 'ENGINE_EXECUTOR_ID=engine-inference-' + suffix, '-e', 'ENGINE_QUEUES=inference',
-               '-e', 'HOME=/tmp/controller', '-e', 'CODEX_CHILD_UID=62010', '-e', 'CODEX_CHILD_GID=62010',
-               '-e', 'CODEX_SUBSCRIPTION_AUTH_FILE=/etc/topomare/rockingest/secrets/codex-subscription/auth.json',
+        docker('create', '--name', name, '--network', n['net'], *inference_args(args, n, suffix),
                '--entrypoint', 'python', args.image, '-m', 'rockingest_engine.main', '--inference-worker')
         docker('network', 'connect', AGENT_EGRESS, name)
         docker('start', name)
@@ -209,6 +221,21 @@ def script(args):
                  '--entrypoint', 'python', args.image, '-', *args.args, input=Path(args.file).read_text()))
 
 
+def bench(args):
+    """Run a bench script with an inference worker's credentials, egress and limits; it writes only to /out."""
+    n = names(args.run)
+    out = n['dir'] / 'bench' / args.label
+    sh('sudo', '-n', 'install', '-d', '-m', '0777', str(out))
+    name = f'{n["prefix"]}-bench-{args.label}'
+    docker('rm', '-f', name, check=False)
+    docker('create', '--name', name, '--network', n['net'], *inference_args(args, n, 'bench'),
+           '-v', f'{Path(__file__).resolve().parent}:/bench:ro', '-v', f'{out}:/out',
+           '-e', 'PYTHONPATH=/bench', '--entrypoint', 'python', args.image, f'/bench/{Path(args.file).name}', *args.args)
+    docker('network', 'connect', AGENT_EGRESS, name)
+    docker('start', name)
+    print(json.dumps({'run': args.run, 'bench': name, 'output': str(out)}))
+
+
 def stop(args):
     n = names(args.run)
     for suffix in ('inference-a', 'inference-b', 'engine'):
@@ -236,13 +263,13 @@ def down(args):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
-    for command in ('up', 'reset', 'start', 'sql', 'metrics', 'gold', 'script', 'stop', 'down'):
+    for command in ('up', 'reset', 'start', 'sql', 'metrics', 'gold', 'script', 'bench', 'stop', 'down'):
         sub = commands.add_parser(command)
         sub.add_argument('--run', required=True)
         if command == 'up':
             sub.add_argument('--dump', required=True)
             sub.add_argument('--slot', type=int, default=0, choices=range(16))
-        if command in ('start', 'metrics', 'gold', 'script'):
+        if command in ('start', 'metrics', 'gold', 'script', 'bench'):
             sub.add_argument('--image', required=True)
         if command == 'gold':
             sub.add_argument('reference', nargs='+')
@@ -252,6 +279,11 @@ def main():
             sub.add_argument('args', nargs='*')
         if command == 'start':
             sub.add_argument('--engine-src')
+        if command == 'bench':
+            sub.add_argument('--engine-src')
+            sub.add_argument('--label', required=True, type=lambda v: re.fullmatch(r'[a-z0-9-]{1,32}', v).group())
+            sub.add_argument('file')
+            sub.add_argument('args', nargs=argparse.REMAINDER)
         if command == 'sql':
             sub.add_argument('statement')
         if command == 'down':
@@ -261,7 +293,7 @@ def main():
         print(psql(args.run, args.statement))
     else:
         {'up': up, 'reset': reset, 'start': start, 'metrics': metrics, 'gold': gold, 'script': script,
-         'stop': stop, 'down': down}[args.command](args)
+         'bench': bench, 'stop': stop, 'down': down}[args.command](args)
 
 
 if __name__ == '__main__':

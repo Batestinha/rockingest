@@ -148,6 +148,41 @@ def artifact_transport(task, schema, quality_first):
     return quality_first and task not in DIRECT_TASKS and schema is not DIAGNOSIS
 
 
+def prepare_call_directory(directory, connection, prompt, *, image_blob=None, image_region=None, image_detail=None,
+                           image_blobs=None, structured_input=None):
+    """Write a call's images and task input into its working directory; return (images, final prompt)."""
+    images = ()
+    if image_blob:
+        images = evidence_images(directory, image_blob, image_region, image_detail)
+    if image_blobs:
+        from PIL import Image, ImageOps
+        import io
+        for index, sha in enumerate(image_blobs):
+            data = blobs.read(sha)
+            with Image.open(io.BytesIO(data)) as attachment:
+                suffix = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}.get(attachment.format)
+                if suffix is None or attachment.getexif().get(274,1)!=1:
+                    encoded=io.BytesIO()
+                    ImageOps.exif_transpose(attachment).convert('RGB').save(encoded,format='PNG')
+                    data=encoded.getvalue();suffix='.png'
+            path = directory / f'context-{index + 1}{suffix}'
+            path.write_bytes(data)
+            images += (path,)
+    if connection['access_type'] == 'subscription':
+        if structured_input is not None:
+            # Native tools can render the actual candidate geometry
+            # without transcribing coordinates from conversational text.
+            (directory/'task-input.json').write_bytes(canonical({
+                'input':structured_input,
+                'images':[{'attachment':i+1,'file':path.name} for i,path in enumerate(images)]}))
+            if connection['provider']=='openai':
+                prompt+='\nExact structured task input and original image filenames are in task-input.json in the working directory.'
+            else:
+                images,prompt=attach_overlays(directory,images,prompt)
+        prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
+    return images, prompt
+
+
 def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None):
     # Session lock only; no transaction/source lock is held across inference.
     # Duplicate DBOS deliveries and different jobs with identical inputs share
@@ -273,35 +308,9 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
         return parsed_response(attempt_id, text, usage, connection, choice, revision, reused_from=reused_from)
     try:
         with disposable_codex_directory(prefix='engine-extraction-') as directory:
-            images = ()
-            if image_blob:
-                images = evidence_images(directory, image_blob, image_region, image_detail)
-            if image_blobs:
-                from PIL import Image, ImageOps
-                import io
-                for index, sha in enumerate(image_blobs):
-                    data = blobs.read(sha)
-                    with Image.open(io.BytesIO(data)) as attachment:
-                        suffix = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}.get(attachment.format)
-                        if suffix is None or attachment.getexif().get(274,1)!=1:
-                            encoded=io.BytesIO()
-                            ImageOps.exif_transpose(attachment).convert('RGB').save(encoded,format='PNG')
-                            data=encoded.getvalue();suffix='.png'
-                    path = directory / f'context-{index + 1}{suffix}'
-                    path.write_bytes(data)
-                    images += (path,)
-            if connection['access_type'] == 'subscription':
-                if structured_input is not None:
-                    # Native tools can render the actual candidate geometry
-                    # without transcribing coordinates from conversational text.
-                    (directory/'task-input.json').write_bytes(canonical({
-                        'input':structured_input,
-                        'images':[{'attachment':i+1,'file':path.name} for i,path in enumerate(images)]}))
-                    if connection['provider']=='openai':
-                        prompt+='\nExact structured task input and original image filenames are in task-input.json in the working directory.'
-                    else:
-                        images,prompt=attach_overlays(directory,images,prompt)
-                prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
+            images, prompt = prepare_call_directory(directory, connection, prompt, image_blob=image_blob,
+                image_region=image_region, image_detail=image_detail, image_blobs=image_blobs,
+                structured_input=structured_input)
             request = AgentRequest(task=task, prompt=prompt, job_id=job_id, cwd=directory,
                                    timeout_seconds=limits['callSeconds'], images=images, output_schema=schema,
                                    reasoning_settings=choice.get('reasoningSettings', {}), max_output_tokens=limits['outputTokens'],
