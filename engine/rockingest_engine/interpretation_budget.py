@@ -21,9 +21,11 @@ def limit(packet):
 
 
 def used(db, row):
+    # A rate-limited attempt never reached the model; it is the account's state, not this root's cost.
     return db.execute('''SELECT count(*) AS n FROM agent_attempts a JOIN units u ON u.id=a.unit_id
-        WHERE u.input->>'interpretationId'=%s AND (%s::timestamptz IS NULL OR a.created_at>=%s)''',
-        (str(row['id']), row.get('budget_from'), row.get('budget_from'))).fetchone()['n']
+        WHERE u.input->>'interpretationId'=%s AND (%s::timestamptz IS NULL OR a.created_at>=%s)
+        AND coalesce(a.error_code,'') NOT LIKE %s''',
+        (str(row['id']), row.get('budget_from'), row.get('budget_from'), '%rate_limit%')).fetchone()['n']
 
 
 def exhausted(db, row, packet):

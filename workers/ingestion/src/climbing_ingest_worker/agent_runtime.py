@@ -60,6 +60,34 @@ def is_waiting_error(error: Exception) -> bool:
     return getattr(error,'error_code',None) in WAITING_CODES
 
 
+def reported_retry_delay(stdout: str, stderr: str) -> int:
+    """Official clients may include a structured retry delay/reset time in their
+    error event. Consume only that bounded value, never log errors."""
+    delay = 0
+    def retry_hint(value: Any) -> None:
+        nonlocal delay
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in {'retry_after_seconds', 'retry_after'} and isinstance(item, (int, float)):
+                    if 0 < item <= 604800:
+                        delay = max(delay, int(item) + 1)
+                elif key in {'resets_at', 'reset_at'} and isinstance(item, (int, float)):
+                    seconds = item - time.time()
+                    if 0 < seconds <= 604800:
+                        delay = max(delay, int(seconds) + 1)
+                elif isinstance(item, (dict, list)):
+                    retry_hint(item)
+        elif isinstance(value, list):
+            for item in value:
+                retry_hint(item)
+    for line in (stdout + '\n' + stderr).splitlines():
+        try:
+            retry_hint(json.loads(line))
+        except (ValueError, RecursionError):
+            pass
+    return delay
+
+
 def subscription_failure(stdout: str, stderr: str) -> AgentError:
     # Native clients can put their structured error on stdout and a generic
     # exit message on stderr. Retain only a fixed code, never either stream.
@@ -68,31 +96,7 @@ def subscription_failure(stdout: str, stderr: str) -> AgentError:
         code in text for code in ('model_not_found','model_not_supported')):
         return AgentError('agent_model_unavailable',retryable=True)
     if any(code in text for code in ('rate_limit_exceeded','usage_limit_reached','rate limit','hit your usage limit')):
-        # Official clients may include a structured retry delay/reset time in
-        # their error event. Consume only that bounded value, never log errors.
-        delay = 0
-        def retry_hint(value: Any) -> None:
-            nonlocal delay
-            if isinstance(value, dict):
-                for key, item in value.items():
-                    if key in {'retry_after_seconds', 'retry_after'} and isinstance(item, (int, float)):
-                        if 0 < item <= 604800:
-                            delay = max(delay, int(item) + 1)
-                    elif key in {'resets_at', 'reset_at'} and isinstance(item, (int, float)):
-                        seconds = item - time.time()
-                        if 0 < seconds <= 604800:
-                            delay = max(delay, int(seconds) + 1)
-                    elif isinstance(item, (dict, list)):
-                        retry_hint(item)
-            elif isinstance(value, list):
-                for item in value:
-                    retry_hint(item)
-        for line in (stdout + '\n' + stderr).splitlines():
-            try:
-                retry_hint(json.loads(line))
-            except (ValueError, RecursionError):
-                pass
-        return AgentError('subscription_rate_limited',retryable=True,retry_after_seconds=delay)
+        return AgentError('subscription_rate_limited',retryable=True,retry_after_seconds=reported_retry_delay(stdout,stderr))
     for patterns, code in [
         (('refresh_token_reused','refresh token has already been used','refresh token reused'), 'agent_auth_refresh_reused'),
         (('token_revoked','token has been revoked','credentials revoked'), 'agent_auth_revoked'),
@@ -137,6 +141,10 @@ def unclassified_failure(provider: str, stdout: str, stderr: str, returncode: in
     # A turn cap is the page's size, not the account: let recovery split the work.
     if isinstance(result,dict) and result.get('subtype')=='error_max_turns':
         return AgentError('agent_incomplete_output',retryable=True)
+    # A usage limit is the account's state, not the work: cool the account down
+    # and let routing use a fallback until it resets.
+    if isinstance(result,dict) and result.get('api_error_status')==429:
+        return AgentError('subscription_rate_limited',retryable=True,retry_after_seconds=reported_retry_delay(stdout,stderr))
     # The provider API failed the turn. Retry once; a repeat on the same request
     # is treated by recovery like other capacity limits and replanned smaller.
     if isinstance(result,dict) and result.get('terminal_reason')=='api_error':

@@ -1681,7 +1681,15 @@ class InterpretationPersistenceTests(unittest.TestCase):
             'findings':[{'target':'entity:c','property':'parentId','code':'identity','evidence':['t1'],
                 'reason':reason,'resolution':'Inspect the source heading.'}],'dispositions':[]})
         repair=self.next_work(identifier)
-        with connect() as db:self.spend_budget(db,identifier,packet,repair['id'])
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state,error_code) VALUES(%s,%s,99,'fact_correction',%s,
+                'anthropic','fixture',1,'{}','a','failed','subscription_rate_limited')''',(uid(),repair['id'],uid()))
+            from rockingest_engine import interpretation_budget as budget
+            before=budget.used(db,row)
+            self.spend_budget(db,identifier,packet,repair['id'])
+            self.assertEqual(budget.used(db,row)-before,budget.limit(packet),'Rate-limited attempts are not spent.')
         with patch('rockingest_engine.provider.invoke',side_effect=AssertionError('no call after the budget')):
             result=self.execute(str(repair['id']),{})
         self.assertEqual(result['budgetSettled']['calls'],result['budgetSettled']['budget'])

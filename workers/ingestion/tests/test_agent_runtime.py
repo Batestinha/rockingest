@@ -236,6 +236,11 @@ class AgentRuntimeTest(unittest.TestCase):
             self.assertEqual(unclassified_failure('anthropic',capped,'',1).error_code,'agent_incomplete_output')
             api=json.dumps({'type':'result','subtype':'success','terminal_reason':'api_error','is_error':True})
             self.assertEqual(unclassified_failure('anthropic',api,'',1).error_code,'agent_provider_error')
+            limited=json.dumps({'type':'result','terminal_reason':'api_error','api_error_status':429,'is_error':True,
+                                'error':{'resets_at':__import__('time').time()+120}})
+            error=unclassified_failure('anthropic',limited,'',1)
+            self.assertEqual(error.error_code,'subscription_rate_limited')
+            self.assertTrue(100<error.retry_after_seconds<=122)
 
     def test_grok_turn_shape_reports_tool_outcomes_without_text(self):
         with TemporaryDirectory() as root:
