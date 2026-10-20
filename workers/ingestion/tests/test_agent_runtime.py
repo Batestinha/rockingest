@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 from climbing_ingest_worker.agent_runtime import (AgentError,AgentRequest,bounded_communicate,
     canonical,credential_account,image_content,native_api,
-    strict_json,validated_images,reported_usage,gemini_read_policy_pattern,grok_turn_shape,subscription_failure,is_waiting_error)
+    strict_json,validated_images,reported_usage,gemini_read_policy_pattern,grok_turn_shape,subscription_failure,is_waiting_error,
+    failure_shape,unclassified_failure)
 
 
 class AgentRuntimeTest(unittest.TestCase):
@@ -221,6 +222,18 @@ class AgentRuntimeTest(unittest.TestCase):
                 self.grok_subscription(reply)
             if reply['stopReason']!='end_turn':
                 self.assertEqual(raised.exception.error_code,'agent_incomplete_output')
+
+    def test_unclassified_failure_reports_enums_and_markers_without_text(self):
+        stdout=json.dumps({'type':'result','subtype':'error_during_execution','is_error':True,'num_turns':7,
+                           'result':'secret source words Overloaded'})
+        shape=failure_shape(stdout,'secret stderr line: socket hang up',1)
+        self.assertEqual(shape,'rc=1 type=result subtype=error_during_execution is_error=True num_turns=7 '
+                               'markers=overloaded,socket_hang_up')
+        self.assertNotIn('secret',failure_shape('secret words','more secret',2))
+        with patch('sys.stderr'):
+            self.assertEqual(unclassified_failure('anthropic',stdout,'',1).error_code,'agent_subscription_unavailable')
+            capped=json.dumps({'type':'result','subtype':'error_max_turns','is_error':True,'num_turns':25})
+            self.assertEqual(unclassified_failure('anthropic',capped,'',1).error_code,'agent_incomplete_output')
 
     def test_grok_turn_shape_reports_tool_outcomes_without_text(self):
         with TemporaryDirectory() as root:

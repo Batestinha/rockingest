@@ -105,6 +105,41 @@ def subscription_failure(stdout: str, stderr: str) -> AgentError:
     return AgentError('agent_subscription_unavailable',retryable=True)
 
 
+# Fixed client/API error names. A diagnosis reports which appear, never the streams.
+FAILURE_MARKERS=('overloaded','api_error','internal server error','service unavailable','bad gateway',
+    'timed out','timeout','econnreset','socket hang up','network error','fetch failed','max turns',
+    'maximum number of turns','prompt is too long','context window','aborted','sigterm','killed',
+    'cancelled','canceled','permission denied','no space left','out of memory')
+
+
+def failure_shape(stdout: str, stderr: str, returncode: int | None) -> str:
+    """Bounded description of an unclassified client failure: exit status, result enums and markers."""
+    fields=[f'rc={returncode}']
+    try:result=json.loads(stdout)
+    except ValueError:result=None
+    if isinstance(result,dict):
+        for key in ('type','subtype','stopReason','stop_reason','terminal_reason'):
+            if key in result:fields.append(f"{key}={re.sub(r'[^a-z_]','',str(result[key]).casefold())[:32]}")
+        for key in ('is_error','num_turns','api_error_status'):
+            if type(result.get(key)) in (bool,int):fields.append(f'{key}={result[key]}')
+        if 'error' in result:fields.append('error=present')
+    else:
+        fields.append(f'stdout_lines={len(stdout.splitlines())}')
+    text=(stdout+'\n'+stderr).casefold()
+    fields.append('markers='+(','.join(m.replace(' ','_') for m in FAILURE_MARKERS if m in text) or 'none'))
+    return ' '.join(fields)
+
+
+def unclassified_failure(provider: str, stdout: str, stderr: str, returncode: int | None) -> AgentError:
+    print(f'{provider} unclassified failure: {failure_shape(stdout,stderr,returncode)}',file=sys.stderr,flush=True)
+    try:result=json.loads(stdout)
+    except ValueError:result=None
+    # A turn cap is the page's size, not the account: let recovery split the work.
+    if isinstance(result,dict) and result.get('subtype')=='error_max_turns':
+        return AgentError('agent_incomplete_output',retryable=True)
+    return AgentError('agent_subscription_unavailable',retryable=True)
+
+
 @dataclass(frozen=True)
 class AgentRequest:
     task: str
@@ -613,10 +648,13 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                 **{**codex_popen_kwargs(child), "env": env})
             stdout, stderr = bounded_communicate(process,prompt,request.timeout_seconds)
             if process.returncode:
-                raise subscription_failure(stdout,stderr)
+                failure=subscription_failure(stdout,stderr)
+                if failure.error_code=='agent_subscription_unavailable':
+                    failure=unclassified_failure(provider,stdout,stderr,process.returncode)
+                raise failure
             result = strict_json(stdout)
             if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
-                raise AgentError("agent_subscription_unavailable", retryable=True)
+                raise unclassified_failure(provider,stdout,stderr,process.returncode)
             # A turn or output cap is the page's size, not the account: let recovery split the work.
             if provider=='xai' and result.get('stopReason')!='end_turn':
                 # The stop reason is a client enum, never task text; keep it bounded for diagnosis.
