@@ -1207,7 +1207,7 @@ def recover_technical_failure(db, unit, code):
         from .image_variants import defer
         return defer(db,unit,code)
     limits={'agent_timeout','agent_incomplete_output','agent_output_too_large',
-            'provider_response_too_large','agent_context_too_large'}
+            'provider_response_too_large','agent_context_too_large','agent_provider_error'}
     if unit['kind'] not in KINDS or code not in limits or unit['attempt']<1 or unit['error_code'] not in limits:
         return False
     row,packet,graph=request_context(db,unit)

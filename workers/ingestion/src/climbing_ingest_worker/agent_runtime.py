@@ -137,6 +137,10 @@ def unclassified_failure(provider: str, stdout: str, stderr: str, returncode: in
     # A turn cap is the page's size, not the account: let recovery split the work.
     if isinstance(result,dict) and result.get('subtype')=='error_max_turns':
         return AgentError('agent_incomplete_output',retryable=True)
+    # The provider API failed the turn. Retry once; a repeat on the same request
+    # is treated by recovery like other capacity limits and replanned smaller.
+    if isinstance(result,dict) and result.get('terminal_reason')=='api_error':
+        return AgentError('agent_provider_error',retryable=True)
     return AgentError('agent_subscription_unavailable',retryable=True)
 
 
