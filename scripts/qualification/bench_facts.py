@@ -33,10 +33,13 @@ def facts(row, graph, packet):
         if item['subjectId'] not in index['entities']: continue
         value, field = item['value'], item['field']
         if field == 'climb_reference':
+            # The publisher emits the relation and a climb_reference fact naming the linked subject.
             linked = projections.get(item['targetId'])
             if not linked: continue
-            value = {'relation': 'climb_reference', 'targetKey': linked['key'], **({'summary': value} if value else {})}
-            field = 'subject_relation'
+            emit(item['subjectId'], 'subject_relation', {'relation': 'climb_reference', 'targetKey': linked['key']})
+            target = next((e for e in graph['entities'] if e['id'] == item['targetId']), {})
+            value = {'subjectKey': linked['key'], 'kind': target.get('kind'), 'name': target.get('name'),
+                     **({'summary': value} if value else {})}
         elif field == 'location':
             value, field = item['spatial'], 'spatial_observation'
         elif field == 'discipline':

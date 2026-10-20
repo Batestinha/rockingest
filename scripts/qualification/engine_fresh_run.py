@@ -230,7 +230,7 @@ def bench(args):
     docker('rm', '-f', name, check=False)
     docker('create', '--name', name, '--network', n['net'], *inference_args(args, n, 'bench'),
            '-v', f'{Path(__file__).resolve().parent}:/bench:ro', '-v', f'{out}:/out',
-           '-e', 'PYTHONPATH=/bench', '--entrypoint', 'python', args.image, f'/bench/{Path(args.file).name}', *args.args)
+           '--entrypoint', 'python', args.image, f'/bench/{Path(args.file).name}', *args.args)
     docker('network', 'connect', AGENT_EGRESS, name)
     docker('start', name)
     print(json.dumps({'run': args.run, 'bench': name, 'output': str(out)}))

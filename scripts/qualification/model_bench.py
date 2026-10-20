@@ -15,6 +15,8 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import multiprocessing
+import os
 from pathlib import Path
 import random
 import sys
@@ -241,6 +243,10 @@ def call(arm, connection, item, repeat):
     return record
 
 
+def child_identity(uid):
+    os.environ['CODEX_CHILD_UID'] = os.environ['CODEX_CHILD_GID'] = str(uid)
+
+
 def run(args):
     arms = [parse_arm(text) for text in args.arms]
     available = connections()
@@ -262,13 +268,19 @@ def run(args):
         for line in log.read_text().splitlines():
             r = json.loads(line)
             if r['state'] == 'succeeded' or not r.get('retryable'): done.add((r['arm'], r['item'], r['repeat']))
+    # Each arm gets its own process and child UID, like the engine's separate inference workers:
+    # the runtime reaps every process of its child UID after a call, which would kill a concurrent call.
+    context = multiprocessing.get_context('fork')
+    pools = {arm['arm']: concurrent.futures.ProcessPoolExecutor(1, mp_context=context, initializer=child_identity,
+                                                                initargs=(62010 + index,))
+             for index, arm in enumerate(arms)}
     for item, repeat in plan:
         pending = [arm for arm in arms if (arm['arm'], item['item'], repeat) not in done]
         for attempt in range(3):
             if not pending: break
             # A pair starts together, so both models see the same host and network conditions.
-            with concurrent.futures.ThreadPoolExecutor(len(pending)) as pool:
-                results = list(pool.map(lambda arm: call(arm, chosen[arm['arm']], item, repeat), pending))
+            futures = [pools[arm['arm']].submit(call, arm, chosen[arm['arm']], item, repeat) for arm in pending]
+            results = [future.result() for future in futures]
             waits = []
             for arm, result in zip(pending, results):
                 append(log, {**result, 'attempt': attempt})
