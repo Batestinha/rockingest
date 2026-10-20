@@ -270,6 +270,9 @@ INSERT INTO engine_schema(version) VALUES(8) ON CONFLICT DO NOTHING;
 -- V2 rollout state is independent of account/routing settings edited in the UI.
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS interpretation_recipe text;
 ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS activated_at timestamptz;
+-- Per-root call budget window and budget settlement (interpretation_budget.py).
+ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS budget_from timestamptz;
+ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS settled_revision_id uuid;
 CREATE TABLE IF NOT EXISTS interpretation_publications (
   interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
   target text NOT NULL, dependency_sha256 text NOT NULL, fact_id uuid NOT NULL REFERENCES facts(id),

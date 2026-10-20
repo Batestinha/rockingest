@@ -303,6 +303,13 @@ def verification_closure(graph,packet,accepted):
 
 def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     version_id=row['version_id'];index=k.index_graph(graph)
+    # A budget-settled root publishes unaccepted records as uncertain, with the
+    # open review finding as the note; only structural defects still block.
+    from .interpretation_budget import settled_notes
+    disputed=settled_notes(db,row,graph,deps,checks)
+    if disputed is not None:
+        blocked={f['target'] for f in k.validate(graph,packet)}
+    disputed=disputed or {}
     source=db.execute('''SELECT s.id,s.fact_visibility FROM sources s JOIN versions v ON v.source_id=s.id
         WHERE v.id=%s''',(version_id,)).fetchone()
     anchors={a['id']:a for a in packet['anchors']}
@@ -329,7 +336,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
                        'label':item['label'],'parent_key':parent['key'] if parent else None,'path':path,'citation':cite}
         resolving.remove(ref);return entities[ref]
 
-    def accepted(target): return checks.get(target)=='accepted' and target not in blocked and 'graph' not in blocked
+    def accepted(target): return (checks.get(target)=='accepted' or target in disputed) and target not in blocked and 'graph' not in blocked
 
     verified=verification_closure(graph,packet,accepted)
     def entity_accepted(ref):return 'entity:'+ref in verified
@@ -386,6 +393,8 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     def emit(target,subject,field,value,refs,*,feature=None,uncertain=False,note='',existing_observation=None):
         nonlocal count
         if not refs: return
+        if target in disputed:
+            uncertain=True;note=' '.join(n for n in (note,disputed[target]) if n)
         # Stable record dependencies, not changing revision numbers, identify
         # exact approval payloads. An unrelated patch cannot replace this fact.
         citations=[]

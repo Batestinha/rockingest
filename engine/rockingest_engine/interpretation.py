@@ -904,6 +904,10 @@ def perform(unit, settings):
         from .repair_evidence import for_unit as planned_evidence,missing_images
         intent=planned_evidence(db,unit)
     kind,data=unit['kind'],unit['input']
+    if kind!='understand' and row['revision_id'] and not retained_response(str(unit['id']),unit['attempt']):
+        from .interpretation_budget import exhausted
+        with connect() as db:spent=exhausted(db,row,packet)
+        if spent:return {'budgetSettled':spent,'newAgentResponse':False,'acceptedCoverage':False}
     if kind in ('review_interpretation','repair_interpretation') and missing_images(packet,intent):
         return {'incompletePlanEvidence':{'evidenceScope':intent,
             'missingOriginals':missing_images(packet,intent)},'newAgentResponse':False,'acceptedCoverage':False}
@@ -1167,7 +1171,9 @@ def request_claim_recheck(db, identifier, targets, reason, request_id):
                    AND target=ANY(%s)) RETURNING id''',(identifier,sorted(requested))).fetchall()
     work_id=work(db,row,'review_interpretation',packet,targets=required,findings=findings(db,identifier),
                  instructions=reason,cycle=request_id)
-    db.execute("UPDATE interpretation_units SET state='verifying',completed_at=NULL WHERE id=%s",(identifier,))
+    # A human recheck is new work with its own call budget.
+    db.execute("""UPDATE interpretation_units SET state='verifying',completed_at=NULL,budget_from=now(),
+        settled_revision_id=NULL WHERE id=%s""",(identifier,))
     db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(row['version_id'],))
     db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(row['version_id'],))
     audit(db,None,'interpretation.claim_recheck_requested',identifier,
@@ -1232,8 +1238,12 @@ def recover_technical_failure(db, unit, code):
     return True
 
 
-def finish_verified(db, row):
-    db.execute("UPDATE interpretation_units SET state='complete',completed_at=now() WHERE id=%s",(row['id'],))
+def finish_verified(db, row, *, verified=True):
+    # Only a verified completion opens a new call-budget window for later work.
+    db.execute("""UPDATE interpretation_units SET state='complete',completed_at=now(),
+        budget_from=CASE WHEN %s THEN now() ELSE budget_from END,
+        settled_revision_id=CASE WHEN %s THEN NULL ELSE settled_revision_id END WHERE id=%s""",
+        (verified,verified,row['id']))
     from .interpretation_reconcile import resolve
     resolve(db,row)
 
@@ -1255,6 +1265,10 @@ def commit(db,unit,version,result):
     # A later revision cannot accidentally receive an earlier patch/check.
     if (str(row['revision_id']) if row['revision_id'] else None)!=data['revisionId']:
         raise ValueError('interpretation_commit_stale_revision')
+    if result.get('budgetSettled'):
+        from .interpretation_budget import settle
+        settle(db,row,unit,result['budgetSettled'])
+        return
     before_deps,before_checks=check_status(db,row,previous,packet)
     before_findings=findings(db,row['id'])
     if 'imageInspection' in result:

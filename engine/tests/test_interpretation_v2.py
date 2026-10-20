@@ -1665,6 +1665,50 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(grade['id'],)).fetchone(),grade)
             self.assertEqual(db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall(),features)
 
+    def spend_budget(self,db,identifier,packet,work_id):
+        from rockingest_engine import interpretation_budget as budget
+        for attempt in range(budget.limit(packet)):
+            db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state) VALUES(%s,%s,%s,'fact_correction',%s,
+                'anthropic','fixture',1,'{}','a',%s)''',(uid(),work_id,100+attempt,uid(),'failed'))
+
+    def test_exhausted_budget_settles_for_human_review_without_another_call(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        reason='The printed parent sector is not legible in this crop.'
+        self.execute(str(review['id']),{'checks':[{'target':t,'status':'rejected' if t=='entity:c' else 'accepted',
+            'reason':'Checked against the original source.'} for t in review['input']['targets']],
+            'findings':[{'target':'entity:c','property':'parentId','code':'identity','evidence':['t1'],
+                'reason':reason,'resolution':'Inspect the source heading.'}],'dispositions':[]})
+        repair=self.next_work(identifier)
+        with connect() as db:self.spend_budget(db,identifier,packet,repair['id'])
+        with patch('rockingest_engine.provider.invoke',side_effect=AssertionError('no call after the budget')):
+            result=self.execute(str(repair['id']),{})
+        self.assertEqual(result['budgetSettled']['calls'],result['budgetSettled']['budget'])
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual((row['state'],row['settled_revision_id']),('complete',row['revision_id']))
+            self.assertIsNone(self.next_work(identifier),'A settled root queues no further model work.')
+            disputed=db.execute('''SELECT f.* FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+                WHERE p.interpretation_id=%s AND p.target='entity:c' AND f.ready AND NOT f.superseded''',(identifier,)).fetchall()
+            self.assertTrue(disputed)
+            self.assertTrue(all(f['uncertain'] and reason in f['verification_note'] for f in disputed))
+            accepted=db.execute('''SELECT f.* FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+                WHERE p.interpretation_id=%s AND p.target<>'entity:c' AND p.target NOT LIKE 'claim:%%' AND f.ready''',(identifier,)).fetchall()
+            self.assertTrue(accepted and not any(f['uncertain'] for f in accepted))
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',
+                (row['version_id'],)).fetchone()['n'],0,'Settlement never approves.')
+            # Later automatic reconciliation keeps the settled facts visible.
+            from rockingest_engine.interpretation_publish import reconcile
+            reconcile(db,row,force=True)
+            self.assertTrue(all(db.execute('SELECT ready FROM facts WHERE id=%s',(f['id'],)).fetchone()['ready'] for f in disputed))
+            # A human recheck is new work with a fresh budget.
+            engine.request_claim_recheck(db,identifier,['claim:grade3'],'Please check the grade again.',str(uid()))
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertIsNone(row['settled_revision_id'])
+            from rockingest_engine import interpretation_budget as budget
+            self.assertIsNone(budget.exhausted(db,row,packet))
+
     def test_two_stagnant_rounds_change_strategy_without_manual_job(self):
         identifier,work,packet,graph=self.fixture();self.execute(work,graph)
         with connect() as db:
