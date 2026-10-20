@@ -1751,6 +1751,13 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertTrue(engine.recover_technical_failure(db,{**unit,'attempt':2,'error_code':'agent_provider_error'},'agent_provider_error'))
         self.assertEqual(self.next_work(identifier)['kind'],'diagnose_interpretation')
 
+    def test_provider_cutoff_on_a_long_call_replans_without_repeating_it(self):
+        identifier,work,packet,_=self.fixture()
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+            self.assertTrue(engine.recover_technical_failure(db,unit,'agent_provider_cutoff'))
+        self.assertEqual(self.next_work(identifier)['kind'],'diagnose_interpretation')
+
     def test_empty_native_artifact_requests_diagnosis_without_semantic_review_or_extraction_credit(self):
         from rockingest_engine.interpretation_views import page_status
         identifier,work,packet,graph=self.fixture()

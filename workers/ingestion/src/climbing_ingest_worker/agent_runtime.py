@@ -109,6 +109,10 @@ def subscription_failure(stdout: str, stderr: str) -> AgentError:
     return AgentError('agent_subscription_unavailable',retryable=True)
 
 
+MAX_TURNS=24
+# Long calls fail with an API error near this age; retrying the same request repeats it.
+PROVIDER_CUTOFF_SECONDS=840
+
 # Fixed client/API error names. A diagnosis reports which appear, never the streams.
 FAILURE_MARKERS=('overloaded','api_error','internal server error','service unavailable','bad gateway',
     'timed out','timeout','econnreset','socket hang up','network error','fetch failed','max turns',
@@ -134,12 +138,14 @@ def failure_shape(stdout: str, stderr: str, returncode: int | None) -> str:
     return ' '.join(fields)
 
 
-def unclassified_failure(provider: str, stdout: str, stderr: str, returncode: int | None) -> AgentError:
+def unclassified_failure(provider: str, stdout: str, stderr: str, returncode: int | None,
+                         elapsed: float = 0) -> AgentError:
     print(f'{provider} unclassified failure: {failure_shape(stdout,stderr,returncode)}',file=sys.stderr,flush=True)
     try:result=json.loads(stdout)
     except ValueError:result=None
     # A turn cap is the page's size, not the account: let recovery split the work.
-    if isinstance(result,dict) and result.get('subtype')=='error_max_turns':
+    if isinstance(result,dict) and (result.get('subtype')=='error_max_turns' or (
+            type(result.get('num_turns')) is int and result['num_turns']>=MAX_TURNS)):
         return AgentError('agent_incomplete_output',retryable=True)
     # A usage limit is the account's state, not the work: cool the account down
     # and let routing use a fallback until it resets.
@@ -148,7 +154,8 @@ def unclassified_failure(provider: str, stdout: str, stderr: str, returncode: in
     # The provider API failed the turn. Retry once; a repeat on the same request
     # is treated by recovery like other capacity limits and replanned smaller.
     if isinstance(result,dict) and result.get('terminal_reason')=='api_error':
-        return AgentError('agent_provider_error',retryable=True)
+        return AgentError('agent_provider_cutoff' if elapsed>=PROVIDER_CUTOFF_SECONDS else 'agent_provider_error',
+                          retryable=True)
     return AgentError('agent_subscription_unavailable',retryable=True)
 
 
@@ -578,7 +585,7 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             # Not --bare: bare mode never reads the subscription's OAuth cache.
             # The disposable home has no hooks, plugins or memory to skip.
             args = ["claude", "-p", "--model", model, "--output-format", "json",
-                    '--tools','Read','--no-session-persistence','--max-turns','24',
+                    '--tools','Read','--no-session-persistence','--max-turns',str(MAX_TURNS),
                     "--allowedTools", f"Read({request.cwd}/**)", "--disallowedTools", f'Read({home}/**),Read(/etc/**),Read(/run/**),Read(/proc/**)',
                     '--permission-prompts','none']
             client_settings={'availableModels':[model],'fallbackModel':[],'switchModelsOnFlag':False}
@@ -611,7 +618,7 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             args = ["grok", "--prompt-file", str(prompt_file), "--model", model, "--output-format", "json",
                     # Tool search offers integrations that dontAsk then refuses, which cancels the turn.
                     "--tools", "read_file", "--disallowed-tools", "search_tool,use_tool",
-                    "--max-turns", "24", "--disable-web-search", "--no-subagents",
+                    "--max-turns", str(MAX_TURNS), "--disable-web-search", "--no-subagents",
                     "--no-plan", "--permission-mode", "dontAsk", "--leader-socket", str(cache / "leader.sock")]
             if "reasoning_effort" in settings:
                 args += ["--reasoning-effort", settings["reasoning_effort"]]
@@ -625,7 +632,7 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             settings_file = cache / "settings.json"
             settings_value:dict[str,Any]={"security":{"auth":{"selectedType":"oauth-personal"}},
                 "telemetry":{"enabled":False,"logPrompts":False},"privacy":{"usageStatisticsEnabled":False},
-                "model":{"maxSessionTurns":24}}
+                "model":{"maxSessionTurns":MAX_TURNS}}
             if settings:
                 settings_value['modelConfigs']={'customOverrides':[{'match':{'model':model},
                     'modelConfig':{'generateContentConfig':native_reasoning.expand(settings)}}]}
@@ -658,15 +665,17 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, start_new_session=True, cwd=request.cwd,
                 **{**codex_popen_kwargs(child), "env": env})
+            started=time.monotonic()
             stdout, stderr = bounded_communicate(process,prompt,request.timeout_seconds)
+            elapsed=time.monotonic()-started
             if process.returncode:
                 failure=subscription_failure(stdout,stderr)
                 if failure.error_code=='agent_subscription_unavailable':
-                    failure=unclassified_failure(provider,stdout,stderr,process.returncode)
+                    failure=unclassified_failure(provider,stdout,stderr,process.returncode,elapsed)
                 raise failure
             result = strict_json(stdout)
             if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
-                raise unclassified_failure(provider,stdout,stderr,process.returncode)
+                raise unclassified_failure(provider,stdout,stderr,process.returncode,elapsed)
             # A turn or output cap is the page's size, not the account: let recovery split the work.
             if provider=='xai' and result.get('stopReason')!='end_turn':
                 # The stop reason is a client enum, never task text; keep it bounded for diagnosis.

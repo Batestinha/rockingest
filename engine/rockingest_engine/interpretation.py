@@ -1208,7 +1208,9 @@ def recover_technical_failure(db, unit, code):
         return defer(db,unit,code)
     limits={'agent_timeout','agent_incomplete_output','agent_output_too_large',
             'provider_response_too_large','agent_context_too_large','agent_provider_error'}
-    if unit['kind'] not in KINDS or code not in limits or unit['attempt']<1 or unit['error_code'] not in limits:
+    # A provider cutoff on a long call recurs on the identical request: replan at once.
+    if unit['kind'] not in KINDS or (code!='agent_provider_cutoff' and (
+            code not in limits or unit['attempt']<1 or unit['error_code'] not in limits)):
         return False
     row,packet,graph=request_context(db,unit)
     if unit['kind']=='review_interpretation' and len(unit['input'].get('targets',[]))>1:

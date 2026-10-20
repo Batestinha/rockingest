@@ -236,6 +236,9 @@ class AgentRuntimeTest(unittest.TestCase):
             self.assertEqual(unclassified_failure('anthropic',capped,'',1).error_code,'agent_incomplete_output')
             api=json.dumps({'type':'result','subtype':'success','terminal_reason':'api_error','is_error':True})
             self.assertEqual(unclassified_failure('anthropic',api,'',1).error_code,'agent_provider_error')
+            self.assertEqual(unclassified_failure('anthropic',api,'',1,900).error_code,'agent_provider_cutoff')
+            grok=json.dumps({'stopReason':'cancelled','num_turns':24})
+            self.assertEqual(unclassified_failure('xai',grok,'',1).error_code,'agent_incomplete_output')
             limited=json.dumps({'type':'result','terminal_reason':'api_error','api_error_status':429,'is_error':True,
                                 'error':{'resets_at':__import__('time').time()+120}})
             error=unclassified_failure('anthropic',limited,'',1)
