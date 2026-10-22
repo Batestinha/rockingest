@@ -10,6 +10,8 @@ that its usage allowance is exhausted. Provider health does not change routing p
 ## Evidence and resource ownership
 
 - Base: `17a9117`, with the pending image-variant fix (21 persistence tests passed).
+- Implementation commit: `2fe0b5a8b446104a3167d94958a5f9d35f94f497`.
+  Candidate schema version: 16. The retained v3c database remains at version 15.
 - v3c is diagnostic history, not an unattended qualification result. Admission
   paused under audit receipt `100626`; all calls drained and application
   containers stopped under retirement receipt `100629`.
@@ -27,11 +29,21 @@ that its usage allowance is exhausted. Provider health does not change routing p
   `cd55e23718db46abe892b26d1e76e74f436bc4f65836914610173c35813d5a8a`,
   `b203775860164471ce4c0d0b11af11ba57489108ad9de3417c3ffe2b6d82a529`.
   These three application containers have been removed after restore verification.
-- Active implementation scratch (remove after tests and retained result export):
+- Removed implementation scratch after exporting the validation receipts:
   `/home/strongsidecar/rockingest-redesign/codex-v3-engineering-20261021T224731Z`.
-  Isolated PostgreSQL container `rockingest-codex-v3-20261021t224731z-pg`,
-  ID `18f7bf3f0dfbd2e61e5a0fa4c7afcb2ff9a5398177c408fc7a965d0a36c0cb56`;
-  no network, data in tmpfs, no production secrets or volumes.
+  All 33 recorded task containers are removed, including both isolated tmpfs
+  PostgreSQL containers. The private network, temporary Node image, and failed
+  packaging image and its unshared parent layers are removed. No task builder or
+  BuildKit cache was created. `cleanup-receipt.json` records exact identifiers.
+  The original `rockingest-qual-v3c-postgres` container remains running:
+  `0a9dea1c7c99a4e3af05379e84f9e07009777d9ed2d364345733cc02a43c57b6`.
+- Persistent subscription synchronization files remain owned by the commissioned
+  Grok connection, rather than the engineering scratch lifecycle:
+  `/etc/topomare/rockingest/secrets/agent-connections/297f9333-4d9b-4c17-930f-9b07a77b9b6c/.subscription.lock`
+  and the adjacent `.credential-write.lock`. These empty files remain until that
+  connection is retired and no consumer or active lease remains. Their metadata
+  and removal condition are recorded in `retention.json`; no credential bytes
+  were exported.
 
 ## Work and validation
 
@@ -46,10 +58,11 @@ deduplication: 55 targeted tests passed. An initial module-level invocation also
 discovered imported historical fixture tests, duplicating known unrelated
 geometry/identity failures; the explicit target classes passed without changes.
 
-Native qualification can now proceed with the commissioned OpenAI connection,
-subject to user-validated gold. Its fresh vision/JSON canary passed, reading a
-random six-digit image code with `gpt-6.1-sol` at high effort. Baseline gaps are
-unproven gates, never implicit passes. All failed,
+The commissioned OpenAI connection is available for candidate checks. Its fresh
+vision/JSON canary passed, reading a random six-digit image code with
+`gpt-6.1-sol` at high effort. Fresh qualification still needs accepted gold, the
+held-out third source, and comparable baselines. Baseline gaps are unproven
+gates, never implicit passes. All failed,
 formatting, diagnostic, and reconciliation calls remain in cost accounting.
 
 Acceptance: input tokens/page <=25% of comparable v2; Baía calls/page <=10;
@@ -58,21 +71,28 @@ gold no worse than comparable v2 field classes; safety recall 100%; all three
 sources review-ready with zero unresolved technical blockers and no manual
 processing intervention. The third source is held out from tuning.
 
-## Candidate evidence (2026-10-21)
+## Candidate evidence (2026-10-21–22)
 
 - Final combined backend validation on 2026-10-22: **124 tests passed**,
   including native strict schemas, aliases with competing parent contexts,
   image-variant admission, credential recovery, budgets, receipts and cost gates.
-- 124 targeted Python tests passed: reconciliation, response retention, credential
-  quarantine and refresh synchronization, quota recovery, connection queues,
-  equal-primary ordering, image-variant admission, watchdog and gate evaluation.
-- Subsequent runs passed 72 recovery/backward-compatibility checks, 69 focused
+- Earlier runs passed 72 recovery/backward-compatibility checks, 69 focused
   backend checks, 28 connection checks, and 10 cost/benchmark/gate checks. These
   groups overlap and must not be added into a unique-test total.
 - Eight core contract tests, three frontend progress tests, frontend type checking
   and the Vite build passed. The SSR progress test stubs decorative icons because
   the hoisted CJS icon package resolves a separate React runtime in that runner;
   the browser build retains its existing React deduplication.
+- Immutable engine candidate: `rockingest-qual/engine:2fe0b5a`, image ID
+  `sha256:c2614e2ea62140eff5208f385a7fc2b25b76fa8478ad1a082d52aa9ad170ec37`.
+  A guarded code-only build pinned the existing runtime image; dependency inputs
+  were unchanged. The image passed 22 authentication/reconciliation checks and
+  compiled its 238 Python files with no source mounts. The initial packaging
+  check caught restrictive staging permissions; preserving Git archive modes
+  corrected the image. That failed image was removed after retaining its receipt.
+  `candidate-image.json` pins the successful image, commit, base, parent chain,
+  and retention condition. The image and its required parent layers have the same
+  retention owner and removal condition as the evidence archive.
 - Reauthentication now requires reading an unpredictable six-digit image code.
   A fixed affirmative JSON answer cannot clear authentication quarantine.
 - Bench preparation froze 750 inputs, including all 226 original comparisons
