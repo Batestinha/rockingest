@@ -23,6 +23,7 @@ import sys
 import time
 import traceback
 import uuid
+from functools import partial
 
 from climbing_ingest_worker.agent_runtime import AgentError, AgentRequest, subscription, strict_json
 from climbing_ingest_worker.codex_environment import disposable_codex_directory
@@ -31,6 +32,9 @@ from rockingest_engine.db import connect, canonical, stable_id
 from rockingest_engine.interpretation_publish import projected_identities, SUBJECT_PROJECTION_POLICY
 from rockingest_engine.provider import prepare_call_directory, repeated_answer
 from rockingest_engine.subscription_client import openai_subscription
+from rockingest_engine import inference_admission
+from rockingest_engine.connection_health import AUTH_ERRORS
+from climbing_ingest_worker.task_routing import access_checked
 
 import bench_facts
 import gold_eval
@@ -91,6 +95,7 @@ def stored_request(row):
 
 
 def prepare(args):
+    if (OUT/'items.jsonl').exists():raise SystemExit('frozen bench already exists; use a new label')
     rng = random.Random(args.seed)
     items = []
     with connect() as db:
@@ -103,6 +108,7 @@ def prepare(args):
                 for source, name in SOURCES.items()}
         # Extraction: every root whose pages carry reference rows, replayed from its first recorded understand call.
         for root in roots:
+            if root['source_key'].startswith('reconcile:'):continue
             pages = set(root['page_numbers'] or [])
             if not any(r.get('page') in pages for r in gold.get(root['source'], [])): continue
             calls = recorded(db, str(root['id']), 'understand')
@@ -119,6 +125,31 @@ def prepare(args):
                                 for row in recorded(db, str(root['id']), 'repair_interpretation')
                                 if not (row['input'].get('repairPlan') or row['input'].get('scope'))), None)
         seeded = []
+        from rockingest_engine import field_reconciliation as fields
+        from rockingest_engine.field_reconciliation_work import native_request
+        # Include the actual completed and unfinished comparisons; their evidence
+        # is frozen independently of whether the old workflow converged.
+        for root in roots:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(root['id'],)).fetchone()
+            if not comparison:continue
+            facts=db.execute('''SELECT f.*,p.interpretation_id,p.target,p.revision_id publication_revision_id,p.dependency_sha256
+                FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE f.id=ANY(%s::uuid[])''',
+                (comparison['input_fact_ids'],)).fetchall()
+            if len({str(f['id']) for f in facts})!=len(comparison['input_fact_ids']):
+                raise ValueError('benchmark_missing_original_readings')
+            cache={};records=[fields.reading(db,f,cache) for f in facts]
+            packet=fields.packet_for(db,root['version_id'],comparison['subject_key'],comparison['field'],records)
+            item={'item':f'reconcile:{root["id"]}','task':'reconciliation','root':str(root['id']),
+                  'source':root['source'],'inputDigest':packet['reconciliation']['inputDigest'],
+                  'readingCount':len(packet['reconciliation']['readings']),'historicallyComplete':root['state']=='complete'}
+            data=native_request({'kind':'understand','input':{}},packet)
+            data['promptSha256']=hashlib.sha256(data['prompt'].encode()).hexdigest()
+            write_json(OUT/'requests'/(item['item'].replace(':','_')+'.json'),data);items.append(item)
+            old=recorded(db,str(root['id']),'understand')
+            if old:
+                item={**item,'item':f'reconcile-legacy:{root["id"]}','task':'reconciliation_legacy'}
+                write_json(OUT/'requests'/(item['item'].replace(':','_')+'.json'),
+                           {**stored_request(old[0]),'task':'topo_extraction'});items.append(item)
         for root in roots:
             if root['state'] != 'complete' or not root['revision_id']: continue
             reviews = [r for r in recorded(db, str(root['id']), 'review_interpretation', newest=True)
@@ -202,14 +233,17 @@ def repair_request(root, packet, graph, review_template, repair_template, expect
 def connections():
     with connect() as db:
         settings = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()['configuration']
-    return [c for c in settings['connections'] if c['enabled'] and c.get('credential_file')
+        from rockingest_engine.connection_health import states,AUTH_ERRORS
+        blocked={s['key'].removeprefix('provider:') for s in states(db)}
+        blocked.update(s['key'].removeprefix('provider:') for s in db.execute('SELECT key FROM cooldowns WHERE until_at>now() OR reason=ANY(%s)',(list(AUTH_ERRORS),)).fetchall())
+    return [c for c in settings['connections'] if c['id'] not in blocked and c['enabled'] and c.get('credential_file')
             and c['access_type'] == 'subscription']
 
 
 def parse_arm(text):
     provider, model, effort = text.split(':')
     return {'arm': text, 'provider': provider, 'model': model, 'effort': effort,
-            'reasoning': {'effort': effort} if provider == 'anthropic' else {'reasoning_effort': effort}}
+            'reasoning': { {'anthropic':'effort','openai':'reasoning.effort'}.get(provider,'reasoning_effort'): effort}}
 
 
 def call(arm, connection, item, repeat):
@@ -218,28 +252,56 @@ def call(arm, connection, item, repeat):
     record = {'call': call_id, 'arm': arm['arm'], 'item': item['item'], 'task': item['task'], 'repeat': repeat,
               'promptSha256': data.get('promptSha256')}
     started = time.time()
+    from rockingest_engine.inference_capture import observe
+    from climbing_ingest_worker.agent_runtime import reported_usage
+    pending_bytes=b'';native_usage={}
+    def observe_usage(data):
+        nonlocal pending_bytes,native_usage
+        pending_bytes+=data if isinstance(data,bytes) else data.encode()
+        lines=pending_bytes.split(b'\n');pending_bytes=lines.pop()
+        for line in lines:
+            try:event=json.loads(line)
+            except (ValueError,UnicodeError):continue
+            if isinstance(event,dict) and event.get('usage'):
+                native_usage=reported_usage(event['usage'])
     try:
         with disposable_codex_directory(prefix='bench-call-') as directory:
             images, prompt = prepare_call_directory(directory, connection, data['prompt'],
-                image_blobs=data['images'] or None, structured_input=data['structuredInput'])
-            agent = AgentRequest(task=data['task'], prompt=prompt, job_id='bench-' + call_id, cwd=directory,
+                image_blob=data.get('image'),image_blobs=data.get('images') or None,
+                structured_input=data['structuredInput'])
+            agent = AgentRequest(task=data.get('task','topo_extraction'), prompt=prompt, job_id='bench-' + call_id, cwd=directory,
                                  timeout_seconds=LIMITS['callSeconds'], images=images, output_schema=data['schema'],
                                  reasoning_settings=arm['reasoning'], max_output_tokens=LIMITS['outputTokens'])
-            text, usage = subscription(connection, arm['model'], agent, openai_subscription)
-        record.update(state='succeeded', usage=usage)
+            # Preserve the old graph transport when comparing it with the scoped
+            # protocol. Checkpoints belong to this bench, never its source store.
+            evidence_root=os.environ['ENGINE_EVIDENCE_DIR']
+            os.environ['ENGINE_EVIDENCE_DIR']=str(OUT/'artifacts'/call_id)
+            try:
+                with inference_admission.admission(), observe(observe_usage):
+                    text, usage = subscription(connection, arm['model'], agent,
+                        partial(openai_subscription,artifact_output=bool(data.get('responseTransport'))))
+            finally:os.environ['ENGINE_EVIDENCE_DIR']=evidence_root
+        record.update(state='succeeded', usage=usage or native_usage)
         (OUT / 'outputs').mkdir(exist_ok=True)
         (OUT / 'outputs' / (call_id + '.txt')).write_text(text)
         try:
             strict_json(repeated_answer(text)); record['validJson'] = True
         except Exception:
             record['validJson'] = False
+    except inference_admission.Deferred as error:
+        record.update(state='deferred',error='host_admission_deferred',admissionReason=str(error),retryable=False)
     except AgentError as error:
         record.update(state='failed', error=error.error_code, retryable=bool(getattr(error, 'retryable', False)),
                       retryAfter=getattr(error, 'retry_after_seconds', 0))
     except Exception as error:  # a bench bug or client crash; keep the type only
         record.update(state='failed', error='bench_' + type(error).__name__)
-        print(''.join(traceback.format_exception_only(type(error), error))[:300], file=sys.stderr)
+        print('bench_error:'+type(error).__name__,file=sys.stderr)
+    if pending_bytes:observe_usage(b'\n')
+    if native_usage and not record.get('usage'):record['usage']=native_usage
+    record['usageKnown']=all(key in (record.get('usage') or {}) for key in ('input_tokens','output_tokens')) or record.get('error') in (
+        *AUTH_ERRORS,'agent_credential_busy','host_admission_deferred')
     record.update(startedAt=started, seconds=round(time.time() - started, 2))
+    write_json(OUT/'receipts'/(call_id+'.json'),record)
     return record
 
 
@@ -249,10 +311,12 @@ def child_identity(uid):
 
 def run(args):
     arms = [parse_arm(text) for text in args.arms]
+    if len(arms)>2:raise SystemExit('at most two native inference workers')
     available = connections()
     chosen = {}
     for arm in arms:
-        match = [c for c in available if c['provider'] == arm['provider']]
+        match = [c for c in available if c['provider'] == arm['provider']
+                 and access_checked(c,arm['model'],arm['reasoning'],True)]
         if not match: raise SystemExit(f'no enabled subscription connection for {arm["provider"]}')
         chosen[arm['arm']] = match[0]
     items = [json.loads(line) for line in (OUT / 'items.jsonl').read_text().splitlines()]
@@ -263,35 +327,75 @@ def run(args):
     random.Random(args.seed).shuffle(plan)
     if args.limit: plan = plan[:args.limit]
     log = OUT / 'calls.jsonl'
+    recorded={json.loads(line)['call'] for line in log.read_text().splitlines() if json.loads(line).get('call')} if log.exists() else set()
+    # Recover a completed child if the parent stopped while waiting for its pair.
+    for path in sorted((OUT/'receipts').glob('*.json')):
+        receipt=json.loads(path.read_bytes())
+        if receipt['call'] not in recorded:
+            append(log,{**receipt,'recoveredReceipt':True});recorded.add(receipt['call'])
     done = set()
     if log.exists():
         for line in log.read_text().splitlines():
             r = json.loads(line)
-            if r['state'] == 'succeeded' or not r.get('retryable'): done.add((r['arm'], r['item'], r['repeat']))
+            if r.get('error')!='host_admission_deferred' and (r['state'] == 'succeeded' or not r.get('retryable')):
+                done.add((r['arm'], r['item'], r['repeat']))
     # Each arm gets its own process and child UID, like the engine's separate inference workers:
     # the runtime reaps every process of its child UID after a call, which would kill a concurrent call.
     context = multiprocessing.get_context('fork')
     pools = {arm['arm']: concurrent.futures.ProcessPoolExecutor(1, mp_context=context, initializer=child_identity,
                                                                 initargs=(62010 + index,))
              for index, arm in enumerate(arms)}
+    disabled=set();deferred=False
     for item, repeat in plan:
-        pending = [arm for arm in arms if (arm['arm'], item['item'], repeat) not in done]
+        pending = [arm for arm in arms if arm['arm'] not in disabled and (arm['arm'], item['item'], repeat) not in done]
         for attempt in range(3):
             if not pending: break
             # A pair starts together, so both models see the same host and network conditions.
-            futures = [pools[arm['arm']].submit(call, arm, chosen[arm['arm']], item, repeat) for arm in pending]
-            results = [future.result() for future in futures]
-            waits = []
-            for arm, result in zip(pending, results):
+            futures = {pools[arm['arm']].submit(call, arm, chosen[arm['arm']], item, repeat):arm for arm in pending}
+            outcomes={}
+            for future in concurrent.futures.as_completed(futures):
+                arm=futures[future];result=future.result();outcomes[arm['arm']]=result
                 append(log, {**result, 'attempt': attempt})
                 print(json.dumps({key: result.get(key) for key in ('arm', 'item', 'state', 'error', 'seconds')}), flush=True)
+                if result.get('error') in (*AUTH_ERRORS,'subscription_rate_limited','host_admission_deferred'):
+                    disabled.add(arm['arm'])
+                deferred=deferred or result.get('error')=='host_admission_deferred'
+            results=[outcomes[arm['arm']] for arm in pending]
             pending = [arm for arm, result in zip(pending, results)
-                       if result['state'] == 'failed' and result.get('retryable')]
+                       if arm['arm'] not in disabled and result['state'] == 'failed' and result.get('retryable')]
             waits = [r.get('retryAfter') or 0 for r in results if r['state'] == 'failed' and r.get('retryable')]
             if pending: time.sleep(min(3600, max(30, *waits)))
+    for pool in pools.values():pool.shutdown(wait=True)
+    if deferred:raise SystemExit(75)
 
 
 # ---------------------------------------------------------------- score
+
+def prepare_reconciliation_reviews(args):
+    from rockingest_engine import field_reconciliation as fields
+    from rockingest_engine.field_reconciliation_work import native_request
+    items=[json.loads(line) for line in (OUT/'items.jsonl').read_text().splitlines()]
+    originals={i['item']:i for i in items};known=set(originals);added=[]
+    for call_record in [json.loads(line) for line in (OUT/'calls.jsonl').read_text().splitlines()]:
+        if call_record['state']!='succeeded' or call_record['task']!='reconciliation':continue
+        original=originals[call_record['item']]
+        source=json.loads((OUT/'requests'/(original['item'].replace(':','_')+'.json')).read_bytes())['structuredInput']['source']
+        try:
+            proposal=strict_json(repeated_answer((OUT/'outputs'/(call_record['call']+'.txt')).read_text()))
+            graph=fields.proposal_graph(proposal,source)
+        except Exception:continue
+        required=sorted(fields.dependencies(proposal,graph,source))
+        graph_digest=hashlib.sha256(canonical(graph)).hexdigest()
+        identifier='reconcile-review:'+call_record['call']+':'+graph_digest[:16]
+        if identifier in known:continue
+        item={**original,'item':identifier,'task':'reconciliation_review','parentCall':call_record['call'],
+              'required':required,'proposalDigest':hashlib.sha256(canonical(proposal)).hexdigest(),
+              'graphDigest':graph_digest}
+        data=native_request({'kind':'review_interpretation','input':{'targets':required}},source,proposal,graph)
+        data['promptSha256']=hashlib.sha256(data['prompt'].encode()).hexdigest()
+        write_json(OUT/'requests'/(identifier.replace(':','_')+'.json'),data);added.append(item);known.add(identifier)
+    for item in added:append(OUT/'items.jsonl',item)
+    print(json.dumps({'independentReconciliationReviews':len(added)}))
 
 def score(args):
     items = {json.loads(line)['item']: json.loads(line) for line in (OUT / 'items.jsonl').read_text().splitlines()}
@@ -335,6 +439,26 @@ def score(args):
                     result.update(restored=review_seeds.restored(patched, item['expectation']),
                                   collateral=review_seeds.collateral(graph, patched, seeded_id),
                                   seed=item['expectation']['seed'])
+                elif item['task']=='reconciliation':
+                    from rockingest_engine.field_reconciliation import proposal_graph
+                    graph=proposal_graph(output,data['structuredInput']['source'])
+                    result.update(structurallyValid=True,claims=len(graph['claims']),
+                                  outcome=output['outcome'],semanticAccepted=None,requiresIndependentReview=True)
+                elif item['task']=='reconciliation_legacy':
+                    result.update(structuralFindings=len(k.validate(output,data['structuredInput']['source'])),
+                                  semanticAccepted=None,requiresIndependentReview=True)
+                elif item['task']=='reconciliation_review':
+                    import jsonschema
+                    from rockingest_engine.field_reconciliation import REVIEW
+                    jsonschema.validate(output,REVIEW)
+                    checks={c['target']:c['status'] for c in output['checks']}
+                    accepted=(output['inputDigest']==item['inputDigest'] and output['proposalDigest']==item['proposalDigest']
+                        and len(checks)==len(output['checks']) and set(checks)==set(item['required'])
+                        and all(s=='accepted' for s in checks.values()))
+                    pinned=item.get('graphDigest')==hashlib.sha256(canonical(data['structuredInput']['candidate'])).hexdigest()
+                    result.update(parentCall=item['parentCall'],semanticAccepted=accepted if pinned else None,
+                                  graphDigest=item.get('graphDigest'),
+                                  checksRequired=len(item['required']),checksReturned=len(checks))
                 result['scored'] = True
             except Exception as error:
                 result.update(scored=False, error=type(error).__name__)
@@ -343,6 +467,7 @@ def score(args):
 
 
 def main():
+    os.umask(0o077)
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
     sub = commands.add_parser('prepare')
@@ -358,8 +483,10 @@ def main():
     sub.add_argument('--sample', type=float, default=1.0)
     sub.add_argument('--seed', type=int, default=20261020)
     commands.add_parser('score')
+    commands.add_parser('prepare-reconciliation-reviews')
     args = parser.parse_args()
-    {'prepare': prepare, 'run': run, 'score': score}[args.command](args)
+    {'prepare': prepare, 'run': run, 'score': score,
+     'prepare-reconciliation-reviews':prepare_reconciliation_reviews}[args.command](args)
 
 
 if __name__ == '__main__':

@@ -37,7 +37,7 @@ def page_status(db,version_id,page_ids=None):
         'checked':bool(grouped[str(p['id'])]) and all(u['state']=='complete' for u in grouped[str(p['id'])])} for p in pages]
 
 
-def progress(db,version_id):
+def progress(db,version_id,*,schema_version=2):
     if not db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s',(version_id,)).fetchone(): return None
     units=db.execute('''SELECT count(*) AS total,count(*) FILTER(WHERE activated_at IS NOT NULL) AS started,
         count(*) FILTER(WHERE state='complete') AS complete FROM interpretation_units WHERE version_id=%s AND state<>'excluded' ''',(version_id,)).fetchone()
@@ -60,14 +60,19 @@ def progress(db,version_id):
         FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
         WHERE i.version_id=%s AND i.state<>'excluded' AND f.ready AND NOT f.superseded''',(version_id,)).fetchone()
     from .throughput import metrics
-    return {'schemaVersion':2,'units':units,'findings':findings,'independentReviews':calls['reviews'],'throughput':metrics(db,version_id),
+    result={'schemaVersion':schema_version,'units':units,'findings':findings,'independentReviews':calls['reviews'],'throughput':metrics(db,version_id),
         'corrections':calls['corrections'],'providerCalls':{'paid':calls['paid'],'reused':calls['reused'],'invalidFormat':calls['invalid_format']},
         'firstPass':first,'activeSeconds':timing.active_seconds(spans,datetime.now(timezone.utc)),
         'readyFeatures':features['n'],'referenceImages':features['references']}
+    if schema_version==3:
+        from .interpretation_progress import snapshot
+        result.update(snapshot(db,version_id))
+        if result['waitReason']:result['throughput']['waitReason']=result['waitReason']
+    return result
 
 
-def workspace(db,version_id):
-    status=progress(db,version_id)
+def workspace(db,version_id,*,schema_version=2):
+    status=progress(db,version_id,schema_version=schema_version)
     if status is None: return None
     features=db.execute('''SELECT f.* FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
         WHERE i.version_id=%s AND i.state<>'excluded' AND f.ready AND NOT f.superseded ORDER BY f.id''',(version_id,)).fetchall()

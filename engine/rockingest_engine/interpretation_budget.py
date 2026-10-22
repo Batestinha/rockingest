@@ -1,13 +1,9 @@
-"""Per-root model-call budget.
+"""Per-root model-call budget shared by automatic repairs and dependent work.
 
-A root whose review and repair cannot converge must not loop for hours. Once
-its calls since the budget window opened reach the limit, no further model call
-is made: every supported record is published for human review, and anything not
-independently accepted is published as uncertain with the open review finding
-as its verification note. Nothing is approved and no value is invented; the
-person reviewing the source decides. The window reopens after a verified
-completion or a human recheck, never after a settlement, so automatic reopening
-of a settled root settles again without spending more calls.
+Fresh runs retain accepted facts and an explicit technical blocker on exhaustion.
+Historical runs preserve their original uncertain-fact settlement behavior.
+Neither path grants human approval. Authentication failures consume no semantic
+allowance, but remain in immutable attempt and cost accounting.
 """
 
 BASE = 16
@@ -21,11 +17,15 @@ def limit(packet):
 
 
 def used(db, row):
-    # A rate-limited attempt never reached the model; it is the account's state, not this root's cost.
+    from .connection_health import AUTH_ERRORS
+    # Account availability does not consume semantic recovery allowance.
+    # Any reported usage, including a mid-session limit, remains in cost metrics.
     return db.execute('''SELECT count(*) AS n FROM agent_attempts a JOIN units u ON u.id=a.unit_id
         WHERE u.input->>'interpretationId'=%s AND (%s::timestamptz IS NULL OR a.created_at>=%s)
-        AND coalesce(a.error_code,'') NOT LIKE %s''',
-        (str(row['id']), row.get('budget_from'), row.get('budget_from'), '%rate_limit%')).fetchone()['n']
+        AND coalesce(a.error_code,'') NOT LIKE %s
+        AND coalesce(a.error_code,'')<>ALL(%s)''',
+        (str(row['id']), row.get('budget_from'), row.get('budget_from'), '%rate_limit%',
+         [*AUTH_ERRORS,'agent_credential_busy'])).fetchone()['n']
 
 
 def exhausted(db, row, packet):
@@ -68,6 +68,15 @@ def settle(db, row, unit, spent):
     from .db import audit
     from .interpretation import check_status, finish_verified, graph_for
     from .interpretation_publish import publish
+    from .completion_policy import enabled, block
+    if enabled(db,row['version_id']):
+        # A budget is an execution limit, not evidence of factual uncertainty.
+        graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
+        deps,checks=check_status(db,row,graph,packet)
+        from .interpretation import findings
+        publish(db,row,graph,packet,checks,deps,unit['id'],{f['target'] for f in findings(db,row['id'])})
+        block(db,row,unit,'interpretation_budget_exhausted',spent)
+        return
     db.execute('UPDATE interpretation_units SET settled_revision_id=revision_id WHERE id=%s', (row['id'],))
     row = {**row, 'settled_revision_id': row['revision_id']}
     graph = graph_for(db, row); packet = json.loads(blobs.read(row['evidence_blob']))

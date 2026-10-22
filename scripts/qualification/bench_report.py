@@ -24,10 +24,10 @@ def quantile(values, q):
     return values[min(len(values) - 1, int(q * len(values)))] if values else None
 
 
-def tokens(usage):
+def tokens(usage,provider=None):
     usage = usage or {}
     cached = (usage.get('cache_read_input_tokens') or 0) + (usage.get('cached_input_tokens') or 0)
-    total = (usage.get('input_tokens') or 0) + (usage.get('cache_creation_input_tokens') or 0) + cached
+    total = (usage.get('input_tokens') or 0) if provider=='openai' else (usage.get('input_tokens') or 0) + (usage.get('cache_creation_input_tokens') or 0) + cached
     return total, cached, usage.get('output_tokens') or 0
 
 
@@ -44,6 +44,7 @@ def accuracy(score):
         return 1 - rejected['rejected'] / rejected['required'] if rejected['required'] else None
     if score['task'] == 'repair':
         return float(score['restored'] and score['collateral'] == 0)
+    if score['task']=='reconciliation_review':return float(score['semanticAccepted']) if score['semanticAccepted'] is not None else None
     return None
 
 
@@ -72,6 +73,9 @@ def main():
     report = {}
     groups = {}
     for call in calls:
+        # Admission refusal never started a native call; the receipt remains in
+        # calls.jsonl so it can be distinguished from a failed paid attempt.
+        if call.get('error')=='host_admission_deferred':continue
         provider, model, effort = call['arm'].split(':')
         groups.setdefault((items[call['item']]['task'], effort), []).append(call)
     for (task, effort), group in sorted(groups.items()):
@@ -84,7 +88,7 @@ def main():
             last = [c for key, c in final.items() if key[0] == arm]
             ok = [c for c in last if c['state'] == 'succeeded']
             seconds = [c['seconds'] for c in ok]
-            spent = [tokens(c.get('usage')) for c in ok]
+            spent = [tokens(c.get('usage'),arm.split(':')[0]) for c in mine]
             values = [v for v in (accuracy(scores.get(c['call'])) for c in ok) if v is not None]
             errors = {}
             for c in mine:
@@ -119,7 +123,7 @@ def main():
                             'mean': round(statistics.fmean(seconds), 1) if seconds else None,
                             'totalIncludingFailures': round(sum(c['seconds'] for c in mine), 1)},
                 'tokens': {'input': sum(t[0] for t in spent), 'cached': sum(t[1] for t in spent),
-                           'output': sum(t[2] for t in spent)},
+                           'output': sum(t[2] for t in spent),'unknownAttempts':sum(not c.get('usageKnown',bool(c.get('usage'))) for c in mine)},
                 'accuracy': round(statistics.fmean(values), 4) if values else None, **extra}
         for index, first in enumerate(arms):
             for second in arms[index + 1:]:

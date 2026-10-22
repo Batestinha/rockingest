@@ -13,6 +13,7 @@ ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
 COPY engine /app/engine
 COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
 COPY workers/ingestion/src/climbing_ingest_worker/agent_runtime.py /app/adapters/climbing_ingest_worker/agent_runtime.py
+COPY workers/ingestion/src/climbing_ingest_worker/task_routing.py /app/adapters/climbing_ingest_worker/task_routing.py
 COPY workers/ingestion/src/climbing_ingest_worker/codex_environment.py /app/adapters/climbing_ingest_worker/codex_environment.py
 COPY workers/ingestion/src/climbing_ingest_worker/source_coordinates.py /app/adapters/climbing_ingest_worker/source_coordinates.py
 

@@ -9,7 +9,9 @@ from psycopg.types.json import Jsonb
 def available_accounts(accounts, preferences, states):
     """Use working accounts before probing a connection whose limit expired."""
     limits = {row['key']: row for row in states}
-    eligible = [a for a in accounts if limits.get('provider:' + a['id'], {}).get('seconds', 0) <= 0]
+    from .connection_health import AUTH_ERRORS
+    eligible = [a for a in accounts if limits.get('provider:' + a['id'], {}).get('seconds', 0) <= 0
+                and limits.get('provider:' + a['id'], {}).get('reason') not in AUTH_ERRORS]
 
     def rank(account):
         prior = limits.get('provider:' + account['id'], {})
@@ -133,7 +135,9 @@ def release_quota_waits(db, account):
         SELECT u.id FROM units u JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
         AND u.kind=ANY(%s) AND u.receipt IS NULL
-        AND u.error_code IN ('provider_rate_limited','subscription_rate_limited')
+        AND u.error_code IN ('provider_rate_limited','subscription_rate_limited',
+                            'agent_auth_revoked','agent_auth_refresh_reused','agent_auth_expired',
+                            'agent_auth_invalid','agent_auth_unavailable','agent_auth_required','provider_authentication_required')
         AND u.workflow_id='retry:'||u.id::text||':'||u.attempt::text
         ORDER BY u.ordinal FOR UPDATE OF u SKIP LOCKED)
         UPDATE units u SET workflow_id=NULL,retry_at=NULL FROM waiting w

@@ -11,6 +11,21 @@ from .native_reasoning import registry,profile,settings_error,legacy_settings,le
 TASK_ROLES={'topo_extraction':'extraction','topo_verification':'verification','runtime_review':'verification',
     'candidate_review':'verification','fact_correction':'verification','parser_repair':'recovery','targeted_repair':'recovery'}
 
+def configurations(policy):
+    return [item for item in [policy.get('primary'),*policy.get('fallbacks',[])] if item]
+
+def primary_count(policy):
+    count=policy.get('primaryCount',1)
+    if type(count) is not int or count<1 or count>max(1,len(configurations(policy))):
+        raise ValueError('invalid_primary_configuration_count')
+    return count
+
+def ordered_choices(policy,work_key):
+    choices=configurations(policy);count=primary_count(policy)
+    if count<2:return choices
+    offset=int(hashlib.sha256(str(work_key).encode()).hexdigest()[:16],16)%count
+    return choices[offset:count]+choices[:offset]+choices[count:]
+
 def endpoint(row:dict[str,Any])->str|None:
     if row['access_type']=='subscription':return None
     return (row.get('endpoint') or registry()['providers'][row['provider']]['endpoint']).rstrip('/')
@@ -50,9 +65,10 @@ def evidence_stats(conn:Any,task:str)->dict[str,dict[str,bool]]:
 def enumerate_candidates(routing:dict[str,Any],rows:list[dict[str,Any]],task:str,stats:dict[str,dict[str,bool]],*,needs_vision:bool|None=None,output_tokens:int=0,input_bytes:int=0)->dict[str,Any]:
     if routing.get('version')!=3:raise ValueError('Exact task assignments have not been migrated')
     policy=routing['tasks'][task];needs_vision=TASK_ROLES[task]!='recovery' if needs_vision is None else needs_vision
-    configurations=([policy['primary']]+policy['fallbacks']) if policy.get('primary') else []
+    choices=configurations(policy);primaries=primary_count(policy)
     candidates=[];excluded=[];now=datetime.now(timezone.utc);seen=set()
-    for position,configuration in enumerate(configurations):
+    for index,configuration in enumerate(choices):
+        position=max(0,index-primaries+1)
         model=configuration['model'];settings=configuration['reasoningSettings'];accounts=list(configuration['accountPreferences'])
         preferred=routing.get('preferredAccountId')
         if preferred and preferred not in accounts:accounts.append(preferred)

@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {AgentConnectionInputSchema} from './processing.js';
-import {defaultRouting,TaskRoutingSchema,configurationMatchesAccount,PROVIDERS} from './routing.js';
+import {defaultRouting,TaskRoutingSchema,TaskPolicySchema,configurationMatchesAccount,PROVIDERS} from './routing.js';
+
+test('equal primary count is opt-in and cannot consume an absent fallback',()=>{
+  const primary={provider:'openai',accessType:'subscription',endpoint:null,model:'gpt-6.1-sol',reasoningSettings:{},accountPreferences:[]};
+  const policy={primary,fallbacks:[{...primary,provider:'anthropic',model:'claude-opus-5-5'},{...primary,provider:'xai',model:'grok-4.7'}]};
+  assert.equal(TaskPolicySchema.parse(policy).primaryCount,undefined);
+  assert.equal(TaskPolicySchema.parse({...policy,primaryCount:2}).primaryCount,2);
+  assert.equal(TaskPolicySchema.safeParse({...policy,primaryCount:4}).success,false);
+});
 
 test('API email is required with a key; local endpoints and subscriptions keep their own identity rules',()=>{
   const api={name:'Work',provider:'openai',accessType:'api',apiKey:'fixture-only'};
@@ -10,7 +18,8 @@ test('API email is required with a key; local endpoints and subscriptions keep t
   assert.equal(AgentConnectionInputSchema.parse({...api,accountEmail:' person@example.org '}).accountEmail,'person@example.org');
   assert.equal(AgentConnectionInputSchema.safeParse({name:'Local',provider:'compatible',accessType:'api',endpoint:'http://rockingest-local-model:8000/v1'}).success,true);
   assert.equal(AgentConnectionInputSchema.safeParse({name:'Personal',provider:'openai',accessType:'subscription',accountEmail:'spoof@example.org'}).success,false);
-  for(const provider of Object.keys(PROVIDERS).filter(value=>!['openai','anthropic','google','compatible'].includes(value)))
+  assert.equal(AgentConnectionInputSchema.safeParse({name:'Grok',provider:'xai',accessType:'subscription'}).success,true);
+  for(const provider of Object.keys(PROVIDERS).filter(value=>!['openai','anthropic','google','xai','compatible'].includes(value)))
     assert.equal(AgentConnectionInputSchema.safeParse({name:provider,provider,accessType:'subscription'}).success,false);
 });
 test('all seven tasks start unconfigured and reject retired automatic settings',()=>{

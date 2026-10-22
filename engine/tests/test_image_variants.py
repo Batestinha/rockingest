@@ -361,6 +361,92 @@ class ImageVariantPersistenceTests(unittest.TestCase):
                                         (version,)).fetchone()['n'],0)
             self.assertTrue(db.execute('SELECT ready FROM facts WHERE id=%s',(fact['id'],)).fetchone()['ready'])
 
+    def _decide_fingerprint(self, db, version):
+        from rockingest_engine.db import audit
+        pair = variants.pairs(db, version)[0]
+        audit(db, None, 'website.image_variant_decided', version, {
+            'policy': variants.POLICY, 'fingerprint': pair['fingerprint'], 'equivalent': True,
+            'adopted': True, 'primary': uid(), 'acceptedCoverage': False,
+            'sourceValuesAuthored': False, 'nativeChecksAuthored': False})
+        return pair
+
+    def _released(self, db, version):
+        return db.execute("""SELECT details FROM audit WHERE resource_id=%s
+            AND action='website.image_variant_owner_released' ORDER BY id""", (version,)).fetchall()
+
+    def test_decided_fingerprint_releases_a_fresh_root_that_still_needs_reading(self):
+        version, root = self.fresh_source()
+        with connect() as db:
+            self._decide_fingerprint(db, version)
+            self.assertEqual(variants.refresh(db, version, maximum=0), 0)
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (root['id'],)).fetchone()
+            self.assertEqual(row['state'], 'pending')
+            self.assertIsNone(row['revision_id'])
+            packet = json.loads(blobs.read(row['evidence_blob']))
+            self.assertFalse(variants.primary_anchor(packet).get(variants.CANDIDATES))
+            self.assertFalse(db.execute("""SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL
+                AND input ? 'imageVariantComparison'""", (version,)).fetchone())
+            self.assertFalse(db.execute('SELECT 1 FROM interpretation_checks WHERE interpretation_id=%s',
+                                        (root['id'],)).fetchone())
+            released = self._released(db, version)
+            self.assertEqual(len(released), 1)
+            self.assertEqual(released[0]['details']['state'], 'pending')
+            self.assertEqual(released[0]['details']['rootId'], str(root['id']))
+            self.assertEqual(released[0]['details']['reason'], 'decided_comparison_has_no_open_review')
+            self.assertFalse(released[0]['details']['sourceValuesAuthored'])
+            self.assertFalse(released[0]['details']['nativeChecksAuthored'])
+            self.assertEqual(variants.refresh(db, version), 0)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',
+                                        (root['id'],)).fetchone()['state'], 'pending')
+            self.assertEqual(len(self._released(db, version)), 1)
+
+    def test_decided_fingerprint_excludes_a_root_whose_pages_are_already_read(self):
+        version, root = self.fresh_source()
+        with connect() as db:
+            self._decide_fingerprint(db, version)
+            db.execute("""INSERT INTO interpretation_units
+                (id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+                VALUES(%s,%s,%s,%s,%s,0,'complete')""",
+                       (uid(), version, 'covered:' + uid(), root['evidence_blob'], Jsonb(list(root['page_ids']))))
+            self.assertEqual(variants.refresh(db, version), 0)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',
+                                        (root['id'],)).fetchone()['state'], 'excluded')
+            released = self._released(db, version)
+            self.assertEqual(released[0]['details']['state'], 'excluded')
+            self.assertNotIn(root['id'], [pair['primary']['id'] for pair in variants.pairs(db, version)])
+            self.assertEqual(variants.refresh(db, version), 0)
+            self.assertEqual(len(self._released(db, version)), 1)
+
+    def test_open_review_or_revision_keeps_verifying_after_a_decided_fingerprint(self):
+        from rockingest_engine.db import add_unit
+        version, root = self.fresh_source()
+        with connect() as db:
+            self._decide_fingerprint(db, version)
+            add_unit(db, version, 'understand', 'open-review-' + str(root['id']), {'rootId': str(root['id'])})
+            self.assertEqual(variants.refresh(db, version), 0)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',
+                                        (root['id'],)).fetchone()['state'], 'verifying')
+            self.assertEqual(self._released(db, version), [])
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE input->>'rootId'=%s", (str(root['id']),))
+            db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s', (uid(), root['id']))
+            self.assertEqual(variants.refresh(db, version), 0)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',
+                                        (root['id'],)).fetchone()['state'], 'verifying')
+            self.assertEqual(self._released(db, version), [])
+
+    def test_protected_root_leaves_verifying_without_a_comparison(self):
+        version, root = self.fresh_source()
+        with connect() as db, patch.object(variants, 'protected', return_value=True):
+            self.assertEqual(variants.refresh(db, version), 0)
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (root['id'],)).fetchone()
+            self.assertEqual(row['state'], 'pending')
+            packet = json.loads(blobs.read(row['evidence_blob']))
+            self.assertTrue(variants.primary_anchor(packet).get(variants.CANDIDATES))
+            self.assertFalse(db.execute("""SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL
+                AND input ? 'imageVariantComparison'""", (version,)).fetchone())
+            self.assertEqual(self._released(db, version)[0]['details']['reason'], 'verification_has_no_open_review')
+            self.assertEqual(self._released(db, version)[0]['details']['state'], 'pending')
+
     def test_fresh_source_waits_for_native_comparison_before_extracting_once(self):
         version,root=self.fresh_source()
         with connect() as db:

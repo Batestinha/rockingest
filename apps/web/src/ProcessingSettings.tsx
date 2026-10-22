@@ -145,11 +145,14 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
   previews:RoutingPreview[];dirty:boolean;busy:boolean;onChange:(value:TaskRouting['tasks'][TaskRole])=>void;onExplain:(preview:RoutingPreview)=>void;onResults:(task:string)=>void;onRefresh:()=>void}){
   const preview=previews.find(item=>item.task===role),next=preview?.next;
   const choices=availableModels(connections);
+  const primaryCount=value.primaryCount??1;
   const add=(key:string)=>{const choice=choices.find(item=>item.key===key)!;
     const config:ExactConfiguration={provider:choice.provider,accessType:choice.accessType,endpoint:choice.endpoint,model:choice.model,reasoningSettings:{},accountPreferences:[]};
     onChange(value.primary?{...value,fallbacks:[...value.fallbacks,config]}:{primary:config,fallbacks:[]});};
   const move=(position:number,direction:number)=>{const list=[value.primary!,...value.fallbacks],next=position+direction;
-    [list[position],list[next]]=[list[next]!,list[position]!];onChange({primary:list[0]!,fallbacks:list.slice(1)});};
+    [list[position],list[next]]=[list[next]!,list[position]!];onChange({...value,primary:list[0]!,fallbacks:list.slice(1)});};
+  const remove=(index:number)=>{const list=[value.primary!,...value.fallbacks].filter((_,i)=>i!==index);
+    onChange({...value,primary:list[0]??null,fallbacks:list.slice(1),primaryCount:Math.max(1,primaryCount-(index<primaryCount?1:0))});};
   return <Card className="task-policy-card" title={<Space wrap><Text strong>{t(taskLabels[role])}</Text>{!value.primary?<Tag>{t('Unconfigured')}</Tag>:null}</Space>}>
     <div className="task-recommendation"><Text strong>{t('Next eligible configuration')}</Text>
       {next?<><div>{configurationLabel(next)}</div><div>{connections.find(connection=>connection.id===next.connectionId)?connectionLabel(connections.find(connection=>connection.id===next.connectionId)!):null}</div><Tag>{t(next.basis==='primary'?'Primary':'Fallback')} {next.position||''}</Tag></>:
@@ -158,11 +161,13 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
       <Space wrap><Button size="small" disabled={!preview} onClick={()=>preview&&onExplain(preview)}>{t('Explain selection')}</Button><Button size="small" onClick={()=>onResults(role)}>{t('View task results')}</Button></Space>
     </div>
     {value.primary?[value.primary,...value.fallbacks].map((config,index)=><div className="task-configuration" key={index}>
-      <Assignment label={`${t(taskLabels[role])} · ${index?t('Fallback {0}',index):t('Primary')}`} value={config} connections={connections} busy={busy} onRefresh={onRefresh}
+      <Assignment label={`${t(taskLabels[role])} · ${index<primaryCount?t('Primary'):t('Fallback {0}',index-primaryCount+1)}`} value={config} connections={connections} busy={busy} onRefresh={onRefresh}
         onChange={next=>onChange(index?{...value,fallbacks:value.fallbacks.map((item,i)=>i===index-1?next:item)}:{...value,primary:next})}/>
       <Space><Button size="small" disabled={busy||index===0} aria-label={t('Move configuration up')} icon={<ArrowUp size={14}/>} onClick={()=>move(index,-1)}/>
         <Button size="small" disabled={busy||index===value.fallbacks.length} aria-label={t('Move configuration down')} icon={<ArrowDown size={14}/>} onClick={()=>move(index,1)}/>
-        <Button size="small" disabled={busy} onClick={()=>onChange(index?{...value,fallbacks:value.fallbacks.filter((_,i)=>i!==index-1)}:{primary:value.fallbacks[0]??null,fallbacks:value.fallbacks.slice(1)})}>{t('Remove configuration')}</Button></Space>
+        {index===primaryCount?<Button size="small" disabled={busy} onClick={()=>onChange({...value,primaryCount:primaryCount+1})}>{t('Use as equal primary')}</Button>:null}
+        {index>0&&index===primaryCount-1?<Button size="small" disabled={busy} onClick={()=>onChange({...value,primaryCount:primaryCount-1})}>{t('Use as fallback')}</Button>:null}
+        <Button size="small" disabled={busy} onClick={()=>remove(index)}>{t('Remove configuration')}</Button></Space>
     </div>):<Paragraph type="secondary">{t('Choose a model to enable this task.')}</Paragraph>}
     {value.fallbacks.length<11?<Select className="full-width" disabled={busy} showSearch value={null} optionFilterProp="label" aria-label={t('{0} add configuration',taskLabels[role])}
       placeholder={t(value.primary?'Add fallback configuration':'Choose primary configuration')} onOpenChange={open=>{if(open)onRefresh();}}
@@ -173,7 +178,7 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
 function SelectionDetails({preview,connections,onClose}:{preview:RoutingPreview|undefined;connections:Connection[];onClose:()=>void}){
   return <Drawer open={Boolean(preview)} title={t('Explain selection')} onClose={onClose} width={650}>
     {preview?<><Paragraph>{t(taskLabels[preview.task]??preview.task)}</Paragraph><Paragraph type="secondary">{t('As of {0}',new Date(preview.asOf).toLocaleString())}</Paragraph>
-      <Paragraph>{t('Configured entries run in order. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.')}</Paragraph>
+      <Paragraph>{t('Equal primaries rotate per work item before ordered fallbacks. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.')}</Paragraph>
       <Paragraph type="secondary">{t('Showing {0} of {1} candidate configurations.',Math.min(40,preview.candidates.length),preview.candidateCount??preview.candidates.length)}</Paragraph>
       <List dataSource={preview.candidates.slice(0,40)} renderItem={item=><List.Item><div className="full-width"><Text strong>{configurationLabel(item)}</Text>
         <div>{connections.find(connection=>connection.id===item.connectionId)?.name}</div><Space><Tag color={item.accessChecked?'green':'gold'}>{t(item.accessChecked?'Access checked':'Access check required')}</Tag><Tag>{t(item.available?'Available':'Temporarily unavailable')}</Tag></Space>

@@ -26,6 +26,9 @@ class ProgressWatchdog:
             current = {'completed': completed, 'since': evidence_time or epoch(accepted_at) or now}
         elif completed > current['completed']:
             current = {'completed': completed, 'since': evidence_time or now}
+        elif evidence_time and evidence_time>current['since']:
+            # Partial independent checks are durable progress; provider successes are not.
+            current = {'completed': completed, 'since': evidence_time}
         elif completed < current['completed']:
             # A new generation has different obligations; its accepted time is
             # explicit and must not inherit completion from a previous source.
@@ -46,3 +49,20 @@ class ProgressWatchdog:
                 'classification': 'complete' if not unfinished else 'paused' if paused else
                     'external' if external_blocker else 'defective' if elapsed >= self.threshold_seconds else 'processing',
                 'reason': external_blocker, 'lastDurableProgressAt': current['since']}
+
+    def observe_snapshot(self,source,progress,*,now,paused=False,external_blocker=None):
+        completion=progress['completion']
+        external_blocker=progress.get('waitReason') or external_blocker
+        stages=[]
+        for name,state in progress['stages'].items():
+            observed=self.observe(source,name,completed=state['verified'],required=state['required'],now=now,
+                accepted_at=state['startedAt'],last_progress_at=state['lastProgressAt'],
+                paused=paused,external_blocker=external_blocker)
+            if state['blocked']:observed['classification']='defective'
+            elif name=='reconciliation' and not state['required'] and not completion['complete']:
+                observed['classification']='pending'
+            stages.append(observed)
+        # A zero queue between discovery and reconciliation never ends a watch.
+        return {'source':source,'complete':bool(completion['complete'] and completion['receipt']),
+                'receipt':completion['receipt'],'stages':stages,
+                'lastProviderSuccessAt':progress['providerProgress']['lastSuccessAt']}

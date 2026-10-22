@@ -36,6 +36,20 @@ class ProgressWatchdogTests(unittest.TestCase):
         self.assertEqual(resumed['secondsWithoutProgress'],100)
         self.assertEqual(watcher.observe('s','extraction',**args,now=10800)['classification'],'defective')
 
+    def test_provider_success_does_not_hide_stall_and_empty_queue_cannot_complete(self):
+        watcher=ProgressWatchdog(threshold_seconds=5)
+        stage={'verified':0,'required':1,'blocked':0,'startedAt':None,'lastProgressAt':None}
+        value={'stages':{'interpretation':stage,'reconciliation':{**stage,'required':0}},
+               'completion':{'complete':False,'receipt':None},'providerProgress':{'lastSuccessAt':'1970-01-01T00:00:09Z'}}
+        watcher.observe_snapshot('s',value,now=1)
+        result=watcher.observe_snapshot('s',value,now=10)
+        self.assertFalse(result['complete']);self.assertEqual(result['stages'][0]['classification'],'defective')
+        self.assertEqual(result['stages'][1]['classification'],'pending')
+        stage['lastProgressAt']='1970-01-01T00:00:09Z'
+        self.assertEqual(watcher.observe_snapshot('s',value,now=10)['stages'][0]['classification'],'processing')
+        stage.update(verified=1,blocked=1)
+        self.assertEqual(watcher.observe_snapshot('s',value,now=10)['stages'][0]['classification'],'defective')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -18,6 +18,61 @@ from climbing_ingest_worker.agent_runtime import (AgentError,AgentRequest,bounde
 
 
 class AgentRuntimeTest(unittest.TestCase):
+    def test_invalid_native_schema_is_not_an_authentication_or_retryable_failure(self):
+        error=subscription_failure('', 'Invalid schema for response_format: fixture')
+        self.assertEqual(error.error_code,'agent_output_schema_invalid')
+        self.assertFalse(error.retryable)
+
+    def test_subscription_cache_rotations_cannot_overwrite_new_login_or_other_account(self):
+        from climbing_ingest_worker import agent_runtime
+        old={'accountUuid':'a','claudeAiOauth':{'refreshToken':'fixture-old'}}
+        rotated={'claudeAiOauth':{'refreshToken':'fixture-new'}}
+        with TemporaryDirectory() as directory:
+            target=Path(directory)/'credentials.json';cache=Path(directory)/'child.json'
+            target.write_bytes(canonical(old));cache.write_bytes(canonical(rotated))
+            connection={'provider':'anthropic','credential_file':str(target)}
+            with patch.object(agent_runtime,'load_credential',side_effect=lambda _:json.loads(target.read_bytes())):
+                agent_runtime.synchronize_subscription_cache(connection,old,cache)
+                self.assertEqual(json.loads(target.read_bytes()),{**rotated,'accountUuid':'a'})
+                target.write_bytes(canonical({'accountUuid':'a','claudeAiOauth':{'refreshToken':'new-login'}}))
+                agent_runtime.synchronize_subscription_cache(connection,old,cache)
+                self.assertEqual(json.loads(target.read_bytes())['claudeAiOauth']['refreshToken'],'new-login')
+                cache.write_bytes(canonical({'accountUuid':'other','claudeAiOauth':{'refreshToken':'fixture-other'}}))
+                with self.assertRaisesRegex(AgentError,'agent_credential_account_changed'):
+                    agent_runtime.synchronize_subscription_cache(connection,old,cache)
+            self.assertEqual(list(Path(directory).glob('*.tmp')),[])
+
+    def test_subscription_cache_lease_prevents_parallel_refresh_and_releases_on_failure(self):
+        from climbing_ingest_worker.agent_runtime import credential_lock
+        with TemporaryDirectory() as directory:
+            target=Path(directory)/'credentials.json'
+            with credential_lock(target,'subscription'):
+                with self.assertRaisesRegex(AgentError,'agent_credential_busy'):
+                    with credential_lock(target,'subscription',timeout=0):pass
+                with credential_lock(target,'credential-write'):pass
+            with credential_lock(target,'subscription',timeout=0):pass
+
+    def test_failed_native_call_still_synchronizes_rotated_credentials(self):
+        import types
+        from climbing_ingest_worker import agent_runtime,codex_environment
+        child=types.SimpleNamespace(uid=62010,gid=62010,environment={})
+        class Failed:
+            returncode=1
+            def poll(self):return 1
+        with TemporaryDirectory() as temp, \
+                patch.object(codex_environment,'codex_child_process_config',return_value=child), \
+                patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
+                patch.object(codex_environment,'require_child_uid_reaped'), \
+                patch.object(agent_runtime,'load_credential',return_value={'accountUuid':'a','claudeAiOauth':{'refreshToken':'fixture'}}), \
+                patch.object(agent_runtime,'credential_lock'),patch.object(agent_runtime.os,'chown'), \
+                patch.object(agent_runtime.subprocess,'Popen',return_value=Failed()), \
+                patch.object(agent_runtime,'bounded_communicate',return_value=('usage_limit_reached','')), \
+                patch.object(agent_runtime,'synchronize_subscription_cache') as synchronize:
+            with self.assertRaisesRegex(AgentError,'subscription_rate_limited'):
+                agent_runtime.subscription({'provider':'anthropic','access_type':'subscription','credential_file':'unused','capabilities':{}},
+                    'claude-opus-5-5',AgentRequest('test','fixture','job',Path(temp)),None)
+            synchronize.assert_called_once()
+
     def test_native_subscription_errors_use_both_streams_and_never_disclose_credentials(self):
         secret='fixture-secret-must-never-appear'
         cases=[
@@ -151,6 +206,7 @@ class AgentRuntimeTest(unittest.TestCase):
                 patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
                 patch.object(codex_environment,'require_child_uid_reaped'), \
                 patch.object(agent_runtime,'load_credential',return_value={'accountUuid':'a','claudeAiOauth':{'refreshToken':'r'}}), \
+                patch.object(agent_runtime,'credential_lock'), \
                 patch.object(agent_runtime.os,'chown',side_effect=chown), \
                 patch.object(agent_runtime.subprocess,'Popen',return_value=Finished()) as popen, \
                 patch.object(agent_runtime,'bounded_communicate',return_value=(reply,'')):
@@ -186,6 +242,7 @@ class AgentRuntimeTest(unittest.TestCase):
                 patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
                 patch.object(codex_environment,'require_child_uid_reaped'), \
                 patch.object(agent_runtime,'load_credential',return_value=credential), \
+                patch.object(agent_runtime,'credential_lock'), \
                 patch.object(agent_runtime.os,'chown',side_effect=chown), \
                 patch.object(agent_runtime.subprocess,'Popen',return_value=Finished()) as popen, \
                 patch.object(agent_runtime,'bounded_communicate',side_effect=communicate):

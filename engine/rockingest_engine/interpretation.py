@@ -249,6 +249,8 @@ def findings(db, identifier):
 
 
 def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=None, **extra):
+    from .field_reconciliation import is_packet,queue
+    if is_packet(packet):return queue(db,row,kind,packet,**extra)
     if kind!='format_interpretation':
         original=packet
         image_scope=extra.get('scope')
@@ -707,6 +709,10 @@ def prior_work(db, row, packet):
 
 def activate(db, row):
     packet=json.loads(blobs.read(row['evidence_blob']))
+    from .field_reconciliation import is_packet,queue
+    if is_packet(packet):
+        queue(db,row,'understand',packet)
+        return
     from .source_retrieval import from_source
     packet=from_source(db,row['version_id'],packet)
     packet['identities']=identities(db,row['version_id'],packet)
@@ -728,6 +734,8 @@ def activate(db, row):
 
 def prepare(db, version):
     if not evidence.prepare(db,version): return False
+    from .field_reconciliation_work import refresh as refresh_field_dependencies
+    refresh_field_dependencies(db,version['id'])
     apply_feedback(db,version['id'])
     from .local_number_identities import refresh as refresh_number_scope
     refresh_number_scope(db,version['id'])
@@ -895,16 +903,21 @@ def attached_images(packet):
 
 
 def perform(unit, settings):
+    if unit['input'].get('reconciliationProtocol'):
+        from .field_reconciliation_work import perform as compare_field
+        return compare_field(unit,settings)
     if unit['input'].get('imageVariantComparison'):
         from .image_variants import perform as compare_images
         return compare_images(unit,settings)
-    from .provider import invoke,retained_response
+    from .provider import invoke,retained_response,has_retained_response
     with connect() as db:
         row,packet,graph=request_context(db,unit)
         from .repair_evidence import for_unit as planned_evidence,missing_images
         intent=planned_evidence(db,unit)
+        from .completion_policy import enabled as verified_completion
+        fresh=verified_completion(db,row['version_id'])
     kind,data=unit['kind'],unit['input']
-    if kind!='understand' and row['revision_id'] and not retained_response(str(unit['id']),unit['attempt']):
+    if (fresh or kind!='understand' and row['revision_id']) and not has_retained_response(str(unit['id']),unit['attempt']):
         from .interpretation_budget import exhausted
         with connect() as db:spent=exhausted(db,row,packet)
         if spent:return {'budgetSettled':spent,'newAgentResponse':False,'acceptedCoverage':False}
@@ -1139,7 +1152,7 @@ def next_review(db, row, packet, graph, **extra):
     return queued
 
 
-def request_claim_recheck(db, identifier, targets, reason, request_id):
+def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False):
     """Reopen disputed claims for native review without authoring replacements.
 
     This technical entry point has no human approval authority. Existing native
@@ -1171,14 +1184,16 @@ def request_claim_recheck(db, identifier, targets, reason, request_id):
                    AND target=ANY(%s)) RETURNING id''',(identifier,sorted(requested))).fetchall()
     work_id=work(db,row,'review_interpretation',packet,targets=required,findings=findings(db,identifier),
                  instructions=reason,cycle=request_id)
-    # A human recheck is new work with its own call budget.
-    db.execute("""UPDATE interpretation_units SET state='verifying',completed_at=NULL,budget_from=now(),
-        settled_revision_id=NULL WHERE id=%s""",(identifier,))
+    # Human feedback is new work. Automatic dependency recovery retains the
+    # original budget and cannot mint another allowance by requesting a recheck.
+    db.execute("""UPDATE interpretation_units SET state='verifying',completed_at=NULL,
+        budget_from=CASE WHEN %s THEN budget_from ELSE now() END,settled_revision_id=NULL,
+        technical_blocker=NULL,blocked_at=NULL WHERE id=%s""",(technical,identifier))
     db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(row['version_id'],))
     db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(row['version_id'],))
     audit(db,None,'interpretation.claim_recheck_requested',identifier,
           {'requestId':request_id,'workId':str(work_id),'targets':required,'reason':reason,
-           'withheldFacts':[str(f['id']) for f in withheld],'candidateChanged':False})
+           'withheldFacts':[str(f['id']) for f in withheld],'candidateChanged':False,'technical':technical})
     return str(work_id)
 
 
@@ -1203,6 +1218,9 @@ def queue_repair(db,row,packet,graph,**extra):
 
 def recover_technical_failure(db, unit, code):
     """A second exhausted call changes the work instead of repeating it forever."""
+    if unit['input'].get('reconciliationProtocol'):
+        from .field_reconciliation_work import recover
+        return recover(db,unit,code)
     if unit['input'].get('imageVariantComparison') and unit['attempt']>=1:
         from .image_variants import defer
         return defer(db,unit,code)
@@ -1241,16 +1259,22 @@ def recover_technical_failure(db, unit, code):
 
 
 def finish_verified(db, row, *, verified=True):
-    # Only a verified completion opens a new call-budget window for later work.
+    from .completion_policy import enabled
+    # Fresh automatic dependency cycles share the original allowance. Only
+    # explicit human feedback opens new work; retained runs keep their history.
+    renew=verified and not enabled(db,row['version_id'])
     db.execute("""UPDATE interpretation_units SET state='complete',completed_at=now(),
         budget_from=CASE WHEN %s THEN now() ELSE budget_from END,
         settled_revision_id=CASE WHEN %s THEN NULL ELSE settled_revision_id END WHERE id=%s""",
-        (verified,verified,row['id']))
+        (renew,verified,row['id']))
     from .interpretation_reconcile import resolve
     resolve(db,row)
 
 
 def commit(db,unit,version,result):
+    if unit['input'].get('reconciliationProtocol'):
+        from .field_reconciliation_work import commit as commit_field
+        return commit_field(db,unit,result)
     if 'imageVariantResult' in result:
         from .image_variants import commit as commit_image_variants
         return commit_image_variants(db,unit,result)
@@ -1338,7 +1362,13 @@ def commit(db,unit,version,result):
         return
     if result.get('formatFailure'):
         failures=data.get('formatFailures',0)+1
-        if failures>=2 and row['revision_id']:
+        from .completion_policy import enabled,block
+        fresh=enabled(db,row['version_id'])
+        format_attempts=data.get('formatAttempts',0)+(unit['kind']=='format_interpretation')
+        if fresh and format_attempts>=2:
+            block(db,row,unit,'structured_response_recovery_exhausted')
+            return
+        if not fresh and failures>=2 and row['revision_id']:
             issue=k.finding('graph','record','response_format_failure',
                 'Repeated response repair did not produce an applicable structured result.',
                 packet['targets'],'Diagnose the representation or patch-contract failure using the retained response; preserve accepted source records.')
@@ -1350,7 +1380,8 @@ def commit(db,unit,version,result):
         work(db,row,'format_interpretation',packet,rawResponseBlob=result['rawResponseBlob'],
              responseSchema=result['responseSchema'],responseKind=result['responseKind'],
              findings=data.get('findings',[]),targets=data.get('targets',[]),
-             cycle=str(unit['id']),repairPlan=data.get('repairPlan'),lane=data.get('lane','recovery'),formatFailures=failures)
+             cycle=str(unit['id']),repairPlan=data.get('repairPlan'),lane=data.get('lane','recovery'),formatFailures=failures,
+             formatAttempts=format_attempts,formatSourceBlob=data.get('formatSourceBlob',result['rawResponseBlob']))
         return
     if 'graph' in result:
         # A new source comparison registered during this call must survive
@@ -1382,6 +1413,9 @@ def commit(db,unit,version,result):
         steps=[s for s in diagnosis['steps'] if s['targets'] and set(s['targets'])<=valid and set(s['evidence'])<=anchors]
         if not steps:
             steps=[{'targets':sorted(valid),'evidence':packet['targets'],'instructions':diagnosis['instructions']}]
+        from .completion_policy import enabled, admit_recovery
+        if enabled(db,row['version_id']) and not admit_recovery(db,row,unit,packet,steps):
+            return
         recipe=stable_id(row['id'],unit['id'],'recipe')
         db.execute('''INSERT INTO interpretation_recipes(id,version_id,interpretation_id,work_id,evidence_sha256,instructions)
             VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
@@ -1476,6 +1510,8 @@ def commit(db,unit,version,result):
 
 
 def completion(db,version_id):
+    if db.execute('SELECT 1 FROM versions WHERE id=%s AND NOT capture_closed',(version_id,)).fetchone():
+        return False
     from .interpretation_publish import pending as readiness_pending
     if readiness_pending(db,version_id):return False
     run=db.execute('SELECT * FROM interpretation_runs WHERE version_id=%s',(version_id,)).fetchone()
@@ -1525,7 +1561,8 @@ def apply_feedback(db,version_id):
             save_findings(db,row,row['revision_id'],issues,'human_feedback')
             work(db,row,'repair_interpretation',packet,findings=findings(db,row['id']),
                  feedbackId=str(feedback['id']),instructions=feedback['prompt'],cycle=str(feedback['id']))
-            db.execute("UPDATE interpretation_units SET state='repairing',completed_at=NULL WHERE id=%s",(row['id'],))
+            db.execute("""UPDATE interpretation_units SET state='repairing',completed_at=NULL,budget_from=now(),
+                technical_blocker=NULL,blocked_at=NULL,settled_revision_id=NULL WHERE id=%s""",(row['id'],))
             db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
             audit(db,feedback['actor_id'],'interpretation.feedback_bound',feedback['id'],
                   {'interpretationId':str(row['id']),'targets':targets})

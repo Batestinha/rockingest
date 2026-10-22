@@ -362,3 +362,46 @@ INSERT INTO engine_schema(version) VALUES(14) ON CONFLICT DO NOTHING;
 ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS budget_from timestamptz;
 ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS settled_revision_id uuid;
 INSERT INTO engine_schema(version) VALUES(15) ON CONFLICT DO NOTHING;
+
+-- Authentication is a credential-generation state, never an expiring quota.
+CREATE TABLE IF NOT EXISTS connection_health (
+  connection_id uuid PRIMARY KEY, credential_generation text NOT NULL,
+  state text NOT NULL CHECK(state IN ('available','reauth_required','verifying')),
+  revision bigint NOT NULL DEFAULT 0, reason text,
+  checked_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE agent_attempts ADD COLUMN IF NOT EXISTS credential_generation text;
+INSERT INTO connection_health(connection_id,credential_generation,state,reason)
+  SELECT (a->>'id')::uuid,
+    coalesce(a->'capabilities'->>'credentialGeneration',
+      'legacy:'||coalesce(a->'capabilities'->>'credentialFingerprintSuffix',a->>'credential_file','uncommissioned')),
+    'reauth_required',c.reason
+  FROM settings s CROSS JOIN LATERAL jsonb_array_elements(coalesce(s.configuration->'connections','[]')) a
+  JOIN cooldowns c ON c.key='provider:'||(a->>'id')
+  WHERE s.id=1 AND c.reason IN ('agent_auth_revoked','agent_auth_refresh_reused','agent_auth_expired',
+    'agent_auth_invalid','agent_auth_unavailable','agent_auth_required','provider_authentication_required')
+  ON CONFLICT(connection_id) DO NOTHING;
+ALTER TABLE interpretation_runs ADD COLUMN IF NOT EXISTS behavior_revision text NOT NULL DEFAULT 'legacy-v3';
+ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS technical_blocker text;
+ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS blocked_at timestamptz;
+CREATE TABLE IF NOT EXISTS interpretation_recovery_plans (
+  interpretation_id uuid NOT NULL REFERENCES interpretation_units(id), dependency_sha256 text NOT NULL,
+  strategy_sha256 text NOT NULL, work_id uuid NOT NULL REFERENCES units(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(interpretation_id,dependency_sha256,strategy_sha256)
+);
+ALTER TABLE interpretation_reconciliations ADD COLUMN IF NOT EXISTS protocol text NOT NULL DEFAULT 'legacy';
+ALTER TABLE interpretation_reconciliations ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'pending';
+ALTER TABLE interpretation_reconciliations ADD COLUMN IF NOT EXISTS input_snapshot jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE interpretation_reconciliations ADD COLUMN IF NOT EXISTS output_fact_ids jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE interpretation_reconciliations ADD COLUMN IF NOT EXISTS active_proposal_id uuid;
+ALTER TABLE interpretation_reconciliations ADD COLUMN IF NOT EXISTS generation integer NOT NULL DEFAULT 0;
+ALTER TABLE interpretation_reconciliations ADD COLUMN IF NOT EXISTS outcome text;
+CREATE TABLE IF NOT EXISTS reconciliation_proposals (
+  id uuid PRIMARY KEY, interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  work_id uuid NOT NULL REFERENCES units(id), payload_blob text NOT NULL,
+  graph_blob text NOT NULL, dependencies jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(interpretation_id,work_id)
+);
+CREATE INDEX IF NOT EXISTS audit_resource_action_time ON audit(resource_id,action,created_at);
+INSERT INTO engine_schema(version) VALUES(16) ON CONFLICT DO NOTHING;

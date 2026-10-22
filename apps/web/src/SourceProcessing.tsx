@@ -59,7 +59,22 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       </li>
     </ol>
     {p.interpretation?<div className="processing-review-summary" aria-label={t('Source understanding')}>
-      <div><Text strong>{t('{0} / {1} source sections and images verified',p.interpretation.units.complete,p.interpretation.units.total)}</Text>
+      <div><Text strong>{t('{0} / {1} source sections and images verified',
+        p.interpretation.schemaVersion===3?p.interpretation.stages.interpretation.verified:p.interpretation.units.complete,
+        p.interpretation.schemaVersion===3?p.interpretation.stages.interpretation.required:p.interpretation.units.total)}</Text>
+        {p.interpretation.schemaVersion===3?<>
+          <Text type="secondary" className="source-progress-line">{t('{0} / {1} source comparisons verified',
+            p.interpretation.stages.reconciliation.verified,p.interpretation.stages.reconciliation.required)}</Text>
+          {p.interpretation.stages.interpretation.blocked+p.interpretation.stages.reconciliation.blocked>0?
+            <Text type="danger" className="source-progress-line">{t('{0} technical blockers remain',
+              p.interpretation.stages.interpretation.blocked+p.interpretation.stages.reconciliation.blocked)}</Text>:null}
+          {p.interpretation.stages.reconciliation.sourceConflicts>0?<Text type="secondary" className="source-progress-line">
+            {t('{0} source disagreements checked and retained for review',p.interpretation.stages.reconciliation.sourceConflicts)}</Text>:null}
+          <Text type="secondary" className="source-progress-line">{t('Last hour: {0} checks accepted · {1} reopened',
+            p.interpretation.semanticProgress.newlyVerified60,p.interpretation.semanticProgress.regressions60)}</Text>
+          <Text type="secondary" className="source-progress-line">{t('Elapsed: {0} · Active processing: {1}',
+            processingDuration(p.interpretation.wallSeconds),processingDuration(p.interpretation.activeSeconds))}</Text>
+        </>:null}
         <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} under automatic repair',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
         <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',p.interpretation.readyFeatures)}</Text>
         {p.interpretation.referenceImages>0?<Text type="secondary" className="source-progress-line">{t('{0} topo images retained as references; detailed lines not mapped',p.interpretation.referenceImages)}</Text>:null}

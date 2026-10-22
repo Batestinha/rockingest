@@ -30,29 +30,45 @@ def rounded(value, digits=1):
     return None if value is None else round(float(value), digits)
 
 
+def cost(call):
+    """Retained usage describes its original call, not an additional charge."""
+    if call['reused']:
+        return {'inputTokens':0,'cachedInputTokens':0,'outputTokens':0,'modelMinutes':0.0,'unknownUsageCalls':0}
+    from rockingest_engine.connection_health import AUTH_ERRORS
+    known_zero=call['error_code'] in (*AUTH_ERRORS,'agent_credential_busy')
+    return {'inputTokens':call['input_total'],'cachedInputTokens':call['input_cached'],
+            'outputTokens':call['output_tokens'],'modelMinutes':float(call['seconds'] or 0)/60,
+            'unknownUsageCalls':int(not call['usage_known'] and not known_zero)}
+
+
 def source_metrics(db, source):
     version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (source['id'],)).fetchone()
     vid = version['id']
     pages = page_status(db, vid) or []
-    calls = db.execute(f'''SELECT u.kind, a.provider, a.model, a.state, a.reused_from_id IS NOT NULL AS reused,
+    calls = db.execute(f'''SELECT u.kind, a.provider, a.model, a.state,a.error_code,
+            coalesce(a.usage ? 'input_tokens' AND a.usage ? 'output_tokens',false) usage_known,
+            a.reused_from_id IS NOT NULL AS reused,
+            EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id::text=u.input->>'interpretationId') reconciliation,
             extract(epoch FROM a.finished_at-a.created_at) AS seconds,
             (SELECT count(*) FROM inference_events e WHERE e.attempt_id=a.id) AS events, {USAGE}
         FROM agent_attempts a JOIN units u ON u.id=a.unit_id WHERE u.version_id=%s''', (vid,)).fetchall()
-    stages = {}
+    stages = {};domains={}
     for call in calls:
         stage = STAGES.get(call['kind'], 'preparation')
         row = stages.setdefault(stage, {'calls': 0, 'failed': 0, 'reused': 0, 'modelMinutes': 0.0, 'events': 0,
-                                        'inputTokens': 0, 'cachedInputTokens': 0, 'outputTokens': 0})
+                                        'inputTokens': 0, 'cachedInputTokens': 0, 'outputTokens': 0,'unknownUsageCalls':0})
         row['calls'] += 1
         row['failed'] += call['state'] not in ('succeeded', 'partial')
         row['reused'] += call['reused']
-        row['modelMinutes'] += float(call['seconds'] or 0) / 60
         row['events'] += call['events']
-        row['inputTokens'] += call['input_total']
-        row['cachedInputTokens'] += call['input_cached']
-        row['outputTokens'] += call['output_tokens']
+        spent=cost(call)
+        for key,value in spent.items():row[key]+=value
+        domain=domains.setdefault('reconciliation' if call['reconciliation'] else 'original',
+            {'calls':0,'inputTokens':0,'outputTokens':0,'modelMinutes':0.0,'failed':0})
+        domain['calls']+=1;domain['inputTokens']+=spent['inputTokens'];domain['outputTokens']+=spent['outputTokens']
+        domain['modelMinutes']+=spent['modelMinutes'];domain['failed']+=call['state'] not in ('succeeded','partial')
     totals = {key: sum(row[key] for row in stages.values()) for key in
-              ('calls', 'failed', 'reused', 'modelMinutes', 'events', 'inputTokens', 'cachedInputTokens', 'outputTokens')}
+              ('calls', 'failed', 'reused', 'modelMinutes', 'events', 'inputTokens', 'cachedInputTokens', 'outputTokens','unknownUsageCalls')}
     page_count = max(len(pages), 1)
     roots = db.execute('''SELECT i.id, i.state, i.created_at, i.completed_at,
             (SELECT count(*) FROM interpretation_revisions r WHERE r.interpretation_id=i.id) AS revisions,
@@ -68,18 +84,28 @@ def source_metrics(db, source):
     ready = db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND ready AND NOT superseded AND NOT removed',
                        (vid,)).fetchone()['n']
     per_root_calls = sorted(root['calls'] for root in roots)
+    first=db.execute('''SELECT count(*) total,count(*) FILTER(WHERE details->>'complete'='true') accepted
+        FROM (SELECT DISTINCT ON(a.resource_id) a.details FROM audit a JOIN interpretation_units i ON i.id=a.resource_id
+            WHERE a.action='interpretation.review' AND i.version_id=%s AND i.state<>'excluded'
+            ORDER BY a.resource_id,a.id) first_reviews''',(vid,)).fetchone()
+    from rockingest_engine.interpretation_progress import snapshot
+    progress=snapshot(db,vid)
     return {
         'source': source['display_name'], 'sourceId': str(source['id']), 'versionId': str(vid),
         'completeAt': version['complete_at'],
         'pages': {'total': len(pages), 'extracted': sum(p['extracted'] for p in pages),
                   'verified': sum(p['checked'] for p in pages)},
         'roots': {'total': len(roots), 'complete': len(complete),
-                  'firstPassAccepted': sum(root['revisions'] == 1 for root in complete),
+                  'firstPassAccepted':first['accepted'],'firstPassReviewed':first['total'],
+                  'firstPassRate':rounded(first['accepted']/first['total'],4) if first['total'] else None,
                   'meanRevisions': rounded(sum(r['revisions'] for r in roots) / len(roots), 2) if roots else None,
                   'maxRevisions': max((r['revisions'] for r in roots), default=0),
                   'callsP50': per_root_calls[len(per_root_calls) // 2] if per_root_calls else 0,
                   'callsMax': per_root_calls[-1] if per_root_calls else 0},
         'findings': findings, 'readyFacts': ready,
+        'accountingVersion':'all-attempts-v1','completion':progress['completion'] if progress else None,
+        'logicalStages':progress['stages'] if progress else None,
+        'costByDomain':{key:{**row,'modelMinutes':rounded(row['modelMinutes'])} for key,row in domains.items()},
         'stages': {stage: {**row, 'modelMinutes': rounded(row['modelMinutes'])} for stage, row in stages.items()},
         'totals': {**totals, 'modelMinutes': rounded(totals['modelMinutes'])},
         'perPage': {'calls': rounded(totals['calls'] / page_count, 2),
@@ -105,4 +131,4 @@ def main():
                           'sources': [source_metrics(db, source) for source in sources]}, default=str, indent=1))
 
 
-main()
+if __name__=='__main__':main()

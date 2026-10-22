@@ -1,0 +1,318 @@
+import copy
+import json
+import unittest
+from unittest.mock import patch
+
+from psycopg.types.json import Jsonb
+
+import test_interpretation_v2 as fixtures
+from rockingest_engine import blobs,interpretation as engine,field_reconciliation as contract
+from rockingest_engine import field_reconciliation_work as execution,interpretation_reconcile
+from rockingest_engine.completion_policy import POLICY
+from rockingest_engine.db import add_unit,audit,canonical,connect,digest,uid
+
+
+class FieldReconciliationTests(unittest.TestCase):
+    setUpClass=classmethod(lambda cls: fixtures.InterpretationPersistenceTests.setUpClass.__func__(cls))
+    tearDownClass=classmethod(lambda cls: fixtures.InterpretationPersistenceTests.tearDownClass.__func__(cls))
+    setUp=fixtures.InterpretationPersistenceTests.setUp
+    tearDown=fixtures.InterpretationPersistenceTests.tearDown
+    fixture=fixtures.InterpretationPersistenceTests.fixture
+    execute=fixtures.InterpretationPersistenceTests.execute
+    next_work=fixtures.InterpretationPersistenceTests.next_work
+    accepted=fixtures.InterpretationPersistenceTests.accepted
+
+    def test_native_proposal_and_review_have_strict_object_schemas(self):
+        def strict(value):
+            if isinstance(value,dict):
+                if value.get('type')=='object':
+                    self.assertEqual(set(value['required']),set(value['properties']))
+                    self.assertIs(value['additionalProperties'],False)
+                for nested in value.values():strict(nested)
+            elif isinstance(value,list):
+                for nested in value:strict(nested)
+        strict(contract.PROPOSAL_OUTPUT);strict(contract.REVIEW)
+        from rockingest_engine.provider import artifact_transport
+        self.assertFalse(artifact_transport('topo_extraction',contract.PROPOSAL_OUTPUT,True))
+
+    def test_multiple_readings_reuse_known_identity_without_losing_citations(self):
+        _,packet=self.comparison();value=self.proposal(packet)
+        other=copy.deepcopy(value['claims'][0]);other['id']='second-resolution'
+        other['subjectId']=packet['reconciliation']['readings'][1]['claim']['subjectId']
+        value['claims'].append(other)
+        for reading in value['readings']:reading['claimIds'].append(other['id'])
+        before=copy.deepcopy(packet['reconciliation']['readings'])
+        graph=contract.proposal_graph(value,packet)
+        keys=[e['existingKey'] for e in graph['entities']]
+        self.assertEqual(len(keys),len(set(keys)))
+        self.assertEqual(len({c['subjectId'] for c in graph['claims']}),1)
+        self.assertEqual(packet['reconciliation']['readings'],before)
+        for entity in graph['entities']:
+            expected={anchor for old in packet['reconciliation']['subjects'] if old['existingKey']==entity['existingKey']
+                      for anchor in old['evidence']}
+            self.assertEqual(set(entity['evidence']),expected)
+
+    def test_competing_parent_contexts_keep_the_existing_read_only_binding(self):
+        _,packet=self.comparison();value=self.proposal(packet)
+        context=packet['reconciliation'];subject=context['readings'][1]['claim']['subjectId']
+        next(e for e in context['subjects'] if e['id']==subject)['parentId']=None
+        other=copy.deepcopy(value['claims'][0]);other.update(id='second-resolution',subjectId=subject)
+        value['claims'].append(other)
+        graph=contract.proposal_graph(value,packet);entities={e['id']:e for e in graph['entities']}
+        entity=entities[graph['claims'][0]['subjectId']]
+        known=next(e for e in packet['identities'] if e['key']==entity['existingKey'])
+        self.assertIsNotNone(known['parent_key'])
+        self.assertEqual(entities[entity['parentId']]['existingKey'],known['parent_key'])
+        self.assertIsNone(next(e for e in context['subjects'] if e['id']==subject)['parentId'])
+
+    def comparison(self,protected=False,extra_context=False):
+        first,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(first);self.execute(review['id'],self.accepted(review))
+        second,page=uid(),uid();other=copy.deepcopy(packet)
+        other['anchors'][0].update(id='t2',pageId=page,text='Boulder C. 3. Alicate de Crimpar - 6b+.')
+        sha=blobs.put(other['anchors'][0]['text'].encode());other['anchors'][0]['sourceSha256']=sha
+        other.update(targets=['t2'],sourceKey='second-edition')
+        if extra_context:
+            extra='Second edition qualification for the compared field.'
+            other['anchors'].append({'id':'context-extra','kind':'text','text':extra,'pageId':page,
+                                     'sourceSha256':blobs.put(extra.encode())})
+        alternate=copy.deepcopy(graph)
+        for entity in alternate['entities']:entity['evidence']=['t2']
+        alternate['claims'][0].update(evidence=['t2'],value='6b+')
+        alternate['coverage'][0]['anchorId']='t2'
+        with connect() as db:
+            root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(first,)).fetchone()
+            version=root['version_id'];capture=add_unit(db,version,'page','second-edition',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,2,%s,%s,%s,%s)',
+                (page,version,capture,'Second edition',other['anchors'][0]['text'],sha,sha))
+            db.execute('INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal) VALUES(%s,%s,%s,%s,%s,2)',
+                (second,version,'second-edition',blobs.put(canonical(other)),Jsonb([page])))
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            work=engine.work(db,row,'understand',other)
+        self.execute(work,alternate);review=self.next_work(second);self.execute(review['id'],self.accepted(review))
+        with connect() as db:
+            db.execute('UPDATE interpretation_runs SET behavior_revision=%s WHERE version_id=%s',(POLICY,version))
+            if protected:
+                fact=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade' ORDER BY id LIMIT 1",(version,)).fetchone()
+                db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                    VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                    (uid(),uid(),fact['id'],uid(),fact['fact_sha256'],fact['evidence_sha256'],Jsonb(fact['value'])))
+            self.assertTrue(interpretation_reconcile.prepare(db,version))
+            row=db.execute('''SELECT i.* FROM interpretation_units i JOIN interpretation_reconciliations r
+                ON r.interpretation_id=i.id WHERE i.version_id=%s''',(version,)).fetchone()
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            self.assertFalse(interpretation_reconcile.prepare(db,version))
+            engine.activate(db,row)
+        return row,packet
+
+    def proposal(self,packet,outcome='conflict'):
+        context=packet['reconciliation'];readings=context['readings']
+        claim={**readings[0]['claim'],'id':'resolution','value':None,'uncertain':True,
+               'spatial':None,'existingObservationId':None,
+               'note':'The original editions disagree.','evidence':[r['claim']['evidence'][0] for r in readings],
+               'alternatives':[{'value':r['claim']['value'],'evidence':r['claim']['evidence']} for r in readings]}
+        return {'inputDigest':context['inputDigest'],'outcome':outcome,'claims':[claim],
+                'readings':[{'id':r['id'],'disposition':'replaced','claimIds':['resolution'],
+                            'reason':'Preserved in the explicit source alternatives.'} for r in readings],
+                'contextRequests':[],'reason':'Original editions disagree.'}
+
+    def review(self,work,accepted=True,targets=None):
+        with connect() as db:
+            proposal=db.execute('SELECT * FROM reconciliation_proposals WHERE id=%s',(work['input']['proposalId'],)).fetchone()
+            value=json.loads(blobs.read(proposal['payload_blob']))
+        return {'inputDigest':value['inputDigest'],'proposalDigest':digest(value),
+                'checks':[{'target':target,'status':'accepted' if accepted else 'rejected',
+                           'reason':'Checked every original reading and its source evidence.'}
+                          for target in (targets if targets is not None else work['input']['targets'])]}
+
+    def test_conflict_requires_every_reading_review_and_publishes_only_compared_field(self):
+        row,packet=self.comparison();proposal=self.proposal(packet)
+        with connect() as db:
+            untouched=db.execute("SELECT id,fact_sha256,ready,superseded FROM facts WHERE version_id=%s AND field<>'grade' ORDER BY id",(row['version_id'],)).fetchall()
+        result=self.execute(self.next_work(str(row['id']))['id'],proposal)
+        self.assertFalse(result.get('formatFailure'),result)
+        work=self.next_work(str(row['id']))
+        reading_targets=[t for t in work['input']['targets'] if t.startswith('reading:')]
+        self.assertEqual(len(reading_targets),2)
+        self.execute(work['id'],self.review(work,targets=[reading_targets[0]]))
+        with connect() as db:self.assertFalse(engine.completion(db,row['version_id']))
+        work=self.next_work(str(row['id']));self.assertNotIn(reading_targets[0],work['input']['targets'])
+        self.execute(work['id'],self.review(work))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'complete')
+            self.assertEqual(untouched,db.execute("SELECT id,fact_sha256,ready,superseded FROM facts WHERE version_id=%s AND field<>'grade' ORDER BY id",(row['version_id'],)).fetchall())
+            facts=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(row['version_id'],)).fetchall()
+            self.assertEqual(len(facts),1);self.assertTrue(facts[0]['uncertain'])
+            self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
+            self.assertTrue(engine.completion(db,row['version_id']))
+
+    def test_protected_fact_and_decision_survive_reconciliation(self):
+        row,packet=self.comparison(protected=True)
+        with connect() as db:
+            before=db.execute('''SELECT f.*,d.id AS decision_id FROM facts f JOIN decisions d ON d.fact_id=f.id
+                WHERE f.version_id=%s''',(row['version_id'],)).fetchone()
+        self.execute(self.next_work(str(row['id']))['id'],self.proposal(packet))
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        with connect() as db:
+            after=db.execute('''SELECT f.*,d.id AS decision_id FROM facts f JOIN decisions d ON d.fact_id=f.id
+                WHERE f.version_id=%s''',(row['version_id'],)).fetchone()
+            self.assertEqual(before,after)
+            self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
+
+    def test_scope_omissions_empty_results_and_invented_subjects_are_rejected(self):
+        _,packet=self.comparison();original=self.proposal(packet)
+        self.assertTrue(contract.proposal_graph(original,packet)['claims'])
+        for change in ('omitted','empty','field','subject','certain_conflict'):
+            value=copy.deepcopy(original)
+            if change=='omitted':value['readings'].pop()
+            elif change=='empty':value['claims']=[]
+            elif change=='field':value['claims'][0]['field']='height'
+            elif change=='subject':value['claims'][0]['subjectId']='invented'
+            else:value['claims'][0]['uncertain']=False
+            with self.subTest(change=change),self.assertRaises(ValueError):contract.proposal_graph(value,packet)
+
+    def test_stale_input_cannot_supersede_a_new_source_revision(self):
+        row,packet=self.comparison()
+        self.execute(self.next_work(str(row['id']))['id'],self.proposal(packet))
+        work=self.next_work(str(row['id']));value=self.review(work)
+        with connect() as db:
+            resolution=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            db.execute('UPDATE facts SET removed=true WHERE id=%s',(resolution['input_fact_ids'][0],))
+        self.execute(work['id'],value)
+        with connect() as db:
+            current=db.execute('SELECT state,technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual(current,{'state':'blocked','technical_blocker':'reconciliation_inputs_changed'})
+            self.assertIsNone(db.execute('SELECT resolved_at FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['resolved_at'])
+
+    def test_budget_exhaustion_keeps_fresh_work_unfinished_and_source_unapproved(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            db.execute('UPDATE interpretation_runs SET behavior_revision=%s WHERE version_id=%s',(POLICY,row['version_id']))
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
+            engine.commit(db,review,version,{'budgetSettled':{'calls':16,'budget':16}})
+            after=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(after['state'],'blocked');self.assertIsNone(after['settled_revision_id'])
+            self.assertFalse(engine.completion(db,row['version_id']))
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND uncertain',(row['version_id'],)).fetchone()['n'],0)
+
+    def test_qualified_corrected_and_equivalent_decisions_require_review(self):
+        for outcome in ('qualified','corrected','equivalent'):
+            with self.subTest(outcome=outcome):
+                row,packet=self.comparison();proposal=self.proposal(packet,outcome)
+                proposal['claims'][0].update(value='6b',uncertain=False,alternatives=[],note='Native checked qualification.')
+                self.execute(self.next_work(str(row['id']))['id'],proposal)
+                with connect() as db:
+                    self.assertIsNone(db.execute('SELECT resolved_at FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['resolved_at'])
+                work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+                with connect() as db:
+                    self.assertEqual(db.execute('SELECT status,outcome FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone(),
+                                     {'status':'resolved','outcome':outcome})
+
+    def test_replaying_a_committed_review_keeps_one_publication(self):
+        row,packet=self.comparison();self.execute(self.next_work(str(row['id']))['id'],self.proposal(packet))
+        work=self.next_work(str(row['id']));result=self.execute(work['id'],self.review(work))
+        with connect() as db:
+            facts=db.execute('SELECT * FROM facts WHERE version_id=%s ORDER BY id',(row['version_id'],)).fetchall()
+            execution.commit(db,work,result)
+            self.assertTrue(result['replayed'])
+            self.assertEqual(facts,db.execute('SELECT * FROM facts WHERE version_id=%s ORDER BY id',(row['version_id'],)).fetchall())
+
+    def test_stable_reading_identity_does_not_depend_on_fact_uuid(self):
+        row,_=self.comparison()
+        with connect() as db:
+            item=db.execute('''SELECT f.*,p.interpretation_id,p.target,p.revision_id publication_revision_id,p.dependency_sha256
+                FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+                WHERE f.version_id=%s AND f.field='grade' LIMIT 1''',(row['version_id'],)).fetchone()
+            original=contract.reading(db,item,{})[0]
+            # A duplicate publication has identical immutable provenance and a different row ID.
+            replacement=uid()
+            replacement_work=add_unit(db,row['version_id'],'review_interpretation','republication-fixture',{})
+            cols=[c['column_name'] for c in db.execute("SELECT column_name FROM information_schema.columns WHERE table_name='facts' ORDER BY ordinal_position").fetchall()]
+            substitutions={'id':replacement,'unit_id':replacement_work}
+            db.execute('INSERT INTO facts('+','.join(cols)+') SELECT '+','.join('%s' if c in substitutions else c for c in cols)+' FROM facts WHERE id=%s',
+                       (*[substitutions[c] for c in cols if c in substitutions],item['id']))
+            self.assertEqual(original['id'],contract.reading(db,{**item,'id':replacement},{})[0]['id'])
+
+    def test_identity_dependency_rechecks_resume_automatically_without_new_budget(self):
+        row,packet=self.comparison();value=self.proposal(packet,'identity_review');value['claims']=[]
+        with connect() as db:
+            budgets={str(s['id']):s['budget_from'] for s in db.execute('SELECT id,budget_from FROM interpretation_units WHERE version_id=%s',(row['version_id'],)).fetchall()}
+        for reading in value['readings']:reading.update(disposition='identity_review',claimIds=[])
+        self.execute(self.next_work(str(row['id']))['id'],value)
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            self.assertEqual(comparison['status'],'dependencies')
+            reviews=db.execute("SELECT details FROM audit WHERE action='interpretation.review' AND resource_id=%s",(row['id'],)).fetchall()
+            self.assertFalse(reviews[0]['details']['complete'])
+            sources=sorted({s['interpretationId'] for s in comparison['input_snapshot']})
+            for identifier in sources:
+                self.assertEqual(db.execute('SELECT budget_from FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['budget_from'],budgets[identifier])
+        for identifier in sources:
+            work=self.next_work(identifier);self.execute(work['id'],self.accepted(work))
+        with connect() as db:
+            execution.refresh(db,row['version_id'])
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'superseded')
+            self.assertTrue(contract.prepare(db,row['version_id']))
+            reopened=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual(reopened['state'],'pending')
+            engine.activate(db,reopened)
+        self.execute(self.next_work(str(row['id']))['id'],value)
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['technical_blocker'],'repeated_recovery_plan')
+
+    def test_malformed_response_is_retained_and_format_attempts_are_bounded(self):
+        row,_=self.comparison();work=self.next_work(str(row['id']))
+        with patch('rockingest_engine.field_reconciliation_work.contract.proposal_graph',side_effect=AssertionError('not a valid proposal')):
+            result=self.execute(work['id'],{'malformed':True})
+        self.assertTrue(result['formatFailure'])
+        first_blob=result['rawResponseBlob']
+        for _ in range(2):
+            work=self.next_work(str(row['id']));self.assertEqual(work['kind'],'format_interpretation')
+            self.assertEqual(work['input']['rawResponseBlob'],first_blob)
+            self.execute(work['id'],{'malformed':True})
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['technical_blocker'],'reconciliation_response_invalid')
+            self.assertFalse(engine.completion(db,row['version_id']))
+        self.assertIsNone(self.next_work(str(row['id'])))
+
+    def test_native_context_request_expands_only_retained_original_evidence(self):
+        row,packet=self.comparison(extra_context=True);value=self.proposal(packet,'evidence_required')
+        value['claims']=[];value['contextRequests']=['context-extra']
+        for item in value['readings']:item.update(disposition='needs_evidence',claimIds=[])
+        self.execute(self.next_work(str(row['id']))['id'],value)
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        work=self.next_work(str(row['id']))
+        self.assertEqual(work['kind'],'repair_interpretation')
+        expanded=json.loads(blobs.read(work['input']['evidenceBlob']))
+        self.assertEqual({a['id'] for a in expanded['anchors']}-{a['id'] for a in packet['anchors']},{'context-extra'})
+        proposal=self.proposal(expanded);proposal['claims'][0]['evidence'].append('context-extra')
+        self.execute(work['id'],proposal)
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'complete')
+
+    def test_progress_separates_semantic_results_from_provider_success_and_completion(self):
+        from rockingest_engine.interpretation_views import progress
+        row,packet=self.comparison()
+        with connect() as db:
+            v2=progress(db,row['version_id']);v3=progress(db,row['version_id'],schema_version=3)
+            self.assertEqual(v2['schemaVersion'],2);self.assertNotIn('completion',v2)
+            self.assertEqual(v3['stages']['interpretation']['verified'],2)
+            self.assertEqual(v3['stages']['reconciliation']['verified'],0)
+            self.assertFalse(v3['completion']['complete']);self.assertIsNone(v3['completion']['receipt'])
+        self.execute(self.next_work(str(row['id']))['id'],self.proposal(packet))
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        with connect() as db:
+            self.assertTrue(engine.completion(db,row['version_id']))
+            self.assertFalse(progress(db,row['version_id'],schema_version=3)['completion']['complete'])
+            db.execute('UPDATE versions SET complete_at=now() WHERE id=%s',(row['version_id'],))
+            finished=progress(db,row['version_id'],schema_version=3)
+            self.assertTrue(finished['completion']['complete']);self.assertTrue(finished['completion']['receipt'])
+            self.assertEqual(finished['stages']['reconciliation']['sourceConflicts'],1)
+            add_unit(db,row['version_id'],'page','discovered-late',{})
+            self.assertFalse(progress(db,row['version_id'],schema_version=3)['completion']['complete'])

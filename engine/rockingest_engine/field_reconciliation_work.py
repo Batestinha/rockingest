@@ -1,0 +1,303 @@
+"""Bounded execution and atomic publication of focused field comparisons."""
+import json
+
+import jsonschema
+from psycopg.types.json import Jsonb
+
+from . import blobs, knowledge as k, field_reconciliation as contract
+from .db import audit, canonical, connect, digest, stable_id
+from .completion_policy import block
+
+
+def context(db,unit):
+    row=db.execute('SELECT * FROM interpretation_units WHERE id=%s', (unit['input']['rootId'],)).fetchone()
+    comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+    packet=json.loads(blobs.read(unit['input']['evidenceBlob']))
+    proposal=db.execute('SELECT * FROM reconciliation_proposals WHERE id=%s',
+                        (unit['input'].get('proposalId'),)).fetchone()
+    return row,comparison,packet,proposal
+
+
+def statuses(db,row,proposal):
+    return {c['target']:c['status'] for c in db.execute('''SELECT target,dependency_sha256,status
+        FROM interpretation_checks WHERE interpretation_id=%s''',(row['id'],)).fetchall()
+        if proposal['dependencies'].get(c['target'])==c['dependency_sha256']}
+
+
+def native_request(unit,packet,proposal=None,graph=None):
+    """Freeze the same scoped contract for live execution and paired benchmarks."""
+    data=unit['input'];review=unit['kind']=='review_interpretation' or data.get('responseKind')=='review_interpretation'
+    schema=contract.REVIEW if review else contract.PROPOSAL_OUTPUT
+    payload={'source':packet,'candidate':graph or k.empty_graph(),
+             'proposal':proposal,
+             'requiredChecks':data.get('targets',[]),'findings':data.get('findings',[]),
+             'instructions':data.get('instructions')}
+    # Storage locations are controller metadata, not evidence for the model.
+    payload['source']={**packet,'reconciliation':{key:value for key,value in packet['reconciliation'].items()
+                                             if key!='contextSources'}}
+    if review:
+        payload['proposalDigest']=digest(payload['proposal'])
+        instructions='''Independently check this one-field reconciliation against the original source evidence.
+Return inputDigest and proposalDigest exactly, with a check for every requiredChecks target.
+The decision must account for every competing reading, preserve genuine qualifiers and conflicts,
+and never discard a supported or protected reading to obtain agreement. A reading check validates
+its disposition and referenced output claims. Entity/claim/feature checks validate only this field's
+dependency closure; whole-source coverage belongs to the already checked original interpretations.
+Reject unsupported identity changes, omitted qualifications, incorrect fields, and invented values.
+An identity_review or evidence_required decision is a request for automatic dependent work, not
+a factual resolution. No result grants human approval.'''
+        task='topo_verification'
+    else:
+        instructions='''Compare only the indicated field and subject. Return a focused proposal, not a new source graph.
+Copy inputDigest exactly and provide one disposition for every reading ID. Output claims must use
+the supplied subject IDs, the indicated field, and original evidence anchor IDs. Reuse supplied
+identity and feature references; do not create new entities or unrelated claims. Represent genuine
+source disagreements explicitly as uncertain claims with supported alternatives. Preserve qualifications.
+Every retained/replaced reading must name its output claim IDs; an unsupported reading needs a
+source-grounded reason. Protected human facts cannot be removed or rewritten. If identities need
+correction, return identity_review with no claims. If necessary original context is missing, return
+evidence_required with exact availableContext IDs and no claims. Never invent a value or turn a
+technical failure into source ambiguity. Return only the required structured proposal.'''
+        task='topo_extraction' if unit['kind']=='understand' else 'fact_correction'
+    if unit['kind']=='format_interpretation':
+        payload['retainedResponse']=blobs.read(data['rawResponseBlob']).decode()
+        instructions='Repair only the structure of the retained response to the supplied schema. Preserve its contents; never invent missing evidence or decisions.\n'+instructions
+        task='fact_correction'
+    from .image_sources import original
+    images=list(dict.fromkeys(original(a) for a in packet['anchors'] if a['kind']=='image'))
+    return {'task':task,'schema':schema,'prompt':instructions+'\nINPUT:\n'+canonical(payload).decode(),
+            'images':images,'structuredInput':payload}
+
+
+def perform(unit,settings):
+    from . import provider
+    from .interpretation_budget import exhausted
+    with connect() as db:
+        row,comparison,packet,proposal=context(db,unit)
+        spent=exhausted(db,row,packet)
+    data=unit['input'];review=unit['kind']=='review_interpretation' or data.get('responseKind')=='review_interpretation'
+    request=native_request(unit,packet,json.loads(blobs.read(proposal['payload_blob'])) if proposal else None,
+                           json.loads(blobs.read(proposal['graph_blob'])) if proposal else None)
+    payload=request['structuredInput'];schema=request['schema']
+    result=None
+    try:
+        result=provider.retained_response(str(unit['id']),unit['attempt'])
+        if result is None:
+            if spent:return {'fieldReconciliation':True,'budgetExceeded':spent}
+            result=provider.invoke(request['task'],request['prompt'],schema,str(unit['id']),
+                unit['attempt'],settings,image_blobs=request['images'],quality_first=True,structured_input=payload)
+        value=result['output'];jsonschema.validate(value,schema)
+        graph=None
+        if review:
+            if value['inputDigest']!=comparison['input_sha256'] or value['proposalDigest']!=digest(payload['proposal']):
+                raise ValueError('reconciliation_review_input_mismatch')
+            targets=[c['target'] for c in value['checks']]
+            if len(set(targets))!=len(targets) or not set(targets)<=set(data['targets']):
+                raise ValueError('reconciliation_review_scope_escape')
+        else:graph=contract.proposal_graph(value,packet)
+        return {'fieldReconciliation':True,'value':value,'graph':graph,'review':review,'provider':result['provider']}
+    except Exception as error:
+        raw=getattr(error,'raw_output',None)
+        if raw is None and not isinstance(error,(jsonschema.ValidationError,ValueError)):raise
+        if raw is None:
+            if result is None:raise
+            raw=canonical(result['output']).decode()
+        return {'fieldReconciliation':True,'formatFailure':True,'rawResponseBlob':blobs.put(raw.encode()),
+                'responseKind':'review_interpretation' if review else 'repair_interpretation'}
+
+
+def inputs_current(db,comparison):
+    from .interpretation_publish import protected_sql
+    from .interpretation import graph_for,check_status
+    checked={}
+    for saved in comparison['input_snapshot']:
+        current=db.execute(f'''SELECT f.*,({protected_sql()}) protected FROM facts f WHERE id=%s FOR SHARE OF f''',
+                           (saved['factId'],)).fetchone()
+        if (not current or current['removed'] or current['fact_sha256']!=saved['factSha256']
+                or current['protected']!=saved['protected']
+                or current['superseded'] and not saved.get('supersededByResolution')):
+            return False
+        key=saved['interpretationId']
+        if key not in checked:
+            source=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(key,)).fetchone()
+            packet=json.loads(blobs.read(source['evidence_blob']))
+            checked[key]=check_status(db,source,graph_for(db,source),packet)
+        deps,checks=checked[key]
+        if deps.get(saved['target'])!=saved['dependencySha256'] or checks.get(saved['target'])!='accepted':return False
+    return True
+
+
+def commit(db,unit,result):
+    row,comparison,packet,proposal=context(db,unit)
+    row=db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',(row['id'],)).fetchone()
+    # The durable unit receipt owns replay, including a replay after publication.
+    if db.execute('SELECT receipt FROM units WHERE id=%s',(unit['id'],)).fetchone()['receipt'] is not None:
+        result['replayed']=True;return
+    if unit['input']['generation']!=comparison['generation']:
+        result['superseded']=True;return
+    if not inputs_current(db,comparison):
+        block(db,row,unit,'reconciliation_inputs_changed');return
+    if result.get('budgetExceeded'):
+        block(db,row,unit,'interpretation_budget_exhausted',result['budgetExceeded']);return
+    if result.get('formatFailure'):
+        attempts=unit['input'].get('formatAttempts',0)+(unit['kind']=='format_interpretation')
+        if attempts>=2:
+            block(db,row,unit,'reconciliation_response_invalid');return
+        contract.queue(db,row,'format_interpretation',packet,cycle=str(unit['id']),
+            rawResponseBlob=result['rawResponseBlob'],formatAttempts=attempts,
+            responseKind=result['responseKind'],targets=unit['input'].get('targets',[]),
+            findings=unit['input'].get('findings',[]))
+        return
+    value=result['value']
+    if not result['review']:
+        identifier=stable_id(row['id'],unit['id'],'field-proposal')
+        deps=contract.dependencies(value,result['graph'],packet)
+        db.execute('''INSERT INTO reconciliation_proposals(id,interpretation_id,work_id,payload_blob,graph_blob,dependencies)
+            VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+            (identifier,row['id'],unit['id'],blobs.put(canonical(value)),blobs.put(canonical(result['graph'])),Jsonb(deps)))
+        # Reviews refer to an immutable candidate revision; it becomes current
+        # only after the whole scoped decision is independently accepted.
+        db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)
+            VALUES(%s,%s,%s,%s,%s,'[]') ON CONFLICT DO NOTHING''',
+            (identifier,row['id'],row['revision_id'],unit['id'],blobs.put(canonical(result['graph']))))
+        db.execute('UPDATE interpretation_reconciliations SET active_proposal_id=%s WHERE interpretation_id=%s',
+                   (identifier,row['id']))
+        proposal=db.execute('SELECT * FROM reconciliation_proposals WHERE id=%s',(identifier,)).fetchone()
+        prior=statuses(db,row,proposal)
+        targets=sorted(t for t in deps if prior.get(t)!='accepted')
+        # Every new proposal needs its own whole-decision receipt, even if unchanged checks are reused.
+        if 'decision' not in targets:targets.append('decision')
+        contract.queue(db,row,'review_interpretation',packet,targets=targets,cycle=str(unit['id']))
+        audit(db,None,'interpretation.reconciliation_proposed',row['id'],
+              {'workId':str(unit['id']),'proposalId':identifier,'requiredChecks':len(deps)})
+        return
+    if str(comparison['active_proposal_id'])!=str(proposal['id']):
+        result['superseded']=True;return
+    before=statuses(db,row,proposal)
+    for check in value['checks']:
+        db.execute('''INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,
+            revision_id,work_id,status,evidence) VALUES(%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT(interpretation_id,target,dependency_sha256) DO UPDATE
+            SET revision_id=excluded.revision_id,work_id=excluded.work_id,status=excluded.status,evidence=excluded.evidence,
+                created_at=now()''',
+            (row['id'],check['target'],proposal['dependencies'][check['target']],proposal['id'],unit['id'],
+             check['status'],Jsonb(check)))
+    current=statuses(db,row,proposal)
+    remaining=sorted(t for t in proposal['dependencies'] if current.get(t)!='accepted')
+    advanced=sorted(t for t,v in current.items() if v=='accepted' and before.get(t)!='accepted')
+    rejected=[c for c in value['checks'] if c['status']=='rejected']
+    proposal_value=json.loads(blobs.read(proposal['payload_blob']))
+    audit(db,None,'interpretation.review',row['id'],{'workId':str(unit['id']),'revisionId':str(proposal['id']),
+        'checked':len(value['checks']),'complete':not remaining and proposal_value['outcome'] not in
+        ('identity_review','evidence_required'),'progress':{'advanced':bool(advanced),
+        'newlyVerified':len(advanced),'regressions':sum(v=='accepted' and current.get(t)!='accepted' for t,v in before.items()),
+        'resolved':0},'protocol':contract.PROTOCOL})
+    if remaining:
+        if rejected:
+            contract.queue(db,row,'repair_interpretation',packet,findings=rejected,cycle=str(unit['id']))
+        else:
+            batch=max(1,min(len(remaining),len(unit['input']['targets'])//2 if not advanced else len(remaining)))
+            contract.queue(db,row,'review_interpretation',packet,targets=remaining[:batch],cycle=str(unit['id']))
+        return
+    value=proposal_value
+    if value['outcome']=='evidence_required':
+        requested=set(value['contextRequests'])-{a['id'] for a in packet['anchors']}
+        if not requested:
+            block(db,row,unit,'reconciliation_context_did_not_expand');return
+        anchors={a['id']:a for blob in packet['reconciliation']['contextSources']
+                 for a in json.loads(blobs.read(blob))['anchors'] if a['id'] in requested}
+        if set(anchors)!=requested:
+            block(db,row,unit,'reconciliation_original_context_missing');return
+        packet['anchors']+=list(anchors.values());packet['targets']+=sorted(requested)
+        for anchor in anchors.values():
+            db.execute('INSERT INTO evidence_anchors VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',
+                (anchor['id'],row['id'],anchor['pageId'],digest(anchor),anchor['kind'],Jsonb(anchor)))
+        from .interpretation_evidence import placements
+        db.execute('UPDATE interpretation_units SET evidence_blob=%s,page_ids=%s WHERE id=%s',
+                   (blobs.put(canonical(packet)),Jsonb(placements(db,row['version_id'],packet['anchors'])),row['id']))
+        contract.queue(db,row,'repair_interpretation',packet,cycle=str(unit['id']));return
+    if value['outcome']=='identity_review':
+        from .interpretation import request_claim_recheck
+        from .completion_policy import admit_recovery
+        plan=[{'targets':[s['target']],'evidence':[s['readingId']]} for s in comparison['input_snapshot']]
+        if not admit_recovery(db,row,unit,packet,plan):return
+        grouped={}
+        for saved in comparison['input_snapshot']:
+            grouped.setdefault(saved['interpretationId'],set()).add(saved['target'])
+        for identifier,targets in sorted(grouped.items()):
+            request_claim_recheck(db,identifier,sorted(targets),
+                'Independently checked source comparison requires identity review: '+value['reason'],
+                str(row['id'])+':'+str(comparison['generation']),technical=True)
+        db.execute("UPDATE interpretation_reconciliations SET status='dependencies' WHERE interpretation_id=%s",(row['id'],))
+        db.execute("UPDATE interpretation_units SET state='waiting_dependencies' WHERE id=%s",(row['id'],))
+        return
+    publish(db,row,comparison,packet,proposal,unit)
+
+
+def publish(db,row,comparison,packet,proposal,unit):
+    from .interpretation_publish import publish as project,protected_sql
+    graph=json.loads(blobs.read(proposal['graph_blob']))
+    deps=k.dependencies(graph,packet);checks=statuses(db,row,proposal)
+    if not graph['claims'] or not all(checks.get(t)=='accepted' for t in proposal['dependencies']):
+        block(db,row,unit,'reconciliation_unverified_resolution');return
+    db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)
+        VALUES(%s,%s,%s,%s,%s,'[]') ON CONFLICT DO NOTHING''',
+        (proposal['id'],row['id'],row['revision_id'],proposal['work_id'],proposal['graph_blob']))
+    db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s',(proposal['id'],row['id']))
+    row={**row,'revision_id':proposal['id']}
+    project(db,row,graph,packet,checks,deps,unit['id'],set())
+    outputs=db.execute('''SELECT DISTINCT f.id,p.target FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+        WHERE p.interpretation_id=%s AND f.ready AND NOT f.superseded AND NOT f.removed AND f.field=%s''',
+        (row['id'],comparison['field'])).fetchall()
+    if {f['target'] for f in outputs}!={'claim:'+c['id'] for c in graph['claims']}:
+        block(db,row,unit,'reconciliation_publication_incomplete');return
+    db.execute(f'''UPDATE facts f SET superseded=true,ready=false WHERE id=ANY(%s::uuid[])
+        AND NOT ({protected_sql()})''',(comparison['input_fact_ids'],))
+    retained=db.execute('SELECT id FROM facts WHERE id=ANY(%s::uuid[]) AND ready AND NOT superseded AND NOT removed',
+                        (comparison['input_fact_ids'],)).fetchall()
+    ids=sorted({str(f['id']) for f in [*outputs,*retained]})
+    rows=db.execute('''SELECT f.*,p.interpretation_id,p.target,p.revision_id AS publication_revision_id,p.dependency_sha256
+        FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE f.id=ANY(%s::uuid[])''',(ids,)).fetchall()
+    cache={};output_sha=contract.signature([contract.reading(db,f,cache)[0] for f in rows])
+    snapshot=[{**item,'supersededByResolution':True} for item in comparison['input_snapshot']]
+    value=json.loads(blobs.read(proposal['payload_blob']))
+    db.execute('''UPDATE interpretation_reconciliations SET status='resolved',resolved_at=now(),outcome=%s,
+        output_sha256=%s,output_fact_ids=%s,input_snapshot=%s WHERE interpretation_id=%s''',
+        (value['outcome'],output_sha,Jsonb(ids),Jsonb(snapshot),row['id']))
+    db.execute("""UPDATE interpretation_units SET state='complete',completed_at=now(),
+        technical_blocker=NULL,blocked_at=NULL WHERE id=%s""",(row['id'],))
+    audit(db,None,'interpretation.reconciliation_resolved',row['id'],
+          {'workId':str(unit['id']),'proposalId':str(proposal['id']),'acceptedCoverage':True,
+           'inputReadings':len(comparison['input_snapshot']),'outputFacts':len(ids)})
+
+
+def recover(db,unit,code):
+    limits={'agent_timeout','agent_incomplete_output','agent_output_too_large','provider_response_too_large',
+            'agent_context_too_large','agent_provider_error','agent_provider_cutoff'}
+    if code not in limits or code!='agent_provider_cutoff' and (unit['attempt']<1 or unit['error_code'] not in limits):return False
+    row,_,packet,_=context(db,unit)
+    targets=unit['input'].get('targets',[])
+    if unit['kind']=='review_interpretation' and len(targets)>1:
+        contract.queue(db,row,'review_interpretation',packet,targets=targets[:max(1,len(targets)//2)],cycle=str(unit['id']))
+        db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s',
+                   (Jsonb({'replannedAfter':code,'acceptedCoverage':False}),unit['id']))
+    else:block(db,row,unit,'bounded_reconciliation_failed',{'errorCode':code})
+    return True
+
+
+def refresh(db,version_id):
+    """Dependent identity work and stale source inputs resume through ordinary admission."""
+    from .interpretation import graph_for
+    from .interpretation_publish import reconcile as reproject
+    rows=db.execute('''SELECT r.* FROM interpretation_reconciliations r JOIN interpretation_units i ON i.id=r.interpretation_id
+        WHERE r.version_id=%s AND r.protocol=%s AND (r.status='dependencies'
+            OR i.technical_blocker='reconciliation_inputs_changed') FOR UPDATE OF r''',(version_id,contract.PROTOCOL)).fetchall()
+    for comparison in rows:
+        sources=[db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+                 for identifier in sorted({s['interpretationId'] for s in comparison['input_snapshot']})]
+        if any(not source or source['state']!='complete' for source in sources):continue
+        for source in sources:reproject(db,source,force=True)
+        db.execute("UPDATE interpretation_reconciliations SET status='superseded' WHERE interpretation_id=%s",(comparison['interpretation_id'],))
+        db.execute("""UPDATE interpretation_units SET state='excluded',technical_blocker=NULL,blocked_at=NULL,
+            completed_at=now() WHERE id=%s""",(comparison['interpretation_id'],))
+        audit(db,None,'interpretation.reconciliation_superseded',comparison['interpretation_id'],{'sourceDependenciesChecked':True})

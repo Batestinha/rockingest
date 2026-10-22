@@ -74,7 +74,9 @@ def store_credentials(connection_id, value):
         with os.fdopen(descriptor, 'wb') as output:
             os.fchown(output.fileno(), 0, 0)
             output.write(canonical(value)); output.flush(); os.fsync(output.fileno())
-        os.replace(scratch, target)
+        from climbing_ingest_worker.agent_runtime import credential_lock
+        with credential_lock(target,'credential-write'):
+            os.replace(scratch, target)
         descriptor = os.open(directory, os.O_DIRECTORY)
         try:
             os.fsync(descriptor)
@@ -565,11 +567,13 @@ def official_login(identifier, account):
 
 @DBOS.step()
 def run_account(identifier):
+    from . import connection_health
     with connect() as db:
         row = db.execute('SELECT * FROM account_tasks WHERE id=%s', (identifier,)).fetchone()
         if row['state'] in ('connected', 'succeeded', 'cancelled'): return
         settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
         account = lookup(settings['configuration'], row['connection_id'])
+        probe = connection_health.snapshot(db,account) if row['kind']=='test' else None
         db.execute("UPDATE account_tasks SET state='running',error_code=NULL,public='{}' WHERE id=%s", (identifier,))
     try:
         patch = {}; credential = None; quota = None
@@ -587,22 +591,33 @@ def run_account(identifier):
             quota = openai_subscription_rate_limits(account['credential_file'])
         else:
             config = settings['configuration']; body = row['input']
+            if body.get('credentialGeneration',connection_health.generation(account)) != connection_health.generation(account):
+                raise RuntimeError('credential_generation_changed')
             config['routing']['tasks']['topo_verification'] = {'primary': {'provider': account['provider'], 'accessType': account['access_type'],
                 'model': body['model'], 'endpoint': account.get('endpoint'), 'reasoningSettings': body.get('reasoningSettings', {}), 'accountPreferences': [account['id']]}, 'fallbacks': []}
             config['connections'] = [account]
             image = None
+            expected={'ok':True}
+            prompt='Return {"ok":true}.'
+            schema={'type':'object','additionalProperties':False,'required':['ok'],'properties':{'ok':{'type':'boolean'}}}
             if body.get('needsVision'):
                 import io
                 from PIL import Image, ImageDraw
                 from . import blobs
-                canvas = Image.new('RGB', (320, 160), 'white'); ImageDraw.Draw(canvas).text((60, 65), 'ROCKINGEST 42', fill='black', font_size=24)
+                # Stable across replay of this random task UUID; the expected
+                # answer is present only in the image, never in the prompt.
+                code=str(100000+int(hashlib.sha256(str(identifier).encode()).hexdigest(),16)%900000)
+                expected={'code':code};prompt='Read the six-digit code in the attached image and return it as code.'
+                schema={'type':'object','additionalProperties':False,'required':['code'],'properties':{'code':{'type':'string'}}}
+                canvas = Image.new('RGB', (320, 160), 'white'); ImageDraw.Draw(canvas).text((48,58),code,fill='black',font_size=42)
                 output = io.BytesIO(); canvas.save(output, format='PNG'); image = blobs.put(output.getvalue())
-            result = provider.invoke('topo_verification', 'Return {"ok":true}. If an image is provided, first verify it shows ROCKINGEST 42.',
-                {'type': 'object', 'additionalProperties': False, 'required': ['ok'], 'properties': {'ok': {'type': 'boolean'}}}, identifier, 0, settings, image)
-            if result['output'] != {'ok': True}: raise RuntimeError('model_access_check_failed')
+            result = provider.invoke('topo_verification',prompt,schema,identifier,0,settings,image,
+                health_probe=probe if image else None)
+            if result['output'] != expected: raise RuntimeError('model_access_check_failed')
             patch = {'testedModels': list(set(account['capabilities'].get('testedModels', []) + [body['model']])),
                 'verifiedConfigurations': account['capabilities'].get('verifiedConfigurations', []) + [{'model': body['model'],
-                'reasoningSettings': body.get('reasoningSettings', {}), 'vision': bool(body.get('needsVision')), 'verifiedAt': datetime.now(timezone.utc).isoformat()}]}
+                'reasoningSettings': body.get('reasoningSettings', {}), 'vision': bool(body.get('needsVision')),
+                'nativeContract':'2026-10-06.1','verifiedAt': datetime.now(timezone.utc).isoformat()}]}
         with connect() as db:
             current = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone(); config = current['configuration']
             if db.execute('SELECT state FROM account_tasks WHERE id=%s FOR UPDATE', (identifier,)).fetchone()['state'] == 'cancelled':
@@ -610,8 +625,13 @@ def run_account(identifier):
             target = lookup(config, row['connection_id'])
             if credential:
                 target = finish_login(db, config, target, credential, patch)
+                connection_health.credentials_changed(db,target,config)
             else:
+                if connection_health.generation(target) != connection_health.generation(account):
+                    raise RuntimeError('credential_generation_changed')
                 target['capabilities'].update(patch)
+                if row['kind']=='test' and row['input'].get('needsVision'):
+                    if not connection_health.verified(db,target,probe):raise RuntimeError('credential_verification_superseded')
             if quota is not None:
                 from .account_health import apply_quota_snapshot
                 apply_quota_snapshot(db, target, row['input'], quota)

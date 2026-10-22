@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 BASE = Path('/srv/topomare-data/rockingest-redesign-20261019/runs')
 LIVE_EVIDENCE = Path('/srv/topomare-data/apps/rockingest/evidence/engine-v1')
@@ -40,7 +41,7 @@ AI_TABLES = ['inference_events', 'agent_attempts', 'interpretation_publications'
              'evidence_anchors', 'interpretation_revisions', 'interpretation_units', 'interpretation_runs',
              'source_entity_bindings', 'source_fact_revisions', 'source_observation_identities',
              'source_subject_identities', 'fact_evidence', 'facts', 'entities', 'review_page_events',
-             'review_page_progress', 'cooldowns', 'account_tasks']
+             'review_page_progress']
 AI_UNIT_KINDS = ['understand', 'review_interpretation', 'repair_interpretation', 'diagnose_interpretation',
                  'inspect_interpretation', 'format_interpretation', 'extract', 'verify', 'correct']
 
@@ -57,6 +58,7 @@ def docker(*args, **kwargs):
 
 
 def names(run):
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,47}',run):raise ValueError('invalid_run_identifier')
     prefix = f'rockingest-qual-{run}'
     return {'prefix': prefix, 'db': prefix + '-postgres', 'net': prefix + '-db', 'dir': BASE / run}
 
@@ -104,10 +106,16 @@ def up(args):
 
 
 def reset(args):
+    n=names(args.run)
+    for suffix in ('engine','inference-a','inference-b'):
+        if docker('inspect','--format','{{.State.Running}}',n['prefix']+'-'+suffix,check=False)=='true':
+            raise SystemExit('refusing to reset a running experiment')
     human = psql(args.run, 'SELECT (SELECT count(*) FROM decisions)+(SELECT count(*) FROM decision_requests)'
                            '+(SELECT count(*) FROM deliveries)')
     if int(human):
         raise SystemExit('refusing to reset: the restored database holds human decisions or deliveries')
+    optional=['reconciliation_proposals','interpretation_recovery_plans']
+    present=[name for name in optional if psql(args.run,"SELECT to_regclass('"+name+"') IS NOT NULL")=='t']
     statement = f'''BEGIN;
     DELETE FROM execution_spans s USING units u WHERE s.unit_id=u.id AND u.kind=ANY(ARRAY{AI_UNIT_KINDS!r});
     -- Unit IDs are deterministic, so a rerun would reuse these finished workflow IDs and never execute.
@@ -118,7 +126,7 @@ def reset(args):
     DELETE FROM dbos.workflow_input WHERE workflow_uuid IN (SELECT workflow_uuid FROM stale);
     DELETE FROM dbos.workflow_output WHERE workflow_uuid IN (SELECT workflow_uuid FROM stale);
     DELETE FROM dbos.workflow_status WHERE workflow_uuid IN (SELECT workflow_uuid FROM stale);
-    TRUNCATE decisions, {', '.join(AI_TABLES)};
+    TRUNCATE decisions, {', '.join([*AI_TABLES,*present])};
     DELETE FROM units WHERE kind=ANY(ARRAY{AI_UNIT_KINDS!r});
     DELETE FROM dbos.workflow_status WHERE status IN ('ENQUEUED','PENDING');
     UPDATE settings SET paused=false;
@@ -168,6 +176,8 @@ def inference_args(args, n, suffix):
 
 def start(args):
     n = names(args.run)
+    # Every worker and every restart uses the same immutable image identity.
+    args.image=docker('image','inspect','--format','{{.Id}}',args.image)
     common, token = worker_common(args, n)
     control = n['prefix'] + '-engine'
     if not docker('ps', '-aq', '--filter', 'name=^' + control + '$'):
@@ -194,6 +204,48 @@ def metrics(args):
     print(docker('run', '--rm', '-i', '--network', n['net'], '--read-only', '--tmpfs', '/tmp', '--user', '62005:62005',
                  '-e', f'ENGINE_DATABASE_URL=postgresql://postgres@{n["db"]}/rockingest_engine_v1',
                  '--entrypoint', 'python', args.image, '-', input=script))
+
+
+def read_status(args):
+    """One bounded read-only observer, with no provider secrets or egress."""
+    n=names(args.run);name=n['prefix']+'-status-'+uuid4().hex[:12]
+    script=(Path(__file__).resolve().parent/'engine_progress.py').read_text()
+    identifier=docker('create','--name',name,'--label','owner='+OWNER,'--network',n['net'],
+        '--read-only','--tmpfs','/tmp:rw,size=32m,mode=1777','--memory','256m','--cpus','0.5',
+        '--user','62005:62005','--cap-drop','ALL','--security-opt','no-new-privileges:true',
+        '-e',f'ENGINE_DATABASE_URL=postgresql://postgres@{n["db"]}/rockingest_engine_v1',
+        '-e','ENGINE_INFERENCE_ADMISSION=host-v1',
+        '-v','/run/topomare/workload-summary:/run/topomare/workload-summary:ro',
+        '-v','/var/lib/topomare/heavy-work:/run/topomare/work-state:ro',
+        '--entrypoint','python',args.image,'-c',script)
+    try:return json.loads(docker('start','-a',identifier))
+    finally:docker('rm','-f',identifier,check=False)
+
+
+def status(args):
+    print(json.dumps(read_status(args)))
+
+
+def watch(args):
+    from progress_watchdog import ProgressWatchdog
+    state=Path(args.state);saved=json.loads(state.read_text()) if state.exists() else {}
+    watcher=ProgressWatchdog(stages=saved.get('stages',{}));started=time.monotonic()
+    while True:
+        value=read_status(args);observations=[]
+        for source in value['sources']:
+            if not source['progress']:
+                observations.append({'source':source['sourceId'],'complete':False,'classification':'preparing'});continue
+            observations.append(watcher.observe_snapshot(source['versionId'],source['progress'],now=time.time(),
+                paused=value['paused'],external_blocker=value['admissionReason']))
+        finished=bool(observations) and all(s['complete'] for s in observations)
+        output={'observedAt':value['observedAt'],'complete':finished,'sources':observations}
+        temporary=state.with_name(state.name+'.'+uuid4().hex+'.tmp')
+        try:
+            temporary.write_text(json.dumps({'run':args.run,'stages':watcher.stages,'last':output}));temporary.replace(state)
+        finally:temporary.unlink(missing_ok=True)
+        print(json.dumps(output),flush=True)
+        if finished or args.seconds and time.monotonic()-started>=args.seconds:return
+        time.sleep(args.interval)
 
 
 def gold(args):
@@ -263,16 +315,20 @@ def down(args):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
-    for command in ('up', 'reset', 'start', 'sql', 'metrics', 'gold', 'script', 'bench', 'stop', 'down'):
+    for command in ('up', 'reset', 'start', 'sql', 'metrics', 'status', 'watch', 'gold', 'script', 'bench', 'stop', 'down'):
         sub = commands.add_parser(command)
         sub.add_argument('--run', required=True)
         if command == 'up':
             sub.add_argument('--dump', required=True)
             sub.add_argument('--slot', type=int, default=0, choices=range(16))
-        if command in ('start', 'metrics', 'gold', 'script', 'bench'):
+        if command in ('start', 'metrics', 'status', 'watch', 'gold', 'script', 'bench'):
             sub.add_argument('--image', required=True)
         if command == 'gold':
             sub.add_argument('reference', nargs='+')
+        if command=='watch':
+            sub.add_argument('--state',required=True)
+            sub.add_argument('--interval',type=int,choices=range(5,61),default=30)
+            sub.add_argument('--seconds',type=int,default=0)
         if command == 'script':
             sub.add_argument('--engine-src')
             sub.add_argument('file')
@@ -292,7 +348,7 @@ def main():
     if args.command == 'sql':
         print(psql(args.run, args.statement))
     else:
-        {'up': up, 'reset': reset, 'start': start, 'metrics': metrics, 'gold': gold, 'script': script,
+        {'up': up, 'reset': reset, 'start': start, 'metrics': metrics, 'status':status,'watch':watch,'gold': gold, 'script': script,
          'bench': bench, 'stop': stop, 'down': down}[args.command](args)
 
 

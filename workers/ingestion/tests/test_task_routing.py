@@ -13,6 +13,20 @@ def policies(primary=None,fallbacks=None):
     result['tasks']['topo_extraction']={'primary':primary or configuration(),'fallbacks':fallbacks or []}
     return result
 
+
+class EqualPrimaryTests(unittest.TestCase):
+    def test_equal_primaries_rotate_deterministically_before_grok(self):
+        policy={'primary':configuration('gpt-6.1-sol'),'fallbacks':[
+            configuration('claude-opus-5-5',provider='anthropic'),configuration('grok-4.7',provider='xai')],
+            'primaryCount':2}
+        seen=set()
+        for work in range(50):
+            ordered=routing.ordered_choices(policy,str(work));seen.add(ordered[0]['provider'])
+            self.assertEqual(ordered[-1]['provider'],'xai')
+            self.assertEqual(ordered,routing.ordered_choices(policy,str(work)))
+        self.assertEqual(seen,{'openai','anthropic'})
+        with self.assertRaises(ValueError):routing.ordered_choices({**policy,'primaryCount':4},'work')
+
 def account(id,model='gpt-6-luna',settings=None,vision=True,**values):
     return {'id':id,'provider':'openai','access_type':'subscription','endpoint':None,'credential_file':'private','enabled':True,
       'capabilities':{'modelCatalog':{'models':[model],'entries':[{'model':model,'reasoningEfforts':['low','medium','high'],'inputModalities':['text','image']}]},

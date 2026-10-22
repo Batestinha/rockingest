@@ -228,8 +228,9 @@ def prepare(db,version):
         WHERE version_id=%s AND complete''',(version_id,)).fetchone(): return False
     packets=list(website_bundles(db,version_id) if version.get('web_recipe') else pdf_bundles(db,version_id))
     if not packets: return False
-    db.execute('''INSERT INTO interpretation_runs(version_id,recipe) VALUES(%s,%s) ON CONFLICT DO NOTHING''',
-               (version_id,RECIPE))
+    from .completion_policy import POLICY
+    db.execute('''INSERT INTO interpretation_runs(version_id,recipe,behavior_revision) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING''',
+               (version_id,RECIPE,POLICY))
     manifest=[];index=placement_index(db,version_id)
     for packet in packets:
         identifier=stable_id(version_id,RECIPE,packet['sourceKey'])

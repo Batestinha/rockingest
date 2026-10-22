@@ -10,6 +10,14 @@ from test_engine import PersistenceTests
 
 
 class InferenceCaptureTests(unittest.TestCase):
+    def test_private_usage_observer_never_writes_to_the_source_database(self):
+        seen=[]
+        with patch.object(inference_capture,'connect',side_effect=AssertionError('unexpected source mutation')):
+            with inference_capture.observe(seen.append):
+                inference_capture.event(b'{"type":"turn.completed","usage":{"input_tokens":42}}\n')
+            inference_capture.event(b'{"type":"turn.completed"}\n')
+        self.assertEqual(len(seen),1)
+
     @classmethod
     def setUpClass(cls):
         PersistenceTests.setUpClass.__func__(cls)

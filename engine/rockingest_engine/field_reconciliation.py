@@ -1,0 +1,277 @@
+"""One-field proposals and independent reviews over immutable source readings.
+
+The model accounts for every reading; Python only validates scope, preserves
+provenance, and projects accepted claims. No value equality rule resolves a fact.
+"""
+import copy
+import json
+
+import jsonschema
+from psycopg.types.json import Jsonb
+
+from . import blobs, knowledge as k, interpretation_evidence as evidence
+from .db import add_unit, audit, canonical, digest, stable_id
+from .semantics import obj, STRING
+
+PROTOCOL = 'native-field-reconciliation-v1'
+OUTCOMES = ['equivalent','qualified','corrected','conflict','identity_review','evidence_required']
+READING = obj({'id':STRING, 'disposition':{'type':'string','enum':[
+    'retained','replaced','unsupported','identity_review','needs_evidence']},
+    'claimIds':k.STRINGS, 'reason':STRING})
+PROPOSAL = obj({'inputDigest':STRING, 'outcome':{'type':'string','enum':OUTCOMES},
+    'readings':{'type':'array','items':READING}, 'claims':{'type':'array','items':k.CLAIM},
+    'contextRequests':k.STRINGS, 'reason':STRING})
+# Retained claims allow fields introduced after their creation to be absent.
+# Native strict output requires every property, including nullable properties.
+PROPOSAL_OUTPUT=copy.deepcopy(PROPOSAL)
+PROPOSAL_OUTPUT['properties']['claims']['items']=copy.deepcopy(k.GRAPH_OUTPUT_SCHEMA['properties']['claims']['items'])
+REVIEW = obj({'inputDigest':STRING,'proposalDigest':STRING,'checks':{'type':'array','items':k.CHECK}})
+
+
+def is_packet(packet):
+    return packet.get('reconciliation',{}).get('protocol') == PROTOCOL
+
+
+def reading(db,item,cache):
+    from .interpretation_publish import projected_identities, protected_sql
+    key=(str(item['interpretation_id']),str(item['publication_revision_id']))
+    if key not in cache:
+        row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(key[0],)).fetchone()
+        packet=json.loads(blobs.read(row['evidence_blob']))
+        revision=db.execute('SELECT graph_blob FROM interpretation_revisions WHERE id=%s',(key[1],)).fetchone()
+        graph=json.loads(blobs.read(revision['graph_blob']))
+        cache[key]=(row,packet,graph,projected_identities(row,graph,packet))
+    row,packet,graph,projections=cache[key]
+    claim=next((c for c in graph['claims'] if 'claim:'+c['id']==item['target']),None)
+    if not claim: raise ValueError('reconciliation_claim_provenance_missing')
+    entities={e['id']:e for e in graph['entities']}; selected={}
+    def collect(ref):
+        if not ref or ref in selected:return
+        entity=copy.deepcopy(entities[ref]);selected[ref]=entity
+        entity['existingKey']=projections[ref]['key']
+        entity['definitionEvidence']=k.definition_evidence(entity,packet)
+        collect(entity['parentId'])
+    collect(claim['subjectId']);collect(claim.get('targetId'))
+    features={f['id']:f for f in graph['features']}; kept={}
+    def feature(ref):
+        if not ref or ref in kept:return
+        kept[ref]=copy.deepcopy(features[ref])
+        for related in kept[ref]['relatedFeatures']:feature(related)
+        for subject in kept[ref]['subjectIds']:collect(subject)
+    feature(claim.get('featureId'))
+    for entity in list(selected.values()):
+        for item_feature in k.anonymous_identity_features(entity,graph,packet):feature(item_feature['id'])
+    refs=set(claim['evidence'])
+    for entity in selected.values():refs.update(entity['evidence']);refs.update(k.definition_evidence(entity,packet))
+    for item_feature in kept.values():refs.add(item_feature['anchorId'])
+    anchors={a['id']:a for a in packet['anchors']}
+    protected=bool(db.execute(f'SELECT ({protected_sql()}) AS protected FROM facts f WHERE id=%s',
+                             (item['id'],)).fetchone()['protected'])
+    content={'sourceKey':row['source_key'],'subjectKey':item['subject_key'],'field':item['field'],
+             'claim':claim,'entities':list(selected.values()),'features':list(kept.values()),
+             'anchors':[anchors[ref] for ref in sorted(refs)],'protected':protected}
+    identity=digest(content)
+    snapshot={'factId':str(item['id']),'factSha256':item['fact_sha256'],
+              'dependencySha256':item['dependency_sha256'],'interpretationId':str(row['id']),
+              'revisionId':str(item['publication_revision_id']),'target':item['target'],
+              'readingId':identity,'protected':protected,'evidenceBlob':row['evidence_blob']}
+    return {'id':identity,'value':item['value'],**content},snapshot,packet
+
+
+def signature(readings):
+    return digest(sorted({r['id'] for r in readings}))
+
+
+def packet_for(db,version_id,subject,field,records):
+    """Read-only builder also used to freeze actual reconciliation bench inputs."""
+    readings=sorted({r[0]['id']:r[0] for r in records}.values(),key=lambda r:r['id'])
+    sha=signature(readings);targets={};contexts={};subjects={};features={};renamed=[]
+    for index,record in enumerate(readings):
+        prefix=f'r{index}:';record=copy.deepcopy(record)
+        for entity in record['entities']:
+            entity['id']=prefix+entity['id']
+            if entity['parentId']:entity['parentId']=prefix+entity['parentId']
+            subjects[entity['id']]=entity
+        for feature in record['features']:
+            feature['id']=prefix+feature['id']
+            feature['subjectIds']=[prefix+ref for ref in feature['subjectIds']]
+            feature['relatedFeatures']=[prefix+ref for ref in feature['relatedFeatures']]
+            features[feature['id']]=feature
+        claim=record['claim'];claim['id']=prefix+claim['id'];claim['subjectId']=prefix+claim['subjectId']
+        if claim.get('targetId'):claim['targetId']=prefix+claim['targetId']
+        if claim.get('featureId'):claim['featureId']=prefix+claim['featureId']
+        for anchor in record.pop('anchors'):targets[anchor['id']]=anchor
+        record.pop('entities');record.pop('features');renamed.append(record)
+    for _,_,original in records:
+        contexts.update({a['id']:a for a in original['anchors'] if a['id'] not in targets})
+    packet=evidence.bundle('reconcile:'+sha,list(targets.values()),[],title='Compare source readings',path=[],
+                           role='source_reconciliation',language='original',order=0)
+    from .interpretation import compact_identity,IDENTITY_CITATION_POLICY
+    keys=sorted({e['existingKey'] for e in subjects.values()})
+    packet['identities']=[compact_identity(e) for e in db.execute('''SELECT key,kind,name,
+        source_label AS label,parent_key,citation FROM entities WHERE version_id=%s AND key=ANY(%s)''',
+        (version_id,keys)).fetchall()]
+    packet['identityCitationPolicy']=IDENTITY_CITATION_POLICY
+    for name,key in (('sourceIdentities','sourceSubjectId'),('sourceObservations','observationId')):
+        packet[name]=list({item[key]:item for _,_,source in records for item in source.get(name,[])}.values())
+    packet['reconciliation']={'protocol':PROTOCOL,'inputDigest':sha,'subjectKey':subject,'field':field,
+        'readings':renamed,'subjects':list(subjects.values()),'features':list(features.values()),
+        'availableContext':[{'id':a['id'],'kind':a['kind'],'pageId':a['pageId']} for a in contexts.values()],
+        'contextSources':sorted({snapshot['evidenceBlob'] for _,snapshot,_ in records})}
+    return packet
+
+
+def prepare(db,version_id):
+    from .interpretation_reconcile import candidates
+    from .interpretation_publish import protected_sql
+    db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE',(version_id,))
+    created=False;cache={}
+    for subject,field,items in candidates(db,version_id):
+        records=[reading(db,item,cache) for item in items]
+        readings=list({r[0]['id']:r[0] for r in records}.values());readings.sort(key=lambda r:r['id'])
+        sha=signature(readings)
+        prior=db.execute('''SELECT * FROM interpretation_reconciliations WHERE version_id=%s
+            AND protocol=%s AND (input_sha256=%s OR output_sha256=%s)''',
+            (version_id,PROTOCOL,sha,sha)).fetchone()
+        if prior and prior['status']!='superseded':
+            # Equivalent republished IDs reuse the checked disposition, not another model call.
+            if prior['status']=='resolved' and prior['input_sha256']==sha:
+                outputs=db.execute('''SELECT id FROM facts WHERE id=ANY(%s::uuid[])
+                    AND ready AND NOT superseded AND NOT removed''',(prior['output_fact_ids'],)).fetchall()
+                if outputs:
+                    db.execute(f'''UPDATE facts f SET superseded=true,ready=false
+                        WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})''',([str(i['id']) for i in items],))
+                else:
+                    db.execute("""UPDATE interpretation_units SET state='blocked',completed_at=NULL,
+                        technical_blocker='reconciliation_output_unavailable',blocked_at=now() WHERE id=%s""",
+                        (prior['interpretation_id'],))
+                    created=True
+            continue
+        packet=packet_for(db,version_id,subject,field,records)
+        source_key='reconcile:'+sha;identifier=stable_id(version_id,PROTOCOL,sha)
+        page_ids=evidence.placements(db,version_id,packet['anchors'])
+        db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+            SELECT %s,%s,%s,%s,%s,coalesce(max(ordinal),0)+1 FROM interpretation_units WHERE version_id=%s
+            ON CONFLICT(id) DO UPDATE SET evidence_blob=excluded.evidence_blob,page_ids=excluded.page_ids,
+                state='pending',revision_id=NULL,completed_at=NULL,technical_blocker=NULL,blocked_at=NULL''',
+            (identifier,version_id,source_key,blobs.put(canonical(packet)),Jsonb(page_ids),version_id))
+        for anchor in packet['anchors']:
+            db.execute('INSERT INTO evidence_anchors VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',
+                (anchor['id'],identifier,anchor['pageId'],digest(anchor),anchor['kind'],Jsonb(anchor)))
+        ids=sorted(str(i['id']) for i in items)
+        db.execute('''INSERT INTO interpretation_reconciliations(interpretation_id,version_id,subject_key,field,
+            input_sha256,input_fact_ids,protocol,input_snapshot) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT(interpretation_id) DO UPDATE SET input_fact_ids=excluded.input_fact_ids,
+                input_snapshot=excluded.input_snapshot,status='pending',active_proposal_id=NULL,
+                generation=interpretation_reconciliations.generation+1''',
+            (identifier,version_id,subject,field,sha,Jsonb(ids),PROTOCOL,Jsonb([r[1] for r in records])))
+        db.execute(f'UPDATE facts f SET ready=false WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})',(ids,))
+        created=True
+    return created
+
+
+def queue(db,row,kind,packet,**extra):
+    comparison=db.execute('SELECT generation,active_proposal_id FROM interpretation_reconciliations WHERE interpretation_id=%s',
+                          (row['id'],)).fetchone()
+    data={'recipe':k.RECIPE,'reconciliationProtocol':PROTOCOL,'interpretationId':str(row['id']),
+          'rootId':str(row['id']),'evidenceBlob':blobs.put(canonical(packet)),
+          'revisionId':str(row['revision_id']) if row.get('revision_id') else None,'lane':'recovery',
+          'generation':comparison['generation'],
+          'proposalId':str(comparison['active_proposal_id']) if comparison['active_proposal_id'] else None,**extra}
+    identifier=add_unit(db,row['version_id'],kind,PROTOCOL+':'+digest(data),data)
+    state='verifying' if kind=='review_interpretation' else 'repairing' if kind!='understand' else 'interpreting'
+    db.execute('''UPDATE interpretation_units SET state=%s,activated_at=coalesce(activated_at,now()),
+        completed_at=NULL,technical_blocker=NULL,blocked_at=NULL WHERE id=%s''',(state,row['id']))
+    return identifier
+
+
+def proposal_graph(value,packet):
+    context=packet['reconciliation'];jsonschema.validate(value,PROPOSAL)
+    if value['inputDigest']!=context['inputDigest']:raise ValueError('reconciliation_input_mismatch')
+    wanted={r['id'] for r in context['readings']};given=[r['id'] for r in value['readings']]
+    if set(given)!=wanted or len(given)!=len(wanted):raise ValueError('reconciliation_readings_incomplete')
+    claims=value['claims'];ids=[c['id'] for c in claims]
+    if len(set(ids))!=len(ids):raise ValueError('reconciliation_duplicate_claim')
+    if value['outcome'] in ('identity_review','evidence_required'):
+        if claims:raise ValueError('reconciliation_dependent_work_has_claims')
+    elif not claims:raise ValueError('reconciliation_empty_resolution')
+    if value['outcome']=='conflict' and not all(c['uncertain'] for c in claims):
+        raise ValueError('reconciliation_conflict_not_explicit')
+    for item in value['readings']:
+        if not item['reason'].strip() or not set(item['claimIds'])<=set(ids):
+            raise ValueError('reconciliation_disposition_invalid')
+        if item['disposition'] in ('retained','replaced') and not item['claimIds']:
+            raise ValueError('reconciliation_disposition_missing_claim')
+    for claim in claims:
+        if claim['field']!=context['field'] or claim['targetId'] is not None:
+            raise ValueError('reconciliation_field_scope_escape')
+    subjects={e['id']:e for e in context['subjects']};features={f['id']:f for f in context['features']}
+    chosen={};kept={}
+    def entity(ref):
+        if not ref or ref in chosen:return
+        if ref not in subjects:raise ValueError('reconciliation_unknown_subject')
+        chosen[ref]=copy.deepcopy(subjects[ref]);entity(chosen[ref]['parentId'])
+    def feature(ref):
+        if not ref or ref in kept:return
+        if ref not in features:raise ValueError('reconciliation_unknown_feature')
+        kept[ref]=copy.deepcopy(features[ref])
+        for subject in kept[ref]['subjectIds']:entity(subject)
+        for related in kept[ref]['relatedFeatures']:feature(related)
+    for claim in claims:
+        entity(claim['subjectId']);feature(claim['featureId'])
+        if chosen[claim['subjectId']]['existingKey']!=context['subjectKey']:
+            raise ValueError('reconciliation_subject_scope_escape')
+    # Identity geometry stays evidence, never an extra published field.
+    for item in context['features']:
+        if any(ref in chosen and not chosen[ref]['name'] and not chosen[ref]['label'] for ref in item['subjectIds']):feature(item['id'])
+    # Readings have separate local IDs for the same already projected identity.
+    # Joining those references is bookkeeping, not a new identity decision. Keep
+    # every original citation and the immutable reading payloads for review.
+    representatives={};aliases={}
+    for ref,item in sorted(chosen.items()):
+        key=item.get('existingKey') or ref
+        aliases[ref]=representatives.setdefault(key,ref)
+    identities={};known={item['key']:item for item in packet.get('identities',[])}
+    for ref,item in sorted(chosen.items()):
+        identifier=aliases[ref];parent=aliases.get(item['parentId'],item['parentId'])
+        if identifier not in identities:
+            identities[identifier]={**item,'id':identifier,'parentId':parent}
+        current=identities[identifier]
+        if current['kind']!=item['kind']:
+            raise ValueError('reconciliation_identity_context_conflict')
+        if current['parentId']!=parent:
+            # Older source graphs may place the same known ancestor differently.
+            # Use the existing display binding for this read-only field closure;
+            # all competing parents remain in the readings. This path publishes
+            # no identity or parent facts and cannot change that binding.
+            current['parentId']=representatives.get(known.get(item['existingKey'],{}).get('parent_key'))
+        for key in ('evidence','definitionEvidence'):
+            current[key]=sorted(set(current.get(key,[]))|set(item.get(key,[])))
+    projected=copy.deepcopy(claims)
+    for claim in projected:claim['subjectId']=aliases[claim['subjectId']]
+    for item in kept.values():item['subjectIds']=sorted({aliases[ref] for ref in item['subjectIds']})
+    graph={'entities':list(identities.values()),'claims':projected,'features':list(kept.values()),
+           'coverage':[{'anchorId':anchor,'classification':'represented',
+             'claimIds':[c['id'] for c in claims if anchor in c['evidence']],
+             'featureIds':[f['id'] for f in kept.values() if f['anchorId']==anchor],
+             'reason':'Coverage of the compared field; original interpretations retain whole-source coverage.'}
+             for anchor in packet['targets']] if claims else []}
+    if claims and k.validate(graph,packet):raise ValueError('reconciliation_graph_invalid')
+    requested=set(value['contextRequests'])
+    if not requested<=set(a['id'] for a in context['availableContext']):
+        raise ValueError('reconciliation_unknown_context')
+    if (value['outcome']=='evidence_required') != bool(requested):
+        raise ValueError('reconciliation_context_request_invalid')
+    return graph
+
+
+def dependencies(value,graph,packet):
+    result=k.dependencies(graph,packet) if graph['claims'] else {}
+    context=packet['reconciliation'];claims={c['id']:c for c in value['claims']}
+    bindings={r['id']:r for r in value['readings']}
+    for reading in context['readings']:
+        binding=bindings[reading['id']]
+        result['reading:'+reading['id']]=digest({'reading':reading,'disposition':binding,
+            'claims':[claims[c] for c in binding['claimIds']]})
+    result['decision']=digest(value)
+    return result

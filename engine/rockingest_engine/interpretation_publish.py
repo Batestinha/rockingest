@@ -303,6 +303,8 @@ def verification_closure(graph,packet,accepted):
 
 def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     version_id=row['version_id'];index=k.index_graph(graph)
+    from .field_reconciliation import is_packet
+    field_scope=packet['reconciliation']['field'] if is_packet(packet) else None
     # A budget-settled root publishes unaccepted records as uncertain, with the
     # open review finding as the note; only structural defects still block.
     from .interpretation_budget import settled_notes
@@ -366,6 +368,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     for ref,item in entities.items():
         if not entity_accepted(ref): continue
         previous=db.execute('SELECT * FROM entities WHERE key=%s FOR UPDATE',(item['key'],)).fetchone()
+        if field_scope and not previous:raise ValueError('reconciliation_identity_not_registered')
         if previous and str(previous['version_id'])!=str(version_id):
             raise ValueError('interpretation_identity_version_mismatch')
         db.execute('''INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
@@ -373,7 +376,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             (item['key'],version_id,item['kind'],item['name'],item['label'],item['parent_key'],Jsonb(item['path']),Jsonb(item['citation'])))
         fields={'kind':item['kind'],'name':item['name'],'source_label':item['label'],
                 'parent_key':item['parent_key'],'identity_path':item['path'],'citation':item['citation']}
-        if previous and any(previous[key]!=value for key,value in fields.items()) and owns_identity_projection(
+        if not field_scope and previous and any(previous[key]!=value for key,value in fields.items()) and owns_identity_projection(
                 db,row,item['key'],publishable('entity:'+ref)):
             # This table is the current candidate display/retrieval index.
             # Immutable revisions and exact fact/approval payloads retain the
@@ -392,6 +395,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
 
     def emit(target,subject,field,value,refs,*,feature=None,uncertain=False,note='',existing_observation=None):
         nonlocal count
+        if field_scope and field!=field_scope:return
         if not refs: return
         if target in disputed:
             uncertain=True;note=' '.join(n for n in (note,disputed[target]) if n)
@@ -470,7 +474,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         emit(target,entities[item['subjectId']],field,value,item['evidence'],feature=index['features'].get(item['featureId']),
              uncertain=item['uncertain'],note=item['note'],existing_observation=item.get('existingObservationId'))
     current_features=[]
-    for item in graph['features']:
+    for item in ([] if field_scope else graph['features']):
         target='feature:'+item['id']
         if not feature_accepted(item['id']): continue
         anchor=anchors[item['anchorId']];identifier=stable_id(row['id'],item['id'],deps[target])
@@ -505,7 +509,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             db.execute(f'UPDATE facts f SET superseded=true,ready=false WHERE id=%s AND NOT ({protected_sql()})',(saved['id'],))
     db.execute('''UPDATE topo_features SET superseded=true,ready=false WHERE interpretation_id=%s
         AND NOT(id=ANY(%s::uuid[])) AND NOT superseded''',(row['id'],current_features))
-    refresh_parent_projections(db,version_id,[item['key'] for item in entities.values()])
+    if not field_scope:refresh_parent_projections(db,version_id,[item['key'] for item in entities.values()])
     audit(db,None,'interpretation.projection_updated',row['id'],
           {'recipe':PUBLICATION_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
            'readinessPolicy':READINESS_POLICY,'evidenceSha256':row['evidence_blob'],

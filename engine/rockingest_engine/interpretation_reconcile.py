@@ -16,7 +16,8 @@ SCALAR_FIELDS=('grade','latitude','longitude','height','elevation','bolts','open
 
 
 def candidates(db,version_id):
-    rows=db.execute('''SELECT f.*,p.interpretation_id,p.target FROM facts f
+    rows=db.execute('''SELECT f.*,p.interpretation_id,p.target,p.revision_id AS publication_revision_id,
+        p.dependency_sha256 FROM facts f
         JOIN interpretation_publications p ON p.fact_id=f.id
         WHERE f.version_id=%s AND f.ready AND NOT f.superseded AND NOT f.removed
         AND f.field=ANY(%s) ORDER BY f.subject_key,f.field,f.id''',(version_id,list(SCALAR_FIELDS))).fetchall()
@@ -29,6 +30,10 @@ def candidates(db,version_id):
 
 def prepare(db,version_id):
     """Called after all currently inventoried source work has completed."""
+    from .completion_policy import enabled
+    if enabled(db,version_id):
+        from .field_reconciliation import prepare as prepare_fields
+        return prepare_fields(db,version_id)
     created=False
     for subject,field,items in candidates(db,version_id):
         ids=sorted(str(r['id']) for r in items);signature=digest(ids)

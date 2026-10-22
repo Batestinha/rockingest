@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import contextvars
 import dataclasses
+import fcntl
 import hashlib
 import json
 import mimetypes
@@ -23,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from contextlib import contextmanager
 from datetime import datetime,timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -52,7 +54,7 @@ class AgentError(RuntimeError):
 
 WAITING_CODES={'agent_auth_unavailable','agent_provider_unavailable','agent_subscription_unavailable','agent_model_unavailable',
     'agent_connection_disabled','agent_workspace_paused','agent_assignment_unavailable',
-    'subscription_rate_limited','agent_test_waiting','agent_account_cooldown','agent_account_busy',
+    'subscription_rate_limited','agent_test_waiting','agent_account_cooldown','agent_account_busy','agent_credential_busy',
     *agent_readiness.AUTH_ERRORS}
 
 
@@ -92,6 +94,8 @@ def subscription_failure(stdout: str, stderr: str) -> AgentError:
     # Native clients can put their structured error on stdout and a generic
     # exit message on stderr. Retain only a fixed code, never either stream.
     text=(stdout+'\n'+stderr).casefold()
+    if any(code in text for code in ('invalid_json_schema','invalid schema for response_format','invalid schema for response format')):
+        return AgentError('agent_output_schema_invalid',retryable=False)
     if re.search(r'model.{0,200}(?:not supported|unsupported|not available|not found|does not exist)',text) or any(
         code in text for code in ('model_not_found','model_not_supported')):
         return AgentError('agent_model_unavailable',retryable=True)
@@ -533,7 +537,64 @@ def gemini_read_policy_pattern(root: Path) -> str:
     return r'^(?=[\s\S]*'+filename+r')\{\s*'+pair+r'(?:\s*,\s*'+pair+r'){0,2}\s*\}$'
 
 
+@contextmanager
+def credential_lock(target, purpose, timeout=5):
+    """Cross-container lease beside the commissioned cache; contains no secrets."""
+    target=Path(target)
+    descriptor=os.open(target.with_name('.'+purpose+'.lock'),os.O_RDONLY|os.O_CREAT|os.O_NOFOLLOW,0o400)
+    try:
+        info=os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or stat.S_IMODE(info.st_mode)!=0o400:
+            raise AgentError('agent_credential_permissions')
+        deadline=time.monotonic()+timeout
+        while True:
+            try:fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+            except BlockingIOError:
+                if time.monotonic()>=deadline:
+                    raise AgentError('agent_credential_busy',retryable=True,retry_after_seconds=5) from None
+                time.sleep(.05)
+        yield
+    finally:os.close(descriptor)
+
+
+def synchronize_subscription_cache(connection, credential, cache_file):
+    """Keep rotations even after failed inference; never overwrite a newer login."""
+    provider=connection['provider'];target=Path(connection['credential_file'])
+    refreshed=cache_file.read_bytes()
+    if refreshed==canonical(credential):return
+    value=strict_json(refreshed.decode())
+    if not isinstance(value,dict):raise AgentError('agent_credential_invalid')
+    if provider=='anthropic' and 'accountUuid' in credential and 'accountUuid' not in value:
+        value['accountUuid']=credential['accountUuid']
+    account=credential_account(provider,credential)
+    if account!=credential_account(provider,value):raise AgentError('agent_credential_account_changed')
+    if not account:return
+    with credential_lock(target,'credential-write'):
+        if load_credential(str(target))!=credential:return
+        temporary=target.with_name(target.name+'.'+str(uuid4())+'.tmp')
+        try:
+            fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+            with os.fdopen(fd,'wb') as stream:
+                stream.write(canonical(value));stream.flush();os.fsync(stream.fileno())
+            os.replace(temporary,target)
+            directory_fd=os.open(target.parent,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(directory_fd)
+            finally:os.close(directory_fd)
+        finally:temporary.unlink(missing_ok=True)
+
+
 def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
+                 openai_executor: Callable[..., str] | None) -> tuple[str, dict[str, Any]]:
+    if connection['provider']=='openai':
+        return _subscription(connection,model,request,openai_executor)
+    # Official clients rotate opaque refresh tokens. Two disposable homes may
+    # not refresh the same generation concurrently. Other accounts can proceed.
+    load_credential(connection['credential_file'])
+    with credential_lock(connection['credential_file'],'subscription'):
+        return _subscription(connection,model,request,openai_executor)
+
+
+def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                  openai_executor: Callable[..., str] | None) -> tuple[str, dict[str, Any]]:
     from .codex_environment import (codex_child_process_config, codex_popen_kwargs,
         disposable_codex_directory, prepare_codex_workspace, require_child_uid_reaped)
@@ -694,37 +755,6 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                 reported_models=result.get('stats',{}).get('models',{})
                 if isinstance(reported_models,dict) and reported_models and any(key!=model for key in reported_models):
                     raise AgentError('agent_model_substituted')
-            # Refresh only this connection's cache. Never synchronize a different account.
-            refreshed = cache_file.read_bytes()
-            target = Path(connection["credential_file"])
-            if refreshed != canonical(credential):
-                refreshed_value=strict_json(refreshed.decode())
-                if not isinstance(refreshed_value, dict):
-                    raise AgentError("agent_credential_invalid")
-                if provider=='anthropic' and 'accountUuid' in credential and 'accountUuid' not in refreshed_value:
-                    # The client rewrites only its own tokens; keep the
-                    # commissioned account UUID recorded at sign-in.
-                    refreshed_value['accountUuid']=credential['accountUuid']
-                    refreshed=canonical(refreshed_value)
-                original_account=credential_account(provider,credential)
-                refreshed_account=credential_account(provider,refreshed_value)
-                if original_account!=refreshed_account:
-                    raise AgentError('agent_credential_account_changed')
-                # If the SDK does not report a stable account identifier, retain
-                # the commissioned cache instead of replacing account identity.
-                if not original_account:return text,result.get('usage',{})
-                temp = target.with_name(target.name + "." + str(uuid4()) + ".tmp")
-                fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(refreshed)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(temp, target)
-                directory_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
             return text, result.get("usage", {})
         except subprocess.TimeoutExpired:
             raise AgentError("agent_timeout", retryable=True) from None
@@ -736,6 +766,7 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                     pass
                 process.wait(timeout=10)
             require_child_uid_reaped(child)
+            if process:synchronize_subscription_cache(connection,credential,cache_file)
 
 
 def reported_usage(raw: Any) -> dict[str, int]:
@@ -744,7 +775,8 @@ def reported_usage(raw: Any) -> dict[str, int]:
     if not isinstance(raw,dict):return {}
     names={'input_tokens','output_tokens','prompt_tokens','completion_tokens','total_tokens',
            'promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount',
-           'cachedContentTokenCount','cache_creation_input_tokens','cache_read_input_tokens'}
+           'cachedContentTokenCount','cache_creation_input_tokens','cache_read_input_tokens',
+           'cached_input_tokens','reasoning_output_tokens'}
     return {key:value for key,value in raw.items() if key in names and type(value)==int and 0<=value<=10**12}
 
 

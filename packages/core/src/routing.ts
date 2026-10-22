@@ -19,8 +19,12 @@ export const ExactConfigurationSchema=z.object({provider:AgentProviderSchema,mod
   if(value.provider==='compatible'&&!value.endpoint)ctx.addIssue({code:'custom',message:'A compatible model requires its endpoint.'});
 });
 export type ExactConfiguration=z.infer<typeof ExactConfigurationSchema>;
-export const TaskPolicySchema=z.object({primary:ExactConfigurationSchema.nullable(),fallbacks:z.array(ExactConfigurationSchema).max(11)}).strict()
-  .superRefine((value,ctx)=>{if(!value.primary&&value.fallbacks.length)ctx.addIssue({code:'custom',message:'Choose a primary configuration before adding fallbacks.'});});
+export const TaskPolicySchema=z.object({primary:ExactConfigurationSchema.nullable(),fallbacks:z.array(ExactConfigurationSchema).max(11),
+  primaryCount:z.number().int().min(1).max(12).optional()}).strict()
+  .superRefine((value,ctx)=>{
+    if(!value.primary&&value.fallbacks.length)ctx.addIssue({code:'custom',message:'Choose a primary configuration before adding fallbacks.'});
+    if((value.primaryCount??1)>1+value.fallbacks.length)ctx.addIssue({code:'custom',message:'Primary count exceeds configured models.'});
+  });
 export const TaskRoutingSchema=z.object({version:z.literal(3),preferredAccountId:z.string().uuid().nullable(),tasks:z.object({
   topo_extraction:TaskPolicySchema,topo_verification:TaskPolicySchema,runtime_review:TaskPolicySchema,candidate_review:TaskPolicySchema,
   fact_correction:TaskPolicySchema,parser_repair:TaskPolicySchema,targeted_repair:TaskPolicySchema}).strict()}).strict();

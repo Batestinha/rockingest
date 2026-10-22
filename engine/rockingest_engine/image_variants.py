@@ -205,6 +205,84 @@ def snapshot(row):
             'revisionId': str(row['revision_id']) if row.get('revision_id') else None}
 
 
+def _pair_roots(pair):
+    return [str(pair['primary']['id']), *([str(pair['peer']['id'])] if pair['peer'] else [])]
+
+
+def _open_review(db, version_id, root_id):
+    return db.execute("""SELECT 1 FROM units WHERE version_id=%s AND input->>'rootId'=%s
+        AND receipt IS NULL LIMIT 1""", (version_id, str(root_id))).fetchone()
+
+
+def _pages_already_read(db, version_id, row):
+    """Every page already belongs to some other finished root."""
+    pages = [str(page) for page in (row['page_ids'] or [])]
+    if not pages:
+        return False
+    for page in pages:
+        if not db.execute("""SELECT 1 FROM interpretation_units c
+            WHERE c.version_id=%s AND c.state='complete' AND c.id<>%s
+            AND c.page_ids @> %s::jsonb LIMIT 1""",
+                          (version_id, row['id'], Jsonb([page]))).fetchone():
+            return False
+    return True
+
+
+def _clear_waiting_candidates(db, row):
+    """A settled comparison no longer leaves this packet waiting for one."""
+    packet = json.loads(blobs.read(row['evidence_blob']))
+    image = primary_anchor(packet)
+    if not image or not image.get(CANDIDATES):
+        return
+    _store_packet(db, row, _replace_anchor(packet, {**image, CANDIDATES: []}), list(row['page_ids'] or []))
+
+
+def _release_root(db, version_id, row, candidates, decided):
+    current = db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE', (row['id'],)).fetchone()
+    if not current or current['state'] != 'verifying' or current.get('revision_id'):
+        return
+    if _open_review(db, version_id, current['id']):
+        return
+    root_id = str(current['id'])
+    fingerprints = sorted({pair['fingerprint'] for pair in candidates
+                           if root_id in _pair_roots(pair)})
+    settled = bool(fingerprints) and all(fingerprint in decided for fingerprint in fingerprints)
+    # An unfinished comparison stays on the packet until it can run. A settled
+    # one must not keep the owner looking as if a review were still open.
+    if settled or not fingerprints:
+        _clear_waiting_candidates(db, current)
+    new_state = 'pending' if protected(db, version_id, [root_id]) or not _pages_already_read(
+        db, version_id, current) else 'excluded'
+    updated = db.execute("""UPDATE interpretation_units SET state=%s,completed_at=NULL
+        WHERE id=%s AND state='verifying' AND revision_id IS NULL RETURNING id""",
+                         (new_state, current['id'])).fetchone()
+    if not updated:
+        return
+    audit(db, None, 'website.image_variant_owner_released', version_id, {
+        'policy': POLICY, 'fingerprints': fingerprints, 'rootId': root_id, 'state': new_state,
+        'reason': 'decided_comparison_has_no_open_review' if settled else 'verification_has_no_open_review',
+        'sourceValuesAuthored': False, 'nativeChecksAuthored': False})
+
+
+def _release_idle_verifications(db, version_id, candidates, decided, pending_fingerprints, occupied):
+    """A root is done or still to do. Verifying means a review is open."""
+    owed = set()
+    for pair in candidates:
+        if pair['fingerprint'] in pending_fingerprints or pair['fingerprint'] not in decided:
+            owed.update(_pair_roots(pair))
+    rows = db.execute("""SELECT * FROM interpretation_units
+        WHERE version_id=%s AND state='verifying' AND revision_id IS NULL
+        ORDER BY ordinal,id FOR UPDATE""", (version_id,)).fetchall()
+    for row in rows:
+        root_id = str(row['id'])
+        if root_id in occupied or _open_review(db, version_id, root_id):
+            continue
+        # Still owed a comparison, and this pass is allowed to queue it.
+        if root_id in owed and not protected(db, version_id, [root_id]):
+            continue
+        _release_root(db, version_id, row, candidates, decided)
+
+
 def refresh(db, version_id, *, maximum=2):
     """Bounded automatic adoption, with native comparison before exclusion."""
     from . import interpretation as engine, knowledge as k
@@ -220,12 +298,15 @@ def refresh(db, version_id, *, maximum=2):
     occupied = {root for r in pending_work
                 for root in r['input'].get('imageVariantRoots', [r['input']['rootId']])}
     budget = max(0, maximum - len(pending_work))
-    if not budget:
-        return 0
-    scheduled = 0
     candidates = sorted(pairs(db, version_id), key=lambda pair: (
         pair['primary']['state'] == 'complete' and
         (not pair['peer'] or pair['peer']['state'] == 'complete'), pair['primary']['ordinal']))
+    # Release even when the comparison budget is already full. A decided
+    # fingerprint will not consume a slot, and it must not wait on one.
+    _release_idle_verifications(db, version_id, candidates, decided, pending, occupied)
+    if not budget:
+        return 0
+    scheduled = 0
     for pair in candidates:
         if scheduled >= budget:
             break

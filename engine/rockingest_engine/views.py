@@ -87,7 +87,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         if processing_details:progress['website']={**book,'document':None}
     if interpretation:
         from .interpretation_views import progress as interpretation_progress
-        current=interpretation_progress(db,version['id'])
+        current=interpretation_progress(db,version['id'],schema_version=3 if interpretation=='v3' else 2)
         if current is not None: progress['interpretation']=current
     if processing_details:
         from .processing import details
@@ -370,7 +370,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
             if group is None:continue
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     from .interpretation_views import workspace as interpretation_workspace
-    understanding=interpretation_workspace(db,version['id']) if interpretation else None
+    understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2) if interpretation else None
     return {**({'interpretation':understanding} if understanding else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
             'runId': str(version['id']), 'factVisibility':source['fact_visibility'], **({'guidebook':book} if guidebook and book else {}),
             'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in fact_rows(db,version['id'])]),

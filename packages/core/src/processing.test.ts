@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {AgentCatalogEntrySchema,AgentConnectionCapabilitiesSchema} from './processing.js';
+import {AgentCatalogEntrySchema,AgentConnectionCapabilitiesSchema,InterpretationProgressSchema} from './processing.js';
 import {nativeControls,nativeSettingsError} from './nativeReasoning.js';
+test('progress v3 distinguishes checked stages and requires its completion contract while v2 stays compatible',()=>{
+  const old={schemaVersion:2,units:{total:1,started:1,complete:1},findings:{open:0,resolved:0},independentReviews:1,
+    corrections:0,providerCalls:{paid:2,reused:0,invalidFormat:0},firstPass:{total:1,accepted:1},activeSeconds:20,readyFeatures:0};
+  assert.equal(InterpretationProgressSchema.parse(old).schemaVersion,2);
+  assert.equal(InterpretationProgressSchema.safeParse({...old,schemaVersion:3}).success,false);
+  const stage={required:1,verified:0,outstanding:1,blocked:1,sourceConflicts:0,superseded:0,startedAt:null,lastProgressAt:null};
+  const fresh={...old,schemaVersion:3,stages:{interpretation:{...stage,verified:1,outstanding:0,blocked:0},reconciliation:stage},
+    completion:{complete:false,discoveryClosed:true,outstandingWork:0,receipt:null,completedAt:null},
+    semanticProgress:{lastAdvancedAt:null,newlyVerified60:1,regressions60:0,resolvedFindings60:0},
+    providerProgress:{lastSuccessAt:null,lastFailureAt:null,running:0,succeeded60:0,failed60:0,errors60:{}},waitReason:null,wallSeconds:40};
+  assert.equal(InterpretationProgressSchema.parse(fresh).schemaVersion,3);
+});
 test('provider catalog values are native strings, including newly introduced efforts',()=>{
   const entry=AgentCatalogEntrySchema.parse({model:'future-model',displayName:'Future',reasoningEfforts:['instant','ultra_2']});
   assert.deepEqual(nativeControls('openai','future-model','subscription',{modelCatalog:{entries:[entry]}})[0]?.options,['instant','ultra_2']);

@@ -11,6 +11,15 @@ from . import blobs
 from .db import canonical, connect
 
 _attempt = ContextVar('rockingest_inference_attempt', default=None)
+_observer = ContextVar('rockingest_inference_observer', default=None)
+
+
+@contextmanager
+def observe(callback):
+    """Private benchmark usage capture without writing to its source database."""
+    token=_observer.set(callback)
+    try:yield
+    finally:_observer.reset(token)
 
 
 @contextmanager
@@ -24,6 +33,8 @@ def capture(attempt_id):
 
 def event(data):
     attempt_id = _attempt.get()
+    observer=_observer.get()
+    if observer and data:observer(data)
     if not attempt_id or not data:
         return
     blob = blobs.put(data if isinstance(data, bytes) else data.encode())

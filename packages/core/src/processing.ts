@@ -120,7 +120,7 @@ export const TopoGeometrySchema=z.object({type:z.enum(['point','box','polyline',
   points:z.array(z.object({x:z.number().finite().min(0).max(1),y:z.number().finite().min(0).max(1)}).strict()).min(1).max(500)}).strict()
   .refine(shape=>shape.type==='point'?shape.points.length===1:shape.type==='box'?shape.points.length===2:
     shape.points.length>=(shape.type==='polygon'?3:2),'Geometry needs the points required by its shape.');
-export const InterpretationProgressSchema=z.object({schemaVersion:z.literal(2),
+const InterpretationProgressV2Schema=z.object({schemaVersion:z.literal(2),
   throughput:z.object({windows:z.array(z.object({minutes:z.number().int(),
     extraction:z.object({completed:z.number().int(),reopened:z.number().int(),net:z.number().int(),pagesPerHour:z.number()}).strict(),
     verification:z.object({completed:z.number().int(),reopened:z.number().int(),net:z.number().int(),pagesPerHour:z.number()}).strict()}).strict()),
@@ -133,6 +133,21 @@ export const InterpretationProgressSchema=z.object({schemaVersion:z.literal(2),
   firstPass:z.object({total:z.number().int().nonnegative(),accepted:z.number().int().nonnegative()}).strict(),
   activeSeconds:z.number().int().nonnegative(),readyFeatures:z.number().int().nonnegative(),
   referenceImages:z.number().int().nonnegative().default(0)}).strict();
+const InterpretationStageSchema=z.object({required:z.number().int().nonnegative(),verified:z.number().int().nonnegative(),
+  outstanding:z.number().int().nonnegative(),blocked:z.number().int().nonnegative(),sourceConflicts:z.number().int().nonnegative(),
+  superseded:z.number().int().nonnegative(),startedAt:z.string().nullable(),lastProgressAt:z.string().nullable()}).strict();
+export const InterpretationProgressSchema=z.discriminatedUnion('schemaVersion',[
+  InterpretationProgressV2Schema,
+  InterpretationProgressV2Schema.extend({schemaVersion:z.literal(3),
+    stages:z.object({interpretation:InterpretationStageSchema,reconciliation:InterpretationStageSchema}).strict(),
+    completion:z.object({complete:z.boolean(),discoveryClosed:z.boolean(),outstandingWork:z.number().int().nonnegative(),
+      receipt:z.string().nullable(),completedAt:z.string().nullable()}).strict(),
+    semanticProgress:z.object({lastAdvancedAt:z.string().nullable(),newlyVerified60:z.number().int().nonnegative(),
+      regressions60:z.number().int().nonnegative(),resolvedFindings60:z.number().int().nonnegative()}).strict(),
+    providerProgress:z.object({lastSuccessAt:z.string().nullable(),lastFailureAt:z.string().nullable(),running:z.number().int().nonnegative(),
+      succeeded60:z.number().int().nonnegative(),failed60:z.number().int().nonnegative(),errors60:z.record(z.number().int().nonnegative())}).strict(),
+    waitReason:z.string().nullable(),wallSeconds:z.number().int().nonnegative()}).strict()
+]);
 export const InterpretationTopoFeatureSchema=z.object({id:z.string().uuid(),key:z.string(),
   kind:z.enum(['route_line','map_marker','access_path','boundary','symbol','legend','annotation','topo_reference']),label:z.string(),
   imageSha256:z.string(),geometry:TopoGeometrySchema,subjectKeys:z.array(z.string()),featureKeys:z.array(z.string()),

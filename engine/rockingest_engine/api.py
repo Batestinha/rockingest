@@ -68,7 +68,8 @@ def state():
 @app.get('/sources-overview/v2')
 def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False, interpretation: str | None = None):
     with connect() as db:
-        return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress, processing_details=processingDetails, interpretation=interpretation=='v2')
+        return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress, processing_details=processingDetails,
+                              interpretation='v3' if interpretation=='v3' else interpretation=='v2')
 
 
 @app.get('/sources/{source_id}/processing-history')
@@ -94,7 +95,8 @@ def processing_changes(source_id: UUID, entry_id: UUID):
 @app.get('/sources/{source_id}/facts')
 def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False, interpretation: str | None = None):
     with connect() as db:
-        result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook, interpretation=interpretation=='v2')
+        result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook,
+                                 interpretation='v3' if interpretation=='v3' else interpretation=='v2')
         if result is None:
             intake.fail('source_not_found', 404)
         return result
@@ -234,9 +236,11 @@ def model_settings(request: Request):
         attempts = db.execute('SELECT * FROM agent_attempts ORDER BY created_at DESC LIMIT 10000').fetchall()
         result['activity'] = account_activity(attempts)
         old_connections = {item['id']: item for item in result['connections']}
+        account_health = {str(item['connection_id']):item for item in db.execute('SELECT * FROM connection_health').fetchall()}
         result['connections'] = []
         for account in row['configuration']['connections']:
             capabilities = account['capabilities'].copy()
+            capabilities.pop('credentialGeneration',None)
             if capabilities.get('archivedAt'):
                 capabilities['archivedAt'] = datetime.fromisoformat(capabilities['archivedAt']).isoformat()
             connection = old_connections.get(account['id'], {
@@ -254,6 +258,10 @@ def model_settings(request: Request):
                 connection['lastCheckedAt'] = views.iso(calls[0]['finished_at'] or calls[0]['created_at'])
                 connection['lastErrorCode'] = calls[0]['error_code']
                 connection['health'] = 'ready' if calls[0]['state'] == 'succeeded' else 'waiting'
+            health=account_health.get(account['id'])
+            if health and health['state']!='available':
+                connection['health']='error' if health['state']=='reauth_required' else 'waiting'
+                connection['lastErrorCode']=health['reason'] or 'credential_verification_pending'
             result['connections'].append(connection)
         result['checks'] = [{'id': str(item['id']), 'connectionId': str(item['connection_id']), 'model': item['input']['model'],
             'reasoningSettings': item['input'].get('reasoningSettings', {}), 'needsVision': item['input'].get('needsVision', False),
@@ -313,11 +321,15 @@ def routing_preview():
         if not row:
             return {'previews': []}
         config = row['configuration']
+        from .connection_health import states
         cooldown = {item['key'] for item in db.execute('SELECT key FROM cooldowns WHERE until_at>now()').fetchall()}
+        cooldown.update(item['key'] for item in states(db))
     previews = []
     for task, policy in config['routing']['tasks'].items():
         candidates, excluded = [], []
-        for position, choice in enumerate([policy['primary'], *policy.get('fallbacks', [])]):
+        from climbing_ingest_worker.task_routing import primary_count,access_checked
+        for index, choice in enumerate([policy['primary'], *policy.get('fallbacks', [])]):
+            position=max(0,index-primary_count(policy)+1)
             if not choice:
                 continue
             for connection in config['connections']:
@@ -326,12 +338,12 @@ def routing_preview():
                 available = connection['enabled'] and bool(connection.get('credential_file')) and 'provider:' + connection['id'] not in cooldown
                 candidates.append({'connectionId': connection['id'], 'provider': choice['provider'], 'model': choice['model'],
                     'accessType': choice['accessType'], 'endpoint': choice.get('endpoint'), 'reasoningSettings': choice.get('reasoningSettings', {}),
-                    'accessChecked': bool(connection.get('capabilities', {}).get('verifiedConfigurations')), 'available': available,
+                    'accessChecked': access_checked(connection,choice['model'],choice.get('reasoningSettings',{}),True), 'available': available,
                     'preferred': connection['id'] in choice.get('accountPreferences', []) or connection['id'] == config['routing'].get('preferredAccountId'),
                     'basis': 'primary' if position == 0 else 'fallback', 'position': position, 'assessed': 0, 'passed': 0, 'failed': 0,
                     'reason': 'configured_route' if available else 'provider_account_unavailable', 'configurationKey': digest(choice)})
         previews.append({'task': task, 'asOf': views.iso(datetime.now(timezone.utc)), 'candidates': candidates, 'excluded': excluded,
-                         'candidateCount': len(candidates), 'excludedCount': 0, 'next': next((item for item in candidates if item['available']), None)})
+                         'candidateCount': len(candidates), 'excludedCount': 0, 'next': next((item for item in candidates if item['available'] and item['accessChecked']), None)})
     return {'previews': previews}
 
 

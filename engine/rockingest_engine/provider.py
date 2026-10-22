@@ -11,7 +11,7 @@ from climbing_ingest_worker.codex_environment import (
 
 from . import blobs
 from .subscription_client import openai_subscription, IMAGE_INSPECTION_POLICY
-from . import inference_capture
+from . import inference_capture, connection_health
 from .account_health import available_accounts, provider_retry_delay, record_success, work_retry_delay
 from .native_artifact import PROTOCOL as ARTIFACT_PROTOCOL
 from .db import connect, stable_id, digest, canonical
@@ -118,6 +118,15 @@ def parsed_response(attempt_id, text, usage, connection, choice, revision, *, re
         'usage': usage, **({'reusedFromAttemptId': str(reused_from)} if reused_from else {})}}
 
 
+def has_retained_response(job_id,attempt):
+    """Budget admission must not parse (and lose recovery of) a malformed receipt."""
+    identifier=stable_id(job_id,attempt,'provider')
+    with connect() as db:
+        row=db.execute('SELECT output_blob,raw_output_blob FROM agent_attempts WHERE id=%s',(identifier,)).fetchone()
+        if not row:return False
+        return bool(row['output_blob'] or row['raw_output_blob'] or inference_capture.recover_response(db,identifier))
+
+
 def retained_response(job_id,attempt):
     """Replay the result of an immutable work item across engine upgrades.
 
@@ -145,7 +154,8 @@ DIRECT_TASKS = {'topo_verification'}
 
 def artifact_transport(task, schema, quality_first):
     from .interpretation import DIAGNOSIS
-    return quality_first and task not in DIRECT_TASKS and schema is not DIAGNOSIS
+    from .field_reconciliation import PROPOSAL,PROPOSAL_OUTPUT,REVIEW
+    return quality_first and task not in DIRECT_TASKS and schema is not DIAGNOSIS and schema not in (PROPOSAL,PROPOSAL_OUTPUT,REVIEW)
 
 
 def prepare_call_directory(directory, connection, prompt, *, image_blob=None, image_region=None, image_detail=None,
@@ -183,13 +193,13 @@ def prepare_call_directory(directory, connection, prompt, *, image_blob=None, im
     return images, prompt
 
 
-def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None):
+def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None):
     # Session lock only; no transaction/source lock is held across inference.
     # Duplicate DBOS deliveries and different jobs with identical inputs share
     # the first durable response instead of paying for simultaneous calls.
     key=digest({'task':task,'prompt':prompt,'schema':schema,'image':image_blob,
                 'images':image_blobs,'region':image_region,'detail':image_detail,
-                'structuredInput':structured_input,
+                'structuredInput':structured_input, 'healthProbe':health_probe,
                 **({'responseTransport':ARTIFACT_PROTOCOL} if artifact_transport(task,schema,quality_first) else {})})
     with connect() as lock:
         lock.autocommit=True
@@ -197,17 +207,18 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
         try:
             return _invoke(task,prompt,schema,job_id,attempt,settings,image_blob,image_region,
                 route_offset=route_offset,image_blobs=image_blobs,image_detail=image_detail,quality_first=quality_first,
-                structured_input=structured_input)
+                structured_input=structured_input,health_probe=health_probe)
         finally:
             lock.execute('SELECT pg_advisory_unlock(hashtextextended(%s,0))',(key,))
 
 
-def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None):
+def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
     limits=settings.get('interpretation_limits') or {'callSeconds':1200,'outputTokens':32768}
     limits={'callSeconds':max(30,min(1800,int(limits['callSeconds']))),
             'outputTokens':max(1024,min(65536,int(limits['outputTokens'])))} if quality_first else {'callSeconds':240,'outputTokens':12000}
     request_data = {'prompt': prompt, 'schema': schema, 'image': image_blob,
+                         **({'healthProbe':health_probe} if health_probe else {}),
                          **({'structuredInputBlob':blobs.put(canonical(structured_input))} if structured_input is not None else {}),
                          **({'execution':limits} if quality_first else {}),
                          **({'responseTransport':ARTIFACT_PROTOCOL} if artifact_transport(task,schema,quality_first) else {}),
@@ -250,36 +261,55 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             configuration, revision = settings['configuration'], settings['revision']
             routing = configuration['routing']
             policy = routing['tasks'][task]
-            choices = [item for item in [policy['primary'], *policy.get('fallbacks', [])] if item]
+            from climbing_ingest_worker.task_routing import ordered_choices,primary_count
+            choices = ordered_choices(policy,job_id)
             if not choices:
                 raise RuntimeError('provider_route_unconfigured')
-            start = 0 if quality_first else (attempt + route_offset) % len(choices)
+            start = 0 if quality_first or primary_count(policy)>1 else (attempt + route_offset) % len(choices)
             choices = choices[start:] + choices[:start]
             limited = db.execute('''SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds,
                 reason FROM cooldowns''').fetchall()
+            limited += connection_health.states(db)
+            route_accounts={a['id'] for option in choices for a in configured_accounts(configuration,option)}
+            limited=[r for r in limited if r['key'].removeprefix('provider:') in route_accounts]
+            if health_probe:
+                limited = [r for r in limited if not (r['key']=='provider:'+health_probe['connectionId']
+                           and r.get('reason') in connection_health.AUTH_ERRORS)]
             cooldowns = {row['key']: row['seconds'] for row in limited if row['seconds'] > 0}
             chosen = None
             for choice in choices:
                 accounts = configured_accounts(configuration, choice)
+                if primary_count(policy)>1 and not health_probe:
+                    from climbing_ingest_worker.task_routing import access_checked
+                    accounts=[a for a in accounts if access_checked(a,choice['model'],
+                        choice.get('reasoningSettings',{}),bool(image_blob or image_blobs))]
+                if health_probe:
+                    accounts = [a for a in accounts if a['id']==health_probe['connectionId']]
                 preferences = [*choice.get('accountPreferences', []), routing.get('preferredAccountId')]
                 available = available_accounts(accounts, preferences, limited)
                 if available:
                     chosen = available[0], choice
                     break
             if not chosen:
-                error = RuntimeError('provider_rate_limited' if cooldowns else 'provider_account_unavailable')
+                auth_blocked=any(r.get('reason') in connection_health.AUTH_ERRORS for r in limited)
+                error = RuntimeError('provider_authentication_required' if auth_blocked else
+                                     'provider_rate_limited' if cooldowns else 'provider_account_unavailable')
                 error.retry_after = max(1, min(cooldowns.values(), default=60))
                 raise error
             connection, choice = chosen
         if restored is None and not any(item['id'] == connection['id'] and item['enabled'] and item.get('credential_file') == connection.get('credential_file') for item in settings['configuration']['connections']):
             raise RuntimeError('provider_account_unavailable')
+        if restored is None and not connection_health.admits(db,connection,health_probe):
+            error=RuntimeError('provider_authentication_required');error.retry_after=60
+            raise error
         active=db.execute('SELECT receipt FROM units WHERE id=%s FOR UPDATE',(job_id,)).fetchone()
         if restored is None and active and active['receipt'] is not None:
             raise RuntimeError('work_item_superseded')
         db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,settings_revision,
-                      reasoning_settings,prompt_sha256,state,selection) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'running',%s) ON CONFLICT DO NOTHING''',
+                      reasoning_settings,prompt_sha256,state,selection,credential_generation) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,%s) ON CONFLICT DO NOTHING''',
                    (attempt_id, job_id, attempt, task, connection['id'], connection['provider'], choice['model'], revision,
-                    Jsonb(choice.get('reasoningSettings', {})), prompt_sha, Jsonb({'connection': connection, 'choice': choice})))
+                    Jsonb(choice.get('reasoningSettings', {})), prompt_sha, Jsonb({'connection': connection, 'choice': choice}),
+                    connection_health.generation(connection)))
         fingerprint = digest({'task': task, 'request': request_data, 'route': {
             key: choice.get(key) for key in ('provider','model','accessType','endpoint','reasoningSettings')},
             'account': str(connection['id'])})
@@ -344,13 +374,15 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             if partial:
                 error.raw_output=blobs.read(partial['raw_output_blob']).decode();error.attempt_id=str(attempt_id)
             db.execute("UPDATE agent_attempts SET state=CASE WHEN state='partial' THEN state ELSE 'failed' END,error_code=%s,finished_at=now() WHERE id=%s", (code, attempt_id))
+            auth_failure=connection_health.failed(db,connection,code)
             if delay or 'rate_limit' in code:
                 delay = max(60, delay)
                 db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)
                     ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at),reason=excluded.reason''',
                            ('provider:' + connection['id'], delay, code))
+            if delay or 'rate_limit' in code or auth_failure:
                 limited = db.execute('''SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds
-                    FROM cooldowns WHERE until_at>now()''').fetchall()
+                    FROM cooldowns WHERE until_at>now()''').fetchall()+connection_health.states(db)
                 policy = settings['configuration']['routing']['tasks'][task]
                 eligible = {a['id'] for option in [policy['primary'], *policy.get('fallbacks', [])] if option
                             for a in configured_accounts(settings['configuration'], option)}
