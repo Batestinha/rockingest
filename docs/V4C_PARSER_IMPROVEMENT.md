@@ -32,20 +32,47 @@ bounded parser jobs and adopted releases. Schema 18 freezes held-out sources
 before their first extraction. Existing runs remain disabled until a paused,
 exact-image commissioning step records the baseline parser.
 
-The current bridge supports the existing text/table candidate parser. It scores
+The text bridge supports the existing text/table candidate parser. It scores
 literal route/problem names, grades and source citations. Its metrics do not
-claim that every field of an unchanged candidate was accepted. Pixel-dependent
-OCR/topo component learning still needs component-specific fixtures; it is not
-silently treated as a successful text-parser repair.
+claim that every field of an unchanged candidate was accepted.
+
+Schema 19 connects all 16 existing image components through a separate durable
+offline executor: region classification/segmentation, text admission/recipes/OCR,
+topo labels, table reconstruction, PDF word assembly, topo detection/matching,
+maps/coordinates, attributes, legends, ratings and charts. The original capture
+stays immutable. Each derived snapshot binds the original image/crop hashes,
+source page, pixel transform, component input, code identity and installed runtime
+manifest. Admitted OCR/table text also replays through the candidate extractor.
+Only bounded unverified hints reach understanding; independent review does not
+receive those hints.
+
+Components needing source context use durable native observation and independent
+verification before execution. Missing subjects, scales, legends and hierarchy
+remain explicit; context collection never manufactures a fact approval. Expected
+outputs are observed and verified separately from the failed input. Ordinary
+verified source interpretation schedules bounded improvement observations, and
+retrospective replays can feed the same path without republishing source facts.
 
 Native repair shares the two-worker inference queue and configured
-`parser_repair` routing. It proposes minimal exact replacements in only
-`candidates.py` and `parser_version.py`. Requests contain the trigger and frozen
+`parser_repair` routing. Text repairs propose minimal exact replacements in
+`candidates.py` and `parser_version.py`; visual repairs use the component registry's
+family allowlist plus the version file. Drivers, imports, resource ceilings,
+contracts, evaluators and tests cannot be changed by learned patches. Requests contain the trigger and frozen
 source code; protected regressions and qualification holdouts are excluded.
 Code must remain within the pure parser's capabilities and advance the numeric
 parser version. Fixture/test edits, stale bases, ambiguous replacements and
 unchanged code are refused. Three unsuccessful repair attempts exhaust the job;
 account/host waits do not consume those attempts.
+
+New image fixtures use `extraction-component-fixture.v2`. Candidate containers
+receive only the failed input and exact staged pixels, with no database, network,
+credentials or expectations. A separate oracle checks source bindings, literal
+text, one-to-one cell/feature identity, explicit negatives and complete topology.
+Geometry tolerance is two original pixels; independently verified stroke width
+may justify up to eight. A promotion needs protected positive and negative cases
+from another work for every affected component, plus existing regressions and
+downstream replay. Another edition or PDF file of the same work is insufficient.
+Unverified work/edition identity leaves jobs in `waiting_evidence`.
 
 `ops/engine/parser-consumer.py` is a separate host Git/Docker consumer. It leases
 work durably, reproduces the failure on the exact baseline, runs candidate code
@@ -67,6 +94,11 @@ The source progress API and qualification report include per-version unchanged,
 corrected, rejected, missed and unresolved counts, assessment coverage, job
 states and the active release. Parser repair calls/tokens/time are included in
 the cost totals and review/repair share.
+
+Visual metrics are separate by parser code identity, component and forward versus
+retrospective use. They include deterministic seconds, assessment coverage and
+native observation calls. A retained visual region or geometric proposal is not
+counted as an accepted fact merely because extraction succeeded.
 
 ## Isolated consumer configuration
 
@@ -96,6 +128,24 @@ Freeze the third source with the `exclude_source` controller operation before
 its first extraction. A fresh qualification reset clears parser run/release
 state, disables improvement until recommissioned, and preserves holdout policy.
 
+Build the visual dependency runtime with `ops/engine/Dockerfile.visual`, using
+exact retained engine/ingestion images as OCI contexts. It reuses the installed
+CPU models and records binary, language-data, model and package identities.
+Candidate execution has two CPUs, 1536 MiB memory, 512 MiB scratch, a process/time
+bound, and single-thread numerical libraries. No model download is permitted.
+Build the final exact-commit image with `Dockerfile.code` on that runtime.
+
+For an already commissioned text baseline, the qualification consumer accepts
+`--visual-upgrade sha256:EXACT_IMAGE_ID`. It checks the clean Git source against
+the installed image, pauses/drains, verifies a fresh backup restore, migrates,
+stages the two-worker runtime and records `visual_integration_baseline` before
+resuming an owned pause. An interrupted upgrade resumes from its activation
+receipt on the next ordinary consumer tick. The production hold stays in force.
+`bind_source_context` requires an immutable receipt binding the exact source
+version/hash, work ID, edition assertion and evidence blob; it wakes waiting jobs.
+`component_observe` and `visual_replay` are qualification inspection operations;
+routine source processing does not require them.
+
 ## Engineering verification
 
 The initial targeted run passed the 69 existing candidate/evaluator tests. The
@@ -119,6 +169,23 @@ delayed account retries across a pause, and deterministic parser exceptions.
 The expanded parser-loop suite passed 17 tests. Parser exceptions retain a
 typed failure without stopping source interpretation; the independent evaluator
 can reproduce them. Budget-settled legacy results cannot become training truth.
+
+The visual integration was checked in the combined CPU runtime: 227 tests passed
+and one legacy OCR retry test was skipped because it requires its separate
+presentation database. The durable tests cover input/receipt idempotence, stale
+leases, executor fallback, independent native receipt binding, context separation
+and restart-safe baseline upgrades. Six host orchestration tests passed; all 239
+Python modules compiled. A Baía page-3 offline probe completed in
+23.98 seconds, processed 25 regions and replayed one route candidate. These are
+engineering observations, not accepted geometry or an improvement claim. No
+native provider call was used for these checks.
+
+A broader exploratory run exposed an existing identity-coverage assertion
+failure and legacy recovery fixture errors before their source-sealing step.
+Both were reproduced in the unchanged pre-integration engine image
+`sha256:0f84a34f4b65599f995b83160dfbce3655e0e7c5a6412c010d6bea982a0b8b3b`.
+They are outside the passing targeted result above and remain qualification
+limitations; the visual integration does not silently count them as passing.
 
 ## Required execution path
 
@@ -147,6 +214,10 @@ can reproduce them. Budget-settled legacy results cannot become training truth.
 
 - Demonstrate the whole loop on a real reproducible parser miss, including a
   later extraction that uses the promoted parser version.
+- For visual learning, demonstrate both an OCR/table repair and a topo/map repair
+  against independent cross-work positive/negative evidence, followed by later
+  previously unseen source extraction. Synthetic contract tests and retrospective
+  replay do not satisfy that gate; this native qualification remains outstanding.
 - Report deterministic candidates accepted unchanged, corrected, rejected and
   missed, alongside parser-version deltas and native calls/tokens/model time.
 - Show reduced native rework on repeated comparable evidence without degrading

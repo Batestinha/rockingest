@@ -151,7 +151,11 @@ def register_page(db, unit, result):
         if parent:
             db.execute('UPDATE pages SET container_page_id=%s WHERE id=%s',(parent['id'],page_id))
     elif result.get('needs_transcription'):
-        add_unit(db, unit['version_id'], 'transcribe', page_id, {'pageId': page_id})
+        from .parser_visual import enabled as visual_enabled
+        if visual_enabled(db):
+            interpret_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (page_id,)).fetchone())
+        else:
+            add_unit(db, unit['version_id'], 'transcribe', page_id, {'pageId': page_id})
     elif not result.get('blank') and (result['text'].strip() or result.get('image_blob')):
         interpret_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (page_id,)).fetchone())
     return page_id
@@ -241,6 +245,9 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind in ('parser_observe','parser_verify_observation'):
+        from .parser_component_feedback import perform as observe_component
+        return observe_component(unit)
     if kind == 'parser_repair':
         from .parser_repair import perform as repair_parser
         return repair_parser(unit)
@@ -528,6 +535,9 @@ def schedule_repair(db, unit, data, issues):
 
 
 def commit_result(db, unit, source, version, result):
+    if unit['kind'] in ('parser_observe','parser_verify_observation'):
+        from .parser_component_feedback import commit as commit_observation
+        return commit_observation(db,unit,result)
     kind, version_id = unit['kind'], unit['version_id']
     if kind == 'parser_repair':
         from .parser_repair import commit as commit_parser
@@ -776,6 +786,10 @@ def attempt_unit(unit_id, attempt):
             locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
+            if locked['kind'] in ('parser_observe','parser_verify_observation'):
+                from .parser_component_feedback import failed as observation_failed
+                if observation_failed(db,locked,code):
+                    return {'parserObservationFailed':code}
             if locked['kind']=='parser_repair':
                 from .parser_repair import failed as parser_failed
                 if parser_failed(db,locked,code):
@@ -961,9 +975,13 @@ def maintain_once():
         maintain_order(db)
         from .interpretation import enabled
         if enabled(db):
+            from .parser_visual import expire as expire_visual
+            expire_visual(db)
             maintain_interpretations(db)
             from .parser_repair import maintain as maintain_parser_repairs
             maintain_parser_repairs(db)
+            from .parser_component_feedback import maintain as maintain_observations
+            maintain_observations(db)
             recover_jobs(db)
             enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=5)
             return

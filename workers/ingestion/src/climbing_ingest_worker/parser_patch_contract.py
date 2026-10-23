@@ -7,6 +7,7 @@ import ast
 import hashlib
 import re
 from pathlib import Path
+from .component_registry import allowed_paths, FROZEN
 
 IMPLEMENTATION = 'workers/ingestion/src/climbing_ingest_worker/candidates.py'
 VERSION = 'workers/ingestion/src/climbing_ingest_worker/parser_version.py'
@@ -55,6 +56,38 @@ def pure_parser(contents):
                 raise ValueError('parser_patch_capability_not_allowed')
 
 
+def component_parser(before, after, path):
+    """Freeze I/O drivers/import capabilities; offline containers are the boundary."""
+    old, new = ast.parse(before), ast.parse(after)
+    dump = lambda node: ast.dump(node, include_attributes=False)
+    old_imports = {dump(n) for n in ast.walk(old) if isinstance(n, (ast.Import, ast.ImportFrom))}
+    if any(dump(n) not in old_imports for n in ast.walk(new) if isinstance(n, (ast.Import, ast.ImportFrom))):
+        raise ValueError('parser_patch_capability_not_allowed')
+    definitions = lambda tree: {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    original, changed = definitions(old), definitions(new)
+    for name in FROZEN.get(Path(path).name, ()):
+        if name in original and (name not in changed or dump(original[name]) != dump(changed[name])):
+            raise ValueError('parser_patch_driver_changed')
+    forbidden = {'eval', 'exec', 'compile', 'globals', 'locals', 'vars', 'setattr', 'delattr', '__import__',
+        'open', 'read_text', 'read_bytes', 'write_text', 'write_bytes', 'system', 'popen', 'Popen', 'run',
+        'load', 'save', 'fromfile', 'tofile', 'memmap', 'imread', 'imwrite', 'urlopen', 'connect', 'socket'}
+    old_calls = {dump(n) for n in ast.walk(old) if isinstance(n, ast.Call)}
+    for node in ast.walk(new):
+        if isinstance(node, ast.Name) and node.id.startswith('__') and node.id not in ('__name__',):
+            raise ValueError('parser_patch_capability_not_allowed')
+        if isinstance(node, ast.Attribute) and node.attr.startswith('__'):
+            raise ValueError('parser_patch_capability_not_allowed')
+        if isinstance(node, ast.Call):
+            name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr if isinstance(node.func, ast.Attribute) else ''
+            if (name in forbidden or name in ('getattr', 'hasattr')) and dump(node) not in old_calls:
+                raise ValueError('parser_patch_capability_not_allowed')
+    # Learned thresholds may change; resource ceilings and driver knobs may not.
+    constants = lambda tree: {n.targets[0].id: dump(n) for n in tree.body if isinstance(n, ast.Assign)
+        and isinstance(n.targets[0], ast.Name) and (n.targets[0].id.startswith('MAX_') or 'TIMEOUT' in n.targets[0].id)}
+    if constants(old) != constants(new):
+        raise ValueError('parser_patch_resource_policy_changed')
+
+
 def replacements(payload, request):
     import jsonschema
     jsonschema.validate(payload, SCHEMA)
@@ -62,7 +95,11 @@ def replacements(payload, request):
         raise ValueError('parser_patch_stale_base')
     files = payload['files']
     paths = [f['path'] for f in files]
-    if set(paths) != ALLOWED or len(paths) != len(ALLOWED):
+    component = request.get('component', 'text_candidates')
+    allowed = allowed_paths(component)
+    if (len(set(paths)) != len(paths) or VERSION not in paths or set(paths) - allowed
+            or component == 'text_candidates' and set(paths) != ALLOWED
+            or set(request['sourceFiles']) != allowed):
         raise ValueError('parser_patch_paths_invalid')
     if sum(len(edit[key].encode()) for f in files for edit in f['replacements'] for key in ('before','after')) > MAX_BYTES:
         raise ValueError('parser_patch_too_large')
@@ -77,10 +114,13 @@ def replacements(payload, request):
                 raise ValueError('parser_patch_ambiguous_edit')
             changed=changed.replace(edit['before'],edit['after'],1)
         ast.parse(changed)
-        pure_parser(changed)
+        if component == 'text_candidates' or item['path'] == VERSION:
+            pure_parser(changed)
+        else:
+            component_parser(source, changed, item['path'])
         contents[item['path']]=changed
     changed = {path for path,value in contents.items() if value != request['sourceFiles'][path]}
-    if IMPLEMENTATION not in changed:
+    if not changed - {VERSION}:
         raise ValueError('parser_patch_no_change')
     new_version = version(contents[VERSION])
     previous=version(request['sourceFiles'][VERSION])

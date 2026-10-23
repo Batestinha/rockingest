@@ -17,6 +17,10 @@ def enabled(db):
 def prepare(db, row, packet):
     if not enabled(db) or 'reconciliation' in packet:
         return None
+    from .parser_visual import prepare as prepare_visual
+    visual = prepare_visual(db, row, packet)
+    if visual['pending']:
+        return {'pending': True}
     pages = {str(p['id']): p for p in db.execute('SELECT * FROM pages WHERE id=ANY(%s::uuid[])',
               (list({a['pageId'] for a in packet['anchors']}),)).fetchall()}
     source = db.execute('''SELECT s.id FROM sources s JOIN versions v ON v.source_id=s.id
@@ -40,7 +44,8 @@ def prepare(db, row, packet):
               identity['codeSha256'], input_blob, output_blob, len(snapshot['records'])))
         audit(db, None, 'parser.extracted', identifier, {'parser': identity, 'candidateCount': len(snapshot['records']),
                                                      'inputBlob': input_blob, 'outputBlob': output_blob})
-    return {'extractionId': identifier, **parser.hints(snapshot)}
+    return {'extractionId': identifier, **parser.hints(snapshot, maximum_bytes=12000 if visual['records'] or visual.get('failures') else 24000),
+            **({'visual': visual} if visual['records'] or visual.get('failures') else {})}
 
 
 def normalized(value):
@@ -147,9 +152,11 @@ def observe(db, row, graph, packet, checks, blocked):
             verified.add('coverage:'+coverage['anchorId'])
     rejected = {c['anchorId'] for c in graph['coverage'] if c['classification'] == 'non_factual'
                 and 'coverage:' + c['anchorId'] in verified}
-    rows = db.execute('SELECT * FROM parser_extractions WHERE interpretation_id=%s', (row['id'],)).fetchall()
+    from .parser_component_feedback import observe as observe_components
+    observe_components(db, row, graph, packet, verified)
+    rows = db.execute("SELECT * FROM parser_extractions WHERE interpretation_id=%s AND component='text_candidates'", (row['id'],)).fetchall()
     for extraction in rows:
-        if db.execute('SELECT 1 FROM parser_assessments WHERE extraction_id=%s AND revision_id=%s',
+        if db.execute("SELECT 1 FROM parser_assessments WHERE extraction_id=%s AND revision_id=%s AND policy='literal-route-grades-v1'",
                       (extraction['id'], row['revision_id'])).fetchone():
             continue
         values = json.loads(blobs.read(extraction['input_blob']))

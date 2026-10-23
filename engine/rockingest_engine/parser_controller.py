@@ -13,6 +13,8 @@ import sys
 from psycopg.types.json import Jsonb
 from climbing_ingest_worker.eval_parser import evaluate_candidates
 from climbing_ingest_worker.parser_patch_contract import validate, replacements, ALLOWED, IMPLEMENTATION, VERSION
+from climbing_ingest_worker.component_registry import allowed_paths, COMPONENTS, TESTS, family, affected_components
+from climbing_ingest_worker.component_contract import FIXTURE_SCHEMA, require_protected, judge as judge_component
 
 from . import blobs
 from .db import audit, canonical, connect, stable_id
@@ -69,6 +71,10 @@ def commission(db, args):
         VALUES(%s,%s,%s,%s,%s,%s)''', (stable_id('parser-release',commit,image),parser['version'],
           parser['codeSha256'],commit,image,blobs.put(canonical(receipt))))
     db.execute('UPDATE settings SET parser_improvement_enabled=true WHERE id=1')
+    if args.get('visual'):
+        from .parser_visual import available
+        if not available():raise ValueError('parser_visual_runtime_missing')
+        db.execute('UPDATE settings SET parser_visual_enabled=true WHERE id=1')
     audit(db,None,'parser.commissioned',None,receipt)
     return {'commissioned': True, 'parser': parser}
 
@@ -108,11 +114,40 @@ def claim(db, args):
         for fixture in json.loads(Path(__file__).with_name('parser_regressions.json').read_text()):
             sha=blobs.put(canonical(fixture))
             if sha not in protected and sha!=job['fixture_blob']:protected.append(sha)
+        if job['component']!='text_candidates':
+            trigger=json.loads(blobs.read(job['fixture_blob']))
+            binding=db.execute('SELECT * FROM parser_source_bindings WHERE version_id=%s',
+                               (trigger['request']['evidence']['versionId'],)).fetchone()
+            if binding and not trigger.get('sourceWorkId'):
+                trigger.update(sourceWorkId=binding['source_work_id'],editionAssertionId=binding['edition_assertion_id'])
+                job['fixture_blob']=blobs.put(canonical(trigger))
+                db.execute('UPDATE parser_improvement_jobs SET fixture_blob=%s WHERE id=%s',(job['fixture_blob'],job['id']))
+            selected=[]
+            for sha in protected:
+                fixture=json.loads(blobs.read(sha))
+                if fixture.get('schemaVersion')==FIXTURE_SCHEMA:
+                    context=db.execute('SELECT * FROM parser_source_bindings WHERE version_id=%s',
+                        (fixture['request']['evidence']['versionId'],)).fetchone()
+                    if context:
+                        fixture.update(sourceWorkId=context['source_work_id'],editionAssertionId=context['edition_assertion_id'],partition='held_out')
+                    if fixture.get('sourceWorkId')==trigger.get('sourceWorkId') or fixture['partition']=='trigger':
+                        fixture['partition']='regression'
+                    sha=blobs.put(canonical(fixture))
+                selected.append(sha)
+            protected=selected
+            try:require_protected([trigger,*[json.loads(blobs.read(s)) for s in protected]],job['component'],
+                                  affected=affected_components(job['component']))
+            except ValueError as error:
+                transition(db,job,'waiting_evidence',str(error))
+                db.execute('UPDATE parser_improvement_jobs SET base_commit=%s WHERE id=%s',(release['commit_sha'],job['id']))
+                return None
     db.execute('''UPDATE parser_improvement_jobs SET state=%s,lease_owner=%s,
         base_commit=CASE WHEN %s='preparing' THEN %s ELSE base_commit END,
         lease_until=now()+(%s*interval '1 second'),updated_at=now() WHERE id=%s''',
         (stage,args['owner'],stage,release['commit_sha'],LEASE_SECONDS,job['id']))
-    return {'jobId': str(job['id']), 'owner': args['owner'], 'stage': stage,
+    return {'jobId': str(job['id']), 'owner': args['owner'], 'stage': stage, 'component':job['component'],
+            'allowedPaths':sorted(allowed_paths(job['component'])),
+            'tests':list(TESTS[family(job['component'])])+['test_component_contract.py'] if job['component']!='text_candidates' else [],
             'baseCommit': release['commit_sha'], 'baseImage': release['image_id'],
             'baseParser': release['code_sha256'], 'fixtureBlob': job['fixture_blob'],
             'fixtures': [json.loads(blobs.read(sha)) for sha in [job['fixture_blob'],*protected]],
@@ -128,6 +163,9 @@ def judge(args):
         raise ValueError('parser_evaluation_output_count')
     reports = []
     for fixture, candidates in zip(fixtures, outputs):
+        if fixture.get('schemaVersion')==FIXTURE_SCHEMA:
+            reports.append(judge_component(fixture,candidates))
+            continue
         if isinstance(candidates,dict) and set(candidates)=={'parserError'} and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,80}',str(candidates['parserError'])):
             reports.append({'ok':False,'missed':len(fixture['expected'].get('mustInclude',[])),
                             'unexpected':0,'duplicates':0,'citationFailure':False,'parserError':candidates['parserError']})
@@ -167,9 +205,10 @@ def prepare(db, args):
         transition(db,job,'waiting_evidence','parser_baseline_regression')
         return {'state':'waiting_evidence'}
     source_files=args['sourceFiles']
-    if set(source_files)!=ALLOWED:
+    if set(source_files)!=allowed_paths(job['component']):
         raise ValueError('parser_source_files_invalid')
     request={'contract':'engine-parser-repair.v1','baseCommit':args['baseCommit'],
+             'component':job['component'],
              'sourceFiles':source_files,'sourceHashes':{p:hashlib.sha256(v.encode()).hexdigest() for p,v in source_files.items()},
              'trigger':json.loads(blobs.read(job['fixture_blob'])),
              'baseline':report['cases'][0], 'attemptsUsed':job['attempts']}
@@ -188,22 +227,20 @@ def verified(db, args):
     payload=json.loads(blobs.read(job['patch_blob']))
     version=validate(payload,request)
     files=replacements(payload,request)
-    import climbing_ingest_worker.parser_types as parser_types
-    hashes={'candidates.py':hashlib.sha256(files[IMPLEMENTATION].encode()).hexdigest(),
-            'parser_version.py':hashlib.sha256(files[VERSION].encode()).hexdigest(),
-            'parser_types.py':hashlib.sha256(Path(parser_types.__file__).read_bytes()).hexdigest()}
+    expected_identity=parser_identity(files)
     report=args['evaluation']
     if report['fixtureBlobs']!=[job['fixture_blob'],*job['protected_fixtures']] or args['patchBlob']!=job['patch_blob']:
         raise ValueError('parser_verification_binding')
     receipt={'evaluation':report,'patchBlob':job['patch_blob'],'baseCommit':job['base_commit'],
              'testsPassed':bool(args['testsPassed']), 'parserVersion':version,
-             'parserCodeSha256':hashlib.sha256(canonical(hashes)).hexdigest()}
+             'parserCodeSha256':expected_identity['codeSha256'], 'parserIdentity':expected_identity}
     db.execute('UPDATE parser_improvement_jobs SET verification_blob=%s WHERE id=%s',
                (blobs.put(canonical(receipt)),job['id']))
     if not report['ok'] or not args['testsPassed']:
         # Bounded resynthesis with feedback from the independent verifier.
         # Paid native output and every rejected verification remain in CAS/audit.
-        request['previousFailure']={'cases':report['cases'], 'testsPassed':bool(args['testsPassed'])}
+        request['previousFailure']={'trigger':report['cases'][0],
+            'protectedFailures':sum(not r['ok'] for r in report['cases'][1:]),'testsPassed':bool(args['testsPassed'])}
         request['attemptsUsed']=job['attempts']
         db.execute('UPDATE parser_improvement_jobs SET request_blob=%s WHERE id=%s',
                    (blobs.put(canonical(request)),job['id']))
@@ -260,6 +297,42 @@ def activate(db,args):
     return {'state':'promoted','parser':parser,'commit':args['commit'],'image':image}
 
 
+def visual_upgrade(db,args):
+    from .parser_visual import available
+    if not db.execute('SELECT paused FROM settings WHERE id=1 FOR UPDATE').fetchone()['paused']:
+        raise ValueError('parser_activation_requires_pause')
+    if not available():raise ValueError('parser_visual_runtime_missing')
+    current=active(db)
+    checkpoint_blob=args.get('checkpointBlob') or blobs.put(canonical(args['checkpoint']))
+    checkpoint=json.loads(blobs.read(checkpoint_blob))
+    commit=identity(args['commit'],r'[a-f0-9]{40}','parser_commit_invalid')
+    image=identity(args['image'],r'sha256:[a-f0-9]{64}','parser_image_invalid')
+    parser=parser_identity()
+    if (current['commit_sha'],current['image_id'],current['code_sha256'])==(commit,image,parser['codeSha256']):
+        prior=json.loads(blobs.read(current['receipt_blob']))
+        if prior.get('kind')!='visual_integration_baseline' or prior.get('checkpointBlob')!=checkpoint_blob:
+            raise ValueError('parser_visual_checkpoint_required')
+        return {'commissioned':True,'parser':parser}
+    if (not checkpoint.get('backupVerified') or not checkpoint.get('restoreVerified')
+            or checkpoint.get('baseImage')!=current['image_id'] or checkpoint.get('commit')!=commit):
+        raise ValueError('parser_visual_checkpoint_required')
+    if (db.execute("SELECT 1 FROM agent_attempts WHERE state='running' LIMIT 1").fetchone()
+            or db.execute("SELECT 1 FROM parser_visual_runs WHERE state='running' AND lease_until>now()").fetchone()
+            or db.execute('SELECT 1 FROM parser_improvement_jobs WHERE lease_until>now()').fetchone()):
+        raise ValueError('parser_visual_draining')
+    receipt={'contract':'engine-parser-release.v1','kind':'visual_integration_baseline','commit':commit,
+        'imageId':image,'parser':parser,'priorRelease':str(current['id']),'checkpointBlob':checkpoint_blob}
+    db.execute('UPDATE parser_releases SET retired_at=now() WHERE retired_at IS NULL')
+    db.execute('''INSERT INTO parser_releases(id,parser_version,code_sha256,commit_sha,image_id,receipt_blob)
+        VALUES(%s,%s,%s,%s,%s,%s)''',(stable_id('parser-release',commit,image),parser['version'],parser['codeSha256'],
+        commit,image,blobs.put(canonical(receipt))))
+    db.execute('UPDATE settings SET parser_improvement_enabled=true,parser_visual_enabled=true WHERE id=1')
+    db.execute("""UPDATE parser_improvement_jobs SET state='needs_baseline',lease_owner=NULL,lease_until=NULL,retry_at=NULL
+        WHERE state NOT IN ('promoted','failed','superseded')""")
+    audit(db,None,'parser.visual_upgraded',None,receipt)
+    return {'commissioned':True,'parser':parser}
+
+
 def dispatch(args):
     operation=args['operation']
     if operation=='judge':
@@ -269,6 +342,42 @@ def dispatch(args):
             release=db.execute('SELECT * FROM parser_releases WHERE retired_at IS NULL').fetchone()
             return {'paused':db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused'],
                     'release':dict(release) if release else None}
+        if operation in ('visual_claim','visual_complete'):
+            from . import parser_visual
+            return (parser_visual.claim if operation=='visual_claim' else parser_visual.complete)(db,args)
+        if operation=='visual_upgrade':
+            return visual_upgrade(db,args)
+        if operation=='visual_replay':
+            from .parser_visual import prepare
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(args['interpretationId'],)).fetchone()
+            if not row:raise ValueError('parser_visual_root_missing')
+            return prepare(db,row,json.loads(blobs.read(row['evidence_blob'])),retrospective=True)
+        if operation=='component_observe':
+            from .parser_component_feedback import queue
+            extraction=db.execute('SELECT * FROM parser_extractions WHERE id=%s',(args['extractionId'],)).fetchone()
+            if not extraction or extraction['component'] not in COMPONENTS:raise ValueError('parser_component_unknown')
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(extraction['interpretation_id'],)).fetchone()
+            if not row['revision_id']:raise ValueError('parser_component_revision_required')
+            if db.execute('SELECT 1 FROM parser_holdouts h JOIN versions v ON v.source_id=h.source_id WHERE v.id=%s',
+                          (extraction['version_id'],)).fetchone():raise ValueError('parser_component_holdout')
+            return {'observationId':queue(db,extraction,row)}
+        if operation=='bind_source_context':
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(args['versionId'],)).fetchone()
+            receipt=json.loads(blobs.read(args['receiptBlob']))
+            if (not version or receipt.get('versionId')!=str(version['id']) or receipt.get('sourceSha256')!=version['sha256']
+                    or receipt.get('state')!='verified' or not receipt.get('basis')
+                    or any(receipt.get(k)!=args.get(k) for k in ('sourceWorkId','editionAssertionId','evidenceBlob'))
+                    or not all(isinstance(args.get(k),str) and 0<len(args[k])<256 for k in ('sourceWorkId','editionAssertionId'))):
+                raise ValueError('parser_component_source_context_invalid')
+            values=(args['versionId'],args['sourceWorkId'],args['editionAssertionId'],args['evidenceBlob'],args['receiptBlob'])
+            blobs.read(args['evidenceBlob'])
+            old=db.execute('SELECT * FROM parser_source_bindings WHERE version_id=%s',(args['versionId'],)).fetchone()
+            if old and (old['source_work_id'],old['edition_assertion_id'],old['evidence_blob'],old['receipt_blob'])!=values[1:]:
+                raise ValueError('parser_component_source_context_immutable')
+            db.execute('''INSERT INTO parser_source_bindings(version_id,source_work_id,edition_assertion_id,evidence_blob,receipt_blob)
+                VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',values)
+            db.execute("UPDATE parser_improvement_jobs SET state='needs_baseline' WHERE state='waiting_evidence' AND component<>'text_candidates'")
+            return {'bound':True}
         if operation=='exclude_source':
             source=db.execute('SELECT id FROM sources WHERE id=%s FOR UPDATE',(args['sourceId'],)).fetchone()
             if not source:raise ValueError('parser_source_missing')
@@ -284,6 +393,11 @@ def dispatch(args):
             transition(db,job,state,identity(args['errorCode'],r'[a-z0-9_]{1,100}','parser_error_invalid'))
             db.execute("UPDATE parser_improvement_jobs SET retry_at=now()+interval '5 minutes' WHERE id=%s",(job['id'],))
             return {'state':state}
+        if operation=='renew':
+            job=fenced(db,args,('preparing','verifying','promotion_queued'))
+            db.execute("UPDATE parser_improvement_jobs SET lease_until=now()+(%s*interval '1 second') WHERE id=%s",
+                       (LEASE_SECONDS,job['id']))
+            return {'renewed':True}
         handlers={'commission':commission,'claim':claim,'prepare':prepare,'verified':verified,
                   'exported':exported,'activate':activate}
         if operation not in handlers:

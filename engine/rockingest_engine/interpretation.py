@@ -719,6 +719,8 @@ def activate(db, row):
     packet['reusedWork']=prior_work(db,row,packet)
     from .parser_feedback import prepare as prepare_parser_candidates
     deterministic=prepare_parser_candidates(db,row,packet)
+    if deterministic and deterministic.get('pending'):
+        return  # DBOS maintenance resumes this root after offline extraction.
     if deterministic:
         packet['reusedWork']['deterministic']=deterministic
     recipes=[]
@@ -790,7 +792,7 @@ def prepare(db, version):
 def admit_fresh(db, version_id):
     """Keep a bounded ready supply; independent roots may proceed concurrently."""
     active=db.execute("""SELECT count(DISTINCT input->>'rootId') n FROM units WHERE version_id=%s
-        AND kind=ANY(%s) AND input->>'lane'='advance' AND receipt IS NULL""",(version_id,list(KINDS))).fetchone()['n']
+        AND kind=ANY(%s) AND input->>'lane'='advance' AND receipt IS NULL""",(version_id,[*KINDS,'parser_components'])).fetchone()['n']
     for _ in range(max(0,2-active)):
         row=db.execute("""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state='pending'
             AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL)

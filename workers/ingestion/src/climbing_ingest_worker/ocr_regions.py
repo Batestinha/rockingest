@@ -91,7 +91,7 @@ def engine_manifest(*, traineddata_dir: Path | None = None) -> dict[str, Any]:
     }
 
 
-def classify_regions(artifact: Mapping[str, Any]) -> list[dict[str, Any]]:
+def classify_regions(artifact: Mapping[str, Any], image: Any = None) -> list[dict[str, Any]]:
     """Honor typed layout roles. Pictures and unknown pixels never imply prose."""
     regions: list[dict[str, Any]] = []
     explicit = artifact.get("regions")
@@ -442,7 +442,7 @@ def extract_region_set(
 ) -> dict[str, Any]:
     if image.width * image.height > MAX_IMAGE_PIXELS:
         raise ValueError("Rendered page exceeds pixel bound")
-    regions = classify_regions(artifact)
+    regions = classify_regions(artifact, image=image)
     outputs = []
     for region in regions:
         box = pixel_box(region["boundingBox"], image.width, image.height)

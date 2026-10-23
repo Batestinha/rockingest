@@ -12,6 +12,49 @@ consumer=importlib.util.module_from_spec(spec);spec.loader.exec_module(consumer)
 
 
 class ConsumerTests(unittest.TestCase):
+    def test_visual_upgrade_retries_checkpoint_and_staging_after_interrupted_resume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);repo=root/'repo';repo.mkdir()
+            subprocess.run(['git','init','-q',str(repo)],check=True)
+            source=repo/(consumer.PREFIX+'candidates.py');source.parent.mkdir(parents=True);source.write_text('source\n')
+            subprocess.run(['git','-C',str(repo),'add','.'],check=True)
+            subprocess.run(['git','-c','user.name=Test','-c','user.email=test@localhost','-C',str(repo),'commit','-qm','base'],check=True)
+            c=consumer.Consumer({'stateDir':str(root/'state'),'repository':str(repo),'controllerImage':'old',
+                'databaseNetwork':'isolated','databaseUrl':'postgresql://isolated/test'})
+            commit=c.git('rev-parse','HEAD');image='sha256:'+'a'*64
+            identity={'visualAvailable':True,'files':{'candidates.py':hashlib.sha256(b'source\n').hexdigest(),'visualRuntime':'b'*64}}
+            real_run=consumer.run;calls=[]
+            def run(args,**kwargs):
+                if args[:3]==['docker','image','inspect']:
+                    return json.dumps([{'Config':{'Env':['ROCKINGEST_ENGINE_REVISION='+commit]}}]).encode()
+                return real_run(args,**kwargs)
+            def runtime(action,*args):
+                calls.append(action)
+                if calls==['checkpoint','stage','resume']:raise RuntimeError('interrupted')
+                return {'backupVerified':True,'restoreVerified':True,'ok':True,'action':action}
+            def rpc(operation,**kwargs):
+                return {'release':{'image_id':'old','commit_sha':'b'*40}} if operation=='status' else {'commissioned':True}
+            with patch.object(consumer,'run',side_effect=run),patch.object(c,'container',return_value=json.dumps(identity).encode()),patch.object(c,'runtime',side_effect=runtime),patch.object(c,'rpc',side_effect=rpc):
+                with self.assertRaisesRegex(RuntimeError,'interrupted'):c.visual_upgrade(image)
+                self.assertFalse(c.resources['activations'][0]['finished'])
+                self.assertTrue(c.tick()['commissioned'])
+            self.assertTrue(c.resources['activations'][0]['finished'])
+            self.assertEqual(calls,['checkpoint','stage','resume']*2)
+
+    def test_visual_evaluation_keeps_assertions_out_of_candidate_container(self):
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as directory:
+            c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'image'})
+            request={'component':'ocr_text','evidence':{'cropSha256':'a'*64},'input':{'regions':[]}}
+            fixture={'schemaVersion':'extraction-component-fixture.v2','request':request,
+                'expected':{'mustInclude':[{'admittedText':'protected'}]}}
+            with patch.object(c,'evidence',return_value=nullcontext(Path(directory))),patch.object(c,'container',return_value=b'{}') as execute,patch.object(c,'rpc',return_value={'ok':True}) as rpc:
+                self.assertTrue(c.evaluate([fixture])['ok'])
+                self.assertEqual(execute.call_args.kwargs['data'],request)
+                self.assertNotIn('protected',json.dumps(execute.call_args.kwargs['data']))
+                self.assertTrue(execute.call_args.kwargs['visual'])
+                self.assertEqual(rpc.call_args.args,('judge',))
+
     def test_native_patch_is_not_given_network_credentials_or_assertions(self):
         with tempfile.TemporaryDirectory() as directory:
             c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'sha256:'+'a'*64})

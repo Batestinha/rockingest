@@ -1,0 +1,20 @@
+# Both named contexts are OCI exports of retained, exact local image IDs.
+FROM qualified-ingestion AS visual-runtime
+FROM qualified-engine AS engine
+USER 0:0
+COPY --from=visual-runtime /usr/local/lib/python3.12/site-packages/ /usr/local/lib/python3.12/site-packages/
+COPY --from=visual-runtime /opt/docling-models/ /opt/docling-models/
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1=1.7.0-1+b2 \
+    && rm -rf /var/lib/apt/lists/*
+# Restore the engine's locked dependency versions after the visual overlay.
+COPY engine/requirements.txt /app/requirements.txt
+RUN python -m pip install --no-cache-dir -r /app/requirements.txt
+ARG RELEASE_COMMIT
+ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MALLOC_ARENA_MAX=2
+COPY engine /app/engine
+COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
+COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
+COPY workers/ingestion/tests /protected-tests
+RUN --network=none python -m rockingest_engine.parser_visual_manifest > /app/parser-visual-runtime.json
+USER 62005:62005

@@ -19,13 +19,26 @@ from .db import canonical, digest, stable_id
 CONTRACT = 'engine-parser-candidates-v1'
 
 
-def parser_identity():
+def parser_identity(replacements=None):
     import climbing_ingest_worker.candidates as implementation
     root = Path(implementation.__file__).parent
-    paths = ('candidates.py', 'parser_types.py', 'parser_version.py')
-    return {'version': DETERMINISTIC_PARSER_VERSION,
-            'codeSha256': digest({name: hashlib.sha256((root / name).read_bytes()).hexdigest()
-                                  for name in paths}), 'contract': CONTRACT}
+    from climbing_ingest_worker.component_registry import FAMILIES
+    paths = ('candidates.py', 'parser_types.py', 'parser_version.py', 'component_registry.py',
+             'component_contract.py', 'component_execution.py', 'component_pipeline.py', 'component_downstream.py', 'parsers.py',
+             'evidence.py', 'model_provenance.py', 'source_coordinates.py',
+             *sorted({name for names in FAMILIES.values() for name in names}))
+    replacements = replacements or {}
+    hashes = {name: hashlib.sha256(replacements.get('workers/ingestion/src/climbing_ingest_worker/'+name,
+              (root / name).read_text()).encode()).hexdigest() for name in paths}
+    runtime = Path('/app/parser-visual-runtime.json')
+    if runtime.is_file():
+        hashes['visualRuntime'] = hashlib.sha256(runtime.read_bytes()).hexdigest()
+    for name in ('parser_visual.py', 'parser_component_feedback.py', 'parser_controller.py', 'parser_evidence_stage.py'):
+        hashes['engine/'+name] = hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
+    from climbing_ingest_worker.parser_patch_contract import version
+    parser_version = version(replacements['workers/ingestion/src/climbing_ingest_worker/parser_version.py']) if replacements else DETERMINISTIC_PARSER_VERSION
+    return {'version': parser_version, 'codeSha256': digest(hashes), 'contract': CONTRACT,
+            'files': hashes, 'visualAvailable': runtime.is_file()}
 
 
 def table_artifact(anchor, anchors):

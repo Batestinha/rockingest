@@ -15,7 +15,8 @@ from rockingest_engine.interpretation_views import page_status
 STAGES = {'understand': 'extraction', 'extract': 'extraction', 'inspect_interpretation': 'extraction',
           'review_interpretation': 'verification', 'verify': 'verification',
           'repair_interpretation': 'correction', 'diagnose_interpretation': 'correction',
-          'format_interpretation': 'correction', 'correct': 'correction', 'parser_repair': 'parser_improvement'}
+          'format_interpretation': 'correction', 'correct': 'correction', 'parser_repair': 'parser_improvement',
+          'parser_observe': 'parser_improvement', 'parser_verify_observation': 'parser_improvement'}
 
 USAGE = '''
   CASE WHEN a.provider='openai' THEN coalesce((a.usage->>'input_tokens')::bigint,0)
@@ -63,7 +64,7 @@ def source_metrics(db, source):
         row['events'] += call['events']
         spent=cost(call)
         for key,value in spent.items():row[key]+=value
-        domain=domains.setdefault('parser_improvement' if call['kind']=='parser_repair' else 'reconciliation' if call['reconciliation'] else 'original',
+        domain=domains.setdefault('parser_improvement' if call['kind'] in ('parser_repair','parser_observe','parser_verify_observation') else 'reconciliation' if call['reconciliation'] else 'original',
             {'calls':0,'inputTokens':0,'outputTokens':0,'modelMinutes':0.0,'failed':0})
         domain['calls']+=1;domain['inputTokens']+=spent['inputTokens'];domain['outputTokens']+=spent['outputTokens']
         domain['modelMinutes']+=spent['modelMinutes'];domain['failed']+=call['state'] not in ('succeeded','partial')

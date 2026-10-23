@@ -8,6 +8,7 @@ No provider credentials, database network or Docker socket enter verification.
 The consumer neither merges main nor changes production release authority.
 """
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -88,6 +89,7 @@ class Consumer:
         self.resources=json.loads(self.ledger.read_text()) if self.ledger.exists() else {
             'owner':'engine-parser-consumer','containers':[],'builders':[],'scratch':[],'images':[],
             'retention':'Promotions and receipts remain until the release owner accepts successor qualification.'}
+        self.image=self.resources.get('controllerImage',self.image)
 
     def record(self,kind,value):
         self.resources[kind].append(value);save(self.ledger,self.resources)
@@ -95,14 +97,17 @@ class Consumer:
     def git(self,*args,cwd=None):
         return run(['git','-c','core.hooksPath=/dev/null','-C',str(cwd or self.repo),*args]).decode().strip()
 
-    def container(self,image,command, *, data=None, mounts=(), network='none', environment=(), timeout=180, trusted=False):
+    def container(self,image,command, *, data=None, mounts=(), network='none', environment=(), timeout=180, trusted=False, visual=False):
         name='rockingest-parser-'+uuid4().hex
         self.record('containers',{'name':name,'id':None,'removed':False})
         entry=self.resources['containers'][-1]
         args=['docker','create','-i','--name',name,'--label','owner=engine-parser-consumer','--network',network,
               '--read-only','--init','--user','0:62005' if trusted else '62005:62005','--cap-drop','ALL','--security-opt','no-new-privileges:true',
-              '--memory','1g','--cpus','1','--pids-limit','128','--ulimit','fsize=33554432:33554432',
-              '--tmpfs','/tmp:rw,nosuid,nodev,size=128m,mode=1777','-e','PYTHONDONTWRITEBYTECODE=1']
+              '--memory','1536m' if visual else '1g','--cpus','2' if visual else '1','--pids-limit','128','--ulimit','fsize=33554432:33554432',
+              '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size='+('512m' if visual else '128m')+',mode=1777','-e','PYTHONDONTWRITEBYTECODE=1']
+        if visual:args+=['-e','XDG_CACHE_HOME=/tmp/visual/cache','-e','HF_HOME=/tmp/visual/hf',
+                         '-e','MPLCONFIGDIR=/tmp/visual/mpl','-e','OMP_NUM_THREADS=1','-e','OPENBLAS_NUM_THREADS=1',
+                         '-e','MKL_NUM_THREADS=1','-e','NUMEXPR_NUM_THREADS=1','-e','HF_HUB_OFFLINE=1','-e','TRANSFORMERS_OFFLINE=1']
         if trusted:args+=['--cap-add','DAC_OVERRIDE']
         for source,target,mode in mounts:args+=['-v',str(source)+':'+target+':'+mode]
         for value in environment:args+=['-e',value]
@@ -115,6 +120,8 @@ class Consumer:
             return output
         finally:
             if entry['id']:
+                state=json.loads(run(['docker','inspect','--format','{{json .State}}',entry['id']]))
+                if isinstance(state,dict):entry['exit']={k:state.get(k) for k in ('ExitCode','OOMKilled','Error')}
                 run(['docker','rm','-f',entry['id']]);entry['removed']=True;save(self.ledger,self.resources)
 
     def rpc(self,operation, *, exec_image=None, **args):
@@ -124,23 +131,59 @@ class Consumer:
             environment=['ENGINE_DATABASE_URL='+self.config['databaseUrl'],'ENGINE_EVIDENCE_DIR=/evidence'],trusted=True)
         return json.loads(value)
 
-    def sources(self,commit):
-        return {path:run(['git','-C',str(self.repo),'show',commit+':'+path]).decode() for path in FILES}
+    def sources(self,commit,paths=None):
+        return {path:run(['git','-C',str(self.repo),'show',commit+':'+path]).decode() for path in paths or FILES}
 
-    def evaluate(self,fixtures, *, source=None, image=None):
+    @contextmanager
+    def evidence(self,value):
+        path=Path(tempfile.mkdtemp(prefix='pixels-',dir=self.root));os.chmod(path,0o755)
+        entry={'path':str(path),'removed':False};self.record('scratch',entry)
+        try:
+            self.container(self.image,['-m','rockingest_engine.parser_evidence_stage'],data=value,
+                mounts=[(self.config['evidenceDir'],'/evidence','ro'),(path,'/staged','rw')],
+                environment=['ENGINE_EVIDENCE_DIR=/evidence'],trusted=True)
+            yield path
+        finally:
+            shutil.rmtree(path);entry['removed']=True;save(self.ledger,self.resources)
+
+    def visual(self,job):
+        try:
+            with self.evidence(job['input']['evidence']) as pixels:
+                output=json.loads(self.container(job['image'],['-m','climbing_ingest_worker.component_pipeline'],
+                    data=job['input'],mounts=[(pixels,'/source-evidence','ro')],visual=True,timeout=660))
+        except Exception as error:
+            code=str(error) if re.fullmatch(r'parser_[a-z_]+',str(error)) else 'parser_visual_execution_failed'
+            output={'schemaVersion':'parser-visual-pipeline.v1','snapshots':[],'skipped':{},'error':code}
+        return self.rpc('visual_complete',runId=job['runId'],owner=job['owner'],output=output)
+
+    def evaluate(self,fixtures, *, source=None, image=None, binding=None):
         # The untrusted extractor receives input evidence only. Assertions and
         # the trusted oracle run in a separate installed-image container.
-        values=[{k:v for k,v in f.items() if k in ('sourceDocumentId','ingestionRunId','mediaType','sourceSha256','page')}
-                for f in fixtures]
         mounts=[(source/'workers/ingestion/src/climbing_ingest_worker','/app/adapters/climbing_ingest_worker','ro')] if source else []
-        output=json.loads(self.container(image or self.image,['-m','rockingest_engine.parser_sandbox'],data=values,mounts=mounts))
+        output=[]
+        for fixture in fixtures:
+            if binding:self.rpc('renew',**binding)
+            if fixture.get('schemaVersion')=='extraction-component-fixture.v2':
+                request=fixture['request']
+                with self.evidence(request['evidence']) as pixels:
+                    output.append(json.loads(self.container(image or self.image,
+                        ['-m','climbing_ingest_worker.component_execution'],data=request,
+                        mounts=[*mounts,(pixels,'/source-evidence','ro')],visual=True,timeout=660)))
+            else:
+                value={k:v for k,v in fixture.items() if k in ('sourceDocumentId','ingestionRunId','mediaType','sourceSha256','page')}
+                output.extend(json.loads(self.container(image or self.image,['-m','rockingest_engine.parser_sandbox'],data=[value],mounts=mounts)))
         return self.rpc('judge',fixtures=fixtures,outputs=output)
 
-    def tests(self,source):
+    def tests(self,source,job=None):
         try:
             self.container(self.image,['-m','unittest','discover','-s','/protected-tests','-p','test_candidates.py'],
                 mounts=[(source/'workers/ingestion/src/climbing_ingest_worker','/app/adapters/climbing_ingest_worker','ro'),
                         ],timeout=900)
+            for pattern in (job or {}).get('tests',[]):
+                if not re.fullmatch(r'test_[a-z_]+\.py',pattern):raise RuntimeError('parser_test_path_invalid')
+                self.container(self.image,['-m','unittest','discover','-s','/protected-tests','-p',pattern],
+                    mounts=[(source/'workers/ingestion/src/climbing_ingest_worker','/app/adapters/climbing_ingest_worker','ro')],
+                    visual=True,timeout=900)
             return True
         except RuntimeError:
             return False
@@ -159,12 +202,13 @@ class Consumer:
         code=('import json,sys; from climbing_ingest_worker.parser_patch_contract import apply; '
               'v=json.load(sys.stdin); apply(v["patch"],v["request"],"/candidate")')
         os.chmod(source,0o777)
-        for name in FILES:os.chmod(source/name,0o666)
+        paths=[f['path'] for f in job['patch']['files']]
+        for name in paths:os.chmod(source/name,0o666)
         try:self.container(self.image,['-c',code],data=job,mounts=[(source,'/candidate','rw')])
         finally:
             os.chmod(source,0o755)
-            for name in FILES:os.chmod(source/name,0o644)
-        if set(self.git('diff','--name-only',cwd=source).splitlines())!=set(FILES):
+            for name in paths:os.chmod(source/name,0o644)
+        if set(self.git('diff','--name-only',cwd=source).splitlines())!=set(paths):
             raise RuntimeError('parser_patch_paths_invalid')
 
     def export(self,job,source,destination):
@@ -177,7 +221,8 @@ class Consumer:
         # Deterministic commit timestamps make restart export idempotent.
         timestamp=self.git('show','-s','--format=%cI',job['baseCommit'])
         environment=['env','GIT_AUTHOR_DATE='+timestamp,'GIT_COMMITTER_DATE='+timestamp]
-        self.git('add','--',*FILES,cwd=source)
+        paths=[f['path'] for f in job['patch']['files']] if job.get('patch') else FILES
+        self.git('add','--',*paths,cwd=source)
         run([*environment,'git','-c','core.hooksPath=/dev/null','-c','user.name=Rockingest parser controller',
              '-c','user.email=parser-controller@localhost','-C',str(source),'commit','-q','-m',
              'Improve deterministic parser '+job['jobId']])
@@ -272,12 +317,57 @@ class Consumer:
         if self.git('rev-parse',reference)!=commit:
             raise RuntimeError('parser_release_commit_changed')
 
+    def visual_upgrade(self,image,commit=None):
+        """One-time qualified baseline upgrade, with durable restart receipts."""
+        if not re.fullmatch(r'sha256:[a-f0-9]{64}',image):raise RuntimeError('parser_image_invalid')
+        commit=commit or self.git('rev-parse','HEAD')
+        if not re.fullmatch(r'[a-f0-9]{40}',commit):raise RuntimeError('parser_commit_invalid')
+        if self.git('status','--porcelain'):raise RuntimeError('parser_repository_dirty')
+        meta=json.loads(run(['docker','image','inspect',image]))[0]
+        if 'ROCKINGEST_ENGINE_REVISION='+commit not in meta['Config']['Env']:
+            raise RuntimeError('parser_image_commit_mismatch')
+        identity=json.loads(self.container(image,['-c',
+            'import json; from rockingest_engine.parser_candidates import parser_identity; print(json.dumps(parser_identity()))']))
+        if not identity['visualAvailable']:raise RuntimeError('parser_visual_runtime_missing')
+        for path,sha in identity['files'].items():
+            if path=='visualRuntime':continue
+            source=('engine/rockingest_engine/'+path[7:]) if path.startswith('engine/') else PREFIX+path
+            if hashlib.sha256(run(['git','show',commit+':'+source],cwd=self.repo)).hexdigest()!=sha:
+                raise RuntimeError('parser_image_source_mismatch')
+        destination=self.root/'visual-upgrades'/commit;destination.mkdir(parents=True,exist_ok=True)
+        path=destination/'activation.json'
+        if path.exists():saved=json.loads(path.read_text())
+        else:
+            release=self.rpc('status')['release']
+            saved={'kind':'visual_upgrade','image':image,'job':{'jobId':'visual-'+commit,'baseImage':release['image_id'],
+                'baseCommit':release['commit_sha'],'promotion':{'candidateCommit':commit}}}
+            save(path,saved)
+        if saved['image']!=image:raise RuntimeError('parser_upgrade_image_changed')
+        if not any(a['path']==str(path) for a in self.resources.get('activations',[])):
+            self.resources.setdefault('activations',[]).append({'path':str(path),'finished':False});save(self.ledger,self.resources)
+        job=saved['job']
+        checkpoint=self.runtime('checkpoint',job,image,destination)
+        save(destination/'checkpoint.json',checkpoint)
+        # Migration runs from installed trusted code, with no provider access.
+        self.container(image,['-c','from rockingest_engine.db import migrate; migrate()'],
+            network=self.config['databaseNetwork'],environment=['ENGINE_DATABASE_URL='+self.config['databaseUrl']],trusted=True)
+        save(destination/'staged.json',self.runtime('stage',job,image,destination))
+        result=self.rpc('visual_upgrade',exec_image=image,image=image,commit=commit,checkpoint=checkpoint)
+        self.runtime('resume',job,image,destination)
+        self.image=image;self.resources['controllerImage']=image
+        for activation in self.resources['activations']:
+            if activation['path']==str(path):activation['finished']=True
+        save(self.ledger,self.resources);save(destination/'activated.json',result)
+        return result
+
     def tick(self):
         # A crash after the database commit but before restarting/resuming the
         # runtime must not strand a successfully adopted release.
         for activation in self.resources.get('activations',[]):
             if activation.get('finished'):continue
             path=Path(activation['path']);saved=json.loads(path.read_text())
+            if saved.get('kind')=='visual_upgrade':
+                return self.visual_upgrade(saved['image'],saved['job']['promotion']['candidateCommit'])
             release=self.rpc('status')['release']
             if release and (release['commit_sha'],release['image_id'])==(saved['job']['promotion']['candidateCommit'],saved['image']):
                 job=saved['job'];destination=path.parent
@@ -286,20 +376,33 @@ class Consumer:
                 activation['finished']=True;save(self.ledger,self.resources)
                 return {'recoveredActivation':True,'commit':release['commit_sha']}
         recovering=any(not a.get('finished') for a in self.resources.get('activations',[]))
+        if not recovering and self.resources.get('lastLane')!='visual':
+            visual=self.rpc('visual_claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False))
+            if visual:
+                self.resources['lastLane']='visual';save(self.ledger,self.resources)
+                return self.visual(visual)
         job=self.rpc('claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False) or recovering)
-        if not job:return {'idle':True}
+        self.resources['lastLane']='repair';save(self.ledger,self.resources)
+        if not job:
+            if not recovering:
+                visual=self.rpc('visual_claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False))
+                if visual:
+                    self.resources['lastLane']='visual';save(self.ledger,self.resources)
+                    return self.visual(visual)
+            return {'idle':True}
         destination=self.root/'promotions'/job['jobId']/str(job['attempts']);destination.mkdir(parents=True,exist_ok=True)
         source=None
         binding={key:job[key] for key in ('owner','jobId','baseCommit')}
         try:
             source=self.worktree(job)
             if job['stage']=='preparing':
-                report=self.evaluate(job['fixtures'],source=source)
+                report=self.evaluate(job['fixtures'],source=source,binding=binding)
                 save(destination/'baseline.json',report)
-                return self.rpc('prepare',**binding,evaluation=report,sourceFiles=self.sources(job['baseCommit']))
+                return self.rpc('prepare',exec_image=job['baseImage'],**binding,evaluation=report,
+                    sourceFiles=self.sources(job['baseCommit'],job.get('allowedPaths')))
             self.apply(job,source)
-            report=self.evaluate(job['fixtures'],source=source)
-            accepted=self.rpc('verified',**binding,evaluation=report,testsPassed=self.tests(source),patchBlob=job['patchBlob'])
+            report=self.evaluate(job['fixtures'],source=source,binding=binding)
+            accepted=self.rpc('verified',exec_image=job['baseImage'],**binding,evaluation=report,testsPassed=self.tests(source,job),patchBlob=job['patchBlob'])
             if not accepted.get('verified'):return accepted
             if job['stage']=='verifying':
                 manifest=self.export(job,source,destination)
@@ -310,14 +413,14 @@ class Consumer:
                 raise RuntimeError('parser_bundle_changed')
             # Import only the exact exported commit and independently compare
             # its tree with the just-reverified patch. No merge or main change.
-            self.git('add','--',*FILES,cwd=source)
+            self.git('add','--',*[f['path'] for f in job['patch']['files']],cwd=source)
             expected_tree=self.git('write-tree',cwd=source)
             self.git('fetch',str(bundle),'refs/heads/local-promotion/'+job['jobId'],cwd=source)
             if self.git('rev-parse','FETCH_HEAD^{tree}',cwd=source)!=expected_tree:
                 raise RuntimeError('parser_bundle_tree_changed')
             self.git('reset','--hard',manifest['candidateCommit'],cwd=source)
             image=self.build(job,source,destination)
-            image_report=self.evaluate(job['fixtures'],image=image)
+            image_report=self.evaluate(job['fixtures'],image=image,binding=binding)
             if image_report['cases']!=report['cases']:raise RuntimeError('parser_built_image_changed')
             activation_path=destination/'activation.json'
             save(activation_path,{'image':image,'job':{k:job[k] for k in ('jobId','baseImage','baseCommit','promotion')}})
@@ -351,6 +454,7 @@ class Consumer:
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--config',type=Path,required=True)
+    parser.add_argument('--visual-upgrade',help='Exact qualified visual image ID; remains limited to qualification mode')
     args=parser.parse_args()
     if args.config.is_symlink():raise SystemExit('parser_configuration_permissions')
     path=args.config.resolve(strict=True);info=path.stat()
@@ -362,7 +466,7 @@ def main():
     consumer=Consumer(config)
     with (consumer.root/'controller.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        print(json.dumps(consumer.tick()))
+        print(json.dumps(consumer.visual_upgrade(args.visual_upgrade) if args.visual_upgrade else consumer.tick()))
 
 
 if __name__=='__main__':main()

@@ -43,7 +43,8 @@ AI_TABLES = ['inference_events', 'agent_attempts', 'interpretation_publications'
              'source_subject_identities', 'fact_evidence', 'facts', 'entities', 'review_page_events',
              'review_page_progress']
 AI_UNIT_KINDS = ['understand', 'review_interpretation', 'repair_interpretation', 'diagnose_interpretation',
-                 'inspect_interpretation', 'format_interpretation', 'extract', 'verify', 'correct', 'parser_repair']
+                 'inspect_interpretation', 'format_interpretation', 'extract', 'verify', 'correct', 'parser_repair',
+                 'parser_components','parser_observe','parser_verify_observation']
 
 
 def sh(*args, check=True, input=None):
@@ -115,7 +116,8 @@ def reset(args):
     if int(human):
         raise SystemExit('refusing to reset: the restored database holds human decisions or deliveries')
     optional=['reconciliation_proposals','interpretation_recovery_plans',
-              'parser_extractions','parser_assessments','parser_improvement_jobs','parser_regressions','parser_releases']
+              'parser_extractions','parser_assessments','parser_improvement_jobs','parser_regressions','parser_releases',
+              'parser_visual_runs','parser_component_observations']
     present=[name for name in optional if psql(args.run,"SELECT to_regclass('"+name+"') IS NOT NULL")=='t']
     # Stable source/root IDs recur after reset. Historical AI audit receipts would
     # otherwise suppress comparisons and supply the prior run's first reviews.
@@ -149,6 +151,8 @@ def reset(args):
     psql(args.run, statement)
     if 'parser_releases' in present:
         psql(args.run, 'UPDATE settings SET parser_improvement_enabled=false WHERE id=1')
+    if 'parser_visual_runs' in present:
+        psql(args.run, 'UPDATE settings SET parser_visual_enabled=false WHERE id=1')
     counts = {table: int(psql(args.run, f'SELECT count(*) FROM {table}')) for table in
               ('agent_attempts', 'facts', 'interpretation_units', 'units', 'pages', 'versions')}
     print(json.dumps({'run': args.run, 'reset': True, 'paused':True,

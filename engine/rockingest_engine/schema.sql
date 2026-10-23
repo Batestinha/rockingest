@@ -460,3 +460,38 @@ CREATE TABLE IF NOT EXISTS parser_holdouts (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO engine_schema(version) VALUES(18) ON CONFLICT DO NOTHING;
+
+-- Visual runs are immutable derived layers; original captures and reviews stay intact.
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS parser_visual_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE parser_extractions ADD COLUMN IF NOT EXISTS component text NOT NULL DEFAULT 'text_candidates';
+ALTER TABLE parser_extractions ADD COLUMN IF NOT EXISTS measurement_mode text NOT NULL DEFAULT 'forward';
+ALTER TABLE parser_extractions ADD COLUMN IF NOT EXISTS deterministic_seconds double precision NOT NULL DEFAULT 0;
+ALTER TABLE parser_assessments ADD COLUMN IF NOT EXISTS policy text NOT NULL DEFAULT 'literal-route-grades-v1';
+ALTER TABLE parser_assessments DROP CONSTRAINT IF EXISTS parser_assessments_pkey;
+ALTER TABLE parser_assessments ADD PRIMARY KEY(extraction_id,revision_id,policy);
+ALTER TABLE parser_improvement_jobs ADD COLUMN IF NOT EXISTS component text NOT NULL DEFAULT 'text_candidates';
+CREATE TABLE IF NOT EXISTS parser_visual_runs (
+  id uuid PRIMARY KEY, interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  version_id uuid NOT NULL REFERENCES versions(id), page_id uuid NOT NULL REFERENCES pages(id),
+  unit_id uuid NOT NULL UNIQUE REFERENCES units(id), release_id uuid NOT NULL REFERENCES parser_releases(id),
+  input_blob text NOT NULL, output_blob text, state text NOT NULL DEFAULT 'queued'
+    CHECK(state IN ('queued','running','complete','failed')),
+  measurement_mode text NOT NULL DEFAULT 'forward', error_code text,
+  lease_owner text, lease_until timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+  completed_at timestamptz, UNIQUE(interpretation_id,release_id,input_blob)
+);
+CREATE TABLE IF NOT EXISTS parser_source_bindings (
+  version_id uuid PRIMARY KEY REFERENCES versions(id), source_work_id text NOT NULL,
+  edition_assertion_id text NOT NULL, evidence_blob text NOT NULL, receipt_blob text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS parser_component_observations (
+  id uuid PRIMARY KEY, extraction_id uuid NOT NULL REFERENCES parser_extractions(id),
+  revision_id uuid NOT NULL REFERENCES interpretation_revisions(id), policy text NOT NULL,
+  state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','observing','reviewing','verified','uncertain','failed')),
+  request_blob text NOT NULL, observation_blob text, review_blob text, fixture_blob text,
+  work_id uuid REFERENCES units(id), attempts integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(extraction_id,revision_id,policy)
+);
+CREATE INDEX IF NOT EXISTS parser_visual_due ON parser_visual_runs(state,created_at);
+INSERT INTO engine_schema(version) VALUES(19) ON CONFLICT DO NOTHING;
