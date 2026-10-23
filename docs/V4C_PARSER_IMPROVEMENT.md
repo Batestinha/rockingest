@@ -205,6 +205,12 @@ visual suite passed 34 tests. Activation and recurring-consumer health receipts
 are retained with the qualification run; successful unit tests alone are not a
 runtime activation check.
 
+Qualification preflight found that queued visual jobs consumed their executor
+timeout during an administrative pause. Schema 20 gives that wait its own clock:
+pausing or disabling parser improvement clears the clock, resumption starts a
+fresh bounded wait, and a live executor lease remains protected. Creation times
+and earlier failure receipts stay unchanged.
+
 ## Required execution path
 
 1. Run the deterministic candidate extractor on immutable captured evidence.

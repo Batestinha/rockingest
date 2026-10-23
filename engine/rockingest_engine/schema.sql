@@ -495,3 +495,8 @@ CREATE TABLE IF NOT EXISTS parser_component_observations (
 );
 CREATE INDEX IF NOT EXISTS parser_visual_due ON parser_visual_runs(state,created_at);
 INSERT INTO engine_schema(version) VALUES(19) ON CONFLICT DO NOTHING;
+
+-- An administrative pause is not evidence that the visual executor failed.
+-- Preserve immutable creation time and start a fresh wait window on resumption.
+ALTER TABLE parser_visual_runs ADD COLUMN IF NOT EXISTS executor_wait_started_at timestamptz;
+INSERT INTO engine_schema(version) VALUES(20) ON CONFLICT DO NOTHING;

@@ -130,11 +130,43 @@ class VisualPersistenceTests(unittest.TestCase):
         row, packet, graph = self.page()
         with connect() as db:
             visual.prepare(db, row, packet)
-            db.execute("UPDATE parser_visual_runs SET created_at=now()-interval '21 minutes' WHERE interpretation_id=%s", (row['id'],))
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute("""UPDATE parser_visual_runs SET created_at=now()-interval '21 minutes',
+                executor_wait_started_at=now()-interval '21 minutes' WHERE interpretation_id=%s""", (row['id'],))
             visual.expire(db)
             self.assertFalse(visual.prepare(db, row, packet)['pending'])
             receipt = db.execute('SELECT u.receipt FROM units u JOIN parser_visual_runs r ON r.unit_id=u.id WHERE r.interpretation_id=%s', (row['id'],)).fetchone()['receipt']
             self.assertFalse(receipt['acceptedCoverage'])
+
+    def test_administrative_pause_preserves_visual_work_and_resume_gets_a_wait_window(self):
+        row, packet, graph = self.page()
+        with connect() as db:
+            visual.prepare(db, row, packet)
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            db.execute("""UPDATE parser_visual_runs SET created_at=now()-interval '1 day',
+                executor_wait_started_at=now()-interval '21 minutes' WHERE interpretation_id=%s""", (row['id'],))
+            visual.expire(db)
+            run = db.execute('SELECT * FROM parser_visual_runs WHERE interpretation_id=%s', (row['id'],)).fetchone()
+            self.assertEqual(run['state'], 'queued'); self.assertIsNone(run['executor_wait_started_at'])
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            visual.expire(db)
+            run = db.execute('SELECT * FROM parser_visual_runs WHERE id=%s', (run['id'],)).fetchone()
+            self.assertEqual(run['state'], 'queued'); self.assertIsNotNone(run['executor_wait_started_at'])
+            self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s', (run['unit_id'],)).fetchone()['receipt'])
+            self.assertEqual(visual.claim(db, {'owner': 'test'})['runId'], str(run['id']))
+
+    def test_executor_fallback_preserves_a_live_lease(self):
+        row, packet, graph = self.page()
+        with connect() as db:
+            visual.prepare(db, row, packet)
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            job = visual.claim(db, {'owner': 'test'})
+            db.execute("UPDATE parser_visual_runs SET executor_wait_started_at=now()-interval '21 minutes' WHERE id=%s", (job['runId'],))
+            visual.expire(db)
+            self.assertEqual(db.execute('SELECT state FROM parser_visual_runs WHERE id=%s', (job['runId'],)).fetchone()['state'], 'running')
+            db.execute("UPDATE parser_visual_runs SET lease_until=now()-interval '1 second' WHERE id=%s", (job['runId'],))
+            visual.expire(db)
+            self.assertEqual(db.execute('SELECT state FROM parser_visual_runs WHERE id=%s', (job['runId'],)).fetchone()['state'], 'failed')
 
     def test_visual_upgrade_requires_checkpoint_and_is_restart_safe(self):
         with connect() as db:

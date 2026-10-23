@@ -192,8 +192,15 @@ def complete(db, args):
 
 def expire(db):
     # No working consumer must not make fact review require a manual technical start.
+    settings = db.execute('SELECT paused,parser_improvement_enabled,parser_visual_enabled FROM settings WHERE id=1').fetchone()
+    if settings['paused'] or not settings['parser_improvement_enabled'] or not settings['parser_visual_enabled']:
+        db.execute("""UPDATE parser_visual_runs SET executor_wait_started_at=NULL
+            WHERE state IN ('queued','running') AND executor_wait_started_at IS NOT NULL""")
+        return
+    db.execute("""UPDATE parser_visual_runs SET executor_wait_started_at=now()
+        WHERE state IN ('queued','running') AND executor_wait_started_at IS NULL""")
     rows = db.execute("""SELECT * FROM parser_visual_runs WHERE state IN ('queued','running')
-        AND created_at<now()-interval '20 minutes' AND (lease_until IS NULL OR lease_until<now())
+        AND executor_wait_started_at<now()-interval '20 minutes' AND (lease_until IS NULL OR lease_until<now())
         ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED""").fetchall()
     for row in rows:
         db.execute("UPDATE parser_visual_runs SET state='failed',error_code='parser_visual_executor_unavailable',completed_at=now() WHERE id=%s", (row['id'],))
