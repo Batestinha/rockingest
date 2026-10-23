@@ -9,7 +9,7 @@ import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress,progre
 
 const {Text,Paragraph}=Typography;
 const labels={ocr:'OCR and text cleanup',conversion:'HTML page reconstruction',capture:'Pages captured',extraction:'Pages fully extracted',
-  verification:'Pages AI verified',correction:'Corrections',patch:'Software changes'} as const;
+  verification:'Pages AI verified',correction:'Corrections',parser_improvement:'Improving extraction',patch:'Software changes'} as const;
 const states={pending:'Pending',running:'In progress',complete:'Complete',not_needed:'Not needed',unrecorded:'Not recorded'} as const;
 const outcomes={deployed:'Deployed',replaced:'Superseded',rejected:'Correction requested',accepted:'Verified',failed:'Attempt failed',
   completed:'Completed',in_progress:'In progress',awaiting_worker:'Awaiting worker'} as const;

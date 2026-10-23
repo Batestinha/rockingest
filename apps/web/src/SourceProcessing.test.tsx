@@ -9,6 +9,16 @@ import {publishPreferences} from './workspace-preferences.js';
 vi.mock('lucide-react',()=>({Check:()=>null,Clock3:()=>null,History:()=>null,LoaderCircle:()=>null,RefreshCw:()=>null}));
 
 afterEach(()=>publishPreferences({language:'pt'}));
+it.each([['en','Improving extraction'],['pt','A melhorar a extração']] as const)('renders parser learning activity in %s', (language,label)=>{
+  publishPreferences({language});
+  const timing={startedAt:null,elapsedSeconds:40,activeSeconds:40,activeCoverage:'recorded'};
+  const progress={automatedComplete:false,verification:{total:20},facts:{ready:0,reviewed:0},issues:[],lastProgressAt:null,
+    details:{stages:[],current:[{stage:'parser_improvement',pageId:null,pageNumber:null,attempt:2,elapsedSeconds:10}],
+      fullyProcessedPages:0,totalTiming:timing,reviewTiming:timing,verificationAttempts:0,correctionAttempts:0}} as unknown as SourceProgress;
+  const text=renderToStaticMarkup(<SourceProcessing progress={progress} kind="file" onHistory={()=>{}}/>).replace(/<[^>]+>/g,'');
+  expect(text).toContain(label);
+  expect(text).not.toContain('undefined');
+});
 it('keeps finished originals separate from a technically blocked comparison',()=>{
   publishPreferences({language:'en'});
   const timing={elapsedSeconds:60,activeSeconds:20,activeCoverage:'complete'};

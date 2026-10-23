@@ -188,7 +188,7 @@ export const SourceOverviewSchema=z.object({items:z.array(z.object({sourceId:z.s
   processing:z.boolean(),nextCheckAt:z.string().datetime({offset:true}).nullable(),lastApprovedAt:z.string().datetime({offset:true}).nullable()}).strict()),
   total:z.number().int(),pollAfterMs:z.number().int()}).strict();
 const PageCountSchema=z.object({completed:z.number().int().nonnegative(),total:z.number().int().nonnegative().nullable()}).strict();
-const ProcessingStageKeySchema=z.enum(['ocr','conversion','capture','extraction','verification','correction']);
+const ProcessingStageKeySchema=z.enum(['ocr','conversion','capture','extraction','verification','correction','parser_improvement']);
 const ProcessingTimingSchema=z.object({startedAt:z.string().datetime({offset:true}).nullable(),
   elapsedSeconds:z.number().int().nonnegative().nullable(),activeSeconds:z.number().int().nonnegative().nullable(),
   activeCoverage:z.enum(['recorded','partial','unavailable'])}).strict();
@@ -200,7 +200,7 @@ export const ProcessingDetailsSchema=z.object({observedAt:z.string().datetime({o
   verificationAttempts:z.number().int().nonnegative(),correctionAttempts:z.number().int().nonnegative(),
   reviewTiming:ProcessingTimingSchema,totalTiming:ProcessingTimingSchema,fullyProcessedPages:z.number().int().nonnegative()}).strict();
 export const ProcessingHistorySchema=z.object({documentId:z.string().uuid(),total:z.number().int().nonnegative(),items:z.array(z.object({
-  id:z.string(),stage:z.enum(['ocr','conversion','capture','extraction','verification','correction','patch']),attempt:z.number().int().positive(),
+  id:z.string(),stage:ProcessingStageKeySchema.or(z.literal('patch')),attempt:z.number().int().positive(),
   pageId:z.string().uuid().nullable(),pageNumber:z.number().int().nullable(),startedAt:z.string().datetime({offset:true}).nullable(),
   finishedAt:z.string().datetime({offset:true}).nullable(),elapsedSeconds:z.number().int().nonnegative().nullable(),
   activeSeconds:z.number().int().nonnegative().nullable(),

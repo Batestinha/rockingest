@@ -48,7 +48,7 @@ def details(db, source, version, progress):
         FROM pages p LEFT JOIN review_document_pages rp ON rp.page_id=p.id
         WHERE p.version_id=%s AND p.container_page_id IS NULL ORDER BY coalesce(rp.ordinal,p.number)''', (version['id'],)).fetchall()
     by_unit = {str(u['id']): u for u in units}
-    groups = {key: [] for key in ('capture','ocr','conversion','extraction','verification','correction')}
+    groups = {key: [] for key in ('capture','ocr','conversion','extraction','verification','correction','parser_improvement')}
     for unit in units:
         stage = timing.stage_for({'kind': unit['kind'], 'input': {'candidateBlob': unit['candidate'],'issues':unit['issues']}})
         groups[stage].append(unit)
@@ -133,7 +133,8 @@ def details(db, source, version, progress):
 # connection data never leave the private engine through this projection.
 HISTORY = '''WITH entries AS (
  SELECT coalesce(a.id,u.id)::text AS id,u.id AS unit_id,u.kind,
-   CASE WHEN u.kind IN ('correct','repair_interpretation','diagnose_interpretation','format_interpretation') OR a.task='fact_correction' THEN 'correction'
+   CASE WHEN u.kind IN ('parser_repair','parser_observe','parser_verify_observation') THEN 'parser_improvement'
+        WHEN u.kind IN ('correct','repair_interpretation','diagnose_interpretation','format_interpretation') OR a.task='fact_correction' THEN 'correction'
         WHEN u.kind IN ('verify','verify_web_plan','verify_web_outline','review_interpretation') THEN 'verification' WHEN u.kind='transcribe' THEN 'ocr'
         WHEN u.kind IN ('render_web','render_document','plan_web','outline_web') THEN 'conversion' WHEN u.kind IN ('extract','understand') THEN 'extraction' ELSE 'capture' END AS stage,
    coalesce(a.attempt,u.attempt) AS attempt,a.model,a.state AS agent_state,a.error_code AS agent_error,

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {AgentCatalogEntrySchema,AgentConnectionCapabilitiesSchema,InterpretationProgressSchema} from './processing.js';
+import {AgentCatalogEntrySchema,AgentConnectionCapabilitiesSchema,InterpretationProgressSchema,ProcessingDetailsSchema,ProcessingHistorySchema} from './processing.js';
 import {nativeControls,nativeSettingsError} from './nativeReasoning.js';
+test('parser learning is valid current activity and history without becoming a page count',()=>{
+  const timing={startedAt:null,elapsedSeconds:null,activeSeconds:40,activeCoverage:'recorded'};
+  const details=ProcessingDetailsSchema.parse({observedAt:'2026-10-23T12:00:00Z',stages:[],
+    current:[{stage:'parser_improvement',pageId:null,pageNumber:null,attempt:2,elapsedSeconds:10}],
+    verificationAttempts:0,correctionAttempts:0,reviewTiming:timing,totalTiming:timing,fullyProcessedPages:0});
+  assert.equal(details.current[0]?.stage,'parser_improvement');
+  const history=ProcessingHistorySchema.parse({documentId:'00000000-0000-4000-8000-000000000001',total:1,
+    items:[{id:'attempt',stage:'parser_improvement',attempt:1,pageId:null,pageNumber:null,startedAt:null,finishedAt:null,
+      elapsedSeconds:30,activeSeconds:30,outcome:'failed',issues:[],model:null,hasChanges:false,summary:null,commit:null}]});
+  assert.equal(history.items[0]?.stage,'parser_improvement');
+});
 test('progress v3 distinguishes checked stages and requires its completion contract while v2 stays compatible',()=>{
   const old={schemaVersion:2,units:{total:1,started:1,complete:1},findings:{open:0,resolved:0},independentReviews:1,
     corrections:0,providerCalls:{paid:2,reused:0,invalidFormat:0},firstPass:{total:1,accepted:1},activeSeconds:20,readyFeatures:0};
