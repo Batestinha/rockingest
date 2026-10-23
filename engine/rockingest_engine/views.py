@@ -63,7 +63,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         'remaining': ([{'stage': 'capture' if not version['capture_closed'] else 'extraction',
                        'count': sum(unit['receipt'] is None for unit in units)}] if any(unit['receipt'] is None for unit in units) else [])
                       + ([{'stage': 'delivery', 'count': pending_deliveries}] if pending_deliveries else []),
-        'issues': [{'kind': 'external' if any(x in unit['error_code'] for x in ('provider', 'auth', 'rate_limited', 'http_')) else 'defect',
+        'issues': [{'kind': 'external' if any(x in unit['error_code'] for x in ('provider', 'auth', 'rate_limited', 'http_', 'inference_')) else 'defect',
                     'stage': unit['kind'], 'code': unit['error_code'], 'message': unit['error_code'].replace('_', ' '),
                     'count': 1, 'retryAt': iso(unit['retry_at'])} for unit in errors[:30]],
     }

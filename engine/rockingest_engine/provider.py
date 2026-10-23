@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 from functools import partial as bind_executor
+from contextlib import ExitStack
 from psycopg.types.json import Jsonb
 
 from climbing_ingest_worker.agent_runtime import AgentRequest, native_api, subscription, strict_json
@@ -12,7 +13,7 @@ from climbing_ingest_worker.codex_environment import (
 from . import blobs
 from .subscription_client import openai_subscription, IMAGE_INSPECTION_POLICY
 from . import inference_capture, connection_health
-from .account_health import available_accounts, provider_retry_delay, record_success, work_retry_delay
+from .account_health import provider_retry_delay, record_success, work_retry_delay
 from .native_artifact import PROTOCOL as ARTIFACT_PROTOCOL
 from .db import connect, stable_id, digest, canonical
 
@@ -205,14 +206,15 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
         lock.autocommit=True
         lock.execute('SELECT pg_advisory_lock(hashtextextended(%s,0))',(key,))
         try:
-            return _invoke(task,prompt,schema,job_id,attempt,settings,image_blob,image_region,
-                route_offset=route_offset,image_blobs=image_blobs,image_detail=image_detail,quality_first=quality_first,
-                structured_input=structured_input,health_probe=health_probe)
+            with ExitStack() as admission:
+                return _invoke(task,prompt,schema,job_id,attempt,settings,image_blob,image_region,
+                    route_offset=route_offset,image_blobs=image_blobs,image_detail=image_detail,quality_first=quality_first,
+                    structured_input=structured_input,health_probe=health_probe,admission_session=lock,admission=admission)
         finally:
             lock.execute('SELECT pg_advisory_unlock(hashtextextended(%s,0))',(key,))
 
 
-def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None):
+def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None, admission_session=None, admission=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
     limits=settings.get('interpretation_limits') or {'callSeconds':1200,'outputTokens':32768}
     limits={'callSeconds':max(30,min(1800,int(limits['callSeconds']))),
@@ -255,48 +257,16 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 ('provider:' + str(prior['connection_id']),)).fetchone()
             error.retry_after = max(1, cooldown['seconds']) if cooldown else 60
             raise error
-        if prior and prior['selection']:
-            connection, choice, revision = prior['selection']['connection'], prior['selection']['choice'], prior['settings_revision']
+        if restored is None:
+            from .provider_admission import reserve
+            connection, choice, revision = admission.enter_context(reserve(admission_session,
+                task, job_id, attempt, settings, needs_vision=bool(image_blob or image_blobs),
+                quality_first=quality_first, route_offset=route_offset, health_probe=health_probe,
+                pinned=prior['selection'] if prior and prior['selection'] else None))
+            if prior and prior['selection']:
+                revision = prior['settings_revision']
         else:
-            configuration, revision = settings['configuration'], settings['revision']
-            routing = configuration['routing']
-            policy = routing['tasks'][task]
-            from climbing_ingest_worker.task_routing import ordered_choices,primary_count
-            choices = ordered_choices(policy,job_id)
-            if not choices:
-                raise RuntimeError('provider_route_unconfigured')
-            start = 0 if quality_first or primary_count(policy)>1 else (attempt + route_offset) % len(choices)
-            choices = choices[start:] + choices[:start]
-            limited = db.execute('''SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds,
-                reason FROM cooldowns''').fetchall()
-            limited += connection_health.states(db)
-            route_accounts={a['id'] for option in choices for a in configured_accounts(configuration,option)}
-            limited=[r for r in limited if r['key'].removeprefix('provider:') in route_accounts]
-            if health_probe:
-                limited = [r for r in limited if not (r['key']=='provider:'+health_probe['connectionId']
-                           and r.get('reason') in connection_health.AUTH_ERRORS)]
-            cooldowns = {row['key']: row['seconds'] for row in limited if row['seconds'] > 0}
-            chosen = None
-            for choice in choices:
-                accounts = configured_accounts(configuration, choice)
-                if primary_count(policy)>1 and not health_probe:
-                    from climbing_ingest_worker.task_routing import access_checked
-                    accounts=[a for a in accounts if access_checked(a,choice['model'],
-                        choice.get('reasoningSettings',{}),bool(image_blob or image_blobs))]
-                if health_probe:
-                    accounts = [a for a in accounts if a['id']==health_probe['connectionId']]
-                preferences = [*choice.get('accountPreferences', []), routing.get('preferredAccountId')]
-                available = available_accounts(accounts, preferences, limited)
-                if available:
-                    chosen = available[0], choice
-                    break
-            if not chosen:
-                auth_blocked=any(r.get('reason') in connection_health.AUTH_ERRORS for r in limited)
-                error = RuntimeError('provider_authentication_required' if auth_blocked else
-                                     'provider_rate_limited' if cooldowns else 'provider_account_unavailable')
-                error.retry_after = max(1, min(cooldowns.values(), default=60))
-                raise error
-            connection, choice = chosen
+            connection, choice, revision = prior['selection']['connection'], prior['selection']['choice'], prior['settings_revision']
         if restored is None and not any(item['id'] == connection['id'] and item['enabled'] and item.get('credential_file') == connection.get('credential_file') for item in settings['configuration']['connections']):
             raise RuntimeError('provider_account_unavailable')
         if restored is None and not connection_health.admits(db,connection,health_probe):
@@ -375,7 +345,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 error.raw_output=blobs.read(partial['raw_output_blob']).decode();error.attempt_id=str(attempt_id)
             db.execute("UPDATE agent_attempts SET state=CASE WHEN state='partial' THEN state ELSE 'failed' END,error_code=%s,finished_at=now() WHERE id=%s", (code, attempt_id))
             auth_failure=connection_health.failed(db,connection,code)
-            if delay or 'rate_limit' in code:
+            if code != 'agent_credential_busy' and (delay or 'rate_limit' in code):
                 delay = max(60, delay)
                 db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)
                     ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at),reason=excluded.reason''',

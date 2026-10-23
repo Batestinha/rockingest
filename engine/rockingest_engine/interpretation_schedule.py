@@ -31,6 +31,7 @@ def served_history(db,candidates, *, exclude_units=()):
         extract(epoch FROM s.started_at) AS last_started_seconds
         FROM execution_spans s JOIN units u ON u.id=s.unit_id
         WHERE u.kind=ANY(%s) AND s.version_id=ANY(%s::uuid[])
+        AND s.outcome<>'waiting'
         AND u.input->>'rootId'=ANY(%s)
         AND NOT(s.unit_id=ANY(%s::uuid[]))
         ORDER BY s.version_id,u.input->>'rootId',s.started_at DESC,s.id DESC''',
@@ -166,7 +167,7 @@ def schedule(db):
             -greatest(s.started_at,now()-interval '15 minutes'))))) AS seconds
         FROM execution_spans s JOIN units u ON u.id=s.unit_id
         LEFT JOIN interpretation_units i ON i.id::text=u.input->>'rootId' WHERE u.kind=ANY(%s)
-        AND (s.finished_at>now()-interval '15 minutes' OR s.finished_at IS NULL)
+        AND s.outcome<>'waiting' AND (s.finished_at>now()-interval '15 minutes' OR s.finished_at IS NULL)
         GROUP BY s.version_id,u.input->>'rootId',u.input->>'lane',i.source_key ''',(list(KINDS),)).fetchall():
         costs[(str(row['version_id']),row['root'],row['lane'] or 'recovery')]=float(row['seconds'])
         groups[(str(row['version_id']),row['root'])]=root_family(row['root_source_key'])

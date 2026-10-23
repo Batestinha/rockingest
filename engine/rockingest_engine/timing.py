@@ -54,8 +54,12 @@ def execution(unit, stage=None):
     outcome = 'completed'
     try:
         yield identifier
-    except BaseException:
-        outcome = 'failed'
+    except BaseException as error:
+        from .connection_health import AUTH_ERRORS
+        from climbing_ingest_worker.agent_runtime import WAITING_CODES
+        code = getattr(error, 'error_code', str(error))
+        waiting = code in (*AUTH_ERRORS, *WAITING_CODES, 'provider_rate_limited', 'provider_account_unavailable', 'administrative_pause') or code.startswith(('inference_', 'host_'))
+        outcome = 'waiting' if waiting else 'failed'
         raise
     finally:
         stop.set()
@@ -87,7 +91,7 @@ def interval(span, now):
 def active_seconds(spans, now):
     """Union overlapping OCR/capture and concurrent workers; never double count."""
     merged = []
-    for start, end in sorted(interval(span, now) for span in spans):
+    for start, end in sorted(interval(span, now) for span in spans if span.get('outcome') != 'waiting'):
         if merged and start <= merged[-1][1]:
             merged[-1] = merged[-1][0], max(merged[-1][1], end)
         else:

@@ -1,0 +1,203 @@
+"""One durable admission queue for source, parser and account inference.
+
+DBOS owns work/recovery. This queue owns the decision to start a native call:
+available routes, FIFO account access, the shared two-call limit and credential
+leases. Waiting creates no provider attempt and spends no semantic budget.
+"""
+from contextlib import contextmanager, ExitStack
+from pathlib import Path
+
+from psycopg.types.json import Jsonb
+from climbing_ingest_worker.agent_runtime import subscription_slot, AgentError
+from climbing_ingest_worker.task_routing import ordered_choices, primary_count, access_checked
+
+from . import connection_health
+from .account_health import available_accounts
+from .db import digest
+
+CAPACITY = 2
+WAIT = 'inference_account_wait'
+
+
+class Waiting(RuntimeError):
+    def __init__(self, code=WAIT, seconds=5):
+        super().__init__(code)
+        self.error_code = code
+        self.retry_after = max(1, min(60, seconds))
+
+
+def exclusive_key(account):
+    # Match the actual cross-container subscription lock, including two
+    # commissioned files which share its directory. Do not disclose paths.
+    if account['access_type'] == 'subscription' and account['provider'] != 'openai':
+        return digest(str(Path(account['credential_file']).parent))
+    return None
+
+
+def options(configuration, request, limited):
+    from .provider import configured_accounts
+    routing = configuration['routing']
+    policy = routing['tasks'].get(request['task'])
+    if not policy:
+        return []
+    choices = ordered_choices(policy, request['work_id'])
+    if not choices:
+        return []
+    start = 0 if request['quality_first'] or primary_count(policy) > 1 else (
+        request['attempt'] + request['route_offset']) % len(choices)
+    choices = choices[start:] + choices[:start]
+    probe = request.get('health_probe')
+    result = []
+    for choice in choices:
+        accounts = configured_accounts(configuration, choice)
+        if probe:
+            accounts = [a for a in accounts if a['id'] == probe['connectionId']]
+        elif primary_count(policy) > 1:
+            accounts = [a for a in accounts if access_checked(a, choice['model'],
+                choice.get('reasoningSettings', {}), request['needs_vision'])]
+        states = [r for r in limited if not (probe and r['key'] == 'provider:' + probe['connectionId']
+                  and r.get('reason') in connection_health.AUTH_ERRORS)]
+        preferences = [*choice.get('accountPreferences', []), routing.get('preferredAccountId')]
+        for account in available_accounts(accounts, preferences, states):
+            pinned = request.get('pinned')
+            if pinned and (account['id'] != pinned['connection']['id'] or choice != pinned['choice']):
+                continue
+            result.append((account, choice))
+    return result
+
+
+def plan(requests, configuration, limited, occupied=(), slots=CAPACITY):
+    """Oldest eligible waiter gets a turn; unavailable accounts block nobody."""
+    occupied = set(occupied)
+    result = {}
+    for request in requests:
+        if len(result) >= slots:
+            break
+        for account, choice in options(configuration, request, limited):
+            key = exclusive_key(account)
+            if key and key in occupied:
+                continue
+            result[str(request['work_id'])] = account, choice
+            if key:
+                occupied.add(key)
+            break
+    return result
+
+
+def lock_key(work_id):
+    return 'rockingest-provider-admission:' + str(work_id)
+
+
+def reconcile(db):
+    rows = db.execute("""SELECT r.*,u.id AS unit_id,u.receipt,u.attempt AS unit_attempt,
+        s.retired_at,v.current,t.state AS account_state
+        FROM provider_admissions r LEFT JOIN units u ON u.id=r.work_id
+        LEFT JOIN versions v ON v.id=u.version_id LEFT JOIN sources s ON s.id=v.source_id
+        LEFT JOIN account_tasks t ON t.id=r.work_id
+        WHERE r.state IN ('waiting','running') ORDER BY r.requested_at,r.work_id""").fetchall()
+    for row in rows:
+        if row['state'] == 'running':
+            key = lock_key(row['work_id'])
+            if not db.execute('SELECT pg_try_advisory_lock(hashtextextended(%s,0)) AS acquired', (key,)).fetchone()['acquired']:
+                continue  # A live native call retains its slot until completion.
+            db.execute('SELECT pg_advisory_unlock(hashtextextended(%s,0))', (key,))
+        obsolete = bool(row['unit_id'] and (row['receipt'] is not None or row['retired_at'] or not row['current']))
+        obsolete |= row['account_state'] is not None and row['account_state'] not in ('queued', 'running')
+        obsolete |= row['unit_id'] is None and row['account_state'] is None
+        db.execute("""UPDATE provider_admissions SET state=%s,connection_id=NULL,exclusive_key=NULL,
+            finished_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END WHERE work_id=%s""",
+            ('cancelled' if obsolete else 'waiting', bool(obsolete), row['work_id']))
+
+
+def waiting_reason(configuration, request, limited):
+    # A healthy account occupied locally is waiting, even if another route is
+    # quarantined. Do not mislabel Grok contention as Claude authentication.
+    if options(configuration, request, limited):
+        return WAIT
+    from .provider import configured_accounts
+    policy = configuration['routing']['tasks'].get(request['task'], {})
+    ids = {a['id'] for choice in [policy.get('primary'), *policy.get('fallbacks', [])]
+           if choice for a in configured_accounts(configuration, choice)}
+    states = [r for r in limited if r['key'].removeprefix('provider:') in ids]
+    if any(r.get('reason') not in connection_health.AUTH_ERRORS and r.get('seconds', 0) > 0 for r in states):
+        return 'provider_rate_limited'
+    return 'provider_authentication_required' if any(r.get('reason') in connection_health.AUTH_ERRORS for r in states) else 'provider_account_unavailable'
+
+
+@contextmanager
+def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
+            quality_first=False, route_offset=0, health_probe=None, pinned=None):
+    """Keep only session/file locks across native execution, never a transaction."""
+    key = lock_key(work_id)
+    admitted = False
+    reason = WAIT
+    with ExitStack() as leases:
+        with db.transaction():
+            db.execute("SELECT pg_advisory_xact_lock(hashtext('rockingest-provider-admission'))")
+            reconcile(db)
+            unit = db.execute('''SELECT u.attempt,v.current,s.retired_at FROM units u
+                JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
+                WHERE u.id=%s''', (work_id,)).fetchone()
+            latest = db.execute('SELECT revision,paused FROM settings WHERE id=1 FOR SHARE').fetchone()
+            if unit:
+                if unit['retired_at'] or not unit['current']:
+                    raise Waiting('inference_source_unavailable')
+                if latest and latest['paused']:
+                    raise Waiting('administrative_pause')
+                if latest and latest['revision'] != settings['revision']:
+                    raise Waiting('inference_settings_changed')
+            durable = unit is not None or db.execute('SELECT 1 FROM account_tasks WHERE id=%s', (work_id,)).fetchone() is not None
+            db.execute("""INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,
+                needs_vision,quality_first,route_offset,health_probe,pinned)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT(work_id) DO UPDATE SET attempt=excluded.attempt,
+                unit_attempt_at_request=excluded.unit_attempt_at_request,task=excluded.task,
+                needs_vision=excluded.needs_vision,quality_first=excluded.quality_first,
+                route_offset=excluded.route_offset,health_probe=excluded.health_probe,pinned=excluded.pinned,
+                requested_at=CASE WHEN provider_admissions.state='waiting' THEN provider_admissions.requested_at ELSE clock_timestamp() END,
+                state='waiting',finished_at=NULL WHERE provider_admissions.state<>'running'""",
+                (work_id, attempt, unit['attempt'] if unit else None, task, needs_vision, quality_first,
+                 route_offset, Jsonb(health_probe) if health_probe else None, Jsonb(pinned) if pinned else None))
+            rows = db.execute("""SELECT r.*,u.id AS unit_id FROM provider_admissions r
+                LEFT JOIN units u ON u.id=r.work_id WHERE r.state IN ('waiting','running')
+                ORDER BY r.requested_at,r.work_id""").fetchall()
+            active = [r for r in rows if r['state'] == 'running']
+            waiting = [r for r in rows if r['state'] == 'waiting' and not (
+                latest and latest['paused'] and r['unit_id'])]
+            limited = db.execute("""SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds,
+                reason FROM cooldowns WHERE reason<>'agent_credential_busy'""").fetchall() + connection_health.states(db)
+            configuration = settings['configuration']
+            current = next(r for r in rows if str(r['work_id']) == str(work_id))
+            chosen = plan(waiting, configuration, limited, [r['exclusive_key'] for r in active if r['exclusive_key']],
+                          max(0, CAPACITY-len(active))).get(str(work_id))
+            if chosen:
+                account, choice = chosen
+                if connection_health.admits(db, account, health_probe):
+                    try:
+                        leases.enter_context(subscription_slot(account, timeout=0))
+                    except AgentError as error:
+                        if error.error_code != 'agent_credential_busy':
+                            raise
+                    else:
+                        admitted = db.execute('SELECT pg_try_advisory_lock(hashtextextended(%s,0)) AS acquired', (key,)).fetchone()['acquired']
+                        if admitted:
+                            db.execute("""UPDATE provider_admissions SET state='running',connection_id=%s,
+                                exclusive_key=%s,choice=%s,settings_revision=%s,admitted_at=clock_timestamp(),wait_code=NULL
+                                WHERE work_id=%s""", (account['id'], exclusive_key(account), Jsonb(choice), settings['revision'], work_id))
+                else:
+                    reason = 'provider_authentication_required'
+            else:
+                reason = waiting_reason(configuration, current, limited)
+            if not admitted:
+                db.execute("UPDATE provider_admissions SET wait_code=%s,state=%s WHERE work_id=%s AND state='waiting'",
+                           (reason, 'waiting' if durable else 'cancelled', work_id))
+        if not admitted:
+            raise Waiting(reason)
+        try:
+            yield account, choice, settings['revision']
+        finally:
+            try:
+                with db.transaction():
+                    db.execute("UPDATE provider_admissions SET state='finished',finished_at=clock_timestamp() WHERE work_id=%s", (work_id,))
+            finally:
+                db.execute('SELECT pg_advisory_unlock(hashtextextended(%s,0))', (key,))

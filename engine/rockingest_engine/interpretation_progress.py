@@ -43,9 +43,11 @@ def snapshot(db,version_id):
         max(a.finished_at) FILTER(WHERE a.state='failed') failure,count(*) FILTER(WHERE a.state='running') running,
         count(*) FILTER(WHERE a.state='succeeded' AND a.finished_at>now()-interval '60 minutes') succeeded,
         count(*) FILTER(WHERE a.state='failed' AND a.finished_at>now()-interval '60 minutes') failed
-        FROM agent_attempts a JOIN units u ON u.id=a.unit_id WHERE u.version_id=%s''',(version_id,)).fetchone()
+        FROM agent_attempts a JOIN units u ON u.id=a.unit_id WHERE u.version_id=%s
+        AND a.error_code IS DISTINCT FROM 'agent_credential_busy' ''',(version_id,)).fetchone()
     errors=db.execute('''SELECT a.error_code,count(*) n FROM agent_attempts a JOIN units u ON u.id=a.unit_id
-        WHERE u.version_id=%s AND a.error_code IS NOT NULL AND a.finished_at>now()-interval '60 minutes'
+        WHERE u.version_id=%s AND a.error_code IS NOT NULL AND a.error_code<>'agent_credential_busy'
+        AND a.finished_at>now()-interval '60 minutes'
         GROUP BY a.error_code ORDER BY a.error_code''',(version_id,)).fetchall()
     pending=db.execute('SELECT count(*) n FROM units WHERE version_id=%s AND receipt IS NULL',(version_id,)).fetchone()['n']
     feedback=db.execute("SELECT 1 FROM feedback WHERE version_id=%s AND state='processing' LIMIT 1",(version_id,)).fetchone()
@@ -67,7 +69,7 @@ def snapshot(db,version_id):
     from .connection_health import AUTH_ERRORS
     waits=db.execute('SELECT error_code FROM units WHERE version_id=%s AND receipt IS NULL',(version_id,)).fetchall()
     waiting_codes={w['error_code'] for w in waits}
-    external=set(AUTH_ERRORS)|{'provider_rate_limited','subscription_rate_limited','agent_credential_busy'}
+    external=set(AUTH_ERRORS)|{'provider_rate_limited','subscription_rate_limited','agent_credential_busy','inference_account_wait'}
     wait_reason=None
     if waits and not provider['running'] and waiting_codes<=external:
         wait_reason=('provider_authentication_required' if waiting_codes&set(AUTH_ERRORS) else

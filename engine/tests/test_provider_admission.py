@@ -1,0 +1,198 @@
+"""Real database/credential leases: waiting must never become a paid failure."""
+import copy
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from concurrent.futures import ThreadPoolExecutor
+import unittest
+from unittest.mock import patch
+
+from psycopg.types.json import Jsonb
+from rockingest_engine import provider, provider_admission as admission, connection_health, timing
+from rockingest_engine.db import connect, uid, add_unit
+from climbing_ingest_worker.agent_runtime import credential_lock, subscription_slot
+import test_engine as fixtures
+
+
+class AdmissionTests(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+
+    def setUp(self):
+        self.temp = TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        self.account = {'id':uid(), 'enabled':True, 'provider':'xai', 'access_type':'subscription',
+                        'credential_file':str(self.directory/'credentials.json'), 'capabilities':{'testedModels':['fixture']}}
+        self.choice = {'provider':'xai', 'accessType':'subscription', 'model':'fixture', 'reasoningSettings':{}}
+        self.settings = {'revision':1, 'configuration':{'connections':[self.account], 'routing':{'tasks':{
+            task:{'primary':self.choice, 'fallbacks':[]} for task in ('topo_extraction','topo_verification','parser_repair')}}}}
+        with connect() as db:
+            db.execute('TRUNCATE provider_admissions')
+            db.execute('INSERT INTO settings(id,configuration) VALUES(1,%s) ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration,revision=1,paused=false',
+                       (Jsonb(self.settings['configuration']),))
+        self.addCleanup(self.clear_requests)
+
+    def clear_requests(self):
+        with connect() as db:db.execute('TRUNCATE provider_admissions')
+
+    def unit(self,kind='understand'):
+        source,version=uid(),uid()
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Admission fixture')",(source,uid()))
+            db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)',(version,source))
+            work=add_unit(db,version,kind,uid(),{'rootId':uid(),'lane':'parser_improvement' if kind.startswith('parser_') else 'advance'})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+        return unit
+
+    def session(self,stack):
+        db=stack.enter_context(connect());db.autocommit=True
+        return db
+
+    def test_concurrent_source_and_parser_calls_wait_without_attempt_or_cooldown(self):
+        first,second=self.unit(),self.unit('parser_observe')
+        started,finish=Event(),Event()
+        def native(*args):
+            started.set();self.assertTrue(finish.wait(10));return '{"ok":true}',{}
+        with patch.object(provider,'subscription',side_effect=native), patch.object(provider,'prepare_call_directory',return_value=((), 'fixture')):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                running=pool.submit(provider.invoke,'topo_extraction','first',{},str(first['id']),0,self.settings)
+                self.assertTrue(started.wait(10))
+                try:
+                    with self.assertRaisesRegex(admission.Waiting,admission.WAIT):
+                        provider.invoke('parser_repair','second',{},str(second['id']),0,self.settings)
+                    with connect() as db:
+                        self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts WHERE unit_id=%s',(second['id'],)).fetchone()['n'],0)
+                        self.assertIsNone(db.execute('SELECT 1 FROM cooldowns WHERE key=%s',('provider:'+self.account['id'],)).fetchone())
+                finally:finish.set()
+                self.assertTrue(running.result(timeout=10)['output']['ok'])
+            result=provider.invoke('parser_repair','second',{},str(second['id']),0,self.settings)
+            self.assertTrue(result['output']['ok'])
+
+    def test_oldest_parser_waiter_keeps_turn_across_retry_and_new_source_arrival(self):
+        first,parser,new=self.unit(),self.unit('parser_observe'),self.unit()
+        with ExitStack() as stack:
+            a,b,c=[self.session(stack) for _ in range(3)]
+            running=admission.reserve(a,'topo_extraction',str(first['id']),0,self.settings)
+            running.__enter__()
+            try:
+                with self.assertRaises(admission.Waiting):
+                    with admission.reserve(b,'parser_repair',str(parser['id']),0,self.settings):pass
+                with connect() as db:
+                    original=db.execute('SELECT requested_at FROM provider_admissions WHERE work_id=%s',(parser['id'],)).fetchone()['requested_at']
+                    db.execute('UPDATE units SET attempt=1 WHERE id=%s',(parser['id'],))
+            finally:running.__exit__(None,None,None)
+            with self.assertRaises(admission.Waiting):
+                with admission.reserve(c,'topo_extraction',str(new['id']),0,self.settings):pass
+            with admission.reserve(b,'parser_repair',str(parser['id']),1,self.settings):
+                with connect() as db:self.assertEqual(db.execute('SELECT requested_at FROM provider_admissions WHERE work_id=%s',(parser['id'],)).fetchone()['requested_at'],original)
+            with admission.reserve(c,'topo_extraction',str(new['id']),0,self.settings):pass
+
+    def test_shared_two_call_limit_and_distinct_accounts(self):
+        second=copy.deepcopy(self.account);second['id']=uid()
+        (self.directory/'second').mkdir();second['credential_file']=str(self.directory/'second'/'credentials.json')
+        self.settings['configuration']['connections'].append(second)
+        third=copy.deepcopy(second);third['id']=uid()
+        (self.directory/'third').mkdir();third['credential_file']=str(self.directory/'third'/'credentials.json')
+        self.settings['configuration']['connections'].append(third)
+        units=[self.unit() for _ in range(3)]
+        with ExitStack() as stack:
+            sessions=[self.session(stack) for _ in units]
+            selected=[]
+            for db,unit in zip(sessions[:2],units[:2]):
+                selected.append(stack.enter_context(admission.reserve(db,'topo_extraction',str(unit['id']),0,self.settings))[0]['id'])
+            self.assertEqual(set(selected),{self.account['id'],second['id']})
+            with self.assertRaises(admission.Waiting):
+                with admission.reserve(sessions[2],'topo_extraction',str(units[2]['id']),0,self.settings):pass
+
+    def test_worker_loss_releases_lease_and_preserves_recovered_work_priority(self):
+        old,new=self.unit(),self.unit()
+        with connect() as db:
+            db.execute("INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,needs_vision,quality_first,route_offset,state,exclusive_key) VALUES(%s,0,0,'topo_extraction',false,false,0,'running',%s)",
+                       (old['id'],admission.exclusive_key(self.account)))
+        with ExitStack() as stack:
+            a,b=self.session(stack),self.session(stack)
+            with self.assertRaises(admission.Waiting):
+                with admission.reserve(b,'topo_extraction',str(new['id']),0,self.settings):pass
+            with admission.reserve(a,'topo_extraction',str(old['id']),0,self.settings):pass
+            with admission.reserve(b,'topo_extraction',str(new['id']),0,self.settings):pass
+
+    def test_paid_response_replay_does_not_wait_for_busy_account(self):
+        unit=self.unit()
+        with patch.object(provider,'subscription',return_value=('{"ok":true}',{})) as native, \
+             patch.object(provider,'prepare_call_directory',return_value=((), 'fixture')):
+            provider.invoke('topo_extraction','fixture',{},str(unit['id']),0,self.settings)
+            with credential_lock(self.account['credential_file'],'subscription'):
+                result=provider.invoke('topo_extraction','fixture',{},str(unit['id']),0,self.settings)
+            self.assertTrue(result['output']['ok']);self.assertEqual(native.call_count,1)
+
+    def test_external_credential_lease_waits_before_attempt_and_nested_execution_reuses_lease(self):
+        unit=self.unit()
+        with credential_lock(self.account['credential_file'],'subscription'):
+            with patch.object(provider,'subscription') as native:
+                with self.assertRaises(admission.Waiting):
+                    provider.invoke('topo_extraction','fixture',{},str(unit['id']),0,self.settings)
+                native.assert_not_called()
+        with ExitStack() as stack:
+            db=self.session(stack)
+            with admission.reserve(db,'topo_extraction',str(unit['id']),0,self.settings):
+                with subscription_slot(self.account,timeout=0):pass
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts WHERE unit_id=%s',(unit['id'],)).fetchone()['n'],0)
+
+    def test_abandoned_reservation_and_retired_waiter_do_not_block_other_sources(self):
+        old,new=self.unit(),self.unit()
+        with connect() as db:
+            db.execute("INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,needs_vision,quality_first,route_offset,state,exclusive_key) VALUES(%s,0,0,'topo_extraction',false,false,0,'running',%s)",
+                       (old['id'],admission.exclusive_key(self.account)))
+            db.execute('UPDATE sources SET retired_at=now() WHERE id=(SELECT source_id FROM versions WHERE id=%s)',(old['version_id'],))
+        with ExitStack() as stack:
+            db=self.session(stack)
+            with admission.reserve(db,'topo_extraction',str(new['id']),0,self.settings):pass
+        with connect() as db:self.assertEqual(db.execute('SELECT state FROM provider_admissions WHERE work_id=%s',(old['id'],)).fetchone()['state'],'cancelled')
+
+    def test_busy_healthy_fallback_is_not_reported_as_authentication_failure(self):
+        claude={**self.account,'id':uid(),'provider':'anthropic'}
+        config=self.settings['configuration'];config['connections'].append(claude)
+        choice={**self.choice,'provider':'anthropic'}
+        config['routing']['tasks']['topo_extraction']={'primary':choice,'fallbacks':[self.choice]}
+        with connect() as db:
+            db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(config),))
+            connection_health.failed(db,claude,'agent_auth_revoked')
+        first,second=self.unit(),self.unit()
+        with ExitStack() as stack:
+            a,b=self.session(stack),self.session(stack)
+            with admission.reserve(a,'topo_extraction',str(first['id']),0,self.settings):
+                with self.assertRaisesRegex(admission.Waiting,admission.WAIT):
+                    with admission.reserve(b,'topo_extraction',str(second['id']),0,self.settings):pass
+
+    def test_waiting_span_is_not_failed_execution_or_active_processing_time(self):
+        from datetime import datetime,timezone
+        unit=self.unit()
+        with self.assertRaises(admission.Waiting):
+            with timing.execution(unit):raise admission.Waiting()
+        with connect() as db:
+            spans=db.execute('SELECT * FROM execution_spans WHERE unit_id=%s',(unit['id'],)).fetchall()
+        self.assertEqual(spans[0]['outcome'],'waiting')
+        self.assertEqual(timing.active_seconds(spans,datetime.now(timezone.utc)),0)
+
+    def test_later_account_hold_and_administrative_pause_are_checked_before_native_start(self):
+        unit=self.unit()
+        with connect() as db:db.execute('UPDATE settings SET revision=2 WHERE id=1')
+        with patch.object(provider,'subscription') as native:
+            with self.assertRaisesRegex(admission.Waiting,'inference_settings_changed'):
+                provider.invoke('topo_extraction','fixture',{},str(unit['id']),0,self.settings)
+            with connect() as db:db.execute('UPDATE settings SET paused=true WHERE id=1')
+            with self.assertRaisesRegex(admission.Waiting,'administrative_pause'):
+                provider.invoke('topo_extraction','fixture',{},str(unit['id']),0,self.settings)
+            native.assert_not_called()
+
+    def test_paused_source_queue_does_not_prevent_an_explicit_account_check(self):
+        unit=self.unit()
+        with credential_lock(self.account['credential_file'],'subscription'):
+            with self.assertRaises(admission.Waiting):
+                provider.invoke('topo_extraction','fixture',{},str(unit['id']),0,self.settings)
+        with connect() as db:db.execute('UPDATE settings SET paused=true WHERE id=1')
+        with ExitStack() as stack:
+            db=self.session(stack)
+            with admission.reserve(db,'topo_verification',uid(),0,self.settings):pass

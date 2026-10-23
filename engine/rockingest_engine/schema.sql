@@ -635,3 +635,27 @@ BEGIN
 END
 $parser_provider_wait_recovery$;
 INSERT INTO engine_schema(version) VALUES(22) ON CONFLICT DO NOTHING;
+
+-- Central native admission is distinct from an attempted model execution.
+-- Rows retain queue order across DBOS retries and record the selected route;
+-- session/file leases, not expiring timestamps, fence live callers.
+CREATE TABLE IF NOT EXISTS provider_admissions (
+  work_id uuid PRIMARY KEY, attempt integer NOT NULL, unit_attempt_at_request integer,
+  task text NOT NULL, needs_vision boolean NOT NULL, quality_first boolean NOT NULL,
+  route_offset integer NOT NULL, health_probe jsonb, pinned jsonb,
+  state text NOT NULL DEFAULT 'waiting' CHECK(state IN ('waiting','running','finished','cancelled')),
+  requested_at timestamptz NOT NULL DEFAULT clock_timestamp(), admitted_at timestamptz,
+  finished_at timestamptz, connection_id uuid, exclusive_key text, choice jsonb,
+  settings_revision integer, wait_code text
+);
+CREATE INDEX IF NOT EXISTS provider_admissions_waiting ON provider_admissions(requested_at,work_id)
+  WHERE state='waiting';
+CREATE UNIQUE INDEX IF NOT EXISTS provider_admissions_exclusive ON provider_admissions(exclusive_key)
+  WHERE state='running' AND exclusive_key IS NOT NULL;
+ALTER TABLE execution_spans DROP CONSTRAINT execution_spans_outcome_check;
+ALTER TABLE execution_spans ADD CONSTRAINT execution_spans_outcome_check
+  CHECK(outcome IN ('running','completed','failed','waiting'));
+-- Busy-account waits never quarantine an account. Keep the original attempt
+-- history while removing only cooldowns created by this former classification.
+DELETE FROM cooldowns WHERE reason='agent_credential_busy';
+INSERT INTO engine_schema(version) VALUES(23) ON CONFLICT DO NOTHING;

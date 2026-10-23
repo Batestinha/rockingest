@@ -196,7 +196,8 @@ class ParserExecutionTests(unittest.TestCase):
 
     def test_all_authentication_wait_codes_are_non_consuming_for_both_learning_lanes(self):
         from rockingest_engine.connection_health import AUTH_ERRORS
-        for code in (*AUTH_ERRORS, 'provider_account_unavailable', 'provider_rate_limited', 'agent_credential_busy'):
+        for code in (*AUTH_ERRORS, 'provider_account_unavailable', 'provider_rate_limited', 'agent_credential_busy',
+                     'inference_account_wait', 'inference_settings_changed'):
             with self.subTest(code=code):
                 self.assertFalse(feedback.failed(None, {}, code))
                 self.assertFalse(repair.failed(None, {}, code))
@@ -223,7 +224,7 @@ class ParserExecutionTests(unittest.TestCase):
                 db.execute('''UPDATE parser_component_observations SET state=%s,attempts=%s,work_id=%s,
                     observation_blob=%s,review_blob=%s WHERE id=%s''', (state, waits+spent, ids[-1], observed, review, identifier))
                 retained[identifier] = (observed, review, ids)
-        with connect() as db: db.execute('DELETE FROM engine_schema WHERE version=22')
+        with connect() as db: db.execute('DELETE FROM engine_schema WHERE version>=22')
         self.addCleanup(database.migrate); database.migrate(); database.migrate()
         with connect() as db:
             for index, identifier in enumerate(identifiers):

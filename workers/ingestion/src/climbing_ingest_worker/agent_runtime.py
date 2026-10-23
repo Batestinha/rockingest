@@ -557,6 +557,28 @@ def credential_lock(target, purpose, timeout=5):
     finally:os.close(descriptor)
 
 
+_subscription_slots = contextvars.ContextVar('subscription_slots', default=frozenset())
+
+
+@contextmanager
+def subscription_slot(connection, timeout=5):
+    """Reserve before dispatch; nested execution reuses this thread's lease."""
+    if connection['access_type'] != 'subscription' or connection['provider'] == 'openai':
+        yield
+        return
+    key = str(Path(connection['credential_file']).parent)
+    held = _subscription_slots.get()
+    if key in held:
+        yield
+        return
+    with credential_lock(connection['credential_file'], 'subscription', timeout=timeout):
+        token = _subscription_slots.set(held | {key})
+        try:
+            yield
+        finally:
+            _subscription_slots.reset(token)
+
+
 def synchronize_subscription_cache(connection, credential, cache_file):
     """Keep rotations even after failed inference; never overwrite a newer login."""
     provider=connection['provider'];target=Path(connection['credential_file'])
@@ -590,7 +612,7 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
     # Official clients rotate opaque refresh tokens. Two disposable homes may
     # not refresh the same generation concurrently. Other accounts can proceed.
     load_credential(connection['credential_file'])
-    with credential_lock(connection['credential_file'],'subscription'):
+    with subscription_slot(connection):
         return _subscription(connection,model,request,openai_executor)
 
 
