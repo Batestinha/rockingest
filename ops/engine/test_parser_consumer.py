@@ -51,6 +51,10 @@ class ConsumerTests(unittest.TestCase):
             for path in consumer.FILES:(again/path).write_text('changed\n')
             second=c.export(job,again,destination)
             self.assertEqual(first,second)
+            c.retain_commit({**job,'promotion':first},destination)
+            self.assertEqual(c.git('rev-parse','refs/heads/parser-releases/'+first['candidateCommit']),first['candidateCommit'])
+            next_base=c.worktree({**job,'baseCommit':first['candidateCommit']})
+            self.assertEqual(c.git('rev-parse','HEAD',cwd=next_base),first['candidateCommit'])
 
     def test_stderr_never_becomes_success_and_timeout_is_bounded(self):
         import sys
@@ -68,7 +72,7 @@ class ConsumerTests(unittest.TestCase):
             with patch.object(c,'rpc',side_effect=[{'release':{'commit_sha':'a'*40,'image_id':'old'}},None]) as rpc:
                 self.assertEqual(c.tick(),{'idle':True})
                 self.assertTrue(rpc.call_args.kwargs['whilePaused'])
-            with patch.object(c,'rpc',return_value={'release':{'commit_sha':'b'*40,'image_id':'new'}}),patch.object(c,'git'),patch.object(c,'runtime') as runtime:
+            with patch.object(c,'rpc',return_value={'release':{'commit_sha':'b'*40,'image_id':'new'}}),patch.object(c,'retain_commit'),patch.object(c,'runtime') as runtime:
                 self.assertTrue(c.tick()['recoveredActivation'])
                 self.assertEqual(runtime.call_args.args[0],'resume')
                 self.assertTrue(c.resources['activations'][0]['finished'])

@@ -264,6 +264,14 @@ class Consumer:
             raise RuntimeError('parser_recovery_receipts_required')
         return result
 
+    def retain_commit(self,job,destination):
+        commit=job['promotion']['candidateCommit']
+        reference='refs/heads/parser-releases/'+commit
+        self.git('fetch',str(destination/'candidate.bundle'),
+                 'refs/heads/local-promotion/'+job['jobId']+':'+reference)
+        if self.git('rev-parse',reference)!=commit:
+            raise RuntimeError('parser_release_commit_changed')
+
     def tick(self):
         # A crash after the database commit but before restarting/resuming the
         # runtime must not strand a successfully adopted release.
@@ -273,7 +281,7 @@ class Consumer:
             release=self.rpc('status')['release']
             if release and (release['commit_sha'],release['image_id'])==(saved['job']['promotion']['candidateCommit'],saved['image']):
                 job=saved['job'];destination=path.parent
-                self.git('fetch',str(destination/'candidate.bundle'),'refs/heads/local-promotion/'+job['jobId'])
+                self.retain_commit(job,destination)
                 self.runtime('resume',job,saved['image'],destination)
                 activation['finished']=True;save(self.ledger,self.resources)
                 return {'recoveredActivation':True,'commit':release['commit_sha']}
@@ -320,7 +328,7 @@ class Consumer:
             save(destination/'staged.json',self.runtime('stage',job,image,destination))
             result=self.rpc('activate',exec_image=image,**binding,commit=manifest['candidateCommit'],image=image)
             # Make the new exact base available for subsequent patch jobs.
-            self.git('fetch',str(bundle),'refs/heads/local-promotion/'+job['jobId'])
+            self.retain_commit(job,destination)
             self.runtime('resume',job,image,destination)
             save(destination/'activated.json',result)
             for activation in self.resources['activations']:
