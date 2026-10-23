@@ -555,6 +555,8 @@ def reconcile(db,row,*,force=False):
                             (current['revision_id'],)).fetchone()
     blocked={f['target'] for f in findings(db,current['id'])}|{f['target'] for f in k.validate(graph,packet)}
     publish(db,current,graph,packet,checks,deps,reviewed['work_id'],blocked)
+    from .parser_feedback import observe
+    observe(db,current,graph,packet,checks,blocked)
 
 
 def refresh(db, version_id):

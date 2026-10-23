@@ -717,6 +717,10 @@ def activate(db, row):
     packet=from_source(db,row['version_id'],packet)
     packet['identities']=identities(db,row['version_id'],packet)
     packet['reusedWork']=prior_work(db,row,packet)
+    from .parser_feedback import prepare as prepare_parser_candidates
+    deterministic=prepare_parser_candidates(db,row,packet)
+    if deterministic:
+        packet['reusedWork']['deterministic']=deterministic
     recipes=[]
     for saved in db.execute('''SELECT r.id,r.instructions,i.evidence_blob FROM interpretation_recipes r
         JOIN interpretation_units i ON i.id=r.interpretation_id WHERE r.version_id=%s

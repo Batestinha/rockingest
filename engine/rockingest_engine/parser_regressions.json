@@ -1,0 +1,23 @@
+[
+  {
+    "schemaVersion": "parser-regression-fixture.v1", "id": "synthetic-positive-sport", "partition": "held_out",
+    "sourceDocumentId": "11111111-1111-1111-1111-111111111111", "ingestionRunId": "22222222-2222-2222-2222-222222222222",
+    "mediaType": "application/pdf", "page": {"pageNumber": 1, "sourcePageId": "33333333-3333-3333-3333-333333333333",
+      "text": "1. Midnight Arete 6b+ 25m 10 bolts", "artifact": {}},
+    "expected": {"mustInclude": [{"entityType": "sport_route", "displayName": "Midnight Arete", "grade": "6b+", "sourceTextContains": "Midnight Arete"}], "mustNotInclude": []}
+  },
+  {
+    "schemaVersion": "parser-regression-fixture.v1", "id": "synthetic-negative-version", "partition": "held_out",
+    "sourceDocumentId": "11111111-1111-1111-1111-111111111111", "ingestionRunId": "22222222-2222-2222-2222-222222222222",
+    "mediaType": "application/pdf", "page": {"pageNumber": 2, "sourcePageId": "44444444-4444-4444-4444-444444444444",
+      "text": "Firmware version V7", "artifact": {}},
+    "expected": {"mustInclude": [], "mustNotInclude": [{"entityType": "boulder_problem", "grade": "V7"}]}
+  },
+  {
+    "schemaVersion": "parser-regression-fixture.v1", "id": "synthetic-positive-hueco", "partition": "held_out",
+    "sourceDocumentId": "11111111-1111-1111-1111-111111111111", "ingestionRunId": "22222222-2222-2222-2222-222222222222",
+    "mediaType": "application/pdf", "page": {"pageNumber": 3, "sourcePageId": "55555555-5555-5555-5555-555555555555",
+      "text": "1 - Moonlit Arete (V7)", "artifact": {}},
+    "expected": {"mustInclude": [{"entityType": "boulder_problem", "displayName": "Moonlit Arete", "grade": "V7", "sourceTextContains": "Moonlit Arete"}], "mustNotInclude": []}
+  }
+]

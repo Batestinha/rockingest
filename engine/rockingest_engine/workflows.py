@@ -241,6 +241,9 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind == 'parser_repair':
+        from .parser_repair import perform as repair_parser
+        return repair_parser(unit)
     from .interpretation import KINDS as INTERPRETATION_KINDS, perform as understand
     if kind in INTERPRETATION_KINDS:
         with connect() as db: settings=db.execute('SELECT * FROM settings WHERE id=1').fetchone()
@@ -526,6 +529,12 @@ def schedule_repair(db, unit, data, issues):
 
 def commit_result(db, unit, source, version, result):
     kind, version_id = unit['kind'], unit['version_id']
+    if kind == 'parser_repair':
+        from .parser_repair import commit as commit_parser
+        receipt=commit_parser(db,unit,result)
+        db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
+                   (Jsonb(receipt),unit['id']))
+        return
     from .interpretation import KINDS as INTERPRETATION_KINDS, commit as commit_interpretation
     if kind in INTERPRETATION_KINDS:
         commit_interpretation(db,unit,version,result)
@@ -767,6 +776,10 @@ def attempt_unit(unit_id, attempt):
             locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
+            if locked['kind']=='parser_repair':
+                from .parser_repair import failed as parser_failed
+                if parser_failed(db,locked,code):
+                    return {'parserRepairFailed':code}
             from .interpretation import recover_technical_failure
             if recover_technical_failure(db,locked,code):
                 schedule_next(db,unit['version_id'])
@@ -949,6 +962,8 @@ def maintain_once():
         from .interpretation import enabled
         if enabled(db):
             maintain_interpretations(db)
+            from .parser_repair import maintain as maintain_parser_repairs
+            maintain_parser_repairs(db)
             recover_jobs(db)
             enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=5)
             return

@@ -4,8 +4,7 @@ import re
 import unicodedata
 from typing import Any
 
-from .db import IngestionJob
-from .parsers import PageArtifact
+from .parser_types import IngestionJob, PageArtifact
 
 
 ORDINAL_SPORT_GRADE_RE = r"[1-9][º°]\+?"

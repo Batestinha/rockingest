@@ -17,19 +17,9 @@ from typing import Any, Iterator, Protocol
 from urllib.parse import urlsplit
 from .io_budget import EvidenceIoBudget
 from .work_receipts import WorkReceipts, VerifiedWebEntries
+from .parser_types import PageArtifact
 
 MAX_SOURCE_PDF_BYTES = 10_000_000_000
-
-
-@dataclass(frozen=True)
-class PageArtifact:
-    page_number: int
-    width: int | None
-    height: int | None
-    image_storage_path: str | None
-    text_content: str | None
-    artifact: dict[str, Any]
-    source_page_id: str | None = None
 
 
 class DocumentParser(Protocol):

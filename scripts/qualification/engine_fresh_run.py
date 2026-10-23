@@ -43,7 +43,7 @@ AI_TABLES = ['inference_events', 'agent_attempts', 'interpretation_publications'
              'source_subject_identities', 'fact_evidence', 'facts', 'entities', 'review_page_events',
              'review_page_progress']
 AI_UNIT_KINDS = ['understand', 'review_interpretation', 'repair_interpretation', 'diagnose_interpretation',
-                 'inspect_interpretation', 'format_interpretation', 'extract', 'verify', 'correct']
+                 'inspect_interpretation', 'format_interpretation', 'extract', 'verify', 'correct', 'parser_repair']
 
 
 def sh(*args, check=True, input=None):
@@ -114,7 +114,8 @@ def reset(args):
                            '+(SELECT count(*) FROM deliveries)')
     if int(human):
         raise SystemExit('refusing to reset: the restored database holds human decisions or deliveries')
-    optional=['reconciliation_proposals','interpretation_recovery_plans']
+    optional=['reconciliation_proposals','interpretation_recovery_plans',
+              'parser_extractions','parser_assessments','parser_improvement_jobs','parser_regressions','parser_releases']
     present=[name for name in optional if psql(args.run,"SELECT to_regclass('"+name+"') IS NOT NULL")=='t']
     # Stable source/root IDs recur after reset. Historical AI audit receipts would
     # otherwise suppress comparisons and supply the prior run's first reviews.
@@ -146,6 +147,8 @@ def reset(args):
       jsonb_build_object('historicalAuditSchema','{history}','preservedAuthentication',true,'preservedQuota',true));
     COMMIT;'''
     psql(args.run, statement)
+    if 'parser_releases' in present:
+        psql(args.run, 'UPDATE settings SET parser_improvement_enabled=false WHERE id=1')
     counts = {table: int(psql(args.run, f'SELECT count(*) FROM {table}')) for table in
               ('agent_attempts', 'facts', 'interpretation_units', 'units', 'pages', 'versions')}
     print(json.dumps({'run': args.run, 'reset': True, 'paused':True,

@@ -1,0 +1,10 @@
+[Unit]
+Description=Resume queued Rockingest engine parser improvement
+
+[Timer]
+OnBootSec=30
+OnUnitInactiveSec=30
+Unit=topomare-rockingest-engine-parser.service
+
+[Install]
+WantedBy=timers.target

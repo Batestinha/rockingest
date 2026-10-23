@@ -1,0 +1,9 @@
+[Unit]
+Description=Independent Rockingest engine parser improvement consumer
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/topomare/rockingest/engine-parser/parser-consumer.py --config /etc/topomare/rockingest/engine-parser.json
+TimeoutStartSec=3600
+UMask=0077

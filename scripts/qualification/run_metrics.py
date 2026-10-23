@@ -15,7 +15,7 @@ from rockingest_engine.interpretation_views import page_status
 STAGES = {'understand': 'extraction', 'extract': 'extraction', 'inspect_interpretation': 'extraction',
           'review_interpretation': 'verification', 'verify': 'verification',
           'repair_interpretation': 'correction', 'diagnose_interpretation': 'correction',
-          'format_interpretation': 'correction', 'correct': 'correction'}
+          'format_interpretation': 'correction', 'correct': 'correction', 'parser_repair': 'parser_improvement'}
 
 USAGE = '''
   CASE WHEN a.provider='openai' THEN coalesce((a.usage->>'input_tokens')::bigint,0)
@@ -63,7 +63,7 @@ def source_metrics(db, source):
         row['events'] += call['events']
         spent=cost(call)
         for key,value in spent.items():row[key]+=value
-        domain=domains.setdefault('reconciliation' if call['reconciliation'] else 'original',
+        domain=domains.setdefault('parser_improvement' if call['kind']=='parser_repair' else 'reconciliation' if call['reconciliation'] else 'original',
             {'calls':0,'inputTokens':0,'outputTokens':0,'modelMinutes':0.0,'failed':0})
         domain['calls']+=1;domain['inputTokens']+=spent['inputTokens'];domain['outputTokens']+=spent['outputTokens']
         domain['modelMinutes']+=spent['modelMinutes'];domain['failed']+=call['state'] not in ('succeeded','partial')
@@ -105,6 +105,7 @@ def source_metrics(db, source):
         'findings': findings, 'readyFacts': ready,
         'accountingVersion':'all-attempts-v1','completion':progress['completion'] if progress else None,
         'logicalStages':progress['stages'] if progress else None,
+        'parserImprovement':progress.get('parserImprovement') if progress else None,
         'costByDomain':{key:{**row,'modelMinutes':rounded(row['modelMinutes'])} for key,row in domains.items()},
         'stages': {stage: {**row, 'modelMinutes': rounded(row['modelMinutes'])} for stage, row in stages.items()},
         'totals': {**totals, 'modelMinutes': rounded(totals['modelMinutes'])},
@@ -114,7 +115,8 @@ def source_metrics(db, source):
                     'outputTokens': round(totals['outputTokens'] / page_count),
                     'modelMinutes': rounded(totals['modelMinutes'] / page_count, 2)},
         'reviewAndRepairShare': rounded(
-            (stages.get('verification', {}).get('modelMinutes', 0) + stages.get('correction', {}).get('modelMinutes', 0))
+            (stages.get('verification', {}).get('modelMinutes', 0) + stages.get('correction', {}).get('modelMinutes', 0)
+             + stages.get('parser_improvement', {}).get('modelMinutes', 0))
             / totals['modelMinutes'], 3) if totals['modelMinutes'] else None,
         'aiWindow': {'first': window['first'], 'last': window['last'],
                      'hours': rounded((window['last'] - window['first']).total_seconds() / 3600, 2)

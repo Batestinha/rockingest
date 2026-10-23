@@ -72,7 +72,8 @@ def snapshot(db,version_id):
     if waits and not provider['running'] and waiting_codes<=external:
         wait_reason=('provider_authentication_required' if waiting_codes&set(AUTH_ERRORS) else
                      'provider_rate_limited' if waiting_codes&{'provider_rate_limited','subscription_rate_limited'} else 'provider_account_busy')
-    return {'stages':stages,'completion':{'complete':complete,'discoveryClosed':run['capture_closed'],
+    from .parser_progress import snapshot as parser_progress
+    return {'parserImprovement':parser_progress(db,version_id), 'stages':stages,'completion':{'complete':complete,'discoveryClosed':run['capture_closed'],
             'outstandingWork':pending,'receipt':receipt,'completedAt':iso(run['completed_at']) if complete else None},
         'semanticProgress':{'lastAdvancedAt':max(progress_times,default=None),
             'newlyVerified60':sum(r['newly'] for r in semantic),'regressions60':sum(r['regressed'] for r in semantic),

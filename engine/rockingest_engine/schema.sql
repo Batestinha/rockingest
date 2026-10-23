@@ -405,3 +405,58 @@ CREATE TABLE IF NOT EXISTS reconciliation_proposals (
 );
 CREATE INDEX IF NOT EXISTS audit_resource_action_time ON audit(resource_id,action,created_at);
 INSERT INTO engine_schema(version) VALUES(16) ON CONFLICT DO NOTHING;
+
+-- V4c reconnects deterministic candidates to verified parser improvement.
+-- Existing v3 runs remain opt-out until an exact parser release is commissioned.
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS parser_improvement_enabled boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS parser_extractions (
+  id uuid PRIMARY KEY, interpretation_id uuid NOT NULL REFERENCES interpretation_units(id),
+  version_id uuid NOT NULL REFERENCES versions(id), parser_version text NOT NULL,
+  parser_code_sha256 text NOT NULL, input_blob text NOT NULL, output_blob text NOT NULL,
+  candidate_count integer NOT NULL CHECK(candidate_count>=0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(interpretation_id,parser_code_sha256,input_blob)
+);
+CREATE TABLE IF NOT EXISTS parser_assessments (
+  extraction_id uuid NOT NULL REFERENCES parser_extractions(id),
+  revision_id uuid NOT NULL REFERENCES interpretation_revisions(id),
+  assessment_blob text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  counts jsonb NOT NULL DEFAULT '{}',
+  PRIMARY KEY(extraction_id,revision_id)
+);
+CREATE TABLE IF NOT EXISTS parser_improvement_jobs (
+  id uuid PRIMARY KEY, extraction_id uuid NOT NULL REFERENCES parser_extractions(id),
+  revision_id uuid NOT NULL REFERENCES interpretation_revisions(id),
+  fixture_blob text NOT NULL, protected_fixtures jsonb NOT NULL DEFAULT '[]',
+  state text NOT NULL DEFAULT 'needs_baseline' CHECK(state IN (
+    'needs_baseline','preparing','not_reproducible','waiting_evidence','ready_for_repair',
+    'repairing','needs_verification','verifying','promotion_queued','promoted','failed','superseded')),
+  base_commit text, parser_version_before text NOT NULL, parser_code_before text NOT NULL,
+  request_blob text, patch_blob text, baseline_blob text, verification_blob text,
+  promotion_blob text, work_id uuid REFERENCES units(id), attempts integer NOT NULL DEFAULT 0,
+  lease_owner text, lease_until timestamptz, retry_at timestamptz, error_code text,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(extraction_id,fixture_blob)
+);
+CREATE INDEX IF NOT EXISTS parser_improvement_due ON parser_improvement_jobs(state,retry_at);
+CREATE TABLE IF NOT EXISTS parser_regressions (
+  fixture_blob text PRIMARY KEY, extraction_id uuid REFERENCES parser_extractions(id),
+  revision_id uuid REFERENCES interpretation_revisions(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS parser_releases (
+  id uuid PRIMARY KEY, job_id uuid UNIQUE REFERENCES parser_improvement_jobs(id),
+  parser_version text NOT NULL, code_sha256 text NOT NULL, commit_sha text NOT NULL,
+  image_id text NOT NULL, receipt_blob text NOT NULL,
+  activated_at timestamptz NOT NULL DEFAULT now(), retired_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS parser_release_active ON parser_releases((true)) WHERE retired_at IS NULL;
+INSERT INTO engine_schema(version) VALUES(17) ON CONFLICT DO NOTHING;
+
+-- Freeze qualification holdouts before their first interpretation. This policy
+-- survives a fresh AI-state reset and cannot turn into parser training data.
+CREATE TABLE IF NOT EXISTS parser_holdouts (
+  source_id uuid PRIMARY KEY REFERENCES sources(id), reason text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO engine_schema(version) VALUES(18) ON CONFLICT DO NOTHING;

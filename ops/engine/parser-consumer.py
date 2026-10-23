@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Independent v4c parser consumer. Host code orchestrates Git and Docker only.
+
+Configuration is an owner-installed, root-owned 0600 JSON file. The installed
+runtime adapter must provide checkpoint (pause/drain + fresh backup/restore),
+stage (all workers on the immutable image while paused), and resume operations.
+No provider credentials, database network or Docker socket enter verification.
+The consumer neither merges main nor changes production release authority.
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import selectors
+import tempfile
+import time
+from uuid import uuid4
+
+PREFIX='workers/ingestion/src/climbing_ingest_worker/'
+FILES=[PREFIX+'candidates.py',PREFIX+'parser_version.py']
+GUARD='/usr/local/libexec/topomare-guarded-build'
+
+
+def run(argv, *, data=None, cwd=None, timeout=180):
+    """No shell; private bounded diagnostics stay in the retained run directory."""
+    process=subprocess.Popen(argv,cwd=cwd,stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    pending=memoryview(data.encode() if isinstance(data,str) else data or b'')
+    output=bytearray();size=0;deadline=time.monotonic()+timeout
+    try:
+        with selectors.DefaultSelector() as selector:
+            for stream in (process.stdout,process.stderr):
+                os.set_blocking(stream.fileno(),False);selector.register(stream,selectors.EVENT_READ)
+            if process.stdin:
+                os.set_blocking(process.stdin.fileno(),False);selector.register(process.stdin,selectors.EVENT_WRITE)
+            while selector.get_map():
+                if time.monotonic()>=deadline:raise RuntimeError('parser_command_timeout')
+                for key,_ in selector.select(min(1,max(0,deadline-time.monotonic()))):
+                    stream=key.fileobj
+                    if stream is process.stdin:
+                        if pending:
+                            count=os.write(stream.fileno(),pending[:65536]);pending=pending[count:]
+                        if not pending:selector.unregister(stream);stream.close()
+                    else:
+                        block=os.read(stream.fileno(),65536)
+                        if not block:selector.unregister(stream);stream.close();continue
+                        size+=len(block)
+                        if size>32*1024*1024:raise RuntimeError('parser_command_output_bound')
+                        if stream is process.stdout:output.extend(block)
+        code=process.wait(timeout=max(.1,deadline-time.monotonic()))
+        if code:raise RuntimeError('parser_admission_deferred' if code==75 else 'parser_command_failed')
+        return bytes(output)
+    finally:
+        if process.poll() is None:process.kill();process.wait()
+        for stream in (process.stdin,process.stdout,process.stderr):
+            if stream:stream.close()
+
+
+def save(path,value):
+    path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    temporary=path.with_name('.'+path.name+'.'+uuid4().hex)
+    try:
+        with temporary.open('xb') as stream:
+            os.fchmod(stream.fileno(),0o600);stream.write(json.dumps(value,sort_keys=True).encode())
+            stream.flush();os.fsync(stream.fileno())
+        os.replace(temporary,path)
+        fd=os.open(path.parent,os.O_DIRECTORY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    finally:temporary.unlink(missing_ok=True)
+
+
+class Consumer:
+    def __init__(self,config):
+        self.config=config
+        self.root=Path(config['stateDir']).resolve()
+        self.root.mkdir(parents=True,exist_ok=True,mode=0o700)
+        self.repo=Path(config['repository']).resolve()
+        self.image=config['controllerImage']
+        self.owner='engine-parser-consumer:'+uuid4().hex
+        self.ledger=self.root/'resources.json'
+        self.resources=json.loads(self.ledger.read_text()) if self.ledger.exists() else {
+            'owner':'engine-parser-consumer','containers':[],'builders':[],'scratch':[],'images':[],
+            'retention':'Promotions and receipts remain until the release owner accepts successor qualification.'}
+
+    def record(self,kind,value):
+        self.resources[kind].append(value);save(self.ledger,self.resources)
+
+    def git(self,*args,cwd=None):
+        return run(['git','-c','core.hooksPath=/dev/null','-C',str(cwd or self.repo),*args]).decode().strip()
+
+    def container(self,image,command, *, data=None, mounts=(), network='none', environment=(), timeout=180, trusted=False):
+        name='rockingest-parser-'+uuid4().hex
+        self.record('containers',{'name':name,'id':None,'removed':False})
+        entry=self.resources['containers'][-1]
+        args=['docker','create','-i','--name',name,'--label','owner=engine-parser-consumer','--network',network,
+              '--read-only','--init','--user','0:62005' if trusted else '62005:62005','--cap-drop','ALL','--security-opt','no-new-privileges:true',
+              '--memory','1g','--cpus','1','--pids-limit','128','--ulimit','fsize=33554432:33554432',
+              '--tmpfs','/tmp:rw,nosuid,nodev,size=128m,mode=1777','-e','PYTHONDONTWRITEBYTECODE=1']
+        if trusted:args+=['--cap-add','DAC_OVERRIDE']
+        for source,target,mode in mounts:args+=['-v',str(source)+':'+target+':'+mode]
+        for value in environment:args+=['-e',value]
+        try:
+            entry['id']=run([*args,'--entrypoint','python',image,*command]).decode().strip()
+            save(self.ledger,self.resources)
+            output=run(['docker','start','-a','-i',entry['id']],data=json.dumps(data) if data is not None else None,timeout=timeout)
+            if run(['docker','inspect','--format','{{.State.ExitCode}}',entry['id']]).strip()!=b'0':
+                raise RuntimeError('parser_container_failed')
+            return output
+        finally:
+            if entry['id']:
+                run(['docker','rm','-f',entry['id']]);entry['removed']=True;save(self.ledger,self.resources)
+
+    def rpc(self,operation, *, exec_image=None, **args):
+        value=self.container(exec_image or self.image,['-m','rockingest_engine.parser_controller'],
+            data={'operation':operation,**args}, network=self.config['databaseNetwork'],
+            mounts=[(self.config['evidenceDir'],'/evidence','rw')],
+            environment=['ENGINE_DATABASE_URL='+self.config['databaseUrl'],'ENGINE_EVIDENCE_DIR=/evidence'],trusted=True)
+        return json.loads(value)
+
+    def sources(self,commit):
+        return {path:run(['git','-C',str(self.repo),'show',commit+':'+path]).decode() for path in FILES}
+
+    def evaluate(self,fixtures, *, source=None, image=None):
+        # The untrusted extractor receives input evidence only. Assertions and
+        # the trusted oracle run in a separate installed-image container.
+        values=[{k:v for k,v in f.items() if k in ('sourceDocumentId','ingestionRunId','mediaType','sourceSha256','page')}
+                for f in fixtures]
+        mounts=[(source/'workers/ingestion/src/climbing_ingest_worker','/app/adapters/climbing_ingest_worker','ro')] if source else []
+        output=json.loads(self.container(image or self.image,['-m','rockingest_engine.parser_sandbox'],data=values,mounts=mounts))
+        return self.rpc('judge',fixtures=fixtures,outputs=output)
+
+    def tests(self,source):
+        try:
+            self.container(self.image,['-m','unittest','discover','-s','/protected-tests','-p','test_candidates.py'],
+                mounts=[(source/'workers/ingestion/src/climbing_ingest_worker','/app/adapters/climbing_ingest_worker','ro'),
+                        ],timeout=900)
+            return True
+        except RuntimeError:
+            return False
+
+    def worktree(self,job):
+        # Independent disposable repository: no shared refs/hooks/credentials.
+        path=Path(tempfile.mkdtemp(prefix='verify-',dir=self.root));os.chmod(path,0o755)
+        self.record('scratch',{'path':str(path),'removed':False})
+        run(['git','clone','--no-hardlinks','--no-checkout','--quiet',str(self.repo),str(path)])
+        self.git('checkout','--detach',job['baseCommit'],cwd=path)
+        return path
+
+    def apply(self,job,source):
+        # Applying and validating code is trusted application work, so it also
+        # runs in a container. The candidate is never executed in this step.
+        code=('import json,sys; from climbing_ingest_worker.parser_patch_contract import apply; '
+              'v=json.load(sys.stdin); apply(v["patch"],v["request"],"/candidate")')
+        os.chmod(source,0o777)
+        for name in FILES:os.chmod(source/name,0o666)
+        try:self.container(self.image,['-c',code],data=job,mounts=[(source,'/candidate','rw')])
+        finally:
+            os.chmod(source,0o755)
+            for name in FILES:os.chmod(source/name,0o644)
+        if set(self.git('diff','--name-only',cwd=source).splitlines())!=set(FILES):
+            raise RuntimeError('parser_patch_paths_invalid')
+
+    def export(self,job,source,destination):
+        fixtures=destination/'fixtures';fixtures.mkdir(parents=True,exist_ok=True)
+        for index,fixture in enumerate(job['fixtures']):
+            data=json.dumps(fixture,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+            path=fixtures/('fixture-'+str(index).zfill(6)+'.json')
+            if path.exists() and path.read_bytes()!=data:raise RuntimeError('parser_fixture_changed')
+            if not path.exists():path.write_bytes(data);os.chmod(path,0o400)
+        # Deterministic commit timestamps make restart export idempotent.
+        timestamp=self.git('show','-s','--format=%cI',job['baseCommit'])
+        environment=['env','GIT_AUTHOR_DATE='+timestamp,'GIT_COMMITTER_DATE='+timestamp]
+        self.git('add','--',*FILES,cwd=source)
+        run([*environment,'git','-c','core.hooksPath=/dev/null','-c','user.name=Rockingest parser controller',
+             '-c','user.email=parser-controller@localhost','-C',str(source),'commit','-q','-m',
+             'Improve deterministic parser '+job['jobId']])
+        commit=self.git('rev-parse','HEAD',cwd=source)
+        ref='refs/heads/local-promotion/'+job['jobId']
+        self.git('update-ref',ref,commit,cwd=source)
+        bundle=destination/'candidate.bundle'
+        pending=destination/('.candidate-'+uuid4().hex+'.bundle')
+        try:
+            self.git('bundle','create',str(pending),ref,'^'+job['baseCommit'],cwd=source)
+            if pending.stat().st_size>32*1024*1024:raise RuntimeError('parser_bundle_size_limit')
+            if bundle.exists():
+                if bundle.read_bytes()!=pending.read_bytes():raise RuntimeError('parser_bundle_changed')
+            else:
+                os.chmod(pending,0o400);os.link(pending,bundle)
+        finally:pending.unlink(missing_ok=True)
+        receipt={'schemaVersion':'rockingest.parser-promotion.v1','runId':job['jobId'],
+                 'baseCommit':job['baseCommit'],'candidateCommit':commit,
+                 'candidateTree':self.git('rev-parse','HEAD^{tree}',cwd=source),
+                 'bundleSha256':hashlib.sha256(bundle.read_bytes()).hexdigest(),'bundleBytes':bundle.stat().st_size,
+                 'fixtures':[{'name':p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),
+                              'bytes':p.stat().st_size} for p in sorted(fixtures.iterdir())]}
+        manifest=destination/'request.json'
+        if manifest.exists() and json.loads(manifest.read_text())!=receipt:raise RuntimeError('parser_manifest_changed')
+        if not manifest.exists():save(manifest,receipt)
+        return receipt
+
+    def build(self,job,source,destination):
+        commit=job['promotion']['candidateCommit']
+        saved=destination/'image.json'
+        if saved.exists():
+            image=json.loads(saved.read_text())['image']
+            if run(['docker','image','inspect','--format','{{.Id}}',image]).decode().strip()!=image:
+                raise RuntimeError('parser_image_changed')
+            return image
+        builder='rockingest-parser-'+uuid4().hex
+        self.record('builders',{'name':builder,'removed':False});entry=self.resources['builders'][-1]
+        tag='rockingest-parser/engine:'+commit
+        context=Path(tempfile.mkdtemp(prefix='runtime-',dir=self.root))
+        self.record('scratch',{'path':str(context),'removed':False})
+        self.record('images',{'id':None,'tag':tag,'retain':'verified parser release/rollback'})
+        image_entry=self.resources['images'][-1]
+        created=False
+        try:
+            run(['docker','buildx','create','--name',builder,'--driver','docker-container'])
+            created=True
+            # Export a daemon-local qualified runtime for the task's isolated
+            # builder. Both copying and building participate in host admission.
+            copy=['skopeo','--tmpdir',str(context),'copy','docker-daemon:'+job['baseImage'],'oci:'+str(context)+':runtime']
+            if Path(GUARD).exists():
+                copy=[GUARD,'run','--profile','/etc/topomare/host-profile.json','--expected-growth-gib',
+                      str(self.config.get('expectedGrowthGiB',8)),'--label','rockingest-parser-base-'+job['jobId'],'--',*copy]
+            run(copy,timeout=600)
+            command=['docker','buildx','build','--builder',builder,'--load','--network=none',
+                     '-f',str(source/'ops/engine/Dockerfile.code'),'--build-arg','QUALIFIED_ENGINE=parser-runtime',
+                     '--build-context','parser-runtime=oci-layout://'+str(context)+':runtime',
+                     '--build-arg','RELEASE_COMMIT='+commit,'-t',tag,str(source)]
+            if Path(GUARD).exists():
+                command=[GUARD,'run','--profile','/etc/topomare/host-profile.json','--expected-growth-gib',
+                         str(self.config.get('expectedGrowthGiB',8)),'--label','rockingest-parser-'+job['jobId'],'--',*command]
+            run(command,timeout=1500)
+            image=run(['docker','image','inspect','--format','{{.Id}}',tag]).decode().strip()
+            save(saved,{'image':image,'commit':commit,'tag':tag})
+            image_entry['id']=image;save(self.ledger,self.resources)
+            return image
+        finally:
+            try:
+                if created:run(['docker','buildx','rm',builder])
+                entry['removed']=True
+            finally:
+                shutil.rmtree(context)
+                for item in self.resources['scratch']:
+                    if item['path']==str(context):item['removed']=True
+                save(self.ledger,self.resources)
+
+    def runtime(self,action,job,image,destination):
+        command=self.config['runtimeCommand']
+        result=json.loads(run(command,data=json.dumps({'action':action,'jobId':job['jobId'],'image':image,
+            'baseImage':job['baseImage'],'baseCommit':job['baseCommit'],'commit':job['promotion']['candidateCommit'],
+            'stateDir':str(destination)}),timeout=1500))
+        if result.get('action')!=action or result.get('ok') is not True:
+            raise RuntimeError('parser_runtime_receipt_invalid')
+        if action=='checkpoint' and (not result.get('backupVerified') or not result.get('restoreVerified')):
+            raise RuntimeError('parser_recovery_receipts_required')
+        return result
+
+    def tick(self):
+        # A crash after the database commit but before restarting/resuming the
+        # runtime must not strand a successfully adopted release.
+        for activation in self.resources.get('activations',[]):
+            if activation.get('finished'):continue
+            path=Path(activation['path']);saved=json.loads(path.read_text())
+            release=self.rpc('status')['release']
+            if release and (release['commit_sha'],release['image_id'])==(saved['job']['promotion']['candidateCommit'],saved['image']):
+                job=saved['job'];destination=path.parent
+                self.git('fetch',str(destination/'candidate.bundle'),'refs/heads/local-promotion/'+job['jobId'])
+                self.runtime('resume',job,saved['image'],destination)
+                activation['finished']=True;save(self.ledger,self.resources)
+                return {'recoveredActivation':True,'commit':release['commit_sha']}
+        recovering=any(not a.get('finished') for a in self.resources.get('activations',[]))
+        job=self.rpc('claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False) or recovering)
+        if not job:return {'idle':True}
+        destination=self.root/'promotions'/job['jobId']/str(job['attempts']);destination.mkdir(parents=True,exist_ok=True)
+        source=None
+        binding={key:job[key] for key in ('owner','jobId','baseCommit')}
+        try:
+            source=self.worktree(job)
+            if job['stage']=='preparing':
+                report=self.evaluate(job['fixtures'],source=source)
+                save(destination/'baseline.json',report)
+                return self.rpc('prepare',**binding,evaluation=report,sourceFiles=self.sources(job['baseCommit']))
+            self.apply(job,source)
+            report=self.evaluate(job['fixtures'],source=source)
+            accepted=self.rpc('verified',**binding,evaluation=report,testsPassed=self.tests(source),patchBlob=job['patchBlob'])
+            if not accepted.get('verified'):return accepted
+            if job['stage']=='verifying':
+                manifest=self.export(job,source,destination)
+                return self.rpc('exported',**binding,promotion=manifest)
+            manifest=json.loads((destination/'request.json').read_text())
+            bundle=destination/'candidate.bundle'
+            if manifest!=job['promotion'] or hashlib.sha256(bundle.read_bytes()).hexdigest()!=manifest['bundleSha256']:
+                raise RuntimeError('parser_bundle_changed')
+            # Import only the exact exported commit and independently compare
+            # its tree with the just-reverified patch. No merge or main change.
+            self.git('add','--',*FILES,cwd=source)
+            expected_tree=self.git('write-tree',cwd=source)
+            self.git('fetch',str(bundle),'refs/heads/local-promotion/'+job['jobId'],cwd=source)
+            if self.git('rev-parse','FETCH_HEAD^{tree}',cwd=source)!=expected_tree:
+                raise RuntimeError('parser_bundle_tree_changed')
+            self.git('reset','--hard',manifest['candidateCommit'],cwd=source)
+            image=self.build(job,source,destination)
+            image_report=self.evaluate(job['fixtures'],image=image)
+            if image_report['cases']!=report['cases']:raise RuntimeError('parser_built_image_changed')
+            activation_path=destination/'activation.json'
+            save(activation_path,{'image':image,'job':{k:job[k] for k in ('jobId','baseImage','baseCommit','promotion')}})
+            if not any(a['path']==str(activation_path) for a in self.resources.get('activations',[])):
+                self.resources.setdefault('activations',[]).append({'path':str(activation_path),'finished':False})
+                save(self.ledger,self.resources)
+            save(destination/'checkpoint.json',self.runtime('checkpoint',job,image,destination))
+            save(destination/'staged.json',self.runtime('stage',job,image,destination))
+            result=self.rpc('activate',exec_image=image,**binding,commit=manifest['candidateCommit'],image=image)
+            # Make the new exact base available for subsequent patch jobs.
+            self.git('fetch',str(bundle),'refs/heads/local-promotion/'+job['jobId'])
+            self.runtime('resume',job,image,destination)
+            save(destination/'activated.json',result)
+            for activation in self.resources['activations']:
+                if activation['path']==str(activation_path):activation['finished']=True
+            save(self.ledger,self.resources)
+            return result
+        except Exception as error:
+            code=str(error) if re.fullmatch(r'parser_[a-z_]+',str(error)) else 'parser_controller_failed'
+            save(destination/'last-error.json',{'errorCode':code})
+            try:self.rpc('defer',**binding,errorCode=code)
+            except Exception:pass  # Expired lease is safely reclaimed on restart.
+            return {'errorCode':code}
+        finally:
+            if source:
+                shutil.rmtree(source)
+                for item in self.resources['scratch']:
+                    if item['path']==str(source):item['removed']=True
+                save(self.ledger,self.resources)
+
+
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument('--config',type=Path,required=True)
+    args=parser.parse_args()
+    if args.config.is_symlink():raise SystemExit('parser_configuration_permissions')
+    path=args.config.resolve(strict=True);info=path.stat()
+    if info.st_uid!=0 or stat.S_IMODE(info.st_mode)!=0o600:
+        raise SystemExit('parser_configuration_permissions')
+    config=json.loads(path.read_text())
+    # Production activation stays with the established direct-release consumer.
+    if config.get('mode')!='qualification':raise SystemExit('parser_activation_scope_not_authorized')
+    consumer=Consumer(config)
+    with (consumer.root/'controller.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        print(json.dumps(consumer.tick()))
+
+
+if __name__=='__main__':main()

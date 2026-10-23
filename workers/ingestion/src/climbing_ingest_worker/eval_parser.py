@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from .candidates import extract_candidates
-from .db import IngestionJob
+from .parser_types import IngestionJob, PageArtifact
 from .parser_version import DETERMINISTIC_PARSER_VERSION
-from .parsers import PageArtifact
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -162,6 +161,7 @@ def _page_from_fixture(fixture: dict[str, Any]) -> PageArtifact:
         image_storage_path=page.get("imageStoragePath") if isinstance(page.get("imageStoragePath"), str) else None,
         text_content=page.get("text") if isinstance(page.get("text"), str) else "",
         artifact=page.get("artifact") if isinstance(page.get("artifact"), dict) else {},
+        source_page_id=page.get("sourcePageId"),
     )
 
 
@@ -195,6 +195,15 @@ def evaluate_fixture(path: Path) -> dict[str, Any]:
             raise ValueError("Production-path fixture requires source-bound region evidence")
         page = page_after_adjudication(page, regions)
     candidates = extract_candidates(_job_from_fixture(fixture), page)
+    return evaluate_candidates(fixture, candidates, path=str(path))
+
+
+def evaluate_candidates(fixture: dict[str, Any], candidates: list[dict], *, path: str = '') -> dict:
+    """Trusted oracle, also used outside the container executing candidate code."""
+    expected = fixture['expected']
+    must_include, must_not_include = expected.get('mustInclude', []), expected.get('mustNotInclude', [])
+    if not must_include and not must_not_include:
+        raise ValueError('parser_fixture_has_no_expectations')
 
     # One candidate cannot satisfy several source rows merely because it
     # carries all their citations. Repeated literal '?' rows need distinct
@@ -228,7 +237,7 @@ def evaluate_fixture(path: Path) -> dict[str, Any]:
     duplicates = [fingerprint for fingerprint, count in Counter(fingerprints).items() if count > 1]
 
     return {
-        "id": fixture.get("id") or path.stem,
+        "id": fixture.get("id") or Path(path).stem,
         "partition": fixture.get("partition", "trigger"),
         "path": str(path),
         "ok": not missed and not unexpected and not duplicates,

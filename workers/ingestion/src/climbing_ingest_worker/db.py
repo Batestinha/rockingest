@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from .config import WorkerRuntimeSettings, resolve_worker_runtime_settings
+from .parser_types import IngestionJob
 
 if TYPE_CHECKING:
     import psycopg
+    from .config import WorkerRuntimeSettings
 
 
 WEB_SNAPSHOT_PAGE_LOOKUP_SQL = """
@@ -27,18 +27,6 @@ WEB_SNAPSHOT_PAGE_LOOKUP_SQL = """
       wsp.created_at ASC
     LIMIT 1
 """
-
-
-@dataclass(frozen=True)
-class IngestionJob:
-    run_id: str
-    source_document_id: str
-    storage_path: str
-    media_type: str
-    original_filename: str
-    source_sha256: str | None = None
-    service_class: str = "foreground"
-    next_page_number: int = 1
 
 
 def _safe_number(value: Any) -> float | None:
@@ -281,6 +269,7 @@ class Database:
                 )
 
     def read_worker_runtime_settings(self) -> WorkerRuntimeSettings:
+        from .config import resolve_worker_runtime_settings
         try:
             with self.connect() as conn:
                 rows = conn.execute("SELECT key, value_json FROM runtime_settings").fetchall()

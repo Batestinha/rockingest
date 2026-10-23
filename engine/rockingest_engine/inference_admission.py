@@ -9,7 +9,7 @@ from pathlib import Path
 SUMMARY=Path('/run/topomare/workload-summary/status.json')
 LOCK=Path('/run/topomare/work-state.lock')
 MAINTENANCE=Path('/run/topomare/work-state/.maintenance.json')
-AI_KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation',
+AI_KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation','parser_repair',
           'extract','correct','verify','transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline')
 
 def decision(summary,now=None):
