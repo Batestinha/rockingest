@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "accepted": true,
+  "acceptedOn": "2026-10-23",
+  "authority": "User confirmed review and acceptance in this conversation: yes i have. they're good",
+  "scope": "Qualification reference sets only; does not approve extracted facts or production cutover",
+  "references": [
+    {
+      "file": "baia.jsonl",
+      "rows": 797,
+      "sha256": "2b269f58e1cfd867643a142f70495a848e922a8df0794c1009e2130632e467a1"
+    },
+    {
+      "file": "cabo.jsonl",
+      "rows": 406,
+      "sha256": "8020138d8142fdb3e8656e02d277b2e5b37fde838c4d4eaf974cbd0b6938e4ab"
+    }
+  ]
+}

@@ -60,8 +60,9 @@ geometry/identity failures; the explicit target classes passed without changes.
 
 The commissioned OpenAI connection is available for candidate checks. Its fresh
 vision/JSON canary passed, reading a random six-digit image code with
-`gpt-6.1-sol` at high effort. Fresh qualification still needs accepted gold, the
-held-out third source, and comparable baselines. Baseline gaps are unproven
+`gpt-6.1-sol` at high effort. The owner accepted both gold sets on 2026-10-23;
+`scripts/qualification/gold/acceptance-20261023.json` pins their hashes. Fresh
+qualification still needs the held-out third source and comparable baselines. Baseline gaps are unproven
 gates, never implicit passes. All failed,
 formatting, diagnostic, and reconciliation calls remain in cost accounting.
 
@@ -133,17 +134,18 @@ processing intervention. The third source is held out from tuning.
   failures have incomplete usage accounting. This is engineering diagnostic cost,
   not a fresh-source performance result. `engineering-validation.json`,
   `native-bench-report.json` and `bench-corrected/review-metadata.json` record it.
-- Fresh qualification has not started. Gold acceptance is still pending, the
+- At the engineering handoff, fresh qualification had not started, gold acceptance
+  was pending, the
   held-out third source is not captured, and Cabo's archived v2 baseline is
   incomplete. Those gates remain unproven; production cutover is not authorized.
 - Retained candidate evidence:
   `/srv/topomare-data/rockingest-redesign-20261019/runs/v3d-engineering-20261021`.
   Same retention owner and removal condition as the retirement archive; includes
   `retention.json`, `openai-canary.json`, `canary-evidence/` and `bench/`.
-- Draft gold is available locally at
+- Accepted gold is available locally at
   `/home/sidecar/rockingest-ingestion-supervision-20261014/scripts/qualification/gold/baia.jsonl`
   (797 rows) and the adjacent `cabo.jsonl` (406 rows); checksums match strongsidecar.
-  The owner has not yet accepted these references.
+  The owner confirmed review and acceptance on 2026-10-23.
 - The credential adapter previously saved rotations only after successful
   inference and did not serialize disposable subscription homes sharing one
   cache. It now retains a validated same-account rotation after failed inference,
