@@ -348,10 +348,10 @@ def dispatch(args):
         if operation=='visual_upgrade':
             return visual_upgrade(db,args)
         if operation=='visual_replay':
-            from .parser_visual import prepare
+            from .parser_visual import prepare as prepare_visual
             row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(args['interpretationId'],)).fetchone()
             if not row:raise ValueError('parser_visual_root_missing')
-            return prepare(db,row,json.loads(blobs.read(row['evidence_blob'])),retrospective=True)
+            return prepare_visual(db,row,json.loads(blobs.read(row['evidence_blob'])),retrospective=True)
         if operation=='component_observe':
             from .parser_component_feedback import queue
             extraction=db.execute('SELECT * FROM parser_extractions WHERE id=%s',(args['extractionId'],)).fetchone()

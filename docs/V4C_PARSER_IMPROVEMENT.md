@@ -196,6 +196,15 @@ Both were reproduced in the unchanged pre-integration engine image
 They are outside the passing targeted result above and remain qualification
 limitations; the visual integration does not silently count them as passing.
 
+The isolated activation exposed a controller dispatch bug: the visual replay
+branch imported `prepare` locally, shadowing the text repair handler even on an
+idle queue check. The import now has a distinct name. Database regression tests
+exercise both claim operations through the actual dispatcher while paused and
+verify retrospective replay through that same entry point. The focused text and
+visual suite passed 34 tests. Activation and recurring-consumer health receipts
+are retained with the qualification run; successful unit tests alone are not a
+runtime activation check.
+
 ## Required execution path
 
 1. Run the deterministic candidate extractor on immutable captured evidence.

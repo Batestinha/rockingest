@@ -54,6 +54,24 @@ class VisualPersistenceTests(unittest.TestCase):
             item = db.execute('SELECT * FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()
             self.assertEqual(item['state'], 'pending'); self.assertIsNone(item['work_id'])
 
+    def test_controller_dispatch_checks_both_lanes_while_paused(self):
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+        for operation in ('visual_claim', 'claim'):
+            with self.subTest(operation=operation):
+                self.assertIsNone(controller.dispatch({'operation': operation, 'owner': 'test', 'whilePaused': False}))
+
+    def test_visual_replay_dispatch_queues_retrospective_work(self):
+        row, packet, graph = self.page()
+        result = controller.dispatch({'operation': 'visual_replay', 'interpretationId': str(row['id'])})
+        self.assertTrue(result['pending'])
+        job = controller.dispatch({'operation': 'visual_claim', 'owner': 'test', 'whilePaused': True})
+        with connect() as db:
+            run = db.execute('SELECT * FROM parser_visual_runs WHERE id=%s', (job['runId'],)).fetchone()
+            self.assertEqual(run['interpretation_id'], row['id'])
+            self.assertEqual(run['measurement_mode'], 'retrospective')
+            self.assertEqual(run['state'], 'running')
+
     def page(self):
         root, work, packet, graph = self.fixture(with_topo=True)
         image = io.BytesIO(); Image.new('RGB', (100, 100), 'white').save(image, format='PNG')
