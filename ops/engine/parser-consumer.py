@@ -125,11 +125,19 @@ class Consumer:
                 run(['docker','rm','-f',entry['id']]);entry['removed']=True;save(self.ledger,self.resources)
 
     def rpc(self,operation, *, exec_image=None, **args):
+        access=self.database_access()
         value=self.container(exec_image or self.image,['-m','rockingest_engine.parser_controller'],
             data={'operation':operation,**args}, network=self.config['databaseNetwork'],
-            mounts=[(self.config['evidenceDir'],'/evidence','rw')],
-            environment=['ENGINE_DATABASE_URL='+self.config['databaseUrl'],'ENGINE_EVIDENCE_DIR=/evidence'],trusted=True)
+            mounts=[(self.config['evidenceDir'],'/evidence','rw'),*access['mounts']],
+            environment=[*access['environment'],'ENGINE_EVIDENCE_DIR=/evidence'],trusted=True)
         return json.loads(value)
+
+    def database_access(self):
+        # Production credentials stay in their existing file, never Docker argv.
+        if self.config.get('databaseUrlFile'):
+            return {'mounts':[(self.config['databaseUrlFile'],'/run/secrets/engine-database-url','ro')],
+                    'environment':['ENGINE_DATABASE_URL_FILE=/run/secrets/engine-database-url']}
+        return {'mounts':[],'environment':['ENGINE_DATABASE_URL='+self.config['databaseUrl']]}
 
     def sources(self,commit,paths=None):
         return {path:run(['git','-C',str(self.repo),'show',commit+':'+path]).decode() for path in paths or FILES}
@@ -350,7 +358,7 @@ class Consumer:
         save(destination/'checkpoint.json',checkpoint)
         # Migration runs from installed trusted code, with no provider access.
         self.container(image,['-c','from rockingest_engine.db import migrate; migrate()'],
-            network=self.config['databaseNetwork'],environment=['ENGINE_DATABASE_URL='+self.config['databaseUrl']],trusted=True)
+            network=self.config['databaseNetwork'],**self.database_access(),trusted=True)
         save(destination/'staged.json',self.runtime('stage',job,image,destination))
         result=self.rpc('visual_upgrade',exec_image=image,image=image,commit=commit,checkpoint=checkpoint)
         self.runtime('resume',job,image,destination)
@@ -452,6 +460,23 @@ class Consumer:
                 save(self.ledger,self.resources)
 
 
+def validate_scope(config):
+    if config.get('mode')=='qualification':return
+    if config.get('mode')!='production-qualification':raise ValueError('parser_activation_scope_not_authorized')
+    path=Path(config['authorizationFile'])
+    if path.is_symlink() or path.stat().st_uid!=0 or stat.S_IMODE(path.stat().st_mode)!=0o600:
+        raise ValueError('parser_authorization_permissions')
+    authorization=json.loads(path.read_text())
+    if authorization.get('scope')!='rockingest.production-qualification.v1' or authorization.get('enabled') is not True:
+        raise ValueError('parser_activation_scope_not_authorized')
+    if authorization.get('stateDir')!=config['stateDir'] or authorization.get('repository')!=config['repository']:
+        raise ValueError('parser_authorization_binding')
+    if authorization.get('runtimeCommand')!=config.get('runtimeCommand') or not config.get('runtimeCommand'):
+        raise ValueError('parser_authorization_runtime_binding')
+    if not config.get('databaseUrlFile') or config.get('databaseUrl'):
+        raise ValueError('parser_production_database_file_required')
+
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--config',type=Path,required=True)
     parser.add_argument('--visual-upgrade',help='Exact qualified visual image ID; remains limited to qualification mode')
@@ -461,8 +486,9 @@ def main():
     if info.st_uid!=0 or stat.S_IMODE(info.st_mode)!=0o600:
         raise SystemExit('parser_configuration_permissions')
     config=json.loads(path.read_text())
-    # Production activation stays with the established direct-release consumer.
-    if config.get('mode')!='qualification':raise SystemExit('parser_activation_scope_not_authorized')
+    # Production qualification requires an explicit owner-installed receipt and
+    # the production runtime adapter; ordinary qualification remains isolated.
+    validate_scope(config)
     consumer=Consumer(config)
     with (consumer.root/'controller.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

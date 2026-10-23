@@ -92,7 +92,7 @@ def source_identity(source):
     return commit, tree
 
 
-def stage_source(source, commit, tree):
+def stage_source(source, commit, tree, source_ref="refs/heads/main"):
     destination = RELEASES / commit
     if not destination.exists():
         RELEASES.mkdir(parents=True, exist_ok=True)
@@ -100,7 +100,7 @@ def stage_source(source, commit, tree):
         try:
             exporter = subprocess.Popen(["git", "-C", str(source), "archive", commit],
                                         stdout=subprocess.PIPE)
-            extractor = subprocess.run(["tar", "-x", "-C", str(temporary)],
+            extractor = subprocess.run(["tar", "-x", "--no-same-owner", "-C", str(temporary)],
                                        stdin=exporter.stdout, check=True)
             exporter.stdout.close()
             if exporter.wait() != 0 or extractor.returncode != 0:
@@ -120,10 +120,10 @@ def stage_source(source, commit, tree):
         bundle_dir.mkdir(parents=True, exist_ok=True)
         temp = bundle_dir / f".source.{os.getpid()}.bundle"
         try:
-            run("git", "-C", str(source), "bundle", "create", str(temp), "refs/heads/main")
+            run("git", "-C", str(source), "bundle", "create", str(temp), source_ref)
             heads = run("git", "bundle", "list-heads", str(temp), capture=True)
-            if f"{commit} refs/heads/main" not in heads.splitlines():
-                raise RuntimeError("source bundle has a different main commit")
+            if f"{commit} {source_ref}" not in heads.splitlines():
+                raise RuntimeError("source bundle has a different selected commit")
             os.replace(temp, bundle)
         finally:
             temp.unlink(missing_ok=True)

@@ -85,8 +85,16 @@ verify a backup restore, replace workers and activate the exact parser receipt.
 Old workers fail a code-identity fence. Interrupted activation resumes from its
 receipt; a newer user pause/settings revision is preserved.
 
-This consumer currently permits **qualification mode only**. Production remains
-under the existing clean-main direct-release policy and explicit deployment hold.
+Ordinary qualification remains isolated. An explicit owner instruction can move
+the current run into production through `production-qualification` mode. That
+mode requires a root-owned 0600 authorization receipt binding the repository,
+state directory, runtime command, exact initial engine commit and image. The
+production adapter shares the direct-release lock, source store and environment;
+the ordinary clean-main direct-release CLI remains unchanged. Its selected-ref
+exception admits only that authorized baseline and independently verified narrow
+parser descendants. Database credentials remain in their existing mounted file.
+Fresh backup/restore verification, preserved pause ownership, stopped isolated
+workers, and exactly two production inference workers are activation requirements.
 The service/timer files are installation templates; adding them to the repository
 does not install or enable a production service.
 
