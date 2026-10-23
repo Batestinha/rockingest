@@ -24,6 +24,18 @@ test('progress v3 distinguishes checked stages and requires its completion contr
     semanticProgress:{lastAdvancedAt:null,newlyVerified60:1,regressions60:0,resolvedFindings60:0},
     providerProgress:{lastSuccessAt:null,lastFailureAt:null,running:0,succeeded60:0,failed60:0,errors60:{}},waitReason:null,wallSeconds:40};
   assert.equal(InterpretationProgressSchema.parse(fresh).schemaVersion,3);
+  const counts={parser_version:'fixture',parser_code_sha256:'a'.repeat(64),extractions:1,assessed:1,
+    unchanged:1,corrected:0,rejected:0,missed:0,unresolved:0};
+  const parserImprovement={enabled:true,versions:[{...counts,candidates:1}],jobs:{needs_baseline:1},
+    activeRelease:{parser_version:'fixture',commit_sha:'b'.repeat(40),image_id:`sha256:${'c'.repeat(64)}`,activated_at:'2026-10-23T12:00:00Z'},
+    components:[{...counts,component:'ocr_text',measurement_mode:'forward',observations:1,deterministic_seconds:0.25}],
+    visualRuns:{complete:1},componentObservations:{reviewing:1},componentNativeCalls:[{component:'ocr_text',attempts:2,seconds:1.5}],
+    scope:'Synthetic parser progress'};
+  const parsed=InterpretationProgressSchema.parse({...fresh,parserImprovement});
+  assert.equal(parsed.schemaVersion,3);
+  if(parsed.schemaVersion===3)assert.deepEqual(parsed.parserImprovement,parserImprovement);
+  assert.equal(InterpretationProgressSchema.safeParse({...fresh,parserImprovement:{...parserImprovement,unexpected:true}}).success,false);
+  assert.equal(InterpretationProgressSchema.safeParse({...fresh,parserImprovement:{...parserImprovement,activeRelease:null}}).success,true);
 });
 test('provider catalog values are native strings, including newly introduced efforts',()=>{
   const entry=AgentCatalogEntrySchema.parse({model:'future-model',displayName:'Future',reasoningEfforts:['instant','ultra_2']});

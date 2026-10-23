@@ -120,6 +120,21 @@ export const TopoGeometrySchema=z.object({type:z.enum(['point','box','polyline',
   points:z.array(z.object({x:z.number().finite().min(0).max(1),y:z.number().finite().min(0).max(1)}).strict()).min(1).max(500)}).strict()
   .refine(shape=>shape.type==='point'?shape.points.length===1:shape.type==='box'?shape.points.length===2:
     shape.points.length>=(shape.type==='polygon'?3:2),'Geometry needs the points required by its shape.');
+const ParserAssessmentCountsSchema=z.object({assessed:z.number().int().nonnegative(),unchanged:z.number().int().nonnegative(),
+  corrected:z.number().int().nonnegative(),rejected:z.number().int().nonnegative(),missed:z.number().int().nonnegative(),
+  unresolved:z.number().int().nonnegative()}).strict();
+const ParserVersionProgressSchema=ParserAssessmentCountsSchema.extend({parser_version:z.string(),parser_code_sha256:z.string(),
+  extractions:z.number().int().nonnegative()});
+const ParserImprovementProgressSchema=z.object({enabled:z.boolean(),
+  versions:z.array(ParserVersionProgressSchema.extend({candidates:z.number().int().nonnegative()})),
+  jobs:z.record(z.number().int().nonnegative()),
+  activeRelease:z.object({parser_version:z.string(),commit_sha:z.string(),image_id:z.string(),
+    activated_at:z.string().datetime({offset:true})}).strict().nullable(),
+  components:z.array(ParserVersionProgressSchema.extend({component:z.string(),measurement_mode:z.string(),
+    observations:z.number().int().nonnegative(),deterministic_seconds:z.number().nonnegative()})),
+  visualRuns:z.record(z.number().int().nonnegative()),componentObservations:z.record(z.number().int().nonnegative()),
+  componentNativeCalls:z.array(z.object({component:z.string(),attempts:z.number().int().nonnegative(),seconds:z.number().nonnegative()}).strict()),
+  scope:z.string()}).strict();
 const InterpretationProgressV2Schema=z.object({schemaVersion:z.literal(2),
   throughput:z.object({windows:z.array(z.object({minutes:z.number().int(),
     extraction:z.object({completed:z.number().int(),reopened:z.number().int(),net:z.number().int(),pagesPerHour:z.number()}).strict(),
@@ -139,6 +154,7 @@ const InterpretationStageSchema=z.object({required:z.number().int().nonnegative(
 export const InterpretationProgressSchema=z.discriminatedUnion('schemaVersion',[
   InterpretationProgressV2Schema,
   InterpretationProgressV2Schema.extend({schemaVersion:z.literal(3),
+    parserImprovement:ParserImprovementProgressSchema.optional(),
     stages:z.object({interpretation:InterpretationStageSchema,reconciliation:InterpretationStageSchema}).strict(),
     completion:z.object({complete:z.boolean(),discoveryClosed:z.boolean(),outstandingWork:z.number().int().nonnegative(),
       receipt:z.string().nullable(),completedAt:z.string().nullable()}).strict(),
