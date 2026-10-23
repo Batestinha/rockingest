@@ -22,9 +22,20 @@ export function processingDuration(seconds:number|null){
   return t('{0} d {1} h',Math.floor(seconds/86400),Math.floor(seconds/3600)%24);
 }
 function Timing({value}:{value:ProcessingDetails['totalTiming']}){
-  return <span className="processing-timing"><span>{t('Elapsed: {0}',processingDuration(value.elapsedSeconds))}</span>
+  return <span className="processing-timing">
+    {value.startedAt?<span>{t('First recorded: {0}',date(value.startedAt))}</span>:null}
+    <span>{t('Elapsed across recorded history: {0}',processingDuration(value.elapsedSeconds))}</span>
     <span>{value.activeSeconds===null?t('Active time was not recorded'):t('Recorded active time: {0}',processingDuration(value.activeSeconds))}
       {value.activeCoverage==='partial'?` · ${t('partial history')}`:''}</span></span>;
+}
+export function ProcessingTimingHistory({details:d}:{details:ProcessingDetails}){
+  return <>
+    <Paragraph>{t('Stage times include earlier runs of this captured version. Overall source history starts when the source was first added.')}</Paragraph>
+    <dl className="processing-time-details">{d.stages.map(stage=><div key={stage.key}><dt>{t(labels[stage.key])}</dt><dd><Timing value={stage.timing}/></dd></div>)}
+      <div><dt>{t('All checks and corrections')}</dt><dd><Timing value={d.reviewTiming}/></dd></div>
+      <div><dt>{t('Overall source history')}</dt><dd><Timing value={d.totalTiming}/></dd></div></dl>
+    <Paragraph type="secondary">{t('Elapsed time includes pauses and waits. Active time records worker execution; gaps before timing was introduced are not estimated. Overlapping work is counted once.')}</Paragraph>
+  </>;
 }
 function Stage({value,index}:{value:ProcessingDetails['stages'][number];index:number}){
   const done=['complete','not_needed'].includes(value.state);
@@ -38,14 +49,18 @@ function Stage({value,index}:{value:ProcessingDetails['stages'][number];index:nu
       {value.total!==null&&value.total>0?<Progress percent={Math.min(100,value.completed/value.total*100)} showInfo={false} size="small"
         aria-label={t('{0}: {1} of {2} pages',t(labels[value.key]),value.completed,value.total)}
         status={done?'success':'normal'}/>:null}
-      {value.state!=='not_needed'?<Text type="secondary" className="processing-stage-time">{t('Elapsed: {0}',processingDuration(value.timing.elapsedSeconds))}</Text>:null}
     </div></li>;
 }
 
 export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourceProgress;kind:'file'|'web';onHistory:()=>void}){
   const d=p.details;
   if(!d)return <div className="processing-fallback"><SourceCaptureProgress progress={p} kind={kind}/><SourceReviewProgress progress={p}/><SourceActivityProgress progress={p} nextCheckAt={null}/></div>;
+  const runElapsed=p.interpretation?.schemaVersion===3?p.interpretation.wallSeconds:p.workflow?.timing?.runRealSeconds;
   return <>
+    <div className="processing-review-summary" aria-label={t('Current processing run')}><div>
+      <Text strong>{runElapsed===undefined?t('Current-run timing was not recorded.'):t('Current run elapsed: {0}',processingDuration(runElapsed))}</Text>
+      {runElapsed!==undefined?<Text type="secondary" className="source-progress-line">{t('Includes pauses and waiting time.')}</Text>:null}
+    </div></div>
     <ol className="processing-stages" aria-label={t('Source processing stages')}>
       {d.stages.map((stage,index)=><Stage value={stage} index={index} key={stage.key}/>)}
       <li className={`processing-stage processing-stage-${p.automatedComplete?'complete':'pending'}`}>
@@ -54,7 +69,6 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
           <Text type="secondary" className="processing-state">{t(p.automatedComplete?'Processing complete':'Available so far')}</Text>
           <Text className="processing-page-count">{t('{0} / {1} pages',d.fullyProcessedPages,p.verification.total??'…')}</Text>
           <Text>{t('{0} individual facts',p.facts.ready)}</Text>
-          <Text type="secondary" className="processing-stage-time">{t('Ingestion elapsed: {0}',processingDuration(d.totalTiming.elapsedSeconds))}</Text>
         </div>
       </li>
     </ol>
@@ -72,9 +86,9 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
             {t('{0} source disagreements checked and retained for review',p.interpretation.stages.reconciliation.sourceConflicts)}</Text>:null}
           <Text type="secondary" className="source-progress-line">{t('Last hour: {0} checks accepted · {1} reopened',
             p.interpretation.semanticProgress.newlyVerified60,p.interpretation.semanticProgress.regressions60)}</Text>
-          <Text type="secondary" className="source-progress-line">{t('Elapsed: {0} · Active processing: {1}',
-            processingDuration(p.interpretation.wallSeconds),processingDuration(p.interpretation.activeSeconds))}</Text>
         </>:null}
+        <Text type="secondary" className="source-progress-line">{t('Recorded interpretation activity for this source version: {0}',
+          processingDuration(p.interpretation.activeSeconds))}</Text>
         <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} under automatic repair',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
         <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',p.interpretation.readyFeatures)}</Text>
         {p.interpretation.referenceImages>0?<Text type="secondary" className="source-progress-line">{t('{0} topo images retained as references; detailed lines not mapped',p.interpretation.referenceImages)}</Text>:null}
@@ -104,7 +118,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
     <div className="processing-review-summary"><div><Text strong>{t('{0} AI verification attempts · {1} correction attempts',d.verificationAttempts,d.correctionAttempts)}</Text>
       <Text type="secondary" className="source-progress-line">{t('Checks run on sections and images. A page is verified when all its checks finish.')}</Text>
     </div><Button icon={<History size={17}/>} onClick={onHistory}>{t('Processing history')}</Button></div>
-    <Collapse ghost className="processing-explanation" items={[{key:'timing',label:t('Timing and page-count details'),children:<>
+    <Collapse ghost className="processing-explanation" items={[{key:'timing',label:t('Historical timing and page-count details'),children:<>
       <Paragraph>{t('Pages fully processed have completed all automated checks. Individual facts may become available earlier.')}</Paragraph>
       <Paragraph>{t('{0} pages fully processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewed)}</Paragraph>
       {p.interpretation?<>
@@ -112,10 +126,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         <Paragraph>{t('{0} / {1} interpretations passed their first independent review',p.interpretation.firstPass.accepted,p.interpretation.firstPass.total)}</Paragraph>
         <Paragraph>{t('{0} provider responses reused · {1} new calls',p.interpretation.providerCalls.reused,p.interpretation.providerCalls.paid)}</Paragraph>
       </>:null}
-      <dl className="processing-time-details">{d.stages.map(stage=><div key={stage.key}><dt>{t(labels[stage.key])}</dt><dd><Timing value={stage.timing}/></dd></div>)}
-        <div><dt>{t('All checks and corrections')}</dt><dd><Timing value={d.reviewTiming}/></dd></div>
-        <div><dt>{t('Total ingestion')}</dt><dd><Timing value={d.totalTiming}/></dd></div></dl>
-      <Paragraph type="secondary">{t('Elapsed time includes pauses and waits. Active time records worker execution; gaps before timing was introduced are not estimated. Overlapping work is counted once.')}</Paragraph>
+      <ProcessingTimingHistory details={d}/>
       <Paragraph type="secondary">{t('OCR runs only where needed. Website reconstruction arranges captured text and images into coherent review pages.')}</Paragraph>
     </>}]} />
   </>;

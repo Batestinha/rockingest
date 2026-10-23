@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach,expect,it,vi} from 'vitest';
 import type {SourceProgress} from '@topomare/rockingest-core';
-import {SourceProcessing} from './SourceProcessing.js';
+import {ProcessingTimingHistory,SourceProcessing} from './SourceProcessing.js';
 import {publishPreferences} from './workspace-preferences.js';
 
 // This assertion covers progress text, not icon rendering. The SSR test runner
@@ -9,6 +9,59 @@ import {publishPreferences} from './workspace-preferences.js';
 vi.mock('lucide-react',()=>({Check:()=>null,Clock3:()=>null,History:()=>null,LoaderCircle:()=>null,RefreshCw:()=>null}));
 
 afterEach(()=>publishPreferences({language:'pt'}));
+
+function timingFixture(){
+  const timing={startedAt:'2026-10-15T03:56:54Z',elapsedSeconds:756688,activeSeconds:2931,activeCoverage:'partial'};
+  return {automatedComplete:false,verification:{total:664},facts:{ready:10,reviewed:0},issues:[],lastProgressAt:null,
+    details:{stages:[{key:'verification',state:'pending',completed:0,total:664,timing}],current:[],fullyProcessedPages:0,
+      totalTiming:{...timing,startedAt:'2026-10-13T18:44:06Z',elapsedSeconds:876256},reviewTiming:timing,verificationAttempts:2,correctionAttempts:1},
+    interpretation:{schemaVersion:3,units:{total:664,started:1,complete:0},findings:{resolved:0,open:0},readyFeatures:0,referenceImages:0,
+      stages:{interpretation:{required:664,verified:0,blocked:0},reconciliation:{required:0,verified:0,blocked:0,sourceConflicts:0}},
+      semanticProgress:{newlyVerified60:0,regressions60:0},firstPass:{accepted:0,total:1},providerCalls:{reused:0,paid:1},
+      wallSeconds:13548,activeSeconds:1953}} as unknown as SourceProgress;
+}
+const visibleText=(markup:string)=>markup.replace(/<[^>]+>/g,'');
+
+it.each([
+  ['en','Current run elapsed: 3 h 45 min','Historical timing and page-count details'],
+  ['pt','Tempo decorrido no processamento atual: 3 h 45 min','Tempos históricos e contagem de páginas'],
+] as const)('separates the current run from eight-day stage history in %s',(language,current,history)=>{
+  publishPreferences({language});
+  const markup=renderToStaticMarkup(<SourceProcessing progress={timingFixture()} kind="web" onHistory={()=>{}}/>);
+  expect(visibleText(markup)).toContain(current);
+  expect(visibleText(markup)).toContain(history);
+  expect(visibleText(markup)).toContain('32 min 33 sec');
+  const stages=markup.match(/<ol[^>]*class="processing-stages"[\s\S]*?<\/ol>/)?.[0];
+  expect(stages).toBeDefined();
+  expect(visibleText(stages!)).not.toMatch(/8 d 18 h|10 d 3 h/);
+});
+it.each([
+  ['en','Elapsed across recorded history: 8 d 18 h','Overall source history','partial history'],
+  ['pt','Tempo decorrido no histórico registado: 8 d 18 h','Histórico global da fonte','histórico parcial'],
+] as const)('preserves dated historical timing and partial coverage in %s',(language,elapsed,overall,partial)=>{
+  publishPreferences({language});
+  const text=visibleText(renderToStaticMarkup(<ProcessingTimingHistory details={timingFixture().details!}/>));
+  expect(text).toContain(elapsed);expect(text).toContain(overall);expect(text).toContain(partial);
+  expect(text).toContain('10 d 3 h');expect(text).toContain('2026');
+});
+it('uses the workflow run clock when interpretation timing is unavailable',()=>{
+  publishPreferences({language:'en'});const progress=timingFixture();delete progress.interpretation;
+  progress.workflow={timing:{runRealSeconds:7200,runActiveSeconds:3600,originalRealSeconds:876256,excludedSeconds:0}} as SourceProgress['workflow'];
+  const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>));
+  expect(text).toContain('Current run elapsed: 2 h 0 min');
+});
+it('does not substitute the source age when no current-run clock is available',()=>{
+  publishPreferences({language:'en'});const progress=timingFixture();delete progress.interpretation;
+  const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>));
+  expect(text).toContain('Current-run timing was not recorded.');expect(text).not.toContain('Current run elapsed:');
+});
+it('keeps a completed run on its recorded duration',()=>{
+  publishPreferences({language:'en'});const progress=timingFixture();progress.automatedComplete=true;
+  if(progress.interpretation?.schemaVersion===3)progress.interpretation.wallSeconds=25;
+  const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>));
+  expect(text).toContain('Current run elapsed: 25 sec');
+});
+
 it.each([['en','Improving extraction'],['pt','A melhorar a extração']] as const)('renders parser learning activity in %s', (language,label)=>{
   publishPreferences({language});
   const timing={startedAt:null,elapsedSeconds:40,activeSeconds:40,activeCoverage:'recorded'};
