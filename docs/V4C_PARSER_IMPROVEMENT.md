@@ -170,7 +170,7 @@ The expanded parser-loop suite passed 17 tests. Parser exceptions retain a
 typed failure without stopping source interpretation; the independent evaluator
 can reproduce them. Budget-settled legacy results cannot become training truth.
 
-The visual integration was checked in the combined CPU runtime: 227 tests passed
+The visual integration was checked in the combined CPU runtime: 229 tests passed
 and one legacy OCR retry test was skipped because it requires its separate
 presentation database. The durable tests cover input/receipt idempotence, stale
 leases, executor fallback, independent native receipt binding, context separation
@@ -179,6 +179,15 @@ Python modules compiled. A Baía page-3 offline probe completed in
 23.98 seconds, processed 25 regions and replayed one route candidate. These are
 engineering observations, not accepted geometry or an improvement claim. No
 native provider call was used for these checks.
+
+The installed-image probe with Baía's 141 actual native glyph blocks completed in
+23.41 seconds and produced zero additional route candidates. Its OCR-only probe
+above is not evidence of a general quality gain. Native admission now accepts
+only the first glyph layer of an actual PDF page capture; earlier OCR on image
+assets cannot serve as independent native-text corroboration.
+A Cabo captured-asset smoke check completed in 11.85 seconds with one region
+and no route candidates. The probes exercise real captured inputs; they do not
+establish source-wide accuracy or replace the native repair/promotion gate.
 
 A broader exploratory run exposed an existing identity-coverage assertion
 failure and legacy recovery fixture errors before their source-sealing step.

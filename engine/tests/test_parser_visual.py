@@ -37,6 +37,23 @@ class VisualPersistenceTests(unittest.TestCase):
             db.execute("UPDATE parser_component_observations SET state='failed' WHERE state IN ('pending','observing','reviewing')")
             db.execute("UPDATE parser_improvement_jobs SET state='superseded',lease_until=NULL WHERE state<>'promoted'")
 
+    def test_capture_ocr_cannot_be_reclassified_as_native_pdf_glyphs(self):
+        box = dict(x=.1,y=.1,width=.2,height=.1)
+        page = {'geometry': {'layers': [{'text': 'native', 'spans': [{'start':0,'end':6,'box':box}]},
+                                       {'text': 'ocr', 'spans': [{'start':0,'end':3,'box':box}]}]}}
+        self.assertEqual(visual.native_blocks(page, 'application/pdf', 'page'), [{'text':'native','boundingBox':box}])
+        for media, kind in [('image/png','asset'), ('application/zip','asset'), ('text/html','render_web'), ('application/pdf','asset')]:
+            self.assertEqual(visual.native_blocks(page, media, kind), [])
+
+    def test_disabling_improvement_does_not_dispatch_visual_observations(self):
+        row, packet, graph, extraction, job, result = self.extracted()
+        with connect() as db:
+            identifier = feedback.queue(db, extraction, row)
+            db.execute('UPDATE settings SET paused=false,parser_improvement_enabled=false WHERE id=1')
+            feedback.maintain(db)
+            item = db.execute('SELECT * FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(item['state'], 'pending'); self.assertIsNone(item['work_id'])
+
     def page(self):
         root, work, packet, graph = self.fixture(with_topo=True)
         image = io.BytesIO(); Image.new('RGB', (100, 100), 'white').save(image, format='PNG')

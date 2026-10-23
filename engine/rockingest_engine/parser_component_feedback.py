@@ -121,8 +121,8 @@ def observe(db, row, graph, packet, verified):
 
 
 def maintain(db):
-    settings = db.execute('SELECT paused,parser_visual_enabled FROM settings WHERE id=1').fetchone()
-    if settings['paused'] or not settings['parser_visual_enabled']:
+    settings = db.execute('SELECT paused,parser_visual_enabled,parser_improvement_enabled FROM settings WHERE id=1').fetchone()
+    if settings['paused'] or not settings['parser_visual_enabled'] or not settings['parser_improvement_enabled']:
         return
     db.execute("SELECT pg_advisory_xact_lock(hashtext('parser-component-observations'))")
     active = db.execute('''SELECT o.*,u.workflow_id,u.retry_at,u.receipt,u.attempt FROM parser_component_observations o

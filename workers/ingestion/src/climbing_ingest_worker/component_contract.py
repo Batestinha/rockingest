@@ -196,7 +196,9 @@ def subset(actual, expected, *, width, height, tolerance=2):
         if set(expected) == {'x', 'y', 'width', 'height'}:
             return isinstance(actual, dict) and all(type(actual.get(k)) in (int, float)
                 and abs(actual[k]-expected[k]) * (width if k in ('x', 'width') else height) <= tolerance for k in expected)
-        return isinstance(actual, dict) and all(k in actual and subset(actual[k], v, width=width, height=height, tolerance=tolerance)
+        return isinstance(actual, dict) and all(k in actual and
+            (path_set_equal(actual[k], v, width, height, tolerance) if k == 'geometryPaths' else
+             subset(actual[k], v, width=width, height=height, tolerance=tolerance))
                                                for k, v in expected.items())
     if isinstance(expected, list):
         return isinstance(actual, list) and len(actual) == len(expected) and all(
@@ -206,6 +208,24 @@ def subset(actual, expected, *, width, height, tolerance=2):
     if isinstance(expected, bool) or expected is None:
         return type(actual) is type(expected) and actual == expected
     return type(actual) in (int, float) and type(expected) in (int, float) and math.isfinite(actual) and actual == expected
+
+
+def path_set_equal(actual, expected, width, height, tolerance):
+    # Detector traversal order is not source topology. Every branch must still
+    # match exactly once; repeated or omitted paths cannot satisfy this oracle.
+    if not isinstance(actual, list) or not isinstance(expected, list) or not 1 <= len(actual) == len(expected) <= 64:
+        return False
+    edges = [[i for i, path in enumerate(actual) if geometry_equal(path, wanted, width, height, tolerance)] for wanted in expected]
+    assigned = {}
+    def match(index, visited):
+        for i in edges[index]:
+            if i in visited:continue
+            visited.add(i)
+            if i not in assigned or match(assigned[i], visited):
+                assigned[i] = index
+                return True
+        return False
+    return all(match(index, set()) for index in range(len(expected)))
 
 
 def judge(fixture, output):

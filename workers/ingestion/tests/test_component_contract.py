@@ -142,6 +142,12 @@ class ComponentContractTests(unittest.TestCase):
         self.assertFalse(judge(case, output(case['request'], [wrong]))['ok'])
         wrong = copy.deepcopy(record); wrong['label'] = '2'
         self.assertFalse(judge(case, output(case['request'], [wrong]))['ok'])
+        branch = {'type': 'polyline', 'points': [{'x': .5, 'y': .9}, {'x': .8, 'y': .7}]}
+        case['expected']['mustInclude'][0]['geometryPaths'].append(branch)
+        record['geometryPaths'] = [branch, geometry]
+        self.assertTrue(judge(case, output(case['request'], [record]))['ok'])
+        record['geometryPaths'] = [geometry, geometry]
+        self.assertFalse(judge(case, output(case['request'], [record]))['ok'])
 
     def test_protected_cases_require_other_work_both_polarities_and_verified_expectations(self):
         trigger = fixture(); positive = copy.deepcopy(trigger)

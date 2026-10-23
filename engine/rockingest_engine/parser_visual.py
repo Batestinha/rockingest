@@ -28,6 +28,19 @@ def enabled(db):
     return row['parser_improvement_enabled'] and row['parser_visual_enabled']
 
 
+def native_blocks(page, media_type, capture_kind):
+    # Capture stores native glyphs first for PDF pages. Image/asset layers can
+    # contain earlier OCR and must not corroborate another OCR recipe as native
+    # source text. Unknown/legacy provenance remains unavailable.
+    if media_type != 'application/pdf' or capture_kind != 'page':
+        return []
+    result = []
+    for layer in (page.get('geometry') or {}).get('layers', [])[:1]:
+        for span in layer.get('spans', [])[:4096]:
+            result.append({'text': layer['text'][span['start']:span['end']], 'boundingBox': span['box']})
+    return result
+
+
 def prepare(db, row, packet, *, retrospective=False):
     if not enabled(db) or 'reconciliation' in packet:
         return {'pending': False, 'records': []}
@@ -36,13 +49,15 @@ def prepare(db, row, packet, *, retrospective=False):
     release = db.execute('SELECT * FROM parser_releases WHERE retired_at IS NULL').fetchone()
     if not available() or not release or release['code_sha256'] != identity['codeSha256']:
         raise ValueError('parser_visual_release_not_commissioned')
-    source = db.execute('SELECT source_id FROM versions WHERE id=%s', (row['version_id'],)).fetchone()['source_id']
+    version = db.execute('SELECT source_id,media_type FROM versions WHERE id=%s', (row['version_id'],)).fetchone()
+    source = version['source_id']
     pending, records, seen, failures = False, [], set(), []
     for anchor in packet['anchors']:
         if anchor['id'] not in packet['targets'] or anchor['kind'] != 'image' or anchor['imageSha256'] in seen:
             continue
         seen.add(anchor['imageSha256'])
-        page = db.execute('SELECT * FROM pages WHERE id=%s', (anchor['pageId'],)).fetchone()
+        page = db.execute('SELECT p.*,u.kind captured_by FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.id=%s',
+                          (anchor['pageId'],)).fetchone()
         # Native interpretation may view a derived resolution. Deterministic
         # work always binds the original immutable rendered page and its grid.
         if not page or not page['image_blob'] or not page['width'] or not page['height']:
@@ -53,12 +68,7 @@ def prepare(db, row, packet, *, retrospective=False):
             'sourceSha256': page['blob'], 'imageSha256': page['image_blob'], 'cropSha256': page['image_blob'],
             'sourcePixelBox': [0, 0, w, h], 'sourceWidth': w, 'sourceHeight': h,
             'transform': [1, 0, 0, 0, 1, 0], 'anchorId': anchor['id']}
-        geometry = page.get('geometry') or {}
-        native = []
-        for layer in geometry.get('layers', [])[:1]:
-            # Offset-bearing glyph evidence, never a native agent transcription.
-            for span in layer.get('spans', [])[:4096]:
-                native.append({'text': layer['text'][span['start']:span['end']], 'boundingBox': span['box']})
+        native = native_blocks(page, version['media_type'], page['captured_by'])
         value = {'schemaVersion': 'parser-visual-page.v1', 'evidence': evidence, 'nativeBlocks': native}
         request_blob = blobs.put(canonical(value))
         identifier = stable_id('parser-visual-run-v1', row['id'], release['id'], request_blob)
