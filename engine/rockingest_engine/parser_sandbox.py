@@ -18,6 +18,12 @@ def extract(value):
                               None, page['text'], page.get('artifact', {}), page.get('sourcePageId')))
 
 
+def checked_extract(value):
+    try:return extract(value)
+    except Exception as error:
+        return {'parserError':type(error).__name__}
+
+
 if __name__ == '__main__':
     values = json.load(sys.stdin)
-    print(json.dumps([extract(value) for value in values], ensure_ascii=False, allow_nan=False))
+    print(json.dumps([checked_extract(value) for value in values], ensure_ascii=False, allow_nan=False))

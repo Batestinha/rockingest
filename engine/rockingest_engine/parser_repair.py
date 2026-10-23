@@ -15,7 +15,17 @@ def maintain(db):
     settings = db.execute('SELECT paused,parser_improvement_enabled FROM settings WHERE id=1').fetchone()
     if settings['paused'] or not settings['parser_improvement_enabled']:
         return
-    if db.execute("SELECT 1 FROM parser_improvement_jobs WHERE state='repairing'").fetchone():
+    db.execute("SELECT pg_advisory_xact_lock(hashtext('engine-parser-native-dispatch'))")
+    active=db.execute('''SELECT u.* FROM parser_improvement_jobs j JOIN units u ON u.id=j.work_id
+        WHERE j.state='repairing' ORDER BY j.created_at LIMIT 1 FOR UPDATE OF u''').fetchone()
+    if active:
+        # The ordinary delayed retry clears workflow_id before returning work
+        # to arbitration. Parser repair has its own queue lane, so resume that
+        # exact unit here without spending another semantic attempt.
+        if active['receipt'] is None and active['workflow_id'] is None and active['retry_at'] is None:
+            workflow='parser-repair:'+str(active['id'])+':'+str(active['attempt'])
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(workflow,active['id']))
+            enqueue(db,'unit',workflow,[str(active['id']),active['attempt']],queue='inference')
         return
     job = db.execute('''SELECT j.*,e.version_id,e.interpretation_id FROM parser_improvement_jobs j
         JOIN parser_extractions e ON e.id=j.extraction_id WHERE j.state='ready_for_repair'

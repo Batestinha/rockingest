@@ -41,6 +41,17 @@ class ParserEvidenceTests(unittest.TestCase):
         self.assertEqual(parser.hints(snapshot,maximum_bytes=1)['retainedCount'],1)
         self.assertEqual(parser.extract_snapshot([value]),snapshot)
 
+    def test_parser_exception_remains_visible_without_stopping_source_interpretation(self):
+        value=input_value()
+        with patch.object(parser,'extract_input',side_effect=ValueError('private source detail')):
+            snapshot=parser.extract_snapshot([value])
+        self.assertEqual(snapshot['records'],[]);self.assertEqual(parser.hints(snapshot)['failedInputs'],1)
+        self.assertNotIn('private source detail',json.dumps(snapshot))
+        fixture=parser.fixture(value,{'mustInclude':[{'entityType':'sport_route','displayName':'Midnight Arete'}]},identifier=uid())
+        with tempfile.TemporaryDirectory() as temp,patch.dict('os.environ',{'ENGINE_EVIDENCE_DIR':temp}):
+            result=controller.judge({'fixtures':[fixture],'outputs':[{'parserError':'ValueError'}]})
+        self.assertFalse(result['ok']);self.assertEqual(result['cases'][0]['parserError'],'ValueError')
+
     def test_pdf_uses_whole_captured_page_once_web_retains_actual_table_cells(self):
         value=input_value();page={**value['page'],'id':value['page']['sourcePageId'],'number':1,'sha256':'a'*64}
         anchors=[{'id':'t1','kind':'text','pageId':page['id'],'text':'cropped','sourceSha256':'a'*64},
@@ -107,6 +118,9 @@ class ParserPersistenceTests(unittest.TestCase):
     setUpClass=classmethod(lambda cls: Fixtures.setUpClass.__func__(cls))
     tearDownClass=classmethod(lambda cls: Fixtures.tearDownClass.__func__(cls))
     fixture=Fixtures.fixture
+    execute=Fixtures.execute
+    next_work=Fixtures.next_work
+    accepted=Fixtures.accepted
 
     def setUp(self):
         Fixtures.setUp(self)
@@ -143,6 +157,20 @@ class ParserPersistenceTests(unittest.TestCase):
             db.execute("UPDATE parser_releases SET code_sha256=%s WHERE retired_at IS NULL",('d'*64,))
             with self.assertRaisesRegex(ValueError,'not_commissioned'):feedback.prepare(db,row,packet)
 
+    def test_ordinary_native_review_publication_creates_feedback_without_a_later_refresh(self):
+        root,work,packet,graph=self.fixture()
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
+            feedback.prepare(db,row,packet)
+        self.execute(work,graph)
+        review=self.next_work(root)
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(root,)).fetchone()['state'],'complete')
+            count=db.execute('''SELECT count(*) n FROM parser_assessments a JOIN parser_extractions e ON e.id=a.extraction_id
+                WHERE e.interpretation_id=%s''',(root,)).fetchone()['n']
+            self.assertEqual(count,1)
+
     def test_claim_restart_fences_stale_controller_and_freezes_protected_expectations(self):
         job,_,_,_,_=self.setup_job()
         with connect() as db:
@@ -174,6 +202,7 @@ class ParserPersistenceTests(unittest.TestCase):
             row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
             row['revision_id']=db.execute('SELECT id FROM interpretation_revisions WHERE interpretation_id=%s',(root,)).fetchone()['id']
             checks={'entity:c':'accepted','entity:3':'accepted','claim:grade3':'accepted','coverage:t1':'accepted'}
+            feedback.observe(db,{**row,'settled_revision_id':row['revision_id']},graph,packet,checks,set())
             feedback.observe(db,row,graph,packet,checks,{'coverage:t1'})
             self.assertEqual(db.execute('SELECT count(*) n FROM parser_assessments WHERE revision_id=%s',(row['revision_id'],)).fetchone()['n'],0)
             feedback.observe(db,row,graph,packet,checks,set())
@@ -201,6 +230,25 @@ class ParserPersistenceTests(unittest.TestCase):
             with patch.object(repair,'enqueue') as queued:
                 repair.maintain(db)
             queued.assert_not_called()
+
+    def test_delayed_account_retry_resumes_same_parser_unit_after_pause(self):
+        job,_,_,_,_=self.setup_job();request,_=patch_request()
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute("UPDATE parser_improvement_jobs SET state='ready_for_repair',request_blob=%s WHERE id=%s",
+                       (blobs.put(canonical(request)),job))
+            with patch.object(repair,'enqueue'):repair.maintain(db)
+            first=db.execute('SELECT work_id FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()['work_id']
+            db.execute('UPDATE units SET attempt=1,workflow_id=NULL,retry_at=NULL WHERE id=%s',(first,))
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            with patch.object(repair,'enqueue') as queued:repair.maintain(db)
+            queued.assert_not_called()
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            with patch.object(repair,'enqueue') as queued:repair.maintain(db)
+            self.assertEqual(queued.call_args.args[3],[str(first),1])
+            self.assertEqual(queued.call_args.kwargs['queue'],'inference')
+            saved=db.execute('SELECT work_id,attempts FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()
+            self.assertEqual(saved['work_id'],first);self.assertEqual(saved['attempts'],0)
 
     def test_wrong_fixture_or_image_cannot_promote_and_failed_verification_preserves_budget(self):
         job,_,_,_,_=self.setup_job();request,payload=patch_request()

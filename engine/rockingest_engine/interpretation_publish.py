@@ -514,6 +514,8 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
           {'recipe':PUBLICATION_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
            'readinessPolicy':READINESS_POLICY,'evidenceSha256':row['evidence_blob'],
            'meaning':'Reproject existing native checks; no source interpretation or human decision changed.'})
+    from .parser_feedback import observe
+    observe(db,row,graph,packet,checks,blocked)
     return count
 
 
@@ -555,8 +557,6 @@ def reconcile(db,row,*,force=False):
                             (current['revision_id'],)).fetchone()
     blocked={f['target'] for f in findings(db,current['id'])}|{f['target'] for f in k.validate(graph,packet)}
     publish(db,current,graph,packet,checks,deps,reviewed['work_id'],blocked)
-    from .parser_feedback import observe
-    observe(db,current,graph,packet,checks,blocked)
 
 
 def refresh(db, version_id):

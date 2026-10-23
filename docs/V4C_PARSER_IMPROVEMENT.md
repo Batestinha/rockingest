@@ -114,6 +114,12 @@ evidence and also collected imported fixture classes; its failures were retained
 and the corrected run used a fresh test database and only each module's own
 test classes. No native provider calls were made by these tests.
 
+Subsequent integration checks covered ordinary native-review publication,
+delayed account retries across a pause, and deterministic parser exceptions.
+The expanded parser-loop suite passed 17 tests. Parser exceptions retain a
+typed failure without stopping source interpretation; the independent evaluator
+can reproduce them. Budget-settled legacy results cannot become training truth.
+
 ## Required execution path
 
 1. Run the deterministic candidate extractor on immutable captured evidence.

@@ -129,7 +129,7 @@ def verified_expectations(graph, packet, values, verified):
 
 
 def observe(db, row, graph, packet, checks, blocked):
-    if not enabled(db) or not row.get('revision_id') or 'reconciliation' in packet:
+    if not enabled(db) or not row.get('revision_id') or row.get('settled_revision_id') or 'reconciliation' in packet:
         return
     from .interpretation_publish import verification_closure
     def accepted(target):

@@ -99,14 +99,19 @@ def extract_input(value):
 
 def extract_snapshot(values):
     parser = parser_identity()
-    records = []
+    records, errors = [], []
     for value in values:
-        for index, candidate in enumerate(extract_input(value)):
+        try:
+            candidates=extract_input(value)
+        except Exception as error:
+            errors.append({'inputSha256':digest(value),'code':'parser_execution_failed','type':type(error).__name__})
+            continue  # Preserve source interpretation; verified misses can teach the parser.
+        for index, candidate in enumerate(candidates):
             records.append({'id': stable_id(CONTRACT, digest(value), digest(candidate), index),
                             'anchorId': value['anchorId'], 'inputSha256': digest(value),
                             'candidate': candidate})
     return {'contract': CONTRACT, 'parser': parser, 'inputSha256': digest(values),
-            'records': records, 'authority': 'unverified_deterministic_candidates'}
+            'records': records, 'errors': errors, 'authority': 'unverified_deterministic_candidates'}
 
 
 def hints(snapshot, *, maximum_bytes=24000):
@@ -118,6 +123,7 @@ def hints(snapshot, *, maximum_bytes=24000):
         records.append(record)
     return {'parser': snapshot['parser'], 'records': records,
             'retainedCount': len(snapshot['records']), 'includedCount': len(records),
+            'failedInputs':len(snapshot.get('errors',[])),
             'authority': snapshot['authority']}
 
 

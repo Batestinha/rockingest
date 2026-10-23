@@ -128,6 +128,10 @@ def judge(args):
         raise ValueError('parser_evaluation_output_count')
     reports = []
     for fixture, candidates in zip(fixtures, outputs):
+        if isinstance(candidates,dict) and set(candidates)=={'parserError'} and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,80}',str(candidates['parserError'])):
+            reports.append({'ok':False,'missed':len(fixture['expected'].get('mustInclude',[])),
+                            'unexpected':0,'duplicates':0,'citationFailure':False,'parserError':candidates['parserError']})
+            continue
         if not isinstance(candidates,list) or len(candidates)>10000 or any(not isinstance(c,dict) for c in candidates):
             raise ValueError('parser_evaluation_output_invalid')
         report = evaluate_candidates(fixture,candidates)
