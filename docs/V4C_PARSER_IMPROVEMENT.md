@@ -211,6 +211,26 @@ pausing or disabling parser improvement clears the clock, resumption starts a
 fresh bounded wait, and a live executor lease remains protected. Creation times
 and earlier failure receipts stay unchanged.
 
+The first independently reviewed Baía pages exposed an execution-boundary bug:
+the shared timing wrapper used `parser_improvement`, but the database's stage
+constraint still admitted only the earlier stages. Four observation jobs failed
+before reaching a provider. Schema 21 admits the parser stage and recovers only
+old setup failures with complete failure receipts, no execution spans and no
+provider attempts. Previous units and receipts remain unchanged; an audit records
+the recovery, and new unit keys receive one fresh three-attempt allowance.
+Already executed work and unrelated failures are not reset. Repair jobs must
+reproduce their baseline again. The migration is idempotent, including later
+replay of the append-only schema file.
+
+Regression tests now call the actual workflow wrapper for observation,
+independent observation review and parser repair. They also reproduce the old
+SQL constraint failure, exercise migration and recovery, check receipt retention,
+and verify that the recovered jobs still stop after three real failures. Native
+qualification and engineering verification remain separate: this maintenance
+intervention cannot make the earlier run pass its unattended-processing gate.
+The focused source verification passed 42 tests without native provider calls;
+installed-image verification and the resumed native run have separate receipts.
+
 ## Required execution path
 
 1. Run the deterministic candidate extractor on immutable captured evidence.

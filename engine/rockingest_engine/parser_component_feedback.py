@@ -139,7 +139,10 @@ def maintain(db):
     if not row:
         return
     kind = 'parser_verify_observation' if row['observation_blob'] else 'parser_observe'
-    unit = add_unit(db, row['version_id'], kind, str(row['id'])+':'+str(row['attempts']),
+    key = str(row['id'])+':'+str(row['attempts'])
+    if row['execution_stage_recovered']:
+        key += ':execution-stage-v21'
+    unit = add_unit(db, row['version_id'], kind, key,
         {'observationId': str(row['id']), 'rootId': str(row['interpretation_id']), 'lane': 'parser_improvement'})
     workflow = 'parser-observation:'+str(unit)
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))

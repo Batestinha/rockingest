@@ -500,3 +500,79 @@ INSERT INTO engine_schema(version) VALUES(19) ON CONFLICT DO NOTHING;
 -- Preserve immutable creation time and start a fresh wait window on resumption.
 ALTER TABLE parser_visual_runs ADD COLUMN IF NOT EXISTS executor_wait_started_at timestamptz;
 INSERT INTO engine_schema(version) VALUES(20) ON CONFLICT DO NOTHING;
+
+-- Parser work uses the same execution wrapper as all other native work.
+-- Its stage must be admitted before that wrapper can reach a provider.
+ALTER TABLE execution_spans DROP CONSTRAINT IF EXISTS execution_spans_stage_check;
+ALTER TABLE execution_spans ADD CONSTRAINT execution_spans_stage_check CHECK(stage IN (
+  'capture','ocr','conversion','extraction','verification','correction','parser_improvement'));
+ALTER TABLE parser_component_observations ADD COLUMN IF NOT EXISTS execution_stage_recovered boolean NOT NULL DEFAULT false;
+ALTER TABLE parser_improvement_jobs ADD COLUMN IF NOT EXISTS execution_stage_recovered boolean NOT NULL DEFAULT false;
+
+-- Recover only the old setup failure: every spent attempt has its failure
+-- receipt, and none ever opened an execution span or invoked a provider.
+-- The old units/receipts remain immutable. Recovered dispatch uses a new key
+-- and has its own normal three-attempt bound. Replay cannot grant more retries.
+DO $parser_execution_recovery$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM engine_schema WHERE version=21) THEN
+    WITH eligible AS (
+      SELECT o.id,o.attempts,o.work_id,
+        (SELECT jsonb_agg(u.id ORDER BY u.ordinal) FROM units u
+         WHERE u.kind IN ('parser_observe','parser_verify_observation') AND u.input->>'observationId'=o.id::text) failed_units
+      FROM parser_component_observations o
+      JOIN parser_extractions e ON e.id=o.extraction_id
+      JOIN versions v ON v.id=e.version_id JOIN sources s ON s.id=v.source_id
+      WHERE o.state IN ('pending','failed') AND o.attempts BETWEEN 1 AND 3
+        AND NOT o.execution_stage_recovered AND o.observation_blob IS NULL
+        AND o.review_blob IS NULL AND o.fixture_blob IS NULL AND v.current AND s.retired_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM parser_holdouts h WHERE h.source_id=s.id)
+        AND (SELECT count(*) FROM units u WHERE u.kind IN ('parser_observe','parser_verify_observation')
+             AND u.input->>'observationId'=o.id::text)=o.attempts
+        AND NOT EXISTS(SELECT 1 FROM units u
+          WHERE u.kind IN ('parser_observe','parser_verify_observation') AND u.input->>'observationId'=o.id::text
+          AND (u.receipt IS DISTINCT FROM '{"componentObservationFailed":"processing_error"}'::jsonb
+            OR u.error_code IS DISTINCT FROM 'processing_error' OR u.completed_at IS NULL
+            OR EXISTS(SELECT 1 FROM execution_spans x WHERE x.unit_id=u.id)
+            OR EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)))
+    ), recovered AS (
+      UPDATE parser_component_observations o SET state='pending',attempts=0,work_id=NULL,execution_stage_recovered=true
+      FROM eligible e WHERE o.id=e.id
+      RETURNING o.id,e.attempts,e.work_id,e.failed_units
+    )
+    INSERT INTO audit(actor_id,action,resource_id,details)
+      SELECT NULL,'parser.execution_stage_recovered',id,jsonb_build_object('schemaVersion',21,
+        'kind','observation','previousAttempts',attempts,'previousWorkId',work_id,'failedUnitIds',failed_units,
+        'reason','execution_stage_constraint_before_provider') FROM recovered;
+
+    WITH eligible AS (
+      SELECT j.id,j.attempts,j.work_id,
+        (SELECT jsonb_agg(u.id ORDER BY u.ordinal) FROM units u
+         WHERE u.kind='parser_repair' AND u.input->>'parserJobId'=j.id::text) failed_units
+      FROM parser_improvement_jobs j
+      JOIN parser_extractions e ON e.id=j.extraction_id
+      JOIN versions v ON v.id=e.version_id JOIN sources s ON s.id=v.source_id
+      WHERE j.state IN ('ready_for_repair','failed') AND j.attempts BETWEEN 1 AND 3
+        AND NOT j.execution_stage_recovered AND j.patch_blob IS NULL AND j.promotion_blob IS NULL
+        AND j.error_code='processing_error' AND v.current AND s.retired_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM parser_holdouts h WHERE h.source_id=s.id)
+        AND (SELECT count(*) FROM units u WHERE u.kind='parser_repair' AND u.input->>'parserJobId'=j.id::text)=j.attempts
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.kind='parser_repair' AND u.input->>'parserJobId'=j.id::text
+          AND (u.receipt->>'parserRepairFailed' IS DISTINCT FROM 'processing_error'
+            OR u.error_code IS DISTINCT FROM 'processing_error' OR u.completed_at IS NULL
+            OR EXISTS(SELECT 1 FROM execution_spans x WHERE x.unit_id=u.id)
+            OR EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)))
+    ), recovered AS (
+      UPDATE parser_improvement_jobs j SET state='needs_baseline',attempts=0,work_id=NULL,
+        execution_stage_recovered=true,error_code=NULL,retry_at=NULL,lease_owner=NULL,lease_until=NULL,updated_at=now()
+      FROM eligible e WHERE j.id=e.id
+      RETURNING j.id,e.attempts,e.work_id,e.failed_units
+    )
+    INSERT INTO audit(actor_id,action,resource_id,details)
+      SELECT NULL,'parser.execution_stage_recovered',id,jsonb_build_object('schemaVersion',21,
+        'kind','repair','previousAttempts',attempts,'previousWorkId',work_id,'failedUnitIds',failed_units,
+        'reason','execution_stage_constraint_before_provider') FROM recovered;
+  END IF;
+END
+$parser_execution_recovery$;
+INSERT INTO engine_schema(version) VALUES(21) ON CONFLICT DO NOTHING;

@@ -33,7 +33,10 @@ def maintain(db):
         ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED''', (MAX_ATTEMPTS,)).fetchone()
     if not job:
         return
-    unit_id = add_unit(db, job['version_id'], KIND, 'parser-repair:'+str(job['id'])+':'+str(job['attempts']),
+    key = 'parser-repair:'+str(job['id'])+':'+str(job['attempts'])
+    if job['execution_stage_recovered']:
+        key += ':execution-stage-v21'
+    unit_id = add_unit(db, job['version_id'], KIND, key,
                       {'parserJobId': str(job['id']), 'requestBlob': job['request_blob'],
                        'parserAttempt': job['attempts'], 'rootId': str(job['interpretation_id']),
                        'lane': 'parser_improvement'})
