@@ -140,16 +140,19 @@ HISTORY = '''WITH entries AS (
    coalesce(a.attempt,u.attempt) AS attempt,a.model,a.state AS agent_state,a.error_code AS agent_error,
    coalesce(a.created_at,to_timestamp(w.started_at_epoch_ms/1000.0),u.completed_at) AS started_at,
    coalesce(a.finished_at,u.completed_at) AS finished_at,
-   coalesce(parent.id,p.id) AS page_id,coalesce(rp.ordinal,parent.number,p.number) AS page_number,
+   coalesce(parent.id,p.id,owned.id) AS page_id,coalesce(rp.ordinal,parent.number,p.number,owned.number) AS page_number,
    u.input->'issues' AS issues,CASE WHEN a.attempt IS NULL OR a.attempt=u.attempt THEN u.error_code ELSE NULL END AS error_code,
    CASE WHEN a.attempt IS NULL OR a.attempt=u.attempt THEN u.receipt ELSE NULL END AS receipt,
    coalesce(u.input->>'candidateBlob',u.input->>'planBlob') AS before_blob,
    NULL::jsonb AS patch
  FROM units u LEFT JOIN agent_attempts a ON a.unit_id=u.id
  LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
- LEFT JOIN pages p ON p.id::text=u.input->>'pageId' OR (p.unit_id=u.id AND NOT (u.input ? 'pageId'))
- LEFT JOIN pages parent ON parent.id=p.container_page_id
- LEFT JOIN review_document_pages rp ON rp.page_id=coalesce(parent.id,p.id)
+ -- Separate the reference and ownership joins so PostgreSQL can hash them.
+ -- The combined OR forces a unit-by-page scan on large captured guides.
+ LEFT JOIN pages p ON p.id::text=u.input->>'pageId'
+ LEFT JOIN pages owned ON owned.unit_id=u.id AND NOT (u.input ? 'pageId')
+ LEFT JOIN pages parent ON parent.id=coalesce(p.container_page_id,owned.container_page_id)
+ LEFT JOIN review_document_pages rp ON rp.page_id=coalesce(parent.id,p.id,owned.id)
  WHERE u.version_id=%s AND (a.id IS NOT NULL OR u.completed_at IS NOT NULL OR w.started_at_epoch_ms IS NOT NULL)
  UNION ALL
  SELECT 'patch:'||a.id,NULL,'patch','patch',0,NULL,NULL,NULL,a.created_at,a.created_at,NULL,NULL,NULL,NULL,NULL,NULL,a.details

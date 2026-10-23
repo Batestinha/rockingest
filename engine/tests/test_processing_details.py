@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import unittest
 from unittest.mock import patch
 
-from rockingest_engine import processing, views
+from rockingest_engine import blobs, processing, views
 from rockingest_engine.db import add_unit, connect, uid
 from test_engine import PersistenceTests as Fixtures
 
@@ -63,3 +63,32 @@ class ProcessingDetailsTests(unittest.TestCase):
             self.assertEqual(details['current'], [])
             self.assertEqual(details['fullyProcessedPages'], 0)
             self.assertIsNone(details['totalTiming']['activeSeconds'])
+
+    def test_history_preserves_owned_referenced_and_container_page_locations(self):
+        source = self.source()
+        with connect() as db:
+            version = db.execute('SELECT id FROM versions WHERE source_id=%s AND current', (source['id'],)).fetchone()['id']
+            parent, child = uid(), uid()
+            capture = add_unit(db, version, 'page', uid(), {})
+            asset = add_unit(db, version, 'asset', uid(), {})
+            sha = blobs.put(b'Synthetic history page')
+            for page, unit, number, container in ((parent, capture, 7, None), (child, asset, 99, parent)):
+                db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,container_page_id)
+                    VALUES(%s,%s,%s,%s,'Fixture','Synthetic history page',%s,%s,%s)''',
+                           (page, version, unit, number, sha, sha, container))
+            reference = add_unit(db, version, 'verify', uid(), {'pageId': child})
+            # An explicit reference wins over a unit's owned page; a malformed
+            # reference remains unlocated instead of acquiring a false page.
+            override = add_unit(db, version, 'extract', uid(), {'pageId': parent})
+            invalid = add_unit(db, version, 'verify', uid(), {'pageId': 'not-a-page'})
+            db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+                VALUES(%s,%s,%s,88,'Fixture','Synthetic history page',%s,%s)''', (uid(), version, override, sha, sha))
+            work = [capture, asset, reference, override, invalid]
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=ANY(%s::uuid[])", (work,))
+            result = processing.history(db, str(source['id']))
+            records = {row['id']: row for row in result['items']}
+            self.assertEqual(result['total'], len(work))
+            for identifier in (capture, asset, reference, override):
+                self.assertEqual((records[identifier]['pageId'], records[identifier]['pageNumber']), (parent, 7))
+            self.assertIsNone(records[invalid]['pageId'])
+            self.assertIsNone(records[invalid]['pageNumber'])
