@@ -4,11 +4,12 @@ import unittest
 from unittest.mock import patch
 
 import psycopg
+from psycopg.types.json import Jsonb
 import test_parser_visual as visual_tests
 import test_parser_improvement as repair_tests
 from rockingest_engine import blobs, db as database, workflows, timing
 from rockingest_engine import parser_component_feedback as feedback, parser_repair as repair
-from rockingest_engine.db import connect, canonical, uid
+from rockingest_engine.db import connect, canonical, uid, add_unit
 
 
 class ParserExecutionTests(unittest.TestCase):
@@ -90,7 +91,7 @@ class ParserExecutionTests(unittest.TestCase):
 
     def old_stage_constraint(self):
         with connect() as db:
-            db.execute('DELETE FROM engine_schema WHERE version=21')
+            db.execute('DELETE FROM engine_schema WHERE version>=21')
             db.execute('ALTER TABLE execution_spans DROP CONSTRAINT execution_spans_stage_check')
             db.execute("""ALTER TABLE execution_spans ADD CONSTRAINT execution_spans_stage_check CHECK(stage IN
                 ('capture','ocr','conversion','extraction','verification','correction')) NOT VALID""")
@@ -178,3 +179,60 @@ class ParserExecutionTests(unittest.TestCase):
             with self.subTest(stage=stage), timing.execution(unit, stage): pass
         with self.assertRaises(psycopg.errors.CheckViolation):
             with timing.execution(unit, 'unregistered_stage'): pass
+
+    def test_engine_account_waits_keep_the_same_observation_without_spending_attempts(self):
+        row, _, _, extraction, _, _ = self.extracted()
+        with connect() as db:
+            identifier = feedback.queue(db, extraction, row)
+        unit = self.next_observation(identifier)
+        for attempt, code in enumerate(('provider_authentication_required', 'provider_account_unavailable')):
+            with patch('rockingest_engine.provider.invoke', side_effect=RuntimeError(code)), patch.object(workflows, 'schedule_next'):
+                self.assertEqual(workflows.attempt_unit(str(unit['id']), attempt)['waiting'], code)
+            with connect() as db:
+                item = db.execute('SELECT state,attempts,work_id FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()
+                self.assertEqual(item, {'state': 'observing', 'attempts': 0, 'work_id': unit['id']})
+                saved = db.execute('SELECT receipt,error_code,retry_at FROM units WHERE id=%s', (unit['id'],)).fetchone()
+                self.assertIsNone(saved['receipt']); self.assertEqual(saved['error_code'], code); self.assertIsNotNone(saved['retry_at'])
+
+    def test_all_authentication_wait_codes_are_non_consuming_for_both_learning_lanes(self):
+        from rockingest_engine.connection_health import AUTH_ERRORS
+        for code in (*AUTH_ERRORS, 'provider_account_unavailable', 'provider_rate_limited', 'agent_credential_busy'):
+            with self.subTest(code=code):
+                self.assertFalse(feedback.failed(None, {}, code))
+                self.assertFalse(repair.failed(None, {}, code))
+
+    def test_wait_recovery_refunds_only_waits_and_preserves_paid_observations(self):
+        identifiers = []; retained = {}
+        for state, waits, paid, spent in [('failed', 3, False, 0), ('pending', 1, True, 0), ('failed', 2, True, 0), ('failed', 2, False, 1)]:
+            row, _, _, extraction, _, _ = self.extracted()
+            with connect() as db:
+                identifier = feedback.queue(db, extraction, row); identifiers.append(identifier)
+                ids = []
+                for index in range(waits):
+                    unit = add_unit(db, row['version_id'], 'parser_observe', str(identifier)+':'+str(index), {'observationId': identifier})
+                    ids.append(unit)
+                    db.execute("UPDATE units SET receipt=%s,error_code='provider_authentication_required',completed_at=now() WHERE id=%s",
+                               (Jsonb({'componentObservationFailed': 'provider_authentication_required'}), unit))
+                if spent:
+                    unit = add_unit(db, row['version_id'], 'parser_observe', str(identifier)+':real-failure', {'observationId': identifier})
+                    ids.append(unit)
+                    db.execute("UPDATE units SET receipt=%s,error_code='agent_invalid_output',completed_at=now() WHERE id=%s",
+                               (Jsonb({'componentObservationFailed': 'agent_invalid_output'}), unit))
+                observed = blobs.put(canonical({'retained': 'paid source observation'})) if paid else None
+                review = blobs.put(canonical({'accepted': False})) if paid and state=='failed' else None
+                db.execute('''UPDATE parser_component_observations SET state=%s,attempts=%s,work_id=%s,
+                    observation_blob=%s,review_blob=%s WHERE id=%s''', (state, waits+spent, ids[-1], observed, review, identifier))
+                retained[identifier] = (observed, review, ids)
+        with connect() as db: db.execute('DELETE FROM engine_schema WHERE version=22')
+        self.addCleanup(database.migrate); database.migrate(); database.migrate()
+        with connect() as db:
+            for index, identifier in enumerate(identifiers):
+                row = db.execute('SELECT * FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()
+                self.assertEqual(row['attempts'], 1 if index==3 else 0); self.assertTrue(row['provider_wait_recovered'])
+                self.assertEqual(row['state'], 'failed' if index==2 else 'pending')
+                self.assertEqual((row['observation_blob'],row['review_blob']), retained[identifier][:2])
+                self.assertEqual(db.execute('SELECT count(*) n FROM units WHERE id=ANY(%s::uuid[]) AND receipt IS NOT NULL', (retained[identifier][2],)).fetchone()['n'], len(retained[identifier][2]))
+                self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='parser.provider_waits_recovered' AND resource_id=%s", (identifier,)).fetchone()['n'], 1)
+            db.execute('UPDATE settings SET paused=false WHERE id=1'); feedback.maintain(db)
+            new = db.execute('SELECT work_id FROM parser_component_observations WHERE id=%s', (identifiers[0],)).fetchone()['work_id']
+            self.assertNotIn(str(new), retained[identifiers[0]][2])

@@ -36,6 +36,8 @@ def maintain(db):
     key = 'parser-repair:'+str(job['id'])+':'+str(job['attempts'])
     if job['execution_stage_recovered']:
         key += ':execution-stage-v21'
+    if job['provider_wait_recovered']:
+        key += ':provider-wait-v22'
     unit_id = add_unit(db, job['version_id'], KIND, key,
                       {'parserJobId': str(job['id']), 'requestBlob': job['request_blob'],
                        'parserAttempt': job['attempts'], 'rootId': str(job['interpretation_id']),
@@ -87,7 +89,8 @@ def commit(db, unit, result):
 def failed(db, unit, code):
     """Provider waits use ordinary durable retry; paid failures have a bound."""
     from climbing_ingest_worker.agent_runtime import WAITING_CODES
-    if code in WAITING_CODES or code in ('administrative_pause','parser_improvement_disabled','provider_rate_limited') or code.startswith(('host_', 'inference_')):
+    from .connection_health import AUTH_ERRORS
+    if code in WAITING_CODES or code in AUTH_ERRORS or code in ('administrative_pause','parser_improvement_disabled','provider_rate_limited','provider_account_unavailable') or code.startswith(('host_', 'inference_')):
         return False
     job = db.execute('SELECT * FROM parser_improvement_jobs WHERE id=%s FOR UPDATE', (unit['input']['parserJobId'],)).fetchone()
     if str(job['work_id']) != str(unit['id']):

@@ -231,6 +231,18 @@ intervention cannot make the earlier run pass its unattended-processing gate.
 The focused source verification passed 42 tests without native provider calls;
 installed-image verification and the resumed native run have separate receipts.
 
+The resumed native path then exposed a second integration gap: engine-level
+`provider_authentication_required` and `provider_account_unavailable` waits were
+not covered by the adapter's waiting-code set. Both parser lanes now preserve
+their attempt budget across those waits and every engine authentication error.
+Schema 22 refunds only the recorded pre-invocation waits, retains genuine parser
+failures and paid observations, and preserves independent review rejection.
+Recovered work uses distinct unit keys; old receipts remain unchanged. Workflow
+tests exercise the actual account-wait retry path as well as migration recovery.
+The expanded focused source suite passed 45 tests without native provider calls.
+The first live observation reached Grok and exhausted its existing four-minute
+limit; that real attempt is retained and is not refunded as an account wait.
+
 ## Required execution path
 
 1. Run the deterministic candidate extractor on immutable captured evidence.

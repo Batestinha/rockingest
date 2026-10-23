@@ -576,3 +576,62 @@ BEGIN
 END
 $parser_execution_recovery$;
 INSERT INTO engine_schema(version) VALUES(21) ON CONFLICT DO NOTHING;
+
+-- Engine-level account selection waits are not failed learning attempts.
+-- Refund only durable pre-invocation wait receipts, preserving paid outputs,
+-- independent review decisions and genuine parser failures.
+ALTER TABLE parser_component_observations ADD COLUMN IF NOT EXISTS provider_wait_recovered boolean NOT NULL DEFAULT false;
+ALTER TABLE parser_improvement_jobs ADD COLUMN IF NOT EXISTS provider_wait_recovered boolean NOT NULL DEFAULT false;
+DO $parser_provider_wait_recovery$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM engine_schema WHERE version=22) THEN
+    WITH waits AS (
+      SELECT o.id,count(*)::int waited,jsonb_agg(u.id ORDER BY u.ordinal) wait_units
+      FROM parser_component_observations o
+      JOIN units u ON u.input->>'observationId'=o.id::text AND u.kind IN ('parser_observe','parser_verify_observation')
+      JOIN parser_extractions e ON e.id=o.extraction_id
+      JOIN versions v ON v.id=e.version_id JOIN sources s ON s.id=v.source_id
+      WHERE NOT o.provider_wait_recovered AND v.current AND s.retired_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM parser_holdouts h WHERE h.source_id=s.id)
+        AND u.error_code IN ('provider_authentication_required','provider_account_unavailable')
+        AND u.receipt->>'componentObservationFailed'=u.error_code AND u.completed_at IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)
+      GROUP BY o.id
+    ), recovered AS (
+      UPDATE parser_component_observations o SET attempts=o.attempts-w.waited,provider_wait_recovered=true,
+        state=CASE WHEN o.state='failed' AND o.attempts>=3 AND o.attempts-w.waited<3 AND o.review_blob IS NULL THEN 'pending' ELSE o.state END,
+        work_id=CASE WHEN o.state='failed' AND o.attempts>=3 AND o.attempts-w.waited<3 AND o.review_blob IS NULL THEN NULL ELSE o.work_id END
+      FROM waits w WHERE o.id=w.id AND o.attempts>=w.waited
+      RETURNING o.id,w.waited,w.wait_units
+    )
+    INSERT INTO audit(actor_id,action,resource_id,details)
+      SELECT NULL,'parser.provider_waits_recovered',id,jsonb_build_object('schemaVersion',22,
+        'kind','observation','refundedAttempts',waited,'waitUnitIds',wait_units) FROM recovered;
+
+    WITH waits AS (
+      SELECT j.id,count(*)::int waited,jsonb_agg(u.id ORDER BY u.ordinal) wait_units
+      FROM parser_improvement_jobs j
+      JOIN units u ON u.input->>'parserJobId'=j.id::text AND u.kind='parser_repair'
+      JOIN parser_extractions e ON e.id=j.extraction_id
+      JOIN versions v ON v.id=e.version_id JOIN sources s ON s.id=v.source_id
+      WHERE NOT j.provider_wait_recovered AND v.current AND s.retired_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM parser_holdouts h WHERE h.source_id=s.id)
+        AND u.error_code IN ('provider_authentication_required','provider_account_unavailable')
+        AND u.receipt->>'parserRepairFailed'=u.error_code AND u.completed_at IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)
+      GROUP BY j.id
+    ), recovered AS (
+      UPDATE parser_improvement_jobs j SET attempts=j.attempts-w.waited,provider_wait_recovered=true,
+        state=CASE WHEN j.state IN ('failed','ready_for_repair') AND j.attempts-w.waited<3 THEN 'needs_baseline' ELSE j.state END,
+        work_id=CASE WHEN j.state IN ('failed','ready_for_repair') AND j.attempts-w.waited<3 THEN NULL ELSE j.work_id END,
+        retry_at=NULL,updated_at=now()
+      FROM waits w WHERE j.id=w.id AND j.attempts>=w.waited
+      RETURNING j.id,w.waited,w.wait_units
+    )
+    INSERT INTO audit(actor_id,action,resource_id,details)
+      SELECT NULL,'parser.provider_waits_recovered',id,jsonb_build_object('schemaVersion',22,
+        'kind','repair','refundedAttempts',waited,'waitUnitIds',wait_units) FROM recovered;
+  END IF;
+END
+$parser_provider_wait_recovery$;
+INSERT INTO engine_schema(version) VALUES(22) ON CONFLICT DO NOTHING;

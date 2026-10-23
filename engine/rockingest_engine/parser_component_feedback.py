@@ -142,6 +142,8 @@ def maintain(db):
     key = str(row['id'])+':'+str(row['attempts'])
     if row['execution_stage_recovered']:
         key += ':execution-stage-v21'
+    if row['provider_wait_recovered']:
+        key += ':provider-wait-v22'
     unit = add_unit(db, row['version_id'], kind, key,
         {'observationId': str(row['id']), 'rootId': str(row['interpretation_id']), 'lane': 'parser_improvement'})
     workflow = 'parser-observation:'+str(unit)
@@ -298,7 +300,8 @@ def commit(db, unit, result):
 
 def failed(db, unit, code):
     from climbing_ingest_worker.agent_runtime import WAITING_CODES
-    if code in WAITING_CODES or code in ('administrative_pause', 'parser_improvement_disabled', 'provider_rate_limited') or code.startswith(('host_', 'inference_')):
+    from .connection_health import AUTH_ERRORS
+    if code in WAITING_CODES or code in AUTH_ERRORS or code in ('administrative_pause', 'parser_improvement_disabled', 'provider_rate_limited', 'provider_account_unavailable') or code.startswith(('host_', 'inference_')):
         return False
     row = db.execute('SELECT * FROM parser_component_observations WHERE id=%s FOR UPDATE', (unit['input']['observationId'],)).fetchone()
     if not row or str(row['work_id']) != str(unit['id']):
