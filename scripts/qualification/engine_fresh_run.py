@@ -116,7 +116,18 @@ def reset(args):
         raise SystemExit('refusing to reset: the restored database holds human decisions or deliveries')
     optional=['reconciliation_proposals','interpretation_recovery_plans']
     present=[name for name in optional if psql(args.run,"SELECT to_regclass('"+name+"') IS NOT NULL")=='t']
+    # Stable source/root IDs recur after reset. Historical AI audit receipts would
+    # otherwise suppress comparisons and supply the prior run's first reviews.
+    # Keep every old row in a separate schema; retain only capture/configuration
+    # receipts in the active audit. This affects the isolated copy, never its dump.
+    history='qualification_history_'+uuid4().hex[:12]
     statement = f'''BEGIN;
+    CREATE SCHEMA {history};
+    ALTER TABLE public.audit SET SCHEMA {history};
+    CREATE TABLE public.audit (LIKE {history}.audit INCLUDING ALL);
+    INSERT INTO public.audit SELECT * FROM {history}.audit
+      WHERE action IN ('capture.limit_recheck','source.accepted','source.guidebook_upgrade','website.language_selected')
+        OR action LIKE 'guidebook.%' OR action LIKE 'connection.%' OR action LIKE 'settings.%';
     DELETE FROM execution_spans s USING units u WHERE s.unit_id=u.id AND u.kind=ANY(ARRAY{AI_UNIT_KINDS!r});
     -- Unit IDs are deterministic, so a rerun would reuse these finished workflow IDs and never execute.
     CREATE TEMP TABLE stale ON COMMIT DROP AS SELECT w.workflow_uuid FROM dbos.workflow_status w
@@ -129,12 +140,16 @@ def reset(args):
     TRUNCATE decisions, {', '.join([*AI_TABLES,*present])};
     DELETE FROM units WHERE kind=ANY(ARRAY{AI_UNIT_KINDS!r});
     DELETE FROM dbos.workflow_status WHERE status IN ('ENQUEUED','PENDING');
-    UPDATE settings SET paused=false;
+    UPDATE settings SET paused=true;
+    UPDATE versions SET complete_at=NULL WHERE current;
+    INSERT INTO public.audit(action,details) VALUES('qualification.fresh_reset',
+      jsonb_build_object('historicalAuditSchema','{history}','preservedAuthentication',true,'preservedQuota',true));
     COMMIT;'''
     psql(args.run, statement)
     counts = {table: int(psql(args.run, f'SELECT count(*) FROM {table}')) for table in
               ('agent_attempts', 'facts', 'interpretation_units', 'units', 'pages', 'versions')}
-    print(json.dumps({'run': args.run, 'reset': True, 'counts': counts}))
+    print(json.dumps({'run': args.run, 'reset': True, 'paused':True,
+                      'historicalAuditSchema':history, 'counts': counts}))
 
 
 def worker_common(args, n):
