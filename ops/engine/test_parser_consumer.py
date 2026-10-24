@@ -134,6 +134,25 @@ class ConsumerTests(unittest.TestCase):
             self.assertEqual(names[1],'50')
             self.assertIs(c.resources['containers'][0],live)
 
+    def test_promotion_builds_on_the_configured_runtime_not_the_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime,release='sha256:'+'c'*64,'sha256:'+'b'*64
+            c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':release,'runtimeImage':runtime})
+            calls=[]
+            def run(args,**kwargs):
+                calls.append(args)
+                return b'sha256:'+b'd'*64 if args[:3]==['docker','image','inspect'] else b''
+            job={'jobId':'j','baseImage':release,'promotion':{'candidateCommit':'e'*40}}
+            destination=Path(directory)/'promotion';destination.mkdir()
+            with patch.object(consumer,'run',side_effect=run),patch.object(consumer,'GUARD','/nonexistent'):
+                c.build(job,Path(directory),destination)
+            copy=next(a for a in calls if 'skopeo' in a)
+            self.assertIn('docker-daemon:'+runtime,copy);self.assertNotIn('docker-daemon:'+release,copy)
+            c.config.pop('runtimeImage');calls.clear();(destination/'image.json').unlink()
+            with patch.object(consumer,'run',side_effect=run),patch.object(consumer,'GUARD','/nonexistent'):
+                c.build(job,Path(directory),destination)
+            self.assertIn('docker-daemon:'+release,next(a for a in calls if 'skopeo' in a),'Unconfigured hosts keep the old base')
+
     def test_native_patch_is_not_given_network_credentials_or_assertions(self):
         with tempfile.TemporaryDirectory() as directory:
             c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'sha256:'+'a'*64})

@@ -321,7 +321,12 @@ class Consumer:
             created=True
             # Export a daemon-local qualified runtime for the task's isolated
             # builder. Both copying and building participate in host admission.
-            copy=['skopeo','--tmpdir',str(context),'copy','docker-daemon:'+job['baseImage'],'oci:'+str(context)+':runtime']
+            # Build on the dependency runtime, never on the previous release:
+            # each release added four code layers until Docker's layer limit
+            # failed every promotion ("max depth exceeded", 2026-10-24).
+            runtime=self.config.get('runtimeImage') or job['baseImage']
+            if not re.fullmatch(r'sha256:[a-f0-9]{64}',runtime):raise RuntimeError('parser_runtime_image_invalid')
+            copy=['skopeo','--tmpdir',str(context),'copy','docker-daemon:'+runtime,'oci:'+str(context)+':runtime']
             if Path(GUARD).exists():
                 copy=[GUARD,'run','--profile','/etc/topomare/host-profile.json','--expected-growth-gib',
                       str(self.config.get('expectedGrowthGiB',8)),'--label','rockingest-parser-base-'+job['jobId'],'--',*copy]
