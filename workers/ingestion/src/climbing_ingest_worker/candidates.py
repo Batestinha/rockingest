@@ -1022,7 +1022,7 @@ def make_route_candidate(
     source_label: str | None = None,
     sit_start: bool | None = None,
 ) -> dict[str, Any] | None:
-    name = name.strip(" -:;")
+    name = name.strip(" -:;\u2010\u2011\u2012\u2013\u2014\u2015\u2212")
     raw_name = name
     source_name_state: str | None = None
     name = normalize_route_name_text(name)
