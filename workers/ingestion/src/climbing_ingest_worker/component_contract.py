@@ -63,22 +63,17 @@ def validate_input(value):
     return value
 
 
-def validate_fixture(fixture):
-    if not isinstance(fixture, dict) or fixture.get('schemaVersion') != FIXTURE_SCHEMA:
-        raise ValueError('parser_component_fixture_invalid')
-    value = validate_input(fixture['request'])
-    if fixture.get('component') != value['component'] or fixture.get('partition') not in ('trigger', 'held_out', 'regression'):
-        raise ValueError('parser_component_fixture_binding')
-    expected = fixture.get('expected')
+def validate_expectations(component, expected, polarity):
+    """Validate an observation before paying for independent semantic review."""
     if (not isinstance(expected, dict) or set(expected) != {'mustInclude', 'mustNotInclude', 'complete'}
             or type(expected['complete']) is not bool
             or any(not isinstance(expected[k], list) or len(expected[k]) > MAX_RECORDS
                    or any(not isinstance(r, dict) or not r for r in expected[k]) for k in ('mustInclude', 'mustNotInclude'))
             or not expected['mustInclude'] and not expected['mustNotInclude']):
         raise ValueError('parser_component_expectations_invalid')
-    if fixture.get('polarity') not in ('positive', 'negative'):
+    if polarity not in ('positive', 'negative'):
         raise ValueError('parser_component_polarity_invalid')
-    if not expected['mustInclude' if fixture['polarity']=='positive' else 'mustNotInclude']:
+    if not expected['mustInclude' if polarity=='positive' else 'mustNotInclude']:
         raise ValueError('parser_component_polarity_evidence_required')
     substantive = {'role', 'admittedText', 'ordinaryProse', 'text', 'geometry', 'polylines', 'kind',
         'coordinates', 'status', 'sourceCandidateId', 'matches', 'words', 'excluded', 'observations',
@@ -86,16 +81,30 @@ def validate_fixture(fixture):
     if any(not substantive.intersection(record) for key in ('mustInclude', 'mustNotInclude') for record in expected[key]):
         raise ValueError('parser_component_vacuous_expectation')
     for record in expected['mustInclude']:
-        if value['component'] in PIXEL_COMPONENTS and not any(k in record for k in ('boundingBox', 'geometry', 'polylines')):
+        if component in PIXEL_COMPONENTS and not any(k in record for k in ('boundingBox', 'geometry', 'polylines')):
             raise ValueError('parser_component_location_required')
-        if value['component'] == 'table_reconstruction' and not {'rowIndex', 'columnIndex'} <= set(record):
+        if component == 'table_reconstruction' and not {'rowIndex', 'columnIndex'} <= set(record):
             raise ValueError('parser_component_cell_identity_required')
-        if value['component'] == 'topo_matching' and 'featureId' not in record:
+        if component == 'topo_matching' and 'featureId' not in record:
             raise ValueError('parser_component_feature_identity_required')
-        if 'boundingBox' in record:
-            validate_bbox(record['boundingBox'])
-        if value['component'] == 'topo_detection' and record.get('kind') == 'route_line' and not record.get('geometryPaths'):
+        if component == 'topo_detection' and record.get('kind') == 'route_line' and not record.get('geometryPaths'):
             raise ValueError('parser_component_topology_required')
+    for record in [*expected['mustInclude'], *expected['mustNotInclude']]:
+        if 'boundingBox' in record:
+            try:
+                validate_bbox(record['boundingBox'])
+            except ValueError:
+                raise ValueError('parser_component_bbox_invalid') from None
+    return expected
+
+
+def validate_fixture(fixture):
+    if not isinstance(fixture, dict) or fixture.get('schemaVersion') != FIXTURE_SCHEMA:
+        raise ValueError('parser_component_fixture_invalid')
+    value = validate_input(fixture['request'])
+    if fixture.get('component') != value['component'] or fixture.get('partition') not in ('trigger', 'held_out', 'regression'):
+        raise ValueError('parser_component_fixture_binding')
+    validate_expectations(value['component'], fixture.get('expected'), fixture.get('polarity'))
     verification = fixture.get('verification', {})
     if verification.get('state') not in ('machine_verified', 'human_confirmed'):
         raise ValueError('parser_component_expectation_unverified')

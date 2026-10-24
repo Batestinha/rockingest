@@ -1224,17 +1224,15 @@ def queue_repair(db,row,packet,graph,**extra):
 
 def recover_technical_failure(db, unit, code):
     """A second exhausted call changes the work instead of repeating it forever."""
+    from .recovery import should_replan
     if unit['input'].get('reconciliationProtocol'):
         from .field_reconciliation_work import recover
         return recover(db,unit,code)
-    if unit['input'].get('imageVariantComparison') and unit['attempt']>=1:
+    if unit['input'].get('imageVariantComparison') and should_replan(unit, code):
         from .image_variants import defer
         return defer(db,unit,code)
-    limits={'agent_timeout','agent_incomplete_output','agent_output_too_large',
-            'provider_response_too_large','agent_context_too_large','agent_provider_error'}
     # A provider cutoff on a long call recurs on the identical request: replan at once.
-    if unit['kind'] not in KINDS or (code!='agent_provider_cutoff' and (
-            code not in limits or unit['attempt']<1 or unit['error_code'] not in limits)):
+    if unit['kind'] not in KINDS or not should_replan(unit, code):
         return False
     row,packet,graph=request_context(db,unit)
     if unit['kind']=='review_interpretation' and len(unit['input'].get('targets',[]))>1:

@@ -786,6 +786,9 @@ def attempt_unit(unit_id, attempt):
             locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
+            from .recovery import execution_wait
+            if not execution_wait(code):
+                db.execute('UPDATE units SET last_execution_error=%s WHERE id=%s', (code, unit_id))
             if locked['kind'] in ('parser_observe','parser_verify_observation'):
                 from .parser_component_feedback import failed as observation_failed
                 if observation_failed(db,locked,code):
@@ -1088,8 +1091,13 @@ def maintain_workflow():
 def recover_jobs(db):
     db.execute("""UPDATE agent_attempts a SET state='failed',error_code='worker_interrupted',finished_at=now()
         FROM units u WHERE u.id=a.unit_id AND a.state='running' AND a.attempt<u.attempt""")
-    rows = db.execute('''SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
-        WHERE u.receipt IS NULL AND w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED')
+    rows = db.execute('''SELECT u.*,w.status AS recovered_workflow_status FROM units u
+        JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
+        WHERE u.receipt IS NULL AND v.current AND s.retired_at IS NULL
+        AND (w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED')
+             OR w.status='SUCCESS' AND w.name IN ('unit','retry'))
+        AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')
         ORDER BY u.ordinal LIMIT 100 FOR UPDATE OF u SKIP LOCKED''').fetchall()
     for unit in rows:
         attempt = unit['attempt'] + 1
@@ -1097,6 +1105,9 @@ def recover_jobs(db):
         db.execute("UPDATE units SET attempt=%s,workflow_id=%s,error_code='worker_recovery',retry_at=now()+interval '30 seconds' WHERE id=%s",
                    (attempt, key, unit['id']))
         enqueue(db, 'retry', key, [str(unit['id']), attempt], delay=30)
+        audit(db, None, 'processing.workflow_recovered', unit['id'],
+              {'previousWorkflowId': unit['workflow_id'], 'previousStatus': unit['recovered_workflow_status'],
+               'previousAttempt': unit['attempt'], 'attempt': attempt, 'acceptedCoverage': False})
     deliveries = db.execute('''SELECT d.* FROM deliveries d LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=d.workflow_id
         WHERE d.state NOT IN ('delivered','revoked') AND (w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED') OR w.workflow_uuid IS NULL)
         LIMIT 100 FOR UPDATE OF d SKIP LOCKED''').fetchall()

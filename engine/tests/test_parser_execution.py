@@ -1,5 +1,6 @@
 """Exercise native parser dispatch through timing, migration and real receipts."""
 from pathlib import Path
+import json
 import unittest
 from unittest.mock import patch
 
@@ -57,7 +58,7 @@ class ParserExecutionTests(unittest.TestCase):
         with connect() as db:
             identifier = feedback.queue(db, extraction, row)
         first = self.next_observation(identifier)
-        observed = {'uncertain': False, 'polarity': 'positive', 'expectationsJson': '{}', 'reason': 'Synthetic boundary check'}
+        observed = self.observation()
         with patch('rockingest_engine.provider.invoke', side_effect=self.response(observed)) as provider:
             self.assertEqual(workflows.attempt_unit(str(first['id']), 0), {'committed': True})
             provider.assert_called_once()
@@ -73,6 +74,72 @@ class ParserExecutionTests(unittest.TestCase):
         with connect() as db:
             item = db.execute('SELECT state,fixture_blob FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()
             self.assertEqual(item, {'state': 'uncertain', 'fixture_blob': None})
+
+    @staticmethod
+    def observation(*, malformed=False):
+        return {'uncertain': False, 'polarity': 'positive', 'expectationsJson': json.dumps({
+            'mustInclude': [{'admittedText': 'Synthetic source', 'boundingBox':
+                [0, 0, 1, 1] if malformed else {'x': 0, 'y': 0, 'width': 1, 'height': 1}}],
+            'mustNotInclude': [], 'complete': False}), 'reason': 'Synthetic contract fixture'}
+
+    def test_invalid_observation_is_corrected_before_independent_review(self):
+        row, _, _, extraction, _, _ = self.extracted()
+        with connect() as db:
+            identifier = feedback.queue(db, extraction, row)
+        first = self.next_observation(identifier)
+        with patch('rockingest_engine.provider.invoke', side_effect=self.response(self.observation(malformed=True))):
+            self.assertEqual(workflows.attempt_unit(str(first['id']), 0), {'committed': True})
+        second = self.next_observation(identifier)
+        self.assertEqual(second['kind'], 'parser_observe')
+        self.assertEqual(second['input']['observationError'], 'parser_component_bbox_invalid')
+        with patch('rockingest_engine.provider.invoke', side_effect=self.response(self.observation())) as invoke:
+            workflows.attempt_unit(str(second['id']), 0)
+            self.assertIn('never an array', invoke.call_args.args[1])
+        third = self.next_observation(identifier)
+        self.assertEqual(third['kind'], 'parser_verify_observation')
+        with connect() as db:
+            self.assertIsNone(db.execute('SELECT fixture_blob FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()['fixture_blob'])
+        with patch('rockingest_engine.provider.invoke', side_effect=self.response(
+                {'accepted': True, 'uncertain': False, 'reason': 'Independent synthetic review'})):
+            workflows.attempt_unit(str(third['id']), 0)
+        with connect() as db:
+            item = db.execute('SELECT state,attempts,fixture_blob FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual((item['state'], item['attempts']), ('verified', 1))
+            self.assertIsNotNone(item['fixture_blob'])
+
+    def test_legacy_invalid_bbox_review_loop_recovers_once_without_erasing_attempts(self):
+        row, _, _, extraction, _, _ = self.extracted()
+        with connect() as db:
+            identifier = feedback.queue(db, extraction, row)
+        first = self.next_observation(identifier)
+        with patch.object(feedback, 'observation_error', return_value=None), patch(
+                'rockingest_engine.provider.invoke', side_effect=self.response(self.observation(malformed=True))):
+            workflows.attempt_unit(str(first['id']), 0)
+        old_units = []
+        for _ in range(3):
+            unit = self.next_observation(identifier); old_units.append(unit['id'])
+            with patch.object(feedback, 'observation_error', return_value=None), patch.object(
+                    feedback, 'record_fixture', side_effect=ValueError('legacy bbox shape error')), patch(
+                    'rockingest_engine.provider.invoke', side_effect=self.response(
+                        {'accepted': True, 'uncertain': False, 'reason': 'Legacy review'})):
+                self.assertEqual(workflows.attempt_unit(str(unit['id']), 0), {'parserObservationFailed': 'processing_error'})
+        with connect() as db:
+            before = db.execute('SELECT id,receipt,error_code,completed_at FROM units WHERE id=ANY(%s) ORDER BY id', (old_units,)).fetchall()
+        for expected_attempts in (3, 4, 5):
+            unit = self.next_observation(identifier)
+            self.assertEqual(unit['kind'], 'parser_observe'); self.assertNotIn(unit['id'], old_units)
+            with connect() as db:
+                item = db.execute('SELECT * FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()
+                self.assertEqual(item['attempts'], expected_attempts)
+                self.assertTrue(item['observation_contract_recovered'])
+            with patch('rockingest_engine.provider.invoke', side_effect=self.response(self.observation(malformed=True))):
+                workflows.attempt_unit(str(unit['id']), 0)
+        with connect() as db:
+            feedback.maintain(db); feedback.maintain(db)
+            item = db.execute('SELECT state,attempts FROM parser_component_observations WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(item, {'state': 'failed', 'attempts': 6})
+            self.assertEqual(db.execute('SELECT id,receipt,error_code,completed_at FROM units WHERE id=ANY(%s) ORDER BY id', (old_units,)).fetchall(), before)
+            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='parser.observation_contract_recovered' AND resource_id=%s", (identifier,)).fetchone()['n'], 1)
 
     def test_parser_patch_crosses_the_actual_execution_boundary(self):
         job, _, _, _, _ = self.setup_job(); request, payload = repair_tests.patch_request()

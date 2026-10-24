@@ -1,0 +1,86 @@
+"""Real workflow failures separated by account waits retain their recovery bound."""
+import unittest
+from unittest.mock import patch
+
+import test_interpretation_v2 as fixtures
+from rockingest_engine import workflows, recovery
+from rockingest_engine.db import connect, enqueue, uid
+
+
+class ExecutionRecoveryTests(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.InterpretationPersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.InterpretationPersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.InterpretationPersistenceTests.setUp
+    tearDown = fixtures.InterpretationPersistenceTests.tearDown
+    fixture = fixtures.InterpretationPersistenceTests.fixture
+
+    def test_waits_do_not_hide_a_real_failure_or_spend_its_retry(self):
+        identifier, work, _, _ = self.fixture()
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+        errors = ['inference_account_wait', 'agent_incomplete_output', 'inference_account_wait',
+                  'administrative_pause', 'provider_authentication_required', 'agent_incomplete_output']
+        for number, code in enumerate(errors):
+            with patch.object(workflows, 'perform', side_effect=RuntimeError(code)):
+                result = workflows.attempt_unit(str(work), number)
+            with connect() as db:
+                unit = db.execute('SELECT * FROM units WHERE id=%s', (work,)).fetchone()
+            if number == 0:
+                self.assertIsNone(unit['last_execution_error'])
+            else:
+                self.assertEqual(unit['last_execution_error'], 'agent_incomplete_output')
+            if number < len(errors)-1:
+                self.assertIsNone(unit['receipt'])
+            else:
+                self.assertEqual(result, {'replanned': True})
+                self.assertFalse(unit['receipt']['acceptedCoverage'])
+        with connect() as db:
+            row = db.execute('SELECT state FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(row['state'], 'diagnosing')
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s', (unit['version_id'],)).fetchone()['n'], 0)
+
+    def test_large_queue_attempt_number_is_not_a_model_failure(self):
+        unit = {'attempt': 1000, 'error_code': 'inference_account_wait', 'last_execution_error': None}
+        self.assertFalse(recovery.should_replan(unit, 'agent_incomplete_output'))
+        self.assertTrue(recovery.should_replan({**unit, 'last_execution_error': 'agent_timeout'}, 'agent_incomplete_output'))
+        self.assertFalse(recovery.should_replan({**unit, 'last_execution_error': 'agent_timeout'}, 'provider_authentication_required'))
+
+    def test_finished_scheduler_without_work_receipt_recovers_once(self):
+        cases = {}
+        for kind in ('stranded', 'completed', 'queued', 'retired', 'running_call'):
+            _, work, _, _ = self.fixture()
+            cases[kind] = work
+            with connect() as db:
+                workflow = 'unit:'+str(work)+':legacy'
+                enqueue(db, 'unit', workflow, [str(work), 0], queue='inference')
+                if kind != 'queued':
+                    db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s", (workflow,))
+                db.execute("UPDATE units SET workflow_id=%s,error_code='provider_authentication_required',last_execution_error='agent_timeout' WHERE id=%s", (workflow, work))
+                if kind == 'completed':
+                    db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (work,))
+                if kind == 'retired':
+                    db.execute('UPDATE sources SET retired_at=now() WHERE id=(SELECT v.source_id FROM versions v JOIN units u ON u.version_id=v.id WHERE u.id=%s)', (work,))
+                if kind == 'running_call':
+                    db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                        settings_revision,reasoning_settings,prompt_sha256,state)
+                        VALUES(%s,%s,0,'topo_extraction',%s,'test','test',1,'{}',%s,'running')''',
+                        (uid(), work, uid(), 'a'*64))
+                    self.addCleanup(self.finish_native_fixture, work)
+        with connect() as db:
+            before = {r['id']: r for r in db.execute('SELECT * FROM units WHERE id=ANY(%s::uuid[])', (list(cases.values()),)).fetchall()}
+            workflows.recover_jobs(db); workflows.recover_jobs(db)
+            for name, work in cases.items():
+                unit = db.execute('SELECT * FROM units WHERE id=%s', (work,)).fetchone()
+                if name == 'stranded':
+                    self.assertEqual(unit['attempt'], 1)
+                    self.assertEqual(unit['workflow_id'], 'retry:'+str(work)+':1')
+                    self.assertEqual(unit['last_execution_error'], 'agent_timeout')
+                    self.assertIsNone(unit['receipt'])
+                    self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='processing.workflow_recovered' AND resource_id=%s", (work,)).fetchone()['n'], 1)
+                else:
+                    self.assertEqual(unit, before[unit['id']])
+
+    @staticmethod
+    def finish_native_fixture(work):
+        with connect() as db:
+            db.execute("UPDATE agent_attempts SET state='failed',error_code='fixture_complete',finished_at=now() WHERE unit_id=%s", (work,))

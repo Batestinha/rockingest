@@ -79,17 +79,23 @@ def attach_overlays(directory, images, prompt):
 
 
 def repeated_answer(text):
-    """Grok can print its final answer twice verbatim; collapse only an exact repeat of invalid output."""
+    """Collapse identical complete JSON copies, never choose between different answers."""
     try:
         strict_json(text)
         return text
     except Exception:
         stripped = text.strip() if isinstance(text, str) else ''
         try:
-            _, end = json.JSONDecoder().raw_decode(stripped)
+            value, end = json.JSONDecoder().raw_decode(stripped)
         except ValueError:
             return text
-        return stripped[:end] if stripped[end:].strip() == stripped[:end] else text
+        if not isinstance(value, (dict, list)):
+            return text
+        first = stripped[:end]
+        remaining = stripped[end:].strip()
+        while remaining.startswith(first):
+            remaining = remaining[len(first):].strip()
+        return first if not remaining else text
 
 
 def parsed_response(attempt_id, text, usage, connection, choice, revision, *, reused_from=None):

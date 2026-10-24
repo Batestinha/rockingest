@@ -272,9 +272,8 @@ def publish(db,row,comparison,packet,proposal,unit):
 
 
 def recover(db,unit,code):
-    limits={'agent_timeout','agent_incomplete_output','agent_output_too_large','provider_response_too_large',
-            'agent_context_too_large','agent_provider_error','agent_provider_cutoff'}
-    if code not in limits or code!='agent_provider_cutoff' and (unit['attempt']<1 or unit['error_code'] not in limits):return False
+    from .recovery import should_replan
+    if not should_replan(unit,code):return False
     row,_,packet,_=context(db,unit)
     targets=unit['input'].get('targets',[])
     if unit['kind']=='review_interpretation' and len(targets)>1:

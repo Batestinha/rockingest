@@ -8,7 +8,7 @@ import re
 
 import jsonschema
 from psycopg.types.json import Jsonb
-from climbing_ingest_worker.component_contract import (FIXTURE_SCHEMA, ASSESSMENT_POLICY, validate_fixture, validate_input, judge)
+from climbing_ingest_worker.component_contract import (FIXTURE_SCHEMA, ASSESSMENT_POLICY, validate_fixture, validate_input, validate_expectations, judge)
 from climbing_ingest_worker.component_registry import COMPONENTS, INPUT_KEYS, affected_components
 
 from . import blobs, provider
@@ -125,6 +125,7 @@ def maintain(db):
     if settings['paused'] or not settings['parser_visual_enabled'] or not settings['parser_improvement_enabled']:
         return
     db.execute("SELECT pg_advisory_xact_lock(hashtext('parser-component-observations'))")
+    recover_observation_contract(db)
     active = db.execute('''SELECT o.*,u.workflow_id,u.retry_at,u.receipt,u.attempt FROM parser_component_observations o
         JOIN units u ON u.id=o.work_id WHERE o.state IN ('observing','reviewing') ORDER BY o.created_at LIMIT 1 FOR UPDATE OF o,u''').fetchone()
     if active:
@@ -134,7 +135,8 @@ def maintain(db):
             enqueue(db, 'unit', workflow, [str(active['work_id']), active['attempt']], queue='inference')
         return
     row = db.execute('''SELECT o.*,e.version_id,e.interpretation_id FROM parser_component_observations o
-        JOIN parser_extractions e ON e.id=o.extraction_id WHERE o.state='pending' AND o.attempts<3
+        JOIN parser_extractions e ON e.id=o.extraction_id WHERE o.state='pending'
+        AND o.attempts < CASE WHEN o.observation_contract_recovered THEN 6 ELSE 3 END
         ORDER BY o.created_at LIMIT 1 FOR UPDATE OF o SKIP LOCKED''').fetchone()
     if not row:
         return
@@ -144,8 +146,13 @@ def maintain(db):
         key += ':execution-stage-v21'
     if row['provider_wait_recovered']:
         key += ':provider-wait-v22'
+    if row['observation_contract_recovered']:
+        key += ':observation-contract-v24'
+    previous = db.execute('SELECT receipt FROM units WHERE id=%s', (row['work_id'],)).fetchone()
+    retry = {k: v for k, v in (previous['receipt'] or {}).items()
+             if k in ('invalidObservationBlob', 'observationError')} if previous else {}
     unit = add_unit(db, row['version_id'], kind, key,
-        {'observationId': str(row['id']), 'rootId': str(row['interpretation_id']), 'lane': 'parser_improvement'})
+        {'observationId': str(row['id']), 'rootId': str(row['interpretation_id']), 'lane': 'parser_improvement', **retry})
     workflow = 'parser-observation:'+str(unit)
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
     db.execute('UPDATE parser_component_observations SET state=%s,work_id=%s WHERE id=%s',
@@ -169,6 +176,13 @@ def perform(unit):
         'An uncertain reading must remain uncertain. Non-factual content can still contain visible text. '
         'Expected records must identify the particular source region/cell/feature; equal numeric labels elsewhere are different records.\n'
         + OUTPUT_HELP[request['component']] + '\n')
+    prompt += ('Every boundingBox is an object {"x":number,"y":number,"width":number,"height":number}, '
+        'never an array or corner coordinates. Values are normalized to the supplied crop; width and height '
+        'must be positive, x+width <= 1 and y+height <= 1.\n')
+    if unit['input'].get('invalidObservationBlob'):
+        prompt += ('The previous observation failed structural validation: '+unit['input']['observationError']
+            +'. Reinspect the same pixels and correct that assertion; do not guess coordinate conventions. '
+            'Previous unverified observation:\n'+blobs.read(unit['input']['invalidObservationBlob']).decode()+'\n')
     if context:
         prompt += ('Collect only upstream measurements for this existing parser, not corrected parser output. '
             'The input keys are '+', '.join(sorted(INPUT_KEYS[request['component']]))+'. '
@@ -201,10 +215,66 @@ def perform(unit):
     # Upstream data may itself be failed OCR. Only geometry is supplied to the
     # independent observer; its literal expectation must come from the pixels.
     prompt += '\nComponent: '+request['component']+'\nCrop dimensions: '+str(request['evidence']['sourcePixelBox'])
-    result = provider.invoke('parser_repair', prompt, schema, str(unit['id']), unit['attempt'], settings,
+    result = provider.retained_response(str(unit['id']), unit['attempt']) or provider.invoke('parser_repair', prompt, schema, str(unit['id']), unit['attempt'], settings,
                              image_blobs=[request['evidence']['cropSha256']])
     jsonschema.validate(result['output'], schema)
     return {'observationResult': result['output'], 'responseBlob': blobs.put(canonical(result['output'])), 'provider': result['provider']}
+
+
+def observation_error(row, data):
+    if data['uncertain']:
+        return None
+    request = json.loads(blobs.read(row['request_blob']))
+    try:
+        if row['policy'] == CONTEXT_POLICY:
+            validate_input({**request, 'input': json.loads(data['inputsJson'])})
+        else:
+            validate_expectations(request['component'], json.loads(data['expectationsJson']), data['polarity'])
+    except (ValueError, TypeError) as error:
+        code = str(error)
+        return code if re.fullmatch('parser_component_[a-z_]+', code) else 'parser_component_observation_invalid'
+    return None
+
+
+def invalid_observation(db, row, unit, result, code, blob):
+    attempts = row['attempts'] + 1
+    limit = 6 if row['observation_contract_recovered'] else 3
+    receipt = {**result, 'invalidObservationBlob': blob, 'observationError': code}
+    db.execute('''UPDATE parser_component_observations SET attempts=%s,state=%s,
+        observation_blob=NULL,review_blob=NULL WHERE id=%s''',
+        (attempts, 'failed' if attempts >= limit else 'pending', row['id']))
+    db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=%s,retry_at=NULL WHERE id=%s',
+               (Jsonb(receipt), code, unit['id']))
+    audit(db, None, 'parser.component_observation_invalid', row['id'],
+          {'errorCode': code, 'workId': str(unit['id']), 'responseBlob': blob, 'attempts': attempts})
+    return receipt
+
+
+def recover_observation_contract(db):
+    """Repair only the proven legacy bbox/review loop once; never reset spent attempts."""
+    rows = db.execute('''SELECT o.* FROM parser_component_observations o
+        JOIN parser_extractions e ON e.id=o.extraction_id
+        JOIN versions v ON v.id=e.version_id JOIN sources s ON s.id=v.source_id
+        WHERE o.state='failed' AND o.attempts=3 AND NOT o.observation_contract_recovered
+          AND o.policy=%s AND o.observation_blob IS NOT NULL AND o.review_blob IS NULL AND o.fixture_blob IS NULL
+          AND v.current AND s.retired_at IS NULL
+          AND NOT EXISTS(SELECT 1 FROM parser_holdouts h WHERE h.source_id=s.id)
+        ORDER BY o.created_at LIMIT 16 FOR UPDATE OF o''', (ASSESSMENT_POLICY,)).fetchall()
+    for row in rows:
+        units = db.execute('''SELECT u.id,u.receipt,u.error_code,u.completed_at FROM units u
+            WHERE u.kind='parser_verify_observation' AND u.input->>'observationId'=%s''', (str(row['id']),)).fetchall()
+        if len(units) != 3 or any(u['receipt'] != {'componentObservationFailed': 'processing_error'}
+                or u['error_code'] != 'processing_error' or u['completed_at'] is None for u in units):
+            continue
+        data = json.loads(blobs.read(row['observation_blob']))
+        if observation_error(row, data) != 'parser_component_bbox_invalid':
+            continue
+        db.execute('''UPDATE parser_component_observations SET state='pending',observation_blob=NULL,
+            work_id=NULL,observation_contract_recovered=true WHERE id=%s''', (row['id'],))
+        audit(db, None, 'parser.observation_contract_recovered', row['id'],
+              {'schemaVersion': 24, 'previousAttempts': row['attempts'], 'attemptLimit': 6,
+               'observationBlob': row['observation_blob'], 'failedUnitIds': [str(u['id']) for u in units],
+               'reason': 'invalid_bbox_repeated_independent_review'})
 
 
 def record_fixture(db, row, extraction, observation, review_blob):
@@ -281,6 +351,9 @@ def commit(db, unit, result):
     if blobs.put(canonical(data)) != result['responseBlob']:
         raise ValueError('parser_component_native_receipt_required')
     if unit['kind'] == 'parser_observe':
+        error = observation_error(row, data)
+        if error:
+            return invalid_observation(db, row, unit, result, error, result['responseBlob'])
         state = 'uncertain' if data['uncertain'] else 'pending'
         db.execute('UPDATE parser_component_observations SET observation_blob=%s,state=%s WHERE id=%s',
                    (result['responseBlob'], state, row['id']))
@@ -288,6 +361,10 @@ def commit(db, unit, result):
         state = 'verified' if data['accepted'] and not data['uncertain'] else 'uncertain' if data['uncertain'] else 'failed'
         fixture = None
         if state == 'verified':
+            observation = json.loads(blobs.read(row['observation_blob']))
+            error = observation_error(row, observation)
+            if error:
+                return invalid_observation(db, row, unit, result, error, row['observation_blob'])
             extraction = db.execute('SELECT * FROM parser_extractions WHERE id=%s', (row['extraction_id'],)).fetchone()
             recorder = record_context if row['policy'] == CONTEXT_POLICY else record_fixture
             fixture = recorder(db, row, extraction, json.loads(blobs.read(row['observation_blob'])), result['responseBlob'])
@@ -307,8 +384,9 @@ def failed(db, unit, code):
     if not row or str(row['work_id']) != str(unit['id']):
         return False
     attempts = row['attempts']+1
+    limit = 6 if row['observation_contract_recovered'] else 3
     db.execute('UPDATE parser_component_observations SET attempts=%s,state=%s WHERE id=%s',
-               (attempts, 'failed' if attempts >= 3 else 'pending', row['id']))
+               (attempts, 'failed' if attempts >= limit else 'pending', row['id']))
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),retry_at=NULL,error_code=%s WHERE id=%s',
                (Jsonb({'componentObservationFailed': code}), code, unit['id']))
     return True

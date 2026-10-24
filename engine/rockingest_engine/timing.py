@@ -55,11 +55,9 @@ def execution(unit, stage=None):
     try:
         yield identifier
     except BaseException as error:
-        from .connection_health import AUTH_ERRORS
-        from climbing_ingest_worker.agent_runtime import WAITING_CODES
+        from .recovery import execution_wait
         code = getattr(error, 'error_code', str(error))
-        waiting = code in (*AUTH_ERRORS, *WAITING_CODES, 'provider_rate_limited', 'provider_account_unavailable', 'administrative_pause') or code.startswith(('inference_', 'host_'))
-        outcome = 'waiting' if waiting else 'failed'
+        outcome = 'waiting' if execution_wait(code) else 'failed'
         raise
     finally:
         stop.set()

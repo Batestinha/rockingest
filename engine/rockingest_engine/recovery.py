@@ -14,6 +14,23 @@ CITATION_ERRORS = ('extraction_quote_not_in_evidence', 'extraction_context_page_
                    'extraction_identity_not_in_quote', 'extraction_value_not_in_quote',
                    'extraction_field_not_in_quote')
 
+TECHNICAL_ERRORS = frozenset((*COMPLEXITY_ERRORS, 'provider_response_too_large',
+    'provider_output_invalid_json', 'provider_output_incomplete', 'agent_provider_error', 'agent_provider_cutoff'))
+
+
+def execution_wait(code):
+    from .connection_health import AUTH_ERRORS
+    from climbing_ingest_worker.agent_runtime import WAITING_CODES
+    return code in (*AUTH_ERRORS, *WAITING_CODES, 'provider_rate_limited',
+        'provider_account_unavailable', 'administrative_pause', 'parser_improvement_disabled') or code.startswith(('inference_', 'host_'))
+
+
+def should_replan(unit, code):
+    # Queue/authentication waits update the visible status, but cannot erase a
+    # real execution failure or count as the first failed model call.
+    previous = unit.get('last_execution_error') or unit.get('error_code')
+    return code == 'agent_provider_cutoff' or code in TECHNICAL_ERRORS and previous in TECHNICAL_ERRORS
+
 
 def route_offset(data):
     # Older image subdivisions did not record their failed parent's routing

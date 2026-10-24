@@ -659,3 +659,10 @@ ALTER TABLE execution_spans ADD CONSTRAINT execution_spans_outcome_check
 -- history while removing only cooldowns created by this former classification.
 DELETE FROM cooldowns WHERE reason='agent_credential_busy';
 INSERT INTO engine_schema(version) VALUES(23) ON CONFLICT DO NOTHING;
+
+-- Visible account/host waits must not erase the last real execution failure.
+ALTER TABLE units ADD COLUMN IF NOT EXISTS last_execution_error text;
+-- A malformed legacy observation gets one bounded contract-repair allowance.
+-- Its spent attempts and immutable native/unit receipts are retained.
+ALTER TABLE parser_component_observations ADD COLUMN IF NOT EXISTS observation_contract_recovered boolean NOT NULL DEFAULT false;
+INSERT INTO engine_schema(version) VALUES(24) ON CONFLICT DO NOTHING;
