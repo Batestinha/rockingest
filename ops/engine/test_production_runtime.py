@@ -67,42 +67,88 @@ class ProductionRuntimeTests(unittest.TestCase):
         path.chmod(0o644)
         with self.assertRaisesRegex(ValueError,'permissions'):consumer.validate_scope(config)
 
+    def database(self,instance,*,paused='f',running=(0,),live=({'facts':1},),restored=None):
+        """A stand-in for production SQL: pause state, native work and table counts."""
+        state={'paused':paused,'running':list(running),'live':list(live),'restored':restored or live[-1],'unpaused':0}
+        def take(key):
+            return state[key].pop(0) if len(state[key])>1 else state[key][0]
+        def sql(statement,database=runtime.DATABASE):
+            if statement.startswith('SELECT paused'):return state['paused']
+            if statement.startswith('SELECT revision'):return '428'
+            if statement.startswith('UPDATE settings SET paused=true'):state['paused']='t';return ''
+            if statement.startswith('UPDATE settings SET paused=false'):
+                self.assertEqual(statement,'UPDATE settings SET paused=false WHERE id=1 AND revision=428')
+                state['paused']='f';state['unpaused']+=1;return ''
+            if statement==runtime.COUNT_SQL:
+                return json.dumps(state['restored'] if database!=runtime.DATABASE else take('live'))
+            if 'agent_attempts' in statement:return str(take('running'))
+            raise AssertionError(statement)
+        return state,patch.object(instance,'sql',side_effect=sql)
+
+    def external(self):
+        return patch.object(runtime.subprocess,'run'),patch.object(runtime,'run',return_value='')
+
     def test_checkpoint_waits_for_native_work_and_keeps_original_pause_ownership(self):
-        instance=self.instance()
-        with patch.object(instance,'sql',side_effect=['f','428','','t','1','t','0','f']),patch.object(runtime.subprocess,'run') as external,\
-                patch.object(runtime.time,'sleep') as sleep,patch.object(runtime,'run',side_effect=RuntimeError('stop before restore')):
-            with self.assertRaisesRegex(RuntimeError,'stop before restore'):instance.checkpoint()
-            sleep.assert_called_once()
-        saved=json.loads(instance.checkpoint_path.read_text())
-        self.assertFalse(saved['wasPaused']);self.assertEqual(saved['settingsRevision'],428)
+        instance=self.instance();state,sql=self.database(instance,running=(1,0))
+        dump,commands=self.external()
+        with sql,dump,commands,patch.object(runtime.time,'sleep') as sleep:
+            saved=instance.checkpoint()
+        sleep.assert_called_once()
+        self.assertTrue(saved['restoreVerified']);self.assertFalse(saved['wasPaused'])
+        self.assertEqual(saved['settingsRevision'],428);self.assertEqual(state['paused'],'t')
 
     def test_drain_timeout_releases_only_the_runtime_pause(self):
-        instance=self.instance()
-        with patch.object(instance,'sql',side_effect=['f','428','','t','1','']) as sql,patch.object(runtime,'DRAIN_SECONDS',0):
+        instance=self.instance();state,sql=self.database(instance,running=(1,))
+        with sql,patch.object(runtime,'DRAIN_SECONDS',0):
             with self.assertRaisesRegex(ValueError,'draining'):instance.checkpoint()
         # Production 2026-10-24: a failed drain left production paused for 13 minutes.
-        self.assertEqual(sql.call_args.args[0],'UPDATE settings SET paused=false WHERE id=1 AND revision=428')
+        self.assertEqual((state['paused'],state['unpaused']),('f',1))
         self.assertFalse(instance.pause_owner.exists())
         owner=self.root/'owner';owner.mkdir();self.request['stateDir']=str(owner)
-        paused=self.instance()
-        with patch.object(paused,'sql',side_effect=['t','428','','t','1']) as sql,patch.object(runtime,'DRAIN_SECONDS',0):
+        paused=self.instance();state,sql=self.database(paused,paused='t',running=(1,))
+        with sql,patch.object(runtime,'DRAIN_SECONDS',0):
             with self.assertRaisesRegex(ValueError,'draining'):paused.checkpoint()
-        self.assertNotIn('paused=false',' '.join(c.args[0] for c in sql.call_args_list),'An owner pause stays')
+        self.assertEqual((state['paused'],state['unpaused']),('t',0),'An owner pause stays')
+
+    def test_backup_must_match_the_counts_it_captured(self):
+        instance=self.instance()
+        # Pausing stops native calls, not engine maintenance.
+        state,sql=self.database(instance,live=({'units':1},{'units':2},{'units':2},{'units':2}),restored={'units':2})
+        dump,commands=self.external()
+        with sql,dump,commands:
+            saved=instance.checkpoint()
+        self.assertEqual(saved['counts'],{'units':2});self.assertEqual(saved['dumpCounts'],{'units':2})
+        moving=self.root/'moving';moving.mkdir();self.request['stateDir']=str(moving)
+        unstable=self.instance();state,sql=self.database(unstable,live=tuple({'units':n} for n in range(10)))
+        dump,commands=self.external()
+        with sql,dump,commands:
+            with self.assertRaisesRegex(ValueError,'backup_unstable'):unstable.checkpoint()
+        self.assertEqual((state['paused'],state['unpaused']),('f',1))
+        self.assertFalse((moving/'before-parser-release.dump').exists())
+
+    def test_failed_restore_discards_its_dump_and_the_pause(self):
+        instance=self.instance()
+        state,sql=self.database(instance,live=({'units':1},),restored={'units':0})
+        dump,commands=self.external()
+        with sql,dump,commands:
+            with self.assertRaisesRegex(ValueError,'restore_counts_changed'):instance.checkpoint()
+        # Production 2026-10-24: the retry reused the unverifiable dump.
+        self.assertFalse((self.destination/'before-parser-release.dump').exists())
+        self.assertNotIn('dumpCounts',json.loads(instance.checkpoint_path.read_text()))
+        self.assertEqual((state['paused'],state['unpaused']),('f',1));self.assertFalse(instance.pause_owner.exists())
 
     def test_a_failed_checkpoints_pause_is_not_inherited_as_an_owner_pause(self):
-        first=self.instance()
-        with patch.object(first,'sql',side_effect=['f','428','','t','0']),patch.object(runtime.subprocess,'run',side_effect=RuntimeError('crash during backup')):
-            with self.assertRaisesRegex(RuntimeError,'crash during backup'):first.checkpoint()
-        self.assertTrue(first.pause_owner.exists())
-        # Production 2026-10-24: the consumer moved to another job while the
-        # first checkpoint's pause held; that job recorded wasPaused=true.
+        first=self.instance();state,sql=self.database(first)
+        # A killed runtime runs no cleanup; its pause record remains.
+        with sql,patch.object(first,'backup',side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):first.checkpoint()
+        self.assertTrue(first.pause_owner.exists());self.assertEqual(state['paused'],'t')
         other=self.root/'other';other.mkdir()
         self.request.update(stateDir=str(other),commit='c'*40,jobId='other')
-        second=self.instance()
-        with patch.object(second,'sql',side_effect=['t','428','','t','0']),patch.object(runtime.subprocess,'run'),\
-                patch.object(runtime,'run',side_effect=RuntimeError('stop before restore')):
-            with self.assertRaisesRegex(RuntimeError,'stop before restore'):second.checkpoint()
-        saved=json.loads(second.checkpoint_path.read_text())
+        second=self.instance();state,sql=self.database(second,paused='t')
+        dump,commands=self.external()
+        with sql,dump,commands:
+            saved=second.checkpoint()
         self.assertFalse(saved['wasPaused'])
         active='c'*40+'|'+self.request['image']
         with patch.object(second,'sql',side_effect=[active,'','f']) as sql:
@@ -111,8 +157,8 @@ class ProductionRuntimeTests(unittest.TestCase):
         self.assertFalse(second.pause_owner.exists())
 
     def test_an_owner_pause_is_kept_and_creates_no_runtime_ownership(self):
-        instance=self.instance()
-        with patch.object(instance,'sql',side_effect=['t','428','','t','1']),patch.object(runtime,'DRAIN_SECONDS',0):
+        instance=self.instance();state,sql=self.database(instance,paused='t',running=(1,))
+        with sql,patch.object(runtime,'DRAIN_SECONDS',0):
             with self.assertRaisesRegex(ValueError,'draining'):instance.checkpoint()
         self.assertTrue(json.loads(instance.checkpoint_path.read_text())['wasPaused'])
         self.assertFalse(instance.pause_owner.exists())

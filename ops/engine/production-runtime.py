@@ -125,15 +125,39 @@ class Runtime:
                     raise
                 time.sleep(10)
         if saved['restoreVerified']:return saved
+        try:
+            return self.backup(saved)
+        except Exception:
+            # Hold no pause across a failed backup; a retry pauses and drains again.
+            if not saved['wasPaused']:
+                self.sql('UPDATE settings SET paused=false WHERE id=1 AND revision='+str(int(saved['settingsRevision'])))
+                self.pause_owner.unlink(missing_ok=True)
+            raise
+
+    def backup(self,saved):
+        """Dump, then prove a restore reproduces the counts the dump captured.
+
+        Pausing stops native calls, not engine maintenance. Comparing a restore
+        with live counts minutes later failed, and a retry reused that dump
+        (2026-10-24). Counts taken just before and after the dump must agree.
+        """
         dump=self.destination/'before-parser-release.dump'
-        if not dump.exists():
-            partial=dump.with_suffix('.dump.partial')
-            with partial.open('wb') as stream:
-                os.fchmod(stream.fileno(),0o600)
-                subprocess.run(['docker','exec',DB_CONTAINER,'pg_dump','-U','climbing','-Fc',DATABASE],
-                               stdout=stream,stderr=subprocess.DEVNULL,check=True,timeout=600)
-                stream.flush();os.fsync(stream.fileno())
-            os.replace(partial,dump)
+        counts=saved.get('dumpCounts')
+        if not dump.exists() or counts is None:
+            for _ in range(3):
+                before=json.loads(self.sql(COUNT_SQL))
+                partial=dump.with_suffix('.dump.partial')
+                with partial.open('wb') as stream:
+                    os.fchmod(stream.fileno(),0o600)
+                    subprocess.run(['docker','exec',DB_CONTAINER,'pg_dump','-U','climbing','-Fc',DATABASE],
+                                   stdout=stream,stderr=subprocess.DEVNULL,check=True,timeout=600)
+                    stream.flush();os.fsync(stream.fileno())
+                if json.loads(self.sql(COUNT_SQL))==before:
+                    os.replace(partial,dump);counts=before
+                    saved['dumpCounts']=counts;save(self.checkpoint_path,saved);break
+                partial.unlink(missing_ok=True)
+            else:
+                raise ValueError('production_runtime_backup_unstable')
         name='parser_restore_'+uuid4().hex
         resource={'name':name,'container':DB_CONTAINER,'created':False,'removed':False}
         ledger=self.destination/'restore-resource.json';save(ledger,resource)
@@ -143,8 +167,10 @@ class Runtime:
                 subprocess.run(['docker','exec','-i',DB_CONTAINER,'pg_restore','--exit-on-error','--no-owner','--no-acl',
                                 '-U','climbing','-d',name],stdin=stream,stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL,check=True,timeout=600)
-            expected=json.loads(self.sql(COUNT_SQL));actual=json.loads(self.sql(COUNT_SQL,name))
-            if actual!=expected:raise ValueError('production_runtime_restore_counts_changed')
+            actual=json.loads(self.sql(COUNT_SQL,name))
+            if actual!=counts:
+                dump.unlink(missing_ok=True);saved.pop('dumpCounts',None);save(self.checkpoint_path,saved)
+                raise ValueError('production_runtime_restore_counts_changed')
             saved.update(ok=True,backupVerified=True,restoreVerified=True,counts=actual,backupPath=str(dump),
                          verifiedAt=datetime.datetime.now(datetime.timezone.utc).isoformat())
             save(self.checkpoint_path,saved);return saved
