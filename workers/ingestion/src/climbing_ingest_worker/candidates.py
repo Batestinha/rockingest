@@ -1032,7 +1032,7 @@ def make_route_candidate(
         elif entity_type == "sport_route" and is_unknown_route_name_marker(name):
             name = f"Unnamed route {source_label}"
         source_name_state = "source_placeholder"
-    if not name or len(name) > 120 or not has_letters(name):
+    if not name or len(name) > 120 or not (has_letters(name) or re.fullmatch(r"\d+[º°]", name)):
         return None
     if name.upper() in {"CS", "GPS", "N", "P"}:
         return None
@@ -1450,8 +1450,9 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
             source_label=route_number,
         )
 
+    font_grade_re = rf"(?:{FONT_GRADE_RE}|I{{1,3}}[+-]?)" if boulder_context else FONT_GRADE_RE
     table_match = re.search(
-        rf"^\s*(?:(?P<label>\d{{1,3}}|[A-Z])['’‘′´`ʹʼ＇]?[\).:-]?\s+)?(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?P<tail>.*)$",
+        rf"^\s*(?:(?P<label>\d{{1,3}}|[A-Z])['’‘′´`ʹʼ＇]?[\).:-]?\s+)?(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?P<grade>{font_grade_re})(?=\s|$)(?P<tail>.*)$",
         cleaned,
         re.IGNORECASE,
     )
@@ -1503,7 +1504,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         re.IGNORECASE,
     )
     font_match = re.search(
-        rf"^(?P<name>.+?)\s+(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?:\s+{LENGTH_RE})?",
+        rf"^(?P<name>.+?)\s+(?P<grade>{font_grade_re})(?=\s|$)(?:\s+{LENGTH_RE})?",
         numbered,
     )
 
