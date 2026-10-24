@@ -1,5 +1,7 @@
 """Real workflow failures separated by account waits retain their recovery bound."""
 import unittest
+import threading
+import time
 from unittest.mock import patch
 
 import test_interpretation_v2 as fixtures
@@ -44,6 +46,45 @@ class ExecutionRecoveryTests(unittest.TestCase):
         self.assertFalse(recovery.should_replan(unit, 'agent_incomplete_output'))
         self.assertTrue(recovery.should_replan({**unit, 'last_execution_error': 'agent_timeout'}, 'agent_incomplete_output'))
         self.assertFalse(recovery.should_replan({**unit, 'last_execution_error': 'agent_timeout'}, 'provider_authentication_required'))
+
+    def test_delayed_retry_waits_for_source_without_locking_its_unit(self):
+        _, work, _, _ = self.fixture()
+        with connect() as db:
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', ('retry:'+str(work)+':0', work))
+            version = db.execute('SELECT version_id FROM units WHERE id=%s', (work,)).fetchone()['version_id']
+        label = 'retry-lock-test-'+str(uid())
+        errors = []
+        def connection():
+            db = connect()
+            db.execute("SELECT set_config('application_name',%s,false)", (label,))
+            return db
+        def retry():
+            try: workflows.retry_once(str(work), 0)
+            except Exception as error: errors.append(error)
+        with patch.object(workflows, 'connect', side_effect=connection):
+            worker = threading.Thread(target=retry)
+            try:
+                with connect() as source_lock:
+                    source_lock.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version,))
+                    worker.start()
+                    deadline = time.monotonic()+5
+                    with connect() as observer:
+                        while time.monotonic()<deadline:
+                            waiting = observer.execute("SELECT 1 FROM pg_stat_activity WHERE application_name=%s AND wait_event_type='Lock'", (label,)).fetchone()
+                            observer.commit()
+                            if waiting: break
+                            time.sleep(.02)
+                    self.assertTrue(waiting, 'Retry did not reach the source lock')
+                    # Arbitration can still lock its unit while the retry is
+                    # waiting. The previous unit-then-source order fails here.
+                    source_lock.execute('SELECT id FROM units WHERE id=%s FOR UPDATE NOWAIT', (work,))
+            finally:
+                worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(errors, [])
+        with connect() as db:
+            unit = db.execute('SELECT receipt,workflow_id FROM units WHERE id=%s', (work,)).fetchone()
+            self.assertIsNone(unit['receipt']); self.assertIsNone(unit['workflow_id'])
 
     def test_finished_scheduler_without_work_receipt_recovers_once(self):
         cases = {}

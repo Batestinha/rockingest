@@ -846,6 +846,12 @@ def advance_source_workflow(version_id:str,unit_id:str):
 @DBOS.step()
 def retry_once(unit_id, attempt):
     with connect() as db:
+        # Source arbitration locks the version before its units. A delayed
+        # retry must use that same order before returning work to arbitration.
+        source = db.execute('SELECT version_id FROM units WHERE id=%s', (unit_id,)).fetchone()
+        if not source:
+            return
+        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (source['version_id'],))
         unit = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
         if unit['receipt'] is not None or unit['attempt'] != attempt or unit['workflow_id'] != f'retry:{unit_id}:{attempt}':
             return
