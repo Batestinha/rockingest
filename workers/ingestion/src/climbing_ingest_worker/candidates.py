@@ -1547,6 +1547,32 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
     return None
 
 
+def extract_named_boulder_variant_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
+    pattern = re.compile(
+        rf"\b(?P<start>stand(?:ing)?|sit(?:ting)?)[ -]+start\b"
+        rf"[^.!?;]{{0,400}}?\b(?:is|goes\s+at|graded|rated)\s+"
+        rf"(?P<grade>{FONT_GRADE_RE}|{HUECO_GRADE_RE})\s+"
+        rf"(?:and\s+)?(?:is\s+)?(?:called|named)\s+"
+        rf"(?P<name>[^.!?;]{{1,120}}?)(?=[.!?;]|$)",
+        re.IGNORECASE,
+    )
+    candidates: list[dict[str, Any]] = []
+    for match in pattern.finditer(page.text_content or ""):
+        name = re.sub(r"\s+", " ", match.group("name")).strip().strip("\"'“”‘’")
+        candidate = make_route_candidate(
+            job, page,
+            entity_type="boulder_problem",
+            name=name,
+            grade=match.group("grade"),
+            source_text=match.group(0),
+            confidence=0.68,
+            sit_start=match.group("start").lower().startswith("sit"),
+        )
+        if candidate:
+            candidates.append(candidate)
+    return candidates
+
+
 def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, boulder_context: bool) -> list[dict[str, Any]]:
     tables = page.artifact.get("tables") if isinstance(page.artifact, dict) else None
     if not isinstance(tables, list):
@@ -2320,6 +2346,10 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
             if record and record["display_name"].casefold() not in existing_names:
                 candidates[record["dedupe_key"]] = record
                 existing_names.add(record["display_name"].casefold())
+
+    if boulder_context and not is_web:
+        for route in extract_named_boulder_variant_candidates(job, page):
+            candidates.setdefault(route["dedupe_key"], route)
 
     for route in ([] if is_web else extract_reversed_pdf_table_candidates(job, page)):
         existing = candidates.get(route["dedupe_key"])
