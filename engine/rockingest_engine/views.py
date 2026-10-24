@@ -89,6 +89,13 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         from .interpretation_views import progress as interpretation_progress
         current=interpretation_progress(db,version['id'],schema_version=3 if interpretation=='v3' else 2)
         if current is not None: progress['interpretation']=current
+    blockers=db.execute('''SELECT technical_blocker code,count(*) n FROM interpretation_units
+        WHERE version_id=%s AND technical_blocker IS NOT NULL GROUP BY technical_blocker''',(version['id'],)).fetchall()
+    if blockers and not complete:
+        activity=progress['activity']='Some source checks are blocked; other work may continue'
+        progress['issues'].extend({'kind':'defect','stage':'verification','code':r['code'],
+            'message':'Automatic processing limit reached; verification is incomplete' if r['code']=='interpretation_budget_exhausted'
+                else r['code'].replace('_',' '),'count':r['n'],'retryAt':None} for r in blockers)
     if processing_details:
         from .processing import details
         progress['details'] = details(db, source, version, progress)

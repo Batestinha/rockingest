@@ -228,6 +228,11 @@ export const ProcessingChangesSchema=z.object({items:z.array(z.object({subject:z
 export type ProcessingDetails=z.infer<typeof ProcessingDetailsSchema>;
 export type ProcessingHistory=z.infer<typeof ProcessingHistorySchema>;
 export type ProcessingChanges=z.infer<typeof ProcessingChangesSchema>;
+export const ProcessingActivitySchema=z.object({schemaVersion:z.literal(1),observedAt:z.string().datetime({offset:true}),paused:z.boolean(),
+  calls:z.array(z.object({id:z.string().uuid(),provider:z.string(),model:z.string(),task:z.string(),workKind:z.string().nullable(),
+    sourceId:z.string().uuid().nullable(),sourceName:z.string().nullable(),startedAt:z.string().datetime({offset:true}),
+    elapsedSeconds:z.number().int().nonnegative()}).strict())}).strict();
+export type ProcessingActivity=z.infer<typeof ProcessingActivitySchema>;
 export const SourceProgressSchema=z.object({
   interpretation:InterpretationProgressSchema.optional(),
   website:ReviewDocumentSchema.optional(),

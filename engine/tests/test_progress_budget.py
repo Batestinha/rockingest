@@ -1,0 +1,182 @@
+"""Progress credit, independent review and durable bounded source recovery."""
+from unittest import TestCase
+from unittest.mock import patch
+
+from psycopg.types.json import Jsonb
+
+import test_interpretation_v2 as fixtures
+from rockingest_engine import interpretation as engine, interpretation_budget as budget
+from rockingest_engine.completion_policy import POLICY, block
+from rockingest_engine.db import audit, connect, uid
+
+
+class ProgressBudgetTests(TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.InterpretationPersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.InterpretationPersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.InterpretationPersistenceTests.setUp
+    tearDown = fixtures.InterpretationPersistenceTests.tearDown
+    fixture = fixtures.InterpretationPersistenceTests.fixture
+    execute = fixtures.InterpretationPersistenceTests.execute
+    next_work = fixtures.InterpretationPersistenceTests.next_work
+    accepted = fixtures.InterpretationPersistenceTests.accepted
+
+    def fresh(self):
+        identifier, work, packet, graph = self.fixture()
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            db.execute('UPDATE interpretation_runs SET behavior_revision=%s WHERE version_id=%s', (POLICY, row['version_id']))
+        self.execute(work, graph)
+        return identifier, work, packet, graph
+
+    def spend(self, work, count, *, reused=False, error=None):
+        with connect() as db:
+            start = db.execute('SELECT coalesce(max(attempt),-1)+1 n FROM agent_attempts WHERE unit_id=%s', (work,)).fetchone()['n']
+            original = db.execute('SELECT id FROM agent_attempts WHERE unit_id=%s ORDER BY attempt LIMIT 1', (work,)).fetchone()
+            for attempt in range(start, start+count):
+                db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                    settings_revision,reasoning_settings,prompt_sha256,state,error_code,reused_from_id,finished_at)
+                    VALUES(%s,%s,%s,'fact_correction',%s,'test','fixture',1,'{}',%s,%s,%s,%s,now())''',
+                    (uid(), work, attempt, uid(), 'a'*64, 'failed' if error else 'succeeded', error,
+                     original['id'] if reused else None))
+
+    def decision(self, identifier, packet, kind='repair_interpretation', status=None):
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            if status is None:
+                return budget.exhausted(db, row, packet, unit={'kind': kind})
+            with patch.object(engine, 'check_status', return_value=status):
+                return budget.exhausted(db, row, packet, unit={'kind': kind})
+
+    def progress(self, identifier, *, advanced=True, verified=1, resolved=0, regressions=0):
+        with connect() as db:
+            audit(db, None, 'interpretation.review', identifier,
+                  {'progress': {'advanced': advanced, 'newlyVerified': verified, 'resolved': resolved, 'regressions': regressions}})
+
+    def test_actual_graph_scope_scales_allowance_beyond_two_source_blocks(self):
+        identifier, work, packet, _ = self.fresh(); self.spend(work, 16)
+        deps = {'claim:'+str(i): str(i) for i in range(106)}
+        self.assertIsNone(self.decision(identifier, packet, status=(deps, {})))
+        with connect() as db:
+            record = db.execute('SELECT * FROM interpretation_budgets WHERE interpretation_id=%s', (identifier,)).fetchone()
+            self.assertEqual(record['initial_limit'], 36); self.assertEqual(record['target_count'], 106)
+        # Later scope shrinkage does not undo a committed allowance.
+        self.assertIsNone(self.decision(identifier, packet))
+
+    def test_final_repair_keeps_independent_verification_after_sixteen_calls(self):
+        identifier, work, packet, _ = self.fresh(); self.spend(work, 16)
+        self.assertIsNotNone(self.decision(identifier, packet))
+        review = self.next_work(identifier)
+        self.assertIsNone(self.decision(identifier, packet, 'review_interpretation'))
+        self.execute(review['id'], self.accepted(review))
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(row['state'], 'complete')
+            self.assertEqual(budget.used(db, row), 16)
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'], 0)
+
+    def test_reserved_reviews_are_bounded_and_repairs_cannot_spend_them(self):
+        identifier, work, packet, _ = self.fresh(); self.spend(work, 16)
+        for count in range(4):
+            self.assertIsNotNone(self.decision(identifier, packet))
+            self.assertIsNone(self.decision(identifier, packet, 'review_interpretation'))
+            self.spend(work, 1)
+        self.assertEqual(self.decision(identifier, packet, 'review_interpretation')['budget'], 20)
+
+    def test_progress_credits_survive_replay_and_stop_after_two_extensions(self):
+        identifier, work, packet, _ = self.fresh()
+        deps = {'claim:'+str(i): str(i) for i in range(8)}; checks = {}
+        self.decision(identifier, packet, status=(deps, checks)); self.spend(work, 16)
+        for index in range(2):
+            checks['claim:'+str(index)] = 'accepted'; self.progress(identifier)
+            self.assertIsNone(self.decision(identifier, packet, status=(deps, checks)))
+            self.assertIsNone(self.decision(identifier, packet, status=(deps, checks)))
+            with connect() as db:
+                record = db.execute('SELECT * FROM interpretation_budgets WHERE interpretation_id=%s', (identifier,)).fetchone()
+                self.assertEqual(record['extensions'], index+1)
+            self.spend(work, 8)
+        checks['claim:2'] = 'accepted'; self.progress(identifier)
+        self.assertEqual(self.decision(identifier, packet, status=(deps, checks))['workBudget'], 32)
+        self.assertIsNone(self.decision(identifier, packet, 'review_interpretation', (deps, checks)))
+        self.spend(work, 4)
+        self.assertIsNotNone(self.decision(identifier, packet, 'review_interpretation', (deps, checks)))
+
+    def test_stagnant_recent_reviews_cannot_spend_old_progress_again(self):
+        identifier, work, packet, _ = self.fresh(); deps = {'claim:a': 'one'}
+        self.decision(identifier, packet, status=(deps, {})); self.spend(work, 16)
+        self.progress(identifier)
+        for _ in range(2): self.progress(identifier, advanced=False, verified=0)
+        self.assertIsNotNone(self.decision(identifier, packet, status=(deps, {'claim:a': 'accepted'})))
+
+    def test_regressions_do_not_earn_extra_calls(self):
+        identifier, work, packet, _ = self.fresh(); deps = {'claim:a': 'one'}
+        self.decision(identifier, packet, status=(deps, {})); self.spend(work, 16)
+        self.progress(identifier, regressions=1)
+        self.assertIsNotNone(self.decision(identifier, packet, status=(deps, {'claim:a': 'accepted'})))
+
+    def test_reused_outputs_and_account_waits_do_not_consume_new_native_allowance(self):
+        identifier, work, packet, _ = self.fresh(); self.spend(work, 1)
+        self.spend(work, 20, reused=True); self.spend(work, 3, error='agent_credential_busy')
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(budget.used(db, row), 1)
+
+    def test_blocked_legacy_work_resumes_once_with_history_and_checks_retained(self):
+        identifier, work, packet, _ = self.fresh(); self.spend(work, 16)
+        review = self.next_work(identifier)
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            block(db, row, review, 'interpretation_budget_exhausted', {'calls':16,'budget':16})
+            old_receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (review['id'],)).fetchone()['receipt']
+            self.assertEqual(budget.recover(db, row['version_id']), [identifier])
+            self.assertEqual(budget.recover(db, row['version_id']), [])
+            after = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertIsNone(after['technical_blocker']); self.assertEqual(after['budget_from'], row['budget_from'])
+            self.assertEqual(budget.used(db, after), 16)
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s', (review['id'],)).fetchone()['receipt'], old_receipt)
+        renewed = self.next_work(identifier); self.assertNotEqual(renewed['id'], review['id'])
+        self.execute(renewed['id'], self.accepted(renewed))
+        with connect() as db:self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+
+    def test_failed_bounded_recovery_cannot_reopen_itself(self):
+        identifier, work, packet, _ = self.fresh(); review = self.next_work(identifier); self.spend(work, 16)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            block(db,row,review,'interpretation_budget_exhausted'); budget.recover(db,row['version_id'])
+        renewed=self.next_work(identifier)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            block(db,row,renewed,'interpretation_budget_exhausted')
+            self.assertEqual(budget.recover(db,row['version_id']),[])
+
+    def test_blocked_source_status_does_not_claim_an_automatic_retry_is_scheduled(self):
+        from rockingest_engine.views import overview
+        identifier,work,packet,_=self.fresh();review=self.next_work(identifier)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            block(db,row,review,'interpretation_budget_exhausted')
+            source=db.execute('SELECT source_id FROM versions WHERE id=%s',(row['version_id'],)).fetchone()['source_id']
+            item=next(s for s in overview(db)['items'] if s['sourceId']==str(source))
+            self.assertEqual(item['activity'],'Some source checks are blocked; other work may continue')
+            issue=next(i for i in item['progress']['issues'] if i['code']=='interpretation_budget_exhausted')
+            self.assertIsNone(issue['retryAt']);self.assertFalse(item['progress']['automatedComplete'])
+
+    def test_epoch_survives_work_ids_but_explicit_feedback_can_create_new_work(self):
+        identifier, work, packet, _ = self.fresh(); self.spend(work, 16)
+        self.assertIsNotNone(self.decision(identifier, packet))
+        with connect() as db:db.execute('UPDATE interpretation_units SET budget_from=clock_timestamp() WHERE id=%s',(identifier,))
+        self.assertIsNone(self.decision(identifier, packet))
+        with connect() as db:self.assertEqual(db.execute('SELECT count(*) n FROM interpretation_budgets WHERE interpretation_id=%s',(identifier,)).fetchone()['n'],2)
+
+    def test_no_model_completion_can_run_even_after_spending_all_calls(self):
+        identifier, work, packet, _ = self.fresh(); self.spend(work, 60)
+        review = self.next_work(identifier); review['input']['targets'] = []
+        with patch('rockingest_engine.provider.invoke',side_effect=AssertionError('no provider call')):
+            result=engine.perform(review,{'configuration':{}})
+        self.assertTrue(result['retainedCheckCompletion'])
+
+    def test_graph_expansion_cannot_create_unbounded_budget(self):
+        identifier, work, packet, _ = self.fresh()
+        deps={'claim:'+str(i):str(i) for i in range(1000)}
+        self.assertIsNone(self.decision(identifier, packet, status=(deps,{})))
+        self.spend(work,44)
+        self.assertIsNotNone(self.decision(identifier,packet,'review_interpretation',(deps,{})))

@@ -141,10 +141,10 @@ class ConnectionHealthTests(unittest.TestCase):
         with connect() as db:
             db.execute('SET LOCAL search_path=pg_temp')
             db.execute('CREATE TEMP TABLE units(id uuid,input jsonb) ON COMMIT DROP')
-            db.execute('CREATE TEMP TABLE agent_attempts(unit_id uuid,error_code text,created_at timestamptz) ON COMMIT DROP')
+            db.execute('CREATE TEMP TABLE agent_attempts(unit_id uuid,error_code text,created_at timestamptz,reused_from_id uuid) ON COMMIT DROP')
             db.execute('INSERT INTO units VALUES(%s,%s)',(job,Jsonb({'interpretationId':root})))
             for code in [*health.AUTH_ERRORS,'subscription_rate_limited','agent_incomplete_output',None]:
-                db.execute('INSERT INTO agent_attempts VALUES(%s,%s,now())',(job,code))
+                db.execute('INSERT INTO agent_attempts VALUES(%s,%s,now(),NULL)',(job,code))
             self.assertEqual(used(db,{'id':root}),2)
             self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts').fetchone()['n'],len(health.AUTH_ERRORS)+3)
             db.rollback()

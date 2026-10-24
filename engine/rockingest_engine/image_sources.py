@@ -1,6 +1,8 @@
 """Original images actually supplied for directly cited source records."""
 import json
+from io import BytesIO
 from functools import lru_cache
+from PIL import Image, UnidentifiedImageError
 
 from . import blobs
 
@@ -13,6 +15,31 @@ def attached(packet):
 
 def original(anchor):
     return anchor.get('originalImageSha256',anchor.get('imageSha256'))
+
+
+@lru_cache(maxsize=128)
+def original_size(sha):
+    try:
+        with Image.open(BytesIO(blobs.read(sha))) as image:
+            return image.size
+    except (FileNotFoundError, UnidentifiedImageError):
+        return None
+
+
+def coordinate_frames(packet):
+    """Describe the attached original, never its resized display derivative.
+
+    Preserve anchor IDs and normalized candidate geometry. A new work input
+    pins this metadata without changing immutable captures or prior attempts.
+    """
+    anchors=[]
+    for anchor in packet['anchors']:
+        if anchor['kind']=='image' and original(anchor)!=anchor.get('imageSha256'):
+            anchor={k:v for k,v in anchor.items() if k not in ('width','height')}
+            size=original_size(original(anchor))
+            if size:anchor.update(width=size[0],height=size[1])
+        anchors.append(anchor)
+    return {**packet,'anchors':anchors}
 
 
 def record_references(graph,targets=None):

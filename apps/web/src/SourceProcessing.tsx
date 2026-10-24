@@ -89,7 +89,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         </>:null}
         <Text type="secondary" className="source-progress-line">{t('Recorded interpretation activity for this source version: {0}',
           processingDuration(p.interpretation.activeSeconds))}</Text>
-        <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} under automatic repair',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
+        <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} awaiting resolution',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
         <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',p.interpretation.readyFeatures)}</Text>
         {p.interpretation.referenceImages>0?<Text type="secondary" className="source-progress-line">{t('{0} topo images retained as references; detailed lines not mapped',p.interpretation.referenceImages)}</Text>:null}
         {p.interpretation.throughput?<div aria-label={t('Processing rate')} className="processing-throughput">

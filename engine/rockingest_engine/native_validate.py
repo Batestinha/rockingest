@@ -61,6 +61,10 @@ def validate(payload, output, schema):
         return []
     else:
         raise ValueError('unsupported_native_response_kind')
+    if k.off_target(graph,payload['source']):
+        return [k.finding('graph','scope','off_target_draft',
+            'No requested target is represented. Extract source.targets; context anchors are read-only support.',
+            payload['source']['targets'])]
     return k.validate(k.bind_coverage(graph, payload['source']), payload['source'])
 
 

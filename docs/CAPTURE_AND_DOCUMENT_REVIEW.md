@@ -22,6 +22,20 @@ pressure retain durable work and resume automatically when their prerequisites
 are available. Unresolved technical blockers remain visible and block approval.
 They cannot be turned into a factual review decision or silently waived.
 
+Fresh interpretation budgets count semantic review targets, with an initial
+allowance of 16–40 native calls. Recent independent verification progress can
+earn at most two eight-call extensions. Four additional calls are reserved for
+independent verification; repairs cannot spend that reserve. Retries, process
+restarts and deployments retain spent calls. Account waits and replayed outputs
+do not count as new calls. Retained budget blocks can enter one automatic
+verification recovery per feedback epoch when allowance remains. Exhausting the
+full bound remains an explicit technical blocker, never completed extraction.
+
+The “Working now” panel above Sources and on each source review screen lists
+native calls holding a live execution lease. It shows the actual model, source,
+task and elapsed call time. Enabled accounts and queued work are not running
+calls. A failed or stale activity refresh clears the live display.
+
 Monitored URLs run this workflow for every new source version. A factual
 correction or refusal that requires reprocessing queues the technical work
 automatically and returns current evidence for another human review. Intentional

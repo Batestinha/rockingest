@@ -598,7 +598,8 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(engine.graph_for(db,current),engine.graph_for(db,row))
             pending=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchall()
             self.assertEqual(len(pending),1)
-            self.assertEqual(pending[0]['input']['targets'],['coverage:t1','entity:3'])
+            # Identity-only support leaves the accepted target coverage intact.
+            self.assertEqual(pending[0]['input']['targets'],['entity:3'])
             supplied=json.loads(blobs.read(pending[0]['input']['evidenceBlob']))
             self.assertIn(support,supplied['anchors'])
             self.assertEqual(supplied['targets'],packet['targets'])

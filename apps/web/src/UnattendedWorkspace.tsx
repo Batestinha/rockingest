@@ -17,6 +17,7 @@ import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
 import {SourceProcessing,ProcessingHistoryDrawer} from './SourceProcessing.js';
 import {SourceRemoval} from './SourceRemoval.js';
+import {WorkingNow} from './WorkingNow.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,secondaryFacts} from './reviewCounts.js';
 
 const {Title,Text,Paragraph}=Typography;
@@ -107,6 +108,7 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'))}),{ready:0,waiting:0,defects:0,external:0});
   return <div className="sources-home"><div className="page-heading"><div><Title level={2}>{t("Sources")}</Title><Paragraph type="secondary">{t("Add a source. Review its facts when they are ready.")}</Paragraph></div>
     {access.operate?<Button type="primary" size="large" icon={<Plus size={18}/>} onClick={()=>setAdding(true)}>{t("Add sources")}</Button>:null}</div>
+    {!archiveWorkspace?<WorkingNow/>:null}
     <Input className="source-search" aria-label={t("Search sources")} prefix={<Search size={17}/>} placeholder={t("Search sources")} value={q} onChange={event=>{setQ(event.target.value);setOffset(0);}} allowClear/>
     {error?<Alert type="error" message={error}/>:null}
     {data&&totals?<div className="source-overview-progress" aria-label={t('Progress for sources shown')}>
@@ -304,6 +306,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <div className={`review-layout ${narrow?'narrow-review':''}`} ref={layout} style={narrow?{}:{gridTemplateColumns:`minmax(360px,${factWidth}fr) 12px minmax(480px,${100-factWidth}fr)`}}>
     <section className="review-facts-pane" aria-label={t('Facts')}>
     <header className="review-controls">
+    {!archiveWorkspace?<WorkingNow sourceId={sourceId}/>:null}
     <div className="review-topbar"><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
     <Space wrap><Button type="text" onClick={()=>setSourceDetailsOpen(true)}>{t('Source details')}</Button>
       {access.operate&&!archiveWorkspace&&data?<SourceRemoval sourceId={sourceId} name={data.displayName} onRemoved={onBack}/>:null}</Space></div>

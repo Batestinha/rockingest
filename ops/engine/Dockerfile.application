@@ -13,8 +13,9 @@ COPY apps/api apps/api
 COPY apps/web apps/web
 COPY engine/rockingest_engine/contracts engine/rockingest_engine/contracts
 COPY tests/e2e/ui_account_controls.mjs tests/e2e/ui_account_controls.mjs
+COPY tests/e2e/ui_working_now.mjs tests/e2e/ui_working_now.mjs
 RUN npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-web run typecheck && npm --workspace @topomare/rockingest-api run build
-RUN npm --workspace @topomare/rockingest-web run test -- src/api.test.ts src/processingSettingsState.test.ts && DATABASE_URL=postgres://test:test@127.0.0.1:1/test PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test node --test apps/api/dist/engineFacade.test.js
+RUN npm --workspace @topomare/rockingest-web run test -- src/api.test.ts src/processingSettingsState.test.ts src/SourceProcessing.test.tsx && DATABASE_URL=postgres://test:test@127.0.0.1:1/test PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test node --test apps/api/dist/engineFacade.test.js
 RUN npm --workspace @topomare/rockingest-web run build
 
 FROM rockingest-engine-runtime AS checks

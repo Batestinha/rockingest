@@ -509,6 +509,20 @@ def salvage(value):
     return result
 
 
+def off_target(graph, bundle):
+    """An unrelated context extraction is not a useful draft of the targets.
+
+    Do not prune or reinterpret individual records. Retain the response for
+    recovery, but avoid admitting hundreds of unrelated repair obligations.
+    Partial target work and explicit non-factual target coverage remain valid.
+    """
+    targets=set(bundle.get('targets',[]))
+    return bool(targets) and not any(
+        set(item.get('evidence',[])) & targets or item.get('anchorId') in targets
+        for collection in ('entities','claims','features','coverage')
+        for item in graph.get(collection,[]))
+
+
 def canonical_geometry(geometry, size=None):
     """Mechanical geometry fixes that never change what a feature marks.
 

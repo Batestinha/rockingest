@@ -6,6 +6,18 @@ import {TOPOMARE_CSRF_COOKIE,type TopomareBrowserUpstream} from './topomareBrows
 
 const actor='11111111-1111-4111-8111-111111111111';
 const other='22222222-2222-4222-8222-222222222222';
+
+test('live processing uses read authority and retains the source filter',async()=>{
+  let reads=0;const calls:unknown[][]=[];const upstream=platform();
+  upstream.requireViewAuthorization=async()=>{reads++;return {authorized:true,topomareUserId:actor,accountStatus:'ACTIVE'} as never;};
+  upstream.requireConfigurationAuthorization=async()=>{throw new Error('not a configuration read');};
+  const app=Fastify();await registerEngineFacade(app,upstream,{request:async(...args)=>{calls.push(args);return Response.json({calls:[]});}},'http://archive.invalid');
+  try{
+    assert.equal((await app.inject({method:'GET',url:`/api/workspace/v1/processing-activity?sourceId=${other}`})).statusCode,200);
+    assert.equal(reads,1);assert.equal(calls[0]?.[0],`/processing-activity?sourceId=${other}`);assert.equal(calls[0]?.[2],actor);
+    assert.equal((await app.inject({method:'POST',url:'/api/workspace/v1/processing-activity',payload:{}})).statusCode,404);
+  }finally{await app.close();}
+});
 function platform(projected=actor):TopomareBrowserUpstream {
   const projection=async()=>({authorized:true,topomareUserId:projected,accountStatus:'ACTIVE'});
   return {

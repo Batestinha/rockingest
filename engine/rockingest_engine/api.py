@@ -72,6 +72,14 @@ def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, pro
                               interpretation='v3' if interpretation=='v3' else interpretation=='v2')
 
 
+@app.get('/processing-activity')
+def processing_activity(sourceId: UUID | None = None):
+    from .processing_activity import snapshot
+    with connect() as db:
+        db.execute('SET TRANSACTION READ ONLY')
+        return snapshot(db,sourceId)
+
+
 @app.get('/sources/{source_id}/processing-history')
 def processing_history(source_id: UUID, documentId: UUID | None = None, offset: int = 0, category: str = 'all'):
     from .processing import history

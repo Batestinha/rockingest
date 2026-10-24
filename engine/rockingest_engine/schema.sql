@@ -666,3 +666,18 @@ ALTER TABLE units ADD COLUMN IF NOT EXISTS last_execution_error text;
 -- Its spent attempts and immutable native/unit receipts are retained.
 ALTER TABLE parser_component_observations ADD COLUMN IF NOT EXISTS observation_contract_recovered boolean NOT NULL DEFAULT false;
 INSERT INTO engine_schema(version) VALUES(24) ON CONFLICT DO NOTHING;
+
+-- Actual review scope and independently observed progress fund bounded work.
+-- Epochs are retained across technical retries; explicit human feedback may
+-- start a new epoch without erasing the earlier allowance or paid attempts.
+CREATE TABLE IF NOT EXISTS interpretation_budgets (
+  interpretation_id uuid NOT NULL REFERENCES interpretation_units(id), epoch text NOT NULL,
+  policy text NOT NULL, target_count integer NOT NULL CHECK(target_count>=0),
+  initial_limit integer NOT NULL CHECK(initial_limit BETWEEN 16 AND 40),
+  call_limit integer NOT NULL CHECK(call_limit BETWEEN 16 AND 56),
+  extensions integer NOT NULL DEFAULT 0 CHECK(extensions BETWEEN 0 AND 2),
+  progress jsonb NOT NULL, recovered boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(interpretation_id,epoch), CHECK(call_limit=initial_limit+extensions*8)
+);
+INSERT INTO engine_schema(version) VALUES(25) ON CONFLICT DO NOTHING;
