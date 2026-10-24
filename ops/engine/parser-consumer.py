@@ -431,6 +431,9 @@ class Consumer:
                 activation['finished']=True;save(self.ledger,self.resources)
                 return {'recoveredActivation':True,'commit':release['commit_sha']}
         recovering=any(not a.get('finished') for a in self.resources.get('activations',[]))
+        # A pause the runtime still owns (after a crash) must not block the
+        # job that will release it: claim while paused until it resumes.
+        recovering=recovering or (self.root/'runtime-pause.json').exists()
         if not recovering and self.resources.get('lastLane')!='visual':
             visual=self.rpc('visual_claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False))
             if visual:

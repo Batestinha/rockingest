@@ -228,6 +228,15 @@ class ConsumerTests(unittest.TestCase):
             self.assertIn('defer',[call.args[0] for call in calls.call_args_list])
             self.assertEqual(json.loads((destination/'last-error.json').read_text())['phase'],'checkpoint')
 
+    def test_runtime_owned_pause_keeps_claiming_while_paused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'old'})
+            consumer.save(Path(directory)/'runtime-pause.json',{'wasPaused':False})
+            with patch.object(c,'rpc',return_value=None) as rpc:
+                self.assertEqual(c.tick(),{'idle':True})
+            self.assertEqual([call.args[0] for call in rpc.call_args_list],['claim'])
+            self.assertTrue(rpc.call_args.kwargs['whilePaused'])
+
     def test_crash_around_activation_resumes_owned_pause_and_finished_release(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'old'})

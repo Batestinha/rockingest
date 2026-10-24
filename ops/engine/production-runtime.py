@@ -16,9 +16,12 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from uuid import uuid4
 
 DATABASE='rockingest_engine_v1'
+# The consumer allows 1500 s per runtime call; leave room for backup/restore.
+DRAIN_SECONDS=1080
 DB_CONTAINER='rockingest-database-1'
 SERVICES=('engine','inference-a','inference-b')
 COMPOSE_FILES=('ops/production/compose.yaml','/etc/topomare/rockingest/compose.security.yaml',
@@ -106,7 +109,21 @@ class Runtime:
         if saved['commit']!=self.request['commit']:raise ValueError('production_runtime_checkpoint_changed')
         if not saved['wasPaused'] and not self.pause_owner.exists():
             save(self.pause_owner,{'wasPaused':False,'commit':saved['commit'],'jobId':self.request['jobId']})
-        self.sql('UPDATE settings SET paused=true WHERE id=1');self.quiet()
+        self.sql('UPDATE settings SET paused=true WHERE id=1')
+        # Wait for the drain here. Failing at once left production paused with
+        # nothing scheduled to retry while paused (2026-10-24, twice).
+        deadline=time.monotonic()+DRAIN_SECONDS
+        while True:
+            try:
+                self.quiet();break
+            except ValueError as error:
+                if str(error)!='production_runtime_draining':raise
+                if time.monotonic()>=deadline:
+                    if not saved['wasPaused']:
+                        self.sql('UPDATE settings SET paused=false WHERE id=1 AND revision='+str(int(saved['settingsRevision'])))
+                        self.pause_owner.unlink(missing_ok=True)
+                    raise
+                time.sleep(10)
         if saved['restoreVerified']:return saved
         dump=self.destination/'before-parser-release.dump'
         if not dump.exists():

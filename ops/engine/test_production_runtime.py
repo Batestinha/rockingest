@@ -69,16 +69,30 @@ class ProductionRuntimeTests(unittest.TestCase):
 
     def test_checkpoint_waits_for_native_work_and_keeps_original_pause_ownership(self):
         instance=self.instance()
-        with patch.object(instance,'sql',side_effect=['f','428','','t','1']),patch.object(runtime.subprocess,'run') as external:
-            with self.assertRaisesRegex(ValueError,'draining'):instance.checkpoint()
-            external.assert_not_called()
+        with patch.object(instance,'sql',side_effect=['f','428','','t','1','t','0','f']),patch.object(runtime.subprocess,'run') as external,\
+                patch.object(runtime.time,'sleep') as sleep,patch.object(runtime,'run',side_effect=RuntimeError('stop before restore')):
+            with self.assertRaisesRegex(RuntimeError,'stop before restore'):instance.checkpoint()
+            sleep.assert_called_once()
         saved=json.loads(instance.checkpoint_path.read_text())
         self.assertFalse(saved['wasPaused']);self.assertEqual(saved['settingsRevision'],428)
 
+    def test_drain_timeout_releases_only_the_runtime_pause(self):
+        instance=self.instance()
+        with patch.object(instance,'sql',side_effect=['f','428','','t','1','']) as sql,patch.object(runtime,'DRAIN_SECONDS',0):
+            with self.assertRaisesRegex(ValueError,'draining'):instance.checkpoint()
+        # Production 2026-10-24: a failed drain left production paused for 13 minutes.
+        self.assertEqual(sql.call_args.args[0],'UPDATE settings SET paused=false WHERE id=1 AND revision=428')
+        self.assertFalse(instance.pause_owner.exists())
+        owner=self.root/'owner';owner.mkdir();self.request['stateDir']=str(owner)
+        paused=self.instance()
+        with patch.object(paused,'sql',side_effect=['t','428','','t','1']) as sql,patch.object(runtime,'DRAIN_SECONDS',0):
+            with self.assertRaisesRegex(ValueError,'draining'):paused.checkpoint()
+        self.assertNotIn('paused=false',' '.join(c.args[0] for c in sql.call_args_list),'An owner pause stays')
+
     def test_a_failed_checkpoints_pause_is_not_inherited_as_an_owner_pause(self):
         first=self.instance()
-        with patch.object(first,'sql',side_effect=['f','428','','t','1']):
-            with self.assertRaisesRegex(ValueError,'draining'):first.checkpoint()
+        with patch.object(first,'sql',side_effect=['f','428','','t','0']),patch.object(runtime.subprocess,'run',side_effect=RuntimeError('crash during backup')):
+            with self.assertRaisesRegex(RuntimeError,'crash during backup'):first.checkpoint()
         self.assertTrue(first.pause_owner.exists())
         # Production 2026-10-24: the consumer moved to another job while the
         # first checkpoint's pause held; that job recorded wasPaused=true.
@@ -98,7 +112,7 @@ class ProductionRuntimeTests(unittest.TestCase):
 
     def test_an_owner_pause_is_kept_and_creates_no_runtime_ownership(self):
         instance=self.instance()
-        with patch.object(instance,'sql',side_effect=['t','428','','t','1']):
+        with patch.object(instance,'sql',side_effect=['t','428','','t','1']),patch.object(runtime,'DRAIN_SECONDS',0):
             with self.assertRaisesRegex(ValueError,'draining'):instance.checkpoint()
         self.assertTrue(json.loads(instance.checkpoint_path.read_text())['wasPaused'])
         self.assertFalse(instance.pause_owner.exists())
