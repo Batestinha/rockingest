@@ -25,9 +25,7 @@ def main():
         db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         for source, name in (('Baia do Mexilhoeiro', 'baia.jsonl'), ('Cabo da Roca', 'cabo.jsonl')):
             rows = [json.loads(line) for line in (GOLD / name).read_text().splitlines() if line.strip()]
-            facts = db.execute('''SELECT f.field, f.value, f.subject_key, f.citation->'locator'->'subject'->'path' AS path
-                FROM facts f JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
-                WHERE s.display_name=%s AND f.ready AND NOT f.superseded AND NOT f.removed''', (source,)).fetchall()
+            facts = gold_eval.ready_facts(db, source)
             scored = gold_eval.score(rows, facts)
             report['gold'][source] = {'safety': scored['safety'],
                                       'recall': {f: c['recall'] for f, c in scored['classes'].items()}}

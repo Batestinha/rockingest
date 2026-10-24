@@ -54,7 +54,7 @@ def evidence_images(directory, image_blob, region=None, original_detail=None):
 
 
 def attach_overlays(directory, images, prompt):
-    """Claude and Grok clients: the controller renders candidate overlays up front.
+    """Direct clients: render exact candidate comparisons before inference.
 
     Each tool turn re-reads the whole prompt, so the agent should only open the
     images it needs, never draw its own diagnostics or reread the task file.
@@ -75,6 +75,11 @@ def attach_overlays(directory, images, prompt):
                    'never source evidence or approval): ' + ', '.join(p.name for p in attached) + '\n')
         if diagnostics:
             prompt += json.dumps({key: value for key, value in diagnostics.items() if key != 'images'}) + '\n'
+            prompt += json.dumps({'candidateComparisons': [
+                {'attachment': len(images) + index, 'file': path.name,
+                 'anchorId': detail['anchorId'], 'features': detail['features'],
+                 'kind': detail.get('kind', 'whole_image_overlay')}
+                for index, (path, detail) in enumerate(zip(attached, diagnostics.get('images', [])), 1)]}) + '\n'
     return images + tuple(attached), prompt
 
 
@@ -185,17 +190,17 @@ def prepare_call_directory(directory, connection, prompt, *, image_blob=None, im
             path = directory / f'context-{index + 1}{suffix}'
             path.write_bytes(data)
             images += (path,)
+    if structured_input is not None:
+        # Every transport receives the same exact geometry diagnostics.
+        # OpenAI's native client renders them inside its isolated scratch.
+        (directory/'task-input.json').write_bytes(canonical({
+            'input':structured_input,
+            'images':[{'attachment':i+1,'file':path.name} for i,path in enumerate(images)]}))
+        if connection['provider']=='openai' and connection['access_type']=='subscription':
+            prompt+='\nExact structured task input and original image filenames are in task-input.json in the working directory.'
+        else:
+            images,prompt=attach_overlays(directory,images,prompt)
     if connection['access_type'] == 'subscription':
-        if structured_input is not None:
-            # Native tools can render the actual candidate geometry
-            # without transcribing coordinates from conversational text.
-            (directory/'task-input.json').write_bytes(canonical({
-                'input':structured_input,
-                'images':[{'attachment':i+1,'file':path.name} for i,path in enumerate(images)]}))
-            if connection['provider']=='openai':
-                prompt+='\nExact structured task input and original image filenames are in task-input.json in the working directory.'
-            else:
-                images,prompt=attach_overlays(directory,images,prompt)
         prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
     return images, prompt
 

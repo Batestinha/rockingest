@@ -293,6 +293,8 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
             from .interpretation_publish import reconcile
             reconcile(db,row)
     if kind=='review_interpretation':
+        from .geometry_review import batch as geometry_batch
+        extra=geometry_batch(graph_for(db,row),packet,extra)
         from .image_inspections import prepare as prepare_inspection
         prepared,extra=prepare_inspection(db,row,graph_for(db,row),packet,extra,_native_inspection)
         if prepared!=packet:
@@ -527,6 +529,8 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     """
     from .claim_meanings import pin
     packet=pin(packet)
+    from .geometry_review import pin as pin_geometry_review
+    packet=pin_geometry_review(packet)
     from .local_number_identities import pin as pin_number_scope
     packet=pin_number_scope(db,row['version_id'],packet)
     from .identity_comparisons import pin_bindings,inherit_questions
@@ -770,6 +774,8 @@ def prepare(db, version):
     refresh_source_support(db,version['id'])
     from .image_review_support import refresh as refresh_original_image_reviews
     refresh_original_image_reviews(db,version['id'])
+    from .geometry_review import refresh as refresh_geometry_review
+    refresh_geometry_review(db,version['id'])
     from .interpretation_publish import refresh
     refresh(db,version['id'])
     from .identity_comparisons import refresh as compare_identities
@@ -868,7 +874,7 @@ locators saves context without summarizing or dropping source evidence.
     result={key:packet[key] for key in ('recipe','sourceKey','title','path','role','language','targets',
         'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext',
         'localNumberIdentityPolicy','retiredAreaNumberIdentityKeys',
-        'identityComparisons','claimFieldMeanings','legendMeaningPolicy','legendSourceContext',
+        'identityComparisons','claimFieldMeanings','geometryReviewPolicy','legendMeaningPolicy','legendSourceContext',
         'legendContextDeferred','pendingIdentityContext','nativeImageInspections','imageInspectionStage',
         'nativeImageInspectionRequirements') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}
@@ -1036,6 +1042,9 @@ actionable findings. Do not require every original in one call or treat bounded 
     if kind!='format_interpretation':
         from .claim_meanings import GUIDANCE
         instruction+='\n'+GUIDANCE+'\n'+GEOMETRY_ACCEPTANCE
+        from .geometry_review import POLICY as GEOMETRY_REVIEW_POLICY, GUIDANCE as GEOMETRY_REVIEW_GUIDANCE
+        if packet.get('geometryReviewPolicy')==GEOMETRY_REVIEW_POLICY:
+            instruction+='\n'+GEOMETRY_REVIEW_GUIDANCE
     from .native_validate import CONTRACT
     payload.update(validationContract=CONTRACT,responseKind=response_kind)
     if packet.get('reconciliation'):

@@ -55,6 +55,14 @@ def candidate_diagnostics(task, input_directory, scratch):
     try:
         receipt = render(task, payload['candidate'], input_directory, scratch)
     except (OSError, ValueError, KeyError, TypeError) as error:
+        from .geometry_review import POLICY, KINDS
+        required = set(payload.get('requiredChecks', []))
+        if (payload.get('source', {}).get('geometryReviewPolicy') == POLICY
+                and any(f['kind'] in KINDS and 'feature:' + f['id'] in required
+                        for f in payload['candidate']['features'])):
+            # A new-policy line check requires its diagnostic delivery. A
+            # renderer failure is technical work, never semantic acceptance.
+            raise RuntimeError('geometry_comparison_unavailable') from error
         # A diagnostic cannot become a new prerequisite for source review.
         # Invalid geometry remains for the native reviewer to reject.
         return (), {'diagnosticOnly': True, 'renderError': type(error).__name__,

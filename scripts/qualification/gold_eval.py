@@ -19,6 +19,7 @@ import unicodedata
 
 
 FIELD_ALIASES = {
+    'quality': {'quality', 'source_quality', 'source_stars', 'source_rating_stars'},
     'access': {'access'}, 'hazard': {'hazard'}, 'restriction': {'restriction', 'access', 'hazard', 'status', 'ethics'},
     'landing': {'landing', 'hazard', 'description'}, 'location': {'spatial_observation', 'location', 'map_position'},
 }
@@ -115,7 +116,7 @@ def agrees(row, fact):
 
 
 def same_field(field, engine_field):
-    return engine_field in (field, 'source_' + field)
+    return engine_field in (field, 'source_' + field) or engine_field in FIELD_ALIASES.get(field, ())
 
 
 def candidates(row, facts):
@@ -146,7 +147,10 @@ def satisfied(row, facts, all_facts):
     match = row.get('match')
     if row['field'] == 'parent':
         roots = {segment(item) for item in row.get('roots', row['path'][:1])}
-        return any(roots & {segment(item) for item in fact['path'][:-1]} for fact in facts)
+        # Citations preserve the local reading's path. Another verified source
+        # reading can supply its ancestry later without rewriting that citation.
+        return any(roots & {segment(item) for item in (fact.get('parentPath') or fact['path'])[:-1]}
+                   for fact in facts)
     if match == 'tokens':
         found = set()
         for fact in candidates(row, facts):
@@ -188,7 +192,7 @@ def satisfied(row, facts, all_facts):
 
 def violates_absence(row, facts):
     for fact in facts:
-        if fact['field'] != row['field']:
+        if not same_field(row['field'], fact['field']):
             continue
         value = fact['value']
         if isinstance(value, dict) and value.get('type') == 'source_alternatives' and \
@@ -201,6 +205,15 @@ def violates_absence(row, facts):
     return False
 
 
+def ready_facts(db, source):
+    return db.execute('''SELECT f.field, f.value, f.subject_key,
+        f.citation->'locator'->'subject'->'path' AS path, e.identity_path AS "parentPath"
+        FROM facts f JOIN versions v ON v.id=f.version_id AND v.current
+        JOIN sources s ON s.id=v.source_id
+        LEFT JOIN entities e ON e.version_id=f.version_id AND e.key=f.subject_key
+        WHERE s.display_name=%s AND f.ready AND NOT f.superseded AND NOT f.removed''', (source,)).fetchall()
+
+
 def main():
     from rockingest_engine.db import connect
     rows = [json.loads(line) for line in sys.stdin if line.strip()]
@@ -209,9 +222,7 @@ def main():
         db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         for source in sorted({row['source'] for row in rows}):
             wanted = [row for row in rows if row['source'] == source]
-            facts = db.execute('''SELECT f.field, f.value, f.subject_key, f.citation->'locator'->'subject'->'path' AS path
-                FROM facts f JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
-                WHERE s.display_name=%s AND f.ready AND NOT f.superseded AND NOT f.removed''', (source,)).fetchall()
+            facts = ready_facts(db, source)
             report['sources'][source] = score(wanted, facts)
     print(json.dumps(report, ensure_ascii=False, indent=1, default=str))
 
@@ -280,7 +291,7 @@ def score(wanted, facts):
                              'expected': row['value'], 'got': [fact_text(f['value'])[:120] for f in candidates(row, subject_facts)][:3]})
         if row['field'] in ('name', 'grade', 'quality') and row.get('expect') != 'absent':
             for fact in subject_facts:
-                if fact['field'] == row['field']:
+                if same_field(row['field'], fact['field']):
                     if agrees(row, fact):
                         cls['agree'] += 1
                     else:

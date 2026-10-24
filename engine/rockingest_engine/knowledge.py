@@ -631,7 +631,8 @@ def identity_support(item):
 def dependencies(graph, bundle):
     from .claim_meanings import dependencies as field_dependencies
     from .feature_context import legend_dependencies
-    return legend_dependencies(field_dependencies(source_dependencies(graph,bundle),graph,bundle),graph,bundle)
+    from .geometry_review import dependencies as geometry_dependencies
+    return geometry_dependencies(legend_dependencies(field_dependencies(source_dependencies(graph,bundle),graph,bundle),graph,bundle),graph,bundle)
 
 
 def source_dependencies(graph, bundle):
