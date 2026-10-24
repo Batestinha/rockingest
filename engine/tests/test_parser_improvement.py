@@ -246,7 +246,7 @@ class ParserPersistenceTests(unittest.TestCase):
         for code in ('provider_rate_limited','subscription_rate_limited','agent_auth_revoked','agent_connection_disabled','host_pressure'):
             self.assertFalse(repair.failed(None,{},code))
 
-    def test_failed_protected_baseline_can_be_repaired_but_cannot_be_promoted(self):
+    def test_failed_protected_baseline_does_not_block_a_patch_without_new_failures(self):
         job,_,_,_,_=self.setup_job()
         request,payload=patch_request()
         from rockingest_engine.parser_sandbox import extract
@@ -274,13 +274,31 @@ class ParserPersistenceTests(unittest.TestCase):
             db.execute("UPDATE parser_improvement_jobs SET state='needs_verification',patch_blob=%s WHERE id=%s",
                        (blobs.put(canonical(payload)),job))
             verify=controller.claim(db,{'owner':'independent-verifier','whilePaused':True})
-            candidate=copy.deepcopy(baseline)
-            candidate['cases'][0]={'ok':True}  # Fixing only the trigger is insufficient.
-            result=controller.verified(db,{**verify,'evaluation':candidate,'testsPassed':True})
+            other=next(i for i,case in enumerate(baseline['cases'][1:],1) if case['ok'])
+            broken=copy.deepcopy(baseline)
+            broken['cases'][0]={'ok':True};broken['cases'][other]={'ok':False};broken['ok']=False
+            result=controller.verified(db,{**verify,'evaluation':broken,'testsPassed':True})
+            # A case that passed before must still pass.
             self.assertFalse(result.get('verified',False));self.assertEqual(result['state'],'ready_for_repair')
-            self.assertEqual(db.execute('SELECT attempts FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()['attempts'],1)
+            saved=db.execute('SELECT attempts,request_blob,verification_blob FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()
+            self.assertEqual(saved['attempts'],1)
+            feedback_request=json.loads(blobs.read(saved['request_blob']))['previousFailure']
+            self.assertEqual((feedback_request['newProtectedFailures'],feedback_request['protectedFailures']),(1,2))
+            self.assertFalse(json.loads(blobs.read(saved['verification_blob']))['accepted'])
+            db.execute("UPDATE parser_improvement_jobs SET state='needs_verification' WHERE id=%s",(job,))
+            verify=controller.claim(db,{'owner':'independent-verifier-2','whilePaused':True})
+            candidate=copy.deepcopy(baseline)
+            candidate['cases'][0]={'ok':True}
+            # Production 2026-10-24: one hidden case the installed parser already
+            # failed rejected every trigger fix for hours.
+            result=controller.verified(db,{**verify,'evaluation':candidate,'testsPassed':True})
+            self.assertTrue(result.get('verified'))
+            receipt=json.loads(blobs.read(db.execute('SELECT verification_blob FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()['verification_blob']))
+            self.assertEqual((receipt['accepted'],receipt['newProtectedFailures'],receipt['preexistingProtectedFailures']),(True,0,1))
+            self.assertTrue(controller.accepted(receipt))
+            self.assertFalse(controller.accepted({'evaluation':{'ok':False},'testsPassed':True}),'Old receipts keep their rule')
             # The original paid-attempt limit still applies to this recovery.
-            db.execute("UPDATE parser_improvement_jobs SET state='needs_baseline',attempts=%s WHERE id=%s",
+            db.execute("UPDATE parser_improvement_jobs SET state='needs_baseline',attempts=%s,lease_owner=NULL,lease_until=NULL WHERE id=%s",
                        (repair.MAX_ATTEMPTS,job))
             retry=controller.claim(db,{'owner':'exhausted-recovery','whilePaused':True})
             result=controller.prepare(db,{**retry,'evaluation':baseline,'sourceFiles':request['sourceFiles']})

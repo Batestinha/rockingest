@@ -182,8 +182,10 @@ def prepare(db, args):
     # regressions accumulate on top. A later verified fixture can expose a
     # regression in the installed parser. Blocking repair on that failure
     # would make every job wait for a release that no job can produce.
-    # Retain the failed baseline, disclose only its aggregate failure count,
-    # and require the candidate to pass every protected case in verified().
+    # Retain the failed baseline and disclose only its aggregate failure count.
+    # verified() rejects new protected failures; it cannot demand that a blind
+    # patch fix hidden cases the installed parser already fails (2026-10-24:
+    # one pre-existing citation failure rejected every job for hours).
     if report['cases'][0]['ok']:
         transition(db,job,'not_reproducible')
         return {'state':'not_reproducible'}
@@ -218,17 +220,29 @@ def verified(db, args):
     report=args['evaluation']
     if report['fixtureBlobs']!=[job['fixture_blob'],*job['protected_fixtures']] or args['patchBlob']!=job['patch_blob']:
         raise ValueError('parser_verification_binding')
+    # Without a retained baseline every protected case must pass, as before.
+    baseline=json.loads(blobs.read(job['baseline_blob'])) if job['baseline_blob'] else None
+    if baseline and baseline['fixtureBlobs']!=report['fixtureBlobs']:
+        raise ValueError('parser_verification_binding')
+    before=baseline['cases'][1:] if baseline else [{'ok':True}]*(len(report['cases'])-1)
+    regressed=[i for i,(old,new) in enumerate(zip(before,report['cases'][1:]),1) if old['ok'] and not new['ok']]
+    preexisting=sum(not old['ok'] and not new['ok'] for old,new in zip(before,report['cases'][1:]))
     receipt={'evaluation':report,'patchBlob':job['patch_blob'],'baseCommit':job['base_commit'],
              'testsPassed':bool(args['testsPassed']), 'parserVersion':version,
-             'parserCodeSha256':expected_identity['codeSha256'], 'parserIdentity':expected_identity}
+             'parserCodeSha256':expected_identity['codeSha256'], 'parserIdentity':expected_identity,
+             'acceptance':'trigger-fixed-no-new-protected-failures-v1','newProtectedFailures':len(regressed),
+             'preexistingProtectedFailures':preexisting,
+             'accepted':bool(report['cases'][0]['ok'] and not regressed and args['testsPassed'])}
     db.execute('UPDATE parser_improvement_jobs SET verification_blob=%s WHERE id=%s',
                (blobs.put(canonical(receipt)),job['id']))
-    if not report['ok'] or not args['testsPassed']:
+    if not receipt['accepted']:
         # Bounded resynthesis with feedback from the independent verifier.
         # Paid native output and every rejected verification remain in CAS/audit.
         request['previousFailure']={'trigger':report['cases'][0],
             'protectedFailures':sum(not r['ok'] for r in report['cases'][1:]),
-            'protectedFailureKinds':protected_failure_kinds(report['cases'][1:]),'testsPassed':bool(args['testsPassed'])}
+            'protectedFailureKinds':protected_failure_kinds(report['cases'][1:]),'newProtectedFailures':len(regressed),
+            'newProtectedFailureKinds':protected_failure_kinds([report['cases'][i] for i in regressed]),
+            'testsPassed':bool(args['testsPassed'])}
         request['attemptsUsed']=job['attempts']
         db.execute('UPDATE parser_improvement_jobs SET request_blob=%s WHERE id=%s',
                    (blobs.put(canonical(request)),job['id']))
@@ -238,10 +252,17 @@ def verified(db, args):
     return {'state':job['state'],'verified':True,'parserVersion':version}
 
 
+def accepted(verification):
+    # Receipts before the no-new-regressions rule recorded only evaluation.ok.
+    if 'accepted' in verification:
+        return verification['accepted'] is True
+    return bool(verification['evaluation']['ok'] and verification['testsPassed'])
+
+
 def exported(db, args):
     job=fenced(db,args,('verifying',))
     receipt=json.loads(blobs.read(job['verification_blob']))
-    if not receipt['evaluation']['ok'] or not receipt['testsPassed']:
+    if not accepted(receipt):
         raise ValueError('parser_verification_required')
     manifest=args['promotion']
     if (manifest.get('schemaVersion')!='rockingest.parser-promotion.v1' or manifest['runId']!=str(job['id'])
@@ -266,7 +287,7 @@ def activate(db,args):
     promotion=json.loads(blobs.read(job['promotion_blob']))
     verification=json.loads(blobs.read(job['verification_blob']))
     parser=parser_identity()
-    if (not verification['evaluation']['ok'] or not verification['testsPassed']
+    if (not accepted(verification)
             or parser['version']!=verification['parserVersion'] or parser['codeSha256']!=verification['parserCodeSha256']
             or promotion['candidateCommit']!=args['commit']):
         raise ValueError('parser_release_binding')
