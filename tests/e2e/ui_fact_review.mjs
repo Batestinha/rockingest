@@ -15,6 +15,9 @@ const sourceState=()=>viewport().evaluate(e=>({left:e.scrollLeft,top:e.scrollTop
 const settled=()=>page.waitForTimeout(200);
 const open=async(query='')=>{await page.goto(`${origin}/test/fact-review.html${query}`);await page.getByRole('heading',{level:2}).waitFor();};
 const noOverflow=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'the page never requires horizontal scrolling');
+// A narrow evidence toolbar keeps rotation in its overflow menu.
+const rotateRight=async()=>{const direct=button('Rotate right');if(await direct.count()&&await direct.isVisible())return direct.click();
+  await button('More source controls').click();await page.getByRole('menuitem',{name:'Rotate right'}).click();};
 const highlightVisible=async()=>assert.ok(await viewport().evaluate(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('.source-fact-highlight')?.getBoundingClientRect();return b&&b.left<a.right&&b.right>a.left&&b.top<a.bottom&&b.bottom>a.top;}),'selecting a fact reveals its highlight after the zoom/rotation layout commits');
 try{
   await open();
@@ -79,10 +82,12 @@ try{
   await button('Fit width').click();await settled();
   await desktopList.evaluate(e=>{e.scrollTop=640;});await settled();
   const retainedScroll=await desktopList.evaluate(e=>e.scrollTop),wideHeight=(await desktopEvidence.boundingBox()).height;
+  const wideSource=await viewport().evaluate(e=>e.scrollHeight);
   assert.ok(retainedScroll>300,'the facts pane can scroll independently of the source');
-  await button('Rotate right').click();await settled();
-  const tallHeight=(await desktopEvidence.boundingBox()).height;
-  assert.notEqual(Math.round(tallHeight),Math.round(wideHeight),'the review height follows the current source orientation');
+  await rotateRight();await settled();
+  // Panes keep a fixed height and scroll internally; the rotated page changes the source's own extent.
+  assert.equal(Math.round((await desktopEvidence.boundingBox()).height),Math.round(wideHeight),'the evidence pane keeps its fixed height');
+  assert.notEqual(await viewport().evaluate(e=>e.scrollHeight),wideSource,'the source extent follows the current orientation');
   assert.ok(Math.abs((await desktopList.evaluate(e=>e.scrollTop))-retainedScroll)<2,'the facts position survives a source-size transition');
   assert.equal(await viewport().evaluate(e=>e.scrollHeight),await page.locator('.source-rendered-page').evaluate(e=>Math.ceil(e.getBoundingClientRect().height)),'the source viewport ends with the rendered page');
   await page.evaluate(()=>scrollTo(0,0));const factsBox=await desktopList.boundingBox(),factsBeforeWheel=await desktopList.evaluate(e=>e.scrollTop);
@@ -90,18 +95,21 @@ try{
   const factsAfterWheel=await desktopList.evaluate(e=>e.scrollTop);
   assert.ok(factsAfterWheel<factsBeforeWheel-200,'vertical wheel input over the facts scrolls the facts pane');
   assert.equal(await page.evaluate(()=>scrollY),0,'scrolling the facts does not move the web page');
-  const sourceBox=await viewport().boundingBox();
+  const sourceBox=await viewport().boundingBox(),before=await sourceState();
   await page.mouse.move(sourceBox.x+sourceBox.width/2,sourceBox.y+Math.min(200,sourceBox.height/2));await page.mouse.wheel(0,360);await settled();
-  assert.ok(await page.evaluate(()=>scrollY>250),'vertical wheel input over the source scrolls the web page');
+  if(before.scrollHeight-before.height-before.top>360)
+    assert.ok((await sourceState()).top>before.top+250,'vertical wheel input over the source scrolls the source pane');
+  assert.equal(await page.evaluate(()=>scrollY),0,'the fixed review layout does not scroll the web page');
   assert.ok(Math.abs((await desktopList.evaluate(e=>e.scrollTop))-factsAfterWheel)<2,'page scrolling over the source does not move the facts');
   await page.evaluate(()=>scrollTo(0,0));
-  for(let turn=0;turn<3;turn++){await button('Rotate right').click();await settled();await highlightVisible();}
+  for(let turn=0;turn<3;turn++){await rotateRight();await settled();await highlightVisible();}
   await button('Focus on evidence').click();await settled();
   const resize=page.getByRole('separator',{name:'Resize review panes'});await resize.focus();await resize.press('ArrowRight');
   assert.equal(await resize.getAttribute('aria-valuenow'),'42');
   await page.getByLabel('Search facts',{exact:true}).fill('Sector 5');assert.equal(await row(6).count(),1);
 
-  for(const width of [320,390,768,1024]){
+  // The narrow (drawer) layout applies while the review area is under 960 px wide.
+  for(const width of [320,390,768,900]){
     console.log('Checking mobile width',width);
     await page.setViewportSize({width,height:844});await open('?fixture=long');await noOverflow();
     const listTop=await row(1).boundingBox();assert.ok(listTop.width<=width);
@@ -111,14 +119,18 @@ try{
     await button('Zoom in',focused).click();await settled();
     await viewport().evaluate(e=>{e.scrollTop=Math.max(0,e.scrollTop-25);e.scrollLeft+=20;});await settled();
     const saved=await sourceState();
-    await button('Back to facts',focused).click();await row(1).getByLabel('Select Text for ACESSO:',{exact:true}).waitFor();
-    assert.equal(await row(1).getByLabel('Select Text for ACESSO:',{exact:true}).isChecked(),true);
+    // The focused view opens on the subject's first fact in source order (its heading).
+    await button('Back to facts',focused).click();await row(1).getByLabel('Select Heading for ACESSO:',{exact:true}).waitFor();
+    assert.equal(await row(1).getByLabel('Select Heading for ACESSO:',{exact:true}).isChecked(),true);
     await button('1. ACESSO:').click();await settled();
     const restored=await sourceState();assert.equal(restored.zoom,saved.zoom);assert.ok(Math.abs(restored.top-saved.top)<2);assert.ok(Math.abs(restored.left-saved.left)<2);
     await button('Fact details',focused).click();await focused.getByLabel('Select Kind for ACESSO:',{exact:true}).waitFor();
     await button('Hide details',focused).click();
-    await button('Next row',focused).click();await focused.getByText('2 · Sector 1',{exact:true}).waitFor();await highlightVisible();
-    await button('Previous row',focused).click();
+    // Focused navigation steps fact by fact and continues into the next subject.
+    for(let step=0;step<6&&!(await focused.getByText('2 · Sector 1',{exact:true}).count());step++){
+      await button('Next fact',focused).click();await settled();}
+    await focused.getByText('2 · Sector 1',{exact:true}).waitFor();await highlightVisible();
+    await button('Previous fact',focused).click();await focused.getByText('1 · ACESSO:',{exact:true}).waitFor();
     if(width===390){
       const cdp=await context.newCDPSession(page),box=await viewport().boundingBox(),x=box.x+box.width/2,y=box.y+100;
       const before=parseInt((await sourceState()).zoom);
@@ -131,11 +143,13 @@ try{
       await page.getByText('@1d · ACESSO: · Text',{exact:true}).click();await instructions.fill('Compare @1d and @2b');
       const submit=await button('Reject and repair').boundingBox();assert.ok(submit.y+submit.height<=500,'submit stays reachable with reduced keyboard space');
       await button('Reject and repair').click();await page.waitForFunction(()=>window.submitted);
-      sent=await page.evaluate(()=>window.submitted);assert.equal(sent.decisions.length,1);assert.equal(sent.decisions[0].field,'text');
+      sent=await page.evaluate(()=>window.submitted);assert.equal(sent.decisions.length,1);assert.equal(sent.decisions[0].field,'heading');
       assert.deepEqual(sent.feedback.mentions,['@1d','@2b']);await page.setViewportSize({width:390,height:844});
       if(process.env.QA_SCREENSHOT)await page.screenshot({path:process.env.QA_SCREENSHOT,fullPage:false});
       await button('Next page',focused).click();await focused.getByText('Choose a fact from the list',{exact:true}).waitFor();
-      await button('Next row',focused).click();await focused.getByText('7 · Sensual Visions',{exact:true}).waitFor();await highlightVisible();
+      for(let step=0;step<4&&!(await focused.getByText('7 · Sensual Visions',{exact:true}).count());step++){
+        await button('Next fact',focused).click();await settled();}
+      await focused.getByText('7 · Sensual Visions',{exact:true}).waitFor();await highlightVisible();
     }
     await button('Back to facts',focused).click();await noOverflow();
   }

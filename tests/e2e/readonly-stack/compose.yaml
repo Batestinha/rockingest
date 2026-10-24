@@ -1,0 +1,80 @@
+# Disposable, read-only Rockingest UI stack: the released images, a restored copy of
+# the engine database (paused), the e2e Platform stub, no egress and no credentials.
+# Run through run.sh; it never touches the production database or containers.
+name: rke2e
+networks:
+  e2e:
+    internal: true
+    ipam: {config: [{subnet: "${SUBNET:?unused /28 subnet}"}]}
+x-common: &common
+  networks: [e2e]
+  security_opt: [no-new-privileges:true]
+services:
+  db:
+    <<: *common
+    image: rockingest-direct/database:564b7c2382b49cdbe4245c4c0bbeafbc9a3c75ed
+    environment: {POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_USER: e2e, POSTGRES_DB: rockingest_engine_v1}
+    tmpfs: ["/var/lib/postgresql/data:rw,size=2g", "/docker-entrypoint-initdb.d"]
+    mem_limit: 768m
+    healthcheck: {test: [CMD, pg_isready, -h, 127.0.0.1, -U, e2e], interval: 2s, retries: 60}
+  engine:
+    <<: *common
+    image: ${ENGINE_IMAGE}
+    entrypoint: [python, -m, rockingest_engine.main]
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    read_only: true
+    environment:
+      ENGINE_DATABASE_URL: postgresql://e2e@db:5432/rockingest_engine_v1
+      ENGINE_TOKEN_FILE: /run/e2e/engine-token
+      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
+      ENGINE_EXECUTOR_ID: rke2e-readonly
+      ENGINE_QUEUES: delivery
+    volumes:
+      - {type: bind, source: ${EVIDENCE_DIR:?evidence directory}, target: /var/lib/rockingest/engine, read_only: true}
+      - {type: bind, source: ${STATE_DIR:?private state directory}/secrets, target: /run/e2e, read_only: true}
+    tmpfs: ["/tmp:rw,size=128m"]
+    mem_limit: 768m
+    cpus: 1.0
+  platform-api:
+    <<: *common
+    image: ${BROWSER_IMAGE}
+    user: "62005:62005"
+    entrypoint: [node, /stub/platform.mjs]
+    volumes: [{type: bind, source: ../services/platform.mjs, target: /stub/platform.mjs, read_only: true}]
+    mem_limit: 128m
+  api:
+    <<: *common
+    image: ${API_IMAGE}
+    command: [node, apps/api/dist/engineServer.js]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://e2e@db:5432/rockingest_engine_v1
+      API_HOST: 0.0.0.0
+      API_PORT: "4100"
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      PLATFORM_API_ORIGIN: http://platform-api:3200
+      ROCKDB_API_ORIGIN: http://rockdb-api:3200
+      ENGINE_ORIGIN: http://engine:4105
+      ENGINE_TOKEN_FILE: /run/e2e/engine-token
+      ARCHIVE_ORIGIN: http://archive:4100
+      PROVIDER_TIMEOUT_MS: "5000"
+      INTERNAL_MUTATION_TOKEN_FILE: /run/e2e/internal-mutation-token
+    volumes: [{type: bind, source: ${STATE_DIR:?private state directory}/secrets, target: /run/e2e, read_only: true}]
+    mem_limit: 384m
+  web:
+    <<: *common
+    image: ${WEB_IMAGE}
+    mem_limit: 128m
+  gateway:
+    <<: *common
+    image: ${GATEWAY_IMAGE}
+    volumes: [{type: bind, source: ../../../ops/caddy/Caddyfile, target: /etc/caddy/Caddyfile, read_only: true}]
+    mem_limit: 128m
+  tls:
+    <<: *common
+    image: ${GATEWAY_IMAGE}
+    volumes: [{type: bind, source: ./Caddyfile.tls, target: /etc/caddy/Caddyfile, read_only: true}]
+    tmpfs: ["/data:rw,size=16m,uid=62005,gid=62005", "/config:rw,size=16m,uid=62005,gid=62005"]
+    mem_limit: 128m

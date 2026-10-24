@@ -1,0 +1,4 @@
+rockingest.topomare.de:443 {
+	tls internal
+	reverse_proxy gateway:8080
+}
