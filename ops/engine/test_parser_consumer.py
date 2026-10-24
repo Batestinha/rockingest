@@ -204,6 +204,30 @@ class ConsumerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'parser_command_timeout'):
             consumer.run([sys.executable,'-c','import time; time.sleep(10)'],timeout=.05)
 
+    def test_failed_checkpoint_forgets_its_unstaged_activation(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'old'})
+            bundle_bytes=b'bundle'
+            manifest={'candidateCommit':'b'*40,'bundleSha256':hashlib.sha256(bundle_bytes).hexdigest()}
+            job={'jobId':'job','attempts':3,'stage':'promotion_queued','owner':'o','baseCommit':'a'*40,'baseImage':'old',
+                 'fixtures':[],'patch':{'files':[{'path':'x'}]},'patchBlob':'p','promotion':manifest}
+            destination=root/'promotions'/'job'/'3';destination.mkdir(parents=True)
+            consumer.save(destination/'request.json',manifest);(destination/'candidate.bundle').write_bytes(bundle_bytes)
+            source=root/'source';source.mkdir()
+            def rpc(operation,**kwargs):
+                return {'claim':job,'verified':{'verified':True}}.get(operation,{})
+            # Production 2026-10-24: a draining checkpoint left an unfinished entry
+            # that never finished and kept the visual lane disabled.
+            with patch.object(c,'rpc',side_effect=rpc) as calls,patch.object(c,'worktree',return_value=source),\
+                    patch.object(c,'apply'),patch.object(c,'evaluate',return_value={'cases':[]}),patch.object(c,'tests',return_value=True),\
+                    patch.object(c,'git',return_value='tree'),patch.object(c,'build',return_value='new'),\
+                    patch.object(c,'runtime',side_effect=consumer.CommandError('parser_command_failed',exit_code=1)):
+                self.assertEqual(c.tick(),{'errorCode':'parser_command_failed'})
+            self.assertEqual(c.resources.get('activations'),[])
+            self.assertIn('defer',[call.args[0] for call in calls.call_args_list])
+            self.assertEqual(json.loads((destination/'last-error.json').read_text())['phase'],'checkpoint')
+
     def test_crash_around_activation_resumes_owned_pause_and_finished_release(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'old'})

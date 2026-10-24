@@ -507,6 +507,13 @@ class Consumer:
             return result
         except Exception as error:
             code=str(error) if re.fullmatch(r'parser_[a-z_]+',str(error)) else 'parser_controller_failed'
+            if phase=='checkpoint':
+                # Nothing was staged. A retained entry would never finish (tick
+                # only recovers an active release) and would disable the visual
+                # lane; a retry of this job records it again.
+                self.resources['activations']=[a for a in self.resources.get('activations',[])
+                                               if a['path']!=str(destination/'activation.json')]
+                save(self.ledger,self.resources)
             save(destination/'last-error.json',{'errorCode':code,'phase':phase,
                 **({'diagnostics':error.diagnostics} if isinstance(error,CommandError) else {})})
             try:self.rpc('defer',**binding,errorCode=code)
