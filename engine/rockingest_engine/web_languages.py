@@ -63,10 +63,14 @@ def review_pages(db, version_id, captures=None, excluded=None):
     if not excluded:
         return None
     selected = [str(c['id']) for c in captures if str(c['id']) not in excluded]
+    # source_blocks is always a list of block IDs. Hash-joining its elements
+    # replaced a per-page `?` probe over every selected block (1.6 s on Cabo,
+    # polled by the progress and review views).
     rows = db.execute('''SELECT DISTINCT r.page_id FROM review_document_pages r
         JOIN review_documents d ON d.id=r.document_id
-        WHERE d.version_id=%s AND EXISTS(SELECT 1 FROM web_blocks b
-            WHERE b.document_id=ANY(%s::uuid[]) AND r.source_blocks ? b.id::text)''', (version_id, selected)).fetchall()
+        CROSS JOIN LATERAL jsonb_array_elements_text(r.source_blocks) e(id)
+        JOIN web_blocks b ON b.id::text=e.id
+        WHERE d.version_id=%s AND b.document_id=ANY(%s::uuid[])''', (version_id, selected)).fetchall()
     return {str(row['page_id']) for row in rows}
 
 

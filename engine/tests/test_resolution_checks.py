@@ -103,6 +103,24 @@ class ResolutionCheckTests(unittest.TestCase):
             self.assertEqual([f['id'] for f in engine.findings(db, root)], [finding['id']])
         self.assertEqual(self.next_work(root)['kind'], 'review_interpretation')
 
+    def test_refresh_does_not_reevaluate_an_unchanged_unit_that_needs_no_check(self):
+        root, _, _ = self.pending_resolution(unresolved=True)
+        followup = self.next_work(root)
+        recovery._NOT_NEEDED.clear()
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (root,)).fetchone()
+            with patch.object(recovery, 'recover', wraps=recovery.recover) as evaluated:
+                # Production re-validated the same graphs on every 5 s maintenance tick.
+                self.assertEqual(recovery.refresh(db, row['version_id']), 0)
+                self.assertEqual(recovery.refresh(db, row['version_id']), 0)
+                self.assertEqual([str(c.kwargs['replaced']['id']) for c in evaluated.call_args_list], [str(followup['id'])])
+                issue = k.finding('claim:grade3', 'value', 'grade', 'Check the printed grade.', ['t1'], 'Keep the printed grade.')
+                engine.save_findings(db, row, row['revision_id'], [issue], 'semantic')
+                recovery.refresh(db, row['version_id'])
+                self.assertEqual(evaluated.call_count, 2, 'Changed findings are evaluated again')
+            db.rollback()
+
     def test_refresh_preserves_paid_retry_and_administrative_pause(self):
         root, _, _ = self.pending_resolution(legacy=True)
         old = self.next_work(root)

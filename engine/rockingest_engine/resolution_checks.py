@@ -4,10 +4,13 @@ import json
 from psycopg.types.json import Jsonb
 
 from . import blobs, knowledge as k
-from .db import audit
+from .db import audit, digest
 
 POLICY = 'native-resolution-requires-explicit-check-v1'
 MARKER = 'resolutionCheckRecovery'
+# Units already found to need no check, keyed by everything targets() reads.
+# Without this every 5 s maintenance tick re-validated the same graphs.
+_NOT_NEEDED = set()
 
 
 def targets(unit, assessment, issues, graph, packet):
@@ -87,12 +90,23 @@ def refresh(db, version_id):
                       (version_id, MARKER, MARKER)).fetchall()
     from . import interpretation as engine
     changed = 0
+    if len(_NOT_NEEDED) > 10000:
+        _NOT_NEEDED.clear()
     for old in rows:
         row = db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',
                          (old['input']['rootId'],)).fetchone()
+        issues = engine.findings(db, row['id'])
+        # Unit input, review receipt, revision graph and evidence are immutable
+        # for these identifiers; findings are compared by content.
+        key = (str(old['id']), str(old['review_id']), str(row['revision_id']), row['evidence_blob'],
+               digest(json.dumps(issues, sort_keys=True, default=str)))
+        if key in _NOT_NEEDED:
+            continue
         packet = json.loads(blobs.read(row['evidence_blob']))
         review = {'id': old['review_id'], 'input': old['review_input']}
-        changed += recover(db, row, packet, engine.graph_for(db, row), review,
-                           old['review_receipt']['assessment'], engine.findings(db, row['id']),
-                           replaced=old)
+        if recover(db, row, packet, engine.graph_for(db, row), review,
+                   old['review_receipt']['assessment'], issues, replaced=old):
+            changed += 1
+        else:
+            _NOT_NEEDED.add(key)
     return changed
