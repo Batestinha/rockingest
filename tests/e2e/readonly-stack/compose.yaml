@@ -32,8 +32,8 @@ services:
       ENGINE_EXECUTOR_ID: rke2e-readonly
       ENGINE_QUEUES: delivery
     volumes:
-      - {type: bind, source: ${EVIDENCE_DIR:?evidence directory}, target: /var/lib/rockingest/engine, read_only: true}
-      - {type: bind, source: ${STATE_DIR:?private state directory}/secrets, target: /run/e2e, read_only: true}
+      - {type: bind, source: "${EVIDENCE_DIR:?evidence directory}", target: /var/lib/rockingest/engine, read_only: true}
+      - {type: bind, source: "${STATE_DIR:?private state directory}/secrets", target: /run/e2e, read_only: true}
     tmpfs: ["/tmp:rw,size=128m"]
     mem_limit: 768m
     cpus: 1.0
@@ -61,7 +61,7 @@ services:
       ARCHIVE_ORIGIN: http://archive:4100
       PROVIDER_TIMEOUT_MS: "5000"
       INTERNAL_MUTATION_TOKEN_FILE: /run/e2e/internal-mutation-token
-    volumes: [{type: bind, source: ${STATE_DIR:?private state directory}/secrets, target: /run/e2e, read_only: true}]
+    volumes: [{type: bind, source: "${STATE_DIR:?private state directory}/secrets", target: /run/e2e, read_only: true}]
     mem_limit: 384m
   web:
     <<: *common
