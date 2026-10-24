@@ -736,6 +736,15 @@ def commit_result(db, unit, source, version, result):
             reconcile(db, latest)
 
 
+def lock_work_unit(db, unit_id):
+    """Use source arbitration's version-before-unit order at every handoff."""
+    source = db.execute('SELECT version_id FROM units WHERE id=%s', (unit_id,)).fetchone()
+    if not source:
+        return None
+    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (source['version_id'],))
+    return db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
+
+
 @DBOS.step()
 def attempt_unit(unit_id, attempt):
     with connect() as db:
@@ -770,7 +779,7 @@ def attempt_unit(unit_id, attempt):
         # its heartbeat and elapsed time visible after the model has returned.
         with execution(unit) if unit['kind'] in INTERPRETATION_KINDS else nullcontext():
             with connect() as db:
-                locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
+                locked = lock_work_unit(db, unit_id)
                 if locked['receipt'] is None and locked['attempt'] == attempt:
                     commit_result(db, unit, source, version, result)
         if os.environ.get('ENGINE_FAILPOINT') == 'after_receipt':
@@ -783,7 +792,7 @@ def attempt_unit(unit_id, attempt):
             code = 'processing_error'
         delay = max(1, min(3600, int(getattr(error, 'retry_after', min(3600, 30 * 2 ** min(attempt, 7))))))
         with connect() as db:
-            locked = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
+            locked = lock_work_unit(db, unit_id)
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
             from .recovery import execution_wait
@@ -846,13 +855,9 @@ def advance_source_workflow(version_id:str,unit_id:str):
 @DBOS.step()
 def retry_once(unit_id, attempt):
     with connect() as db:
-        # Source arbitration locks the version before its units. A delayed
-        # retry must use that same order before returning work to arbitration.
-        source = db.execute('SELECT version_id FROM units WHERE id=%s', (unit_id,)).fetchone()
-        if not source:
+        unit = lock_work_unit(db, unit_id)
+        if not unit:
             return
-        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (source['version_id'],))
-        unit = db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
         if unit['receipt'] is not None or unit['attempt'] != attempt or unit['workflow_id'] != f'retry:{unit_id}:{attempt}':
             return
         # Delayed retries return to source arbitration. They must not each

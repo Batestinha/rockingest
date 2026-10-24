@@ -86,6 +86,54 @@ class ExecutionRecoveryTests(unittest.TestCase):
             unit = db.execute('SELECT receipt,workflow_id FROM units WHERE id=%s', (work,)).fetchone()
             self.assertIsNone(unit['receipt']); self.assertIsNone(unit['workflow_id'])
 
+    def test_execution_failure_and_publication_take_source_before_unit(self):
+        for fails in (False, True):
+            with self.subTest(failure=fails):
+                _, work, _, _ = self.fixture()
+                with connect() as db:
+                    db.execute('UPDATE settings SET paused=false WHERE id=1')
+                    db.execute("UPDATE units SET last_execution_error='agent_timeout' WHERE id=%s", (work,))
+                    version = db.execute('SELECT version_id FROM units WHERE id=%s', (work,)).fetchone()['version_id']
+                label = 'handoff-lock-test-'+str(uid())
+                errors = []; performed = threading.Event()
+                def connection():
+                    db = connect(); db.execute("SELECT set_config('application_name',%s,false)", (label,)); return db
+                def perform(*args):
+                    performed.set()
+                    if fails: raise RuntimeError('agent_timeout')
+                    return {}
+                def publish(db, unit, source, version, result):
+                    # A version update is one of the operations a publication
+                    # may need after owning its unit; it must not invert locks.
+                    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (unit['version_id'],))
+                    db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (unit['id'],))
+                def execute():
+                    try: workflows.attempt_unit(str(work), 0)
+                    except Exception as error: errors.append(error)
+                with patch.object(workflows, 'connect', side_effect=connection), patch.object(
+                        workflows, 'perform', side_effect=perform), patch.object(workflows, 'commit_result', side_effect=publish):
+                    worker = threading.Thread(target=execute)
+                    try:
+                        with connect() as source_lock:
+                            source_lock.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version,))
+                            worker.start(); self.assertTrue(performed.wait(timeout=5))
+                            deadline = time.monotonic()+5; waiting = None
+                            with connect() as observer:
+                                while time.monotonic()<deadline:
+                                    waiting = observer.execute("SELECT 1 FROM pg_stat_activity WHERE application_name=%s AND wait_event_type='Lock'", (label,)).fetchone()
+                                    observer.commit()
+                                    if waiting: break
+                                    time.sleep(.02)
+                            self.assertTrue(waiting)
+                            source_lock.execute('SELECT id FROM units WHERE id=%s FOR UPDATE NOWAIT', (work,))
+                    finally:
+                        worker.join(timeout=5)
+                    self.assertFalse(worker.is_alive()); self.assertEqual(errors, [])
+                with connect() as db:
+                    unit = db.execute('SELECT receipt FROM units WHERE id=%s', (work,)).fetchone()
+                    self.assertIsNotNone(unit['receipt'])
+                    if fails: self.assertFalse(unit['receipt']['acceptedCoverage'])
+
     def test_finished_scheduler_without_work_receipt_recovers_once(self):
         cases = {}
         for kind in ('stranded', 'completed', 'queued', 'retired', 'running_call'):
