@@ -750,6 +750,8 @@ def _semantic_grade_from_table_cell(value: str) -> tuple[str | None, bool]:
     # heuristics. In particular, traditional routes can legitimately use low
     # UIAA/Roman grades (I-III), and a parenthetical variant must not replace
     # the leading/main grade.
+    if _annotated_route_grade_variants(value):
+        return value.strip(), False
     roman_match = SEMANTIC_ROMAN_GRADE_RE.match(value)
     if roman_match:
         return roman_match.group("grade"), False
@@ -2190,6 +2192,63 @@ def extract_labeled_route_candidate(job: IngestionJob, page: PageArtifact, line:
     return candidate
 
 
+def _annotated_route_grade_variants(value: str) -> list[tuple[str, str]]:
+    parts = value.split("/")
+    if len(parts) < 2:
+        return []
+    variants: list[tuple[str, str]] = []
+    annotated = False
+    for part in parts:
+        match = re.fullmatch(
+            rf"\s*(?P<grade>{FONT_GRADE_RE}|{HUECO_GRADE_RE})\s*(?P<note>\([^()\r\n]+\))?\s*",
+            part,
+            re.IGNORECASE,
+        )
+        if not match or is_project_grade(match.group("grade")):
+            return []
+        annotated = annotated or match.group("note") is not None
+        variants.append((part.strip(), match.group("grade")))
+    return variants if annotated else []
+
+
+def _expand_annotated_route_grade_candidates(candidate: dict[str, Any]) -> list[dict[str, Any]]:
+    if candidate.get("entity_type") not in {"sport_route", "boulder_problem"}:
+        return [candidate]
+    payload = candidate.get("raw_payload") or {}
+    grade_field = payload.get("grade")
+    if not isinstance(grade_field, dict) or not isinstance(grade_field.get("raw"), str):
+        return [candidate]
+    variants = _annotated_route_grade_variants(grade_field["raw"])
+    if not variants:
+        return [candidate]
+
+    normalized = candidate.get("normalized_payload") or {}
+    context = normalized.get("tableContext") or {}
+    explicit_type = _semantic_route_entity_type(context.get("style", ""), context.get("type", ""))
+    expanded: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for raw, grade in variants:
+        entity_type = explicit_type or candidate["entity_type"]
+        is_hueco = bool(re.fullmatch(HUECO_GRADE_RE, grade, re.IGNORECASE))
+        if is_hueco or (not explicit_type and re.fullmatch(FONT_GRADE_RE, grade) and re.search(r"[A-C]", grade)):
+            entity_type = "boulder_problem"
+        is_boulder = entity_type == "boulder_problem"
+        value = normalize_grade(grade, boulder=is_boulder)
+        if (entity_type, value) in seen:
+            continue
+        seen.add((entity_type, value))
+        grade_system = "hueco_boulder" if is_hueco else "font_boulder" if is_boulder else "french_sport"
+        variant = dict(candidate)
+        variant["entity_type"] = entity_type
+        # Keep the original printed row/record and its source binding in every
+        # citation. A normalized grade plus a name is not a supporting quote.
+        variant["raw_payload"] = {**payload, "entityType": entity_type, "gradeSystem": grade_system,
+                                  "grade": {**grade_field, "raw": raw, "value": value}}
+        variant["normalized_payload"] = {**normalized, "gradeSystem": grade_system}
+        expanded.append(variant)
+    return expanded
+
+
 def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
     text = page.text_content or ""
     lines = _candidate_text_lines(page, text)
@@ -2298,4 +2357,8 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         _apply_route_safety_warnings(candidate)
         candidate.pop("dedupe_key", None)
 
-    return filtered_candidates
+    return [
+        variant
+        for candidate in filtered_candidates
+        for variant in _expand_annotated_route_grade_candidates(candidate)
+    ]
