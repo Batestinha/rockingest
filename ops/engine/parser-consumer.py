@@ -26,6 +26,11 @@ from uuid import uuid4
 PREFIX='workers/ingestion/src/climbing_ingest_worker/'
 FILES=[PREFIX+'candidates.py',PREFIX+'parser_version.py']
 GUARD='/usr/local/libexec/topomare-guarded-build'
+# Removed containers/scratch are history. Every record is an fsynced rewrite of
+# the whole ledger; 12,911 retained entries (3 MB) made that the host's hot path.
+KEEP_REMOVED=200
+# Leases last 1800 s. Renewing before every fixture cost one container each.
+RENEW_SECONDS=300
 
 
 class CommandError(RuntimeError):
@@ -107,7 +112,12 @@ class Consumer:
         self.image=self.resources.get('controllerImage',self.image)
 
     def record(self,kind,value):
-        self.resources[kind].append(value);save(self.ledger,self.resources)
+        items=self.resources[kind]
+        removed=[i for i,item in enumerate(items) if item.get('removed')]
+        if len(removed)>KEEP_REMOVED:
+            drop=set(removed[:-KEEP_REMOVED])
+            items[:]=[item for i,item in enumerate(items) if i not in drop]
+        items.append(value);save(self.ledger,self.resources)
 
     def git(self,*args,cwd=None,umask=-1):
         return run(['git','-c','core.hooksPath=/dev/null','-C',str(cwd or self.repo),*args],umask=umask).decode().strip()
@@ -183,18 +193,28 @@ class Consumer:
         # The untrusted extractor receives input evidence only. Assertions and
         # the trusted oracle run in a separate installed-image container.
         mounts=[(source/'workers/ingestion/src/climbing_ingest_worker','/app/adapters/climbing_ingest_worker','ro')] if source else []
-        output=[]
+        output=[];text=[];renewed=None
+        def sandbox():
+            # One unprivileged container per run of text fixtures, in order; the
+            # sandbox already isolates each fixture's exceptions.
+            if text:
+                result=json.loads(self.container(image or self.image,['-m','rockingest_engine.parser_sandbox'],
+                    data=text,mounts=mounts,timeout=180+5*len(text)))
+                if len(result)!=len(text):raise RuntimeError('parser_sandbox_output_invalid')
+                output.extend(result);text.clear()
         for fixture in fixtures:
-            if binding:self.rpc('renew',**binding)
+            if binding and (renewed is None or time.monotonic()-renewed>=RENEW_SECONDS):
+                self.rpc('renew',**binding);renewed=time.monotonic()
             if fixture.get('schemaVersion')=='extraction-component-fixture.v2':
+                sandbox()
                 request=fixture['request']
                 with self.evidence(request['evidence']) as pixels:
                     output.append(json.loads(self.container(image or self.image,
                         ['-m','climbing_ingest_worker.component_execution'],data=request,
                         mounts=[*mounts,(pixels,'/source-evidence','ro')],visual=True,timeout=660)))
             else:
-                value={k:v for k,v in fixture.items() if k in ('sourceDocumentId','ingestionRunId','mediaType','sourceSha256','page')}
-                output.extend(json.loads(self.container(image or self.image,['-m','rockingest_engine.parser_sandbox'],data=[value],mounts=mounts)))
+                text.append({k:v for k,v in fixture.items() if k in ('sourceDocumentId','ingestionRunId','mediaType','sourceSha256','page')})
+        sandbox()
         return self.rpc('judge',fixtures=fixtures,outputs=output)
 
     def tests(self,source,job=None):

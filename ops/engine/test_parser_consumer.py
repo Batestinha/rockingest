@@ -93,6 +93,47 @@ class ConsumerTests(unittest.TestCase):
                 self.assertTrue(execute.call_args.kwargs['visual'])
                 self.assertEqual(rpc.call_args.args,('judge',))
 
+    def test_text_fixtures_share_one_sandbox_in_order_and_renew_sparingly(self):
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as directory:
+            c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'image'})
+            text=[{'page':{'pageNumber':n},'expected':{'mustInclude':[{'name':'protected'}]}} for n in range(5)]
+            visual={'schemaVersion':'extraction-component-fixture.v2','request':{'evidence':{}},'expected':{}}
+            fixtures=[*text[:3],visual,*text[3:]]
+            def container(image,command,**kwargs):
+                if command[1]=='rockingest_engine.parser_sandbox':
+                    return json.dumps([{'n':v['page']['pageNumber']} for v in kwargs['data']]).encode()
+                return b'{"n":"visual"}'
+            binding={'owner':'o','jobId':'j','baseCommit':'c'}
+            with patch.object(c,'evidence',return_value=nullcontext(Path(directory))),\
+                    patch.object(c,'container',side_effect=container) as execute,\
+                    patch.object(c,'rpc',return_value={'ok':True}) as rpc:
+                c.evaluate(fixtures,binding=binding)
+            # Production ran two containers per fixture (renew + one-item sandbox).
+            self.assertEqual(execute.call_count,3)
+            self.assertNotIn('protected',json.dumps([call.kwargs['data'] for call in execute.call_args_list]))
+            self.assertEqual([call.args[0] for call in rpc.call_args_list],['renew','judge'])
+            self.assertEqual(rpc.call_args.kwargs['outputs'],[{'n':0},{'n':1},{'n':2},{'n':'visual'},{'n':3},{'n':4}])
+
+    def test_sandbox_output_must_cover_every_fixture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'image'})
+            with patch.object(c,'container',return_value=b'[{}]'),patch.object(c,'rpc',return_value={'ok':True}):
+                with self.assertRaisesRegex(RuntimeError,'parser_sandbox_output_invalid'):
+                    c.evaluate([{'page':{}},{'page':{}}])
+
+    def test_ledger_keeps_live_entries_and_only_recent_removed_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'image'})
+            live={'name':'live','id':'x','removed':False}
+            c.resources['containers']=[live,*[{'name':str(n),'removed':True} for n in range(consumer.KEEP_REMOVED+50)]]
+            c.record('containers',{'name':'new','removed':False})
+            names=[item['name'] for item in json.loads(c.ledger.read_text())['containers']]
+            self.assertEqual(names[0],'live');self.assertEqual(names[-1],'new')
+            self.assertEqual(len(names),consumer.KEEP_REMOVED+2)
+            self.assertEqual(names[1],'50')
+            self.assertIs(c.resources['containers'][0],live)
+
     def test_native_patch_is_not_given_network_credentials_or_assertions(self):
         with tempfile.TemporaryDirectory() as directory:
             c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'sha256:'+'a'*64})
