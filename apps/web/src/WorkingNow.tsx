@@ -29,7 +29,7 @@ export function WorkingNow({sourceId}:{sourceId?:string}){
       }catch{if(!stopped){setSample(undefined);setUnavailable(true);}}
       finally{clearTimeout(timeout);pending=false;}
     };
-    const visibility=()=>{if(document.visibilityState==='visible')void refresh();};
+    const visibility=()=>{setNow(Date.now());if(document.visibilityState==='visible')void refresh();};
     void refresh();
     const timer=setInterval(()=>{setNow(Date.now());void refresh();},5000);
     document.addEventListener('visibilitychange',visibility);
