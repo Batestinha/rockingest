@@ -32,6 +32,22 @@ class GoldEvaluationTests(unittest.TestCase):
         result = score([self.row('grade', '6a')], [self.fact('source_grade', '7a')])
         self.assertEqual(result['classes']['grade']['contradict'], 1)
 
+    def test_description_wording_separates_verbatim_paraphrase_and_unsupported_text(self):
+        text = 'Start sitting on the left arete, traverse right along the lip and top out above the crack.'
+        cases = [(text, 'verbatim'),
+                 ('Sit start on the left arete, traverse rightwards along the lip, top out over the crack.', 'paraphrased'),
+                 ('Powerful roof climbing on crimps with a dangerous landing onto boulders below.', 'unsupported')]
+        for value, kind in cases:
+            result = score([self.row('description', text)], [self.fact('description', value)])['classes']['description']
+            self.assertEqual(result['wording'][kind], 1, kind)
+            self.assertEqual(result['wording']['compared'], 1)
+            self.assertEqual(result['precision'], 0 if kind == 'unsupported' else 1, kind)
+        result = score([self.row('description', text)], [self.fact('description', cases[2][0]), self.fact('description', text)])
+        self.assertEqual(result['classes']['description']['wording']['verbatimRate'], 1, 'The closest description is compared')
+        unsupported = score([self.row('description', text)], [self.fact('description', cases[2][0])])['failures']
+        self.assertEqual([f['kind'] for f in unsupported], ['missing', 'description_unsupported'])
+        self.assertNotIn('crimps', str(unsupported[-1]))
+
     def test_parent_uses_current_verified_ancestry_without_rewriting_citations(self):
         row = self.row('parent', 'area:Test')
         fact = self.fact('name', 'Sample')

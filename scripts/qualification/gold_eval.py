@@ -11,7 +11,14 @@ recall (reference facts found), precision (engine facts on referenced subjects
 that agree rather than contradict), placeholder violations, extra subjects
 (paths the reference marks complete but the engine invented), fragmentation
 (distinct engine paths per reference subject; 1.0 is ideal) and safety recall.
+
+Descriptions may be paraphrased. For each referenced description the closest
+engine description is compared: `wording` reports verbatim, paraphrased and
+unsupported counts with mean similarity (order-sensitive, 1.0 is verbatim) and
+mean support (share of the fact's words the reference contains; added claims
+lower it). Description precision is the supported share.
 """
+import difflib
 import json
 import re
 import sys
@@ -23,6 +30,8 @@ FIELD_ALIASES = {
     'access': {'access'}, 'hazard': {'hazard'}, 'restriction': {'restriction', 'access', 'hazard', 'status', 'ethics'},
     'landing': {'landing', 'hazard', 'description'}, 'location': {'spatial_observation', 'location', 'map_position'},
 }
+VERBATIM = 0.9   # similarity at or above this is the reference wording
+SUPPORTED = 0.6  # support below this means the fact says things the reference does not
 PLACEHOLDERS = {'?', '??', '???', 'x', 'xx', 'xxx', 'xxxx', 'proj', 'proj.', 'ddfdfsdfsd'}
 
 
@@ -65,6 +74,15 @@ def fact_text(value):
     if isinstance(value, dict):
         return ' '.join(str(item) for item in value.values() if isinstance(item, (str, int, float)))
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def similarity(expected, value):
+    return difflib.SequenceMatcher(None, norm(fact_text(expected)), norm(fact_text(value)), autojunk=False).ratio()
+
+
+def support(expected, value):
+    words = tokens(fact_text(value))
+    return len(words & tokens(fact_text(expected))) / len(words) if words else 0.0
 
 
 def grade_tokens(text):
@@ -299,7 +317,26 @@ def score(wanted, facts):
                         failures.append({'id': row['id'], 'kind': 'contradicted', 'path': row['path'],
                                          'field': row['field'], 'expected': row['value'],
                                          'got': fact_text(fact['value'])[:120]})
+        if row['field'] == 'description':
+            compared = [f for f in subject_facts if same_field('description', f['field'])]
+            if compared:
+                best = max(compared, key=lambda f: similarity(row['value'], f['value']))
+                similar, supported = similarity(row['value'], best['value']), support(row['value'], best['value'])
+                wording = cls.setdefault('wording', {'compared': 0, 'verbatim': 0, 'paraphrased': 0, 'unsupported': 0,
+                                                     'similarity': 0.0, 'support': 0.0})
+                wording['compared'] += 1; wording['similarity'] += similar; wording['support'] += supported
+                if supported < SUPPORTED:
+                    wording['unsupported'] += 1; cls['contradict'] += 1
+                    failures.append({'id': row['id'], 'kind': 'description_unsupported', 'path': row['path'],
+                                     'field': row['field'], 'similarity': round(similar, 3), 'support': round(supported, 3)})
+                else:
+                    wording['verbatim' if similar >= VERBATIM else 'paraphrased'] += 1; cls['agree'] += 1
     for cls in classes.values():
+        if 'wording' in cls:
+            wording = cls['wording']
+            wording['similarity'] = round(wording['similarity'] / wording['compared'], 3)
+            wording['support'] = round(wording['support'] / wording['compared'], 3)
+            wording['verbatimRate'] = round(wording['verbatim'] / wording['compared'], 3)
         cls['recall'] = round(cls['found'] / cls['reference'], 3) if cls['reference'] else None
         judged = cls['agree'] + cls['contradict']
         cls['precision'] = round(cls['agree'] / judged, 3) if judged else None
