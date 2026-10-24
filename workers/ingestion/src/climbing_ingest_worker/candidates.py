@@ -590,7 +590,7 @@ def _groups_from_table_chunk(
                 "name": name,
                 "grade": grade or project_grade,
                 "sitStart": sit_start,
-                "sourceText": _group_source_text(label, name, raw_grade_for_source, raw_protection),
+                "sourceText": _table_row_full_text(row),
                 "protection": protection,
                 "protectionCount": protection_count,
                 "rawProtectionText": raw_protection,
@@ -750,6 +750,8 @@ def _semantic_grade_from_table_cell(value: str) -> tuple[str | None, bool]:
     # heuristics. In particular, traditional routes can legitimately use low
     # UIAA/Roman grades (I-III), and a parenthetical variant must not replace
     # the leading/main grade.
+    if _annotated_route_grade_variants(value):
+        return value.strip(), False
     roman_match = SEMANTIC_ROMAN_GRADE_RE.match(value)
     if roman_match:
         return roman_match.group("grade"), False
@@ -928,7 +930,7 @@ def _table_row_groups(row: dict[str, Any], *, headers: Any = None, grade_columns
                     "name": name,
                     "grade": grade,
                     "sitStart": sit_start,
-                    "sourceText": _table_row_text(row),
+                    "sourceText": _table_row_full_text(row),
                     "protection": protection,
                     "protectionCount": protection_count,
                     "rawProtectionText": raw_protection,
@@ -1545,6 +1547,32 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
     return None
 
 
+def extract_named_boulder_variant_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
+    pattern = re.compile(
+        rf"\b(?P<start>stand(?:ing)?|sit(?:ting)?)[ -]+start\b"
+        rf"[^.!?;]{{0,400}}?\b(?:is|goes\s+at|graded|rated)\s+"
+        rf"(?P<grade>{FONT_GRADE_RE}|{HUECO_GRADE_RE})\s+"
+        rf"(?:and\s+)?(?:is\s+)?(?:called|named)\s+"
+        rf"(?P<name>[^.!?;]{{1,120}}?)(?=[.!?;]|$)",
+        re.IGNORECASE,
+    )
+    candidates: list[dict[str, Any]] = []
+    for match in pattern.finditer(page.text_content or ""):
+        name = re.sub(r"\s+", " ", match.group("name")).strip().strip("\"'“”‘’")
+        candidate = make_route_candidate(
+            job, page,
+            entity_type="boulder_problem",
+            name=name,
+            grade=match.group("grade"),
+            source_text=match.group(0),
+            confidence=0.68,
+            sit_start=match.group("start").lower().startswith("sit"),
+        )
+        if candidate:
+            candidates.append(candidate)
+    return candidates
+
+
 def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, boulder_context: bool) -> list[dict[str, Any]]:
     tables = page.artifact.get("tables") if isinstance(page.artifact, dict) else None
     if not isinstance(tables, list):
@@ -2141,6 +2169,112 @@ def _is_reviewable_project_placeholder_candidate(candidate: dict[str, Any]) -> b
     )
 
 
+def extract_labeled_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *, boulder_context: bool) -> dict[str, Any] | None:
+    parts = line.strip().strip("|").split("|")
+    if len(parts) < 2:
+        return None
+    headers: list[str] = []
+    cells: list[dict[str, Any]] = []
+    for part in parts:
+        header, separator, value = part.partition(":")
+        normalized_header = _normalized_table_header(header)
+        if not separator or not normalized_header or normalized_header in headers:
+            return None
+        headers.append(normalized_header)
+        cells.append({"text": value.strip()})
+
+    source_text = line.strip()
+    group = _semantic_table_row_group({"text": source_text, "cells": cells}, headers)
+    if group is None:
+        return None
+    grade = str(group.get("grade") or "")
+    is_boulder = (
+        boulder_context
+        or bool(group.get("sitStart"))
+        or bool(re.fullmatch(r"(?:VIII|VII|VI|IV|V)\+?", grade, re.IGNORECASE))
+        or bool(re.fullmatch(FONT_GRADE_RE, grade) and re.search(r"[A-C]", grade))
+    )
+    entity_type = group.get("routeEntityType") or ("boulder_problem" if is_boulder else "sport_route")
+    candidate = make_route_candidate(
+        job, page,
+        entity_type=entity_type,
+        name=group["name"],
+        grade=group.get("grade"),
+        source_text=source_text,
+        confidence=0.7 if entity_type == "boulder_problem" else 0.66,
+        source_label=group.get("label"),
+        sit_start=True if group.get("sitStart") else None,
+        protection=group.get("protection"),
+        protection_count=group.get("protectionCount"),
+        raw_protection_text=group.get("rawProtectionText"),
+    )
+    if candidate and group.get("tableContext"):
+        candidate["normalized_payload"]["tableContext"] = group["tableContext"]
+        candidate["raw_payload"]["tableContext"] = group["tableContext"]
+        sector_name = group["tableContext"].get("subsector")
+        if sector_name:
+            candidate["raw_payload"]["sectorName"] = {"value": sector_name, "citations": candidate["source_citations"]}
+            candidate["normalized_payload"]["sectorName"] = sector_name
+    return candidate
+
+
+def _annotated_route_grade_variants(value: str) -> list[tuple[str, str]]:
+    parts = value.split("/")
+    if len(parts) < 2:
+        return []
+    variants: list[tuple[str, str]] = []
+    annotated = False
+    for part in parts:
+        match = re.fullmatch(
+            rf"\s*(?P<grade>{FONT_GRADE_RE}|{HUECO_GRADE_RE})\s*(?P<note>\([^()\r\n]+\))?\s*",
+            part,
+            re.IGNORECASE,
+        )
+        if not match or is_project_grade(match.group("grade")):
+            return []
+        annotated = annotated or match.group("note") is not None
+        variants.append((part.strip(), match.group("grade")))
+    return variants if annotated else []
+
+
+def _expand_annotated_route_grade_candidates(candidate: dict[str, Any]) -> list[dict[str, Any]]:
+    if candidate.get("entity_type") not in {"sport_route", "boulder_problem"}:
+        return [candidate]
+    payload = candidate.get("raw_payload") or {}
+    grade_field = payload.get("grade")
+    if not isinstance(grade_field, dict) or not isinstance(grade_field.get("raw"), str):
+        return [candidate]
+    variants = _annotated_route_grade_variants(grade_field["raw"])
+    if not variants:
+        return [candidate]
+
+    normalized = candidate.get("normalized_payload") or {}
+    context = normalized.get("tableContext") or {}
+    explicit_type = _semantic_route_entity_type(context.get("style", ""), context.get("type", ""))
+    expanded: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for raw, grade in variants:
+        entity_type = explicit_type or candidate["entity_type"]
+        is_hueco = bool(re.fullmatch(HUECO_GRADE_RE, grade, re.IGNORECASE))
+        if is_hueco or (not explicit_type and re.fullmatch(FONT_GRADE_RE, grade) and re.search(r"[A-C]", grade)):
+            entity_type = "boulder_problem"
+        is_boulder = entity_type == "boulder_problem"
+        value = normalize_grade(grade, boulder=is_boulder)
+        if (entity_type, value) in seen:
+            continue
+        seen.add((entity_type, value))
+        grade_system = "hueco_boulder" if is_hueco else "font_boulder" if is_boulder else "french_sport"
+        variant = dict(candidate)
+        variant["entity_type"] = entity_type
+        # Keep the original printed row/record and its source binding in every
+        # citation. A normalized grade plus a name is not a supporting quote.
+        variant["raw_payload"] = {**payload, "entityType": entity_type, "gradeSystem": grade_system,
+                                  "grade": {**grade_field, "raw": raw, "value": value}}
+        variant["normalized_payload"] = {**normalized, "gradeSystem": grade_system}
+        expanded.append(variant)
+    return expanded
+
+
 def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
     text = page.text_content or ""
     lines = _candidate_text_lines(page, text)
@@ -2200,6 +2334,23 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
             candidates[route["dedupe_key"]] = route
 
+    if is_web:
+        # Prefer structured tables when their rows are repeated as labeled text.
+        existing_names = {
+            str(candidate.get("display_name") or "").casefold()
+            for candidate in candidates.values()
+            if candidate.get("entity_type") in {"sport_route", "boulder_problem", "multipitch_route"}
+        }
+        for line in lines:
+            record = extract_labeled_route_candidate(job, page, line, boulder_context=boulder_context)
+            if record and record["display_name"].casefold() not in existing_names:
+                candidates[record["dedupe_key"]] = record
+                existing_names.add(record["display_name"].casefold())
+
+    if boulder_context and not is_web:
+        for route in extract_named_boulder_variant_candidates(job, page):
+            candidates.setdefault(route["dedupe_key"], route)
+
     for route in ([] if is_web else extract_reversed_pdf_table_candidates(job, page)):
         existing = candidates.get(route["dedupe_key"])
         if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
@@ -2236,4 +2387,8 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         _apply_route_safety_warnings(candidate)
         candidate.pop("dedupe_key", None)
 
-    return filtered_candidates
+    return [
+        variant
+        for candidate in filtered_candidates
+        for variant in _expand_annotated_route_grade_candidates(candidate)
+    ]
