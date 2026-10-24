@@ -103,6 +103,8 @@ class PersistenceTests(unittest.TestCase):
         versions=[db.execute('SELECT version_id FROM units WHERE id=%s',(w,)).fetchone()['version_id'] for w in works]
         db.execute('UPDATE versions SET current=false WHERE NOT(id=ANY(%s::uuid[]))',(versions,))
         db.execute('UPDATE settings SET paused=false WHERE id=1')
+        # Other suites call attempt_unit directly and leave DBOS rows ENQUEUED.
+        db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE status IN ('ENQUEUED','PENDING')")
         return versions
 
     def learning_unit(self,db,version,root):

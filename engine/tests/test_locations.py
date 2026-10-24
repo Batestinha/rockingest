@@ -6,6 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from rockingest_engine import blobs, capture, locations
+from rockingest_engine.locations import locate
 
 
 def pdf_fixture(rotation=0, photo=False):
@@ -279,3 +280,79 @@ class LocationTests(unittest.TestCase):
             self.assertIs(locations.review_citation(citation,field,unmatched),citation)
         visual = {**citation,'locator':{'evidenceKind':'visual','region':dict(x=.1,y=.2,width=.3,height=.4)}}
         self.assertIs(locations.review_citation(visual,'climb_reference',value),visual)
+
+
+def catalogue_row():
+    """One rendered website catalogue row: headings left, values right."""
+    block_text = '#: 2 | Name: Sakana | Quality: 2'
+    cells = [('#', '2'), ('Name', 'Sakana'), ('Quality', '2')]
+    text, spans = '', []
+    for line, (heading, value) in enumerate(cells):
+        for word, x in ((heading, .03), (value, .27)):
+            start = len(text); text += word + ' '
+            spans.append({'start': start, 'end': start + len(word), 'blockId': 'row',
+                          'box': {'x': x, 'y': .1 + line * .02, 'width': .01 * len(word), 'height': .01}})
+    page = {'id': 'page', 'number': 1, 'image_blob': 'a' * 64, 'width': 1000, 'height': 1000,
+            'geometry': {'imageSha256': 'a' * 64, 'layers': [{'text': text, 'spans': spans}]},
+            'web_evidence': {'sourceBlocks': [{'id': 'row', 'captureId': 'capture', 'sourceSha256': 'b' * 64,
+                                               'text': block_text}]}}
+    def citation(quote):
+        return {'pageId': 'capture', 'sourceText': quote,
+                'locator': {'sourceBlock': 'row', 'sourceSha256': 'b' * 64, 'sourcePart': f'span:0:{len(block_text)}'}}
+    return page, citation, block_text
+
+
+class CatalogueRowHighlightTests(unittest.TestCase):
+    def test_a_value_repeated_in_its_row_highlights_the_fields_own_cell(self):
+        page, citation, _ = catalogue_row()
+        # Production 2026-10-24: "Quality: 2" also lit up the "#: 2" cell.
+        everywhere = locate(citation('2'), page)
+        self.assertEqual(len(everywhere['boxes']), 2)
+        own = locate(citation('2'), page, 'quality')
+        self.assertEqual(len(own['boxes']), 1)
+        self.assertAlmostEqual(own['boxes'][0]['y'], .14, delta=.01)
+        label = locate(citation('2'), page, 'source_label')
+        self.assertAlmostEqual(label['boxes'][0]['y'], .10, delta=.01)
+
+    def test_a_whole_row_citation_shows_only_the_cited_fields_cell(self):
+        page, citation, row = catalogue_row()
+        whole = locate(citation(row), page)
+        self.assertEqual(len(whole['boxes']), 6, 'without a field every heading and value stays highlighted')
+        cell = locate(citation(row), page, 'quality')
+        self.assertEqual(len(cell['boxes']), 2, 'the heading and its value form the cell')
+        self.assertTrue(all(abs(b['y'] - .14) < .01 for b in cell['boxes']))
+        self.assertEqual(len(locate(citation(row), page, 'climbing_discipline')['boxes']), 6,
+                         'a field without a heading in the row keeps the whole row')
+
+    def test_several_verified_regions_are_all_shown(self):
+        page, _, _ = catalogue_row()
+        regions = [{'x': .1, 'y': .1, 'width': .1, 'height': .05}, {'x': .5, 'y': .6, 'width': .1, 'height': .05}]
+        visual = {'pageId': 'page', 'sourceText': '', 'locator': {'evidenceKind': 'visual', 'imageSha256': 'a' * 64,
+                                                                    'region': regions[0], 'regions': regions}}
+        self.assertEqual(len(locate(visual, page)['boxes']), 2)
+        del visual['locator']['regions']
+        self.assertEqual(len(locate(visual, page)['boxes']), 1)
+
+
+class FocusCitationTests(unittest.TestCase):
+    def context(self, *features):
+        anchors = {'img': {'id': 'img', 'kind': 'image', 'pageId': 'page', 'imageSha256': 'a' * 64, 'sourceSha256': 'a' * 64}}
+        box = lambda x: {'type': 'box', 'points': [{'x': x, 'y': .2}, {'x': x + .1, 'y': .3}]}
+        built = [{'id': f'f{i}', 'anchorId': 'img', 'kind': kind, 'geometry': box(.1 + .3 * i), 'subjectIds': ['s']}
+                 for i, kind in enumerate(features)]
+        return {'anchors': anchors, 'feature': built[0], **({'features': built} if len(built) > 1 else {})}
+
+    def test_region_less_visual_identity_takes_its_own_feature(self):
+        from rockingest_engine.interpretation_locations import focus_citation
+        citation = {'pageId': 'page', 'sourceText': 'Page 13',
+                    'locator': {'evidenceKind': 'visual', 'anchorId': 'img', 'imageSha256': 'a' * 64, 'sourceSha256': 'a' * 64}}
+        # Production 2026-10-24: 285 Baía identity facts showed no highlight.
+        focused = focus_citation(citation, self.context('map_marker'))
+        self.assertAlmostEqual(focused['locator']['region']['x'], .1, delta=.01)
+        self.assertNotIn('regions', focused['locator'])
+        both = focus_citation(citation, self.context('annotation', 'annotation'))
+        self.assertEqual(len(both['locator']['regions']), 2)
+        verified = {**citation, 'locator': {**citation['locator'], 'region': {'x': .7, 'y': .7, 'width': .1, 'height': .1}}}
+        self.assertEqual(focus_citation(verified, self.context('map_marker')), verified, 'a verified region is never replaced')
+        other_image = {**citation, 'locator': {**citation['locator'], 'anchorId': 'elsewhere'}}
+        self.assertEqual(focus_citation(other_image, self.context('map_marker')), other_image)

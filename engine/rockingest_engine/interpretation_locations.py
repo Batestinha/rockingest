@@ -7,6 +7,9 @@ import json
 
 from . import blobs, knowledge as k
 
+# Features that locate their subject on an image; references and legends do not.
+OWN_FEATURE_KINDS = ('annotation', 'map_marker', 'route_line', 'access_path', 'boundary')
+
 
 def publication_contexts(db, facts):
     by_id = {str(f['id']): f for f in facts}
@@ -19,6 +22,7 @@ def publication_contexts(db, facts):
         JOIN units w ON w.id=r.work_id WHERE p.fact_id=ANY(%s::uuid[])''',
         (list(by_id),)).fetchall()
     graphs, packets, entity_deps, result, entries, identities = {}, {}, {}, {}, {}, []
+    own_features = {}
     for row in rows:
         fact = by_id[str(row['fact_id'])]
         locator = fact['citation'].get('locator', {})
@@ -45,6 +49,9 @@ def publication_contexts(db, facts):
         unit = str(row['interpretation_id'])
         if row['target'].startswith('entity:'):
             identities.append((str(row['fact_id']), (unit, row['target'], row['dependency_sha256'])))
+            own_features[str(row['fact_id'])] = (anchors, [f for f in graph['features'].values()
+                if row['target'].removeprefix('entity:') in f['subjectIds'] and f['kind'] in OWN_FEATURE_KINDS],
+                unit, row['graph_blob'], row['context_blob'])
         elif feature and fact['ready']:
             # A ready published claim proves that its entry annotation passed
             # independent review. Its unchanged subject may also have generated
@@ -58,6 +65,23 @@ def publication_contexts(db, facts):
             target = 'entity:' + claim['subjectId']
             binding = (unit, target, entity_deps[key][target])
             entries.setdefault(binding, []).append(context)
+    # The own-feature fallback below uses only boxes that passed independent
+    # review in their current form (accepted check, unchanged dependency).
+    accepted = {(str(r['interpretation_id']), r['target'], r['dependency_sha256']) for r in db.execute(
+        '''SELECT interpretation_id,target,dependency_sha256 FROM interpretation_checks
+        WHERE status='accepted' AND target LIKE 'feature:%%' AND interpretation_id=ANY(%s::uuid[])''',
+        (list({v[2] for v in own_features.values()}),)).fetchall()} if own_features else set()
+    feature_deps = {}
+
+    def verified(feature, unit, graph_blob, context_blob):
+        key = (graph_blob, context_blob)
+        if key not in feature_deps:
+            graph = graphs[graph_blob]
+            feature_deps[key] = k.dependencies({name: list(graph[name].values()) for name in k.COLLECTIONS},
+                                               packets[context_blob])
+        target = 'feature:' + feature['id']
+        return (unit, target, feature_deps[key].get(target)) in accepted
+
     for fact_id, binding in identities:
         cite = by_id[fact_id]['citation']
         original = cite.get('locator', {}).get('originalCitation', cite)
@@ -74,13 +98,53 @@ def publication_contexts(db, facts):
         # guess which one identifies a subject or merge unrelated page regions.
         if len(matches) == 1:
             result[fact_id] = next(iter(matches.values()))
+        elif not matches:
+            # Without a claim-bound entry, the subject's single own feature on
+            # the cited image still locates it (2026-10-24: 285 Baía identity
+            # facts had a region-less visual citation and showed no highlight).
+            # A printed label or repeated name otherwise lights up every textual
+            # occurrence on the page; its subject's own box is unambiguous.
+            if fact_id not in own_features:
+                continue
+            anchors, features, unit, graph_blob, context_blob = own_features[fact_id]
+            cited = anchors.get(cite.get('locator', {}).get('anchorId'))
+            if not cited or cited.get('sourceSha256') != original.get('locator', {}).get('sourceSha256'):
+                continue
+            own = [f for f in features if (anchors.get(f['anchorId']) or {}).get('kind') == 'image'
+                   and anchors[f['anchorId']]['pageId'] == cite['pageId'] == cited['pageId']
+                   and (cited.get('kind') != 'image' or f['anchorId'] == cited['id'])]
+            own = [f for f in own if verified(f, unit, graph_blob, context_blob)]
+            # Several features: a single map marker, else the single box around
+            # the subject's printed entry, locates it; never choose among lines.
+            markers = [f for f in own if f['kind'] == 'map_marker']
+            entries_only = [f for f in own if f['kind'] == 'annotation']
+            choice = own if len(own) == 1 else markers if len(markers) == 1 else entries_only if len(entries_only) == 1 else []
+            if choice:
+                result[fact_id] = {'anchors': anchors, 'feature': choice[0]}
+            elif (by_id[fact_id]['field'] in ('subject_relation', 'parent') and len(entries_only) > 1
+                  and len({f['anchorId'] for f in entries_only}) == 1):
+                # A subject printed in several entries on one image (a boulder
+                # heading repeated per photo): show all of its own boxes rather
+                # than the whole page, which also covers other subjects.
+                result[fact_id] = {'anchors': anchors, 'feature': entries_only[0], 'features': entries_only}
     return result
 
 
 def focus_citation(citation, context):
-    if not context or citation.get('locator', {}).get('evidenceKind') == 'visual':
-        return citation
     locator = citation.get('locator', {})
+    if not context:
+        return citation
+    if locator.get('evidenceKind') == 'visual':
+        # A verified region stays. A region-less visual identity takes only its
+        # own feature on the same cited image; nothing else is substituted.
+        feature = context.get('feature')
+        image = context['anchors'].get(feature['anchorId']) if feature else None
+        if (locator.get('region') or not image or image['id'] != locator.get('anchorId')
+                or image.get('imageSha256') != locator.get('imageSha256') or image['pageId'] != citation['pageId']):
+            return citation
+        regions = [k.geometry_bounds(f['geometry']) for f in context.get('features', [])]
+        return {**citation, 'locator': {**locator, 'region': k.geometry_bounds(feature['geometry']),
+                                        **({'regions': regions} if len(regions) > 1 else {})}}
     anchor = context['anchors'].get(locator.get('anchorId'))
     original = locator.get('originalCitation', citation)
     if not anchor or anchor['sourceSha256'] != original.get('locator', {}).get('sourceSha256'):
@@ -91,7 +155,9 @@ def focus_citation(citation, context):
             {**citation, 'sourceText': anchor['text']}]
     feature = context['feature']
     image = context['anchors'].get(feature['anchorId']) if feature else None
-    if image and image['pageId'] == citation['pageId'] == anchor['pageId']:
+    if image and image['pageId'] == citation['pageId'] == anchor['pageId'] and image.get('imageSha256'):
         focused.update(evidenceKind='visual', imageSha256=image['imageSha256'],
                        region=k.geometry_bounds(feature['geometry']))
+        if len(context.get('features', [])) > 1:
+            focused['regions'] = [k.geometry_bounds(f['geometry']) for f in context['features']]
     return {**citation, 'locator': focused}

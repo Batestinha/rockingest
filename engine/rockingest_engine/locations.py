@@ -268,18 +268,53 @@ def source_block_images(citation, page):
             if item.get('blockId') == block['id'] and item.get('url') in block.get('assets', [])]
 
 
-def locate(citation, page):
+def cell_heading(field):
+    """The catalogue heading a field's value sits under, normalized."""
+    if field in ('source_label', 'label'):
+        return '#'
+    return re.sub(r'[^a-z]', '', (field or '').removeprefix('source_').casefold())
+
+
+def heading_before(layer, span, block_id):
+    spans = [s for s in layer['spans'] if s.get('blockId') == block_id and s['end'] <= span['start']]
+    if not spans:
+        return None
+    text = layer['text'][max(spans, key=lambda s: s['start'])['start']:max(s['end'] for s in spans)]
+    return '#' if text.strip() == '#' else re.sub(r'[^a-z]', '', text.casefold())
+
+
+def row_cell_spans(layer, block, field):
+    """The heading and value spans of one field's cell in a rendered catalogue row."""
+    keys = [re.sub(r'[^a-z#]', '', part.split(':', 1)[0].casefold()) for part in block['text'].split(' | ') if ':' in part]
+    want = cell_heading(field)
+    exact = [k for k in keys if k == want]
+    loose = [k for k in keys if want and (k.startswith(want) or want.startswith(k))]
+    key = exact[0] if exact else loose[0] if len(loose) == 1 else None
+    if not key:
+        return []
+    spans = sorted((s for s in layer['spans'] if s.get('blockId') == block['id']), key=lambda s: s['start'])
+    label = lambda s: re.sub(r'[^a-z#]', '', layer['text'][s['start']:s['end']].casefold())
+    cell = []
+    for span in spans:
+        if cell and label(span) in keys and label(span) != key:
+            break
+        if cell or label(span) == key:
+            cell.append(span)
+    return cell
+
+
+def locate(citation, page, field=None):
     result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': [], 'order': [1, 0]}
     locator = citation.get('locator', {})
     if locator.get('evidenceKind') == 'visual':
         # These regions passed independent visual verification. Never substitute
         # a same-letter glyph elsewhere on the page (e.g. parking P vs boulder P).
         if locator.get('imageSha256') == page.get('image_blob') and locator.get('region'):
-            b = locator['region']
             px, py = 3/(page.get('width') or 1000), 3/(page.get('height') or 1000)
-            bounds = box([(b['x']-px, b['y']-py), (b['x']+b['width']+px, b['y']+b['height']+py)])
-            if bounds:
-                result.update(boxes=[bounds], order=[b['y'], b['x']])
+            boxes = [bounds for b in locator.get('regions') or [locator['region']]
+                     if (bounds := box([(b['x']-px, b['y']-py), (b['x']+b['width']+px, b['y']+b['height']+py)]))]
+            if boxes:
+                result.update(boxes=boxes, order=[boxes[0]['y'], boxes[0]['x']])
         return result
     layout = page.get('geometry') or {}
     if layout.get('imageSha256') != page.get('image_blob'):
@@ -295,7 +330,7 @@ def locate(citation, page):
         scope_ranges = [m.span() for m in re.finditer(quote_pattern(scope), text, re.IGNORECASE)] if scope else []
         if scopes and not scope_ranges and not bound_block:
             continue  # Never widen a missing scoped passage to the whole page.
-        spans = []
+        found = []
         # Literal grades and ratings are tokens: V is not V+ or Viva, and a
         # single star is not an occurrence within a three-star rating.
         matches = re.finditer(r'(?<![\w+*])'+quote_pattern(quote)+r'(?![\w+*])', text, re.IGNORECASE) if quote else []
@@ -304,10 +339,22 @@ def locate(citation, page):
             lower, upper = offsets[start], offsets[match.end()-1]+1
             if bound_block or not scope_ranges or any(lo <= start and match.end() <= hi for lo,hi in scope_ranges):
                 matched = [s for s in layer['spans'] if s['end'] > lower and s['start'] < upper]
-                if not bound_block or all(s.get('blockId') == bound_block['id'] for s in matched):
-                    spans.extend(matched)
-            if len(spans) >= 2048:
+                if matched and (not bound_block or all(s.get('blockId') == bound_block['id'] for s in matched)):
+                    found.append(matched)
+            if sum(map(len, found)) >= 2048:
                 break
+        if bound_block and field and len(found) > 1:
+            # A short value can repeat within its own catalogue row ("#: 2 |
+            # Quality: 2"). Prefer the cell under the fact's own heading.
+            own = [m for m in found if heading_before(layer, m[0], bound_block['id']) == cell_heading(field)]
+            if len(own) == 1:
+                found = own
+        spans = [s for matched in found for s in matched]
+        if (bound_block and field and spans and ' '.join(bound_block.get('text', '').split()) == quote
+                and ' | ' in bound_block.get('text', '')):
+            # A whole-row citation (the cell holds "?", "Proj." or nothing) still
+            # belongs to one field: show that cell, not every cell in the row.
+            spans = row_cell_spans(layer, bound_block, field) or spans
         if spans:
             boxes = line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
             result['boxes'] = boxes
@@ -315,6 +362,11 @@ def locate(citation, page):
             break
     if not result['boxes']:
         spans = source_block_spans(citation, page)
+        block = _source_block(citation, page, whole_quote=True) if spans and field else None
+        if block and ' | ' in block.get('text', ''):
+            # Whole-row citations of one field show that field's cell.
+            layer = next((l for l in layout.get('layers', []) if any(s in l.get('spans', []) for s in spans)), None)
+            spans = (row_cell_spans(layer, block, field) if layer else []) or spans
         if spans:
             boxes = line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
             result.update(boxes=boxes, order=[boxes[0]['y'], boxes[0]['x']])
