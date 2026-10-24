@@ -11,7 +11,10 @@ from test_engine import PersistenceTests as Fixtures
 class ProcessingDetailsTests(unittest.TestCase):
     setUpClass = classmethod(lambda cls: Fixtures.setUpClass.__func__(cls))
     tearDownClass = classmethod(lambda cls: Fixtures.tearDownClass.__func__(cls))
-    setUp = Fixtures.setUp
+    def setUp(self):
+        Fixtures.setUp(self)
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
     source = Fixtures.source
 
     def test_overview_and_history_include_current_and_previous_parser_attempts(self):

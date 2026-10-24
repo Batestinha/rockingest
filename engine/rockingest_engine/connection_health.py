@@ -26,13 +26,14 @@ def snapshot(db, account):
 
 def admits(db, account, probe=None):
     row = db.execute('SELECT * FROM connection_health WHERE connection_id=%s', (account['id'],)).fetchone()
-    # Legacy, never-quarantined accounts retain the caller's pinned configuration.
-    if not row and not probe:
-        return True
+    # Admission and account removal share this lock: a deleted or disabled
+    # account cannot start a request from a previously captured configuration.
     settings = db.execute('SELECT configuration FROM settings WHERE id=1 FOR SHARE').fetchone()
     current = next((a for a in (settings or {}).get('configuration', {}).get('connections', []) if a['id'] == account['id']), None)
     if not current or not current['enabled'] or generation(current) != generation(account):
         return False
+    if not row and not probe:
+        return True
     if probe:
         return probe == snapshot(db, current) and (not row or row['credential_generation'] == generation(current))
     return not row or row['state'] == 'available' and row['credential_generation'] == generation(current)

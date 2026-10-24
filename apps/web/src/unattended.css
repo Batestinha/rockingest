@@ -190,7 +190,7 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 
 /* Keep the document and its evidence usable at phone sizes. */
 .mobile-menu-button.ant-btn{display:none}
-.review-topbar{display:flex;align-items:center;justify-content:space-between}
+.review-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .review-navigation-bar{display:flex;gap:8px;align-items:center;background:var(--workspace-f7f8fa)}
 .review-navigation-bar .source-page-navigation{flex:1}
 .source-page-navigation>.ant-btn{width:44px;min-width:44px;padding:0}
@@ -336,6 +336,7 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
   .narrow-review .review-topbar{display:contents}
   .narrow-review .review-topbar>.ant-btn{grid-row:1;grid-column:1;justify-self:start;align-self:start}
   .narrow-review .review-topbar>.ant-btn:last-child{grid-column:2;justify-self:end}
+  .narrow-review .review-topbar>.ant-space{grid-row:1;grid-column:2;justify-self:end}
   .narrow-review .review-controls>.review-heading{grid-row:1;grid-column:1;margin:0 0 0 100px;align-self:center}
   .narrow-review .review-heading h2{font-size:18px}
   .narrow-review .review-count-explanation{display:none}

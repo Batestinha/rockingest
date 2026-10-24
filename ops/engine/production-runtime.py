@@ -181,11 +181,14 @@ class Runtime:
                                'commit':env['ROCKINGEST_RELEASE_COMMIT'],'image':env['ROCKINGEST_ENGINE_IMAGE']})
                 direct.atomic_text(self.destination/'previous-release.env',direct.ENV_STORE.read_text())
             env.update(ROCKINGEST_ENGINE_IMAGE=request['image'],ROCKINGEST_RELEASE_COMMIT=request['commit'],ROCKINGEST_RELEASE_TREE=tree)
-            # A compatible browser image may accompany only the authorized
+            # Compatible API/browser images may accompany only the authorized
             # initial baseline. Parser-only promotions preserve all other roles.
-            if request['commit']==self.authorization['initialCommit'] and self.authorization.get('initialWebImage'):
-                direct.image_identity(self.authorization['initialWebImage'])
-                env['ROCKINGEST_WEB_IMAGE']=self.authorization['initialWebImage']
+            if request['commit']==self.authorization['initialCommit']:
+                for role in ('Api', 'Web'):
+                    image=self.authorization.get('initial'+role+'Image')
+                    if image:
+                        direct.image_identity(image)
+                        env['ROCKINGEST_'+role.upper()+'_IMAGE']=image
             save(self.destination/'runtime-activation-barrier.json',{'commit':request['commit'],'image':request['image'],
                 'recovery':'Resume this exact paused activation. Reverting code requires restoring its database checkpoint.'})
             direct.atomic_text(direct.ENV_STORE,''.join(key+'='+value+'\n' for key,value in sorted(env.items())))

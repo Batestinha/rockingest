@@ -21,6 +21,13 @@ afterEach(() => {
 });
 
 describe("browser API boundary", () => {
+  it('binds account deletion to an exact confirmation, revision and CSRF token',async()=>{
+    vi.stubGlobal('document',{cookie:'__Host-topomare-csrf=csrf'});
+    const fetch=vi.fn(async()=>new Response(JSON.stringify({id:proposalId,state:'removed',revision:8}),{status:200}));vi.stubGlobal('fetch',fetch);
+    await ingestApi.removeAgentConnection(proposalId,7);
+    expect(fetch).toHaveBeenCalledWith(`/api/workspace/v1/agent-connections/${proposalId}`,expect.objectContaining({method:'DELETE',
+      headers:expect.objectContaining({'x-topomare-csrf':'csrf'}),body:JSON.stringify({expectedRevision:7,confirmConnectionId:proposalId})}));
+  });
   it("strictly validates a persisted immutable Catalog receipt", () => {
     const receipt = ReviewProposalSchema.shape.submissionReceipt.parse({
       snapshotId,

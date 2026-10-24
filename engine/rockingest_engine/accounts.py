@@ -6,6 +6,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -325,10 +326,12 @@ async def create(request: Request):
 @router.patch('/agent-connections/{connection_id}')
 async def update(connection_id: UUID, request: Request):
     body = await request.json()
-    if set(body) - {'name', 'enabled', 'accountEmail'} or ('enabled' in body and type(body['enabled']) is not bool):
+    if set(body) - {'name', 'enabled', 'accountEmail', 'expectedRevision'} or ('enabled' in body and type(body['enabled']) is not bool):
         fail('invalid_connection_change', 400)
     with connect() as db:
         row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        if 'expectedRevision' in body and body['expectedRevision'] != row['revision']:
+            fail('settings_revision_changed')
         configuration = row['configuration']; account = lookup(configuration, connection_id)
         if 'name' in body:
             name = str(body['name']).strip()
@@ -337,6 +340,8 @@ async def update(connection_id: UUID, request: Request):
             account['name'] = name
         if 'enabled' in body:
             account['enabled'] = body['enabled']
+            if not body['enabled']:
+                db.execute("UPDATE account_tasks SET state='cancelled',public='{}',login_code=NULL WHERE connection_id=%s AND state='queued' AND kind<>'credential_cleanup'", (connection_id,))
         if 'accountEmail' in body:
             if account['access_type'] != 'api' or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', body['accountEmail']):
                 fail('invalid_account_identity', 400)
@@ -344,6 +349,73 @@ async def update(connection_id: UUID, request: Request):
         save(db, row, configuration)
         audit(db, request.headers['x-engine-actor'], 'connection.updated', connection_id, {'fields': list(body)})
     return {'id': str(connection_id)}
+
+
+def remove_connection(db, connection_id, expected_revision, actor):
+    row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+    if expected_revision != row['revision']:
+        fail('settings_revision_changed')
+    config = row['configuration']; account = lookup(config, connection_id)
+    directory = ROOT / str(UUID(str(connection_id)))
+    # Only this connection's managed cache is disposable. Other commissioned
+    # credential paths may be shared and remain under their owner's control.
+    credential = account.get('credential_file')
+    if credential and Path(credential) != directory / 'credentials.json':
+        fail('connection_credential_not_managed', 409)
+    if any(a['id'] != str(connection_id) and a.get('credential_file') and Path(a['credential_file']).is_relative_to(directory)
+           for a in config['connections']):
+        fail('connection_credential_shared', 409)
+    if (directory.exists() or directory.is_symlink()) and (
+            directory.resolve() != directory or not directory.is_dir() or directory.stat().st_uid != 0):
+        fail('connection_credential_directory_invalid', 409)
+    config['connections'].remove(account)
+    routing = config.get('routing', {})
+    if routing.get('preferredAccountId') == str(connection_id):
+        routing['preferredAccountId'] = None
+    for policy in routing.get('tasks', {}).values():
+        for choice in [policy.get('primary'), *policy.get('fallbacks', [])]:
+            if choice:
+                choice['accountPreferences'] = [value for value in choice.get('accountPreferences', []) if value != str(connection_id)]
+    db.execute("""UPDATE account_tasks SET state=CASE WHEN state IN ('queued','running','awaiting_user')
+        THEN 'cancelled' ELSE state END,public='{}',login_code=NULL WHERE connection_id=%s""", (connection_id,))
+    cleanup = task(db, connection_id, 'credential_cleanup', {})
+    revision = save(db, row, config)
+    audit(db, actor, 'connection.removed', connection_id, {'credentialCleanupTask': cleanup,
+        'historyPreserved': True, 'routingPreferencesRemoved': True})
+    return {'id': str(connection_id), 'state': 'removed', 'revision': revision}
+
+
+@router.delete('/agent-connections/{connection_id}')
+async def remove(connection_id: UUID, request: Request):
+    body = await request.json()
+    if body.get('confirmConnectionId') != str(connection_id):
+        fail('connection_confirmation_required', 400)
+    with connect() as db:
+        return remove_connection(db, connection_id, body.get('expectedRevision'), request.headers['x-engine-actor'])
+
+
+def cleanup_credentials(identifier):
+    """Drain existing official clients before deleting their exact private cache."""
+    with connect() as db:
+        settings = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        row = db.execute('SELECT * FROM account_tasks WHERE id=%s FOR UPDATE', (identifier,)).fetchone()
+        if row['state'] == 'succeeded':
+            return
+        connection_id = row['connection_id']
+        if any(a['id'] == str(connection_id) for a in settings['configuration']['connections']):
+            raise RuntimeError('credential_cleanup_connection_present')
+        busy = db.execute("""SELECT 1 FROM agent_attempts WHERE connection_id=%s AND state='running'
+            UNION ALL SELECT 1 FROM account_tasks t JOIN dbos.workflow_status w ON w.workflow_uuid='account:'||t.id::text
+            WHERE t.connection_id=%s AND t.id<>%s AND w.status='PENDING' LIMIT 1""", (connection_id, connection_id, identifier)).fetchone()
+        if busy:
+            return 5
+        directory = ROOT / str(connection_id)
+        if directory.exists() or directory.is_symlink():
+            if directory.resolve() != directory or directory.stat().st_uid != 0:
+                raise RuntimeError('credential_cleanup_directory_invalid')
+            shutil.rmtree(directory)
+        db.execute("UPDATE account_tasks SET state='succeeded',error_code=NULL,public='{}',login_code=NULL WHERE id=%s", (identifier,))
+        audit(db, None, 'connection.credentials_removed', connection_id, {'cleanupTask': str(identifier)})
 
 
 @router.post('/agent-connections/{connection_id}/disconnect')
@@ -571,10 +643,23 @@ def run_account(identifier):
     with connect() as db:
         row = db.execute('SELECT * FROM account_tasks WHERE id=%s', (identifier,)).fetchone()
         if row['state'] in ('connected', 'succeeded', 'cancelled'): return
+        cleanup = row['kind'] == 'credential_cleanup'
+    if cleanup:
+        try:
+            return cleanup_credentials(identifier)
+        except OSError:
+            with connect() as db:
+                db.execute("UPDATE account_tasks SET error_code='credential_cleanup_unavailable' WHERE id=%s", (identifier,))
+            return 30
+    with connect() as db:
         settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+        # Removal can commit between dispatch and this step's first read.
+        if not any(a['id'] == str(row['connection_id']) for a in settings['configuration']['connections']):
+            return
         account = lookup(settings['configuration'], row['connection_id'])
         probe = connection_health.snapshot(db,account) if row['kind']=='test' else None
-        db.execute("UPDATE account_tasks SET state='running',error_code=NULL,public='{}' WHERE id=%s", (identifier,))
+        if not db.execute("UPDATE account_tasks SET state='running',error_code=NULL,public='{}' WHERE id=%s AND state<>'cancelled' RETURNING id", (identifier,)).fetchone():
+            return
     try:
         patch = {}; credential = None; quota = None
         if row['kind'] == 'login':
@@ -646,4 +731,5 @@ def run_account(identifier):
 
 @DBOS.workflow(name='account', max_recovery_attempts=None)
 def account_workflow(identifier: str):
-    run_account(identifier)
+    while delay := run_account(identifier):
+        DBOS.sleep(delay)

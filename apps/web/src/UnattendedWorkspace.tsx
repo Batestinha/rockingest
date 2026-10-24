@@ -16,6 +16,7 @@ import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpret
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
 import {SourceProcessing,ProcessingHistoryDrawer} from './SourceProcessing.js';
+import {SourceRemoval} from './SourceRemoval.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,secondaryFacts} from './reviewCounts.js';
 
 const {Title,Text,Paragraph}=Typography;
@@ -127,7 +128,8 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
         <Paragraph type="secondary">{t(status==='approved'?'All automated stages are complete. Human review decisions are shown separately.':sourceStatusCopy[status])}</Paragraph>
         <div className="processing-source-list">{rows.map(row=><article className={`processing-source-card${row.parentSourceId?' source-child':''}`} key={row.sourceId} aria-label={row.displayName}>
           <header className="processing-source-heading"><div>{name(row)}
-            <Tag color={row.progress.automatedComplete?'green':'blue'}>{t(row.progress.automatedComplete?'Automated work complete':'Ingestion in progress')}</Tag></div>{open(row)}</header>
+            <Tag color={row.progress.automatedComplete?'green':'blue'}>{t(row.progress.automatedComplete?'Automated work complete':'Ingestion in progress')}</Tag></div><Space wrap>{open(row)}
+              {access.operate?<SourceRemoval sourceId={row.sourceId} name={row.displayName} onRemoved={async()=>{if(data.items.length===1&&offset)setOffset(Math.max(0,offset-30));else await load();}}/>:null}</Space></header>
           <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>
           {row.nextCheckAt?<Text type="secondary">{t('Next website recheck')}: {date(row.nextCheckAt)}</Text>:null}
         </article>)}</div></section>:null;
@@ -303,7 +305,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <section className="review-facts-pane" aria-label={t('Facts')}>
     <header className="review-controls">
     <div className="review-topbar"><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
-    <Button type="text" onClick={()=>setSourceDetailsOpen(true)}>{t('Source details')}</Button></div>
+    <Space wrap><Button type="text" onClick={()=>setSourceDetailsOpen(true)}>{t('Source details')}</Button>
+      {access.operate&&!archiveWorkspace&&data?<SourceRemoval sourceId={sourceId} name={data.displayName} onRemoved={onBack}/>:null}</Space></div>
     <Drawer title={t('Source details')} open={sourceDetailsOpen} onClose={()=>setSourceDetailsOpen(false)} width="min(440px,100vw)">
       <Paragraph>{data?.displayName}</Paragraph><Paragraph>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Paragraph>
       <Paragraph>{t('Each subject row contains individual facts, such as a name, grade, access note or topo line.')}</Paragraph>

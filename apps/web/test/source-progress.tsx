@@ -26,6 +26,10 @@ const data=SourceOverviewV2Schema.parse({schemaVersion:2,observedAt:now,host:{st
     progress:{...progress,facts:{ready:0,awaitingVerification:5,reviewed:0},issues:[{kind:'external',stage:'Source verification',code:'agent_auth_unavailable',message:'Provider authentication is unavailable for this task',count:1,retryAt:null}]}}
 ]});
 ingestApi.sourcesOverview=async()=>structuredClone(data);
+ingestApi.removeSource=async(sourceId,input)=>{
+  data.items=data.items.filter(row=>row.sourceId!==sourceId);data.total=data.items.length;
+  return {id:input.requestId,sourceId};
+};
 createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><App><div className="workspace-content">
   <SourcesHome access={{view:true,review:true,submit:true,operate:true,configure:true}} onOpen={()=>{}}/>
 </div></App></ConfigProvider>);

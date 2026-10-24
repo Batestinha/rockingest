@@ -571,7 +571,7 @@ export async function requestJson<T>(url: string, schema: z.ZodType<T, z.ZodType
   return parsed.data;
 }
 
-export async function mutationJson<T>(method: "POST" | "PUT" | "PATCH", url: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown): Promise<T> {
+export async function mutationJson<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", url: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown): Promise<T> {
   return requestJson(url, schema, {
     method,
     headers: { "content-type": "application/json", "x-topomare-csrf": csrfToken() },
@@ -685,7 +685,9 @@ export const ingestApi = {
   modelResults:(input:{task?:string;accountId?:string;model?:string;offset?:number})=>requestJson(`${WORKSPACE}/model-results?${queryString(input)}`,ModelResultsSchema),
   checkAgentAccess:(id:string,input:{model:string;reasoningSettings:z.infer<typeof NativeSettingsSchema>;needsVision:boolean})=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/test`,z.object({testId:UuidSchema,state:z.string(),model:z.string(),errorCode:z.string().nullable()}),input),
   createAgentConnection:(input:z.infer<typeof AgentConnectionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/agent-connections`,z.object({id:UuidSchema}).strict(),input),
-  updateAgentConnection:(id:string,input:{name?:string;enabled?:boolean;accountEmail?:string})=>mutationJson('PATCH',`${WORKSPACE}/agent-connections/${id}`,z.object({id:UuidSchema}).strict(),input),
+  updateAgentConnection:(id:string,input:{name?:string;enabled?:boolean;accountEmail?:string;expectedRevision?:number})=>mutationJson('PATCH',`${WORKSPACE}/agent-connections/${id}`,z.object({id:UuidSchema}).strict(),input),
+  removeAgentConnection:(id:string,expectedRevision:number)=>mutationJson('DELETE',`${WORKSPACE}/agent-connections/${id}`,
+    z.object({id:UuidSchema,state:z.literal('removed'),revision:z.number().int()}).strict(),{expectedRevision,confirmConnectionId:id}),
   agentConnectionTest:(id:string,testId:string)=>requestJson(`${WORKSPACE}/agent-connections/${id}/tests/${testId}`,
     z.object({testId:UuidSchema,model:z.string(),reasoningSettings:NativeSettingsSchema.nullable(),state:z.enum(['queued','running','succeeded','failed']),errorCode:z.string().nullable(),createdAt:z.string()}).strict()),
   refreshAgentModelCatalog:(id:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/model-catalog/refresh`,

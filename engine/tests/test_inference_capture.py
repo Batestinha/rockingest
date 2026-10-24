@@ -30,8 +30,13 @@ class InferenceCaptureTests(unittest.TestCase):
         connection = {'id': uid(), 'enabled': True, 'provider': 'openai', 'access_type': 'api',
                       'credential_file': '/private/fixture', 'endpoint': None}
         choice = {'provider': 'openai', 'accessType': 'api', 'model': 'fixture-primary', 'reasoningSettings': {}}
-        return {'revision': 1, 'configuration': {'connections': [connection], 'routing': {
+        settings = {'revision': 1, 'configuration': {'connections': [connection], 'routing': {
             'preferredAccountId': None, 'tasks': {'topo_extraction': {'primary': choice, 'fallbacks': []}}}}}
+        # Admission validates the current saved account, including accounts
+        # that have never needed authentication recovery.
+        with connect() as db:
+            db.execute('UPDATE settings SET configuration=%s,revision=1,paused=false WHERE id=1', (Jsonb(settings['configuration']),))
+        return settings
 
     def invoke(self, settings, job=None, **kwargs):
         return provider.invoke('topo_extraction', 'same source and instructions', {'type': 'object'},

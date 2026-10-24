@@ -29,6 +29,7 @@ const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['POST', /^\/automation-control$/, 'configure'],
   ['POST', /^\/agent-connections$/, 'configure'],
   ['PATCH', new RegExp(`^/agent-connections/${UUID}$`), 'configure'],
+  ['DELETE', new RegExp(`^/agent-connections/${UUID}$`), 'configure'],
   ['POST', new RegExp(`^/agent-connections/${UUID}/(test|disconnect|model-catalog/refresh|login|login/code|login/${UUID}/cancel)$`), 'configure'],
   ['GET', new RegExp(`^/agent-connections/${UUID}/(login|tests/${UUID})$`), 'configure'],
   ['POST', new RegExp(`^/sources/${UUID}/remove$`), 'operate'],

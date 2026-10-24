@@ -130,6 +130,8 @@ class AdmissionTests(unittest.TestCase):
         third=copy.deepcopy(second);third['id']=uid()
         (self.directory/'third').mkdir();third['credential_file']=str(self.directory/'third'/'credentials.json')
         self.settings['configuration']['connections'].append(third)
+        with connect() as db:
+            db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(self.settings['configuration']),))
         units=[self.unit() for _ in range(3)]
         with ExitStack() as stack:
             sessions=[self.session(stack) for _ in units]

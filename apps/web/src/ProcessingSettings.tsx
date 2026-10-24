@@ -8,7 +8,7 @@ import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {useWorkspacePreferences} from './use-workspace-preferences.js';
 import {Alert,App,Button,Card,Collapse,Descriptions,Drawer,Input,InputNumber,List,Select,Space,Switch,Tag,Typography,Tabs,Empty,Checkbox,Table} from 'antd';
-import {ArrowDown,ArrowUp,LogOut,Network,Plus,RefreshCw,X} from 'lucide-react';
+import {ArrowDown,ArrowUp,LogOut,Network,Plus,RefreshCw,Trash2,X} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {siAnthropic,siGooglegemini,siOpenai,siMeta,siMinimax,siMistralai} from 'simple-icons';
 import {PROVIDERS,nativeControls,nativeSettingsError,nativeSettingsLabel,configurationMatchesAccount,TASK_TYPES,type TaskRole,type TaskRouting,type RoutingPreview,
@@ -101,6 +101,26 @@ function ConnectionSetup({open,onClose,onSaved}:{open:boolean;onClose:()=>void;o
         <Text>{t('Endpoint')} {provider==='compatible'?'':t('(optional)')}</Text><Input aria-label={t('API endpoint')} placeholder={provider==='compatible'?'https://…/v1':t('Default provider endpoint')} value={endpoint} onChange={event=>setEndpoint(event.target.value)}/></>:
         <Paragraph type="secondary">{t('After adding the account, sign in through the provider’s own login page. Rockingest stores its credential privately.')}</Paragraph>}
       {error?<Alert type="error" message={error}/>:null}</Space></Drawer>;
+}
+
+export function AccountActions({connection,revision,canConfigure,onUpdated,onRemoved}:{connection:Connection;revision:number;canConfigure:boolean;
+  onUpdated:()=>Promise<void>;onRemoved:(id:string)=>Promise<void>}){
+  const {modal,message}=App.useApp();const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  const label=connection.capabilities.accountIdentity?.email??connection.name;
+  const activate=async(enabled:boolean)=>{setBusy(true);setError(undefined);try{
+    await ingestApi.updateAgentConnection(connection.id,{enabled,expectedRevision:revision});await onUpdated();
+  }catch(error){setError(errorText(error));await onUpdated();}finally{setBusy(false);}};
+  const remove=()=>modal.confirm({title:t('Remove account {0}?',label),
+    content:t('The account is removed from Rockingest and its saved sign-in is deleted after active requests finish. Past processing records are kept.'),
+    okText:t('Remove account'),cancelText:t('Cancel'),okButtonProps:{danger:true},onOk:async()=>{
+      setBusy(true);setError(undefined);try{await onRemoved(connection.id);void message.success(t('Account removed.'));}
+      catch(error){setError(errorText(error));await onUpdated();throw error;}finally{setBusy(false);}
+    }});
+  return <Space direction="vertical"><Space wrap>
+    <Switch aria-label={t('Activate account {0}',label)} checked={connection.enabled} checkedChildren={t('Active')} unCheckedChildren={t('Inactive')}
+      loading={busy} disabled={!canConfigure||(!connection.enabled&&connection.authenticationState!=='connected')} onChange={value=>void activate(value)}/>
+    <Button danger icon={<Trash2 size={14}/>} disabled={!canConfigure||busy} onClick={remove}>{t('Remove account')}</Button>
+  </Space>{error?<Alert type="error" message={error}/>:null}</Space>;
 }
 
 function ConnectionControls({connection,onUpdated,onDisconnect}:{connection:Connection;onUpdated:()=>void;onDisconnect:()=>Promise<void>}){
@@ -234,14 +254,14 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
   useWorkspacePreferences();const {message}=App.useApp();const [settings,setSettings]=useState<Settings>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[adding,setAdding]=useState(false);
   const [tab,setTab]=useState(initialTab),[resultsTask,setResultsTask]=useState('all'),[previews,setPreviews]=useState<RoutingPreview[]>([]),[explanation,setExplanation]=useState<RoutingPreview>();
   const [taskDraft,setTaskDraft]=useState<{value:TaskRouting;base:TaskRouting}>(),[sourceDraft,setSourceDraft]=useState<{value:Settings['sourceDefaults'];base:Settings['sourceDefaults']}>();
-  const refreshing=useRef(new Set<string>()),loading=useRef(false),alive=useRef(true);
-  const load=useCallback(async()=>{if(loading.current)return;loading.current=true;try{const value=await ingestApi.modelSettings();if(alive.current)setSettings(value);
-    const preview=await ingestApi.routingPreview();if(alive.current)setPreviews(preview.previews);
-  }catch(error){if(alive.current)setError(errorText(error));}finally{loading.current=false;}},[]);
+  const refreshing=useRef(new Set<string>()),generation=useRef(0),alive=useRef(true);
+  const load=useCallback(async()=>{const current=++generation.current;try{const value=await ingestApi.modelSettings();if(alive.current&&current===generation.current)setSettings(value);
+    const preview=await ingestApi.routingPreview();if(alive.current&&current===generation.current){setPreviews(preview.previews);setError(undefined);}
+  }catch(error){if(alive.current&&current===generation.current)setError(errorText(error));}},[]);
   useEffect(()=>{alive.current=true;void load();const timer=setInterval(()=>{if(document.visibilityState==='visible')void load();},10000);const back=()=>setTab(initialTab());window.addEventListener('popstate',back);return()=>{alive.current=false;clearInterval(timer);window.removeEventListener('popstate',back);};},[load]);
   const changeTab=(key:string)=>{setTab(key);const url=new URL(location.href);url.searchParams.set('settingsTab',key);history.replaceState(history.state,'',url);};
   const refreshCatalogs=useCallback(()=>{if(!settings)return;for(const connection of settings.connections){
-    const catalog=connection.capabilities.modelCatalog;if(connection.authenticationState!=='connected'||refreshing.current.has(connection.id)||catalog&&!catalog.stale&&catalog.fetchedAt&&Date.now()-Date.parse(catalog.fetchedAt)<3600000)continue;
+    const catalog=connection.capabilities.modelCatalog;if(!connection.enabled||connection.authenticationState!=='connected'||refreshing.current.has(connection.id)||catalog&&!catalog.stale&&catalog.fetchedAt&&Date.now()-Date.parse(catalog.fetchedAt)<3600000)continue;
     refreshing.current.add(connection.id);void ingestApi.refreshAgentModelCatalog(connection.id).then(()=>load()).catch(error=>setError(errorText(error)));
   }},[settings,load]);
   useEffect(()=>{refreshCatalogs();},[refreshCatalogs]);
@@ -253,6 +273,8 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
   const saveTasks=()=>action(async()=>{if(!settings||!routing||taskConflict)return;const result=await ingestApi.saveTaskRouting({expectedRevision:settings.revision,routing});setTaskDraft(undefined);void message.success(t('Task configurations saved. Access checks run in the background.'));if(!result.checksQueued)setError(t('Configurations are saved. Access checks will be queued when processing resumes.'));});
   const saveSources=()=>action(async()=>{if(!settings||!source||sourceConflict)return;await ingestApi.saveSourceDefaults({expectedRevision:settings.revision,sourceDefaults:source});setSourceDraft(undefined);void message.success(t('Source defaults saved.'));});
   const disconnect=async(id:string)=>{if(!settings)return;await ingestApi.disconnectAgentConnection(id,settings.revision);setTaskDraft(current=>{if(!current)return current;const strip=(value:TaskRouting)=>routingAfterDisconnect(value,id);return {value:strip(current.value),base:strip(current.base)};});await load();};
+  const removeAccount=async(id:string)=>{if(!settings)return;await ingestApi.removeAgentConnection(id,settings.revision);setTaskDraft(current=>current?
+    {value:routingAfterDisconnect(current.value,id),base:routingAfterDisconnect(current.base,id)}:current);await load();};
   const pause=()=>action(async()=>{if(!settings)return;const current=await ingestApi.automationControl();await ingestApi.changeAutomation({requestId:crypto.randomUUID(),expectedRevision:current.revision,action:settings.health.paused?'continue':'suspend'});});
   return <div className="settings-page adaptive-settings"><div className="page-heading"><div><Title level={2}>{t('Settings')}</Title><Paragraph type="secondary">{t('Task configurations, connected accounts and evidence from actual work.')}</Paragraph></div></div>
     {error?<Alert closable onClose={()=>setError(undefined)} type="error" message={error}/>:null}
@@ -273,6 +295,7 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
         <Paragraph type="secondary">{t('Add multiple accounts from each provider. Assignment preferences are optional; accounts stay available when they are not preferred.')}</Paragraph>
         <List className="connection-list" dataSource={settings.connections} renderItem={connection=><List.Item key={connection.id}><Card size="small" className="connection-card" title={<Space wrap><ProviderLogo provider={connection.provider} size={24}/><Text strong>{connection.name}</Text><Tag>{providerLabel(connection.provider)}</Tag><Tag>{t(accessLabel(connection))}</Tag></Space>}>
           <div className="account-identity"><Text strong>{connection.capabilities.accountIdentity?.email??t('Email unavailable')}</Text>{connection.capabilities.accountIdentity?.source==='user'?<Tag>{t('User supplied')}</Tag>:null}{connection.capabilities.accountIdentity?.plan?<Tag>{connection.capabilities.accountIdentity.plan}</Tag>:null}</div>
+          <AccountActions connection={connection} revision={settings.revision} canConfigure={access.configure} onUpdated={load} onRemoved={removeAccount}/>
           <Descriptions size="small" column={{xs:1,sm:2}} items={[{key:'auth',label:t('Authentication'),children:<Tag color={connection.authenticationState==='connected'?'green':'default'}>{t(connection.authenticationState==='connected'?'Connected':connection.authenticationState==='disconnected'?'Disconnected':'Sign-in required')}</Tag>},
             {key:'status',label:t('Provider status'),children:t(connection.providerStatus.state)},{key:'routes',label:t('Account preference'),children:connection.assignedRoutes.length?connection.assignedRoutes.map(route=>t(route)).join(', '):t(connection.enabled&&connection.authenticationState==='connected'?'Available automatically':'Not available')},
             {key:'models',label:t('Models in catalog'),children:connection.capabilities.modelCatalog?.models.length??0}]}/>

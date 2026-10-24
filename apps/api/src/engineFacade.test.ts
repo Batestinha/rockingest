@@ -51,6 +51,18 @@ test('the archive rejects writes before proxying',async()=>{
   }finally{await app.close();}
 });
 
+test('account removal requires configuration authority and forwards the actual Platform actor',async()=>{
+  const calls:unknown[][]=[];let configured=0;
+  const upstream=platform();upstream.requireConfigurationAuthorization=async()=>{configured++;return {schemaVersion:1,authorized:true,applicationKey:'climbing-ingest',permissionKey:'climbing_ingest.configure',topomareUserId:actor,accountStatus:'ACTIVE'};};
+  const app=Fastify();await registerEngineFacade(app,upstream,{request:async(...args)=>{calls.push(args);return Response.json({id:other,state:'removed',revision:8});}},'http://archive.invalid');
+  try{
+    const input={expectedRevision:7,confirmConnectionId:other};
+    const response=await app.inject({method:'DELETE',url:`/api/workspace/v1/agent-connections/${other}`,headers:{'x-engine-actor':other},payload:input});
+    assert.equal(response.statusCode,200);assert.equal(configured,1);
+    assert.deepEqual(calls[0]?.slice(0,4),[`/agent-connections/${other}`,'DELETE',actor,JSON.stringify(input)]);
+  }finally{await app.close();}
+});
+
 test('V2 approval preserves canonical payload hash and uses exactly one Platform authorization',async()=>{
   const {readFile}=await import('node:fs/promises');
   const {createHash}=await import('node:crypto');

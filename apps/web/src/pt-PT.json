@@ -804,5 +804,16 @@
   "Continue on the provider’s login page to finish signing in.": "Continue na página de início de sessão do fornecedor para concluir.",
   "Checking your provider sign-in.": "A verificar o início de sessão no fornecedor.",
   "Account connected.": "Conta ligada.",
-  "Sign-in cancelled.": "Início de sessão cancelado."
+  "Sign-in cancelled.": "Início de sessão cancelado.",
+  "Cancel": "Cancelar",
+  "Remove account {0}?": "Remover a conta {0}?",
+  "Remove account": "Remover conta",
+  "Account removed.": "Conta removida.",
+  "The account is removed from Rockingest and its saved sign-in is deleted after active requests finish. Past processing records are kept.": "A conta é removida de Rockingest e as credenciais guardadas são eliminadas quando os pedidos em curso terminarem. O histórico de processamento é preservado.",
+  "Activate account {0}": "Ativar a conta {0}",
+  "Inactive": "Inativa",
+  "Remove source {0}?": "Remover a fonte {0}?",
+  "Remove source": "Remover fonte",
+  "Source removed.": "Fonte removida.",
+  "Processing and monitoring stop for this source. Saved evidence, review decisions and submitted receipts are kept.": "O processamento e a monitorização desta fonte são interrompidos. As evidências guardadas, as decisões de revisão e os recibos de envio são preservados."
 }

@@ -1,0 +1,32 @@
+# Supply the reviewed engine/API/web runtimes as pinned OCI contexts. Dependency
+# inputs must match their retained release receipts before using this code build.
+FROM node@sha256:4d676821dff059fd00d277ee4261ef34ea712317fed0737c03941481b5760c96 AS build
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/core/package.json packages/core/package.json
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/development-mobile/package.json apps/development-mobile/package.json
+RUN npm ci --workspace @topomare/rockingest-core --workspace @topomare/rockingest-api --workspace @topomare/rockingest-web --include-workspace-root
+COPY packages/core packages/core
+COPY apps/api apps/api
+COPY apps/web apps/web
+COPY engine/rockingest_engine/contracts engine/rockingest_engine/contracts
+COPY tests/e2e/ui_account_controls.mjs tests/e2e/ui_account_controls.mjs
+RUN npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-web run typecheck && npm --workspace @topomare/rockingest-api run build
+RUN npm --workspace @topomare/rockingest-web run test -- src/api.test.ts src/processingSettingsState.test.ts && DATABASE_URL=postgres://test:test@127.0.0.1:1/test PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test node --test apps/api/dist/engineFacade.test.js
+RUN npm --workspace @topomare/rockingest-web run build
+
+FROM rockingest-engine-runtime AS checks
+USER 0:0
+WORKDIR /checkout
+COPY --from=build /app /checkout
+ENV QA_CHROMIUM_PATH=/usr/bin/chromium
+CMD ["node", "tests/e2e/ui_account_controls.mjs"]
+
+FROM rockingest-api-runtime AS api
+COPY --chown=62005:62005 --from=build /app/packages/core/dist /app/packages/core/dist
+COPY --chown=62005:62005 --from=build /app/apps/api/dist /app/apps/api/dist
+
+FROM rockingest-web-runtime AS web
+COPY --from=build /app/apps/web/dist /srv
