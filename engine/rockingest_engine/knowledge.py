@@ -556,7 +556,8 @@ anchor, feature or classification. Keeping a redundant handwritten edge list
 in sync must not require another paid semantic repair.
 """
     result=copy.deepcopy(graph)
-    sizes={a['id']:(a.get('width'),a.get('height')) for a in (bundle or {}).get('anchors',[]) if a.get('kind')=='image'}
+    sizes={a['id']:(a.get('originalWidth',a.get('width')),a.get('originalHeight',a.get('height')))
+           for a in (bundle or {}).get('anchors',[]) if a.get('kind')=='image'}
     for feature in result['features']:
         if isinstance(feature.get('geometry'),dict):
             feature['geometry']=canonical_geometry(feature['geometry'],sizes.get(feature.get('anchorId')))

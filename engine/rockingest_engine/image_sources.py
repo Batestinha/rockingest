@@ -35,9 +35,10 @@ def coordinate_frames(packet):
     anchors=[]
     for anchor in packet['anchors']:
         if anchor['kind']=='image' and original(anchor)!=anchor.get('imageSha256'):
-            anchor={k:v for k,v in anchor.items() if k not in ('width','height')}
             size=original_size(original(anchor))
-            if size:anchor.update(width=size[0],height=size[1])
+            # Keep the retained display metadata in its established fingerprint.
+            # Original dimensions describe delivery/normalization, not new pixels.
+            if size:anchor={**anchor,'originalWidth':size[0],'originalHeight':size[1]}
         anchors.append(anchor)
     return {**packet,'anchors':anchors}
 

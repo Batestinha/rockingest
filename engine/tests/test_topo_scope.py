@@ -19,11 +19,18 @@ class TopoScopeTests(TestCase):
         with patch.object(blobs,'read',return_value=stream.getvalue()):
             corrected=image_sources.coordinate_frames(packet)
         self.assertEqual(packet,before)
-        self.assertEqual((corrected['anchors'][0]['width'],corrected['anchors'][0]['height']),(2956,2209))
+        self.assertEqual((corrected['anchors'][0]['originalWidth'],corrected['anchors'][0]['originalHeight']),(2956,2209))
+        projected=engine.prompt_packet(corrected,False)['anchors'][0]
+        self.assertEqual((projected['width'],projected['height']),(2956,2209))
+        from rockingest_engine.image_variants import semantic_anchor
+        self.assertEqual(semantic_anchor(corrected['anchors'][0]),semantic_anchor(packet['anchors'][0]))
         geometry={'type':'polyline','points':[{'x':1478,'y':1104.5},{'x':2956,'y':2209}]}
         self.assertEqual(k.canonical_geometry(geometry,(2956,2209))['points'],[{'x':.5,'y':.5},{'x':1.,'y':1.}])
         normalized={'type':'polyline','points':[{'x':.3,'y':.8},{'x':.5,'y':.2}]}
         self.assertEqual(k.canonical_geometry(normalized,(2956,2209)),normalized)
+        graph=k.empty_graph();graph['features']=[{'id':'line','anchorId':'photo','kind':'route_line','label':'1',
+            'subjectIds':[],'relatedFeatures':[],'meaning':'Printed trace.','geometry':geometry}]
+        self.assertEqual(k.bind_coverage(graph,corrected)['features'][0]['geometry']['points'],[{'x':.5,'y':.5},{'x':1.,'y':1.}])
 
     def test_context_only_draft_is_rejected_before_hundreds_of_repairs(self):
         packet,graph=fixtures.sample()

@@ -873,7 +873,9 @@ locators saves context without summarizing or dropping source evidence.
         'nativeImageInspectionRequirements') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}
                        for a in packet['anchors']]
-    for anchor in result['anchors']:
+    for anchor,original in zip(result['anchors'],packet['anchors']):
+        if 'originalWidth' in original and 'originalHeight' in original:
+            anchor.update(width=original['originalWidth'],height=original['originalHeight'])
         anchor['extractionRole']='target' if anchor['id'] in packet['targets'] else 'read_only_context'
         if 'sourceLinks' in anchor:
             anchor['sourceLinks']=[{**{key:link[key] for key in ('url','resolutionError') if key in link},

@@ -187,7 +187,7 @@ dispositions must be empty. Do not extract climbing facts or guess identities.
 def semantic_anchor(anchor):
     """Presentation/technical alias metadata is not a new source reading."""
     return {key: value for key, value in anchor.items()
-            if key not in (ALIASES, CANDIDATES, 'imageVariantRepresentative')}
+            if key not in (ALIASES, CANDIDATES, 'imageVariantRepresentative','originalWidth','originalHeight')}
 
 
 def protected(db, version_id, roots):
