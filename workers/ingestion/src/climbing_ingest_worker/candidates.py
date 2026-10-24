@@ -590,7 +590,7 @@ def _groups_from_table_chunk(
                 "name": name,
                 "grade": grade or project_grade,
                 "sitStart": sit_start,
-                "sourceText": _group_source_text(label, name, raw_grade_for_source, raw_protection),
+                "sourceText": _table_row_full_text(row),
                 "protection": protection,
                 "protectionCount": protection_count,
                 "rawProtectionText": raw_protection,
@@ -928,7 +928,7 @@ def _table_row_groups(row: dict[str, Any], *, headers: Any = None, grade_columns
                     "name": name,
                     "grade": grade,
                     "sitStart": sit_start,
-                    "sourceText": _table_row_text(row),
+                    "sourceText": _table_row_full_text(row),
                     "protection": protection,
                     "protectionCount": protection_count,
                     "rawProtectionText": raw_protection,
@@ -2141,6 +2141,55 @@ def _is_reviewable_project_placeholder_candidate(candidate: dict[str, Any]) -> b
     )
 
 
+def extract_labeled_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *, boulder_context: bool) -> dict[str, Any] | None:
+    parts = line.strip().strip("|").split("|")
+    if len(parts) < 2:
+        return None
+    headers: list[str] = []
+    cells: list[dict[str, Any]] = []
+    for part in parts:
+        header, separator, value = part.partition(":")
+        normalized_header = _normalized_table_header(header)
+        if not separator or not normalized_header or normalized_header in headers:
+            return None
+        headers.append(normalized_header)
+        cells.append({"text": value.strip()})
+
+    source_text = line.strip()
+    group = _semantic_table_row_group({"text": source_text, "cells": cells}, headers)
+    if group is None:
+        return None
+    grade = str(group.get("grade") or "")
+    is_boulder = (
+        boulder_context
+        or bool(group.get("sitStart"))
+        or bool(re.fullmatch(r"(?:VIII|VII|VI|IV|V)\+?", grade, re.IGNORECASE))
+        or bool(re.fullmatch(FONT_GRADE_RE, grade) and re.search(r"[A-C]", grade))
+    )
+    entity_type = group.get("routeEntityType") or ("boulder_problem" if is_boulder else "sport_route")
+    candidate = make_route_candidate(
+        job, page,
+        entity_type=entity_type,
+        name=group["name"],
+        grade=group.get("grade"),
+        source_text=source_text,
+        confidence=0.7 if entity_type == "boulder_problem" else 0.66,
+        source_label=group.get("label"),
+        sit_start=True if group.get("sitStart") else None,
+        protection=group.get("protection"),
+        protection_count=group.get("protectionCount"),
+        raw_protection_text=group.get("rawProtectionText"),
+    )
+    if candidate and group.get("tableContext"):
+        candidate["normalized_payload"]["tableContext"] = group["tableContext"]
+        candidate["raw_payload"]["tableContext"] = group["tableContext"]
+        sector_name = group["tableContext"].get("subsector")
+        if sector_name:
+            candidate["raw_payload"]["sectorName"] = {"value": sector_name, "citations": candidate["source_citations"]}
+            candidate["normalized_payload"]["sectorName"] = sector_name
+    return candidate
+
+
 def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
     text = page.text_content or ""
     lines = _candidate_text_lines(page, text)
@@ -2199,6 +2248,19 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         existing = candidates.get(route["dedupe_key"])
         if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
             candidates[route["dedupe_key"]] = route
+
+    if is_web:
+        # Prefer structured tables when their rows are repeated as labeled text.
+        existing_names = {
+            str(candidate.get("display_name") or "").casefold()
+            for candidate in candidates.values()
+            if candidate.get("entity_type") in {"sport_route", "boulder_problem", "multipitch_route"}
+        }
+        for line in lines:
+            record = extract_labeled_route_candidate(job, page, line, boulder_context=boulder_context)
+            if record and record["display_name"].casefold() not in existing_names:
+                candidates[record["dedupe_key"]] = record
+                existing_names.add(record["display_name"].casefold())
 
     for route in ([] if is_web else extract_reversed_pdf_table_candidates(job, page)):
         existing = candidates.get(route["dedupe_key"])
