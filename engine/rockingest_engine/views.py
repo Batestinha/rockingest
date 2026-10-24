@@ -90,7 +90,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         current=interpretation_progress(db,version['id'],schema_version=3 if interpretation=='v3' else 2)
         if current is not None: progress['interpretation']=current
     blockers=db.execute('''SELECT technical_blocker code,count(*) n FROM interpretation_units
-        WHERE version_id=%s AND technical_blocker IS NOT NULL GROUP BY technical_blocker''',(version['id'],)).fetchall()
+        WHERE version_id=%s AND state='blocked' AND technical_blocker IS NOT NULL GROUP BY technical_blocker''',(version['id'],)).fetchall()
     if blockers and not complete:
         activity=progress['activity']='Some source checks are blocked; other work may continue'
         progress['issues'].extend({'kind':'defect','stage':'verification','code':r['code'],

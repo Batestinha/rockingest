@@ -148,6 +148,15 @@ class ProgressBudgetTests(TestCase):
             block(db,row,renewed,'interpretation_budget_exhausted')
             self.assertEqual(budget.recover(db,row['version_id']),[])
 
+    def test_superseded_interpretation_is_not_revived_by_a_retained_budget_block(self):
+        identifier,work,packet,_=self.fresh();review=self.next_work(identifier)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            block(db,row,review,'interpretation_budget_exhausted')
+            db.execute("UPDATE interpretation_units SET state='excluded' WHERE id=%s",(identifier,))
+            self.assertEqual(budget.recover(db,row['version_id']),[])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'excluded')
+
     def test_blocked_source_status_does_not_claim_an_automatic_retry_is_scheduled(self):
         from rockingest_engine.views import overview
         identifier,work,packet,_=self.fresh();review=self.next_work(identifier)

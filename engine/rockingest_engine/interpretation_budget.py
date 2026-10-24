@@ -140,7 +140,7 @@ def recover(db, version_id):
     db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
     rows = db.execute("""SELECT i.* FROM interpretation_units i JOIN versions v ON v.id=i.version_id
         JOIN sources s ON s.id=v.source_id WHERE i.version_id=%s AND v.current AND s.retired_at IS NULL
-        AND i.technical_blocker='interpretation_budget_exhausted' AND i.revision_id IS NOT NULL
+        AND i.state='blocked' AND i.technical_blocker='interpretation_budget_exhausted' AND i.revision_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL)
         ORDER BY i.id FOR UPDATE OF i SKIP LOCKED""", (version_id,)).fetchall()
     recovered = []
