@@ -1451,7 +1451,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         )
 
     table_match = re.search(
-        rf"^\s*(?:(?P<label>\d{{1,3}}|[A-Z])[\).:-]?\s+)?(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?P<tail>.*)$",
+        rf"^\s*(?:(?P<label>\d{{1,3}}|[A-Z])['’‘′´`ʹʼ＇]?[\).:-]?\s+)?(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?P<tail>.*)$",
         cleaned,
         re.IGNORECASE,
     )
