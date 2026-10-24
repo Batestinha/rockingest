@@ -128,11 +128,15 @@ def maintain(db):
     recover_observation_contract(db)
     active = db.execute('''SELECT o.*,u.workflow_id,u.retry_at,u.receipt,u.attempt FROM parser_component_observations o
         JOIN units u ON u.id=o.work_id WHERE o.state IN ('observing','reviewing') ORDER BY o.created_at LIMIT 1 FOR UPDATE OF o,u''').fetchone()
+    from .inference_lanes import parser_may_start
     if active:
-        if active['receipt'] is None and active['workflow_id'] is None and active['retry_at'] is None:
+        if (active['receipt'] is None and active['workflow_id'] is None and active['retry_at'] is None
+                and parser_may_start(db)):
             workflow = 'parser-observation:'+str(active['work_id'])+':'+str(active['attempt'])
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, active['work_id']))
             enqueue(db, 'unit', workflow, [str(active['work_id']), active['attempt']], queue='inference')
+        return
+    if not parser_may_start(db):
         return
     row = db.execute('''SELECT o.*,e.version_id,e.interpretation_id FROM parser_component_observations o
         JOIN parser_extractions e ON e.id=o.extraction_id WHERE o.state='pending'

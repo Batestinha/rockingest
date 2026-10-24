@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 
 from rockingest_engine import inference_admission as admission,identity_checks,knowledge as k,interpretation as engine,throughput,workflows
 from rockingest_engine.db import connect,uid,canonical,add_unit,digest
-from rockingest_engine import interpretation_schedule as scheduler,blobs
+from rockingest_engine import interpretation_schedule as scheduler,blobs,inference_lanes as lanes
 import test_interpretation_v2 as fixtures
 import test_engine as database_fixtures
 
@@ -97,6 +97,60 @@ class PersistenceTests(unittest.TestCase):
             extra=add_unit(db,versions[0],'review_interpretation',uid(),{**queued[0]['input'],'rootId':first})
             scheduler.schedule(db)
             self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(extra,)).fetchone()['workflow_id'])
+            db.rollback()
+
+    def isolated_roots(self,db,works):
+        versions=[db.execute('SELECT version_id FROM units WHERE id=%s',(w,)).fetchone()['version_id'] for w in works]
+        db.execute('UPDATE versions SET current=false WHERE NOT(id=ANY(%s::uuid[]))',(versions,))
+        db.execute('UPDATE settings SET paused=false WHERE id=1')
+        return versions
+
+    def learning_unit(self,db,version,root):
+        unit=add_unit(db,version,'parser_observe',uid(),{'observationId':uid(),'rootId':root,'lane':'parser_improvement'})
+        key='parser-observation:'+str(unit)
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,unit))
+        workflows.enqueue(db,'unit',key,[str(unit),0],queue='inference')
+        return unit
+
+    def test_parser_learning_cannot_pre_queue_past_waiting_interpretation(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(w1,w2))
+            self.learning_unit(db,versions[0],first)
+            # Production 2026-10-24: a second learning unit queued behind the
+            # first took each freed slot; Baia's reviews waited behind it.
+            self.assertFalse(lanes.parser_may_start(db))
+            scheduler.schedule(db)
+            queued={str(r['id']) for r in db.execute('SELECT id FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',
+                                                     ([w1,w2],)).fetchall()}
+            self.assertEqual(queued,{w2},'The free slot goes to interpretation of a root not in flight')
+            self.assertFalse(lanes.parser_may_start(db))
+            db.rollback()
+
+    def test_waiting_parser_learning_keeps_one_slot_from_interpretation(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
+        with connect() as db:
+            self.isolated_roots(db,(w1,w2))
+            with patch.object(lanes,'parser_due',return_value=True):
+                scheduler.schedule(db);scheduler.schedule(db)
+            queued=db.execute('SELECT count(*) n FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',([w1,w2],)).fetchone()['n']
+            self.assertEqual(queued,1)
+            self.assertTrue(lanes.parser_may_start(db),'The kept slot is usable by the learning lane')
+            db.rollback()
+
+    def test_parser_learning_uses_both_slots_when_interpretation_is_idle(self):
+        first,w1,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(w1,))
+            self.assertFalse(lanes.parser_due(db))
+            db.execute('UPDATE settings SET parser_improvement_enabled=true,parser_visual_enabled=true WHERE id=1')
+            self.assertIsInstance(lanes.parser_due(db),bool)
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(w1,))
+            self.learning_unit(db,versions[0],first)
+            self.assertFalse(lanes.interpretation_waiting(db))
+            self.assertTrue(lanes.parser_may_start(db))
+            self.learning_unit(db,versions[0],first)
+            self.assertFalse(lanes.parser_may_start(db))
             db.rollback()
 
     def test_native_commit_queues_successor_without_source_wide_reconciliation(self):

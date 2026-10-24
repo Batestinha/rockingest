@@ -170,6 +170,10 @@ class ParserPersistenceTests(unittest.TestCase):
 
     def setUp(self):
         Fixtures.setUp(self)
+        # Earlier suites leave never-executed DBOS rows ENQUEUED; slot sharing
+        # itself is tested in test_throughput.
+        lanes=patch('rockingest_engine.inference_lanes.parser_may_start',return_value=True)
+        lanes.start();self.addCleanup(lanes.stop)
         with connect() as db:
             db.execute('UPDATE parser_releases SET retired_at=now() WHERE retired_at IS NULL')
             controller.commission(db,{'commit':hashlib.sha1(uid().encode()).hexdigest(),'image':'sha256:'+'b'*64})

@@ -26,6 +26,10 @@ class VisualPersistenceTests(unittest.TestCase):
         Fixtures.setUp(self)
         self.runtime = patch.object(visual, 'available', return_value={'schemaVersion': 'parser-visual-runtime.v1'})
         self.runtime.start(); self.addCleanup(self.runtime.stop)
+        # Units here run via attempt_unit, so their DBOS rows stay ENQUEUED and
+        # would look like occupied slots. Slot sharing is tested in test_throughput.
+        self.lanes = patch('rockingest_engine.inference_lanes.parser_may_start', return_value=True)
+        self.lanes.start(); self.addCleanup(self.lanes.stop)
         with connect() as db:
             db.execute('UPDATE parser_releases SET retired_at=now() WHERE retired_at IS NULL')
             controller.commission(db, {'commit': hashlib.sha1(uid().encode()).hexdigest(), 'image': 'sha256:'+'b'*64, 'visual': True})

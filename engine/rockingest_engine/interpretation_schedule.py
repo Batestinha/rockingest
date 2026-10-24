@@ -118,7 +118,10 @@ def schedule(db):
         AND u.kind=ANY(%s)''',(list(AI_KINDS),)).fetchall()
     occupied={root for row in running
               for root in row['input'].get('imageVariantRoots',[row['root']])}
-    if len(running)>=CAPACITY:return
+    # Parser learning shares these slots; keep one for it while it waits.
+    from .inference_lanes import interpretation_slots
+    slots=interpretation_slots(db,len(running),CAPACITY)
+    if slots<=0:return
     candidates=db.execute('''WITH image_comparisons AS MATERIALIZED (
         SELECT id,input->'imageVariantRoots' roots FROM units
         WHERE receipt IS NULL AND kind='review_interpretation' AND input ? 'imageVariantComparison')
@@ -173,7 +176,7 @@ def schedule(db):
         groups[(str(row['version_id']),row['root'])]=root_family(row['root_source_key'])
     occupied_families={(str(r['version_id']),groups[(str(r['version_id']),r['input']['rootId'])]) for r in running}
     deferred_versions=set();reserved=0
-    while reserved<CAPACITY-len(running):
+    while reserved<slots:
         eligible=[c for c in candidates if c['input']['rootId'] not in occupied
                   and str(c['version_id']) not in deferred_versions]
         selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied,

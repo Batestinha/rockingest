@@ -1,0 +1,69 @@
+"""Share the two native inference slots between source and parser work.
+
+Parser repair and component observation each run one unit at a time, but they
+enqueue directly. Two learning lanes could hold both slots, and a third unit
+already ENQUEUED took every freed slot before source interpretation was
+arbitrated. While both kinds wait, each keeps one slot; an idle kind lends its
+slot to the other. Nothing here spends, refunds or reorders semantic work.
+"""
+CAPACITY = 2
+PARSER_KINDS = ('parser_repair', 'parser_observe', 'parser_verify_observation')
+
+
+def occupancy(db):
+    """Parser and other units queued or running on the inference queue."""
+    rows = db.execute('''SELECT u.kind FROM units u
+        JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        WHERE u.receipt IS NULL AND w.queue_name='inference'
+        AND w.status IN ('ENQUEUED','PENDING')''').fetchall()
+    parser = sum(r['kind'] in PARSER_KINDS for r in rows)
+    return parser, len(rows) - parser
+
+
+def interpretation_waiting(db):
+    # Mirrors the scheduler's candidate filter closely enough to know whether
+    # a free slot would be used. A root with a unit in flight cannot start.
+    from .interpretation import KINDS
+    return db.execute('''SELECT EXISTS(SELECT 1 FROM units u JOIN versions v ON v.id=u.version_id
+        JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+        AND u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL
+        AND (u.retry_at IS NULL OR u.retry_at<=now())
+        AND NOT EXISTS(SELECT 1 FROM units r JOIN dbos.workflow_status w ON w.workflow_uuid=r.workflow_id
+            WHERE r.receipt IS NULL AND w.status IN ('ENQUEUED','PENDING')
+            AND r.input->>'rootId'=u.input->>'rootId')) AS waiting''', (list(KINDS),)).fetchone()['waiting']
+
+
+def parser_due(db):
+    """Whether either learning lane would enqueue now (see their maintain())."""
+    from .parser_repair import MAX_ATTEMPTS
+    return db.execute('''SELECT NOT s.paused AND s.parser_improvement_enabled AND (
+        EXISTS(SELECT 1 FROM parser_improvement_jobs j JOIN units u ON u.id=j.work_id
+            WHERE j.state='repairing' AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.retry_at IS NULL)
+        OR (NOT EXISTS(SELECT 1 FROM parser_improvement_jobs WHERE state='repairing')
+            AND EXISTS(SELECT 1 FROM parser_improvement_jobs WHERE state='ready_for_repair'
+                AND (retry_at IS NULL OR retry_at<=now()) AND attempts<%s))
+        OR (s.parser_visual_enabled AND (
+            EXISTS(SELECT 1 FROM parser_component_observations o JOIN units u ON u.id=o.work_id
+                WHERE o.state IN ('observing','reviewing') AND u.receipt IS NULL
+                AND u.workflow_id IS NULL AND u.retry_at IS NULL)
+            OR (NOT EXISTS(SELECT 1 FROM parser_component_observations WHERE state IN ('observing','reviewing'))
+                AND EXISTS(SELECT 1 FROM parser_component_observations WHERE state='pending'
+                    AND attempts < CASE WHEN observation_contract_recovered THEN 6 ELSE 3 END))))) AS due
+        FROM settings s WHERE s.id=1''', (MAX_ATTEMPTS,)).fetchone()['due']
+
+
+def parser_may_start(db):
+    """A learning lane may take a free slot, but only its second one when idle."""
+    parser, other = occupancy(db)
+    if parser + other >= CAPACITY:
+        return False
+    return parser == 0 or not interpretation_waiting(db)
+
+
+def interpretation_slots(db, running, capacity=CAPACITY):
+    """Free slots for source interpretation, keeping one for waiting parser work."""
+    free = capacity - running
+    if free <= 0:
+        return 0
+    parser, _ = occupancy(db)
+    return free - 1 if parser == 0 and parser_due(db) else free
