@@ -78,6 +78,10 @@ class Runtime:
         self.root,self.destination=validate(config,authorization,request)
         self.config=config;self.authorization=authorization;self.request=request;self.direct=direct
         self.repository=Path(config['repository']);self.checkpoint_path=self.destination/'runtime-checkpoint.json'
+        # A pause this runtime imposed outlives a failed activation. Another
+        # job must not mistake it for an owner pause (2026-10-24: a draining
+        # checkpoint's pause was inherited and production stayed paused).
+        self.pause_owner=self.root/'runtime-pause.json'
 
     def sql(self,statement,database=DATABASE):
         return run(['docker','exec','-i',DB_CONTAINER,'psql','-XqAt','-U','climbing','-d',database,
@@ -91,12 +95,17 @@ class Runtime:
     def checkpoint(self):
         if self.checkpoint_path.exists():saved=json.loads(self.checkpoint_path.read_text())
         else:
-            saved={'action':'checkpoint','ok':False,'wasPaused':self.sql('SELECT paused FROM settings WHERE id=1')=='t',
+            paused=self.sql('SELECT paused FROM settings WHERE id=1')=='t'
+            if paused and self.pause_owner.exists():
+                paused=json.loads(self.pause_owner.read_text())['wasPaused']
+            saved={'action':'checkpoint','ok':False,'wasPaused':paused,
                    'settingsRevision':int(self.sql('SELECT revision FROM settings WHERE id=1')),
                    'commit':self.request['commit'],'baseImage':self.request['baseImage'],
                    'backupVerified':False,'restoreVerified':False}
             save(self.checkpoint_path,saved)
         if saved['commit']!=self.request['commit']:raise ValueError('production_runtime_checkpoint_changed')
+        if not saved['wasPaused'] and not self.pause_owner.exists():
+            save(self.pause_owner,{'wasPaused':False,'commit':saved['commit'],'jobId':self.request['jobId']})
         self.sql('UPDATE settings SET paused=true WHERE id=1');self.quiet()
         if saved['restoreVerified']:return saved
         dump=self.destination/'before-parser-release.dump'
@@ -214,6 +223,7 @@ class Runtime:
         if current!=request['commit']+'|'+request['image']:raise ValueError('production_runtime_release_not_active')
         if not saved['wasPaused']:
             self.sql('UPDATE settings SET paused=false WHERE id=1 AND revision='+str(int(saved['settingsRevision'])))
+            self.pause_owner.unlink(missing_ok=True)
         return {'action':'resume','ok':True,'paused':self.sql('SELECT paused FROM settings WHERE id=1')=='t'}
 
     def execute(self):

@@ -75,6 +75,34 @@ class ProductionRuntimeTests(unittest.TestCase):
         saved=json.loads(instance.checkpoint_path.read_text())
         self.assertFalse(saved['wasPaused']);self.assertEqual(saved['settingsRevision'],428)
 
+    def test_a_failed_checkpoints_pause_is_not_inherited_as_an_owner_pause(self):
+        first=self.instance()
+        with patch.object(first,'sql',side_effect=['f','428','','t','1']):
+            with self.assertRaisesRegex(ValueError,'draining'):first.checkpoint()
+        self.assertTrue(first.pause_owner.exists())
+        # Production 2026-10-24: the consumer moved to another job while the
+        # first checkpoint's pause held; that job recorded wasPaused=true.
+        other=self.root/'other';other.mkdir()
+        self.request.update(stateDir=str(other),commit='c'*40,jobId='other')
+        second=self.instance()
+        with patch.object(second,'sql',side_effect=['t','428','','t','0']),patch.object(runtime.subprocess,'run'),\
+                patch.object(runtime,'run',side_effect=RuntimeError('stop before restore')):
+            with self.assertRaisesRegex(RuntimeError,'stop before restore'):second.checkpoint()
+        saved=json.loads(second.checkpoint_path.read_text())
+        self.assertFalse(saved['wasPaused'])
+        active='c'*40+'|'+self.request['image']
+        with patch.object(second,'sql',side_effect=[active,'','f']) as sql:
+            self.assertFalse(second.resume(saved)['paused'])
+            self.assertEqual(sql.call_args_list[1].args[0],'UPDATE settings SET paused=false WHERE id=1 AND revision=428')
+        self.assertFalse(second.pause_owner.exists())
+
+    def test_an_owner_pause_is_kept_and_creates_no_runtime_ownership(self):
+        instance=self.instance()
+        with patch.object(instance,'sql',side_effect=['t','428','','t','1']):
+            with self.assertRaisesRegex(ValueError,'draining'):instance.checkpoint()
+        self.assertTrue(json.loads(instance.checkpoint_path.read_text())['wasPaused'])
+        self.assertFalse(instance.pause_owner.exists())
+
     def test_checkpoint_cannot_be_reused_for_a_different_commit(self):
         instance=self.instance();runtime.save(instance.checkpoint_path,{'commit':'c'*40,'restoreVerified':True})
         with self.assertRaisesRegex(ValueError,'checkpoint_changed'):instance.checkpoint()
