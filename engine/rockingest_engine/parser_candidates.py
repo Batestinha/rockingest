@@ -33,7 +33,8 @@ def parser_identity(replacements=None):
     runtime = Path('/app/parser-visual-runtime.json')
     if runtime.is_file():
         hashes['visualRuntime'] = hashlib.sha256(runtime.read_bytes()).hexdigest()
-    for name in ('parser_visual.py', 'parser_component_feedback.py', 'parser_controller.py', 'parser_evidence_stage.py'):
+    for name in ('parser_visual.py', 'parser_component_feedback.py', 'parser_controller.py', 'parser_evidence_stage.py',
+                 'parser_evaluation.py', 'parser_feedback.py'):
         hashes['engine/'+name] = hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
     from climbing_ingest_worker.parser_patch_contract import version
     parser_version = version(replacements['workers/ingestion/src/climbing_ingest_worker/parser_version.py']) if replacements else DETERMINISTIC_PARSER_VERSION

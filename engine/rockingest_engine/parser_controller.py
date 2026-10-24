@@ -11,7 +11,6 @@ import re
 import sys
 
 from psycopg.types.json import Jsonb
-from climbing_ingest_worker.eval_parser import evaluate_candidates
 from climbing_ingest_worker.parser_patch_contract import validate, replacements, ALLOWED, IMPLEMENTATION, VERSION
 from climbing_ingest_worker.component_registry import allowed_paths, COMPONENTS, TESTS, family, affected_components
 from climbing_ingest_worker.component_contract import FIXTURE_SCHEMA, require_protected, judge as judge_component
@@ -158,6 +157,7 @@ def claim(db, args):
 
 
 def judge(args):
+    from .parser_evaluation import text_case
     fixtures, outputs = args['fixtures'], args['outputs']
     if len(fixtures)!=len(outputs) or not fixtures:
         raise ValueError('parser_evaluation_output_count')
@@ -166,32 +166,14 @@ def judge(args):
         if fixture.get('schemaVersion')==FIXTURE_SCHEMA:
             reports.append(judge_component(fixture,candidates))
             continue
-        if isinstance(candidates,dict) and set(candidates)=={'parserError'} and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,80}',str(candidates['parserError'])):
-            reports.append({'ok':False,'missed':len(fixture['expected'].get('mustInclude',[])),
-                            'unexpected':0,'duplicates':0,'citationFailure':False,'parserError':candidates['parserError']})
-            continue
-        if not isinstance(candidates,list) or len(candidates)>10000 or any(not isinstance(c,dict) for c in candidates):
-            raise ValueError('parser_evaluation_output_invalid')
-        report = evaluate_candidates(fixture,candidates)
-        # Every candidate must retain its actual source/page. A successful name
-        # and grade match cannot conceal fabricated or missing provenance.
-        for candidate in candidates:
-            citations = candidate.get('source_citations', [])
-            if not citations or any(not isinstance(c,dict) or c.get('sourceDocumentId')!=fixture['sourceDocumentId']
-                    or c.get('pageNumber')!=fixture['page']['pageNumber']
-                    or (fixture['page'].get('sourcePageId') and c.get('sourcePageId')!=fixture['page']['sourcePageId'])
-                    for c in citations):
-                report['ok']=False
-                report['citationFailure']=True
-        reports.append({'ok': report['ok'], 'missed': len(report['missedExpected']),
-                        'unexpected': len(report['unexpectedCandidates']), 'duplicates': len(report['duplicateFingerprints']),
-                        'citationFailure': report.get('citationFailure',False)})
+        reports.append(text_case(fixture, candidates))
     return {'contract':'engine-parser-evaluation.v1', 'fixtureBlobs':[blobs.put(canonical(f)) for f in fixtures],
             'outputBlob':blobs.put(canonical(outputs)), 'cases': reports,
             'ok': all(r['ok'] for r in reports)}
 
 
 def prepare(db, args):
+    from .parser_evaluation import protected_failure_kinds
     job = fenced(db,args,('preparing',))
     report = args['evaluation']
     if report['fixtureBlobs'][0]!=job['fixture_blob'] or len(report['cases'])<3:
@@ -214,6 +196,7 @@ def prepare(db, args):
              'trigger':json.loads(blobs.read(job['fixture_blob'])),
              'baseline':report['cases'][0],
              'baselineProtectedFailures':sum(not c['ok'] for c in report['cases'][1:]),
+             'baselineProtectedFailureKinds':protected_failure_kinds(report['cases'][1:]),
              'attemptsUsed':job['attempts']}
     db.execute('''UPDATE parser_improvement_jobs SET base_commit=%s,request_blob=%s,baseline_blob=%s,
         protected_fixtures=%s,patch_blob=NULL,verification_blob=NULL,promotion_blob=NULL WHERE id=%s''',
@@ -225,6 +208,7 @@ def prepare(db, args):
 
 
 def verified(db, args):
+    from .parser_evaluation import protected_failure_kinds
     job=fenced(db,args,('verifying','promotion_queued'))
     request=json.loads(blobs.read(job['request_blob']))
     payload=json.loads(blobs.read(job['patch_blob']))
@@ -243,7 +227,8 @@ def verified(db, args):
         # Bounded resynthesis with feedback from the independent verifier.
         # Paid native output and every rejected verification remain in CAS/audit.
         request['previousFailure']={'trigger':report['cases'][0],
-            'protectedFailures':sum(not r['ok'] for r in report['cases'][1:]),'testsPassed':bool(args['testsPassed'])}
+            'protectedFailures':sum(not r['ok'] for r in report['cases'][1:]),
+            'protectedFailureKinds':protected_failure_kinds(report['cases'][1:]),'testsPassed':bool(args['testsPassed'])}
         request['attemptsUsed']=job['attempts']
         db.execute('UPDATE parser_improvement_jobs SET request_blob=%s WHERE id=%s',
                    (blobs.put(canonical(request)),job['id']))

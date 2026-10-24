@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 
 from . import blobs, parser_candidates as parser
 from .db import canonical, digest, stable_id, audit
+from .parser_evaluation import citations_valid, matches, text_case
 
 
 def enabled(db):
@@ -69,11 +70,15 @@ def compare(snapshot, values, expected, rejected_anchors=()):
         wanted, negatives = [], []
         for expectation in positive:
             peers = [r for r in items if normalized(r['candidate']['display_name']) == normalized(expectation['displayName'])]
-            matching = [r for r in peers if r['candidate']['entity_type']==expectation['entityType']
-                        and normalized(candidate_value(r['candidate'], 'grade')) == normalized(expectation['grade'])]
+            literal = {key: expectation[key] for key in ('entityType', 'displayName', 'grade')}
+            value_matches = [r for r in peers if matches(r['candidate'], literal)]
+            matching = [r for r in value_matches if matches(r['candidate'], expectation)
+                        and citations_valid(value, r['candidate'])]
             for record in peers:
                 outcomes[record['id']] = 'unchanged' if record in matching else 'corrected'
-                if record not in matching and candidate_value(record['candidate'],'grade'):
+                # Bad evidence does not make the same correctly supported
+                # name/grade a forbidden value in the repair fixture.
+                if record not in value_matches and candidate_value(record['candidate'],'grade'):
                     negatives.append({'entityType':record['candidate']['entity_type'],
                         'displayName':record['candidate']['display_name'],'grade':candidate_value(record['candidate'],'grade')})
             if not matching:
@@ -93,8 +98,13 @@ def compare(snapshot, values, expected, rejected_anchors=()):
         elif positive:
             expectations = {'mustInclude': [{k: e[k] for k in ('entityType','displayName','grade','sourceTextContains')}
                                             for e in positive], 'mustNotInclude': []}
-            regressions.append(parser.fixture(value, expectations,
-                identifier=stable_id('parser-regression-v1',digest(value),digest(expectations)), partition='held_out'))
+            fixture = parser.fixture(value, expectations,
+                identifier=stable_id('parser-regression-v1',digest(value),digest(expectations)), partition='held_out')
+            if text_case(fixture, [r['candidate'] for r in items])['ok']:
+                regressions.append(fixture)
+            else:
+                fixtures.append(parser.fixture(value, expectations,
+                    identifier=stable_id('parser-fixture-v1',digest(value),digest(expectations))))
     return {'outcomes': outcomes, 'counts': {**{status: sum(v == status for v in outcomes.values())
              for status in ('unchanged', 'corrected', 'rejected', 'unresolved')}, 'missed': missed},
              'fixtures': fixtures, 'regressions': regressions}

@@ -98,6 +98,52 @@ class ParserEvidenceTests(unittest.TestCase):
             candidates[0]['source_citations'][0]['sourceDocumentId']=uid()
             self.assertFalse(controller.judge({'fixtures':[fixture],'outputs':[candidates]})['ok'])
 
+    def test_matching_values_with_incomplete_citation_are_repair_work_not_a_passed_regression(self):
+        value=input_value();snapshot=parser.extract_snapshot([value])
+        expected={'inputSha256':digest(value),'entityType':'sport_route','displayName':'Midnight Arete',
+                  'grade':'6b+','sourceTextContains':'Midnight Arete'}
+        candidate=snapshot['records'][0]['candidate']
+        candidate['source_citations'][0]['sourceText']='6b+ 25m 10 bolts'
+        result=feedback.compare(snapshot,[value],[expected])
+        self.assertEqual(result['regressions'],[])
+        self.assertEqual(len(result['fixtures']),1)
+        self.assertEqual(result['counts']['corrected'],1)
+        fixture=result['fixtures'][0]
+        self.assertEqual(fixture['expected']['mustNotInclude'],[],'A bad citation does not forbid the correct grade')
+        with tempfile.TemporaryDirectory() as temp,patch.dict('os.environ',{'ENGINE_EVIDENCE_DIR':temp}):
+            failed=controller.judge({'fixtures':[fixture],'outputs':[[candidate]]})
+            self.assertFalse(failed['ok'])
+            self.assertEqual(failed['cases'][0]['citationTextMisses'],1)
+            candidate['source_citations'][0]['sourceText']=value['page']['text']
+            self.assertTrue(controller.judge({'fixtures':[fixture],'outputs':[[candidate]]})['ok'])
+
+    def test_wrong_page_cannot_enter_the_passed_regression_corpus(self):
+        value=input_value();snapshot=parser.extract_snapshot([value])
+        expected={'inputSha256':digest(value),'entityType':'sport_route','displayName':'Midnight Arete',
+                  'grade':'6b+','sourceTextContains':'Midnight Arete'}
+        snapshot['records'][0]['candidate']['source_citations'][0]['pageNumber']=99
+        result=feedback.compare(snapshot,[value],[expected])
+        self.assertEqual(result['regressions'],[])
+        self.assertEqual(len(result['fixtures']),1)
+        self.assertEqual(result['fixtures'][0]['expected']['mustNotInclude'],[])
+
+    def test_duplicate_candidates_cannot_enter_the_passed_regression_corpus(self):
+        value=input_value();snapshot=parser.extract_snapshot([value])
+        expected={'inputSha256':digest(value),'entityType':'sport_route','displayName':'Midnight Arete',
+                  'grade':'6b+','sourceTextContains':'Midnight Arete'}
+        snapshot['records'].append({**copy.deepcopy(snapshot['records'][0]),'id':'second'})
+        result=feedback.compare(snapshot,[value],[expected])
+        self.assertEqual(result['regressions'],[])
+        self.assertEqual(len(result['fixtures']),1)
+
+    def test_protected_failure_categories_reveal_no_source_values_or_case_identifiers(self):
+        from rockingest_engine.parser_evaluation import protected_failure_kinds
+        self.assertEqual(protected_failure_kinds([
+            {'ok':False,'missed':1,'citationTextMisses':1,'id':'hidden-original','expected':'hidden-name'},
+            {'ok':False,'citationFailure':True}, {'ok':False,'missed':2}, {'ok':True},
+            {'ok':False,'duplicates':1,'unexpected':1}]),
+            {'citation_text':1,'source_binding':1,'missing_record':1,'duplicate_record':1,'unexpected_record':1})
+
     def test_patch_rejects_stale_noop_test_edits_and_version_downgrades(self):
         request,payload=patch_request()
         self.assertEqual(contract.validate(payload,request),'worker-heuristic-v29')
@@ -214,6 +260,7 @@ class ParserPersistenceTests(unittest.TestCase):
             saved=db.execute('SELECT * FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()
             native=json.loads(blobs.read(saved['request_blob']))
             self.assertEqual(native['baselineProtectedFailures'],1)
+            self.assertEqual(native['baselineProtectedFailureKinds'],{'missing_record':1})
             self.assertEqual(native['attemptsUsed'],1)
             self.assertEqual(json.loads(blobs.read(saved['baseline_blob'])),baseline)
             self.assertEqual(saved['protected_fixtures'],baseline['fixtureBlobs'][1:])
@@ -236,6 +283,37 @@ class ParserPersistenceTests(unittest.TestCase):
             self.assertEqual(result['state'],'failed')
             saved=db.execute('SELECT attempts,error_code FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()
             self.assertEqual(saved,{'attempts':repair.MAX_ATTEMPTS,'error_code':'parser_attempt_budget_exhausted'})
+
+    def test_citation_failure_feedback_is_aggregate_and_retry_keeps_protected_assertions(self):
+        job,_,_,_,_=self.setup_job();request,payload=patch_request()
+        from rockingest_engine.parser_sandbox import extract
+        with connect() as db:
+            claimed=controller.claim(db,{'owner':'citation-baseline','whilePaused':True})
+            fixtures=copy.deepcopy(claimed['fixtures']);outputs=[extract(f) for f in fixtures]
+            index=next(i for i,f in enumerate(fixtures[1:],1) if f['expected'].get('mustInclude'))
+            expected=fixtures[index]['expected']['mustInclude'][0]
+            expected['sourceTextContains']=expected['displayName']
+            for candidate in outputs[index]:
+                for citation in candidate['source_citations']:citation['sourceText']='Incomplete quotation'
+            baseline=controller.judge({'fixtures':fixtures,'outputs':outputs})
+            db.execute('UPDATE parser_improvement_jobs SET attempts=1 WHERE id=%s',(job,))
+            controller.prepare(db,{**claimed,'evaluation':baseline,'sourceFiles':request['sourceFiles']})
+            saved=db.execute('SELECT * FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()
+            native=json.loads(blobs.read(saved['request_blob']))
+            self.assertEqual(native['baselineProtectedFailureKinds'],{'citation_text':1})
+            for secret in (fixtures[index]['id'],expected['displayName']):self.assertNotIn(secret,json.dumps(native))
+            self.assertEqual(saved['protected_fixtures'],baseline['fixtureBlobs'][1:])
+            payload['baseCommit']=claimed['baseCommit']
+            db.execute("UPDATE parser_improvement_jobs SET state='needs_verification',patch_blob=%s WHERE id=%s",
+                       (blobs.put(canonical(payload)),job))
+            verify=controller.claim(db,{'owner':'citation-verifier','whilePaused':True})
+            result=controller.verified(db,{**verify,'evaluation':baseline,'testsPassed':True})
+            self.assertEqual(result['state'],'ready_for_repair')
+            saved=db.execute('SELECT * FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()
+            native=json.loads(blobs.read(saved['request_blob']))
+            self.assertEqual(native['previousFailure']['protectedFailureKinds'],{'citation_text':1})
+            self.assertEqual(saved['attempts'],1)
+            self.assertEqual(saved['protected_fixtures'],baseline['fixtureBlobs'][1:])
 
     def test_independent_coverage_is_required_before_recording_parser_feedback(self):
         _,root,work,packet,graph=self.setup_job()
