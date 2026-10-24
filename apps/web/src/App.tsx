@@ -60,7 +60,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   };
   const logout=async()=>{try{await ingestApi.logout();}catch(reason){void message.error(reason instanceof Error?reason.message:"Logout failed.");}};
   const navigation=<nav className="workspace-nav" aria-label={t("Rockingest workspace")}>
-        <Button href={archiveWorkspace?'?view=queue':'?workspace=archive&view=queue'}>{archiveWorkspace?'Active workspace':'Archive'}</Button>
+        <Button href={archiveWorkspace?'?view=queue':'?workspace=archive&view=queue'}>{t(archiveWorkspace?'Active workspace':'Archive')}</Button>
         <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>{t("Sources")}</Button>
         {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>{t("Settings")}</Button>:null}
       </nav>;
@@ -78,7 +78,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
       </Drawer>
     </Header>
     <Content className="workspace-content">
-      {archiveWorkspace?<Alert type="info" showIcon message="Read-only archive" description="These sources and results belong to the previous engine. Processing and review changes are disabled."/>:null}
+      {archiveWorkspace?<Alert type="info" showIcon message={t("Read-only archive")} description={t("These sources and results belong to the previous engine. Processing and review changes are disabled.")}/>:null}
       {visibleView==="queue"?<SourcesHome access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
       {(visibleView==="source"||visibleView==="document")&&(location.sourceId||location.documentId)?<FactReviewScreen key={location.sourceId??location.documentId}
         sourceId={location.sourceId??location.documentId!} initialDocumentId={location.sourceId?location.documentId:undefined} access={access} onBack={()=>navigate({view:"queue"})}/>:null}

@@ -23,14 +23,14 @@ function timingFixture(){
 const visibleText=(markup:string)=>markup.replace(/<[^>]+>/g,'');
 
 it.each([
-  ['en','Current run elapsed: 3 h 45 min','Historical timing and page-count details'],
-  ['pt','Tempo decorrido no processamento atual: 3 h 45 min','Tempos históricos e contagem de páginas'],
-] as const)('separates the current run from eight-day stage history in %s',(language,current,history)=>{
+  ['en','Current run elapsed: 3 h 45 min','Historical timing and page-count details','32 min 33 sec'],
+  ['pt','Tempo decorrido no processamento atual: 3 h 45 min','Tempos históricos e contagem de páginas','32 min 33 s'],
+] as const)('separates the current run from eight-day stage history in %s',(language,current,history,active)=>{
   publishPreferences({language});
   const markup=renderToStaticMarkup(<SourceProcessing progress={timingFixture()} kind="web" onHistory={()=>{}}/>);
   expect(visibleText(markup)).toContain(current);
   expect(visibleText(markup)).toContain(history);
-  expect(visibleText(markup)).toContain('32 min 33 sec');
+  expect(visibleText(markup)).toContain(active);
   const stages=markup.match(/<ol[^>]*class="processing-stages"[\s\S]*?<\/ol>/)?.[0];
   expect(stages).toBeDefined();
   expect(visibleText(stages!)).not.toMatch(/8 d 18 h|10 d 3 h/);
