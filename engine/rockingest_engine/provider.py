@@ -218,7 +218,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
     attempt_id = stable_id(job_id, attempt, 'provider')
     limits=settings.get('interpretation_limits') or {'callSeconds':1200,'outputTokens':32768}
     limits={'callSeconds':max(30,min(1800,int(limits['callSeconds']))),
-            'outputTokens':max(1024,min(65536,int(limits['outputTokens'])))} if quality_first else {'callSeconds':240,'outputTokens':12000}
+            'outputTokens':max(1024,min(65536,int(limits['outputTokens'])))} if quality_first or task=='parser_repair' else {'callSeconds':240,'outputTokens':12000}
     request_data = {'prompt': prompt, 'schema': schema, 'image': image_blob,
                          **({'healthProbe':health_probe} if health_probe else {}),
                          **({'structuredInputBlob':blobs.put(canonical(structured_input))} if structured_input is not None else {}),
@@ -232,6 +232,11 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
     restored = None
     with connect() as db:
         prior = db.execute('SELECT * FROM agent_attempts WHERE id=%s', (attempt_id,)).fetchone()
+        if prior and task=='parser_repair' and not quality_first:
+            # Learning uses the configured bounded budget. Pin it per attempt,
+            # separately from semantic input identity, so a budget change never
+            # discards a paid response. Interrupted legacy calls keep their cap.
+            limits=(prior['selection'] or {}).get('execution') or {'callSeconds':240,'outputTokens':12000}
         if prior and prior['prompt_sha256'] != prompt_sha:
             raise RuntimeError('provider_input_changed')
         if prior and prior['output_blob']:
@@ -278,7 +283,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
         db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,settings_revision,
                       reasoning_settings,prompt_sha256,state,selection,credential_generation) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,%s) ON CONFLICT DO NOTHING''',
                    (attempt_id, job_id, attempt, task, connection['id'], connection['provider'], choice['model'], revision,
-                    Jsonb(choice.get('reasoningSettings', {})), prompt_sha, Jsonb({'connection': connection, 'choice': choice}),
+                    Jsonb(choice.get('reasoningSettings', {})), prompt_sha, Jsonb({'connection': connection, 'choice': choice,
+                        **({'execution':limits} if task=='parser_repair' and not quality_first else {})}),
                     connection_health.generation(connection)))
         fingerprint = digest({'task': task, 'request': request_data, 'route': {
             key: choice.get(key) for key in ('provider','model','accessType','endpoint','reasoningSettings')},

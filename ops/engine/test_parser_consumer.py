@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,6 +13,43 @@ consumer=importlib.util.module_from_spec(spec);spec.loader.exec_module(consumer)
 
 
 class ConsumerTests(unittest.TestCase):
+    def test_private_service_umask_does_not_make_candidate_checkout_unreadable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);repo=root/'repo';repo.mkdir()
+            subprocess.run(['git','init','-q',str(repo)],check=True)
+            source=repo/(consumer.PREFIX+'parser_types.py');source.parent.mkdir(parents=True);source.write_text('fixture = True\n')
+            subprocess.run(['git','-C',str(repo),'add','.'],check=True)
+            subprocess.run(['git','-c','user.name=Test','-c','user.email=test@localhost','-C',str(repo),'commit','-qm','base'],check=True)
+            c=consumer.Consumer({'stateDir':str(root/'private'),'repository':str(repo),'controllerImage':'image'})
+            previous=os.umask(0o077)
+            try:
+                checkout=c.worktree({'baseCommit':c.git('rev-parse','HEAD')})
+                p=checkout/consumer.PREFIX/'parser_types.py'
+                self.assertEqual(p.stat().st_mode&0o777,0o644)
+                while p.parent!=checkout:
+                    p=p.parent;self.assertEqual(p.stat().st_mode&0o777,0o755)
+                self.assertEqual(checkout.stat().st_mode&0o777,0o755)
+                private=root/'private'/'receipt.json';consumer.save(private,{'private':True})
+                self.assertEqual(private.stat().st_mode&0o777,0o600)
+                probe=root/'private'/'probe';probe.write_text('private')
+                self.assertEqual(probe.stat().st_mode&0o777,0o600)
+            finally:os.umask(previous)
+
+    def test_failed_checkout_removes_its_exact_disposable_resource(self):
+        with tempfile.TemporaryDirectory() as directory:
+            c=consumer.Consumer({'stateDir':directory,'repository':str(Path(directory)/'absent'),'controllerImage':'image'})
+            with self.assertRaisesRegex(consumer.CommandError,'parser_command_failed'):
+                c.worktree({'baseCommit':'a'*40})
+            entry=c.resources['scratch'][-1]
+            self.assertTrue(entry['removed']);self.assertFalse(Path(entry['path']).exists())
+
+    def test_failure_diagnostics_keep_exception_type_without_private_stderr(self):
+        import sys
+        with self.assertRaises(consumer.CommandError) as caught:
+            consumer.run([sys.executable,'-c',"raise ModuleNotFoundError('private-evidence-and-credential-content')"])
+        self.assertEqual(caught.exception.diagnostics,{'exitCode':1,'exception':'ModuleNotFoundError'})
+        self.assertNotIn('private',json.dumps(caught.exception.diagnostics))
+
     def test_visual_upgrade_retries_checkpoint_and_staging_after_interrupted_resume(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);repo=root/'repo';repo.mkdir()

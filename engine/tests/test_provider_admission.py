@@ -49,6 +49,41 @@ class AdmissionTests(unittest.TestCase):
         db=stack.enter_context(connect());db.autocommit=True
         return db
 
+    def test_learning_budget_is_configured_and_paid_results_survive_budget_changes(self):
+        self.settings['interpretation_limits']={'callSeconds':1700,'outputTokens':24000}
+        for kind in ('parser_repair','parser_observe','parser_verify_observation'):
+            with self.subTest(kind=kind):
+                unit=self.unit(kind)
+                with patch.object(provider,'subscription',return_value=('{"ok":true}',{})) as native, \
+                     patch.object(provider,'prepare_call_directory',return_value=((), 'fixture')):
+                    result=provider.invoke('parser_repair','budget '+kind,{},str(unit['id']),0,self.settings)
+                    request=native.call_args.args[2]
+                    self.assertEqual((request.timeout_seconds,request.max_output_tokens),(1700,24000))
+                with connect() as db:
+                    row=db.execute('SELECT selection FROM agent_attempts WHERE unit_id=%s',(unit['id'],)).fetchone()
+                    self.assertEqual(row['selection']['execution'],self.settings['interpretation_limits'])
+                    # An older paid response has no execution metadata at all.
+                    db.execute("UPDATE agent_attempts SET selection=selection-'execution' WHERE unit_id=%s",(unit['id'],))
+                updated={**self.settings,'interpretation_limits':{'callSeconds':30,'outputTokens':1024}}
+                with patch.object(provider,'subscription') as native:
+                    self.assertEqual(provider.invoke('parser_repair','budget '+kind,{},str(unit['id']),0,updated),result)
+                    native.assert_not_called()
+
+    def test_interrupted_legacy_learning_attempt_preserves_its_original_budget(self):
+        unit=self.unit('parser_observe')
+        with patch.object(provider,'subscription',side_effect=SystemExit), \
+             patch.object(provider,'prepare_call_directory',return_value=((), 'fixture')):
+            with self.assertRaises(SystemExit):
+                provider.invoke('parser_repair','interrupted',{},str(unit['id']),0,self.settings)
+        with connect() as db:
+            db.execute("UPDATE agent_attempts SET selection=selection-'execution' WHERE unit_id=%s",(unit['id'],))
+        self.settings['interpretation_limits']={'callSeconds':1800,'outputTokens':32768}
+        with patch.object(provider,'subscription',return_value=('{"ok":true}',{})) as native, \
+             patch.object(provider,'prepare_call_directory',return_value=((), 'fixture')):
+            provider.invoke('parser_repair','interrupted',{},str(unit['id']),0,self.settings)
+            request=native.call_args.args[2]
+            self.assertEqual((request.timeout_seconds,request.max_output_tokens),(240,12000))
+
     def test_concurrent_source_and_parser_calls_wait_without_attempt_or_cooldown(self):
         first,second=self.unit(),self.unit('parser_observe')
         started,finish=Event(),Event()

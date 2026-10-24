@@ -28,12 +28,23 @@ FILES=[PREFIX+'candidates.py',PREFIX+'parser_version.py']
 GUARD='/usr/local/libexec/topomare-guarded-build'
 
 
-def run(argv, *, data=None, cwd=None, timeout=180):
-    """No shell; private bounded diagnostics stay in the retained run directory."""
+class CommandError(RuntimeError):
+    def __init__(self, code, *, exit_code=None, stderr=b''):
+        super().__init__(code)
+        # Keep useful failure metadata without retaining command arguments,
+        # evidence, credentials, or arbitrary text printed by candidate code.
+        self.diagnostics = {'exitCode': exit_code}
+        kinds = re.findall(rb'^([A-Za-z][A-Za-z0-9_]{0,80}(?:Error|Exception)):', stderr, re.M)
+        if kinds:
+            self.diagnostics['exception'] = kinds[-1].decode('ascii')
+
+
+def run(argv, *, data=None, cwd=None, timeout=180, umask=-1):
+    """No shell; only bounded, non-content diagnostics survive a failure."""
     process=subprocess.Popen(argv,cwd=cwd,stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
-                             stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                             stdout=subprocess.PIPE,stderr=subprocess.PIPE,umask=umask)
     pending=memoryview(data.encode() if isinstance(data,str) else data or b'')
-    output=bytearray();size=0;deadline=time.monotonic()+timeout
+    output=bytearray();errors=bytearray();size=0;deadline=time.monotonic()+timeout
     try:
         with selectors.DefaultSelector() as selector:
             for stream in (process.stdout,process.stderr):
@@ -41,7 +52,7 @@ def run(argv, *, data=None, cwd=None, timeout=180):
             if process.stdin:
                 os.set_blocking(process.stdin.fileno(),False);selector.register(process.stdin,selectors.EVENT_WRITE)
             while selector.get_map():
-                if time.monotonic()>=deadline:raise RuntimeError('parser_command_timeout')
+                if time.monotonic()>=deadline:raise CommandError('parser_command_timeout',stderr=bytes(errors))
                 for key,_ in selector.select(min(1,max(0,deadline-time.monotonic()))):
                     stream=key.fileobj
                     if stream is process.stdin:
@@ -54,8 +65,12 @@ def run(argv, *, data=None, cwd=None, timeout=180):
                         size+=len(block)
                         if size>32*1024*1024:raise RuntimeError('parser_command_output_bound')
                         if stream is process.stdout:output.extend(block)
+                        else:
+                            errors.extend(block)
+                            if len(errors)>65536:del errors[:-65536]
         code=process.wait(timeout=max(.1,deadline-time.monotonic()))
-        if code:raise RuntimeError('parser_admission_deferred' if code==75 else 'parser_command_failed')
+        if code:raise CommandError('parser_admission_deferred' if code==75 else 'parser_command_failed',
+                                   exit_code=code,stderr=bytes(errors))
         return bytes(output)
     finally:
         if process.poll() is None:process.kill();process.wait()
@@ -94,8 +109,8 @@ class Consumer:
     def record(self,kind,value):
         self.resources[kind].append(value);save(self.ledger,self.resources)
 
-    def git(self,*args,cwd=None):
-        return run(['git','-c','core.hooksPath=/dev/null','-C',str(cwd or self.repo),*args]).decode().strip()
+    def git(self,*args,cwd=None,umask=-1):
+        return run(['git','-c','core.hooksPath=/dev/null','-C',str(cwd or self.repo),*args],umask=umask).decode().strip()
 
     def container(self,image,command, *, data=None, mounts=(), network='none', environment=(), timeout=180, trusted=False, visual=False):
         name='rockingest-parser-'+uuid4().hex
@@ -199,10 +214,17 @@ class Consumer:
     def worktree(self,job):
         # Independent disposable repository: no shared refs/hooks/credentials.
         path=Path(tempfile.mkdtemp(prefix='verify-',dir=self.root));os.chmod(path,0o755)
-        self.record('scratch',{'path':str(path),'removed':False})
-        run(['git','clone','--no-hardlinks','--no-checkout','--quiet',str(self.repo),str(path)])
-        self.git('checkout','--detach',job['baseCommit'],cwd=path)
-        return path
+        entry={'path':str(path),'removed':False};self.record('scratch',entry)
+        try:
+            # The service uses 0077 for credentials/receipts. Only this isolated
+            # source checkout must be readable by the unprivileged evaluator.
+            # Change the Git children's umask, never the controller's umask.
+            run(['git','clone','--no-hardlinks','--no-checkout','--quiet',str(self.repo),str(path)],umask=0o022)
+            self.git('checkout','--detach',job['baseCommit'],cwd=path,umask=0o022)
+            return path
+        except Exception:
+            shutil.rmtree(path);entry['removed']=True;save(self.ledger,self.resources)
+            raise
 
     def apply(self,job,source):
         # Applying and validating code is trusted application work, so it also
@@ -399,22 +421,28 @@ class Consumer:
                     return self.visual(visual)
             return {'idle':True}
         destination=self.root/'promotions'/job['jobId']/str(job['attempts']);destination.mkdir(parents=True,exist_ok=True)
-        source=None
+        source=None;phase='checkout'
         binding={key:job[key] for key in ('owner','jobId','baseCommit')}
         try:
             source=self.worktree(job)
             if job['stage']=='preparing':
+                phase='baseline'
                 report=self.evaluate(job['fixtures'],source=source,binding=binding)
                 save(destination/'baseline.json',report)
+                phase='prepare'
                 return self.rpc('prepare',exec_image=job['baseImage'],**binding,evaluation=report,
                     sourceFiles=self.sources(job['baseCommit'],job.get('allowedPaths')))
+            phase='patch'
             self.apply(job,source)
+            phase='verification'
             report=self.evaluate(job['fixtures'],source=source,binding=binding)
             accepted=self.rpc('verified',exec_image=job['baseImage'],**binding,evaluation=report,testsPassed=self.tests(source,job),patchBlob=job['patchBlob'])
             if not accepted.get('verified'):return accepted
             if job['stage']=='verifying':
+                phase='export'
                 manifest=self.export(job,source,destination)
                 return self.rpc('exported',**binding,promotion=manifest)
+            phase='bundle'
             manifest=json.loads((destination/'request.json').read_text())
             bundle=destination/'candidate.bundle'
             if manifest!=job['promotion'] or hashlib.sha256(bundle.read_bytes()).hexdigest()!=manifest['bundleSha256']:
@@ -427,7 +455,9 @@ class Consumer:
             if self.git('rev-parse','FETCH_HEAD^{tree}',cwd=source)!=expected_tree:
                 raise RuntimeError('parser_bundle_tree_changed')
             self.git('reset','--hard',manifest['candidateCommit'],cwd=source)
+            phase='build'
             image=self.build(job,source,destination)
+            phase='image_verification'
             image_report=self.evaluate(job['fixtures'],image=image,binding=binding)
             if image_report['cases']!=report['cases']:raise RuntimeError('parser_built_image_changed')
             activation_path=destination/'activation.json'
@@ -435,11 +465,15 @@ class Consumer:
             if not any(a['path']==str(activation_path) for a in self.resources.get('activations',[])):
                 self.resources.setdefault('activations',[]).append({'path':str(activation_path),'finished':False})
                 save(self.ledger,self.resources)
+            phase='checkpoint'
             save(destination/'checkpoint.json',self.runtime('checkpoint',job,image,destination))
+            phase='stage'
             save(destination/'staged.json',self.runtime('stage',job,image,destination))
+            phase='activate'
             result=self.rpc('activate',exec_image=image,**binding,commit=manifest['candidateCommit'],image=image)
             # Make the new exact base available for subsequent patch jobs.
             self.retain_commit(job,destination)
+            phase='resume'
             self.runtime('resume',job,image,destination)
             save(destination/'activated.json',result)
             for activation in self.resources['activations']:
@@ -448,7 +482,8 @@ class Consumer:
             return result
         except Exception as error:
             code=str(error) if re.fullmatch(r'parser_[a-z_]+',str(error)) else 'parser_controller_failed'
-            save(destination/'last-error.json',{'errorCode':code})
+            save(destination/'last-error.json',{'errorCode':code,'phase':phase,
+                **({'diagnostics':error.diagnostics} if isinstance(error,CommandError) else {})})
             try:self.rpc('defer',**binding,errorCode=code)
             except Exception:pass  # Expired lease is safely reclaimed on restart.
             return {'errorCode':code}
