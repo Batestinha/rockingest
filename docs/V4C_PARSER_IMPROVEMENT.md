@@ -64,6 +64,14 @@ parser version. Fixture/test edits, stale bases, ambiguous replacements and
 unchanged code are refused. Three unsuccessful repair attempts exhaust the job;
 account/host waits do not consume those attempts.
 
+A protected case failing on the installed baseline does not prevent a bounded
+native repair attempt. Later verified observations can reveal an existing
+regression; requiring a clean baseline would strand every repair behind it.
+The controller retains that baseline and gives the agent only the aggregate
+protected-failure count, alongside its original trigger. Protected fixtures stay
+hidden, the three-attempt limit is retained, and every protected case must pass
+candidate verification and installed-image verification before promotion.
+
 New image fixtures use `extraction-component-fixture.v2`. Candidate containers
 receive only the failed input and exact staged pixels, with no database, network,
 credentials or expectations. A separate oracle checks source bindings, literal

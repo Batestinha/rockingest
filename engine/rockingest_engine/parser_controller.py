@@ -197,13 +197,14 @@ def prepare(db, args):
     if report['fixtureBlobs'][0]!=job['fixture_blob'] or len(report['cases'])<3:
         raise ValueError('parser_protected_fixtures_required')
     # The trusted seed corpus includes positive and negative cases; source
-    # regressions accumulate on top. All protected cases must pass at baseline.
+    # regressions accumulate on top. A later verified fixture can expose a
+    # regression in the installed parser. Blocking repair on that failure
+    # would make every job wait for a release that no job can produce.
+    # Retain the failed baseline, disclose only its aggregate failure count,
+    # and require the candidate to pass every protected case in verified().
     if report['cases'][0]['ok']:
         transition(db,job,'not_reproducible')
         return {'state':'not_reproducible'}
-    if not all(c['ok'] for c in report['cases'][1:]):
-        transition(db,job,'waiting_evidence','parser_baseline_regression')
-        return {'state':'waiting_evidence'}
     source_files=args['sourceFiles']
     if set(source_files)!=allowed_paths(job['component']):
         raise ValueError('parser_source_files_invalid')
@@ -211,7 +212,9 @@ def prepare(db, args):
              'component':job['component'],
              'sourceFiles':source_files,'sourceHashes':{p:hashlib.sha256(v.encode()).hexdigest() for p,v in source_files.items()},
              'trigger':json.loads(blobs.read(job['fixture_blob'])),
-             'baseline':report['cases'][0], 'attemptsUsed':job['attempts']}
+             'baseline':report['cases'][0],
+             'baselineProtectedFailures':sum(not c['ok'] for c in report['cases'][1:]),
+             'attemptsUsed':job['attempts']}
     db.execute('''UPDATE parser_improvement_jobs SET base_commit=%s,request_blob=%s,baseline_blob=%s,
         protected_fixtures=%s,patch_blob=NULL,verification_blob=NULL,promotion_blob=NULL WHERE id=%s''',
         (args['baseCommit'],blobs.put(canonical(request)),blobs.put(canonical(report)),

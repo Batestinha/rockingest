@@ -196,6 +196,47 @@ class ParserPersistenceTests(unittest.TestCase):
         for code in ('provider_rate_limited','subscription_rate_limited','agent_auth_revoked','agent_connection_disabled','host_pressure'):
             self.assertFalse(repair.failed(None,{},code))
 
+    def test_failed_protected_baseline_can_be_repaired_but_cannot_be_promoted(self):
+        job,_,_,_,_=self.setup_job()
+        request,payload=patch_request()
+        from rockingest_engine.parser_sandbox import extract
+        with connect() as db:
+            claimed=controller.claim(db,{'owner':'baseline-recovery','whilePaused':True})
+            fixtures=claimed['fixtures'];outputs=[extract(f) for f in fixtures]
+            protected=next(i for i,f in enumerate(fixtures[1:],1) if f['expected'].get('mustInclude'))
+            outputs[protected]=[]  # Reproduce an installed parser missing a protected positive case.
+            baseline=controller.judge({'fixtures':fixtures,'outputs':outputs})
+            self.assertFalse(baseline['cases'][0]['ok'])
+            self.assertFalse(baseline['cases'][protected]['ok'])
+            db.execute('UPDATE parser_improvement_jobs SET attempts=1 WHERE id=%s',(job,))
+            result=controller.prepare(db,{**claimed,'evaluation':baseline,'sourceFiles':request['sourceFiles']})
+            self.assertEqual(result['state'],'ready_for_repair')
+            saved=db.execute('SELECT * FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()
+            native=json.loads(blobs.read(saved['request_blob']))
+            self.assertEqual(native['baselineProtectedFailures'],1)
+            self.assertEqual(native['attemptsUsed'],1)
+            self.assertEqual(json.loads(blobs.read(saved['baseline_blob'])),baseline)
+            self.assertEqual(saved['protected_fixtures'],baseline['fixtureBlobs'][1:])
+            for fixture in fixtures[1:]:
+                self.assertNotIn(fixture['id'],json.dumps(native))
+            request['baseCommit']=payload['baseCommit']=claimed['baseCommit']
+            db.execute("UPDATE parser_improvement_jobs SET state='needs_verification',patch_blob=%s WHERE id=%s",
+                       (blobs.put(canonical(payload)),job))
+            verify=controller.claim(db,{'owner':'independent-verifier','whilePaused':True})
+            candidate=copy.deepcopy(baseline)
+            candidate['cases'][0]={'ok':True}  # Fixing only the trigger is insufficient.
+            result=controller.verified(db,{**verify,'evaluation':candidate,'testsPassed':True})
+            self.assertFalse(result.get('verified',False));self.assertEqual(result['state'],'ready_for_repair')
+            self.assertEqual(db.execute('SELECT attempts FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()['attempts'],1)
+            # The original paid-attempt limit still applies to this recovery.
+            db.execute("UPDATE parser_improvement_jobs SET state='needs_baseline',attempts=%s WHERE id=%s",
+                       (repair.MAX_ATTEMPTS,job))
+            retry=controller.claim(db,{'owner':'exhausted-recovery','whilePaused':True})
+            result=controller.prepare(db,{**retry,'evaluation':baseline,'sourceFiles':request['sourceFiles']})
+            self.assertEqual(result['state'],'failed')
+            saved=db.execute('SELECT attempts,error_code FROM parser_improvement_jobs WHERE id=%s',(job,)).fetchone()
+            self.assertEqual(saved,{'attempts':repair.MAX_ATTEMPTS,'error_code':'parser_attempt_budget_exhausted'})
+
     def test_independent_coverage_is_required_before_recording_parser_feedback(self):
         _,root,work,packet,graph=self.setup_job()
         with connect() as db:
