@@ -48,7 +48,9 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   // Ancestor evidence is available after the group's own pages. It must not
   // turn "Page 12" into page 1 merely because the area heading is cited there.
   const selectedFacts=fact?[fact]:subject?.facts??[];
-  const selectedIds=selectedFacts.length?new Set([pageIds[0],...selectedFacts.flatMap(item=>[item.citation.pageId,...item.supportingCitations?.map(c=>c.pageId)??[]])]):null;
+  // A highlight can continue onto another page; every page it marks stays reachable.
+  const selectedIds=selectedFacts.length?new Set([pageIds[0],...selectedFacts.flatMap(item=>[item.citation.pageId,
+    ...item.supportingCitations?.map(c=>c.pageId)??[],...item.sourceLocations?.filter(l=>l.boxes.length).map(l=>l.pageId)??[]])]):null;
   const currentPages=workspace.pages.filter(page=>pageIds.includes(page.id)&&(!selectedIds||selectedIds.has(page.id))).sort((a,b)=>
     Number(b.id===pageIds[0])-Number(a.id===pageIds[0])||(a.reviewOrder??a.pageNumber)-(b.reviewOrder??b.pageNumber));
   const pages=currentPages.length?currentPages:[...new Map((subject?.facts??[]).map(item=>[item.citation.pageId,{
