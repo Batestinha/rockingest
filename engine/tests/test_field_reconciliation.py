@@ -160,6 +160,16 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(work['id'],)).fetchone()['receipt'])
             self.assertEqual(db.execute('SELECT count(*) n FROM interpretation_findings WHERE interpretation_id=%s',(row['id'],)).fetchone()['n'],0)
 
+    def test_started_comparison_counts_against_the_fresh_root_bound(self):
+        row,packet=self.comparison()
+        with connect() as db:
+            for ordinal in (90,91):
+                db.execute("INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal) VALUES(%s,%s,%s,%s,'[]',%s)",
+                           (uid(),row['version_id'],'reconcile:extra-'+str(ordinal),row['evidence_blob'],ordinal))
+            with patch.object(engine,'activate') as started:
+                engine.admit_fresh(db,row['version_id'])
+            self.assertEqual(started.call_count,1)
+
     def test_protected_fact_and_decision_survive_reconciliation(self):
         row,packet=self.comparison(protected=True)
         with connect() as db:

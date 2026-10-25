@@ -807,8 +807,12 @@ def prepare(db, version):
 
 def admit_fresh(db, version_id):
     """Keep a bounded ready supply; independent roots may proceed concurrently."""
+    # A reconciliation root's first pass runs on the recovery lane. Count it
+    # too: 2026-10-25 every one of Cabo's 296 comparisons was started at once,
+    # and starting them while paused broke the release backup count check.
     active=db.execute("""SELECT count(DISTINCT input->>'rootId') n FROM units WHERE version_id=%s
-        AND kind=ANY(%s) AND input->>'lane'='advance' AND receipt IS NULL""",(version_id,[*KINDS,'parser_components'])).fetchone()['n']
+        AND kind=ANY(%s) AND receipt IS NULL AND (input->>'lane'='advance'
+            OR (kind='understand' AND input ? 'reconciliationProtocol'))""",(version_id,[*KINDS,'parser_components'])).fetchone()['n']
     for _ in range(max(0,2-active)):
         row=db.execute("""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state='pending'
             AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL)
