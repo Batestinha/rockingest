@@ -434,6 +434,14 @@ class Consumer:
         # A pause the runtime still owns (after a crash) must not block the
         # job that will release it: claim while paused until it resumes.
         recovering=recovering or (self.root/'runtime-pause.json').exists()
+        # A forward visual run takes seconds and holds a root's interpretation;
+        # 2026-10-25 alternating with 9-minute repair jobs left roots waiting
+        # up to 19 minutes. Retrospective runs keep alternating with repair.
+        if not recovering:
+            visual=self.rpc('visual_claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False),forwardOnly=True)
+            if visual:
+                self.resources['lastLane']='visual';save(self.ledger,self.resources)
+                return self.visual(visual)
         if not recovering and self.resources.get('lastLane')!='visual':
             visual=self.rpc('visual_claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False))
             if visual:

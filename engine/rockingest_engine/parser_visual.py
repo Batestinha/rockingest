@@ -116,9 +116,12 @@ def claim(db, args):
     db.execute("SELECT pg_advisory_xact_lock(hashtext('parser-visual-executor'))")
     if db.execute("SELECT 1 FROM parser_visual_runs WHERE state='running' AND lease_until>now()").fetchone():
         return None
+    # A forward run gates a root's interpretation; callers may ask for only
+    # those so a long repair job cannot hold new roots back.
     row = db.execute('''SELECT r.*,p.image_id,p.code_sha256,p.parser_version FROM parser_visual_runs r
         JOIN parser_releases p ON p.id=r.release_id WHERE r.state IN ('queued','running')
-        AND (r.lease_until IS NULL OR r.lease_until<=now()) ORDER BY r.created_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED''').fetchone()
+        AND (r.lease_until IS NULL OR r.lease_until<=now()) AND (NOT %s OR r.measurement_mode='forward')
+        ORDER BY r.created_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED''', (bool(args.get('forwardOnly')),)).fetchone()
     if not row:
         return None
     db.execute("UPDATE parser_visual_runs SET state='running',lease_owner=%s,lease_until=now()+interval '20 minutes' WHERE id=%s",

@@ -76,6 +76,12 @@ class VisualPersistenceTests(unittest.TestCase):
             self.assertEqual(run['measurement_mode'], 'retrospective')
             self.assertEqual(run['state'], 'running')
 
+    def test_forward_only_claim_skips_retrospective_runs(self):
+        row, packet, graph = self.page()
+        controller.dispatch({'operation': 'visual_replay', 'interpretationId': str(row['id'])})
+        self.assertIsNone(controller.dispatch({'operation': 'visual_claim', 'owner': 'test', 'whilePaused': True, 'forwardOnly': True}))
+        self.assertIsNotNone(controller.dispatch({'operation': 'visual_claim', 'owner': 'test', 'whilePaused': True}))
+
     def page(self):
         root, work, packet, graph = self.fixture(with_topo=True)
         image = io.BytesIO(); Image.new('RGB', (100, 100), 'white').save(image, format='PNG')

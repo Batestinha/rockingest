@@ -237,6 +237,24 @@ class ConsumerTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in rpc.call_args_list],['claim'])
             self.assertTrue(rpc.call_args.kwargs['whilePaused'])
 
+    def test_forward_visual_run_goes_before_repair_even_right_after_a_visual_turn(self):
+        # Production 2026-10-25: strict alternation made each 30-second forward
+        # run wait behind a 9-minute repair job, holding pending roots 19 minutes.
+        with tempfile.TemporaryDirectory() as directory:
+            c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'old'})
+            c.resources['lastLane']='visual'
+            def rpc(operation,**kwargs):
+                return {'runId':'r'} if operation=='visual_claim' and kwargs.get('forwardOnly') else None
+            with patch.object(c,'rpc',side_effect=rpc) as calls,patch.object(c,'visual',return_value={'ran':True}) as ran:
+                self.assertEqual(c.tick(),{'ran':True})
+            self.assertEqual([call.args[0] for call in calls.call_args_list],['visual_claim'])
+            ran.assert_called_once_with({'runId':'r'})
+            # With no forward run, a retrospective run still waits its turn behind repair.
+            with patch.object(c,'rpc',return_value=None) as calls:
+                self.assertEqual(c.tick(),{'idle':True})
+            self.assertEqual([(call.args[0],call.kwargs.get('forwardOnly',False)) for call in calls.call_args_list],
+                             [('visual_claim',True),('claim',False),('visual_claim',False)])
+
     def test_crash_around_activation_resumes_owned_pause_and_finished_release(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'old'})
