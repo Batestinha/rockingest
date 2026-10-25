@@ -641,7 +641,9 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         ORDER BY u.ordinal FOR UPDATE''',(version_id,list(KINDS),unit_id,unit_id)).fetchall()
     replacements={}
     for unit in pending:
-        if unit['input'].get('imageVariantComparison'):
+        # Field reconciliation has its own protocol and no page revision; the
+        # page pre-review check would save findings against a null revision.
+        if unit['input'].get('imageVariantComparison') or unit['input'].get('reconciliationProtocol'):
             continue
         row,packet,graph=request_context(db,unit)
         if str(row['revision_id'])!=str(unit['input']['revisionId']):continue

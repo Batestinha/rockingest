@@ -147,6 +147,19 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
             self.assertTrue(engine.completion(db,row['version_id']))
 
+    def test_page_handoff_refresh_leaves_reconciliation_review_alone(self):
+        # Production 2026-10-25: a reconciliation review (no page revision) went
+        # through the page pre-review check, which saved structural findings with
+        # a null revision. The failed insert rolled back every scheduling pass.
+        row,packet=self.comparison();proposal=self.proposal(packet)
+        self.execute(self.next_work(str(row['id']))['id'],proposal)
+        work=self.next_work(str(row['id']))
+        self.assertEqual(work['kind'],'review_interpretation')
+        with connect() as db:
+            self.assertEqual(engine.refresh_pending_handoffs(db,row['version_id']),{})
+            self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(work['id'],)).fetchone()['receipt'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM interpretation_findings WHERE interpretation_id=%s',(row['id'],)).fetchone()['n'],0)
+
     def test_protected_fact_and_decision_survive_reconciliation(self):
         row,packet=self.comparison(protected=True)
         with connect() as db:
