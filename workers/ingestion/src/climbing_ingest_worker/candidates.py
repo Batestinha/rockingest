@@ -836,6 +836,14 @@ def _semantic_table_row_group(row: dict[str, Any], headers: Any, grade_columns: 
     protection, protection_count, raw_protection = _protection_from_table_cell(raw_protection)
     style_index = _semantic_header_index(header_texts, {"style", "estilo", "climbing style"})
     type_index = _semantic_header_index(header_texts, {"type", "tipo", "route type"})
+    if type_index is None:
+        # Some type columns enumerate their climbing categories in the header.
+        type_index = next(
+            (index for index, header in enumerate(header_texts)
+             if len(kinds := set(_normalized_table_header(header).split())) >= 2
+             and kinds <= {"single", "pitch", "multi", "multipitch", "boulder", "bouldering", "sport", "trad", "traditional"}),
+            None,
+        )
     subsector_index = _semantic_header_index(
         header_texts,
         {"sub sector", "subsector", "sub setor", "subsetor", "sector", "setor"},
@@ -1237,8 +1245,13 @@ def _reversed_pdf_column_group(column_words: list[dict[str, Any]]) -> dict[str, 
     if not name:
         return None
 
-    source_text = f"{label} {name} {grade}"
     evidence_words = [label_word, grade_word, *(word for word, _ in name_words)]
+    # Quote the source words in reading order, retaining original grade glyphs
+    # and name punctuation rather than reconstructing normalized evidence.
+    source_text = " ".join(
+        _reverse_pdf_word_text(str(word.get("text") or ""))
+        for word in sorted(evidence_words, key=_word_top, reverse=True)
+    )
     return {
         "label": label,
         "name": name,
