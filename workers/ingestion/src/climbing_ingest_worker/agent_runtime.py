@@ -99,7 +99,12 @@ def subscription_failure(stdout: str, stderr: str) -> AgentError:
     if re.search(r'model.{0,200}(?:not supported|unsupported|not available|not found|does not exist)',text) or any(
         code in text for code in ('model_not_found','model_not_supported')):
         return AgentError('agent_model_unavailable',retryable=True)
-    if any(code in text for code in ('rate_limit_exceeded','usage_limit_reached','rate limit','hit your usage limit')):
+    # Codex reports a throttled turn as "exceeded retry limit, last status: 429
+    # Too Many Requests" even while the weekly quota has room. 2026-10-25 that
+    # fell through to agent_subscription_unavailable, so the account was never
+    # cooled down and every call kept retrying it instead of the fallbacks.
+    if any(code in text for code in ('rate_limit_exceeded','usage_limit_reached','rate limit','hit your usage limit',
+                                     'too many requests','status: 429')):
         return AgentError('subscription_rate_limited',retryable=True,retry_after_seconds=reported_retry_delay(stdout,stderr))
     for patterns, code in [
         (('refresh_token_reused','refresh token has already been used','refresh token reused'), 'agent_auth_refresh_reused'),

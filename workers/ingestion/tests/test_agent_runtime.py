@@ -79,6 +79,7 @@ class AgentRuntimeTest(unittest.TestCase):
             ('The selected model is not supported for this account.','agent_model_unavailable'),
             ('model_not_found','agent_model_unavailable'),
             ('usage_limit_reached','subscription_rate_limited'),
+            ('exceeded retry limit, last status: 429 Too Many Requests','subscription_rate_limited'),
             ('invalid_grant','agent_auth_invalid'),
             ('refresh token has already been used','agent_auth_refresh_reused'),
             ('refresh_token_expired','agent_auth_expired'),
