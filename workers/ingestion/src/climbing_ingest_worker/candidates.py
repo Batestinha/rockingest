@@ -11,6 +11,7 @@ ORDINAL_SPORT_GRADE_RE = r"[1-9][º°]\+?"
 FRENCH_SPORT_GRADE_RE = rf"(?:proj\.?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?\??|{ORDINAL_SPORT_GRADE_RE}|[1-9]\+?)"
 FONT_GRADE_RE = rf"(?:proj\.?|[1-9][a-cA-C](?:\+)?(?:/[1-9]?[a-cA-C]?(?:\+)?)?\??|{ORDINAL_SPORT_GRADE_RE}|[1-9]\+?|(?:VIII|VII|VI|IV|V)\+?)"
 HUECO_GRADE_RE = r"V(?:B|1[0-7]|[0-9])[+-]?"
+AID_GRADE_RE = r"[AC][0-5][+-]?"
 LENGTH_RE = r"(?P<length>\d+(?:[.,]\d+)?)\s*(?:m|meter|meters|metre|metres)\b"
 
 
@@ -273,7 +274,7 @@ def normalize_grade(raw: str, *, boulder: bool) -> str:
     ordinal_match = re.fullmatch(r"(?P<number>[1-9])[º°](?P<plus>\+?)", cleaned)
     if ordinal_match:
         cleaned = f"{ordinal_match.group('number')}{ordinal_match.group('plus')}"
-    return cleaned.upper() if boulder else cleaned.lower()
+    return cleaned.upper() if boulder or re.fullmatch(AID_GRADE_RE, cleaned, re.IGNORECASE) else cleaned.lower()
 
 
 def is_project_grade(raw: str) -> bool:
@@ -752,6 +753,10 @@ def _semantic_grade_from_table_cell(value: str) -> tuple[str | None, bool]:
     # the leading/main grade.
     if _annotated_route_grade_variants(value):
         return value.strip(), False
+    # An explicit aid grade in a named Grade column is not an OCR glyph.
+    aid_match = re.fullmatch(AID_GRADE_RE, value.strip(), re.IGNORECASE)
+    if aid_match:
+        return aid_match.group(0).upper(), False
     roman_match = SEMANTIC_ROMAN_GRADE_RE.match(value)
     if roman_match:
         return roman_match.group("grade"), False
@@ -1093,12 +1098,29 @@ def make_route_candidate(
     elif raw_protection_text:
         normalized_payload["rawProtectionText"] = raw_protection_text
 
+    source_citations = [citation(job, page, source_text, confidence)]
+    if not source_name_state and _normalize_provenance_match_text(raw_name) not in _normalize_provenance_match_text(source_text):
+        # Supplement incomplete evidence only with a printed name found on this
+        # page; retain the original quote and its grade/context as well.
+        artifact = page.artifact if isinstance(page.artifact, dict) else {}
+        blocks = artifact.get("textBlocks") if isinstance(artifact.get("textBlocks"), list) else []
+        evidence_texts = [page.text_content or ""] + [str(block.get("text") or "") for block in blocks if isinstance(block, dict)]
+        name_pattern = r"(?<!\w)" + r"\s+".join(re.escape(part) for part in raw_name.split()) + r"(?!\w)"
+        for evidence_text in evidence_texts:
+            match = re.search(name_pattern, evidence_text, re.IGNORECASE)
+            if match:
+                start = evidence_text.rfind("\n", 0, match.start()) + 1
+                end = evidence_text.find("\n", match.end())
+                printed_text = evidence_text[start:end if end >= 0 else len(evidence_text)].strip()
+                source_citations.append(citation(job, page, printed_text, confidence))
+                break
+
     return {
         "entity_type": entity_type,
         "display_name": name,
         "raw_payload": payload,
         "normalized_payload": normalized_payload,
-        "source_citations": [citation(job, page, source_text, confidence)],
+        "source_citations": source_citations,
         "confidence": confidence,
         "dedupe_key": candidate_key(entity_type, name, page.page_number),
     }
