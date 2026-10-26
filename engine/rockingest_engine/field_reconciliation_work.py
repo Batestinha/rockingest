@@ -59,6 +59,11 @@ correction, return identity_review with no claims. If necessary original context
 evidence_required with exact availableContext IDs and no claims. Never invent a value or turn a
 technical failure into source ambiguity. Return only the required structured proposal.'''
         task='topo_extraction' if unit['kind']=='understand' else 'fact_correction'
+    if unit['kind']=='repair_interpretation' and data.get('rawResponseBlob'):
+        payload['previousResponse']=json.loads(blobs.read(data['rawResponseBlob']))
+        instructions=('Your previous proposal is attached as previousResponse. Its content failed the listed '
+            'structural findings; correct those defects from the original evidence and return a complete proposal.\n'
+            +instructions)
     if unit['kind']=='format_interpretation':
         payload['retainedResponse']=blobs.read(data['rawResponseBlob']).decode()
         instructions='Repair only the structure of the retained response to the supplied schema. Preserve its contents; never invent missing evidence or decisions.\n'+instructions
@@ -96,6 +101,11 @@ def perform(unit,settings):
                 raise ValueError('reconciliation_review_scope_escape')
         else:graph=contract.proposal_graph(value,packet)
         return {'fieldReconciliation':True,'value':value,'graph':graph,'review':review,'provider':result['provider']}
+    except contract.GraphInvalid as error:
+        # Content defects need a correction with the validator's findings; a
+        # structure-only format repair must preserve them and cannot help.
+        return {'fieldReconciliation':True,'validationFindings':error.issues,
+                'rawResponseBlob':blobs.put(canonical(result['output'])),'provider':result['provider']}
     except Exception as error:
         raw=getattr(error,'raw_output',None)
         if raw is None and not isinstance(error,(jsonschema.ValidationError,ValueError)):raise
@@ -139,6 +149,14 @@ def commit(db,unit,result):
         block(db,row,unit,'reconciliation_inputs_changed');return
     if result.get('budgetExceeded'):
         block(db,row,unit,'interpretation_budget_exhausted',result['budgetExceeded']);return
+    if result.get('validationFindings'):
+        repairs=unit['input'].get('validationRepairs',0)
+        if repairs>=2:
+            block(db,row,unit,'reconciliation_response_invalid');return
+        contract.queue(db,row,'repair_interpretation',packet,cycle=str(unit['id']),
+            findings=result['validationFindings'],rawResponseBlob=result['rawResponseBlob'],
+            validationRepairs=repairs+1,targets=unit['input'].get('targets',[]))
+        return
     if result.get('formatFailure'):
         attempts=unit['input'].get('formatAttempts',0)+(unit['kind']=='format_interpretation')
         if attempts>=2:

@@ -211,6 +211,23 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'complete')
             self.assertIsNone(db.execute("SELECT id FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(str(row['id']),)).fetchone())
 
+    def test_content_findings_go_to_a_bounded_repair_not_a_format_retry(self):
+        # Production 2026-10-26: content defects (compound grade, invented
+        # preference) went to a structure-only format repair that must preserve
+        # them, so the comparison blocked after two calls that could not help.
+        row,packet=self.comparison();proposal=self.proposal(packet,outcome='qualified')
+        proposal['claims'][0].update(value='6a, 6b',uncertain=False,alternatives=[])
+        self.execute(self.next_work(str(row['id']))['id'],proposal)
+        for attempt in (1,2):
+            work=self.next_work(str(row['id']))
+            self.assertEqual(work['kind'],'repair_interpretation')
+            self.assertEqual(work['input']['validationRepairs'],attempt)
+            self.assertIn('compound_grade_requires_scope',{f['code'] for f in work['input']['findings']})
+            self.execute(work['id'],proposal)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['technical_blocker'],
+                             'reconciliation_response_invalid')
+
     def test_protected_fact_and_decision_survive_reconciliation(self):
         row,packet=self.comparison(protected=True)
         with connect() as db:

@@ -185,6 +185,12 @@ def queue(db,row,kind,packet,**extra):
     return identifier
 
 
+class GraphInvalid(ValueError):
+    """A well-formed proposal whose content fails structural validation."""
+    def __init__(self,issues):
+        super().__init__('reconciliation_graph_invalid');self.issues=issues
+
+
 def validation_packet(graph,packet):
     """The targets a field closure answers for: only the anchors it cites.
 
@@ -277,7 +283,8 @@ def proposal_graph(value,packet):
         'featureIds':[f['id'] for f in kept.values() if f['anchorId']==anchor],
         'reason':'Coverage of the compared field; original interpretations retain whole-source coverage.'}
         for anchor in scope['targets']] if claims else []
-    if claims and k.validate(graph,scope):raise ValueError('reconciliation_graph_invalid')
+    issues=k.validate(graph,scope) if claims else []
+    if issues:raise GraphInvalid(issues)
     requested=set(value['contextRequests'])
     if not requested<=set(a['id'] for a in context['availableContext']):
         raise ValueError('reconciliation_unknown_context')
