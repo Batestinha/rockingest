@@ -179,6 +179,24 @@ class FieldReconciliationTests(unittest.TestCase):
         graph=contract.proposal_graph(proposal,packet)
         self.assertEqual([c['anchorId'] for c in graph['coverage']],first['evidence'][:1])
 
+    def test_ancestor_typed_differently_by_two_readings_uses_published_kind(self):
+        row,packet=self.comparison();proposal=self.proposal(packet)
+        context=packet['reconciliation'];subjects={s['id']:s for s in context['subjects']}
+        claim=proposal['claims'][0];chain=[];ref=subjects[claim['subjectId']]['parentId']
+        while ref:chain.append(subjects[ref]);ref=subjects[ref]['parentId']
+        ancestor=next(s for s in chain if s.get('existingKey'))
+        twin=copy.deepcopy(ancestor);twin.update(id=ancestor['id']+'-other',kind='area' if ancestor['kind']!='area' else 'sector')
+        context['subjects'].append(twin)
+        second=copy.deepcopy(claim);second['id']='resolution-2'
+        local=copy.deepcopy(subjects[claim['subjectId']]);local.update(id=claim['subjectId']+'-other',parentId=twin['id'])
+        context['subjects'].append(local);second['subjectId']=local['id']
+        proposal['claims'].append(second)
+        for reading in proposal['readings']:reading['claimIds']=['resolution','resolution-2']
+        graph=contract.proposal_graph(proposal,packet)
+        published={i['key']:i['kind'] for i in packet['identities']}
+        bound=[e for e in graph['entities'] if e.get('existingKey')==ancestor['existingKey']]
+        self.assertEqual([e['kind'] for e in bound],[published.get(ancestor['existingKey'],ancestor['kind'])])
+
     def test_protected_fact_and_decision_survive_reconciliation(self):
         row,packet=self.comparison(protected=True)
         with connect() as db:

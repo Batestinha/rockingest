@@ -238,7 +238,14 @@ def proposal_graph(value,packet):
             identities[identifier]={**item,'id':identifier,'parentId':parent}
         current=identities[identifier]
         if current['kind']!=item['kind']:
-            raise ValueError('reconciliation_identity_context_conflict')
+            # Source pages may type the same published ancestor differently
+            # (sector vs area). Like parents below, use the published binding;
+            # the readings keep both. 2026-10-25 this blocked comparisons of a
+            # climb's opened_at after two format retries that could not help.
+            kind=known.get(item['existingKey'],{}).get('kind')
+            if not item.get('existingKey') or not kind:
+                raise ValueError('reconciliation_identity_context_conflict')
+            current['kind']=kind
         if current['parentId']!=parent:
             # Older source graphs may place the same known ancestor differently.
             # Use the existing display binding for this read-only field closure;
