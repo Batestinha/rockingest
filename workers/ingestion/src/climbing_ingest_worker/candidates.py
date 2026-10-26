@@ -271,6 +271,11 @@ def normalize_route_name_text(value: str) -> str:
 
 def normalize_grade(raw: str, *, boulder: bool) -> str:
     cleaned = raw.strip().replace(" ", "")
+    # Preserve printed spacing for a separated Roman-grade modifier.
+    if not boulder and re.fullmatch(
+        r"(?:XII|XI|X|IX|VIII|VII|VI|IV|V|III|II|I)[ \t]+[+-]", raw.strip(), re.IGNORECASE
+    ):
+        return raw.strip().upper()
     ordinal_match = re.fullmatch(r"(?P<number>[1-9])[º°](?P<plus>\+?)", cleaned)
     if ordinal_match:
         cleaned = f"{ordinal_match.group('number')}{ordinal_match.group('plus')}"
@@ -741,7 +746,7 @@ def _table_grade_columns(table: dict[str, Any], headers: list[str]) -> list[int]
 
 
 SEMANTIC_ROMAN_GRADE_RE = re.compile(
-    r"^\s*(?P<grade>(?:XII|XI|X|IX|VIII|VII|VI|IV|V|III|II|I)[+-]?)(?=$|[\s(/])",
+    r"^\s*(?P<grade>(?:XII|XI|X|IX|VIII|VII|VI|IV|V|III|II|I)(?:[ \t]*[+-])?)(?=$|[\s(/])",
     re.IGNORECASE,
 )
 
@@ -1105,6 +1110,13 @@ def make_route_candidate(
         artifact = page.artifact if isinstance(page.artifact, dict) else {}
         blocks = artifact.get("textBlocks") if isinstance(artifact.get("textBlocks"), list) else []
         evidence_texts = [page.text_content or ""] + [str(block.get("text") or "") for block in blocks if isinstance(block, dict)]
+        tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
+        evidence_texts.extend(
+            _table_row_full_text(row)
+            for table in tables if isinstance(table, dict)
+            for row in (table.get("rows") if isinstance(table.get("rows"), list) else [])
+            if isinstance(row, dict)
+        )
         name_pattern = r"(?<!\w)" + r"\s+".join(re.escape(part) for part in raw_name.split()) + r"(?!\w)"
         for evidence_text in evidence_texts:
             match = re.search(name_pattern, evidence_text, re.IGNORECASE)
@@ -1112,7 +1124,9 @@ def make_route_candidate(
                 start = evidence_text.rfind("\n", 0, match.start()) + 1
                 end = evidence_text.find("\n", match.end())
                 printed_text = evidence_text[start:end if end >= 0 else len(evidence_text)].strip()
-                source_citations.append(citation(job, page, printed_text, confidence))
+                printed_citation = citation(job, page, printed_text, confidence)
+                source_citations.append(printed_citation)
+                payload["name"]["citation"] = dict(printed_citation)
                 break
 
     return {
