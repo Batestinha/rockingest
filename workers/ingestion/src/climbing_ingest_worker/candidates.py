@@ -1560,6 +1560,35 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
     return None
 
 
+def extract_named_prose_route_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
+    pattern = re.compile(
+        rf"\b(?:via|route)\s+"
+        rf"(?P<name>[^\r\n.!?;:()]{{1,120}}?)\s*"
+        rf"\(\s*(?P<grade>{FRENCH_SPORT_GRADE_RE})\s*\)",
+        re.IGNORECASE,
+    )
+    candidates: list[dict[str, Any]] = []
+    for match in pattern.finditer(page.text_content or ""):
+        name = match.group("name").strip().strip("\"'“”‘’«»").strip()
+        grade = match.group("grade")
+        # A bare number may be a reference rather than a climbing grade;
+        # require a letter grade and a printed proper name in narrative prose.
+        if not name[:1].isupper() or not re.search(r"[abc]", grade, re.IGNORECASE):
+            continue
+        candidate = make_route_candidate(
+            job, page,
+            entity_type="sport_route",
+            name=name,
+            grade=grade,
+            # Preserve the printed name, grade and punctuation as evidence.
+            source_text=match.group(0),
+            confidence=0.68,
+        )
+        if candidate:
+            candidates.append(candidate)
+    return candidates
+
+
 def extract_named_boulder_variant_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
     pattern = re.compile(
         rf"\b(?P<start>stand(?:ing)?|sit(?:ting)?)[ -]+start\b"
@@ -2357,6 +2386,11 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         for line in lines:
             record = extract_labeled_route_candidate(job, page, line, boulder_context=boulder_context)
             if record and record["display_name"].casefold() not in existing_names:
+                candidates[record["dedupe_key"]] = record
+                existing_names.add(record["display_name"].casefold())
+
+        for record in extract_named_prose_route_candidates(job, page):
+            if record["display_name"].casefold() not in existing_names:
                 candidates[record["dedupe_key"]] = record
                 existing_names.add(record["display_name"].casefold())
 
