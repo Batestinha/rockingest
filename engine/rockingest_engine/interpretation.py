@@ -839,9 +839,11 @@ def refresh_contract(db, version_id):
             AND f.field='grade' AND jsonb_typeof(f.value)='string'
             AND (f.value#>>'{}' LIKE '%%,%%' OR f.value#>>'{}' LIKE '%%;%%')),
             i.ordinal LIMIT 8 FOR UPDATE OF i SKIP LOCKED''',(version_id,k.REFERENCE_POLICY)).fetchall()
+    from .field_reconciliation import is_packet,validation_packet
     for row in rows:
         graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
-        issues=k.validate(graph,packet)
+        # A published field closure answers only for the anchors it cites.
+        issues=k.validate(graph,validation_packet(graph,packet) if is_packet(packet) else packet)
         pending=db.execute("SELECT id FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL LIMIT 1",
                            (str(row['id']),)).fetchone()
         if issues:

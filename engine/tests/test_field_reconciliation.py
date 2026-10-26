@@ -197,6 +197,20 @@ class FieldReconciliationTests(unittest.TestCase):
         bound=[e for e in graph['entities'] if e.get('existingKey')==ancestor['existingKey']]
         self.assertEqual([e['kind'] for e in bound],[published.get(ancestor['existingKey'],ancestor['kind'])])
 
+    def test_contract_refresh_keeps_a_published_single_citation_resolution_complete(self):
+        # Production 2026-10-26: refresh_contract validated a published closure
+        # against every comparison target, reopened it and looped until budget.
+        row,packet=self.comparison();proposal=self.proposal(packet,outcome='equivalent')
+        first=packet['reconciliation']['readings'][0]['claim']
+        proposal['claims'][0].update(value=first['value'],uncertain=False,alternatives=[],evidence=first['evidence'][:1])
+        self.execute(self.next_work(str(row['id']))['id'],proposal)
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'complete')
+            engine.refresh_contract(db,row['version_id'])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'complete')
+            self.assertIsNone(db.execute("SELECT id FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(str(row['id']),)).fetchone())
+
     def test_protected_fact_and_decision_survive_reconciliation(self):
         row,packet=self.comparison(protected=True)
         with connect() as db:
