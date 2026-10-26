@@ -170,6 +170,15 @@ class FieldReconciliationTests(unittest.TestCase):
                 engine.admit_fresh(db,row['version_id'])
             self.assertEqual(started.call_count,1)
 
+    def test_equivalent_resolution_may_cite_one_of_two_identical_readings(self):
+        # Production 2026-10-25: the engine marked the uncited reading's anchor
+        # represented with no records and rejected its own graph.
+        row,packet=self.comparison();proposal=self.proposal(packet,outcome='equivalent')
+        first=packet['reconciliation']['readings'][0]['claim']
+        proposal['claims'][0].update(value=first['value'],uncertain=False,alternatives=[],evidence=first['evidence'][:1])
+        graph=contract.proposal_graph(proposal,packet)
+        self.assertEqual([c['anchorId'] for c in graph['coverage']],first['evidence'][:1])
+
     def test_protected_fact_and_decision_survive_reconciliation(self):
         row,packet=self.comparison(protected=True)
         with connect() as db:

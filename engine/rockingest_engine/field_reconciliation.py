@@ -250,13 +250,20 @@ def proposal_graph(value,packet):
     projected=copy.deepcopy(claims)
     for claim in projected:claim['subjectId']=aliases[claim['subjectId']]
     for item in kept.values():item['subjectIds']=sorted({aliases[ref] for ref in item['subjectIds']})
+    # Cover only the targets this field closure actually cites. An equivalent
+    # resolution may cite one of two identical readings; the other target stays
+    # covered by its original interpretation. Marking it represented with no
+    # records failed validation and blocked half of Cabo's comparisons (2026-10-25).
+    cited={anchor for c in claims for anchor in c['evidence']}|{f['anchorId'] for f in kept.values()}|{
+        anchor for e in identities.values() for anchor in e.get('evidence',[])}
+    targets=[anchor for anchor in packet['targets'] if anchor in cited]
     graph={'entities':list(identities.values()),'claims':projected,'features':list(kept.values()),
            'coverage':[{'anchorId':anchor,'classification':'represented',
              'claimIds':[c['id'] for c in claims if anchor in c['evidence']],
              'featureIds':[f['id'] for f in kept.values() if f['anchorId']==anchor],
              'reason':'Coverage of the compared field; original interpretations retain whole-source coverage.'}
-             for anchor in packet['targets']] if claims else []}
-    if claims and k.validate(graph,packet):raise ValueError('reconciliation_graph_invalid')
+             for anchor in targets] if claims else []}
+    if claims and k.validate(graph,{**packet,'targets':targets}):raise ValueError('reconciliation_graph_invalid')
     requested=set(value['contextRequests'])
     if not requested<=set(a['id'] for a in context['availableContext']):
         raise ValueError('reconciliation_unknown_context')
