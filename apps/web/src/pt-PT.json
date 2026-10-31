@@ -978,5 +978,11 @@
   "Select first 500 of {0} facts on this page": "Selecionar os primeiros 500 de {0} factos nesta página",
   "Select 1 fact on this page": "Selecionar 1 facto nesta página",
   "Select all {0} facts on this page": "Selecionar todos os {0} factos nesta página",
-  "No facts": "Sem factos"
+  "No facts": "Sem factos",
+  "No facts cite this page as their main source.": "Nenhum facto tem esta página como fonte principal.",
+  "Facts that use this page as supporting evidence": "Factos que usam esta página como evidência de apoio",
+  "Also uses this page as evidence (1 fact)": "Também usam esta página como evidência (1 facto)",
+  "Also uses this page as evidence ({0} facts)": "Também usam esta página como evidência ({0} factos)",
+  "These facts are stated on another page and use this one to support them, for example a symbol legend. Review them here or on their own page.": "Estes factos estão indicados noutra página e usam esta como apoio, por exemplo uma legenda de símbolos. Pode revê-los aqui ou na página própria.",
+  "1 fact selected": "1 facto selecionado"
 }

@@ -29,7 +29,9 @@ export function withSubjectAncestors(subjects:SourceFactSubject[],all:SourceFact
   }
   return all.filter(subject=>included.has(subject.key));
 }
-export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:string;pageIds:string[];pageNumbers:number[];subjects:SourceFactSubject[]}[]{
+/** A review page: its own facts in `subjects`; in a guidebook, facts that cite the page
+ * only as supporting evidence (their main citation is another guidebook page) in `supporting`. */
+export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:string;pageIds:string[];pageNumbers:number[];subjects:SourceFactSubject[];supporting?:SourceFactSubject[]}[]{
   if(workspace.subjects.some(subject=>subject.parentKey!==undefined)){
     // Index membership once. Scanning every fact for every guidebook page made
     // large sources spend seconds on the main thread after each evidence load.
@@ -48,25 +50,33 @@ export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:str
     const home=new Map<string,number[]>();
     if(book)definitions.forEach((group,index)=>{const id=group.pageIds[0];if(id)home.set(id,[...home.get(id)??[],index]);});
     const buckets=definitions.map(()=>new Map<string,SourceFactSubject>());
+    // A guidebook fact whose main citation is another constructed page appears here
+    // only as supporting evidence (Cabo's ethics legend: ~420 route facts, 6 its own).
+    const supportBuckets=definitions.map(()=>new Map<string,SourceFactSubject>());
     const byKey=new Map(workspace.subjects.map((subject,index)=>[subject.key,{subject,index}]));
+    const add=(bucket:Map<string,SourceFactSubject>,subject:SourceFactSubject,fact:SourceFactSubject['facts'][number])=>{
+      let entry=bucket.get(subject.key);if(!entry){entry={...subject,facts:[]};bucket.set(subject.key,entry);}entry.facts.push(fact);};
     for(const subject of workspace.subjects)for(const fact of subject.facts){
       const ids=explicit?(fact.reviewPageIds??[fact.citation.pageId]):[fact.citation.pageId];
       const own=book?ids.flatMap(id=>home.get(id)??[]):[];
       const indices=new Set(own.length?own:ids.flatMap(id=>memberships.get(id)??[]));
-      for(const index of indices){const bucket=buckets[index]!;
-        let entry=bucket.get(subject.key);if(!entry){entry={...subject,facts:[]};bucket.set(subject.key,entry);}entry.facts.push(fact);}
+      const main=book&&own.length&&home.has(fact.citation.pageId)?new Set(home.get(fact.citation.pageId)):undefined;
+      for(const index of indices)add(main&&!main.has(index)?supportBuckets[index]!:buckets[index]!,subject,fact);
     }
-    return definitions.map((group,index)=>{
-      const bucket=buckets[index]!;
+    const withAncestors=(bucket:Map<string,SourceFactSubject>)=>{
       for(const subject of [...bucket.values()]){let key=subject.parentKey;const visited=new Set<string>();
         while(key&&!visited.has(key)){visited.add(key);const parent=byKey.get(key)?.subject;if(!parent)break;
           if(!bucket.has(key))bucket.set(key,{...parent,facts:[]});key=parent.parentKey;}}
-      const subjects=[...bucket.values()].sort((a,b)=>byKey.get(a.key)!.index-byKey.get(b.key)!.index);
-      const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>(fact.evidencePageIds??[fact.citation.pageId,...fact.supportingCitations?.map(cite=>cite.pageId)??[]])));
+      return [...bucket.values()].sort((a,b)=>byKey.get(a.key)!.index-byKey.get(b.key)!.index);
+    };
+    return definitions.map((group,index)=>{
+      const subjects=withAncestors(buckets[index]!);
+      const supporting=supportBuckets[index]!.size?withAncestors(supportBuckets[index]!):[];
+      const context=[...subjects,...supporting].flatMap(subject=>subject.facts.flatMap(fact=>(fact.evidencePageIds??[fact.citation.pageId,...fact.supportingCitations?.map(cite=>cite.pageId)??[]])));
       const base=book&&group.pageIds[0]?[group.pageIds[0]]:group.pageIds;
       return {key:group.key,...(group.title?{title:group.title}:{}),pageIds:[...new Set([...base,...context])],
         pageNumbers:base.map(id=>{const page=pages.get(id);return explicit?(page?.reviewOrder??page?.pageNumber):page?.pageNumber;})
-          .filter((number):number is number=>number!==undefined),subjects};
+          .filter((number):number is number=>number!==undefined),subjects,...(book?{supporting}:{})};
     });
   }
 

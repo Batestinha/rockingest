@@ -433,3 +433,4 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .review-actions>.review-visibility{order:1;flex-basis:100%}
 @media(max-width:600px){.review-navigation-bar .source-page-navigation{flex:1 1 100%}.review-navigation-bar .source-page-navigation .ant-select{flex:1;min-width:0}}
 .review-more-rows{display:flex;justify-content:center;padding:12px 0 20px}
+.supporting-facts{margin:16px 0 8px;border-top:1px solid var(--review-border,#c7d0da);padding-top:8px}.supporting-facts-toggle{font-weight:600;padding-inline:4px}.supporting-facts-note{font-size:13px;margin:4px 4px 10px}

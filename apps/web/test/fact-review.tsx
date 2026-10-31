@@ -31,6 +31,17 @@ if(query.get('fixture')==='long'){
   data.pages.push({...data.pages[0]!,id:id(6),pageNumber:6});
   data.pages[0]!.presentation={version:'review-page-presentation-v1',rotation:90,textHeight:10,regions:[]};
 }
+if(query.get('fixture')==='legend'){
+  // A guidebook: page 1 is a symbol legend that route facts cite as supporting evidence.
+  const support=(item:ReviewFact,pages:string[])=>{item.reviewPageIds=pages;
+    // A supporting page also locates the passage that supports the fact (the legend line).
+    if(pages.length>1)item.sourceLocations=[...item.sourceLocations??[],{pageId:id(1),pageNumber:1,boxes:[{x:.05,y:.2,width:.9,height:.018}],order:[.2,.05]}];
+    return item;};
+  data.subjects=[{key:'legend',name:'Ethics and style',rowNumber:1,kind:'area',section:'general',parentKey:null,ready:true,waitingReason:null,facts:[support(fact('legend','description','Green line: sport route',[1],.2),[id(1)])]},
+    ...['Route 1','Route 2'].map((name,index)=>({key:`route${index}`,name,rowNumber:index+2,kind:'route',section:'sector',parentKey:null,ready:true,waitingReason:null,
+      facts:[support(fact(`route${index}`,'grade',index?'6b':'6a',[2],.118+index*.02),[id(2)]),support(fact(`route${index}`,'protection','Sport (green line)',[2],.118+index*.02),[id(2),id(1)])]}))] as typeof data.subjects;
+  data.reviewGroups=[{key:id(1),title:'38 · ethics',pageIds:[id(1)],order:1},{key:id(2),title:'601 · sector',pageIds:[id(2)],order:2}];
+}
 if(query.get('fixture')==='many'){
   // An aggregated page like Cabo's "welcome": far more subjects than one batch.
   for(let index=0;index<80;index++)data.subjects.splice(2+index,0,subject(`many${index}`,`Problem ${index+3}`,index+3,[2],.15+index*.008));
