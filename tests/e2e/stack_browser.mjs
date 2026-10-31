@@ -77,7 +77,7 @@ try{
     const data=await (await context.request.get(`${origin}/api/workspace/v1/sources-overview/v2`)).json();
     const source=data.items.find(row=>row.sourceKind==='file'&&!row.parentSourceId);assert.ok(source);
     await page.getByRole('button',{name:source.displayName,exact:true}).first().click();
-    await page.getByRole('button',{name:'Select visible facts',exact:true}).click();
+    await page.getByRole('button',{name:/^Select \d+ shown facts?$/u}).click();
     const saved=page.waitForResponse(response=>response.url().includes('fact-decisions')&&response.request().method()==='POST');
     await page.getByRole('button',{name:'Approve and submit',exact:true}).click();
     const response=await saved;assert.equal(response.status(),200,await response.text());

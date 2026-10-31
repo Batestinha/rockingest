@@ -10,6 +10,7 @@ import {isSpatial,SpatialFact} from './SpatialFact.js';
 type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.Key[];activeRow?:string|undefined;activeFact?:string|undefined;
   busy:boolean;canReview:boolean;reviewable:(fact:ReviewFact)=>boolean;onSelect:(keys:string[],checked:boolean)=>void;
   onFocus:(subject:SourceFactSubject,fact?:ReviewFact)=>void;onEdit:(subject:SourceFactSubject,fact:ReviewFact)=>void;
+  canSubmit?:boolean;onApprove?:((subject:SourceFactSubject,fact:ReviewFact)=>void)|undefined;onReject?:((subject:SourceFactSubject,fact:ReviewFact)=>void)|undefined;
   onReference?:((subjectKey:string)=>void)|undefined;
   expanded:Set<string>;onExpand:(key:string)=>void;detail?:boolean};
 
@@ -53,24 +54,27 @@ function FactFields({facts,activeFact,title,renderFact}:{facts:ReviewFact[];acti
 }
 
 export function FactRows(props:Props){
-  const {workspace,subjects,selected,busy,canReview,reviewable,onSelect,onFocus,onEdit,expanded,onExpand}=props;
+  const {workspace,subjects,selected,busy,canReview,reviewable,onSelect,onFocus,onEdit,onApprove,onReject,expanded,onExpand}=props;
+  const canSubmit=props.canSubmit??true;
   const renderFact=(subject:SourceFactSubject,fact:ReviewFact)=>{
     const delivery=fact.delivery??fact.deliverySummary;
-    const reference=`${subject.rowNumber}${workspace.columns?.find(c=>c.field===fact.field)?.letter??''}`;
+    const label=t(factFieldLabel(fact)),title=subjectTitle(subject);
     return <div key={fact.key} data-fact-key={fact.key} data-field={fact.field} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${narrativeField(fact.field)?'narrative-fact':''} ${isSpatial(fact.value)?'spatial-fact-card':''}`}>
       <div className="adaptive-fact-label">
-        <Checkbox aria-label={t('Select {0} for {1}',factFieldLabel(fact),subjectTitle(subject))} checked={selected.includes(fact.key)} disabled={!canReview||busy||!reviewable(fact)}
+        <Checkbox aria-label={t('Select {0} for {1}',label,title)} checked={selected.includes(fact.key)} disabled={!canReview||busy||!reviewable(fact)}
           onChange={event=>onSelect([fact.key],event.target.checked)}/>
-        <Button type="text" className="fact-evidence-link" aria-label={t('Show evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}>
-          <span className="fact-reference">{reference}</span>{t(factFieldLabel(fact))}</Button>
+        <Button type="text" className="fact-evidence-link" aria-label={t('Show evidence for {0}',`${label} · ${title}`)} onClick={()=>onFocus(subject,fact)}>{label}</Button>
       </div>
       <div onClick={event=>{event.stopPropagation();if(!(event.target as HTMLElement).closest('button,a'))onFocus(subject,fact);}}><FactText fact={fact} workspace={workspace} onReference={props.onReference}/></div>
       <div className="fact-state">
         {delivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(delivery.visibility.toLowerCase()))} · {t('Revision {0}',delivery.revision)}</Tag>:null}
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
         {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
-          {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction ready':'Needs review')}</Tag>:null}
-        {canReview&&reviewable(fact)&&!fact.removed?<Button type="text" size="small" onClick={()=>onEdit(subject,fact)}>{t('Edit')}</Button>:null}
+          {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction to review':'Needs review')}</Tag>:null}
+        {canReview&&reviewable(fact)&&!fact.removed?<>
+          {onApprove&&canSubmit?<Button type="text" size="small" disabled={busy} aria-label={t('Approve {0}',`${label} · ${title}`)} onClick={()=>onApprove(subject,fact)}>{t('Approve')}</Button>:null}
+          {onReject?<Button type="text" size="small" disabled={busy} aria-label={t('Reject {0}',`${label} · ${title}`)} onClick={()=>onReject(subject,fact)}>{t('Reject')}</Button>:null}
+          <Button type="text" size="small" disabled={busy} aria-label={t('Edit {0}',`${label} · ${title}`)} onClick={()=>onEdit(subject,fact)}>{t('Edit')}</Button></>:null}
         {fact.approval?<details className="fact-approval"><summary>{t('Approval history')}</summary><a href={`?view=source&source=${workspace.sourceId}&document=${fact.approval.documentId}`}>{t('Original approval source version')}</a></details>:null}
       </div>
       {Object.hasOwn(fact,'previousValue')?<Typography.Text type="secondary">{t('Previously:')} {valueText(fact.previousValue)}</Typography.Text>:null}
@@ -91,21 +95,24 @@ export function FactRows(props:Props){
     const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)).length;
     const identity=rowIdentity(subject),secondary=secondaryFacts(subject);
     const identityDelivery=identity?.delivery??identity?.deliverySummary;
-    const identityRef=identity?`${subject.rowNumber}${workspace.columns?.find(c=>c.field===identity.field)?.letter??''}`:'';
-    const identityItems=identity?[...(canReview&&reviewable(identity)?[{key:'edit',label:t('Edit'),onClick:()=>onEdit(subject,identity)}]:[]),
+    const identityLabel=identity?t(fieldLabel(identity.field)):'';
+    const identityItems=identity?[...(canReview&&reviewable(identity)?[
+      ...(onApprove&&canSubmit?[{key:'approve',label:t('Approve'),disabled:busy,onClick:()=>onApprove(subject,identity)}]:[]),
+      ...(onReject?[{key:'reject',label:t('Reject'),disabled:busy,onClick:()=>onReject(subject,identity)}]:[]),
+      {key:'edit',label:t('Edit'),disabled:busy,onClick:()=>onEdit(subject,identity)}]:[]),
       ...(identity.approval?[{key:'history',label:<a href={`?view=source&source=${workspace.sourceId}&document=${identity.approval.documentId}`}>{t('Approval history')}</a>}]:[])]:[];
     return <div key={subject.key} role="listitem" className={`adaptive-fact-row ${!subject.facts.length?'context-only':''} ${props.activeRow===subject.key?'active-row':''}`} data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber} onClick={event=>{if((event.target as HTMLElement).closest('.adaptive-fact-row')===event.currentTarget&&!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
       <div className="adaptive-row-heading">
         {canReview?<Checkbox aria-label={t('Select facts for {0}',title)} checked={keys.length>0&&checked===keys.length} indeterminate={checked>0&&checked<keys.length} disabled={busy||!keys.length}
           onChange={event=>onSelect(keys,event.target.checked)}/>:null}
         <Button type="text" className="adaptive-row-title" aria-label={`${subject.rowNumber}. ${title}`} onClick={()=>onFocus(subject)}>
-          <strong className="row-number">{subject.rowNumber}</strong><span><span className="fact-reference">{subject.rowNumber}a · {t('Subject')}</span><strong>{title}</strong></span></Button>
+          <strong className="row-number">{subject.rowNumber}</strong><span><strong>{title}</strong></span></Button>
         {identity?<div className="row-identity-field" data-fact-key={identity.key}>
-          <Checkbox aria-label={t('Select {0} for {1}',fieldLabel(identity.field),title)} checked={selected.includes(identity.key)} disabled={!canReview||busy||!reviewable(identity)} onChange={event=>onSelect([identity.key],event.target.checked)}/>
-          <Button type="text" aria-label={t('Show evidence for {0}',identityRef)} title={`${t(fieldLabel(identity.field))}: ${title}`} onClick={()=>onFocus(subject,identity)}><span className="fact-reference">{identityRef}</span>{t(fieldLabel(identity.field))}</Button>
-          {identityItems.length?<Dropdown menu={{items:identityItems}} trigger={['click']}><Button type="text" aria-label={t('Actions for {0}',identityRef)} icon={<Ellipsis size={16}/>}/></Dropdown>:null}
+          <Checkbox aria-label={t('Select {0} for {1}',identityLabel,title)} checked={selected.includes(identity.key)} disabled={!canReview||busy||!reviewable(identity)} onChange={event=>onSelect([identity.key],event.target.checked)}/>
+          <Button type="text" aria-label={t('Show evidence for {0}',`${identityLabel} · ${title}`)} title={`${identityLabel}: ${title}`} onClick={()=>onFocus(subject,identity)}>{identityLabel}</Button>
+          {identityItems.length?<Dropdown menu={{items:identityItems}} trigger={['click']}><Button type="text" aria-label={t('Actions for {0}',`${identityLabel} · ${title}`)} icon={<Ellipsis size={16}/>}/></Dropdown>:null}
         </div>:null}
-        <span className="row-review-count">{!subject.facts.length?t('Context'):pending?t('{0} facts to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('Reviewed')}</span>
+        <span className="row-review-count">{!subject.facts.length?t('Context only'):pending?t(pending===1?'1 to review':'{0} to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('All decided')}</span>
       </div>
       <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}
         {identityDelivery?<Tag>{t(fieldLabel(identityDelivery.visibility.toLowerCase()))} · {t('Revision {0}',identityDelivery.revision)}</Tag>:null}</div>

@@ -13,7 +13,9 @@ const row=number=>page.locator(`.review-grid [data-row-number="${number}"]`);
 const viewport=()=>page.locator('.source-page-viewport');
 const sourceState=()=>viewport().evaluate(e=>({left:e.scrollLeft,top:e.scrollTop,width:e.clientWidth,height:e.clientHeight,scrollWidth:e.scrollWidth,scrollHeight:e.scrollHeight,zoom:e.closest('aside').querySelector('.source-zoom').textContent}));
 const settled=()=>page.waitForTimeout(200);
-const open=async(query='')=>{await page.goto(`${origin}/test/fact-review.html${query}`);await page.getByRole('heading',{level:2}).waitFor();};
+const open=async(query='')=>{await page.goto(`${origin}/test/fact-review.html${query}`);await page.getByRole('heading',{level:1}).waitFor();};
+// Search lives in the Filters drawer.
+const search=async text=>{await page.getByRole('button',{name:/^Filters/u}).click();await page.getByLabel('Search facts',{exact:true}).fill(text);await button('Done').click();await settled();};
 const noOverflow=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'the page never requires horizontal scrolling');
 // A narrow evidence toolbar keeps rotation in its overflow menu.
 const rotateRight=async()=>{const direct=button('Rotate right');if(await direct.count()&&await direct.isVisible())return direct.click();
@@ -25,7 +27,7 @@ try{
   assert.equal(await page.locator('.adaptive-fact-row').count(),0);
   await button('Next page').click();
   assert.deepEqual(await page.locator('.adaptive-fact-row').evaluateAll(rows=>rows.map(r=>r.dataset.rowNumber)),['1','2']);
-  const trikiniGrade=page.getByLabel('Show evidence for 2c',{exact:true});
+  const trikiniGrade=page.getByLabel('Show evidence for Grade · Trikini',{exact:true});
   await trikiniGrade.click();await settled();await highlightVisible();
   await trikiniGrade.click();await settled();assert.equal(await page.locator('.source-fact-highlight').count(),0,'clicking the active PDF fact again removes its source highlight');
   assert.equal(await page.locator('.adaptive-fact.active').count(),0,'clicking the active fact again clears its active state');
@@ -36,8 +38,11 @@ try{
   await button('Zoom in').click();await settled();const zoom=(await sourceState()).zoom;
   await button('1. Sensual Visions').click();await settled();
   assert.equal((await sourceState()).zoom,zoom,'changing rows retains manual zoom');await highlightVisible();
+  // Bulk selection covers only the subjects on screen, and each fact can be approved or rejected directly.
+  assert.ok(await button('Select 4 shown facts').count(),'bulk selection names the facts shown');
   await page.getByLabel('Select Grade for Trikini',{exact:true}).check();
   await button('Reject selected').click();
+  await page.locator('.rejected-fact-list').getByText('Trikini · Grade:',{exact:false}).waitFor();
   let instructions=page.getByLabel('Rejection instructions (optional)',{exact:true});
   await instructions.pressSequentially('Compare @1');
   await page.getByText('@1b · Sensual Visions · Name',{exact:true}).click();
@@ -46,7 +51,7 @@ try{
   await page.waitForFunction(()=>window.submitted?.decisions[0]?.field==='grade');
   let sent=await page.evaluate(()=>window.submitted);
   assert.deepEqual(sent.feedback.mentions,['@1b','@2c']);assert.equal(sent.decisions.length,1);assert.equal(sent.decisions[0].subjectKey,'trikini');
-  await page.getByLabel('Select Name for Trikini',{exact:true}).check();await button('Reject selected').click();
+  await button('Actions for Name · Trikini').click();await page.getByRole('menuitem',{name:'Reject',exact:true}).click();
   assert.equal(await instructions.inputValue(),'');await button('Reject and repair').click();
   await page.waitForFunction(()=>window.submitted?.decisions[0]?.field==='name');
   assert.equal((await page.evaluate(()=>window.submitted)).feedback.prompt,'');
@@ -55,11 +60,11 @@ try{
   assert.equal(await page.locator('.evidence-pages button').count(),2);
   await button('Page 4',page.locator('.evidence-pages')).click();await settled();await highlightVisible();
   await button('Next page').click();await button('4. Last row').waitFor();
-  await page.getByLabel('Search facts',{exact:true}).fill('Last');assert.equal(await row(4).count(),1,'search preserves source numbering');
+  await search('Last');assert.equal(await row(4).count(),1,'search preserves source numbering');
 
   await open('?fixture=web');
   await button('Next page').click();
-  const webGrade=page.getByLabel('Show evidence for 2c',{exact:true});
+  const webGrade=page.getByLabel('Show evidence for Grade · Trikini',{exact:true});
   await webGrade.click();await settled();
   const webHighlight=page.locator('.source-text-highlight');
   assert.equal(await webHighlight.count(),1,'a retained web citation is highlighted without image coordinates');
@@ -106,7 +111,7 @@ try{
   await button('Focus on evidence').click();await settled();
   const resize=page.getByRole('separator',{name:'Resize review panes'});await resize.focus();await resize.press('ArrowRight');
   assert.equal(await resize.getAttribute('aria-valuenow'),'42');
-  await page.getByLabel('Search facts',{exact:true}).fill('Sector 5');assert.equal(await row(6).count(),1);
+  await search('Sector 5');assert.equal(await row(6).count(),1);
 
   // The narrow (drawer) layout applies while the review area is under 960 px wide.
   for(const width of [320,390,768,900]){
@@ -157,11 +162,12 @@ try{
   assert.ok((await sourceState()).width>400);assert.ok((await sourceState()).height>170);await highlightVisible();await noOverflow();
   await page.setViewportSize({width:1700,height:1050});await open('?fixture=long&theme=light');
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await button('1. ACESSO:').click();await settled();await highlightVisible();
-  const contrast=await page.locator('.fact-reference').first().evaluate(e=>{
+  const contrast=await page.locator('.adaptive-row-context').first().evaluate(e=>{
     const rgb=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});
     const lum=s=>{const [r,g,b]=rgb(s);return .2126*r+.7152*g+.0722*b;};
-    const fg=lum(getComputedStyle(e).color),bg=lum(getComputedStyle(e.closest('article')).backgroundColor);return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
-  });assert.ok(contrast>=4.5,'reference labels retain readable contrast');
+    let host=e;while(host.parentElement&&/rgba\(0, 0, 0, 0\)|transparent/u.test(getComputedStyle(host).backgroundColor))host=host.parentElement;
+    const fg=lum(getComputedStyle(e).color),bg=lum(getComputedStyle(host).backgroundColor);return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+  });assert.ok(contrast>=4.5,'secondary row context retains readable contrast');
   assert.deepEqual(errors,[]);
   console.log('Review browser checks passed: ordering, page groups, toggleable PDF and web-source highlights, rotation, resizable panes, readable rows, touch zoom, state restoration at 320–1024px, landscape, light theme, keyboard space and optional mention prompts.');
 }catch(error){console.log('Failed source view',await sourceState().catch(()=>null));console.log('Highlight',await page.locator('.source-fact-highlight').first().boundingBox({timeout:1000}).catch(()=>null));throw error;}finally{await context.close();await browser.close();}
