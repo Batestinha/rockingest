@@ -210,7 +210,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const historical=Boolean(version&&data?.versions.some(item=>item.documentId===version&&!item.current));
   const reviewable=(fact:ReviewFact)=>needsFactReview(fact)&&!historical;
   const groups=useMemo(()=>summary?reviewPageGroups(summary):[],[summary]);
-  const group=groups.find(item=>item.key===pageKey)??groups[0];
+  const group=groups.find(item=>item.key===pageKey)??groups.find(item=>item.subjects.some(subject=>subject.facts.length>0))??groups[0];
   const groupIndex=groups.findIndex(item=>item.key===group?.key);
   const visible=useMemo(()=>filterReviewSubjects(group?.subjects??[],{section,information,query:q,needsReview}),[group,section,needsReview,q,information]);
   const windowKey=JSON.stringify([group?.key,section,information,q,needsReview]);
@@ -264,8 +264,12 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   ]).filter(option=>option.label.toLowerCase().includes(mentionSearch.toLowerCase())).slice(0,30):[];
   const rejectedFacts=reject?reject.workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>reject.keys.includes(fact.key)).map(fact=>({subject,fact}))):[];
   const invalidMentions=reject?promptMentions(prompt).filter(token=>!factReference(reject.workspace,token)):[];
-  const groupLabel=(item:typeof groups[number])=>item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
-    item.pageNumbers.length?t('Page {0} of {1}',item.pageNumbers[0],groups.length):t('Historical or unlocated evidence'));
+  // Arrows step between pages that have facts; photo-only pages stay reachable from the picker.
+  const hasFacts=(item:typeof groups[number])=>item.subjects.some(subject=>subject.facts.length>0);
+  const stepTo=(direction:1|-1)=>{for(let index=groupIndex+direction;index>=0&&index<groups.length;index+=direction)if(hasFacts(groups[index]!))return groups[index]!;return undefined;};
+  const previousGroup=stepTo(-1),nextGroup=stepTo(1);
+  const groupLabel=(item:typeof groups[number])=>(hasFacts(item)?'':`${t('No facts')} · `)+(item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
+    item.pageNumbers.length?t('Page {0} of {1}',item.pageNumbers[0],groups.length):t('Historical or unlocated evidence')));
   const toggle=(keys:string[],checked:boolean)=>setSelected(current=>checked?[...new Set([...current,...keys])]:current.filter(key=>!keys.includes(String(key))));
   const decide=async(decision:'approved'|'rejected'|'corrected',single?:{subject:ReviewSubject;fact:ReviewFact},value?:unknown)=>{
     const workspace=decision==='rejected'?reject?.workspace:data;
@@ -320,10 +324,10 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     onReference:openReference,
     expanded,onExpand:(key:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;})}:undefined;
   const pageNavigation=(focused=false)=><nav className="source-page-navigation" aria-label={t(focused?'Evidence source pages':'Source pages')}>
-    <Button aria-label={t('Previous page')} title={t('Previous page')} icon={<ChevronLeft size={18}/>} disabled={groupIndex<=0||Boolean(reject)} onClick={()=>changePage(groups[groupIndex-1]!.key)}/>
+    <Button aria-label={t('Previous page')} title={t('Previous page')} icon={<ChevronLeft size={18}/>} disabled={!previousGroup||Boolean(reject)} onClick={()=>{if(previousGroup)changePage(previousGroup.key);}}/>
     <Select aria-label={t('Source page')} value={group?.key??null} disabled={Boolean(reject)} onChange={changePage}
       options={groups.map(item=>({value:item.key,label:groupLabel(item)}))}/>
-    <Button aria-label={t('Next page')} title={t('Next page')} icon={<ChevronRight size={18}/>} disabled={groupIndex>=groups.length-1||Boolean(reject)} onClick={()=>changePage(groups[groupIndex+1]!.key)}/>
+    <Button aria-label={t('Next page')} title={t('Next page')} icon={<ChevronRight size={18}/>} disabled={!nextGroup||Boolean(reject)} onClick={()=>{if(nextGroup)changePage(nextGroup.key);}}/>
   </nav>;
   const changeVisibility=async(visibility:string)=>{setBusy(true);
     try{await ingestApi.sourceFactVisibility(sourceId,visibility as 'PRIVATE'|'MEMBERS'|'PUBLIC');await load();

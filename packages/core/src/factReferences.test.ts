@@ -104,3 +104,28 @@ test('large guidebook membership keeps shared facts, empty ancestor headings and
   assert.deepEqual(third.subjects.map(subject=>subject.rowNumber),[...third.subjects.map(subject=>subject.rowNumber)].sort((a,b)=>a!-b!));
   assert.equal(new Set(groups.flatMap(group=>group.subjects.flatMap(subject=>subject.facts.map(fact=>fact.key)))).size,601);
 });
+
+test('a guidebook page shows the facts that cite it, not every page its subjects reach',()=>{
+  // Cabo 2026-10-31: the engine appends every page cited by subjects anchored on a
+  // constructed page; "welcome" listed 74 pages and 2,895 facts while 5 cite it.
+  const area={...row('area',[1],1),parentKey:null};
+  const route={...row('route',[1,3],2),parentKey:'area'};
+  const other={...row('other',[3],3),parentKey:null};
+  area.facts[0]!.reviewPageIds=['page-1'];route.facts[0]!.reviewPageIds=['page-1'];route.facts[1]!.reviewPageIds=['page-3'];
+  other.facts[0]!.reviewPageIds=['page-3'];
+  const data=workspace([area,route,other]);
+  data.reviewGroups=[{key:'page-1',title:'1 · welcome',pageIds:['page-1','page-3'],order:1},
+    {key:'page-3',title:'2 · sector',pageIds:['page-3'],order:2}];
+  const [welcome,sector]=reviewPageGroups(data);
+  assert.deepEqual(welcome?.subjects.map(s=>[s.key,s.facts.map(f=>f.key)]),[['area',['area/0']],['route',['route/0']]]);
+  assert.deepEqual(welcome?.pageNumbers,[1]);assert.deepEqual(welcome?.pageIds,['page-1']);
+  assert.deepEqual(sector?.subjects.map(s=>[s.key,s.facts.map(f=>f.key)]),[['area',[]],['route',['route/1']],['other',['other/0']]]);
+  const placed=[welcome,sector].flatMap(g=>g!.subjects.flatMap(s=>s.facts.map(f=>f.key)));
+  assert.equal(placed.length,new Set(placed).size,'no fact appears on a page it does not cite');
+});
+test('a guidebook fact that cites no constructed page keeps its broader page',()=>{
+  const subject={...row('lone',[4],1),parentKey:null};subject.facts[0]!.reviewPageIds=['page-4'];
+  const data=workspace([subject]);
+  data.reviewGroups=[{key:'page-1',title:'1 · welcome',pageIds:['page-1','page-4'],order:1}];
+  assert.deepEqual(reviewPageGroups(data)[0]?.subjects.map(s=>s.key),['lone']);
+});
