@@ -434,3 +434,14 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 @media(max-width:600px){.review-navigation-bar .source-page-navigation{flex:1 1 100%}.review-navigation-bar .source-page-navigation .ant-select{flex:1;min-width:0}}
 .review-more-rows{display:flex;justify-content:center;padding:12px 0 20px}
 .supporting-facts{margin:16px 0 8px;border-top:1px solid var(--review-border,#c7d0da);padding-top:8px}.supporting-facts-toggle{font-weight:600;padding-inline:4px}.supporting-facts-note{font-size:13px;margin:4px 4px 10px}
+/* Review clarity (2026-11-01): a subject's reference sits beside its title, parent places read as headings. */
+.adaptive-row-heading .row-number{font:12px ui-monospace,SFMono-Regular,monospace;color:var(--review-muted,#52636c);flex-shrink:0;align-self:center;padding-inline:4px;cursor:help}
+@media(max-width:1199px){.adaptive-row-heading .row-number{grid-column:2;grid-row:2;justify-self:start}}
+.context-heading{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;padding:6px 4px;font-size:14px}
+.fact-actions{display:inline-flex;flex-wrap:nowrap;gap:2px}
+.fact-verification-note strong{font-weight:600}
+.evidence-pages .ant-btn{max-width:min(340px,75vw)}.evidence-pages .ant-btn>span{overflow:hidden;text-overflow:ellipsis}
+.source-page-options{max-width:min(560px,calc(100vw - 32px))}
+.source-danger-zone{margin-top:32px;padding-top:16px;border-top:1px solid var(--ant-color-border-secondary,rgba(128,128,128,.3));display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+/* Phones: the header is capped, so drop lines repeated elsewhere and keep the page actions in view. */
+@media(max-width:600px){.review-controls .review-version-link,.review-controls .background-review-status,.review-controls .guidebook-breadcrumb{display:none}}

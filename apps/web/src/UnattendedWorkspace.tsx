@@ -164,6 +164,8 @@ function FactValueEditor({value,onChange,label}:{value:unknown;onChange:(value:u
   return <Input.TextArea aria-label={label} autoSize={{minRows:2,maxRows:10}} value={String(value??'')} onChange={event=>onChange(event.target.value)}/>;
 }
 
+const searchable=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+
 export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sourceId:string;initialDocumentId?:string|undefined;access:WorkspaceAccess;onBack:()=>void}){
   useWorkspacePreferences();
   const {message}=App.useApp();
@@ -317,6 +319,12 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       if(list&&row&&row.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom)list.scrollTop+=row.getBoundingClientRect().top-list.getBoundingClientRect().top;}
   };
   const editFact=(subject:ReviewSubject,fact:ReviewFact)=>{setEdit({subject,fact});setActiveRow(subject.key);setActive(fact.key);setDraft(structuredClone(fact.value));};
+  // On a wide screen a page opens at its first fact, so the source view starts at that passage.
+  const opened=useRef<string|undefined>(undefined);
+  useEffect(()=>{if(narrow||!group||!renderedSubjects.length||opened.current===group.key)return;opened.current=group.key;
+    if(active||activeRow)return;
+    const first=renderedSubjects.find(subject=>subject.facts.length>0);const fact=first&&(rowFields(first).primary[0]??first.facts[0]);
+    if(first&&fact){setActiveRow(first.key);setActive(fact.key);}},[narrow,group,renderedSubjects,active,activeRow]);
   const changePage=(key:string)=>{setPageKey(key);setActiveRow(undefined);setActive(undefined);setDetailOpen(false);desiredFactScroll.current=0;
     requestAnimationFrame(()=>{if(factList.current)factList.current.scrollTop=0;});};
   const openReference=(key:string)=>{
@@ -336,7 +344,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     expanded,onExpand:(key:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;})}:undefined;
   const pageNavigation=(focused=false)=><nav className="source-page-navigation" aria-label={t(focused?'Evidence source pages':'Source pages')}>
     <Button aria-label={t('Previous page')} title={t('Previous page')} icon={<ChevronLeft size={18}/>} disabled={!previousGroup||Boolean(reject)} onClick={()=>{if(previousGroup)changePage(previousGroup.key);}}/>
-    <Select aria-label={t('Source page')} value={group?.key??null} disabled={Boolean(reject)} onChange={changePage}
+    <Select aria-label={t('Source page')} value={group?.key??null} disabled={Boolean(reject)} onChange={changePage} showSearch
+      placeholder={t('Find a page')} filterOption={(input,option)=>searchable(String(option?.label??'')).includes(searchable(input))}
+      popupMatchSelectWidth={false} popupClassName="source-page-options" {...(group?{title:groupLabel(group)}:{})}
       options={groups.map(item=>({value:item.key,label:groupLabel(item)}))}/>
     <Button aria-label={t('Next page')} title={t('Next page')} icon={<ChevronRight size={18}/>} disabled={!nextGroup||Boolean(reject)} onClick={()=>{if(nextGroup)changePage(nextGroup.key);}}/>
   </nav>;
@@ -384,8 +394,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <section className="review-facts-pane" aria-label={t('Review workspace')}>
     <header className="review-controls">
     <div className="review-topbar"><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
-    <Space wrap><Button type="text" onClick={()=>setSourceDetailsOpen(true)}>{t('Source details')}</Button>
-      {access.operate&&!archiveWorkspace&&data?<SourceRemoval sourceId={sourceId} name={data.displayName} onRemoved={onBack}/>:null}</Space></div>
+    <Button type="text" onClick={()=>setSourceDetailsOpen(true)}>{t('Source details')}</Button></div>
     <Drawer title={t('Source details')} open={sourceDetailsOpen} onClose={()=>setSourceDetailsOpen(false)} width="min(440px,100vw)">
       {!archiveWorkspace?<WorkingNow sourceId={sourceId}/>:null}
       <Paragraph>{data?.displayName}</Paragraph><Paragraph>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Paragraph>
@@ -399,6 +408,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {data?.versions.length?<Select className="review-version-select" disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{width:'100%',marginBottom:16}} onChange={value=>{setVersion(value);setPageKey(undefined);setActiveRow(undefined);setActive(undefined);setSelected([]);setSection('all');setInformation('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}
         options={data.versions.map(item=>({value:item.documentId,label:`${date(item.capturedAt)}${item.current?` · ${t('Current')}`:''}`}))}/>:null}
       {!archiveWorkspace?<Button onClick={()=>{setSourceDetailsOpen(false);setCapturedOpen(true);}}>{t('Captured pages and PDF choices')}</Button>:null}
+      {access.operate&&!archiveWorkspace&&data?<div className="source-danger-zone"><Text type="secondary">{t('Removing the source deletes its review from Rockingest.')}</Text>
+        <SourceRemoval sourceId={sourceId} name={data.displayName} onRemoved={onBack}/></div>:null}
     </Drawer>
     {!archiveWorkspace?<>
       <Drawer title={t('Captured content')} open={capturedOpen} onClose={()=>setCapturedOpen(false)} width="min(960px, 100vw)" destroyOnClose>
@@ -430,7 +441,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
         {shownCounts.facts!==pageCounts.facts?<Text type="secondary">{t('Showing {0}',factCountLabel(shownCounts.facts))}</Text>:null}
       </div><div className="review-page-actions">
       <Checkbox className="needs-review-toggle" checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Only facts needing review')}</Checkbox>
-      {hasSecondary?<Button aria-expanded={!collapsedCount} onClick={togglePageFields}>{collapsedCount?t('Show all fields ({0} more)',collapsedCount):t('Collapse extra fields')}</Button>:null}
+      {hasSecondary?<Button aria-expanded={!collapsedCount} onClick={togglePageFields}>{collapsedCount?t(collapsedCount===1?'Show 1 hidden detail':'Show {0} hidden details',collapsedCount):t('Hide extra details')}</Button>:null}
       {access.review&&!historical?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...visible.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
         {selectable.length>500?t('Select first 500 of {0} facts on this page',selectable.length):t(selectable.length===1?'Select 1 fact on this page':'Select all {0} facts on this page',selectable.length)}</Button>:null}</div>
       </div>
@@ -476,7 +487,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       title={<span className="focused-source-title">{data?.displayName}</span>} closeIcon={<ArrowLeft size={20}/>}>
       {pageNavigation(true)}{evidencePane}
       <section className={`focused-fact-panel ${detailOpen?'expanded':''}`} aria-label={t('Selected fact')}>
-        <div className="focused-fact-heading"><div><strong>{activeSubject?`${activeSubject.rowNumber} · ${subjectTitle(activeSubject)}`:t('Choose a fact from the list')}</strong>
+        <div className="focused-fact-heading"><div><strong>{activeSubject?subjectTitle(activeSubject):t('Choose a fact from the list')}</strong>
           {compactFact?<div className="focused-fact-preview">{`${t(factFieldLabel(compactFact))}: ${valueText(compactFact.value)}`}</div>:null}</div>
           {activeSubject?<div className="focused-fact-controls">{compactFact&&access.review&&!historical?<><Checkbox aria-label={t('Select displayed fact')} checked={selected.includes(compactFact.key)} disabled={busy||!reviewable(compactFact)} onChange={event=>toggle([compactFact.key],event.target.checked)}/><Button disabled={!reviewable(compactFact)} onClick={()=>editFact(activeSubject,compactFact)}>{t('Edit')}</Button></>:null}<Button onClick={()=>setDetailOpen(!detailOpen)} aria-expanded={detailOpen}>{t(detailOpen?'Hide details':'Fact details')}</Button></div>:null}</div>
         {detailOpen&&rowProps&&activeSubject?<div className="focused-fact-details"><FactRows {...rowProps} subjects={[activeSubject]} detail/></div>:null}

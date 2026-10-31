@@ -48,6 +48,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   // Ancestor evidence is available after the group's own pages. It must not
   // turn "Page 12" into page 1 merely because the area heading is cited there.
   const selectedFacts=fact?[fact]:subject?.facts??[];
+  const bookTitle=(id:string)=>workspace.guidebook?.document?.pages.find(item=>item.id===id)?.title;
   // A highlight can continue onto another page; every page it marks stays reachable.
   const selectedIds=selectedFacts.length?new Set([pageIds[0],...selectedFacts.flatMap(item=>[item.citation.pageId,
     ...item.supportingCitations?.map(c=>c.pageId)??[],...item.sourceLocations?.filter(l=>l.boxes.length).map(l=>l.pageId)??[]])]):
@@ -200,7 +201,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       {(!compactControls||!page?.imageUrl)&&(pages.some(item=>item.text)||passages.length)?<Button title={t('Captured text')} aria-label={t('Captured text')} icon={<FileText size={18}/>} onClick={()=>setTextOpen(true)}/>:null}
       {onExpand?<Button className="source-expand-button" aria-label={t('Expand source')} title={t('Expand source')} icon={<Maximize size={18}/>} onClick={onExpand}/>:null}
     </div>
-    <nav className="evidence-pages" aria-label={t('Evidence pages')}>{pages.map(item=>{const metadata=workspace.pages.find(p=>p.id===item.id);return <Button key={item.id} type={item.id===page?.id?'primary':'text'} aria-current={item.id===page?.id?'page':undefined} onClick={()=>setPageId(item.id)}>{metadata?.language?`${metadata.language.toUpperCase()} · ${t(metadata.role??'context')} · `:''}{t('Page {0}',workspace.pages.find(p=>p.id===item.id)?.reviewOrder??item.pageNumber)}</Button>;})}
+    <nav className="evidence-pages" aria-label={t('Evidence pages')}>{pages.map(item=>{const metadata=workspace.pages.find(p=>p.id===item.id);return <Button key={item.id} type={item.id===page?.id?'primary':'text'} aria-current={item.id===page?.id?'page':undefined} onClick={()=>setPageId(item.id)}>{metadata?.language?`${metadata.language.toUpperCase()} · `:''}{t('Page {0}',metadata?.reviewOrder??item.pageNumber)}{bookTitle(item.id)?` · ${bookTitle(item.id)}`:''}</Button>;})}
       {page?.sourceUrl?<><a href={page.sourceUrl} target="_blank" rel="noreferrer">{t('Open original source')}</a>
         {workspace.guidebook?<a href={`/api/workspace/v1/pages/${page.id}/original`} download>{t('Download captured original')}</a>:null}</>:null}</nav>
     </div>

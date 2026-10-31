@@ -185,6 +185,34 @@ def page_status_rows(db, version_id):
         GROUP BY p.id''', (COMPATIBLE_RECIPES, version_id)).fetchall()
 
 
+def distinct_path(path):
+    """A section path without consecutive repeats ("Praia da Adraga / Praia da Adraga")."""
+    return [name for index,name in enumerate(path or []) if not index or name!=path[index-1]]
+
+
+def review_page_title(row,source_title=None):
+    """A reviewer-facing name for one constructed guidebook page.
+
+    Section pages are named by their path. Front matter has no path, so its stored
+    title is only its role ("general"); name it after the captured website page and
+    the page's first short heading instead ("Ethics & Style · Legendas")."""
+    page=(source_title or '').split(' | ')[0].strip()
+    heading=None
+    for block in row.get('heading_blocks') or []:
+        candidates=[block.get('text')] if block.get('kind')=='heading' else []
+        candidates+=list(reversed(block.get('headings') or []))
+        heading=next((c.strip() for c in candidates if isinstance(c,str) and 0<len(c.strip())<=60
+                      and c.strip().upper()!='COMENTÁRIOS'),None)
+        if heading:break
+    path=distinct_path(row['section'].get('path'))
+    if path:
+        base=' / '.join(path)
+        return base if not page or page in path else f'{base} · {page}'
+    parts=[part for part in (page,heading) if part]
+    if len(parts)==2 and parts[0].casefold()==parts[1].casefold():parts=parts[:1]
+    return ' · '.join(parts) or (row['section'].get('role') or row['title'] or '').replace('_',' ').capitalize()
+
+
 def guidebook_projection(db,version_id,language=None):
     from .web_languages import inventory,review_pages
     captures,excluded=inventory(db,version_id)
@@ -198,16 +226,25 @@ def guidebook_projection(db,version_id,language=None):
         document=next((d for d in documents if d['language']==lang),None)
         if not document:
             editions.append({'language':lang,'documentId':None,'revision':None,'constructed':False,'pages':None,'readyPages':0});continue
-        rows=db.execute('''SELECT r.*,p.title,p.image_blob,p.width,p.height FROM review_document_pages r JOIN pages p ON p.id=r.page_id
+        rows=db.execute('''SELECT r.*,p.title,p.image_blob,p.width,p.height,p.url,
+            (SELECT jsonb_agg(jsonb_build_object('kind',b->'kind','headings',b->'headings','text',left(b->>'text',120)))
+               FROM jsonb_array_elements(coalesce(p.web_evidence->'sourceBlocks','[]'::jsonb)) b) AS heading_blocks
+            FROM review_document_pages r JOIN pages p ON p.id=r.page_id
             WHERE r.document_id=%s ORDER BY r.ordinal''',(document['id'],)).fetchall()
         if selected_pages is not None: rows=[r for r in rows if str(r['page_id']) in selected_pages]
         ready=sum(bool(states.get(str(r['page_id']),{}).get('checked')) and not states.get(str(r['page_id']),{}).get('pending',1) for r in rows)
         editions.append({'language':lang,'documentId':str(document['id']),'revision':document['revision'],'constructed':document['complete'],
                          'pages':len(rows) if document['complete'] else None,'readyPages':ready})
         if lang==selected:
+            # Captured website pages name the constructed pages built from them.
+            source_titles={}
+            for page in db.execute('''SELECT url,title FROM pages p WHERE version_id=%s AND url IS NOT NULL AND container_page_id IS NULL
+                    AND NOT EXISTS(SELECT 1 FROM review_document_pages r WHERE r.page_id=p.id) ORDER BY number''',(version_id,)).fetchall():
+                source_titles.setdefault(page['url'],page['title'])
             chosen={'id':str(document['id']),'revision':document['revision'],'constructed':document['complete'],
                     'outline':document['outline'],'coverage':document['coverage'],
-                    'pages':[{'id':str(r['page_id']),'ordinal':number,'title':r['title'],'path':r['section']['path'],
+                    'pages':[{'id':str(r['page_id']),'ordinal':number,'title':review_page_title(r,source_titles.get(r['url'])),
+                              'path':distinct_path(r['section']['path']),
                               'role':r['section']['role'],'sourceBlocks':r['source_blocks'],
                               'imageUrl':f"/api/workspace/v1/pages/{r['page_id']}/image"} for number,r in enumerate(rows,1)] if document['complete'] else []}
     return {'schemaVersion':1,'sourceVersionId':str(version_id),'language':selected,'editions':editions,'document':chosen}

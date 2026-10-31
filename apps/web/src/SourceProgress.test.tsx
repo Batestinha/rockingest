@@ -36,7 +36,7 @@ it('shows durable work, the physical admission reason and required memory withou
   const text=render();
   for(const label of ['PDF processing stages · Page 4: 2 / 3','Source verification passes: 1 / 4',
     'Saved work; full ingestion is reported separately',
-    'Waiting for memory capacity','3000 MiB available · 3072 MiB required, including the host reserve',
+    'Waiting for memory capacity','3,000 MiB available · 3,072 MiB required, including the host reserve',
     'Processing failure','capacity_starvation','Work remaining','Automated work remaining: 17',
     '4 ready to run · 1 running','Discovering source scope',
     'Interruptions: 2 expected · 3 defective · 1 external','Since original upload: 49 h 0 min',

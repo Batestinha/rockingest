@@ -1,5 +1,5 @@
-import {Button,Checkbox,Dropdown,Tag,Typography} from 'antd';
-import {ChevronDown,ChevronUp,Ellipsis} from 'lucide-react';
+import {Button,Checkbox,Tag,Typography} from 'antd';
+import {ChevronDown,ChevronUp} from 'lucide-react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 import {memo,useMemo,useRef,useState} from 'react';
 import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
@@ -51,6 +51,8 @@ const RowTree=memo(function RowTree(props:TreeProps){
   const canSubmit=props.canSubmit??true;
   const renderFact=(subject:SourceFactSubject,fact:ReviewFact)=>{
     const delivery=fact.delivery??fact.deliverySummary;
+    // Revision 1 with the source's usual visibility says nothing; show only what differs.
+    const notableDelivery=delivery&&(delivery.revision>1||(workspace.factVisibility&&delivery.visibility!==workspace.factVisibility))?delivery:undefined;
     const label=t(factFieldLabel(fact)),title=subjectTitle(subject);
     return <div key={fact.key} data-fact-key={fact.key} data-field={fact.field} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${narrativeField(fact.field)?'narrative-fact':''} ${isSpatial(fact.value)?'spatial-fact-card':''}`}>
       <div className="adaptive-fact-label">
@@ -60,18 +62,18 @@ const RowTree=memo(function RowTree(props:TreeProps){
       </div>
       <div onClick={event=>{event.stopPropagation();if(!(event.target as HTMLElement).closest('button,a'))onFocus(subject,fact);}}><FactText fact={fact} workspace={workspace} onReference={props.onReference}/></div>
       <div className="fact-state">
-        {delivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(delivery.visibility.toLowerCase()))} · {t('Revision {0}',delivery.revision)}</Tag>:null}
+        {notableDelivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(notableDelivery.visibility.toLowerCase()))} · {t('Revision {0}',notableDelivery.revision)}</Tag>:null}
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
         {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
           {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction to review':'Needs review')}</Tag>:null}
-        {canReview&&reviewable(fact)&&!fact.removed?<>
+        {canReview&&reviewable(fact)&&!fact.removed?<span className="fact-actions">
           {onApprove&&canSubmit?<Button type="text" size="small" disabled={busy} aria-label={t('Approve {0}',`${label} · ${title}`)} onClick={()=>onApprove(subject,fact)}>{t('Approve')}</Button>:null}
           {onReject?<Button type="text" size="small" disabled={busy} aria-label={t('Reject {0}',`${label} · ${title}`)} onClick={()=>onReject(subject,fact)}>{t('Reject')}</Button>:null}
-          <Button type="text" size="small" disabled={busy} aria-label={t('Edit {0}',`${label} · ${title}`)} onClick={()=>onEdit(subject,fact)}>{t('Edit')}</Button></>:null}
+          <Button type="text" size="small" disabled={busy} aria-label={t('Edit {0}',`${label} · ${title}`)} onClick={()=>onEdit(subject,fact)}>{t('Edit')}</Button></span>:null}
         {fact.approval?<details className="fact-approval"><summary>{t('Approval history')}</summary><a href={`?view=source&source=${workspace.sourceId}&document=${fact.approval.documentId}`}>{t('Original approval source version')}</a></details>:null}
       </div>
       {Object.hasOwn(fact,'previousValue')?<Typography.Text type="secondary">{t('Previously:')} {valueText(fact.previousValue)}</Typography.Text>:null}
-      {fact.verificationNote?<Typography.Paragraph className="fact-verification-note">{t(fact.verificationNote)}</Typography.Paragraph>:null}
+      {fact.verificationNote?<Typography.Paragraph className="fact-verification-note"><strong>{t('Automatic check:')}</strong> {t(fact.verificationNote)}</Typography.Paragraph>:null}
       {fact.alternatives?.length?<details><summary>{t('Other source versions')}</summary>{fact.alternatives.map((variant,index)=><div key={index}>
         <Tag>{workspace.pages.find(p=>p.id===variant.citation.pageId)?.language?.toUpperCase()} · {t('Page {0}',variant.citation.pageNumber)}</Tag>
         <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{valueText(variant.value)}</Typography.Paragraph></div>)}</details>:null}
@@ -83,31 +85,25 @@ const RowTree=memo(function RowTree(props:TreeProps){
     const title=subjectTitle(subject),fields=rowFields(subject),keys=subject.facts.filter(reviewable).map(f=>f.key),checked=keys.filter(key=>selected.includes(key)).length;
     const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)).length;
     const identity=rowIdentity(subject),secondary=secondaryFacts(subject);
-    const identityDelivery=identity?.delivery??identity?.deliverySummary;
-    const identityLabel=identity?t(fieldLabel(identity.field)):'';
-    const identityItems=identity?[...(canReview&&reviewable(identity)?[
-      ...(onApprove&&canSubmit?[{key:'approve',label:t('Approve'),disabled:busy,onClick:()=>onApprove(subject,identity)}]:[]),
-      ...(onReject?[{key:'reject',label:t('Reject'),disabled:busy,onClick:()=>onReject(subject,identity)}]:[]),
-      {key:'edit',label:t('Edit'),disabled:busy,onClick:()=>onEdit(subject,identity)}]:[]),
-      ...(identity.approval?[{key:'history',label:<a href={`?view=source&source=${workspace.sourceId}&document=${identity.approval.documentId}`}>{t('Approval history')}</a>}]:[])]:[];
+    // A parent place with no facts on this page is context: a plain heading, not a numbered row.
+    if(!subject.facts.length)return <div key={subject.key} role="listitem" className="adaptive-fact-row context-only" data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber}>
+      <div className="adaptive-row-heading"><span className="context-heading"><Typography.Text type="secondary">{t(fieldLabel(subject.kind))}</Typography.Text> <strong>{title}</strong></span></div>
+      {children.length?<div className="adaptive-fact-children" role="list" aria-label={t('Entries in {0}',title)}>
+        {children.map(child=>renderSubject(child,new Set([...ancestors,subject.key])))}</div>:null}
+    </div>;
     return <div key={subject.key} role="listitem" className={`adaptive-fact-row ${!subject.facts.length?'context-only':''} ${props.activeRow===subject.key?'active-row':''}`} data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber} onClick={event=>{if((event.target as HTMLElement).closest('.adaptive-fact-row')===event.currentTarget&&!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
       <div className="adaptive-row-heading">
         {canReview?<Checkbox aria-label={t('Select facts for {0}',title)} checked={keys.length>0&&checked===keys.length} indeterminate={checked>0&&checked<keys.length} disabled={busy||!keys.length}
           onChange={event=>onSelect(keys,event.target.checked)}/>:null}
         <Button type="text" className="adaptive-row-title" aria-label={`${subject.rowNumber}. ${title}`} onClick={()=>onFocus(subject)}>
-          <strong className="row-number">{subject.rowNumber}</strong><span><strong>{title}</strong></span></Button>
-        {identity?<div className="row-identity-field" data-fact-key={identity.key}>
-          <Checkbox aria-label={t('Select {0} for {1}',identityLabel,title)} checked={selected.includes(identity.key)} disabled={!canReview||busy||!reviewable(identity)} onChange={event=>onSelect([identity.key],event.target.checked)}/>
-          <Button type="text" aria-label={t('Show evidence for {0}',`${identityLabel} · ${title}`)} title={`${identityLabel}: ${title}`} onClick={()=>onFocus(subject,identity)}>{identityLabel}</Button>
-          {identityItems.length?<Dropdown menu={{items:identityItems}} trigger={['click']}><Button type="text" aria-label={t('Actions for {0}',`${identityLabel} · ${title}`)} icon={<Ellipsis size={16}/>}/></Dropdown>:null}
-        </div>:null}
+          <span><strong>{title}</strong></span></Button>
+        <span className="row-number" title={t('Reference in this source: type @{0} in rejection instructions',String(subject.rowNumber))}>@{subject.rowNumber}</span>
         <span className="row-review-count">{!subject.facts.length?t('Context only'):pending?t(pending===1?'1 to review':'{0} to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('All decided')}</span>
       </div>
-      <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}
-        {identityDelivery?<Tag>{t(fieldLabel(identityDelivery.visibility.toLowerCase()))} · {t('Revision {0}',identityDelivery.revision)}</Tag>:null}</div>
-      <div className="adaptive-fields">{[...fields.primary.filter(f=>f!==identity),...(open?secondary:[])].map(fact=>renderFact(subject,fact))}</div>
+      <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}</div>
+      <div className="adaptive-fields">{[...(identity?[identity]:[]),...fields.primary.filter(f=>f!==identity),...(open?secondary:[])].map(fact=>renderFact(subject,fact))}</div>
       {secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
-        {open?t('Fewer fields'):t('More fields ({0})',secondary.length)}</Button>:null}
+        {open?t('Fewer details'):t(secondary.length===1?'1 more detail':'{0} more details',secondary.length)}</Button>:null}
       {children.length?<div className="adaptive-fact-children" role="list" aria-label={t('Entries in {0}',title)}>
         {children.map(child=>renderSubject(child,new Set([...ancestors,subject.key])))}</div>:null}
     </div>;

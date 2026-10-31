@@ -2,6 +2,7 @@ import { initializePreferences } from "./workspace-preferences.js";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "antd/dist/reset.css";
+import "./antd-react19.js";
 import { App } from "./App.js";
 
 initializePreferences();
