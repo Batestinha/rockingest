@@ -9,7 +9,7 @@ const button=name=>page.getByRole('button',{name,exact:true});
 try{
   await page.goto(origin+'/test/fact-review.html?fixture=topo');
   await button('Next page').click();
-  await page.getByRole('button',{name:/^Show all fields/}).click();
+  await page.getByRole('button',{name:/^Show (1|[0-9]+) hidden details?/}).click();
   await page.getByLabel('Show evidence for 2d',{exact:true}).click();
   const markings=page.getByRole('img',{name:'Linked topo markings'});
   await markings.waitFor();
@@ -26,7 +26,7 @@ try{
   await page.setViewportSize({width:390,height:844});
   await page.goto(origin+'/test/fact-review.html?fixture=topo');
   await button('Next page').click();
-  await page.getByRole('button',{name:/^Show all fields/}).click();
+  await page.getByRole('button',{name:/^Show (1|[0-9]+) hidden details?/}).click();
   await page.getByLabel('Show evidence for 2d',{exact:true}).click();
   await page.locator('.focused-source').waitFor();await markings.waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile has no horizontal page overflow');

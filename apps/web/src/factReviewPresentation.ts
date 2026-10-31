@@ -9,7 +9,9 @@ export function pageInterpretationMessage(pages:FactWorkspace['pages']):string|u
   return undefined;
 }
 
-export const fieldLabel=(value:string)=>value==='parent'||value==='subject_relation'?'Belongs to':value==='spatial_observation'?'Location':value==='source_label'?'Source number':value==='climb_reference'?'Classic problem':value==='topo_line'?'Topo line':value==='topo_reference'?'Topo reference':value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
+export const fieldLabel=(value:string)=>value==='parent'||value==='subject_relation'?'Belongs to':value==='spatial_observation'?'Location':value==='source_label'?'Source number':value==='climb_reference'?'Classic problem':value==='topo_line'?'Topo line':value==='topo_reference'?'Topo reference':
+  // Fields named after a source heading (source_legendas_escalada_tradicional) show only that heading.
+  value.startsWith('source_')&&value.length>7?value.slice(7).replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase()):value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
 export const factFieldLabel=(fact:ReviewFact)=>fact.field==='subject_relation'&&fact.value&&typeof fact.value==='object'&&'relation' in fact.value&&fact.value.relation==='climb_reference'?'Linked climb':typeof fact.citation.locator.sourceField==='string'?fact.citation.locator.sourceField:fieldLabel(fact.field);
 export function evidenceQuote(fact:ReviewFact,citation:ReviewFact['citation']):string {
   const value=fact.value;

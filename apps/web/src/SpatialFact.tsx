@@ -7,21 +7,44 @@ export function isSpatial(value:unknown):value is SourceSpatialObservationV1 {
   return !!value&&typeof value==='object'&&'contract' in value&&value.contract==='source.spatial-observation.v1';
 }
 
+// Why a location could not be placed, in reviewer terms. Unknown codes fall back to plain words.
+const unlocatedReasons:Record<string,string>={
+  relative_location_without_geographic_coordinates:'The source describes this place only relative to other places; it gives no coordinates.',
+  missing_location_source:'The source gives no location for this subject.',
+  redirect_without_location:'The source links elsewhere without stating a location.',
+  unsupported_source_coordinate_system:'The source uses a coordinate system Rockingest cannot convert.',
+  unknown_or_unsupported_source_crs:'The source does not say which coordinate system it uses.',
+  unknown_source_geometry_axis_order:'The source does not make clear which number is latitude and which is longitude.',
+  unknown_projected_axis_order_or_format:'The source does not make clear how its coordinates are written.',
+  source_crs_and_datum_conflict:'The source states conflicting coordinate systems.',
+  source_coordinates_out_of_range:'The printed coordinates are outside the valid range.',
+  normalized_coordinates_out_of_range:'The converted coordinates are outside the valid range.',
+  unpaired_geographic_coordinate:'The source gives only one of latitude and longitude.',
+  invalid_source_geometry:'The printed shape is not a valid geographic shape.',
+  source_geometry_too_large:'The printed shape is too large to use.',
+  source_normalization_unavailable:'The location could not be converted to map coordinates.',
+  captured_link_locator_unresolved:'The map link in the source could not be read.',
+  captured_link_locator_invalid:'The map link in the source is not valid.',
+  captured_link_locator_text_mismatch:'The map link does not match the text next to it.',
+};
+export const unlocatedReason=(reason:string)=>/^[a-z0-9_]+$/u.test(reason)?t(unlocatedReasons[reason]??fieldLabel(reason)):reason;
+
 export function SpatialFact({value}:{value:SourceSpatialObservationV1}){
   const geometry=value.normalized?.geometry;
-  const coordinates=geometry?.type==='Point'?`${geometry.coordinates[1]}, ${geometry.coordinates[0]}`:geometry?`${geometry.type} · ${t('Geographic geometry')}`:t('Unlocated');
+  const stated=value.raw.coordinateText??value.raw.relativeLocation??value.raw.geometryText;
+  // Show what the source says and what is known; unknown details stay under the reference section.
   const items=[
-    {key:'role',label:t('Location role'),children:t(fieldLabel(value.role))},
-    {key:'raw',label:t('Source location'),children:value.raw.coordinateText??value.raw.relativeLocation??value.raw.geometryText??t('Not stated')},
-    {key:'position',label:t('WGS84 latitude, longitude'),children:coordinates},
-    {key:'accuracy',label:t('Positional accuracy'),children:value.positionalUncertainty?`${value.positionalUncertainty.horizontalMetres} m · ${value.positionalUncertainty.method}`:t('Unknown')},
-    {key:'precision',label:t('Source precision'),children:value.raw.precisionText??t('Unknown')},
-    {key:'extent',label:t('Extent'),children:value.raw.extentText??(value.extent?t('Source boundary'):t('Unknown'))},
+    ...(value.role&&value.role!=='subject_position'&&value.role!=='unknown'?[{key:'role',label:t('Location role'),children:t(fieldLabel(value.role))}]:[]),
+    {key:'raw',label:t('Source location'),children:stated??t('Not stated')},
+    ...(geometry?[{key:'position',label:t('WGS84 latitude, longitude'),children:geometry.type==='Point'?`${geometry.coordinates[1]}, ${geometry.coordinates[0]}`:`${geometry.type} · ${t('Geographic geometry')}`}]:[]),
+    ...(value.positionalUncertainty?[{key:'accuracy',label:t('Positional accuracy'),children:`${value.positionalUncertainty.horizontalMetres} m · ${value.positionalUncertainty.method}`}]:[]),
+    ...(value.raw.precisionText?[{key:'precision',label:t('Source precision'),children:value.raw.precisionText}]:[]),
+    ...(value.raw.extentText||value.extent?[{key:'extent',label:t('Extent'),children:value.raw.extentText??t('Source boundary')}]:[]),
   ];
+  const reasons=[...new Set(Object.values(value.unknownReasons).filter((reason):reason is string=>typeof reason==='string'&&Boolean(reason)).map(unlocatedReason))];
   return <Space direction="vertical" className="full-width spatial-fact">
-    {!geometry?<Tag>{t('Location unresolved')}</Tag>:null}
     <Descriptions size="small" layout="vertical" column={1} items={items}/>
-    {value.unknownReasons.normalization?<Typography.Text type="secondary">{value.unknownReasons.normalization}</Typography.Text>:null}
+    {!geometry?<Typography.Text type="secondary"><Tag>{t('Not on the map')}</Tag>{value.unknownReasons.normalization?unlocatedReason(value.unknownReasons.normalization):null}</Typography.Text>:null}
     <div onClick={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}><Collapse size="small" ghost items={[{key:'reference',label:t('Reference system and limitations'),children:<>
       <Descriptions size="small" layout="vertical" column={1} items={[
         {key:'crs',label:t('Source CRS'),children:value.raw.crs??t('Unknown')},
@@ -29,7 +52,7 @@ export function SpatialFact({value}:{value:SourceSpatialObservationV1}){
         {key:'axes',label:t('Source axis order'),children:value.raw.axisOrder?t(fieldLabel(value.raw.axisOrder)):t('Unknown')},
         {key:'relative',label:t('Relative location'),children:value.raw.relativeLocation??t('Not stated')},
       ]}/>
-      <ul>{Object.values(value.unknownReasons).filter(Boolean).map((reason,index)=><li key={index}>{reason}</li>)}</ul>
+      <ul>{reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul>
       {geometry&&geometry.type!=='Point'?<pre className="spatial-geometry">{JSON.stringify(geometry,null,2)}</pre>:null}
       {value.normalization?<Typography.Text type="secondary">{value.normalization.software} {value.normalization.softwareVersion} · {value.normalization.operation}</Typography.Text>:null}
     </>}]}/></div>

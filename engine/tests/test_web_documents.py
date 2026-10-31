@@ -772,3 +772,20 @@ class GuidebookLifecycleTests(unittest.TestCase):
             self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND input->>'reuseBlob'=%s",(new['id'],blob)).fetchone())
             duplicate=intake.accept(db,actor,'web:'+changed['url']+':website','web','Again',url=changed['url'],scope='website',web_recipe=web_inventory.RECIPE)
             self.assertEqual(duplicate['id'],source['id'])
+
+
+class ReviewPageTitleTests(unittest.TestCase):
+    def test_front_matter_is_named_after_its_website_page_and_heading(self):
+        row={'title':'general','section':{'path':[],'role':'general'},'heading_blocks':[
+            {'kind':'image','headings':['Legendas'],'text':'Praia da Aroeira'},{'kind':'text','headings':['Legendas'],'text':'x'}]}
+        self.assertEqual(views.review_page_title(row,'Ethics & Style | Cabo da Roca Climb'),'Ethics & Style · Legendas')
+        heading={'title':'general','section':{'path':[],'role':'general'},'heading_blocks':[
+            {'kind':'heading','headings':['A very long introductory sentence that is clearly not a heading at all, really','Transporte'],'text':'Transporte'}]}
+        self.assertEqual(views.review_page_title(heading,'Intro | Cabo da Roca Climb'),'Intro · Transporte')
+        self.assertEqual(views.review_page_title({'title':'general','section':{'path':[],'role':'general'},'heading_blocks':None}),'General')
+
+    def test_section_pages_drop_repeated_path_names_and_add_their_website_page(self):
+        row={'title':'x','section':{'path':['Praia da Adraga','Praia da Adraga'],'role':'climbing'},'heading_blocks':[]}
+        self.assertEqual(views.review_page_title(row,'Praia do Cavalo'),'Praia da Adraga · Praia do Cavalo')
+        self.assertEqual(views.review_page_title(row,'Praia da Adraga'),'Praia da Adraga')
+        self.assertEqual(views.distinct_path(['A','A','B','A']),['A','B','A'])

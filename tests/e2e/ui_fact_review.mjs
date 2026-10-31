@@ -54,7 +54,8 @@ try{
   await page.waitForFunction(()=>window.submitted?.decisions[0]?.field==='grade');
   let sent=await page.evaluate(()=>window.submitted);
   assert.deepEqual(sent.feedback.mentions,['@1b','@2c']);assert.equal(sent.decisions.length,1);assert.equal(sent.decisions[0].subjectKey,'trikini');
-  await button('Actions for Name · Trikini').click();await page.getByRole('menuitem',{name:'Reject',exact:true}).click();
+  // The name is an ordinary fact with its own actions.
+  await button('Reject Name · Trikini').click();
   assert.equal(await instructions.inputValue(),'');await button('Reject and repair').click();
   await page.waitForFunction(()=>window.submitted?.decisions[0]?.field==='name');
   assert.equal((await page.evaluate(()=>window.submitted)).feedback.prompt,'');
@@ -105,7 +106,7 @@ try{
   assert.ok((await row(1).boundingBox()).height<500,'a text-only row does not reserve a table-height empty area');
   const preview=row(1).locator('.fact-preview');assert.ok((await preview.boundingBox()).height<=75);
   await button('Read more',row(1)).click();assert.equal(await preview.count(),0);
-  await button('Show less',row(1)).click();await button('More fields (1)',row(1)).click();
+  await button('Show less',row(1)).click();await button('1 more detail',row(1)).click();
   await row(1).getByLabel('Select Kind for ACESSO:',{exact:true}).waitFor();
   await button('1. ACESSO:').click();await settled();
   assert.equal(await page.locator('.source-rendered-page').getAttribute('data-rotation'),'90');await highlightVisible();
@@ -158,10 +159,11 @@ try{
     await button('Fact details',focused).click();await focused.getByLabel('Select Kind for ACESSO:',{exact:true}).waitFor();
     await button('Hide details',focused).click();
     // Focused navigation steps fact by fact and continues into the next subject.
-    for(let step=0;step<6&&!(await focused.getByText('2 · Sector 1',{exact:true}).count());step++){
+    const focusedTitle=()=>focused.locator('.focused-fact-heading strong').innerText();
+    for(let step=0;step<6&&await focusedTitle()!=='Sector 1';step++){
       await button('Next fact',focused).click();await settled();}
-    await focused.getByText('2 · Sector 1',{exact:true}).waitFor();await highlightVisible();
-    await button('Previous fact',focused).click();await focused.getByText('1 · ACESSO:',{exact:true}).waitFor();
+    assert.equal(await focusedTitle(),'Sector 1');await highlightVisible();
+    await button('Previous fact',focused).click();await settled();assert.equal(await focusedTitle(),'ACESSO:');
     if(width===390){
       const cdp=await context.newCDPSession(page),box=await viewport().boundingBox(),x=box.x+box.width/2,y=box.y+100;
       const before=parseInt((await sourceState()).zoom);
@@ -178,9 +180,9 @@ try{
       assert.deepEqual(sent.feedback.mentions,['@1d','@2b']);await page.setViewportSize({width:390,height:844});
       if(process.env.QA_SCREENSHOT)await page.screenshot({path:process.env.QA_SCREENSHOT,fullPage:false});
       await button('Next page',focused).click();await focused.getByText('Choose a fact from the list',{exact:true}).waitFor();
-      for(let step=0;step<4&&!(await focused.getByText('7 · Sensual Visions',{exact:true}).count());step++){
+      for(let step=0;step<4&&await focusedTitle()!=='Sensual Visions';step++){
         await button('Next fact',focused).click();await settled();}
-      await focused.getByText('7 · Sensual Visions',{exact:true}).waitFor();await highlightVisible();
+      assert.equal(await focusedTitle(),'Sensual Visions');await highlightVisible();
     }
     await button('Back to facts',focused).click();await noOverflow();
   }

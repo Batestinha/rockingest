@@ -5,6 +5,7 @@ import {FactReviewScreen} from '../src/UnattendedWorkspace.js';
 import {ingestApi} from '../src/api.js';
 import {initializePreferences,publishPreferences} from '../src/workspace-preferences.js';
 import '../src/unattended.css';
+import '../src/antd-react19.js';
 const query=new URLSearchParams(location.search);
 initializePreferences();
 publishPreferences({language:'en',theme:query.get('theme')==='light'?'light':'dark'});
