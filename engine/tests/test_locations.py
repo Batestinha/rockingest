@@ -338,6 +338,24 @@ class RepeatedValueHighlightTests(unittest.TestCase):
                          'a heading printed twice stays highlighted twice')
 
 
+class VisualRegionTextTests(unittest.TestCase):
+    def test_a_loose_region_shows_only_the_values_printed_words(self):
+        page = entry_page('WALKING TIME 3 minutes from the parking\nCLASSIC PROBLEMS Muro dos Fetiches V,\nMind The Gap 6b+')
+        loose = {'x': .1, 'y': .09, 'width': .6, 'height': .25}
+        citation = {'pageId': 'page', 'sourceText': '3 minutes from the parking',
+                    'locator': {'evidenceKind': 'visual', 'imageSha256': 'a' * 64, 'region': loose}}
+        # Production 2026-10-31: the box also covered two lines of classic problems.
+        boxes = locate(citation, page, 'access', value='3 minutes from the parking')['boxes']
+        self.assertEqual(len(boxes), 1)
+        self.assertLess(boxes[0]['y'] + boxes[0]['height'], .15)
+        self.assertGreater(boxes[0]['x'], .15, 'the heading outside the value stays unmarked')
+        self.assertGreater(locate(citation, page, 'description', value='A paraphrase')['boxes'][0]['height'], .2,
+                           'a value not printed in the region keeps the whole region')
+        elsewhere = {**citation, 'locator': {**citation['locator'], 'region': {'x': .1, 'y': .25, 'width': .6, 'height': .1}}}
+        self.assertGreater(locate(elsewhere, page, 'access', value='3 minutes from the parking')['boxes'][0]['y'], .2,
+                           'the same words outside the region are never used')
+
+
 class CatalogueRowHighlightTests(unittest.TestCase):
     def test_a_value_repeated_in_its_row_highlights_the_fields_own_cell(self):
         page, citation, _ = catalogue_row()

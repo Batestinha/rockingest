@@ -331,7 +331,44 @@ def nearest_subject(found, text, subject, field=None):
     return nearest if best <= 40 and len(nearest) < len(found) else found
 
 
-def locate(citation, page, field=None, subject=None):
+def value_text(value):
+    if isinstance(value, dict):
+        value = value.get('summary')
+    return value if isinstance(value, str) else None
+
+
+def region_text(regions, page, quote):
+    """A fact's printed value inside its verified region, as tight lines.
+
+    A region drawn around a printed entry is often looser than its text
+    (2026-10-31: Baía's "3 minutes from the parking" box also covered two
+    lines of classic problems). Only text inside the region is used. The
+    citation's own quote is often just the entry number, so only the value
+    counts; a paraphrased value keeps the whole region.
+    """
+    layout = page.get('geometry') or {}
+    if layout.get('imageSha256') != page.get('image_blob'):
+        return []
+    def inside(span):
+        b = span['box']; cx, cy = b['x']+b['width']/2, b['y']+b['height']/2
+        return any(r['x'] <= cx <= r['x']+r['width'] and r['y'] <= cy <= r['y']+r['height'] for r in regions)
+    quote = ' '.join((quote or '').split())
+    if not quote:
+        return []
+    for layer in layout.get('layers', []):
+        text, offsets = normalized_offsets(layer['text'])
+        spans = []
+        for match in re.finditer(r'(?<![\w+*])'+quote_pattern(quote)+r'(?![\w+*])', text, re.IGNORECASE):
+            lower, upper = offsets[match.start()], offsets[match.end()-1]+1
+            matched = [s for s in layer['spans'] if s['end'] > lower and s['start'] < upper]
+            if matched and all(inside(s) for s in matched):
+                spans.extend(matched)
+        if spans:
+            return line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
+    return []
+
+
+def locate(citation, page, field=None, subject=None, value=None):
     result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': [], 'order': [1, 0]}
     locator = citation.get('locator', {})
     if locator.get('evidenceKind') == 'visual':
@@ -341,6 +378,7 @@ def locate(citation, page, field=None, subject=None):
             px, py = 3/(page.get('width') or 1000), 3/(page.get('height') or 1000)
             boxes = [bounds for b in locator.get('regions') or [locator['region']]
                      if (bounds := box([(b['x']-px, b['y']-py), (b['x']+b['width']+px, b['y']+b['height']+py)]))]
+            boxes = region_text(boxes, page, value_text(value)) or boxes
             if boxes:
                 result.update(boxes=boxes, order=[boxes[0]['y'], boxes[0]['x']])
         return result
