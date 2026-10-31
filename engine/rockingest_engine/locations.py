@@ -245,6 +245,10 @@ def _source_block(citation, page, *, whole_quote=False):
     if not quote or locator.get('sourcePart') != f'span:0:{len(text)}' or \
             (quote != normalized if whole_quote else quote.casefold() not in normalized.casefold()):
         return None
+    if whole_quote and ' '.join(citation.get('sourceText', '').split()) != quote:
+        # A sentence projected from a block that continues onto another page
+        # (2026-10-31: Cabo page 1625) is not the whole block on this page.
+        return None
     return block
 
 
@@ -303,7 +307,31 @@ def row_cell_spans(layer, block, field):
     return cell
 
 
-def locate(citation, page, field=None):
+def nearest_subject(found, text, subject, field=None):
+    """Of a value printed several times, the occurrences beside its subject's name.
+
+    A problem's label "2" or grade also appears in other entries on the page
+    (2026-10-31: Quasar's "2" lit up "2. Anti-Pasta"). Occurrences equally near
+    the name, or none near it, stay as they are rather than being guessed.
+    """
+    name = ' '.join((subject or '').split())
+    if len(found) < 2 or not name:
+        return found
+    names = [m.span() for m in re.finditer(r'(?<!\w)'+quote_pattern(name)+r'(?!\w)', text, re.IGNORECASE)]
+    if not names:
+        return found
+    candidates = found
+    if field not in ('name', 'source_label', 'label'):
+        # "Proj." inside "Projecto tritão (proj.)" is the name, not its status cell.
+        outside = [m for m in found if not any(lo <= m[0] and m[1] <= hi for lo, hi in names)]
+        candidates = outside or found
+    distance = [min(max(0, lo-end, start-hi) for lo, hi in names) for start, end, _ in candidates]
+    best = min(distance)
+    nearest = [item for item, d in zip(candidates, distance) if d == best]
+    return nearest if best <= 40 and len(nearest) < len(found) else found
+
+
+def locate(citation, page, field=None, subject=None):
     result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': [], 'order': [1, 0]}
     locator = citation.get('locator', {})
     if locator.get('evidenceKind') == 'visual':
@@ -340,16 +368,17 @@ def locate(citation, page, field=None):
             if bound_block or not scope_ranges or any(lo <= start and match.end() <= hi for lo,hi in scope_ranges):
                 matched = [s for s in layer['spans'] if s['end'] > lower and s['start'] < upper]
                 if matched and (not bound_block or all(s.get('blockId') == bound_block['id'] for s in matched)):
-                    found.append(matched)
-            if sum(map(len, found)) >= 2048:
+                    found.append((match.start(), match.end(), matched))
+            if sum(len(m[2]) for m in found) >= 2048:
                 break
         if bound_block and field and len(found) > 1:
             # A short value can repeat within its own catalogue row ("#: 2 |
             # Quality: 2"). Prefer the cell under the fact's own heading.
-            own = [m for m in found if heading_before(layer, m[0], bound_block['id']) == cell_heading(field)]
+            own = [m for m in found if heading_before(layer, m[2][0], bound_block['id']) == cell_heading(field)]
             if len(own) == 1:
                 found = own
-        spans = [s for matched in found for s in matched]
+        found = nearest_subject(found, text, subject, field)
+        spans = [s for *_, matched in found for s in matched]
         if (bound_block and field and spans and ' '.join(bound_block.get('text', '').split()) == quote
                 and ' | ' in bound_block.get('text', '')):
             # A whole-row citation (the cell holds "?", "Proj." or nothing) still
