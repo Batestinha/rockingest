@@ -39,11 +39,20 @@ export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:str
       [...workspace.pages].sort((a,b)=>a.pageNumber-b.pageNumber).map(page=>({key:page.id,pageIds:[page.id],title:undefined}));
     const memberships=new Map<string,number[]>();
     definitions.forEach((group,index)=>group.pageIds.forEach(id=>memberships.set(id,[...memberships.get(id)??[],index])));
+    // A guidebook group is one constructed page: its own page leads pageIds and the
+    // engine appends every page cited by subjects anchored there. Membership through
+    // those appended pages put most Cabo facts on several unrelated pages ("welcome"
+    // showed 2,895 facts while 5 cite it), so a fact joins the groups whose own page
+    // it cites. A fact citing no group's own page keeps the broader membership.
+    const book=explicit&&workspace.subjects.some(subject=>subject.facts.some(fact=>fact.reviewPageIds!==undefined));
+    const home=new Map<string,number[]>();
+    if(book)definitions.forEach((group,index)=>{const id=group.pageIds[0];if(id)home.set(id,[...home.get(id)??[],index]);});
     const buckets=definitions.map(()=>new Map<string,SourceFactSubject>());
     const byKey=new Map(workspace.subjects.map((subject,index)=>[subject.key,{subject,index}]));
     for(const subject of workspace.subjects)for(const fact of subject.facts){
-      const indices=new Set((explicit?(fact.reviewPageIds??[fact.citation.pageId]):[fact.citation.pageId])
-        .flatMap(id=>memberships.get(id)??[]));
+      const ids=explicit?(fact.reviewPageIds??[fact.citation.pageId]):[fact.citation.pageId];
+      const own=book?ids.flatMap(id=>home.get(id)??[]):[];
+      const indices=new Set(own.length?own:ids.flatMap(id=>memberships.get(id)??[]));
       for(const index of indices){const bucket=buckets[index]!;
         let entry=bucket.get(subject.key);if(!entry){entry={...subject,facts:[]};bucket.set(subject.key,entry);}entry.facts.push(fact);}
     }
@@ -54,8 +63,9 @@ export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:str
           if(!bucket.has(key))bucket.set(key,{...parent,facts:[]});key=parent.parentKey;}}
       const subjects=[...bucket.values()].sort((a,b)=>byKey.get(a.key)!.index-byKey.get(b.key)!.index);
       const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>(fact.evidencePageIds??[fact.citation.pageId,...fact.supportingCitations?.map(cite=>cite.pageId)??[]])));
-      return {key:group.key,...(group.title?{title:group.title}:{}),pageIds:[...new Set([...group.pageIds,...context])],
-        pageNumbers:group.pageIds.map(id=>{const page=pages.get(id);return explicit?(page?.reviewOrder??page?.pageNumber):page?.pageNumber;})
+      const base=book&&group.pageIds[0]?[group.pageIds[0]]:group.pageIds;
+      return {key:group.key,...(group.title?{title:group.title}:{}),pageIds:[...new Set([...base,...context])],
+        pageNumbers:base.map(id=>{const page=pages.get(id);return explicit?(page?.reviewOrder??page?.pageNumber):page?.pageNumber;})
           .filter((number):number is number=>number!==undefined),subjects};
     });
   }

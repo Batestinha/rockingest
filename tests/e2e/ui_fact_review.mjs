@@ -22,7 +22,10 @@ const rotateRight=async()=>{const direct=button('Rotate right');if(await direct.
   await button('More source controls').click();await page.getByRole('menuitem',{name:'Rotate right'}).click();};
 const highlightVisible=async()=>assert.ok(await viewport().evaluate(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('.source-fact-highlight')?.getBoundingClientRect();return b&&b.left<a.right&&b.right>a.left&&b.top<a.bottom&&b.bottom>a.top;}),'selecting a fact reveals its highlight after the zoom/rotation layout commits');
 try{
+  // A source opens on its first page with facts, and the arrows skip pages without any.
   await open();
+  assert.equal(await button('Previous page').isDisabled(),true,'no earlier page has facts');
+  await page.locator('.review-navigation-bar .source-page-navigation .ant-select-selector').click();await page.locator('.ant-select-item-option[title="No facts · Page 1 of 4"]').click();
   await page.getByText('No extracted facts on this page.',{exact:true}).waitFor();
   assert.equal(await page.locator('.adaptive-fact-row').count(),0);
   await button('Next page').click();
@@ -63,7 +66,7 @@ try{
   await search('Last');assert.equal(await row(4).count(),1,'search preserves source numbering');
 
   // One pagination system: a source page shows all of its subjects, mounting more as the list scrolls.
-  await open('?fixture=many');await button('Next page').click();
+  await open('?fixture=many');
   assert.equal(await page.locator('.review-row-pagination,.fact-field-pagination').count(),0,'no nested pagination');
   assert.equal(await page.locator('.review-grid .adaptive-fact-row').count(),30,'the first rows mount immediately');
   for(let step=0;step<10&&await page.locator('.review-more-rows').count();step++){
@@ -73,7 +76,6 @@ try{
   await page.locator('.review-grid').evaluate(e=>{e.scrollTop=0;});
 
   await open('?fixture=web');
-  await button('Next page').click();
   const webGrade=page.getByLabel('Show evidence for Grade · Trikini',{exact:true});
   await webGrade.click();await settled();
   const webHighlight=page.locator('.source-text-highlight');
