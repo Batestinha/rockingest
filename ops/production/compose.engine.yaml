@@ -201,7 +201,9 @@ services:
         bind: {create_host_path: false}
     networks: [app, database, providers]
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"]
-    mem_limit: 384m
+    # 2026-10-31: Cabo (18.6k facts) peaks near 1.1 GB rendering its review;
+    # 384m OOM-killed the engine on every open.
+    mem_limit: 1536m
     cpus: 0.5
     pids_limit: 128
     healthcheck:

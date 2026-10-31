@@ -6,13 +6,15 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import intake, views, blobs, capture
 from .db import connect, audit
 from . import review
 from psycopg.types.json import Jsonb
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
+import json
 
 
 def account_activity(rows):
@@ -100,6 +102,26 @@ def processing_changes(source_id: UUID, entry_id: UUID):
         return result
 
 
+def review_payload(result):
+    """Only the locator keys the review UI reads. On 2026-10-31 provenance copies
+    made Cabo's review 247 MB and its 2 GB render killed the engine."""
+    for subject in result.get('subjects', []):
+        for fact in subject['facts']:
+            fact['citation'] = views.review_citation_display(fact['citation'], views.REVIEW_LOCATOR_KEYS)
+            if 'supportingCitations' in fact:
+                fact['supportingCitations'] = [views.review_citation_display(c, views.REVIEW_LOCATOR_KEYS)
+                                               for c in fact['supportingCitations']]
+    return result
+
+
+def json_default(value):
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    return str(value)
+
+
 @app.get('/sources/{source_id}/facts')
 def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False, interpretation: str | None = None):
     with connect() as db:
@@ -107,7 +129,9 @@ def facts(source_id: UUID, documentId: UUID | None = None, language: str | None 
                                  interpretation='v3' if interpretation=='v3' else interpretation=='v2')
         if result is None:
             intake.fail('source_not_found', 404)
-        return result
+    # Serialized directly: FastAPI's encoder copies the whole workspace first.
+    return Response(json.dumps(review_payload(result), default=json_default, ensure_ascii=False,
+                               separators=(',', ':')).encode(), media_type='application/json')
 
 
 @app.get('/sources/{source_id}/review-document')
