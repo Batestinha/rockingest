@@ -20,10 +20,10 @@ export function SpatialFact({value}:{value:SourceSpatialObservationV1}){
   ];
   return <Space direction="vertical" className="full-width spatial-fact">
     {!geometry?<Tag>{t('Location unresolved')}</Tag>:null}
-    <Descriptions size="small" column={1} items={items}/>
+    <Descriptions size="small" layout="vertical" column={1} items={items}/>
     {value.unknownReasons.normalization?<Typography.Text type="secondary">{value.unknownReasons.normalization}</Typography.Text>:null}
     <div onClick={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}><Collapse size="small" ghost items={[{key:'reference',label:t('Reference system and limitations'),children:<>
-      <Descriptions size="small" column={1} items={[
+      <Descriptions size="small" layout="vertical" column={1} items={[
         {key:'crs',label:t('Source CRS'),children:value.raw.crs??t('Unknown')},
         {key:'datum',label:t('Source datum'),children:value.raw.datum??t('Unknown')},
         {key:'axes',label:t('Source axis order'),children:value.raw.axisOrder?t(fieldLabel(value.raw.axisOrder)):t('Unknown')},

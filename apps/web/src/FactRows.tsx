@@ -57,7 +57,7 @@ export function FactRows(props:Props){
   const renderFact=(subject:SourceFactSubject,fact:ReviewFact)=>{
     const delivery=fact.delivery??fact.deliverySummary;
     const reference=`${subject.rowNumber}${workspace.columns?.find(c=>c.field===fact.field)?.letter??''}`;
-    return <div key={fact.key} data-fact-key={fact.key} data-field={fact.field} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${narrativeField(fact.field)?'narrative-fact':''}`}>
+    return <div key={fact.key} data-fact-key={fact.key} data-field={fact.field} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${narrativeField(fact.field)?'narrative-fact':''} ${isSpatial(fact.value)?'spatial-fact-card':''}`}>
       <div className="adaptive-fact-label">
         <Checkbox aria-label={t('Select {0} for {1}',factFieldLabel(fact),subjectTitle(subject))} checked={selected.includes(fact.key)} disabled={!canReview||busy||!reviewable(fact)}
           onChange={event=>onSelect([fact.key],event.target.checked)}/>
