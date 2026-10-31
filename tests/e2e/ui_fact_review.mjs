@@ -38,8 +38,8 @@ try{
   await button('Zoom in').click();await settled();const zoom=(await sourceState()).zoom;
   await button('1. Sensual Visions').click();await settled();
   assert.equal((await sourceState()).zoom,zoom,'changing rows retains manual zoom');await highlightVisible();
-  // Bulk selection covers only the subjects on screen, and each fact can be approved or rejected directly.
-  assert.ok(await button('Select 4 shown facts').count(),'bulk selection names the facts shown');
+  // Bulk selection covers the source page, and each fact can be approved or rejected directly.
+  assert.ok(await button('Select all 4 facts on this page').count(),'bulk selection names the page it covers');
   await page.getByLabel('Select Grade for Trikini',{exact:true}).check();
   await button('Reject selected').click();
   await page.locator('.rejected-fact-list').getByText('Trikini · Grade:',{exact:false}).waitFor();
@@ -61,6 +61,16 @@ try{
   await button('Page 4',page.locator('.evidence-pages')).click();await settled();await highlightVisible();
   await button('Next page').click();await button('4. Last row').waitFor();
   await search('Last');assert.equal(await row(4).count(),1,'search preserves source numbering');
+
+  // One pagination system: a source page shows all of its subjects, mounting more as the list scrolls.
+  await open('?fixture=many');await button('Next page').click();
+  assert.equal(await page.locator('.review-row-pagination,.fact-field-pagination').count(),0,'no nested pagination');
+  assert.equal(await page.locator('.review-grid .adaptive-fact-row').count(),30,'the first rows mount immediately');
+  for(let step=0;step<10&&await page.locator('.review-more-rows').count();step++){
+    await page.locator('.review-grid').evaluate(e=>{e.scrollTop=e.scrollHeight;});await settled();}
+  assert.equal(await page.locator('.review-grid .adaptive-fact-row').count(),82,'scrolling reveals every subject on the page');
+  assert.ok(await button('Select all 164 facts on this page').count());
+  await page.locator('.review-grid').evaluate(e=>{e.scrollTop=0;});
 
   await open('?fixture=web');
   await button('Next page').click();
