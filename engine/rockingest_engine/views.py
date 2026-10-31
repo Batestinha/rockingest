@@ -340,7 +340,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     if book:
         facts=[f for f in facts if str(f['page_id']) in book_pages or any(c['pageId'] in book_pages for c in support.get(str(f['id']),[]))]
     location_contexts = {} if summary else publication_contexts(db, facts)
-    entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
+    entities = {row['key']: row for row in db.execute(f'SELECT key,parent_key,kind,name,source_label,{citation_sql("citation", summary)} AS citation FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
     source_bindings={row['entity_key']:str(row['source_subject_id']) for row in db.execute('''SELECT b.* FROM source_entity_bindings b
         JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s''',(version['id'],)).fetchall()}
     # Only the identity keys are shown; whole payloads were 127 MB for Cabo.
@@ -357,12 +357,18 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         parent=entities.get(pending.pop(),{}).get('parent_key')
         if parent and parent not in needed:needed.add(parent);pending.append(parent)
     cited_ids.update(entities[key]['citation']['pageId'] for key in needed if key in entities)
-    pages = db.execute('''SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence
+    # Summary ordering needs text layers and presentation, not word boxes or
+    # whole capture provenance. Keep those large JSON values inside PostgreSQL.
+    geometry_sql = """jsonb_build_object('presentation',geometry->'presentation','layers',
+        coalesce((SELECT jsonb_agg(jsonb_build_object('text',layer->'text'))
+        FROM jsonb_array_elements(coalesce(geometry->'layers','[]'::jsonb)) layer),'[]'::jsonb))""" if summary else 'geometry'
+    page_columns = f"id,number,title,text,image_blob,url,width,height,{geometry_sql} AS geometry,container_page_id,{('NULL' if summary else 'web_evidence')} AS web_evidence"
+    pages = db.execute(f'''SELECT {page_columns}
         FROM pages WHERE (%s AND version_id=%s) OR id=ANY(%s::uuid[]) ORDER BY number''',
         (not bool(book) and detail is None,version['id'],list(cited_ids|set(book_pages)))).fetchall()
     missing_containers={p['container_page_id'] for p in pages if p['container_page_id']} - {p['id'] for p in pages}
     if missing_containers:
-        pages+=db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence FROM pages WHERE id=ANY(%s::uuid[])',
+        pages+=db.execute(f'SELECT {page_columns} FROM pages WHERE id=ANY(%s::uuid[])',
                           (list(missing_containers),)).fetchall()
         pages.sort(key=lambda p:p['number'])
     by_id = {str(page['id']): page for page in pages}
@@ -447,7 +453,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
             if group is None:continue
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     from .interpretation_views import workspace as interpretation_workspace
-    understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2) if interpretation else None
+    understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2) if interpretation and not summary else None
     return {**({'interpretation':understanding} if understanding else {}),**({'scope':'summary'} if summary else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
             'runId': str(version['id']), 'factVisibility':source['fact_visibility'], **({'guidebook':book} if guidebook and book else {}),
             'reviewRevision': review_revision,

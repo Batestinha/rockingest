@@ -34,3 +34,11 @@ export function rowIdentity(subject:SourceFactSubject){
 export const secondaryFacts=(subject:SourceFactSubject)=>rowFields(subject).secondary.filter(fact=>fact!==rowIdentity(subject));
 export const collapsedFactCount=(subjects:SourceFactSubject[],expanded:Set<string>)=>subjects.reduce((total,subject)=>
   total+(expanded.has(subject.key)?0:secondaryFacts(subject).length),0);
+
+/** Bound the mounted rows while retaining empty ancestor headings and exact facts. */
+export function reviewSubjectWindow(subjects:SourceFactSubject[],page:number,size=20){
+  const rows=subjects.filter(subject=>subject.facts.length>0);
+  const selected=new Set(rows.slice((page-1)*size,page*size).map(subject=>subject.key));
+  return withSubjectAncestors(subjects.filter(subject=>selected.has(subject.key)),
+    subjects.map(subject=>selected.has(subject.key)?subject:{...subject,facts:[]}));
+}

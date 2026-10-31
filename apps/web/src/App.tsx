@@ -70,7 +70,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   const reviewing=(visibleView==='source'||visibleView==='document')&&Boolean(location.sourceId||location.documentId);
   return <Layout className={`app-shell${reviewing?' review-shell':''}`}>
     <Header className="app-header">
-      <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div>
+      <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Text className="brand-name">Rockingest</Text></div>
       {navigation}{sessionActions}
       <Button className="mobile-menu-button" aria-label={t('Open menu')} icon={<Menu size={22}/>} onClick={()=>setMenuOpen(true)}/>
       <Drawer rootClassName="mobile-workspace-menu" title="Rockingest" open={menuOpen} onClose={()=>setMenuOpen(false)} width="min(360px,100vw)">
@@ -126,7 +126,7 @@ function SessionBoundary(){
     return()=>{++generation.current;window.removeEventListener("focus",load);window.removeEventListener("pageshow",load);
       document.removeEventListener("visibilitychange",visible);window.removeEventListener(AUTH_INVALID_EVENT,load);window.removeEventListener(SIGNED_OUT_EVENT,signedOut);};
   },[load]);
-  if(loading)return <Layout className="app-shell shell-loading"><Header className="app-header"><Title level={3}>Rockingest</Title><Spin/></Header>
+  if(loading)return <Layout className="app-shell shell-loading"><Header className="app-header"><Text className="brand-name">Rockingest</Text><Spin/></Header>
     <Content className="workspace-content"><Card><Spin size="large" tip={t("Checking Platform access")}/></Card></Content></Layout>;
   if(!session)return <div className="session-screen"><Card className="session-card"><Text className="eyebrow">TOPOMARE</Text><Title level={2}>Rockingest</Title>
     {error?<Alert type="error" showIcon message={error}/>:<Spin/>}
@@ -135,5 +135,5 @@ function SessionBoundary(){
   return <Workspace session={session} access={access}/>;
 }
 export function App(){
-  const {theme,language}=useWorkspacePreferences();return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default} theme={{algorithm:theme === "dark" ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,token:{colorPrimary:theme === "dark" ? "#58c59d" : "#156f63",borderRadius:10,colorBgLayout:theme === "dark" ? "#101b17" : "#f7f8fa",fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
+  const {theme,language}=useWorkspacePreferences();return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default} theme={{algorithm:theme === "dark" ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,token:{colorPrimary:theme === "dark" ? "#58c59d" : "#156f63",colorTextSecondary:theme === "dark" ? "#b4c5bc" : "#52636c",colorTextTertiary:theme === "dark" ? "#b4c5bc" : "#52636c",colorTextDescription:theme === "dark" ? "#b4c5bc" : "#52636c",colorTextPlaceholder:theme === "dark" ? "#a9b7af" : "#626b73",colorTextLightSolid:theme === "dark" ? "#10251b" : "#ffffff",colorLink:theme === "dark" ? "#70cdb1" : "#12685d",colorWarning:theme === "dark" ? "#f5cc77" : "#735100",colorError:theme === "dark" ? "#ff9b98" : "#a61b26",borderRadius:10,colorBgLayout:theme === "dark" ? "#101b17" : "#f7f8fa",fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
   <AntApp><SessionBoundary/></AntApp></ConfigProvider>;}

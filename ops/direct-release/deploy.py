@@ -37,6 +37,7 @@ ROLES = {
     "database": ("ROCKINGEST_DATABASE_IMAGE", "ops/images/Dockerfile.database"),
     "api": ("ROCKINGEST_API_IMAGE", "apps/api/Dockerfile"),
     "web": ("ROCKINGEST_WEB_IMAGE", "apps/web/Dockerfile"),
+    "engine": ("ROCKINGEST_ENGINE_IMAGE", "ops/engine/Dockerfile.source"),
     "gateway": ("ROCKINGEST_GATEWAY_IMAGE", "ops/images/Dockerfile.gateway"),
     "ingestion": ("ROCKINGEST_INGESTION_IMAGE", "workers/ingestion/Dockerfile"),
     "web-capture": ("ROCKINGEST_WEB_CAPTURE_IMAGE", "workers/web_capture/Dockerfile"),
@@ -228,12 +229,18 @@ def activity_compose_arguments():
     return ["--file", str(CURRENT / "ops/production/compose.activity.yaml")]
 
 
+def engine_compose_arguments():
+    # The engine cutover is already commissioned on this host. Keep validation
+    # and health checks on that same service graph during ordinary releases.
+    return ["--file", str(CURRENT / "ops/production/compose.engine.yaml")] if read_env().get("ROCKINGEST_ENGINE_IMAGE") else []
+
+
 def compose(*args):
     return run("docker", "compose", "--project-name", "rockingest",
                "--env-file", str(RUNTIME_ENV), "--env-file", str(ENV_STORE),
                "--file", str(CURRENT / "ops/production/compose.yaml"),
                "--file", str(SECURITY_COMPOSE),
-               "--file", str(AGENT_SANDBOX_COMPOSE), *activity_compose_arguments(), *args)
+               "--file", str(AGENT_SANDBOX_COMPOSE), *activity_compose_arguments(), *engine_compose_arguments(), *args)
 
 
 def active_direct_source():
@@ -457,6 +464,8 @@ def main():
         if not separator or role not in ("automation", "database", "ingestion") or role not in args.role or not reference:
             parser.error("--runtime-base must name automation, database or ingestion for a selected build role")
         runtime_bases[role] = reference
+    if 'engine' in args.role:
+        parser.error("engine updates require a qualified code image via --reuse engine=IMAGE")
     if runtime_bases and args.scratch_root is None:
         parser.error("--runtime-base requires --scratch-root")
     if args.action == "migrate" and (args.role or reused or args.migrate or runtime_bases):

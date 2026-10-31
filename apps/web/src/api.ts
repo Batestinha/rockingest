@@ -672,7 +672,7 @@ export const ingestApi = {
   processingActivity:(sourceId?:string,signal?:AbortSignal)=>requestJson(`${WORKSPACE}/processing-activity?${queryString({sourceId})}`,ProcessingActivitySchema,signal?{signal}:{}),
   processingHistory:(sourceId:string,documentId:string,offset=0,category='all')=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history?${queryString({documentId,offset,category})}`,ProcessingHistorySchema),
   processingChanges:(sourceId:string,entryId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history/${entryId}`,ProcessingChangesSchema),
-  sourceFacts:(id:string,documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,interpretation:'v3',scope:'summary'})}`,FactWorkspaceSchema),
+  sourceFacts:(id:string,documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,scope:'summary-v2'})}`,FactWorkspaceSchema),
   sourceFactEvidence:(id:string,subjectKeys:string[],documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,subjects:subjectKeys.join(',')})}`,FactEvidenceDetailSchema),
   sourceFactVisibility:(id:string,visibility:'PRIVATE'|'MEMBERS'|'PUBLIC')=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/fact-visibility`,
     z.object({visibility:z.enum(['PRIVATE','MEMBERS','PUBLIC']),updatedFacts:z.number().int().nonnegative()}).strict(),{visibility}),

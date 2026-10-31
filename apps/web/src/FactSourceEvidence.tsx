@@ -203,7 +203,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       {page?.sourceUrl?<><a href={page.sourceUrl} target="_blank" rel="noreferrer">{t('Open original source')}</a>
         {workspace.guidebook?<a href={`/api/workspace/v1/pages/${page.id}/original`} download>{t('Download captured original')}</a>:null}</>:null}</nav>
     </div>
-    <div className={`source-page-viewport ${page?.imageUrl?'':'textual-source'}`} ref={root} tabIndex={0} aria-label={page?.imageUrl?t('Pan source page'):t('Captured source text')}
+    <div className={`source-page-viewport ${page?.imageUrl?'':'textual-source'}`} ref={root} role="region" tabIndex={0} aria-label={page?.imageUrl?t('Pan source page'):t('Captured source text')}
       onPointerDown={page?.imageUrl?pointerStart:undefined} onPointerMove={page?.imageUrl?pointerMove:undefined} onPointerUp={page?.imageUrl?pointerEnd:undefined} onPointerCancel={page?.imageUrl?pointerEnd:undefined}
       onScroll={event=>{if(viewReady.current&&event.currentTarget.clientWidth&&event.currentTarget.clientHeight){view.left=event.currentTarget.scrollLeft;view.top=event.currentTarget.scrollTop;}}} onWheel={page?.imageUrl?()=>{view.manual=true;}:undefined}
       onKeyDown={page?.imageUrl?event=>{if(event.key.startsWith('Arrow'))view.manual=true;if(event.key==='+'||event.key==='='){event.preventDefault();zoom(view.scale*1.25);}if(event.key==='-'){event.preventDefault();zoom(view.scale/1.25);}}:undefined}>
@@ -215,7 +215,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
         <div className="source-page-surface" data-evidence-page={page.id} style={{width:displayWidth,height:displayHeight,transform:`scale(${view.scale})`,transformOrigin:'0 0'}}>
           <div className="source-page-coordinate-plane" style={{width,height,transform:imageTransform(width,height,view.rotation),transformOrigin:'0 0'}}>
             <img src={page.imageUrl} width={width} height={height} alt={t('Captured source page {0}',workspace.pages.find(p=>p.id===page.id)?.reviewOrder??page.pageNumber)} draggable={false} onLoad={()=>{if(!view.initialized)focus();}}/>
-            {boxes.map((box,index)=><div key={index} className="source-fact-highlight" aria-label={t('Highlighted source region')} style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}/>)}
+            {boxes.map((box,index)=><div key={index} className="source-fact-highlight" aria-hidden="true" style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}/>)}
             {featureGeometry.length?<svg aria-label={t('Linked topo markings')} role="img" viewBox="0 0 1000 1000" preserveAspectRatio="none"
               style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',overflow:'visible'}}>
               <title>{t('Linked topo markings')}</title>{featureGeometry.map((geometry,index)=>{
@@ -231,7 +231,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
               })}</svg>:null}
           </div>
         </div>
-      </div>:page?.text?<pre className="evidence-text"><HighlightedText text={page.text} quotes={activeQuotes}/></pre>:passages.length?<div className="evidence-text evidence-passages" aria-label={t('Captured source passages')}>
+      </div>:page?.text?<pre className="evidence-text"><HighlightedText text={page.text} quotes={activeQuotes}/></pre>:passages.length?<div className="evidence-text evidence-passages" role="group" aria-label={t('Captured source passages')}>
         {passages.map(passage=><section key={passage.key} className="evidence-passage">{passage.heading?<strong>{passage.heading}</strong>:null}
           <p>{passage.active?<mark className="source-text-highlight" aria-label={t('Highlighted source passage')}>{passage.text}</mark>:passage.text}</p></section>)}
       </div>:page?<div className="evidence-empty-text">{t('Captured text is unavailable. Open the original source to inspect this page.')}</div>:<Empty description={t('Historical or unlocated evidence')}/>}

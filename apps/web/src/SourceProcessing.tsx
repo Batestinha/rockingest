@@ -57,7 +57,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
   if(!d)return <div className="processing-fallback"><SourceCaptureProgress progress={p} kind={kind}/><SourceReviewProgress progress={p}/><SourceActivityProgress progress={p} nextCheckAt={null}/></div>;
   const runElapsed=p.interpretation?.schemaVersion===3?p.interpretation.wallSeconds:p.workflow?.timing?.runRealSeconds;
   return <>
-    <div className="processing-review-summary" aria-label={t('Current processing run')}><div>
+    <div className="processing-review-summary" role="group" aria-label={t('Current processing run')}><div>
       <Text strong>{runElapsed===undefined?t('Current-run timing was not recorded.'):t('Current run elapsed: {0}',processingDuration(runElapsed))}</Text>
       {runElapsed!==undefined?<Text type="secondary" className="source-progress-line">{t('Includes pauses and waiting time.')}</Text>:null}
     </div></div>
@@ -72,7 +72,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         </div>
       </li>
     </ol>
-    {p.interpretation?<div className="processing-review-summary" aria-label={t('Source understanding')}>
+    {p.interpretation?<div className="processing-review-summary" role="group" aria-label={t('Source understanding')}>
       <div><Text strong>{t('{0} / {1} source sections and images verified',
         p.interpretation.schemaVersion===3?p.interpretation.stages.interpretation.verified:p.interpretation.units.complete,
         p.interpretation.schemaVersion===3?p.interpretation.stages.interpretation.required:p.interpretation.units.total)}</Text>
@@ -92,7 +92,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} awaiting resolution',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
         <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',p.interpretation.readyFeatures)}</Text>
         {p.interpretation.referenceImages>0?<Text type="secondary" className="source-progress-line">{t('{0} topo images retained as references; detailed lines not mapped',p.interpretation.referenceImages)}</Text>:null}
-        {p.interpretation.throughput?<div aria-label={t('Processing rate')} className="processing-throughput">
+        {p.interpretation.throughput?<div role="group" aria-label={t('Processing rate')} className="processing-throughput">
           {p.interpretation.throughput.windows.map(window=><Text key={window.minutes} className="source-progress-line">
             {t('Net pages in last {0} min: {1} extracted · {2} AI verified',window.minutes,window.extraction.net,window.verification.net)}
             {window.verification.reopened?` · ${t('{0} pages reopened',window.verification.reopened)}`:''}
@@ -103,7 +103,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
           </Text>:null}
         </div>:null}
       </div></div>:null}
-    {p.website?<div className="guidebook-editions" aria-label={t('Guidebook editions')}>
+    {p.website?<div className="guidebook-editions" role="group" aria-label={t('Guidebook editions')}>
       <Text type="secondary">{t('{0} website documents captured',p.capture.pages??0)}</Text>
       {p.website.editions.map(edition=><div key={edition.language}><Text strong>{edition.language==='pt'?'Português':edition.language==='en'?'English':edition.language.toUpperCase()}</Text>
         <Text>{edition.constructed?t('{0} / {1} guidebook pages ready',edition.readyPages,edition.pages??'…'):t('Building and checking the guidebook')}</Text></div>)}
