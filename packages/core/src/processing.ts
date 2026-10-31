@@ -170,6 +170,8 @@ export const InterpretationTopoFeatureSchema=z.object({id:z.string().uuid(),key:
   citation:FactCitationSchema}).strict();
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
   factVisibility:z.enum(['PRIVATE','MEMBERS','PUBLIC']).optional(),
+  // A summary omits highlight locations; the reviewed page loads them as FactEvidenceDetail.
+  scope:z.literal('summary').optional(),
   interpretation:z.object({progress:InterpretationProgressSchema,features:z.array(InterpretationTopoFeatureSchema)}).strict().optional(),
   guidebook:ReviewDocumentSchema.optional(),
   runId:z.string().uuid().nullable(),displayName:z.string(),status:z.enum(['ready_for_review','processing','approved']),
@@ -191,6 +193,9 @@ export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId
   versions:z.array(z.object({documentId:z.string().uuid(),capturedAt:z.string().datetime({offset:true}),current:z.boolean(),
     approvedFacts:z.number().int()}).strict()),
   deliveries:z.array(z.object({id:z.string().uuid(),state:z.string(),errorCode:z.string().nullable(),receipt:z.unknown().nullable()}).strict())}).strict();
+export const FactEvidenceDetailSchema=z.object({subjects:z.array(z.object({key:z.string(),
+  facts:z.array(ReviewFactSchema.pick({key:true,citation:true,supportingCitations:true,sourceLocations:true}).strict())}).strict())}).strict();
+export type FactEvidenceDetail=z.infer<typeof FactEvidenceDetailSchema>;
 export const FactDecisionInputSchema=z.object({requestId:z.string().uuid(),runId:z.string().uuid(),
   feedback:z.object({prompt:z.string().max(4000).default(''),reviewRevision:z.string().min(1),
     mentions:z.array(z.string().regex(/^@[1-9][0-9]*[a-z]*$/u)).max(500).default([])}).strict().optional(),

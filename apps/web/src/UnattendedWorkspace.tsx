@@ -19,6 +19,7 @@ import {SourceProcessing,ProcessingHistoryDrawer} from './SourceProcessing.js';
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,secondaryFacts} from './reviewCounts.js';
+import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
 
 const {Title,Text,Paragraph}=Typography;
 export const sourceStatus={ready_for_review:'Ready for review',processing:'Processing',approved:'Approved'} as const;
@@ -159,7 +160,8 @@ function FactValueEditor({value,onChange,label}:{value:unknown;onChange:(value:u
 export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sourceId:string;initialDocumentId?:string|undefined;access:WorkspaceAccess;onBack:()=>void}){
   useWorkspacePreferences();
   const {message}=App.useApp();
-  const [data,setData]=useState<FactWorkspace>(),[error,setError]=useState<string>(),[version,setVersion]=useState<string|undefined>(initialDocumentId);
+  const [summary,setSummary]=useState<FactWorkspace>(),[error,setError]=useState<string>(),[version,setVersion]=useState<string|undefined>(initialDocumentId);
+  const [evidence,setEvidence]=useState<EvidenceCache>(emptyEvidence()),evidenceRef=useRef(evidence);evidenceRef.current=evidence;
   const [edition,setEdition]=useState(getPreferences().language),[contentsOpen,setContentsOpen]=useState(false);
   const [capturedOpen,setCapturedOpen]=useState(false),[sourceDetailsOpen,setSourceDetailsOpen]=useState(false),[filtersOpen,setFiltersOpen]=useState(false),[information,setInformation]=useState('all');
   const [section,setSection]=useState('all'),[q,setQ]=useState(''),[needsReview,setNeedsReview]=useState(!initialDocumentId),[selected,setSelected]=useState<Key[]>([]);
@@ -182,19 +184,39 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const frozen=useRef(false);frozen.current=Boolean(reject);
   const generation=useRef(0);
   const load=useCallback(async()=>{if(frozen.current)return;const attempt=++generation.current;
-    try{const next=await ingestApi.sourceFacts(sourceId,version,edition);if(attempt===generation.current&&!frozen.current){setData(next);setError(undefined);
+    try{const next=await ingestApi.sourceFacts(sourceId,version,edition);if(attempt===generation.current&&!frozen.current){setSummary(next);setError(undefined);
       setActive(current=>next.subjects.some(subject=>subject.facts.some(fact=>fact.key===current))?current:
         undefined);
       setSelected(current=>current.filter(key=>next.subjects.some(subject=>subject.facts.some(fact=>fact.key===key&&fact.ready&&['pending','corrected'].includes(fact.decision)))));}}
     catch(error){if(attempt===generation.current)setError(errorText(error));}
   },[sourceId,version,edition]);
-  useEffect(()=>{void load();const timer=setInterval(()=>{if(document.visibilityState==='visible'&&!busy)void load();},15000);
-    return()=>{clearInterval(timer);generation.current++;};},[load,busy]);
+  useEffect(()=>{let timer:ReturnType<typeof setTimeout>|undefined,stopped=false;
+    // A large source's summary takes seconds; never queue the next refresh before it can finish.
+    const refresh=async(initial:boolean)=>{const started=performance.now();
+      if(initial||(document.visibilityState==='visible'&&!busy))await load();
+      if(!stopped)timer=setTimeout(()=>void refresh(false),pollDelay(performance.now()-started));};
+    void refresh(true);
+    return()=>{stopped=true;clearTimeout(timer);generation.current++;};},[load,busy]);
+  // Evidence belongs to one fact revision of one edition; a changed revision reloads it.
+  const evidenceKey=summary?`${summary.runId}:${summary.reviewRevision??''}:${edition}`:'';
+  const data=useMemo(()=>summary&&(evidence.key===evidenceKey?withEvidence(summary,evidence):summary),[summary,evidence,evidenceKey]);
   const historical=Boolean(version&&data?.versions.some(item=>item.documentId===version&&!item.current));
   const reviewable=(fact:ReviewFact)=>needsFactReview(fact)&&!historical;
   const groups=useMemo(()=>data?reviewPageGroups(data):[],[data]);
   const group=groups.find(item=>item.key===pageKey)??groups[0];
   const groupIndex=groups.findIndex(item=>item.key===group?.key);
+  const pageSubjectKeys=group?.subjects.map(subject=>subject.key)??[];
+  const missingEvidence=summary?.scope==='summary'?pageSubjectKeys.filter(key=>evidence.key!==evidenceKey||!evidence.subjects.has(key)):[];
+  useEffect(()=>{
+    if(!summary||!missingEvidence.length)return;
+    let cancelled=false;
+    void Promise.all(evidenceChunks(missingEvidence).map(keys=>ingestApi.sourceFactEvidence(sourceId,keys,version,edition).then(detail=>({detail,keys}))))
+      .then(results=>{if(cancelled)return;
+        const current=evidenceRef.current.key===evidenceKey?evidenceRef.current:emptyEvidence(evidenceKey);
+        setEvidence(results.reduce((cache,{detail,keys})=>addEvidence(cache,detail,keys),current));})
+      .catch(error=>{if(!cancelled)setError(errorText(error));});
+    return()=>{cancelled=true;};
+  },[evidenceKey,group?.key,missingEvidence.length]);
   useEffect(()=>{const list=factList.current,evidence=layout.current?.querySelector<HTMLElement>('.review-evidence');
     if(narrow||!list||!evidence)return;
     let firstFrame=0,secondFrame=0;
@@ -239,7 +261,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     if(!reject)return;setBusy(true);
     try{const next=await ingestApi.sourceFacts(sourceId,version,edition);
       const updated=refreshFeedbackDraft(reject.workspace,next,prompt,reject.keys.map(String));
-      setData(next);setSelected(updated.keys);setReject({workspace:next,keys:updated.keys});setPrompt(updated.prompt);setStaleDraft(false);
+      setSummary(next);setSelected(updated.keys);setReject({workspace:next,keys:updated.keys});setPrompt(updated.prompt);setStaleDraft(false);
       setError(t('References refreshed. Changed facts were deselected; check the remaining selection before submitting.'));
     }catch(error){setError(errorText(error));}finally{setBusy(false);}
   };
@@ -275,7 +297,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t('{0} facts selected',selected.length)}</Text>
     <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>{if(data){frozen.current=true;generation.current++;setReject({workspace:data,keys:[...selected]});setPrompt('');setMentionSearch('');setError(undefined);setStaleDraft(false);}}}>{t('Reject selected')}</Button>
     <Button type="primary" icon={<Check size={16}/>} loading={busy} disabled={!access.submit||!selected.length||selected.length>500} onClick={()=>void decide('approved')}>{t('Approve and submit')}</Button></div>:null;
-  const evidence=data?<FactSourceEvidence workspace={data} pageIds={group?.pageIds??[]} subject={activeSubject} fact={activeFact} memory={evidenceMemory.current} compact={narrow}
+  const evidencePane=data?<FactSourceEvidence workspace={data} pageIds={group?.pageIds??[]} subject={activeSubject} fact={activeFact} memory={evidenceMemory.current} compact={narrow} locating={missingEvidence.length>0}
     {...(!evidenceOpen?{onExpand:()=>setEvidenceOpen(true)}:{})}/>:null;
   const sourceCounts=reviewCounts(data?.subjects??[]),pageCounts=reviewCounts(group?.subjects??[]),shownCounts=reviewCounts(visible);
   const factCountLabel=(count:number)=>t(count===1?'1 fact':'{0} facts',count),subjectCountLabel=(count:number)=>t(count===1?'1 subject':'{0} subjects',count);
@@ -379,7 +401,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {!narrow?<><div className="review-divider" role="separator" aria-label={t('Resize review panes')} aria-orientation="vertical" aria-valuemin={30} aria-valuemax={55} aria-valuenow={factWidth} tabIndex={0}
         onKeyDown={event=>{if(['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();setFactWidth(value=>Math.max(30,Math.min(55,value+(event.key==='ArrowLeft'?-2:2))));}}}
         onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);}}
-        onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)&&layout.current){const rect=layout.current.getBoundingClientRect();setFactWidth(Math.max(30,Math.min(55,(event.clientX-rect.left)/rect.width*100)));}}}/>{!evidenceOpen?evidence:<div/>}</>:null}
+        onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)&&layout.current){const rect=layout.current.getBoundingClientRect();setFactWidth(Math.max(30,Math.min(55,(event.clientX-rect.left)/rect.width*100)));}}}/>{!evidenceOpen?evidencePane:<div/>}</>:null}
     </div>
     <Drawer rootClassName="review-filters-drawer" title={t('Filters')} placement="bottom" height="auto" open={narrow&&filtersOpen} onClose={()=>setFiltersOpen(false)}
       footer={<Button type="primary" block onClick={()=>setFiltersOpen(false)}>{t('Done')}</Button>}>
@@ -387,7 +409,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     </Drawer>
     <Drawer rootClassName="focused-source" placement="bottom" height="100dvh" open={evidenceOpen} onClose={()=>setEvidenceOpen(false)} destroyOnClose
       title={<span className="focused-source-title">{data?.displayName}</span>} closeIcon={<ArrowLeft size={20}/>}>
-      {pageNavigation}{evidence}
+      {pageNavigation}{evidencePane}
       <section className={`focused-fact-panel ${detailOpen?'expanded':''}`} aria-label={t('Selected fact')}>
         <div className="focused-fact-heading"><div><strong>{activeSubject?`${activeSubject.rowNumber} · ${subjectTitle(activeSubject)}`:t('Choose a fact from the list')}</strong>
           {compactFact?<div className="focused-fact-preview">{`${activeSubject?.rowNumber}${data?.columns?.find(c=>c.field===compactFact.field)?.letter??''} · ${t(factFieldLabel(compactFact))}: ${valueText(compactFact.value)}`}</div>:null}</div>
