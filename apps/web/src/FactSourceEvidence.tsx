@@ -50,7 +50,8 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const selectedFacts=fact?[fact]:subject?.facts??[];
   // A highlight can continue onto another page; every page it marks stays reachable.
   const selectedIds=selectedFacts.length?new Set([pageIds[0],...selectedFacts.flatMap(item=>[item.citation.pageId,
-    ...item.supportingCitations?.map(c=>c.pageId)??[],...item.sourceLocations?.filter(l=>l.boxes.length).map(l=>l.pageId)??[]])]):null;
+    ...item.supportingCitations?.map(c=>c.pageId)??[],...item.sourceLocations?.filter(l=>l.boxes.length).map(l=>l.pageId)??[]])]):
+    workspace.scope==='summary'?new Set(pageIds.slice(0,1)):null;
   const currentPages=workspace.pages.filter(page=>pageIds.includes(page.id)&&(!selectedIds||selectedIds.has(page.id))).sort((a,b)=>
     Number(b.id===pageIds[0])-Number(a.id===pageIds[0])||(a.reviewOrder??a.pageNumber)-(b.reviewOrder??b.pageNumber));
   const pages=currentPages.length?currentPages:[...new Map((subject?.facts??[]).map(item=>[item.citation.pageId,{
