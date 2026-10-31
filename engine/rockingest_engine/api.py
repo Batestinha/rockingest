@@ -143,7 +143,7 @@ def facts(source_id: UUID, documentId: UUID | None = None, language: str | None 
     with connect() as db:
         result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook,
                                  interpretation=False if detail is not None else 'v3' if interpretation=='v3' else interpretation=='v2',
-                                 summary=scope in ('summary', 'summary-v2'), detail=detail)
+                                 summary=scope in ('summary', 'summary-v2'), detail=detail, compact=scope == 'summary-v2')
         if result is None:
             intake.fail('source_not_found', 404)
     # Serialized directly: FastAPI's encoder copies the whole workspace first.

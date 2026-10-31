@@ -60,6 +60,17 @@ class ReviewPayloadTests(unittest.TestCase):
         self.assertNotIn('evidencePageIds', fact)
         self.assertNotIn('deliverySummary', fact)
 
+    def test_hierarchy_order_keeps_ancestors_and_natural_reading_order(self):
+        from collections import OrderedDict
+        def row(key, name, parent=None):
+            return {'key': key, 'name': name, 'parentKey': parent, 'facts': [
+                {'field': 'name', 'citation': {**citation(), 'sourceText': name, 'locator': {}}}]}
+        rows = OrderedDict((r['key'], r) for r in [row('c2', 'Route 2', 'area'), row('area', 'Area'), row('c1', 'Route 1', 'area')])
+        pages = {'p': {'number': 1, 'text': 'Area Route 1 Route 2', 'geometry': None}}
+        self.assertEqual([r['key'] for r in views.document_subject_order(rows, {}, pages)], ['area', 'c1', 'c2'])
+        rows['area']['parentKey'] = 'c2'  # malformed old cycles still terminate
+        self.assertEqual(len(views.document_subject_order(rows, {}, pages)), 3)
+
     def test_direct_serialization_matches_the_framework_encoding(self):
         self.assertEqual(api.json_default(datetime(2026, 10, 31, 2, 0, tzinfo=timezone.utc)), '2026-10-31T02:00:00+00:00')
         self.assertEqual(api.json_default(Decimal('3')), 3)

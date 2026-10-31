@@ -229,6 +229,7 @@ def document_subject_order(subjects, entities, pages):
     import re
 
     normalized_pages = {}
+    positions = {}
 
     def page_texts(page):
         if id(page) not in normalized_pages:
@@ -237,6 +238,8 @@ def document_subject_order(subjects, entities, pages):
         return normalized_pages[id(page)]
 
     def position(subject):
+        if subject['key'] in positions:
+            return positions[subject['key']]
         entity = entities.get(subject['key'], {})
         citations = [entity['citation']] if entity.get('citation') else []
         citations += [f['citation'] for f in subject['facts'] if f['field'] in ('name', 'source_label', 'parent') or
@@ -268,7 +271,8 @@ def document_subject_order(subjects, entities, pages):
         label = subject.get('sourceLabel') or subject['name']
         natural = tuple((0, int(part)) if part.isdigit() else (1, normalize(part))
                         for part in re.split(r'(\d+)', label))
-        return (*anchor, natural, subject['key'])
+        positions[subject['key']] = (*anchor, natural, subject['key'])
+        return positions[subject['key']]
 
     children = {}
     for subject in subjects.values():
@@ -305,7 +309,7 @@ def review_citation_display(citation, keys=REVIEW_LOCATOR_KEYS + ('region',)):
 
 
 def workspace(db, source_id, version_id=None, *, language=None, guidebook=False, interpretation=False,
-              summary=False, detail=None):
+              summary=False, detail=None, compact=False):
     """A source's review workspace.
 
     summary: every subject and fact without highlight locations, for paging,
@@ -328,6 +332,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     if summary and not db.execute('''SELECT EXISTS(SELECT 1 FROM facts f JOIN entities e ON e.key=f.subject_key
             WHERE f.version_id=%s AND NOT f.superseded) AS hierarchical''', (version['id'],)).fetchone()['hierarchical']:
         summary = False
+    compact = compact and summary
     facts = fact_rows(db, version['id'], summary=summary, subject_keys=keys)
     review_revision = digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in facts])
     book=guidebook_projection(db,version['id'],language) if guidebook and version.get('web_recipe') else None
@@ -341,13 +346,16 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         facts=[f for f in facts if str(f['page_id']) in book_pages or any(c['pageId'] in book_pages for c in support.get(str(f['id']),[]))]
     location_contexts = {} if summary else publication_contexts(db, facts)
     entities = {row['key']: row for row in db.execute(f'SELECT key,parent_key,kind,name,source_label,{citation_sql("citation", summary)} AS citation FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
-    source_bindings={row['entity_key']:str(row['source_subject_id']) for row in db.execute('''SELECT b.* FROM source_entity_bindings b
+    source_bindings={} if detail is not None else {row['entity_key']:str(row['source_subject_id']) for row in db.execute('''SELECT b.* FROM source_entity_bindings b
         JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s''',(version['id'],)).fetchall()}
-    # Only the identity keys are shown; whole payloads were 127 MB for Cabo.
-    delivery_revisions={str(row['fact_id']):row['payload'] for row in db.execute('''SELECT r.fact_id,jsonb_build_object(
+    # Evidence detail never displays delivery metadata. Compact review uses
+    # only revision and visibility; avoid repeatedly decoding whole payloads.
+    delivery_columns = "'revision',r.revision,'visibility',r.payload->'visibility'" if compact else """
         'revisionId',r.payload->'revisionId','revision',r.payload->'revision','previousRevisionId',r.payload->'previousRevisionId',
-        'sourceSubjectId',r.payload->'sourceSubjectId','observationId',r.payload->'observationId','visibility',r.payload->'visibility') AS payload
-        FROM source_fact_revisions r JOIN facts f ON f.delivery_revision_id=r.id WHERE f.version_id=%s''',(version['id'],)).fetchall()}
+        'sourceSubjectId',r.payload->'sourceSubjectId','observationId',r.payload->'observationId','visibility',r.payload->'visibility'"""
+    delivery_revisions={} if detail is not None else {str(row['fact_id']):row['payload'] for row in db.execute(f'''SELECT r.fact_id,
+        jsonb_build_object({delivery_columns}) AS payload FROM source_fact_revisions r JOIN facts f ON f.delivery_revision_id=r.id
+        WHERE f.version_id=%s AND NOT f.superseded''',(version['id'],)).fetchall()}
     cited_ids = {str(fact['page_id']) for fact in facts}
     cited_ids.update(c['pageId'] for fact in facts for c in fact['citation']['locator'].get('contextCitations', []))
     cited_ids.update(c['pageId'] for fact in facts for c in support.get(str(fact['id']),[]))
@@ -429,8 +437,10 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         if subject['key'] in source_bindings:subject['sourceSubjectId']=source_bindings[subject['key']]
         for fact in subject['facts']:
             revision=delivery_revisions.get(fact['key'])
-            if revision:fact['delivery']={'schemaVersion':2,**{key:revision[key] for key in (
-                'revisionId','revision','previousRevisionId','sourceSubjectId','observationId','visibility')}}
+            if revision:
+                if compact:fact['deliverySummary']=revision
+                else:fact['delivery']={'schemaVersion':2,**{key:revision[key] for key in (
+                    'revisionId','revision','previousRevisionId','sourceSubjectId','observationId','visibility')}}
     fields = sorted({row['field'] for row in facts})
     preferred = ['name', 'source_label', 'parent', 'subject_relation', 'grade', 'description', 'height', 'spatial_observation', 'climbing_discipline', 'latitude', 'longitude', 'access', 'hazard']
     fields = ['$subject', *[field for field in preferred if field in fields], *[field for field in fields if field not in preferred]]
