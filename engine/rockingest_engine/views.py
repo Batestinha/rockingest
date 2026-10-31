@@ -460,7 +460,10 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
             origin=by_id[locations[0]['citation']['pageId']]
             subject['groupKey'] = str(origin['container_page_id'] or origin['id'])
             group = groups.get(subject['groupKey'])
-            if group is None:continue
+            # A constructed guidebook page is exactly one page: facts reach it through
+            # reviewPageIds, so cited pages must not widen it (Cabo's "welcome"
+            # once listed 648 subjects while 5 facts cite it).
+            if group is None or book:continue
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     from .interpretation_views import workspace as interpretation_workspace
     understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2) if interpretation and not summary else None
