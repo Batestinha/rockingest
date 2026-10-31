@@ -426,3 +426,12 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .review-controls .review-count-explanation{display:none}
 .review-navigation-bar{flex-wrap:wrap}
 .review-navigation-bar .source-page-navigation{flex:1;min-width:0}
+/* Review clarity (2026-10-31): visibility beside the approval action, the rejected-fact summary and the review-only toggle. */
+.review-visibility{display:inline-flex;align-items:center;gap:6px}.review-visibility-select{min-width:120px}
+.rejected-fact-list{margin:0 0 12px;padding-left:18px;max-height:180px;overflow:auto;font-size:13px}.rejected-fact-list li{margin:2px 0;overflow-wrap:anywhere}
+.review-page-actions .needs-review-toggle{align-self:center;font-size:12px;margin-inline-end:4px}
+.review-list-content>.source-context{margin-bottom:12px}
+@media(max-width:600px){.review-visibility-select{flex:1}}
+.adaptive-row-heading .adaptive-row-title .row-number{align-self:center}
+.review-actions>.review-visibility{order:1;flex-basis:100%}
+@media(max-width:600px){.review-navigation-bar .source-page-navigation{flex:1 1 100%}.review-navigation-bar .source-page-navigation .ant-select{flex:1;min-width:0}}

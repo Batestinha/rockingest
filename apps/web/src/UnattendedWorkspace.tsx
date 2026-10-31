@@ -22,10 +22,10 @@ import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,rev
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
 
 const {Title,Text,Paragraph}=Typography;
-export const sourceStatus={ready_for_review:'Ready for review',processing:'Processing',approved:'Approved'} as const;
+export const sourceStatus={ready_for_review:'Ready for review',processing:'Processing',approved:'Nothing to review'} as const;
 export const sourceStatusCopy={ready_for_review:'Extracted facts need a human decision.',
   processing:'Capture, extraction, verification or recovery is underway.',
-  approved:'No new facts await review. For a URL, monitoring continues and the row shows its next scheduled check.'} as const;
+  approved:'Every extracted fact has a decision. Websites are still checked for changes on their schedule.'} as const;
 const errorText=(error:unknown)=>error instanceof Error?error.message:t('The request could not be completed.');
 const date=(value:string|null)=>value?new Date(value).toLocaleString(getPreferences().language === 'pt' ? 'pt-PT' : 'en-GB'):'';
 type Overview=z.infer<typeof SourceOverviewV2Schema>;
@@ -113,13 +113,13 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     <Input className="source-search" aria-label={t("Search sources")} prefix={<Search size={17}/>} placeholder={t("Search sources")} value={q} onChange={event=>{setQ(event.target.value);setOffset(0);}} allowClear/>
     {error?<Alert type="error" message={error}/>:null}
     {data&&totals?<div className="source-overview-progress" role="group" aria-label={t('Progress for sources shown')}>
-      <Text>{t('{0} sources + {1} linked files shown',families.length,data.items.length-families.length)}</Text>
+      <Text>{data.items.length>families.length?t('{0} sources + {1} linked files shown',families.length,data.items.length-families.length):t(families.length===1?'1 source shown':'{0} sources shown',families.length)}</Text>
       <Text strong>{t('{0} individual facts ready for review',totals.ready)}</Text>
       {totals.defects?<Text type="danger">{t('{0} sources with processing failures',totals.defects)}</Text>:null}
       {totals.external?<Text type="warning">{t('{0} sources with external blockers',totals.external)}</Text>:null}
       <Collapse ghost className="overview-diagnostics" items={[{key:'status',label:t('Processing status'),children:<Space direction="vertical" className="full-width">
         {!archiveWorkspace?<WorkingNow/>:null}
-        <Text>{t('{0} awaiting verification',totals.waiting)}</Text>
+        <Text>{t('{0} facts awaiting verification',totals.waiting)}</Text>
         <Text>{t(data.host.state==='paused'?'Processing paused':data.host.state==='busy'?'Processing active':data.host.state==='idle'?'No active processing':'Work pending · no active processing')}</Text>
         <Text type="secondary">{t('Updated: {0}',date(data.observedAt))}</Text>
       </Space>}]}/>
@@ -129,14 +129,14 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     {data&&(['ready_for_review','processing','approved'] as const).map(status=>{
       const selected=families.filter(family=>family.status===status),rows=selected.flatMap(family=>family.rows);
       return rows.length?<section key={status} className="source-section">
-        <Title level={2}>{t(status==='approved'?'Automated work complete':sourceStatus[status])} <Text type="secondary">{t('{0} sources + {1} linked files',selected.length,rows.length-selected.length)}</Text></Title>
-        <Paragraph type="secondary">{t(status==='approved'?'All automated stages are complete. Human review decisions are shown separately.':sourceStatusCopy[status])}</Paragraph>
+        <Title level={2}>{t(sourceStatus[status])} <Text type="secondary">{rows.length>selected.length?t('{0} sources + {1} linked files',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text></Title>
+        <Paragraph type="secondary">{t(sourceStatusCopy[status])}</Paragraph>
         <div className="processing-source-list">{rows.map(row=><article className={`processing-source-card${row.parentSourceId?' source-child':''}`} key={row.sourceId} aria-label={row.displayName}>
           <header className="processing-source-heading"><div>{name(row)}
-            <Tag color={row.progress.automatedComplete?'green':'blue'}>{t(row.progress.automatedComplete?'Automated work complete':'Ingestion in progress')}</Tag></div><Space wrap>{open(row)}
+            {status!=='processing'&&!row.progress.automatedComplete?<Tag color="blue">{t('Still processing')}</Tag>:null}</div><Space wrap>{open(row)}
               {access.operate?<SourceRemoval sourceId={row.sourceId} name={row.displayName} onRemoved={async()=>{if(data.items.length===1&&offset)setOffset(Math.max(0,offset-30));else await load();}}/>:null}</Space></header>
           <Space wrap className="source-readiness"><Text strong>{t('{0} individual facts ready for review',row.progress.facts.ready)}</Text>
-            <Text type="secondary">{t('{0} awaiting verification',row.progress.facts.awaitingVerification)}</Text>
+            {row.progress.facts.awaitingVerification?<Text type="secondary">{t('{0} facts awaiting verification',row.progress.facts.awaitingVerification)}</Text>:null}
             {row.progress.issues.length?<Tag color="gold">{t('{0} processing issues',row.progress.issues.reduce((sum,issue)=>sum+issue.count,0))}</Tag>:null}</Space>
           <Collapse ghost className="source-diagnostics" items={[{key:'processing',label:t('Processing details'),children:
             <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>}]}/>
@@ -250,6 +250,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     ...(reject.workspace.columns??[]).filter(column=>column.field==='$subject'||subject.facts.some(fact=>fact.field===column.field))
       .map(column=>({value:`${subject.rowNumber}${column.letter}`,label:`@${subject.rowNumber}${column.letter} · ${subjectTitle(subject)} · ${column.field==='$subject'?t('Subject'):column.label??fieldLabel(column.field)}`}))
   ]).filter(option=>option.label.toLowerCase().includes(mentionSearch.toLowerCase())).slice(0,30):[];
+  const rejectedFacts=reject?reject.workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>reject.keys.includes(fact.key)).map(fact=>({subject,fact}))):[];
   const invalidMentions=reject?promptMentions(prompt).filter(token=>!factReference(reject.workspace,token)):[];
   const groupLabel=(item:typeof groups[number])=>item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
     item.pageNumbers.length?t('Page {0} of {1}',item.pageNumbers[0],groups.length):t('Historical or unlocated evidence'));
@@ -266,8 +267,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
         ...(decision==='rejected'?{feedback:{prompt,reviewRevision:workspace.reviewRevision!,mentions:promptMentions(prompt)}}:{}),
         decisions:chosen.map(({subject,fact})=>({subjectKey:subject.key,field:fact.field,factSha256:fact.factSha256,
           evidenceSha256:fact.citation.evidenceSha256,decision,note:'',...(decision==='corrected'?{value}:{})}))});
-      setSelected([]);setEdit(undefined);setReject(undefined);setPrompt('');frozen.current=false;await load();
-      void message.success(decision==='approved'?'Approved. Delivery to RockDB continues in the background.':decision==='corrected'?'Correction saved. Rockingest is verifying it.':t('Facts rejected. Rockingest is checking the source and preparing corrections.'));
+      const decided=new Set(chosen.map(({fact})=>fact.key));
+      setSelected(current=>current.filter(key=>!decided.has(String(key))));setEdit(undefined);setReject(undefined);setPrompt('');frozen.current=false;await load();
+      void message.success(t(decision==='approved'?'Approved. Delivery to RockDB continues in the background.':decision==='corrected'?'Correction saved. Rockingest is verifying it.':'Facts rejected. Rockingest is checking the source and preparing corrections.'));
     }catch(error){setError(errorText(error));if(decision==='rejected'&&error instanceof ApiError&&error.status===409)setStaleDraft(true);}finally{setBusy(false);}
   };
   const refreshDraft=async()=>{
@@ -279,6 +281,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     }catch(error){setError(errorText(error));}finally{setBusy(false);}
   };
   const correct=()=>{if(edit)void decide('corrected',edit,draft);};
+  const startReject=(keys:string[])=>{if(!data||!keys.length)return;frozen.current=true;generation.current++;setReject({workspace:data,keys});setPrompt('');setMentionSearch('');setError(undefined);setStaleDraft(false);};
   const focusRow=(subject:ReviewSubject,fact?:ReviewFact)=>{
     if(narrow&&!fact)fact=rowFields(subject).primary.find(f=>['description','access','history','grade'].includes(f.field))??subject.facts[0];
     const sameTarget=(!narrow||evidenceOpen)&&activeRow===subject.key&&active===fact?.key;
@@ -301,6 +304,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     requestAnimationFrame(()=>factList.current?.querySelector(`[data-row-number="${target.rowNumber}"]`)?.scrollIntoView({block:'nearest'}));
   };
   const rowProps=data?{workspace:data,selected,activeRow:activeSubject?.key,activeFact:active,busy,canReview:access.review&&!historical,reviewable,onSelect:toggle,onFocus:focusRow,onEdit:editFact,
+    canSubmit:access.submit,onApprove:(subject:ReviewSubject,fact:ReviewFact)=>void decide('approved',{subject,fact}),onReject:(_:ReviewSubject,fact:ReviewFact)=>startReject([fact.key]),
     onReference:openReference,
     expanded,onExpand:(key:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;})}:undefined;
   const pageNavigation=(focused=false)=><nav className="source-page-navigation" aria-label={t(focused?'Evidence source pages':'Source pages')}>
@@ -309,15 +313,24 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       options={groups.map(item=>({value:item.key,label:groupLabel(item)}))}/>
     <Button aria-label={t('Next page')} title={t('Next page')} icon={<ChevronRight size={18}/>} disabled={groupIndex>=groups.length-1||Boolean(reject)} onClick={()=>changePage(groups[groupIndex+1]!.key)}/>
   </nav>;
+  const changeVisibility=async(visibility:string)=>{setBusy(true);
+    try{await ingestApi.sourceFactVisibility(sourceId,visibility as 'PRIVATE'|'MEMBERS'|'PUBLIC');await load();
+      void message.success(t('Visibility for approved facts from this source: {0}.',t(fieldLabel(visibility.toLowerCase()))));}
+    catch(error){setError(errorText(error));}finally{setBusy(false);}};
+  const visibilitySelect=(className:string)=>data?.factVisibility?<Select className={className} aria-label={t('Visibility after approval')} value={data.factVisibility} disabled={!access.review||busy||historical||Boolean(reject)}
+    popupMatchSelectWidth={false} options={['PRIVATE','MEMBERS','PUBLIC'].map(value=>({value,label:t(fieldLabel(value.toLowerCase()))}))} onChange={value=>void changeVisibility(value)}/>:null;
   const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t('{0} facts selected',selected.length)}</Text>
-    <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>{if(data){frozen.current=true;generation.current++;setReject({workspace:data,keys:[...selected]});setPrompt('');setMentionSearch('');setError(undefined);setStaleDraft(false);}}}>{t('Reject selected')}</Button>
+    {data?.factVisibility?<span className="review-visibility"><Text type="secondary">{t('Visible to')}</Text>{visibilitySelect('review-visibility-select')}</span>:null}
+    <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>startReject(selected.map(String))}>{t('Reject selected')}</Button>
     <Button type="primary" icon={<Check size={16}/>} loading={busy} disabled={!access.submit||!selected.length||selected.length>500} onClick={()=>void decide('approved')}>{t('Approve and submit')}</Button></div>:null;
   const evidencePane=data?<FactSourceEvidence workspace={data} pageIds={group?.pageIds??[]} subject={activeSubject} fact={activeFact} memory={evidenceMemory.current} compact={narrow} locating={missingEvidence.length>0}
     {...(!evidenceOpen?{onExpand:()=>setEvidenceOpen(true)}:{})}/>:null;
   const sourceCounts=reviewCounts(data?.subjects??[]),pageCounts=reviewCounts(group?.subjects??[]),shownCounts=reviewCounts(visible);
-  const factCountLabel=(count:number)=>t(count===1?'1 fact':'{0} facts',count),subjectCountLabel=(count:number)=>t(count===1?'1 subject':'{0} subjects',count);
+  const factCountLabel=(count:number)=>t(count===1?'1 fact':'{0} facts',count);
   const collapsedCount=collapsedFactCount(windowSubjects,expanded),hasSecondary=windowSubjects.some(subject=>secondaryFacts(subject).length>0);
-  const selectable=visible.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key));
+  // Bulk selection covers only the subjects on screen, so nothing is approved unseen.
+  const selectable=windowSubjects.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key));
+  const activeFilters=Number(Boolean(q.trim()))+Number(section!=='all')+Number(information!=='all');
   const togglePageFields=()=>setExpanded(current=>{const next=new Set(current);for(const subject of windowSubjects){if(collapsedCount)next.add(subject.key);else next.delete(subject.key);}return next;});
   const pageInterpretation=pageInterpretationMessage(data?.pages.filter(page=>group?.pageIds.includes(page.id))??[]);
   const sourceContext=data?.context?.filter(item=>item.groupKey===group?.key)??[];
@@ -328,7 +341,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const filters=<div className="review-filters"><Input aria-label={t('Search facts')} prefix={<Search size={16}/>} placeholder={t('Search subjects and facts')} value={q} onChange={event=>setQ(event.target.value)}/>
     <Select aria-label={t('Source section')} value={section} onChange={setSection} options={[{value:'all',label:t('All sections')},...[...new Set(data?.subjects.map(subject=>subject.section)??[])].map(value=>({value,label:t(fieldLabel(value))}))]}/>
     <Select aria-label={t('Information type')} value={information} onChange={setInformation} options={[{value:'all',label:t('All information')},...informationOptions]}/>
-    <Checkbox checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Needs review')}</Checkbox></div>;
+    </div>;
   const documentPages=data?.guidebook?.document?.pages??[];
   const currentDocumentPage=documentPages.find(item=>item.id===group?.key);
   const contents=useMemo(()=>{
@@ -352,21 +365,21 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       <Paragraph>{t('Each subject row contains individual facts, such as a name, grade, access note or topo line.')}</Paragraph>
       {data?.factVisibility?<Space direction="vertical" className="full-width" style={{marginBottom:16}}>
         <Text strong>{t('Visibility after approval')}</Text>
-        <Select className="full-width" aria-label={t('Visibility after approval')} value={data.factVisibility} disabled={!access.review||busy||historical||Boolean(reject)}
-          options={['PRIVATE','MEMBERS','PUBLIC'].map(value=>({value,label:t(fieldLabel(value.toLowerCase()))}))}
-          onChange={async visibility=>{setBusy(true);try{await ingestApi.sourceFactVisibility(sourceId,visibility as 'PRIVATE'|'MEMBERS'|'PUBLIC');setSelected([]);await load();}catch(error){setError(errorText(error));}finally{setBusy(false);}}}/>
+        {visibilitySelect('full-width')}
         <Text type="secondary">{t('Applies to unapproved and future facts. Existing approvals keep their recorded visibility. Review and approve facts to deliver them to RockDB.')}</Text>
       </Space>:null}
       {data?.processing?<Paragraph>{t('Background processing: {0}. You can review ready facts.',t(data.activity))}</Paragraph>:null}
       {data?.versions.length?<Select className="review-version-select" disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{width:'100%',marginBottom:16}} onChange={value=>{setVersion(value);setPageKey(undefined);setActiveRow(undefined);setActive(undefined);setSelected([]);setSection('all');setInformation('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}
-        options={data.versions.map(item=>({value:item.documentId,label:`${date(item.capturedAt)}${item.current?' · Current':''}`}))}/>:null}
+        options={data.versions.map(item=>({value:item.documentId,label:`${date(item.capturedAt)}${item.current?` · ${t('Current')}`:''}`}))}/>:null}
       {!archiveWorkspace?<Button onClick={()=>{setSourceDetailsOpen(false);setCapturedOpen(true);}}>{t('Captured pages and PDF choices')}</Button>:null}
     </Drawer>
     {!archiveWorkspace?<>
-      <Drawer title="Captured content" open={capturedOpen} onClose={()=>setCapturedOpen(false)} width="min(960px, 100vw)" destroyOnClose>
+      <Drawer title={t('Captured content')} open={capturedOpen} onClose={()=>setCapturedOpen(false)} width="min(960px, 100vw)" destroyOnClose>
         <CapturedSource sourceId={sourceId} canChoose={access.operate}/>
       </Drawer></>:null}
-    <div className="page-heading review-heading"><div><Title level={1}>{data?.displayName??t("Source")}</Title><div className="review-status"><Text>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Text><Tag color={sourceCounts.readyFacts?'gold':data?.processing?'blue':'default'}>{t('{0} facts ready across {1} subjects',sourceCounts.readyFacts,sourceCounts.readySubjects)}</Tag>
+    <div className="page-heading review-heading"><div><Title level={1}>{data?.displayName??t("Source")}</Title><div className="review-status"><Text>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Text><Tag color={sourceCounts.readyFacts?'gold':data?.processing?'blue':'default'}>{t(sourceCounts.readyFacts===1?'1 fact to review in this source':'{0} facts to review in this source',sourceCounts.readyFacts)}</Tag>
+      {data&&data.versions.length>1?<Button type="link" size="small" className="review-version-link" onClick={()=>setSourceDetailsOpen(true)}>
+        {t(historical?'Previous version from {0}':'Current version from {0}',date(data.versions.find(item=>item.documentId===(version??data.documentId))?.capturedAt??null))}</Button>:null}
       {data?.processing?<Text className="background-review-status">{t('Still processing · facts are incomplete')}</Text>:null}</div>
       </div></div>
     {error?<Alert type="error" message={error}/>:null}
@@ -383,28 +396,28 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     </Drawer>
     {data?.nextCheckAt?<Paragraph type="secondary">{t("Next scheduled check:")}{" "}{date(data.nextCheckAt)}</Paragraph>:null}
     <div className="review-navigation-bar">{groups.length?pageNavigation():null}
-      <Button aria-expanded={filtersOpen} icon={<SlidersHorizontal size={17}/>} onClick={()=>setFiltersOpen(!filtersOpen)}>{t('Filters')}{q||section!=='all'||information!=='all'?' ·':''}</Button>
+      <Button aria-expanded={filtersOpen} icon={<SlidersHorizontal size={17}/>} onClick={()=>setFiltersOpen(!filtersOpen)}>{activeFilters?t('Filters ({0})',activeFilters):t('Filters')}</Button>
       {narrow?<Button onClick={()=>setEvidenceOpen(true)}>{t('View source')}</Button>:null}</div>
       <div className="review-list-summary"><div className="review-page-counts" aria-live="polite">
-        <Text>{t('This page: {0} in {1}',factCountLabel(pageCounts.facts),subjectCountLabel(pageCounts.subjects))}</Text>
-        {shownCounts.facts!==pageCounts.facts?<Text type="secondary">{t('After filters: {0} in {1}',factCountLabel(shownCounts.facts),subjectCountLabel(shownCounts.subjects))}</Text>:null}
-        {!pageCounts.readyFacts&&pageCounts.facts?<Text type="secondary">{t('No facts ready to review on this page')}</Text>:null}
+        <Text>{pageCounts.facts?t('This page: {0} to review of {1}',pageCounts.readyFacts,factCountLabel(pageCounts.facts)):t('This page has no extracted facts')}</Text>
+        {shownCounts.facts!==pageCounts.facts?<Text type="secondary">{t('Showing {0}',factCountLabel(shownCounts.facts))}</Text>:null}
       </div><div className="review-page-actions">
+      <Checkbox className="needs-review-toggle" checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Only facts needing review')}</Checkbox>
       {hasSecondary?<Button aria-expanded={!collapsedCount} onClick={togglePageFields}>{collapsedCount?t('Show all fields ({0} more)',collapsedCount):t('Collapse extra fields')}</Button>:null}
-      {access.review&&!historical?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...visible.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
-        {t('Select {0} facts',Math.min(500,selectable.length))}</Button>:null}</div>
+      {access.review&&!historical?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...windowSubjects.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
+        {t(Math.min(500,selectable.length)===1?'Select 1 shown fact':'Select {0} shown facts',Math.min(500,selectable.length))}</Button>:null}</div>
       </div>
     </header>
       <section className="review-grid" ref={factList} tabIndex={0} aria-label={t('Facts')}
         onScroll={event=>{if(!restoringFactScroll.current)desiredFactScroll.current=event.currentTarget.scrollTop;}}><div className="review-list-content">
-      {rowProps?<FactRows {...rowProps} subjects={renderedSubjects}/>:<Spin/>}
-      {pageInterpretation&&visible.length?<Alert type="info" showIcon message={t(pageInterpretation)}/>:null}
-      {data&&!visible.length?<Empty description={pageInterpretation?t(pageInterpretation):group?.subjects.length?t('No facts match these filters on this page.'):t('No extracted facts on this page.')}/>:null}
-      {sourceContext.length?<Collapse items={[{key:'source-context',label:t('Description and history'),children:<Space direction="vertical" className="full-width">
+      {sourceContext.length?<Collapse className="source-context" items={[{key:'source-context',label:t('Description and history'),children:<Space direction="vertical" className="full-width">
         {sourceContext.map(item=><article key={item.key}><Text strong>{item.heading}</Text> <Tag>{data?.pages.find(p=>p.id===item.citation.pageId)?.language?.toUpperCase()}</Tag>
           <Text type="secondary">{t('Page {0}',item.citation.pageNumber)} · {t(item.verified?'Verified context':'Context awaiting verification')}</Text>
           <Paragraph style={{whiteSpace:'pre-wrap'}} ellipsis={{rows:5,expandable:true,symbol:t('Read more')}}>{item.text}</Paragraph></article>)}
       </Space>}]} />:null}
+      {rowProps?<FactRows {...rowProps} subjects={renderedSubjects}/>:<Spin/>}
+      {pageInterpretation&&visible.length?<Alert type="info" showIcon message={t(pageInterpretation)}/>:null}
+      {data&&!visible.length?<Empty description={pageInterpretation?t(pageInterpretation):group?.subjects.length?t('No facts match these filters on this page.'):t('No extracted facts on this page.')}/>:null}
       {data?.deliveries.length?<Collapse ghost items={[{key:'delivery',label:t("Delivery to RockDB"),children:<Space direction="vertical">{data.deliveries.map(item=><div key={item.id}><Tag color={item.state==='delivered'?'green':item.state==='revoked'?'red':'blue'}>{item.state==='delivered'?t("Delivered"):item.state==='revoked'?t("Authorization revoked"):t("Delivery pending")}</Tag><Text type="secondary">{item.state==='waiting'?t("Rockingest will retry automatically."):''}</Text></div>)}</Space>}]} />:null}
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
@@ -427,7 +440,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {pageNavigation(true)}{evidencePane}
       <section className={`focused-fact-panel ${detailOpen?'expanded':''}`} aria-label={t('Selected fact')}>
         <div className="focused-fact-heading"><div><strong>{activeSubject?`${activeSubject.rowNumber} · ${subjectTitle(activeSubject)}`:t('Choose a fact from the list')}</strong>
-          {compactFact?<div className="focused-fact-preview">{`${activeSubject?.rowNumber}${data?.columns?.find(c=>c.field===compactFact.field)?.letter??''} · ${t(factFieldLabel(compactFact))}: ${valueText(compactFact.value)}`}</div>:null}</div>
+          {compactFact?<div className="focused-fact-preview">{`${t(factFieldLabel(compactFact))}: ${valueText(compactFact.value)}`}</div>:null}</div>
           {activeSubject?<div className="focused-fact-controls">{compactFact&&access.review&&!historical?<><Checkbox aria-label={t('Select displayed fact')} checked={selected.includes(compactFact.key)} disabled={busy||!reviewable(compactFact)} onChange={event=>toggle([compactFact.key],event.target.checked)}/><Button disabled={!reviewable(compactFact)} onClick={()=>editFact(activeSubject,compactFact)}>{t('Edit')}</Button></>:null}<Button onClick={()=>setDetailOpen(!detailOpen)} aria-expanded={detailOpen}>{t(detailOpen?'Hide details':'Fact details')}</Button></div>:null}</div>
         {detailOpen&&rowProps&&activeSubject?<div className="focused-fact-details"><FactRows {...rowProps} subjects={[activeSubject]} detail/></div>:null}
         <div className="focused-row-navigation"><Button disabled={activeIndex<=0} onClick={()=>{const item=factSequence[activeIndex-1]!;focusRow(item.subject,item.fact);}}>{t('Previous fact')}</Button>
@@ -435,10 +448,13 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           <Button disabled={!factSequence.length||activeIndex>=factSequence.length-1} onClick={()=>{const item=factSequence[activeIndex+1]!;focusRow(item.subject,item.fact);}}>{t('Next fact')}</Button></div>
       </section>{reviewActions}
     </Drawer>
-    <Modal wrapClassName="fact-review-modal-wrap" className="fact-review-dialog" zIndex={1300} open={Boolean(reject)} title={t('Reject selected facts')} onCancel={()=>{setReject(undefined);frozen.current=false;}} confirmLoading={busy}
+    <Modal wrapClassName="fact-review-modal-wrap" className="fact-review-dialog" zIndex={1300} open={Boolean(reject)} title={t('Reject facts')} onCancel={()=>{setReject(undefined);frozen.current=false;}} confirmLoading={busy}
       okText={t('Reject and repair')} onOk={()=>void decide('rejected')} okButtonProps={{disabled:staleDraft||!reject?.keys.length||invalidMentions.length>0||prompt.length>4000}}>
-      <Paragraph>{t('{0} facts selected',reject?.keys.length??0)}</Paragraph>
-      <Paragraph>{t('Instructions are optional. Mention a row with @1 or a cell with @2b. Mentions provide context; only selected facts are rejected.')}</Paragraph>
+      <Paragraph>{t(reject?.keys.length===1?'1 fact will be rejected:':'{0} facts will be rejected:',reject?.keys.length??0)}</Paragraph>
+      {rejectedFacts.length?<ul className="rejected-fact-list">{rejectedFacts.slice(0,8).map(({subject,fact})=><li key={fact.key}>
+        <Text code>@{subject.rowNumber}{reject?.workspace.columns?.find(c=>c.field===fact.field)?.letter??''}</Text> {subjectTitle(subject)} · {t(factFieldLabel(fact))}: <Text type="secondary">{valueText(fact.value).length>120?`${valueText(fact.value).slice(0,119)}…`:valueText(fact.value)}</Text></li>)}
+        {rejectedFacts.length>8?<li><Text type="secondary">{t('and {0} more',rejectedFacts.length-8)}</Text></li>:null}</ul>:null}
+      <Paragraph>{t('Instructions are optional. Type @ to mention a subject or one of its facts, such as the references above. Mentions add context; only the facts listed are rejected.')}</Paragraph>
       <Mentions aria-label={t('Rejection instructions (optional)')} rows={6} value={prompt} onChange={setPrompt} onSearch={setMentionSearch}
         options={mentionOptions} filterOption={false} placeholder={t('Optional instructions for Rockingest…')} maxLength={4000}/>
       {invalidMentions.length?<Alert type="error" message={t('Unknown references: {0}',invalidMentions.join(', '))}/>:null}
@@ -448,6 +464,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <Drawer rootClassName="fact-edit-drawer" zIndex={1300} open={Boolean(edit)} title={edit?t("Correct {0}", factFieldLabel(edit.fact)):t("Correct fact")} onClose={()=>setEdit(undefined)} width="min(440px, 100vw)"
       footer={<Button type="primary" loading={busy} onClick={correct}>{t("Save correction")}</Button>}>
       <Paragraph>{edit?.subject.name}</Paragraph><Paragraph type="secondary">{t("Saving a correction starts verification automatically. Approve it once the evidence is ready.")}</Paragraph>
+      <Paragraph type="secondary">{t("If you don't know the right value, close this and choose Reject instead. Rockingest then reads the source again.")}</Paragraph>
       <FactValueEditor label={t("Corrected value")} value={draft} onChange={setDraft}/>
       <Checkbox checked={draft===null} onChange={event=>setDraft(event.target.checked?null:edit?.fact.value??'')}>{t("Not stated in this source")}</Checkbox>
     </Drawer>
