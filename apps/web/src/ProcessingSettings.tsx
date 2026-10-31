@@ -7,7 +7,7 @@ import zaiMark from './assets/providers/zai.svg';
 import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {useWorkspacePreferences} from './use-workspace-preferences.js';
-import {Alert,App,Button,Card,Collapse,Descriptions,Drawer,Input,InputNumber,List,Select,Space,Switch,Tag,Typography,Tabs,Empty,Checkbox,Table} from 'antd';
+import {Alert,App,Button,Card,Collapse,Descriptions,Drawer,Input,InputNumber,List,Select,Space,Switch,Tag,Typography,Tabs,Grid,type TabsProps,Empty,Checkbox,Table} from 'antd';
 import {ArrowDown,ArrowUp,LogOut,Network,Plus,RefreshCw,Trash2,X} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {siAnthropic,siGooglegemini,siOpenai,siMeta,siMinimax,siMistralai} from 'simple-icons';
@@ -24,13 +24,21 @@ const errorText=(error:unknown)=>error instanceof Error?error.message:t('Setting
 const providers=Object.entries(PROVIDERS).map(([value,provider])=>({value:value as Provider,label:provider.name}));
 const providerLabel=(provider:string)=>providers.find(item=>item.value===provider)?.label??provider;
 
+function SettingsSections(props:TabsProps){
+  const screens=Grid.useBreakpoint();
+  if(screens.sm===false)return <><Select className="settings-section-select" aria-label={t('Settings section')} value={props.activeKey??null}
+    onChange={key=>props.onChange?.(key)} options={(props.items??[]).map(item=>({value:item.key,label:item.label}))}/>
+    {props.items?.find(item=>item.key===props.activeKey)?.children}</>;
+  return <Tabs {...props}/>;
+}
+
 function ProviderLogo({provider,size=20}:{provider:Provider;size?:number}){
   const icon=({openai:siOpenai,anthropic:siAnthropic,google:siGooglegemini,meta:siMeta,minimax:siMinimax,mistral:siMistralai} as Partial<Record<Provider,typeof siOpenai>>)[provider];
   const mark=({xai:xaiMark,deepseek:deepseekMark,qwen:qwenMark,kimi:kimiMark,cohere:cohereMark,zai:zaiMark} as Partial<Record<Provider,string>>)[provider];
   if(mark)return <span className="provider-logo" role="img" aria-label={providerLabel(provider)} style={{display:'inline-block',width:size,height:size,backgroundColor:'currentColor',maskImage:`url("${mark}")`,WebkitMaskImage:`url("${mark}")`,maskSize:'contain',maskRepeat:'no-repeat',maskPosition:'center'}}/>;
   if(!icon)return <span className="provider-logo compatible"><Network aria-hidden size={size}/></span>;
-  return <span className={`provider-logo ${provider}`} title={providerLabel(provider)} aria-label={providerLabel(provider)}>
-    <svg role="img" viewBox="0 0 24 24" width={size} height={size} fill="currentColor"><path d={icon.path}/></svg>
+  return <span className={`provider-logo ${provider}`} title={providerLabel(provider)} role="img" aria-label={providerLabel(provider)}>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width={size} height={size} fill="currentColor"><path d={icon.path}/></svg>
   </span>;
 }
 
@@ -183,7 +191,7 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
     {value.primary?[value.primary,...value.fallbacks].map((config,index)=><div className="task-configuration" key={index}>
       <Assignment label={`${t(taskLabels[role])} · ${index<primaryCount?t('Primary'):t('Fallback {0}',index-primaryCount+1)}`} value={config} connections={connections} busy={busy} onRefresh={onRefresh}
         onChange={next=>onChange(index?{...value,fallbacks:value.fallbacks.map((item,i)=>i===index-1?next:item)}:{...value,primary:next})}/>
-      <Space><Button size="small" disabled={busy||index===0} aria-label={t('Move configuration up')} icon={<ArrowUp size={14}/>} onClick={()=>move(index,-1)}/>
+      <Space wrap><Button size="small" disabled={busy||index===0} aria-label={t('Move configuration up')} icon={<ArrowUp size={14}/>} onClick={()=>move(index,-1)}/>
         <Button size="small" disabled={busy||index===value.fallbacks.length} aria-label={t('Move configuration down')} icon={<ArrowDown size={14}/>} onClick={()=>move(index,1)}/>
         {index===primaryCount?<Button size="small" disabled={busy} onClick={()=>onChange({...value,primaryCount:primaryCount+1})}>{t('Use as equal primary')}</Button>:null}
         {index>0&&index===primaryCount-1?<Button size="small" disabled={busy} onClick={()=>onChange({...value,primaryCount:primaryCount-1})}>{t('Use as fallback')}</Button>:null}
@@ -226,15 +234,15 @@ function ModelExplorer({settings,initialTask,onUpdated,previews}:{settings:Setti
         <Select aria-label={t('Filter account')} value={account} onChange={value=>{setAccount(value);setOffset(0);}} options={[{value:'all',label:t('All accounts')},...settings.connections.map(connection=>({value:connection.id,label:connectionLabel(connection)}))]}/>
         <Select aria-label={t('Filter task')} value={task} onChange={value=>{setTask(value);setOffset(0);}} options={[{value:'all',label:t('All tasks')},...Object.entries(taskLabels).map(([value,label])=>({value,label:t(label)}))]}/></div>
       <List pagination={{pageSize:12,hideOnSinglePage:true}} dataSource={filtered} locale={{emptyText:t('No models match these filters.')}} renderItem={item=><List.Item actions={[<Button key="details" onClick={()=>{setSelected(item);setReasoningSettings({});}}>{t('Model details')}</Button>]}>
-        <List.Item.Meta title={<Space wrap><ProviderLogo provider={item.connection.provider}/><Text strong>{item.model}</Text></Space>}
-          description={<><div>{connectionLabel(item.connection)}</div><Text type="secondary">{t(item.connection.capabilities.modelCatalog?.entries?.find(entry=>entry.model===item.model)?.suggested?'Suggested by provider documentation':'Discovered on this account')}</Text></>}/></List.Item>}/>
+        <Space direction="vertical"><Space wrap><ProviderLogo provider={item.connection.provider}/><Text strong>{item.model}</Text></Space>
+          <div>{connectionLabel(item.connection)}</div><Text type="secondary">{t(item.connection.capabilities.modelCatalog?.entries?.find(entry=>entry.model===item.model)?.suggested?'Suggested by provider documentation':'Discovered on this account')}</Text></Space></List.Item>}/>
     </Card>
     <Card title={t('Task results')}><Paragraph>{t('Completed requests are operational history. Only independent checks and attributable human decisions assess task quality. Unassessed and historical attempts remain pending; model agreement alone does not count as a pass.')}</Paragraph>
       {results?<><Text type="secondary">{t('As of {0}',new Date(results.asOf).toLocaleString())}</Text><Table size="small" rowKey="id" dataSource={results.items} scroll={{x:760}} pagination={{current:offset/30+1,pageSize:30,total:results.total,onChange:page=>setOffset((page-1)*30),showSizeChanger:false}}
         columns={[{title:t('Task'),dataIndex:'task',render:value=>t(taskLabels[value as TaskRole]??value)},{title:t('Configuration'),render:(_,row)=><><Text>{row.model}</Text><div>{row.reasoningSettings!==null?t(nativeSettingsLabel(row.reasoningSettings)):`${t('Historical settings')}: ${row.reasoningEffort}${row.reasoningBudget!==null?' · '+row.reasoningBudget:''}`} </div><Text type="secondary">{row.accountName}</Text></>},
           {title:t('Request'),dataIndex:'state',render:value=>t(value)},{title:t('Quality assessment'),render:(_,row)=>row.assessments.length?<Tag color={row.assessments.some(item=>item.verdict==='failed')?'red':'green'}>{t(row.assessments.some(item=>item.verdict==='failed')?'Failed check':'Passed check')}</Tag>:<Tag>{t('Pending assessment')}</Tag>},
           {title:t('When'),dataIndex:'createdAt',render:value=>new Date(value).toLocaleString()}]}
-        expandable={{expandedRowRender:row=><div><Text type="secondary">{t('Attempt {0}',row.id)}</Text><Paragraph>{t('Selection basis')}: {t(String(row.selection.basis??'Historical selection'))}</Paragraph>{row.assessments.map(item=><Paragraph key={item.sourceId}>{t(item.kind)} · {item.detail} · {item.sourceId}</Paragraph>)}{row.errorCode?<Text>{t(configurationError(row.errorCode))}</Text>:null}</div>}}/></>:<Empty/>}
+        expandable={{columnTitle:t('Details'),columnWidth:80,expandedRowRender:row=><div><Text type="secondary">{t('Attempt {0}',row.id)}</Text><Paragraph>{t('Selection basis')}: {t(String(row.selection.basis??'Historical selection'))}</Paragraph>{row.assessments.map(item=><Paragraph key={item.sourceId}>{t(item.kind)} · {item.detail} · {item.sourceId}</Paragraph>)}{row.errorCode?<Text>{t(configurationError(row.errorCode))}</Text>:null}</div>}}/></>:<Empty/>}
     </Card>
     {error?<Alert type="error" message={error}/>:null}
     <Drawer title={selected?.model??t('Model details')} width={560} open={Boolean(selected)} onClose={()=>setSelected(undefined)}>
@@ -276,9 +284,9 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
   const removeAccount=async(id:string)=>{if(!settings)return;await ingestApi.removeAgentConnection(id,settings.revision);setTaskDraft(current=>current?
     {value:routingAfterDisconnect(current.value,id),base:routingAfterDisconnect(current.base,id)}:current);await load();};
   const pause=()=>action(async()=>{if(!settings)return;const current=await ingestApi.automationControl();await ingestApi.changeAutomation({requestId:crypto.randomUUID(),expectedRevision:current.revision,action:settings.health.paused?'continue':'suspend'});});
-  return <div className="settings-page adaptive-settings"><div className="page-heading"><div><Title level={2}>{t('Settings')}</Title><Paragraph type="secondary">{t('Task configurations, connected accounts and evidence from actual work.')}</Paragraph></div></div>
+  return <div className="settings-page adaptive-settings"><div className="page-heading"><div><Title level={1}>{t('Settings')}</Title><Paragraph type="secondary">{t('Task configurations, connected accounts and evidence from actual work.')}</Paragraph></div></div>
     {error?<Alert closable onClose={()=>setError(undefined)} type="error" message={error}/>:null}
-    {settings&&routing&&source?<Tabs activeKey={tab} onChange={changeTab} items={[
+    {settings&&routing&&source?<SettingsSections activeKey={tab} onChange={changeTab} items={[
       {key:'tasks',label:<Space>{t('Tasks')}{taskDraft?<Tag color="gold">{t('Unsaved')}</Tag>:null}</Space>,children:<Space direction="vertical" className="full-width" size="large">
         <Card title={t('Task configurations')} extra={<Space>{taskDraft?<Button onClick={()=>setTaskDraft(undefined)}>{t('Discard draft')}</Button>:null}<Button type="primary" loading={busy} disabled={!taskDraft||taskConflict} onClick={()=>void saveTasks()}>{t('Save task configurations')}</Button></Space>}>
           <Paragraph>{t('Choose exact models and provider reasoning settings for each task. Fallbacks run in the order you set. Independent task results can exclude a poor configuration; they never introduce or reorder models.')}</Paragraph>
@@ -309,7 +317,7 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
             <Select aria-label={t('Default capture scope')} value={source.scope} options={[{value:'website',label:t('Same website')},{value:'section',label:t('This section')},{value:'page',label:t('This page')}]} onChange={scope=>setSourceDraft(current=>({base:current?.base??settings.sourceDefaults,value:{...source,scope}}))}/></Space>
         </Card>
         <Card title={t('Activity')}><Paragraph type="secondary">{t('Observed requests and token counts reported by providers. Provider limits are not estimated across different access methods.')}</Paragraph><Descriptions column={{xs:1,sm:2,md:3}} items={activityItems(settings.activity)}/></Card>
-        <Card title={t('System health')}><Descriptions column={{xs:1,sm:2}} items={[{key:'processing',label:t('Processing'),children:t(settings.health.paused?'Paused':'Active')},{key:'calls',label:t('Active agent calls'),children:settings.health.activeCalls},{key:'delivery',label:t('Pending deliveries'),children:settings.health.pendingDeliveries},
+        <Card title={t('System health')}><Descriptions column={{xs:1,sm:2}} items={[{key:'processing',label:t('Processing'),children:t(settings.health.paused?'Paused':'Enabled')},{key:'calls',label:t('Active agent calls'),children:settings.health.activeCalls},{key:'delivery',label:t('Pending deliveries'),children:settings.health.pendingDeliveries},
           {key:'backup',label:t('Latest backup'),children:settings.health.backupCompletedAt?new Date(settings.health.backupCompletedAt).toLocaleString(getPreferences().language==='pt'?'pt-PT':'en-GB'):t('No completed backup')},{key:'fresh',label:t('Backup health'),children:<Tag color={settings.health.backupFresh?'green':'gold'}>{t(settings.health.backupFresh?'Current':'Needs attention')}</Tag>}]}/>
           {access.operate?<Button loading={busy} onClick={()=>void pause()}>{t(settings.health.paused?'Resume background processing':'Pause background processing')}</Button>:null}</Card>
       </Space>}

@@ -1,3 +1,4 @@
+import {reviewSubjectWindow} from './reviewCounts.js';
 import {describe,it,expect} from 'vitest';
 import {reviewPageGroups,type FactWorkspace,type ReviewFact,type SourceFactSubject} from '@topomare/rockingest-core';
 import {collapsedFactCount,filterReviewSubjects,reviewCounts,rowIdentity} from './reviewCounts.js';
@@ -38,4 +39,15 @@ describe('review counts and discoverability',()=>{
     expect(collapsedFactCount([row],new Set())).toBe(3);
     expect(collapsedFactCount([row],new Set([row.key]))).toBe(0);
   });
+});
+
+it('pages a large nested hierarchy without duplicating parent facts or losing children',()=>{
+  const parent=subject('parent',[fact('parent','name')]);
+  const children=Array.from({length:47},(_,index)=>subject(`child-${index}`,[fact(`grade-${index}`,'grade')],parent.key));
+  const all=[parent,...children];
+  const windows=[1,2,3].map(page=>reviewSubjectWindow(all,page));
+  expect(windows.map(rows=>reviewCounts(rows).subjects)).toEqual([20,20,8]);
+  expect(windows[1]![0]!.key).toBe('parent');
+  expect(windows[1]![0]!.facts).toEqual([]);
+  expect(windows.flatMap(rows=>rows.flatMap(row=>row.facts.map(f=>f.key)))).toEqual(all.flatMap(row=>row.facts.map(f=>f.key)));
 });

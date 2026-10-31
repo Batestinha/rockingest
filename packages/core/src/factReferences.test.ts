@@ -89,3 +89,18 @@ test('a shared fact is shown on its selected edition page without changing appro
   assert.equal(group?.subjects[0]?.facts[0]?.citation.pageId,'page-5');
   assert.deepEqual(group?.pageIds,['page-2','page-5']);
 });
+
+test('large guidebook membership keeps shared facts, empty ancestor headings and stable row order',()=>{
+  const parent={...row('parent',[1],1),parentKey:null};
+  const children=Array.from({length:600},(_,i)=>({...row(`child-${i}`,[i%5+1],i+2),parentKey:'parent'}));
+  const data=workspace([parent,...children]);
+  data.reviewGroups=data.pages.map((page,i)=>({key:page.id,title:page.id,pageIds:[page.id],order:i}));
+  children[0]!.facts[0]!.reviewPageIds=['page-1','page-3'];
+  const groups=reviewPageGroups(data);
+  const third=groups.find(group=>group.key==='page-3')!;
+  assert.equal(third.subjects[0]!.key,'parent');assert.deepEqual(third.subjects[0]!.facts,[]);
+  assert.equal(third.subjects[1]!.key,'child-0');
+  assert.equal(third.subjects[1]!.facts[0],children[0]!.facts[0]);
+  assert.deepEqual(third.subjects.map(subject=>subject.rowNumber),[...third.subjects.map(subject=>subject.rowNumber)].sort((a,b)=>a!-b!));
+  assert.equal(new Set(groups.flatMap(group=>group.subjects.flatMap(subject=>subject.facts.map(fact=>fact.key)))).size,601);
+});

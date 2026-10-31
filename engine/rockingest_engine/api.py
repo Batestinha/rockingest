@@ -102,15 +102,27 @@ def processing_changes(source_id: UUID, entry_id: UUID):
         return result
 
 
-def review_payload(result):
+def review_payload(result, *, compact=False):
     """Only the locator keys the review UI reads. On 2026-10-31 provenance copies
     made Cabo's review 247 MB and its 2 GB render killed the engine."""
+    summary = compact and result.get('scope') == 'summary'
     for subject in result.get('subjects', []):
         for fact in subject['facts']:
             fact['citation'] = views.review_citation_display(fact['citation'], views.REVIEW_LOCATOR_KEYS)
             if 'supportingCitations' in fact:
                 fact['supportingCitations'] = [views.review_citation_display(c, views.REVIEW_LOCATOR_KEYS)
                                                for c in fact['supportingCitations']]
+            if summary:
+                # Full evidence remains available through the subject detail
+                # request. The summary needs page membership and the immutable
+                # primary hash, never repeated quotes or feature geometry.
+                fact['citation'] = {**fact['citation'], 'sourceText': '', 'locator': {}}
+                fact['evidencePageIds'] = list(dict.fromkeys([fact['citation']['pageId'],
+                    *[cite['pageId'] for cite in fact.get('supportingCitations', [])]]))
+                fact.pop('supportingCitations', None)
+                if fact.get('delivery'):
+                    fact['deliverySummary'] = {key: fact['delivery'][key] for key in ('revision', 'visibility')}
+                    fact.pop('delivery')
     return result
 
 
@@ -126,16 +138,16 @@ def json_default(value):
 def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False, interpretation: str | None = None,
           scope: str | None = None, subjects: str | None = None):
     detail = set(subjects.split(',')) if subjects else None
-    if (scope not in (None, 'summary')) or (detail is not None and (scope or len(detail) > 1000)):
+    if (scope not in (None, 'summary', 'summary-v2')) or (detail is not None and (scope or len(detail) > 1000)):
         intake.fail('invalid_workspace_scope', 400)
     with connect() as db:
         result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook,
                                  interpretation=False if detail is not None else 'v3' if interpretation=='v3' else interpretation=='v2',
-                                 summary=scope == 'summary', detail=detail)
+                                 summary=scope in ('summary', 'summary-v2'), detail=detail)
         if result is None:
             intake.fail('source_not_found', 404)
     # Serialized directly: FastAPI's encoder copies the whole workspace first.
-    return Response(json.dumps(review_payload(result), default=json_default, ensure_ascii=False,
+    return Response(json.dumps(review_payload(result, compact=scope == 'summary-v2'), default=json_default, ensure_ascii=False,
                                separators=(',', ':')).encode(), media_type='application/json')
 
 

@@ -12,6 +12,13 @@ spec.loader.exec_module(deploy)
 
 
 class MigrationOnlyTest(unittest.TestCase):
+    def test_engine_deployment_keeps_the_commissioned_compose_graph(self):
+        with patch.object(deploy, 'read_env', return_value={}):
+            self.assertEqual(deploy.engine_compose_arguments(), [])
+        with patch.object(deploy, 'read_env', return_value={'ROCKINGEST_ENGINE_IMAGE': 'sha256:abc'}):
+            self.assertEqual(deploy.engine_compose_arguments(), ['--file', str(deploy.CURRENT / 'ops/production/compose.engine.yaml')])
+        self.assertEqual(deploy.ROLES['engine'][0], 'ROCKINGEST_ENGINE_IMAGE')
+
     def test_expected_base_is_checked_after_the_exclusive_release_lock(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);metadata=root/'.direct-source.json'

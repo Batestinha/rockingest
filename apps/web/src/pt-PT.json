@@ -924,5 +924,18 @@
   "Location": "Localização",
   "First ascent": "Primeira ascensão",
   "Height": "Altura",
-  "Elevation": "Altitude"
+  "Elevation": "Altitude",
+  "Work pending · no active processing": "Trabalho pendente · sem processamento ativo",
+  "{0} processing issues": "{0} problemas de processamento",
+  "Processing details": "Detalhes do processamento",
+  "Subjects on this page": "Elementos nesta página",
+  "Subjects {0}–{1} of {2}": "Elementos {0}–{1} de {2}",
+  "Enabled": "Ativado",
+  "Review workspace": "Área de revisão",
+  "Fields for {0}": "Campos de {0}",
+  "Fields {0}–{1} of {2}": "Campos {0}–{1} de {2}",
+  "Settings section": "Secção das definições",
+  "Processing status": "Estado do processamento",
+  "Evidence source pages": "Páginas da fonte na vista de evidência",
+  "Details": "Detalhes"
 }

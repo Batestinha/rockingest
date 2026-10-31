@@ -31,29 +31,35 @@ export function withSubjectAncestors(subjects:SourceFactSubject[],all:SourceFact
 }
 export function reviewPageGroups(workspace:FactWorkspace):{key:string;title?:string;pageIds:string[];pageNumbers:number[];subjects:SourceFactSubject[]}[]{
   if(workspace.subjects.some(subject=>subject.parentKey!==undefined)){
-    if(workspace.reviewGroups?.length){
-      // A constructed website page owns its text and captured image components.
-      // Keep its membership explicit instead of flattening it back into assets.
-      return [...workspace.reviewGroups].sort((a,b)=>a.order-b.order).map(group=>{
-        const ids=new Set(group.pageIds);
-        const pageSubjects=workspace.subjects.map(subject=>({...subject,facts:subject.facts.filter(fact=>
-          (fact.reviewPageIds??[fact.citation.pageId]).some(id=>ids.has(id)))}));
-        const subjects=withSubjectAncestors(pageSubjects.filter(subject=>subject.facts.length>0),pageSubjects);
-        const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>[fact.citation.pageId,...fact.supportingCitations?.map(cite=>cite.pageId)??[]]));
-        return {key:group.key,title:group.title,pageIds:[...new Set([...group.pageIds,...context])],
-          pageNumbers:group.pageIds.map(id=>{const p=workspace.pages.find(p=>p.id===id);return p?.reviewOrder??p?.pageNumber;}).filter((n):n is number=>n!==undefined),subjects};
-      });
+    // Index membership once. Scanning every fact for every guidebook page made
+    // large sources spend seconds on the main thread after each evidence load.
+    const explicit=Boolean(workspace.reviewGroups?.length);
+    const pages=new Map(workspace.pages.map(page=>[page.id,page]));
+    const definitions=explicit?[...workspace.reviewGroups!].sort((a,b)=>a.order-b.order):
+      [...workspace.pages].sort((a,b)=>a.pageNumber-b.pageNumber).map(page=>({key:page.id,pageIds:[page.id],title:undefined}));
+    const memberships=new Map<string,number[]>();
+    definitions.forEach((group,index)=>group.pageIds.forEach(id=>memberships.set(id,[...memberships.get(id)??[],index])));
+    const buckets=definitions.map(()=>new Map<string,SourceFactSubject>());
+    const byKey=new Map(workspace.subjects.map((subject,index)=>[subject.key,{subject,index}]));
+    for(const subject of workspace.subjects)for(const fact of subject.facts){
+      const indices=new Set((explicit?(fact.reviewPageIds??[fact.citation.pageId]):[fact.citation.pageId])
+        .flatMap(id=>memberships.get(id)??[]));
+      for(const index of indices){const bucket=buckets[index]!;
+        let entry=bucket.get(subject.key);if(!entry){entry={...subject,facts:[]};bucket.set(subject.key,entry);}entry.facts.push(fact);}
     }
-    // An overview can refer to climbs detailed much later in the guide. Keep
-    // those pages separate, with only this page's facts and ancestor context.
-    return [...workspace.pages].sort((a,b)=>a.pageNumber-b.pageNumber).map(page=>{
-      const pageSubjects=workspace.subjects.map(subject=>({...subject,facts:subject.facts.filter(fact=>fact.citation.pageId===page.id)}));
-      const subjects=withSubjectAncestors(pageSubjects.filter(subject=>subject.facts.length>0),pageSubjects);
-      const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>fact.supportingCitations?.map(cite=>cite.pageId)??[]));
-      const title=workspace.reviewGroups?.find(group=>group.key===page.id)?.title;
-      return {key:page.id,...(title?{title}:{}),pageIds:[...new Set([page.id,...context])],pageNumbers:[page.pageNumber],subjects};
+    return definitions.map((group,index)=>{
+      const bucket=buckets[index]!;
+      for(const subject of [...bucket.values()]){let key=subject.parentKey;const visited=new Set<string>();
+        while(key&&!visited.has(key)){visited.add(key);const parent=byKey.get(key)?.subject;if(!parent)break;
+          if(!bucket.has(key))bucket.set(key,{...parent,facts:[]});key=parent.parentKey;}}
+      const subjects=[...bucket.values()].sort((a,b)=>byKey.get(a.key)!.index-byKey.get(b.key)!.index);
+      const context=subjects.flatMap(subject=>subject.facts.flatMap(fact=>(fact.evidencePageIds??[fact.citation.pageId,...fact.supportingCitations?.map(cite=>cite.pageId)??[]])));
+      return {key:group.key,...(group.title?{title:group.title}:{}),pageIds:[...new Set([...group.pageIds,...context])],
+        pageNumbers:group.pageIds.map(id=>{const page=pages.get(id);return explicit?(page?.reviewOrder??page?.pageNumber):page?.pageNumber;})
+          .filter((number):number is number=>number!==undefined),subjects};
     });
   }
+
   const locations=(fact:ReviewFact)=>fact.field==='parent'||!fact.sourceLocations?.length?[{pageId:fact.citation.pageId}]:fact.sourceLocations;
   if(workspace.reviewGroups?.length){
     // Web groups have exact membership. A translation citation must never join

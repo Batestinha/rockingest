@@ -9,7 +9,10 @@ sudo python3 ops/direct-release/deploy.py deploy --source "$PWD" --role api
 ```
 
 Specify only the roles changed by the work: `database`, `api`, `web`,
-`gateway`, `ingestion`, `web-capture`, or `automation`. A migration or database
+`gateway`, `ingestion`, `web-capture`, or `automation`. On a commissioned engine
+host, use `--reuse engine=IMAGE` for a qualified engine code image built from the
+exact main commit with `ops/engine/Dockerfile.code` and unchanged dependency inputs.
+The engine Compose overlay remains active for validation and health checks. A migration or database
 access change usually needs `--role api --migrate`; the API image contains the
 SQL and migration runner. `--migrate` saves a verified PostgreSQL dump on the
 encrypted data volume, runs pending migrations, and reconciles runtime access.

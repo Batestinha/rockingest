@@ -1,7 +1,7 @@
-import {Button,Checkbox,Dropdown,Tag,Typography} from 'antd';
+import {Button,Checkbox,Dropdown,Pagination,Tag,Typography} from 'antd';
 import {ChevronDown,ChevronUp,Ellipsis} from 'lucide-react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
 import {t} from './i18n.js';
 import {rowIdentity,secondaryFacts} from './reviewCounts.js';
@@ -23,7 +23,7 @@ function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWo
   }
   if(record?.type==='topo_feature')return <div className="fact-readable-value">
     {record.kind==='topo_reference'?<Tag style={{whiteSpace:'normal',maxWidth:'100%'}}>{t('Reference image · detailed lines not mapped')}</Tag>:null}<p>{text}</p>
-    <div className="topo-subject-links" aria-label={t('Linked subjects')}>{(Array.isArray(record.subjectKeys)?record.subjectKeys:[]).map(key=>{
+    <div className="topo-subject-links" role="group" aria-label={t('Linked subjects')}>{(Array.isArray(record.subjectKeys)?record.subjectKeys:[]).map(key=>{
       const linked=workspace.subjects.find(subject=>subject.key===key);return linked?<Button key={String(key)} type="link" size="small"
         onClick={event=>{event.stopPropagation();onReference?.(String(key));}}>{subjectTitle(linked)}</Button>:null;
     })}</div><Typography.Text type="secondary">{t(record.kind==='topo_reference'?'Select to open the original topo diagram.':'Select to inspect the marking on the source image.')}</Typography.Text></div>;
@@ -41,9 +41,21 @@ function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWo
   </div>;
 }
 
+function FactFields({facts,activeFact,title,renderFact}:{facts:ReviewFact[];activeFact?:string|undefined;title:string;renderFact:(fact:ReviewFact)=>React.ReactNode}){
+  const [page,setPage]=useState(1),size=12;
+  const activeIndex=facts.findIndex(fact=>fact.key===activeFact);
+  useEffect(()=>{if(activeIndex>=0)setPage(Math.floor(activeIndex/size)+1);},[activeFact,activeIndex]);
+  const current=Math.min(page,Math.max(1,Math.ceil(facts.length/size)));
+  return <><div className="adaptive-fields">{facts.slice((current-1)*size,current*size).map(renderFact)}</div>
+    {facts.length>size?<nav className="fact-field-pagination" aria-label={t('Fields for {0}',title)}>
+      <Typography.Text type="secondary">{t('Fields {0}–{1} of {2}',(current-1)*size+1,Math.min(current*size,facts.length),facts.length)}</Typography.Text>
+      <Pagination simple current={current} pageSize={size} total={facts.length} showSizeChanger={false} onChange={setPage}/></nav>:null}</>;
+}
+
 export function FactRows(props:Props){
   const {workspace,subjects,selected,busy,canReview,reviewable,onSelect,onFocus,onEdit,expanded,onExpand}=props;
   const renderFact=(subject:SourceFactSubject,fact:ReviewFact)=>{
+    const delivery=fact.delivery??fact.deliverySummary;
     const reference=`${subject.rowNumber}${workspace.columns?.find(c=>c.field===fact.field)?.letter??''}`;
     return <div key={fact.key} data-fact-key={fact.key} data-field={fact.field} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${narrativeField(fact.field)?'narrative-fact':''}`}>
       <div className="adaptive-fact-label">
@@ -52,10 +64,9 @@ export function FactRows(props:Props){
         <Button type="text" className="fact-evidence-link" aria-label={t('Show evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}>
           <span className="fact-reference">{reference}</span>{t(factFieldLabel(fact))}</Button>
       </div>
-      <div role="button" tabIndex={0} aria-label={t('Show value and evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}
-        onKeyDown={event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();onFocus(subject,fact);}}}><FactText fact={fact} workspace={workspace} onReference={props.onReference}/></div>
+      <div onClick={event=>{event.stopPropagation();if(!(event.target as HTMLElement).closest('button,a'))onFocus(subject,fact);}}><FactText fact={fact} workspace={workspace} onReference={props.onReference}/></div>
       <div className="fact-state">
-        {fact.delivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(fact.delivery.visibility.toLowerCase()))} · {t('Revision {0}',fact.delivery.revision)}</Tag>:null}
+        {delivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(delivery.visibility.toLowerCase()))} · {t('Revision {0}',delivery.revision)}</Tag>:null}
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
         {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
           {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction ready':'Needs review')}</Tag>:null}
@@ -70,16 +81,20 @@ export function FactRows(props:Props){
     </div>;
   };
   const included=new Set(subjects.map(subject=>subject.key));
+  const childrenByParent=new Map<string,SourceFactSubject[]>();
+  for(const subject of subjects)if(subject.parentKey){const siblings=childrenByParent.get(subject.parentKey)??[];
+    siblings.push(subject);childrenByParent.set(subject.parentKey,siblings);}
   const renderSubject=(subject:SourceFactSubject,ancestors=new Set<string>()):React.ReactNode=>{
     if(ancestors.has(subject.key))return null;
-    const children=subjects.filter(child=>child.parentKey===subject.key);
+    const children=childrenByParent.get(subject.key)??[];
     const title=subjectTitle(subject),fields=rowFields(subject),keys=subject.facts.filter(reviewable).map(f=>f.key),checked=keys.filter(key=>selected.includes(key)).length;
     const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)).length;
     const identity=rowIdentity(subject),secondary=secondaryFacts(subject);
+    const identityDelivery=identity?.delivery??identity?.deliverySummary;
     const identityRef=identity?`${subject.rowNumber}${workspace.columns?.find(c=>c.field===identity.field)?.letter??''}`:'';
     const identityItems=identity?[...(canReview&&reviewable(identity)?[{key:'edit',label:t('Edit'),onClick:()=>onEdit(subject,identity)}]:[]),
       ...(identity.approval?[{key:'history',label:<a href={`?view=source&source=${workspace.sourceId}&document=${identity.approval.documentId}`}>{t('Approval history')}</a>}]:[])]:[];
-    return <article key={subject.key} role="listitem" className={`adaptive-fact-row ${!subject.facts.length?'context-only':''} ${props.activeRow===subject.key?'active-row':''}`} data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber} onClick={event=>{if((event.target as HTMLElement).closest('article')===event.currentTarget&&!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
+    return <div key={subject.key} role="listitem" className={`adaptive-fact-row ${!subject.facts.length?'context-only':''} ${props.activeRow===subject.key?'active-row':''}`} data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber} onClick={event=>{if((event.target as HTMLElement).closest('.adaptive-fact-row')===event.currentTarget&&!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
       <div className="adaptive-row-heading">
         {canReview?<Checkbox aria-label={t('Select facts for {0}',title)} checked={keys.length>0&&checked===keys.length} indeterminate={checked>0&&checked<keys.length} disabled={busy||!keys.length}
           onChange={event=>onSelect(keys,event.target.checked)}/>:null}
@@ -93,13 +108,13 @@ export function FactRows(props:Props){
         <span className="row-review-count">{!subject.facts.length?t('Context'):pending?t('{0} facts to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('Reviewed')}</span>
       </div>
       <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}
-        {identity?.delivery?<Tag>{t(fieldLabel(identity.delivery.visibility.toLowerCase()))} · {t('Revision {0}',identity.delivery.revision)}</Tag>:null}</div>
-      <div className="adaptive-fields">{fields.primary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact))}{open?secondary.map(fact=>renderFact(subject,fact)):null}</div>
+        {identityDelivery?<Tag>{t(fieldLabel(identityDelivery.visibility.toLowerCase()))} · {t('Revision {0}',identityDelivery.revision)}</Tag>:null}</div>
+      <FactFields facts={[...fields.primary.filter(f=>f!==identity),...(open?secondary:[])]} activeFact={props.activeFact} title={title} renderFact={fact=>renderFact(subject,fact)}/>
       {secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
         {open?t('Fewer fields'):t('More fields ({0})',secondary.length)}</Button>:null}
       {children.length?<div className="adaptive-fact-children" role="list" aria-label={t('Entries in {0}',title)}>
         {children.map(child=>renderSubject(child,new Set([...ancestors,subject.key])))}</div>:null}
-    </article>;
+    </div>;
   };
   return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{subjects.filter(s=>!s.parentKey||!included.has(s.parentKey)).map(subject=>renderSubject(subject))}</div>;
 }
