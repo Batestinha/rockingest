@@ -2,7 +2,7 @@ import { t } from "./i18n.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tag,Tree,Typography} from 'antd';
-import {ArrowLeft,BookOpen,Check,ChevronLeft,ChevronRight,CornerDownRight,FilePlus2,Globe2,Plus,Search,SlidersHorizontal,Trash2} from 'lucide-react';
+import {ArrowLeft,BookOpen,Check,ChevronDown,ChevronLeft,ChevronRight,CornerDownRight,FilePlus2,Globe2,Plus,Search,SlidersHorizontal,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
 import type {z} from 'zod';
@@ -223,6 +223,15 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const mountMore=useCallback(()=>setMount(current=>({key:windowKey,count:(current.key===windowKey?current.count:ROW_BATCH)+ROW_BATCH})),[windowKey]);
   const windowSubjects=useMemo(()=>reviewSubjectWindow(visible,1,Math.max(1,mountedRows)),[visible,mountedRows]);
   const moreRows=useRef<HTMLDivElement>(null);
+  // Facts that use this guidebook page only as supporting evidence: collapsed below the
+  // page's own facts, open by default when the page has none of its own.
+  const supportingVisible=useMemo(()=>filterReviewSubjects(group?.supporting??[],{section,information,query:q,needsReview}),[group,section,needsReview,q,information]);
+  const supportingTotal=supportingVisible.filter(subject=>subject.facts.length>0).length;
+  const supportingFacts=supportingVisible.reduce((total,subject)=>total+subject.facts.length,0);
+  const [support,setSupport]=useState<{key:string;open:boolean;count:number}>({key:'',open:false,count:ROW_BATCH});
+  const supportOpen=support.key===windowKey?support.open:!visible.length;
+  const supportMounted=Math.min(supportingTotal,support.key===windowKey?support.count:ROW_BATCH);
+  const supportingWindow=useMemo(()=>supportOpen&&supportingTotal?reviewSubjectWindow(supportingVisible,1,Math.max(1,supportMounted)):[],[supportOpen,supportingVisible,supportingTotal,supportMounted]);
   useEffect(()=>{const sentinel=moreRows.current,list=factList.current;if(!sentinel||!list)return;
     const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting))mountMore();},{root:list,rootMargin:'0px 0px 1200px 0px'});
     observer.observe(sentinel);return()=>observer.disconnect();},[mountMore,mountedRows,rowTotal]);
@@ -230,7 +239,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   useEffect(()=>{if(!activeRow)return;const index=visible.filter(subject=>subject.facts.length>0).findIndex(subject=>subject.key===activeRow);
     if(index>=mountedRows)setMount({key:windowKey,count:Math.ceil((index+1)/ROW_BATCH)*ROW_BATCH});},[activeRow,visible,mountedRows,windowKey]);
   const renderedSubjects=useMemo(()=>summary?withEvidence({...summary,subjects:windowSubjects},evidence.key===evidenceKey?evidence:emptyEvidence()).subjects:[],[summary,windowSubjects,evidence,evidenceKey]);
-  const pageSubjectKeys=[...new Set([...windowSubjects.filter(subject=>subject.facts.length>0).map(subject=>subject.key),...(activeRow?[activeRow]:[])])];
+  const renderedSupporting=useMemo(()=>summary&&supportingWindow.length?withEvidence({...summary,subjects:supportingWindow},evidence.key===evidenceKey?evidence:emptyEvidence()).subjects:[],[summary,supportingWindow,evidence,evidenceKey]);
+  const pageSubjectKeys=[...new Set([...[...windowSubjects,...supportingWindow].filter(subject=>subject.facts.length>0).map(subject=>subject.key),...(activeRow?[activeRow]:[])])];
   const missingEvidence=summary?.scope==='summary'?pageSubjectKeys.filter(key=>evidence.key!==evidenceKey||!evidence.subjects.has(key)):[];
   useEffect(()=>{
     if(!summary||!missingEvidence.length)return;
@@ -250,13 +260,14 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
         secondFrame=requestAnimationFrame(()=>{restoringFactScroll.current=false;});});};
     const observer=new ResizeObserver(restore);observer.observe(evidence);return()=>{observer.disconnect();cancelAnimationFrame(firstFrame);cancelAnimationFrame(secondFrame);restoringFactScroll.current=false;};
   },[narrow,data?.documentId]);
-  const pageSubject=group?.subjects.find(subject=>subject.key===activeRow||subject.facts.some(fact=>fact.key===active));
+  const pageEntries=[...group?.subjects??[],...group?.supporting??[]];
+  const pageSubject=(active?pageEntries.find(subject=>subject.facts.some(fact=>fact.key===active)):undefined)??pageEntries.find(subject=>subject.key===activeRow);
   const loadedSubject=data?.subjects.find(subject=>subject.key===pageSubject?.key||subject.key===activeRow||subject.facts.some(fact=>fact.key===active));
   const activeSubject=pageSubject?.facts.length&&loadedSubject?{...pageSubject,facts:loadedSubject.facts.filter(fact=>pageSubject.facts.some(item=>item.key===fact.key))}:loadedSubject;
   const activeFact=activeSubject?.facts.find(fact=>fact.key===active);
-  useEffect(()=>{const keys=new Set(visible.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key)));
+  useEffect(()=>{const keys=new Set([...visible,...supportingVisible].flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key)));
     setSelected(current=>current.filter(key=>keys.has(String(key))));
-  },[visible,historical]);
+  },[visible,supportingVisible,historical]);
   const mentionOptions=reject?reject.workspace.subjects.flatMap(subject=>[
     {value:String(subject.rowNumber),label:`@${subject.rowNumber} · ${subjectTitle(subject)}`},
     ...(reject.workspace.columns??[]).filter(column=>column.field==='$subject'||subject.facts.some(fact=>fact.field===column.field))
@@ -265,7 +276,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const rejectedFacts=reject?reject.workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>reject.keys.includes(fact.key)).map(fact=>({subject,fact}))):[];
   const invalidMentions=reject?promptMentions(prompt).filter(token=>!factReference(reject.workspace,token)):[];
   // Arrows step between pages that have facts; photo-only pages stay reachable from the picker.
-  const hasFacts=(item:typeof groups[number])=>item.subjects.some(subject=>subject.facts.length>0);
+  const hasFacts=(item:typeof groups[number])=>[...item.subjects,...item.supporting??[]].some(subject=>subject.facts.length>0);
   const stepTo=(direction:1|-1)=>{for(let index=groupIndex+direction;index>=0&&index<groups.length;index+=direction)if(hasFacts(groups[index]!))return groups[index]!;return undefined;};
   const previousGroup=stepTo(-1),nextGroup=stepTo(1);
   const groupLabel=(item:typeof groups[number])=>(hasFacts(item)?'':`${t('No facts')} · `)+(item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
@@ -335,7 +346,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     catch(error){setError(errorText(error));}finally{setBusy(false);}};
   const visibilitySelect=(className:string)=>data?.factVisibility?<Select className={className} aria-label={t('Visibility after approval')} value={data.factVisibility} disabled={!access.review||busy||historical||Boolean(reject)}
     popupMatchSelectWidth={false} options={['PRIVATE','MEMBERS','PUBLIC'].map(value=>({value,label:t(fieldLabel(value.toLowerCase()))}))} onChange={value=>void changeVisibility(value)}/>:null;
-  const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t('{0} facts selected',selected.length)}</Text>
+  const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t(selected.length===1?'1 fact selected':'{0} facts selected',selected.length)}</Text>
     {data?.factVisibility?<span className="review-visibility"><Text type="secondary">{t('Visible to')}</Text>{visibilitySelect('review-visibility-select')}</span>:null}
     <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>startReject(selected.map(String))}>{t('Reject selected')}</Button>
     <Button type="primary" icon={<Check size={16}/>} loading={busy} disabled={!access.submit||!selected.length||selected.length>500} onClick={()=>void decide('approved')}>{t('Approve and submit')}</Button></div>:null;
@@ -434,7 +445,18 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {rowProps?<FactRows {...rowProps} subjects={renderedSubjects}/>:<Spin/>}
       {rowTotal>mountedRows?<div ref={moreRows} className="review-more-rows"><Button type="text" onClick={mountMore}>{t('Show more subjects ({0} left on this page)',rowTotal-mountedRows)}</Button></div>:null}
       {pageInterpretation&&visible.length?<Alert type="info" showIcon message={t(pageInterpretation)}/>:null}
-      {data&&!visible.length?<Empty description={pageInterpretation?t(pageInterpretation):group?.subjects.length?t('No facts match these filters on this page.'):t('No extracted facts on this page.')}/>:null}
+      {data&&!visible.length?<Empty description={pageInterpretation?t(pageInterpretation):group?.subjects.length?t('No facts match these filters on this page.'):
+        group?.supporting?.length?t('No facts cite this page as their main source.'):t('No extracted facts on this page.')}/>:null}
+      {rowProps&&supportingTotal?<section className="supporting-facts" aria-label={t('Facts that use this page as supporting evidence')}>
+        <Button type="text" className="supporting-facts-toggle" aria-expanded={supportOpen} icon={supportOpen?<ChevronDown size={16}/>:<ChevronRight size={16}/>}
+          onClick={()=>setSupport({key:windowKey,open:!supportOpen,count:supportMounted||ROW_BATCH})}>
+          {t(supportingFacts===1?'Also uses this page as evidence (1 fact)':'Also uses this page as evidence ({0} facts)',supportingFacts)}</Button>
+        {supportOpen?<>
+          <Paragraph type="secondary" className="supporting-facts-note">{t('These facts are stated on another page and use this one to support them, for example a symbol legend. Review them here or on their own page.')}</Paragraph>
+          <FactRows {...rowProps} subjects={renderedSupporting}/>
+          {supportingTotal>supportMounted?<div className="review-more-rows"><Button type="text" onClick={()=>setSupport({key:windowKey,open:true,count:supportMounted+ROW_BATCH})}>
+            {t('Show more subjects ({0} left on this page)',supportingTotal-supportMounted)}</Button></div>:null}</>:null}
+      </section>:null}
       {data?.deliveries.length?<Collapse ghost items={[{key:'delivery',label:t("Delivery to RockDB"),children:<Space direction="vertical">{data.deliveries.map(item=><div key={item.id}><Tag color={item.state==='delivered'?'green':item.state==='revoked'?'red':'blue'}>{item.state==='delivered'?t("Delivered"):item.state==='revoked'?t("Authorization revoked"):t("Delivery pending")}</Tag><Text type="secondary">{item.state==='waiting'?t("Rockingest will retry automatically."):''}</Text></div>)}</Space>}]} />:null}
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>

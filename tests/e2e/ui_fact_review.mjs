@@ -75,6 +75,20 @@ try{
   assert.ok(await button('Select all 164 facts on this page').count());
   await page.locator('.review-grid').evaluate(e=>{e.scrollTop=0;});
 
+  // Facts that only use a guidebook page as supporting evidence sit in a collapsed section.
+  await open('?fixture=legend');
+  assert.deepEqual(await page.locator('.review-grid > .review-list-content > .adaptive-facts .adaptive-fact-row').evaluateAll(rows=>rows.map(r=>r.dataset.rowNumber)),['1']);
+  const supportToggle=page.getByRole('button',{name:'Also uses this page as evidence (2 facts)'});
+  assert.equal(await supportToggle.getAttribute('aria-expanded'),'false');
+  await supportToggle.click();
+  await page.getByLabel('Show evidence for Protection · Route 1',{exact:true}).click();await settled();await highlightVisible();
+  await page.getByLabel('Select Protection for Route 2',{exact:true}).check();await settled();
+  await page.getByText('1 fact selected',{exact:true}).waitFor();
+  assert.ok(await button('Select 1 fact on this page').count(),'bulk selection covers the page\'s own facts');
+  await button('Next page').click();
+  assert.equal(await page.locator('.supporting-facts').count(),0,'a sector page shows its routes as its own facts');
+  assert.equal(await page.locator('.review-grid .adaptive-fact-row').count(),2);
+
   await open('?fixture=web');
   const webGrade=page.getByLabel('Show evidence for Grade · Trikini',{exact:true});
   await webGrade.click();await settled();

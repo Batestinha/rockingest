@@ -98,11 +98,13 @@ test('large guidebook membership keeps shared facts, empty ancestor headings and
   children[0]!.facts[0]!.reviewPageIds=['page-1','page-3'];
   const groups=reviewPageGroups(data);
   const third=groups.find(group=>group.key==='page-3')!;
-  assert.equal(third.subjects[0]!.key,'parent');assert.deepEqual(third.subjects[0]!.facts,[]);
-  assert.equal(third.subjects[1]!.key,'child-0');
-  assert.equal(third.subjects[1]!.facts[0],children[0]!.facts[0]);
+  // child-0's main citation is page 1, so page 3 shows it as supporting evidence.
+  assert.equal(third.supporting![0]!.key,'parent');assert.deepEqual(third.supporting![0]!.facts,[]);
+  assert.equal(third.supporting![1]!.key,'child-0');
+  assert.equal(third.supporting![1]!.facts[0],children[0]!.facts[0]);
+  assert.ok(!third.subjects.some(subject=>subject.key==='child-0'&&subject.facts.includes(children[0]!.facts[0]!)));
   assert.deepEqual(third.subjects.map(subject=>subject.rowNumber),[...third.subjects.map(subject=>subject.rowNumber)].sort((a,b)=>a!-b!));
-  assert.equal(new Set(groups.flatMap(group=>group.subjects.flatMap(subject=>subject.facts.map(fact=>fact.key)))).size,601);
+  assert.equal(new Set(groups.flatMap(group=>group.subjects.flatMap(subject=>subject.facts.map(fact=>fact.key)))).size,601,'every fact is on its main page');
 });
 
 test('a guidebook page shows the facts that cite it, not every page its subjects reach',()=>{
@@ -128,4 +130,21 @@ test('a guidebook fact that cites no constructed page keeps its broader page',()
   const data=workspace([subject]);
   data.reviewGroups=[{key:'page-1',title:'1 · welcome',pageIds:['page-1','page-4'],order:1}];
   assert.deepEqual(reviewPageGroups(data)[0]?.subjects.map(s=>s.key),['lone']);
+});
+
+test('a guidebook page lists facts that only use it as supporting evidence separately',()=>{
+  // Cabo's ethics legend page: route facts cite it to explain symbols; their own page is the sector.
+  const route={...row('route',[3,3],1),parentKey:null};
+  route.facts[0]!.reviewPageIds=['page-3'];route.facts[1]!.reviewPageIds=['page-3','page-1'];
+  const legend={...row('legend',[1],2),parentKey:null};legend.facts[0]!.reviewPageIds=['page-1'];
+  const shared={...row('shared',[5],3),parentKey:null};shared.facts[0]!.reviewPageIds=['page-1'];
+  const data=workspace([route,legend,shared]);
+  data.reviewGroups=[{key:'page-1',title:'38 · ethics',pageIds:['page-1'],order:1},{key:'page-3',title:'601 · sector',pageIds:['page-3'],order:2}];
+  const [ethics,sector]=reviewPageGroups(data);
+  assert.deepEqual(ethics?.subjects.map(s=>[s.key,s.facts.map(f=>f.key)]),[['legend',['legend/0']],['shared',['shared/0']]],
+    'a fact whose main citation is not a guidebook page stays a main fact');
+  assert.deepEqual(ethics?.supporting?.map(s=>[s.key,s.facts.map(f=>f.key)]),[['route',['route/1']]]);
+  assert.ok(ethics?.pageIds.includes('page-3'),'a supporting fact can show its own page as evidence');
+  assert.deepEqual(sector?.subjects.map(s=>[s.key,s.facts.map(f=>f.key)]),[['route',['route/0','route/1']]]);
+  assert.deepEqual(sector?.supporting,[]);
 });
