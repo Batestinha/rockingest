@@ -329,7 +329,8 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
                                 **({'reviewPageIds':list(dict.fromkeys(review_ids))} if book else {}),
                                 'sourceLocations': [locate(focus_citation(review_citation(cite, fact['field'], fact['value']),
-                                    location_contexts.get(str(fact['id']))), by_id[cite['pageId']], fact['field']) for cite in
+                                    location_contexts.get(str(fact['id']))), by_id[cite['pageId']], fact['field'],
+                                    fact['entity_name'] or fact['subject_name']) for cite in
                                     [*citations, *fact['citation']['locator'].get('contextCitations', [])]
                                     if cite['pageId'] in by_id and (cite in citations or fact['field'] in ('parent','subject_relation'))],
                                 'supportingCitations': [*extra,*fact['citation']['locator'].get('contextCitations', [])],

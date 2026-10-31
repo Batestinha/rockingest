@@ -1,4 +1,5 @@
 import io
+import re
 import unittest
 import tempfile
 from pathlib import Path
@@ -302,6 +303,41 @@ def catalogue_row():
     return page, citation, block_text
 
 
+def entry_page(text):
+    """One word per span, one printed line per row."""
+    spans = []
+    for match in re.finditer(r'\S+', text):
+        row = text[:match.start()].count('\n')
+        column = match.start() - text.rfind('\n', 0, match.start()) - 1
+        spans.append({'start': match.start(), 'end': match.end(), 'rotation': 0, 'textHeight': 12,
+                      'box': {'x': .05 + column * .01, 'y': .1 + row * .1, 'width': len(match.group()) * .01, 'height': .02}})
+    return {'id': 'page', 'number': 17, 'image_blob': 'a' * 64, 'width': 1000, 'height': 1000,
+            'geometry': locations.geometry([{'text': text, 'spans': spans}], 'a' * 64)}
+
+
+class RepeatedValueHighlightTests(unittest.TestCase):
+    def test_a_repeated_value_highlights_the_occurrence_beside_its_subject(self):
+        page = entry_page("Boulder A’\n2. Anti-Pasta - V *\nBoulder B’\n1. Pulsar - 6b **\n2. Quasar - 6a+ *")
+        citation = {'pageId': 'page', 'sourceText': '2', 'locator': {}}
+        # Production 2026-10-31: Quasar's label "2" also lit up "2. Anti-Pasta".
+        self.assertEqual(len(locate(citation, page, 'source_label')['boxes']), 2)
+        own = locate(citation, page, 'source_label', 'Quasar')['boxes']
+        self.assertEqual(len(own), 1)
+        self.assertAlmostEqual(own[0]['y'], .5, delta=.02)
+        self.assertEqual(len(locate(citation, page, 'source_label', 'Absent')['boxes']), 2,
+                         'without the name on the page nothing is guessed')
+
+    def test_a_value_inside_the_subjects_name_is_not_its_cell(self):
+        page = entry_page('Projecto tritão (proj.)\nProj. (8?)')
+        citation = {'pageId': 'page', 'sourceText': 'Proj.', 'locator': {}}
+        boxes = locate(citation, page, 'status', 'Projecto tritão (proj.)')['boxes']
+        self.assertEqual(len(boxes), 1)
+        self.assertGreater(boxes[0]['y'], .15)
+        both = entry_page('Boulder R\n1. ? - III *\nBoulder R\n3. ? - IV *')
+        self.assertEqual(len(locate({**citation, 'sourceText': 'R'}, both, 'source_label', 'Boulder R')['boxes']), 2,
+                         'a heading printed twice stays highlighted twice')
+
+
 class CatalogueRowHighlightTests(unittest.TestCase):
     def test_a_value_repeated_in_its_row_highlights_the_fields_own_cell(self):
         page, citation, _ = catalogue_row()
@@ -313,6 +349,15 @@ class CatalogueRowHighlightTests(unittest.TestCase):
         self.assertAlmostEqual(own['boxes'][0]['y'], .14, delta=.01)
         label = locate(citation('2'), page, 'source_label')
         self.assertAlmostEqual(label['boxes'][0]['y'], .10, delta=.01)
+
+    def test_a_sentence_of_a_continued_block_never_highlights_the_whole_block(self):
+        page, citation, row = catalogue_row()
+        whole = citation(row)
+        # Production 2026-10-31: a sentence printed on the block's previous page
+        # lit up the block's entire continuation on this page.
+        sentence = {**whole, 'sourceText': 'Absent sentence', 'locator': {**whole['locator'], 'originalCitation': whole}}
+        self.assertEqual(locate(sentence, page)['boxes'], [])
+        self.assertEqual(len(locate({**whole, 'locator': {**whole['locator'], 'originalCitation': whole}}, page)['boxes']), 6)
 
     def test_a_whole_row_citation_shows_only_the_cited_fields_cell(self):
         page, citation, row = catalogue_row()
