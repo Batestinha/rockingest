@@ -31,6 +31,11 @@ if(query.get('fixture')==='long'){
   data.pages.push({...data.pages[0]!,id:id(6),pageNumber:6});
   data.pages[0]!.presentation={version:'review-page-presentation-v1',rotation:90,textHeight:10,regions:[]};
 }
+if(query.get('fixture')==='many'){
+  // An aggregated page like Cabo's "welcome": far more subjects than one batch.
+  for(let index=0;index<80;index++)data.subjects.splice(2+index,0,subject(`many${index}`,`Problem ${index+3}`,index+3,[2],.15+index*.008));
+  data.subjects.forEach((row,index)=>row.rowNumber=index+1);
+}
 if(query.get('fixture')==='web'){
   data={...data,displayName:'Cabo source fixture',pages:data.pages.map(page=>page.pageNumber===2?{...page,text:'',sourceUrl:'https://www.cabodaroca.pt/sectores/bikini'}:page)};
   for(const row of data.subjects.filter(subject=>subject.facts.some(item=>item.citation.pageNumber===2))){

@@ -954,8 +954,6 @@
   "This page has no extracted facts": "Esta página não tem factos extraídos",
   "Showing {0}": "A mostrar {0}",
   "Only facts needing review": "Só factos por rever",
-  "Select 1 shown fact": "Selecionar 1 facto apresentado",
-  "Select {0} shown facts": "Selecionar {0} factos apresentados",
   "1 fact to review in this source": "1 facto por rever nesta fonte",
   "{0} facts to review in this source": "{0} factos por rever nesta fonte",
   "Previous version from {0}": "Versão anterior de {0}",
@@ -976,5 +974,9 @@
   "Context only": "Só contexto",
   "1 to review": "1 por rever",
   "{0} to review": "{0} por rever",
-  "All decided": "Tudo decidido"
+  "All decided": "Tudo decidido",
+  "Show more subjects ({0} left on this page)": "Mostrar mais assuntos (faltam {0} nesta página)",
+  "Select first 500 of {0} facts on this page": "Selecionar os primeiros 500 de {0} factos nesta página",
+  "Select 1 fact on this page": "Selecionar 1 facto nesta página",
+  "Select all {0} facts on this page": "Selecionar todos os {0} factos nesta página"
 }

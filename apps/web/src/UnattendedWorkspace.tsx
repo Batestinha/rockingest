@@ -22,6 +22,7 @@ import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,rev
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
 
 const {Title,Text,Paragraph}=Typography;
+const ROW_BATCH=30;
 export const sourceStatus={ready_for_review:'Ready for review',processing:'Processing',approved:'Nothing to review'} as const;
 export const sourceStatusCopy={ready_for_review:'Extracted facts need a human decision.',
   processing:'Capture, extraction, verification or recovery is underway.',
@@ -213,10 +214,21 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const groupIndex=groups.findIndex(item=>item.key===group?.key);
   const visible=useMemo(()=>filterReviewSubjects(group?.subjects??[],{section,information,query:q,needsReview}),[group,section,needsReview,q,information]);
   const windowKey=JSON.stringify([group?.key,section,information,q,needsReview]);
-  const [rowWindow,setRowWindow]=useState({key:'',page:1});
+  // A source page shows all of its facts. Rows mount progressively while the
+  // list scrolls, so an aggregated page (Cabo "welcome": 648 subjects) stays
+  // responsive and loads its evidence only as it comes into view.
+  const [mount,setMount]=useState({key:'',count:ROW_BATCH});
   const rowTotal=visible.filter(subject=>subject.facts.length>0).length;
-  const rowPage=Math.min(rowWindow.key===windowKey?rowWindow.page:1,Math.max(1,Math.ceil(rowTotal/20)));
-  const windowSubjects=useMemo(()=>reviewSubjectWindow(visible,rowPage),[visible,rowPage]);
+  const mountedRows=Math.min(rowTotal,mount.key===windowKey?mount.count:ROW_BATCH);
+  const mountMore=useCallback(()=>setMount(current=>({key:windowKey,count:(current.key===windowKey?current.count:ROW_BATCH)+ROW_BATCH})),[windowKey]);
+  const windowSubjects=useMemo(()=>reviewSubjectWindow(visible,1,Math.max(1,mountedRows)),[visible,mountedRows]);
+  const moreRows=useRef<HTMLDivElement>(null);
+  useEffect(()=>{const sentinel=moreRows.current,list=factList.current;if(!sentinel||!list)return;
+    const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting))mountMore();},{root:list,rootMargin:'0px 0px 1200px 0px'});
+    observer.observe(sentinel);return()=>observer.disconnect();},[mountMore,mountedRows,rowTotal]);
+  // A focused row (for example via Next fact) is always mounted in the list behind it.
+  useEffect(()=>{if(!activeRow)return;const index=visible.filter(subject=>subject.facts.length>0).findIndex(subject=>subject.key===activeRow);
+    if(index>=mountedRows)setMount({key:windowKey,count:Math.ceil((index+1)/ROW_BATCH)*ROW_BATCH});},[activeRow,visible,mountedRows,windowKey]);
   const renderedSubjects=useMemo(()=>summary?withEvidence({...summary,subjects:windowSubjects},evidence.key===evidenceKey?evidence:emptyEvidence()).subjects:[],[summary,windowSubjects,evidence,evidenceKey]);
   const pageSubjectKeys=[...new Set([...windowSubjects.filter(subject=>subject.facts.length>0).map(subject=>subject.key),...(activeRow?[activeRow]:[])])];
   const missingEvidence=summary?.scope==='summary'?pageSubjectKeys.filter(key=>evidence.key!==evidenceKey||!evidence.subjects.has(key)):[];
@@ -299,7 +311,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     if(!target||!fact||!destination)return;
     setQ('');setSection('all');setInformation('all');setNeedsReview(false);setPageKey(destination.key);setActiveRow(key);setActive(fact.key);
     const targetIndex=destination.subjects.filter(subject=>subject.facts.length>0).findIndex(subject=>subject.key===key);
-    setRowWindow({key:JSON.stringify([destination.key,'all','all','',false]),page:Math.floor(Math.max(0,targetIndex)/20)+1});
+    setMount({key:JSON.stringify([destination.key,'all','all','',false]),count:Math.ceil((Math.max(0,targetIndex)+1)/ROW_BATCH)*ROW_BATCH});
     setExpanded(current=>new Set([...current,key]));
     requestAnimationFrame(()=>factList.current?.querySelector(`[data-row-number="${target.rowNumber}"]`)?.scrollIntoView({block:'nearest'}));
   };
@@ -327,11 +339,11 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     {...(!evidenceOpen?{onExpand:()=>setEvidenceOpen(true)}:{})}/>:null;
   const sourceCounts=reviewCounts(data?.subjects??[]),pageCounts=reviewCounts(group?.subjects??[]),shownCounts=reviewCounts(visible);
   const factCountLabel=(count:number)=>t(count===1?'1 fact':'{0} facts',count);
-  const collapsedCount=collapsedFactCount(windowSubjects,expanded),hasSecondary=windowSubjects.some(subject=>secondaryFacts(subject).length>0);
-  // Bulk selection covers only the subjects on screen, so nothing is approved unseen.
-  const selectable=windowSubjects.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key));
+  const collapsedCount=collapsedFactCount(visible,expanded),hasSecondary=visible.some(subject=>secondaryFacts(subject).length>0);
+  // Bulk selection covers this source page, the unit the reviewer reads alongside the source.
+  const selectable=visible.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key));
   const activeFilters=Number(Boolean(q.trim()))+Number(section!=='all')+Number(information!=='all');
-  const togglePageFields=()=>setExpanded(current=>{const next=new Set(current);for(const subject of windowSubjects){if(collapsedCount)next.add(subject.key);else next.delete(subject.key);}return next;});
+  const togglePageFields=()=>setExpanded(current=>{const next=new Set(current);for(const subject of visible){if(collapsedCount)next.add(subject.key);else next.delete(subject.key);}return next;});
   const pageInterpretation=pageInterpretationMessage(data?.pages.filter(page=>group?.pageIds.includes(page.id))??[]);
   const sourceContext=data?.context?.filter(item=>item.groupKey===group?.key)??[];
   const compactFact=activeFact??(activeSubject?(rowFields(activeSubject).primary.find(f=>['text','description','grade'].includes(f.field))??activeSubject.facts[0]):undefined);
@@ -404,8 +416,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       </div><div className="review-page-actions">
       <Checkbox className="needs-review-toggle" checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Only facts needing review')}</Checkbox>
       {hasSecondary?<Button aria-expanded={!collapsedCount} onClick={togglePageFields}>{collapsedCount?t('Show all fields ({0} more)',collapsedCount):t('Collapse extra fields')}</Button>:null}
-      {access.review&&!historical?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...windowSubjects.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
-        {t(Math.min(500,selectable.length)===1?'Select 1 shown fact':'Select {0} shown facts',Math.min(500,selectable.length))}</Button>:null}</div>
+      {access.review&&!historical?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...visible.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
+        {selectable.length>500?t('Select first 500 of {0} facts on this page',selectable.length):t(selectable.length===1?'Select 1 fact on this page':'Select all {0} facts on this page',selectable.length)}</Button>:null}</div>
       </div>
     </header>
       <section className="review-grid" ref={factList} tabIndex={0} aria-label={t('Facts')}
@@ -416,6 +428,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           <Paragraph style={{whiteSpace:'pre-wrap'}} ellipsis={{rows:5,expandable:true,symbol:t('Read more')}}>{item.text}</Paragraph></article>)}
       </Space>}]} />:null}
       {rowProps?<FactRows {...rowProps} subjects={renderedSubjects}/>:<Spin/>}
+      {rowTotal>mountedRows?<div ref={moreRows} className="review-more-rows"><Button type="text" onClick={mountMore}>{t('Show more subjects ({0} left on this page)',rowTotal-mountedRows)}</Button></div>:null}
       {pageInterpretation&&visible.length?<Alert type="info" showIcon message={t(pageInterpretation)}/>:null}
       {data&&!visible.length?<Empty description={pageInterpretation?t(pageInterpretation):group?.subjects.length?t('No facts match these filters on this page.'):t('No extracted facts on this page.')}/>:null}
       {data?.deliveries.length?<Collapse ghost items={[{key:'delivery',label:t("Delivery to RockDB"),children:<Space direction="vertical">{data.deliveries.map(item=><div key={item.id}><Tag color={item.state==='delivered'?'green':item.state==='revoked'?'red':'blue'}>{item.state==='delivered'?t("Delivered"):item.state==='revoked'?t("Authorization revoked"):t("Delivery pending")}</Tag><Text type="secondary">{item.state==='waiting'?t("Rockingest will retry automatically."):''}</Text></div>)}</Space>}]} />:null}
@@ -423,8 +436,6 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
         <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}
     </div></section>
-    {rowTotal>20?<nav className="review-row-pagination" aria-label={t('Subjects on this page')}><Text type="secondary">{t('Subjects {0}–{1} of {2}',(rowPage-1)*20+1,Math.min(rowPage*20,rowTotal),rowTotal)}</Text>
-      <Pagination simple current={rowPage} pageSize={20} total={rowTotal} showSizeChanger={false} onChange={page=>{setRowWindow({key:windowKey,page});desiredFactScroll.current=0;if(factList.current)factList.current.scrollTop=0;}}/></nav>:null}
     {!evidenceOpen?reviewActions:null}</section>
       {!narrow?<><div className="review-divider" role="separator" aria-label={t('Resize review panes')} aria-orientation="vertical" aria-valuemin={30} aria-valuemax={55} aria-valuenow={factWidth} tabIndex={0}
         onKeyDown={event=>{if(['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();setFactWidth(value=>Math.max(30,Math.min(55,value+(event.key==='ArrowLeft'?-2:2))));}}}

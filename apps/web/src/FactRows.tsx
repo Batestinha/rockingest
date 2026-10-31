@@ -1,7 +1,7 @@
-import {Button,Checkbox,Dropdown,Pagination,Tag,Typography} from 'antd';
+import {Button,Checkbox,Dropdown,Tag,Typography} from 'antd';
 import {ChevronDown,ChevronUp,Ellipsis} from 'lucide-react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
-import {useEffect,useState} from 'react';
+import {memo,useMemo,useRef,useState} from 'react';
 import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
 import {t} from './i18n.js';
 import {rowIdentity,secondaryFacts} from './reviewCounts.js';
@@ -42,19 +42,12 @@ function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWo
   </div>;
 }
 
-function FactFields({facts,activeFact,title,renderFact}:{facts:ReviewFact[];activeFact?:string|undefined;title:string;renderFact:(fact:ReviewFact)=>React.ReactNode}){
-  const [page,setPage]=useState(1),size=12;
-  const activeIndex=facts.findIndex(fact=>fact.key===activeFact);
-  useEffect(()=>{if(activeIndex>=0)setPage(Math.floor(activeIndex/size)+1);},[activeFact,activeIndex]);
-  const current=Math.min(page,Math.max(1,Math.ceil(facts.length/size)));
-  return <><div className="adaptive-fields">{facts.slice((current-1)*size,current*size).map(renderFact)}</div>
-    {facts.length>size?<nav className="fact-field-pagination" aria-label={t('Fields for {0}',title)}>
-      <Typography.Text type="secondary">{t('Fields {0}–{1} of {2}',(current-1)*size+1,Math.min(current*size,facts.length),facts.length)}</Typography.Text>
-      <Pagination simple current={current} pageSize={size} total={facts.length} showSizeChanger={false} onChange={setPage}/></nav>:null}</>;
-}
-
-export function FactRows(props:Props){
-  const {workspace,subjects,selected,busy,canReview,reviewable,onSelect,onFocus,onEdit,onApprove,onReject,expanded,onExpand}=props;
+type TreeProps=Props&{root:SourceFactSubject;childrenByParent:Map<string,SourceFactSubject[]>;selectedSet:Set<string>;signature:string};
+// One top-level subject and its nested entries. It re-renders only when its own
+// signature changes, so a source page with hundreds of subjects stays responsive.
+const RowTree=memo(function RowTree(props:TreeProps){
+  const {workspace,busy,canReview,reviewable,onSelect,onFocus,onEdit,onApprove,onReject,expanded,onExpand,childrenByParent,selectedSet}=props;
+  const selected={includes:(key:React.Key)=>selectedSet.has(String(key))};
   const canSubmit=props.canSubmit??true;
   const renderFact=(subject:SourceFactSubject,fact:ReviewFact)=>{
     const delivery=fact.delivery??fact.deliverySummary;
@@ -84,10 +77,6 @@ export function FactRows(props:Props){
         <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{valueText(variant.value)}</Typography.Paragraph></div>)}</details>:null}
     </div>;
   };
-  const included=new Set(subjects.map(subject=>subject.key));
-  const childrenByParent=new Map<string,SourceFactSubject[]>();
-  for(const subject of subjects)if(subject.parentKey){const siblings=childrenByParent.get(subject.parentKey)??[];
-    siblings.push(subject);childrenByParent.set(subject.parentKey,siblings);}
   const renderSubject=(subject:SourceFactSubject,ancestors=new Set<string>()):React.ReactNode=>{
     if(ancestors.has(subject.key))return null;
     const children=childrenByParent.get(subject.key)??[];
@@ -116,12 +105,49 @@ export function FactRows(props:Props){
       </div>
       <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}
         {identityDelivery?<Tag>{t(fieldLabel(identityDelivery.visibility.toLowerCase()))} · {t('Revision {0}',identityDelivery.revision)}</Tag>:null}</div>
-      <FactFields facts={[...fields.primary.filter(f=>f!==identity),...(open?secondary:[])]} activeFact={props.activeFact} title={title} renderFact={fact=>renderFact(subject,fact)}/>
+      <div className="adaptive-fields">{[...fields.primary.filter(f=>f!==identity),...(open?secondary:[])].map(fact=>renderFact(subject,fact))}</div>
       {secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
         {open?t('Fewer fields'):t('More fields ({0})',secondary.length)}</Button>:null}
       {children.length?<div className="adaptive-fact-children" role="list" aria-label={t('Entries in {0}',title)}>
         {children.map(child=>renderSubject(child,new Set([...ancestors,subject.key])))}</div>:null}
     </div>;
   };
-  return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{subjects.filter(s=>!s.parentKey||!included.has(s.parentKey)).map(subject=>renderSubject(subject))}</div>;
+  return <>{renderSubject(props.root)}</>;
+},(a,b)=>a.root===b.root&&a.signature===b.signature&&a.childrenByParent===b.childrenByParent&&a.workspace.sourceId===b.workspace.sourceId);
+
+export function FactRows(props:Props){
+  const {subjects}=props;
+  // Rows call the latest handlers even when they skip a render.
+  const latest=useRef(props);latest.current=props;
+  const handlers=useMemo(()=>({
+    reviewable:(fact:ReviewFact)=>latest.current.reviewable(fact),
+    onSelect:(keys:string[],checked:boolean)=>latest.current.onSelect(keys,checked),
+    onFocus:(subject:SourceFactSubject,fact?:ReviewFact)=>latest.current.onFocus(subject,fact),
+    onEdit:(subject:SourceFactSubject,fact:ReviewFact)=>latest.current.onEdit(subject,fact),
+    onApprove:(subject:SourceFactSubject,fact:ReviewFact)=>latest.current.onApprove?.(subject,fact),
+    onReject:(subject:SourceFactSubject,fact:ReviewFact)=>latest.current.onReject?.(subject,fact),
+    onReference:(key:string)=>latest.current.onReference?.(key),
+    onExpand:(key:string)=>latest.current.onExpand(key)}),[]);
+  const tree=useMemo(()=>{
+    const included=new Set(subjects.map(subject=>subject.key));
+    const childrenByParent=new Map<string,SourceFactSubject[]>();
+    for(const subject of subjects)if(subject.parentKey){const siblings=childrenByParent.get(subject.parentKey)??[];
+      siblings.push(subject);childrenByParent.set(subject.parentKey,siblings);}
+    const roots=subjects.filter(s=>!s.parentKey||!included.has(s.parentKey));
+    const members=(root:SourceFactSubject)=>{const found:SourceFactSubject[]=[],seen=new Set<string>(),stack=[root];
+      while(stack.length){const next=stack.pop()!;if(seen.has(next.key))continue;seen.add(next.key);found.push(next);stack.push(...(childrenByParent.get(next.key)??[]));}return found;};
+    return {childrenByParent,roots:roots.map(root=>({root,members:members(root)}))};
+  },[subjects]);
+  const selectedSet=useMemo(()=>new Set(props.selected.map(String)),[props.selected]);
+  const shared=`${props.busy?1:0}${props.canReview?1:0}${props.canSubmit===false?0:1}${props.detail?1:0}${props.onApprove?1:0}${props.onReject?1:0}`;
+  return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{tree.roots.map(({root,members})=>{
+    let signature=shared;
+    for(const member of members){
+      if(props.activeRow===member.key)signature+=`|r${member.key}`;
+      if(props.expanded.has(member.key))signature+=`|e${member.key}`;
+      for(const fact of member.facts){signature+=selectedSet.has(fact.key)?'1':'0';if(props.activeFact===fact.key)signature+=`|f${fact.key}`;}
+    }
+    return <RowTree key={root.key} {...props} {...handlers} {...(props.onApprove?{}:{onApprove:undefined})} {...(props.onReject?{}:{onReject:undefined})} {...(props.onReference?{}:{onReference:undefined})}
+      root={root} childrenByParent={tree.childrenByParent} selectedSet={selectedSet} signature={signature}/>;
+  })}</div>;
 }
