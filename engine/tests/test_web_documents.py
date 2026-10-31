@@ -714,7 +714,9 @@ class GuidebookLifecycleTests(unittest.TestCase):
             self.assertFalse(progress['automatedComplete'])
             conversion=next(s for s in progress['details']['stages'] if s['key']=='conversion')
             self.assertEqual((conversion['completed'],conversion['total'],conversion['state']),(4,4,'complete'))
-            self.assertEqual(len(views.workspace(db,source['id'],language='pt',guidebook=True)['reviewGroups']),2)
+            groups=views.workspace(db,source['id'],language='pt',guidebook=True)['reviewGroups']
+            self.assertEqual(len(groups),2)
+            self.assertEqual([g['pageIds'] for g in groups],[[g['key']] for g in groups])
             self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='plan_web' AND input ? 'issues'",(version['id'],)).fetchone())
             self.assertTrue(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='extract' AND receipt IS NULL",(version['id'],)).fetchone())
             self.assertFalse(db.execute('SELECT 1 FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',(version['id'],)).fetchone())
