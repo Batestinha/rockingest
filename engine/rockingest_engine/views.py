@@ -128,7 +128,24 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
             'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': 5000}
 
 
+def without_subject(citation):
+    """Drop the embedded subject record, which nothing in the workspace reads
+    (2026-10-31: 67 MB of Cabo's 200 MB of citations)."""
+    locator = citation.get('locator')
+    if not isinstance(locator, dict):
+        return citation
+    locator = {k: v for k, v in locator.items() if k != 'subject'}
+    if isinstance(locator.get('originalCitation'), dict):
+        locator['originalCitation'] = without_subject(locator['originalCitation'])
+    return {**citation, 'locator': locator}
+
+
 def fact_rows(db, version_id):
+    # Rows are decoded one at a time, so only slim citations are ever held.
+    return [{**row, 'citation': without_subject(row['citation'])} for row in _fact_rows(db, version_id)]
+
+
+def _fact_rows(db, version_id):
     return db.execute('''SELECT f.*, e.parent_key,e.source_label,e.name AS entity_name,e.kind AS entity_kind, d.id AS decision_id,
         CASE WHEN d.decision='approved' AND delivery.state='revoked' THEN NULL ELSE d.decision END AS decision,d.actor_id,d.value AS decision_value,
         original.version_id AS approval_version_id,d.fact_sha256 AS approved_fact_sha256,d.evidence_sha256 AS approved_evidence_sha256 FROM facts f
@@ -136,7 +153,7 @@ def fact_rows(db, version_id):
         LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         LEFT JOIN facts original ON original.id=d.fact_id
-        WHERE f.version_id=%s AND NOT f.superseded ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id,)).fetchall()
+        WHERE f.version_id=%s AND NOT f.superseded ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id,))
 
 
 def page_status_rows(db, version_id):
@@ -264,6 +281,19 @@ def document_subject_order(subjects, entities, pages):
     return ordered
 
 
+# Locator keys the review UI reads; subject ordering also reads 'region'.
+REVIEW_LOCATOR_KEYS = ('blockKey', 'sectionKey', 'sectionHeading', 'normalizedHtmlDomPath', 'domPath',
+                       'textStartCharacter', 'textEndCharacter', 'featureGeometry', 'evidenceKind',
+                       'sourcePageId', 'sourceField', 'pageNumber')
+
+
+def review_citation_display(citation, keys=REVIEW_LOCATOR_KEYS + ('region',)):
+    """A citation without provenance copies (original citation, subject record,
+    context passages). Approval hashes come from stored facts, not from this."""
+    locator = citation.get('locator') or {}
+    return {**citation, 'locator': {k: locator[k] for k in keys if k in locator}}
+
+
 def workspace(db, source_id, version_id=None, *, language=None, guidebook=False, interpretation=False):
     source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
     if not source:
@@ -276,19 +306,23 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     interpretations = page_interpretations(db, version['id'])
     subjects = OrderedDict()
     facts = fact_rows(db, version['id'])
+    review_revision = digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in facts])
     book=guidebook_projection(db,version['id'],language) if guidebook and version.get('web_recipe') else None
     book_pages={p['id']:p for p in ((book or {}).get('document') or {}).get('pages',[])}
     support={}
-    for row in db.execute('SELECT e.* FROM fact_evidence e JOIN facts f ON f.id=e.fact_id WHERE f.version_id=%s AND NOT f.superseded',(version['id'],)).fetchall():
-        support.setdefault(str(row['fact_id']),[]).append(row['citation'])
+    for row in db.execute('SELECT e.fact_id,e.citation FROM fact_evidence e JOIN facts f ON f.id=e.fact_id WHERE f.version_id=%s AND NOT f.superseded',(version['id'],)):
+        support.setdefault(str(row['fact_id']),[]).append(without_subject(row['citation']))
     if book:
         facts=[f for f in facts if str(f['page_id']) in book_pages or any(c['pageId'] in book_pages for c in support.get(str(f['id']),[]))]
     location_contexts = publication_contexts(db, facts)
     entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
     source_bindings={row['entity_key']:str(row['source_subject_id']) for row in db.execute('''SELECT b.* FROM source_entity_bindings b
         JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s''',(version['id'],)).fetchall()}
-    delivery_revisions={str(row['fact_id']):row['payload'] for row in db.execute('''SELECT r.fact_id,r.payload FROM source_fact_revisions r
-        JOIN facts f ON f.delivery_revision_id=r.id WHERE f.version_id=%s''',(version['id'],)).fetchall()}
+    # Only the identity keys are shown; whole payloads were 127 MB for Cabo.
+    delivery_revisions={str(row['fact_id']):row['payload'] for row in db.execute('''SELECT r.fact_id,jsonb_build_object(
+        'revisionId',r.payload->'revisionId','revision',r.payload->'revision','previousRevisionId',r.payload->'previousRevisionId',
+        'sourceSubjectId',r.payload->'sourceSubjectId','observationId',r.payload->'observationId','visibility',r.payload->'visibility') AS payload
+        FROM source_fact_revisions r JOIN facts f ON f.delivery_revision_id=r.id WHERE f.version_id=%s''',(version['id'],)).fetchall()}
     cited_ids = {str(fact['page_id']) for fact in facts}
     cited_ids.update(c['pageId'] for fact in facts for c in fact['citation']['locator'].get('contextCitations', []))
     cited_ids.update(c['pageId'] for fact in facts for c in support.get(str(fact['id']),[]))
@@ -337,6 +371,12 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
                                 'reviewerUserId': str(fact['actor_id']) if fact['actor_id'] else None, 'approval': approval,
                                 'removed': fact['removed'], 'verificationNote': fact['verification_note'], 'uncertain': fact['uncertain'],
                                 'ready': fact['ready'] and version['sha256'] is not None})
+        # Located; keep only what ordering and the review UI read so each fact's
+        # provenance copies are freed now (2026-10-31: Cabo peaked at 2 GB).
+        entry = subject['facts'][-1]
+        fact['citation'] = entry['citation'] = review_citation_display(fact['citation'])
+        entry['supportingCitations'] = [review_citation_display(c) for c in entry['supportingCitations']]
+        support.pop(str(fact['id']), None)
     for key in list(subjects):
         ancestor = subjects[key].get('parentKey')
         while ancestor and ancestor not in subjects:
@@ -381,7 +421,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2) if interpretation else None
     return {**({'interpretation':understanding} if understanding else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
             'runId': str(version['id']), 'factVisibility':source['fact_visibility'], **({'guidebook':book} if guidebook and book else {}),
-            'reviewRevision': digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in fact_rows(db,version['id'])]),
+            'reviewRevision': review_revision,
             'columns': [{'letter': column_letter(i), 'field': name, **({'label': source_labels[name]} if name in source_labels else {})}
                         for i, name in enumerate(fields)],
             'subjects': ordered_subjects, 'context': [], **({'reviewGroups': list(groups.values())} if groups else {}),
