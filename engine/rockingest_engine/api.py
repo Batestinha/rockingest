@@ -123,10 +123,15 @@ def json_default(value):
 
 
 @app.get('/sources/{source_id}/facts')
-def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False, interpretation: str | None = None):
+def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False, interpretation: str | None = None,
+          scope: str | None = None, subjects: str | None = None):
+    detail = set(subjects.split(',')) if subjects else None
+    if (scope not in (None, 'summary')) or (detail is not None and (scope or len(detail) > 1000)):
+        intake.fail('invalid_workspace_scope', 400)
     with connect() as db:
         result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook,
-                                 interpretation='v3' if interpretation=='v3' else interpretation=='v2')
+                                 interpretation=False if detail is not None else 'v3' if interpretation=='v3' else interpretation=='v2',
+                                 summary=scope == 'summary', detail=detail)
         if result is None:
             intake.fail('source_not_found', 404)
     # Serialized directly: FastAPI's encoder copies the whole workspace first.

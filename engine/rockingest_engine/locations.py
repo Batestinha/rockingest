@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import closing
+from functools import lru_cache
+from array import array
 import csv
 import ctypes
 import io
@@ -133,6 +135,9 @@ def backfill(page, unit, version):
     return geometry(layers, page['image_blob'])
 
 
+# A workspace locates tens of thousands of quotes on the same pages and with
+# the same scopes; recomputing these took two thirds of Cabo's 70 s render.
+@lru_cache(maxsize=256)
 def normalized_offsets(text):
     """Use the verifier's whitespace equivalence while retaining source offsets."""
     chars, offsets = [], []
@@ -140,7 +145,7 @@ def normalized_offsets(text):
         if chars:
             chars.append(' '); offsets.append(match.start()-1)
         chars.extend(match.group()); offsets.extend(range(match.start(), match.end()))
-    return ''.join(chars), offsets
+    return ''.join(chars), array('l', offsets)
 
 
 def rotate(bounds, rotation):
@@ -212,6 +217,7 @@ def review_citation(citation, field, value):
         'contextCitations': [*locator.get('contextCitations', []), citation]}}
 
 
+@lru_cache(maxsize=2048)
 def quote_pattern(quote):
     """Match unchanged source words across a rendered break after a hyphen."""
     quote = ' '.join(quote.split())

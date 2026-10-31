@@ -14,13 +14,11 @@ def citation():
 
 
 class ReviewPayloadTests(unittest.TestCase):
-    def test_workspace_rows_drop_only_the_embedded_subject(self):
-        slim = views.without_subject(citation())
-        self.assertNotIn('subject', slim['locator'])
-        self.assertNotIn('subject', slim['locator']['originalCitation']['locator'])
-        self.assertEqual(slim['locator']['contextCitations'], citation()['locator']['contextCitations'])
-        self.assertEqual({k: v for k, v in slim.items() if k != 'locator'},
-                         {k: v for k, v in citation().items() if k != 'locator'})
+    def test_workspace_sql_trims_only_unread_citation_parts(self):
+        self.assertEqual(views.citation_sql('f.citation'),
+                         "(f.citation #- '{locator,subject}' #- '{locator,originalCitation,locator,subject}')")
+        self.assertTrue(views.citation_sql('e.citation', summary=True).endswith("#- '{locator,originalCitation}')"),
+                        'a summary locates nothing, so it needs no original citation')
 
     def test_review_payload_keeps_only_what_the_ui_reads(self):
         # Production 2026-10-31: provenance copies made Cabo's review 247 MB.

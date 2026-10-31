@@ -128,32 +128,35 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
             'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': 5000}
 
 
-def without_subject(citation):
-    """Drop the embedded subject record, which nothing in the workspace reads
-    (2026-10-31: 67 MB of Cabo's 200 MB of citations)."""
-    locator = citation.get('locator')
-    if not isinstance(locator, dict):
-        return citation
-    locator = {k: v for k, v in locator.items() if k != 'subject'}
-    if isinstance(locator.get('originalCitation'), dict):
-        locator['originalCitation'] = without_subject(locator['originalCitation'])
-    return {**citation, 'locator': locator}
+def citation_sql(column, summary=False):
+    """A stored citation without what the workspace never reads, trimmed in SQL so
+    it is never decoded: the embedded subject record (2026-10-31: 67 MB of Cabo's
+    200 MB of citations) and, for a summary that locates nothing, the original
+    citation copy."""
+    paths = ['{locator,subject}', '{locator,originalCitation,locator,subject}', *(['{locator,originalCitation}'] if summary else [])]
+    return '(' + column + ''.join(f" #- '{path}'" for path in paths) + ')'
 
 
-def fact_rows(db, version_id):
-    # Rows are decoded one at a time, so only slim citations are ever held.
-    return [{**row, 'citation': without_subject(row['citation'])} for row in _fact_rows(db, version_id)]
+_fact_columns = None
 
 
-def _fact_rows(db, version_id):
-    return db.execute('''SELECT f.*, e.parent_key,e.source_label,e.name AS entity_name,e.kind AS entity_kind, d.id AS decision_id,
+def fact_rows(db, version_id, *, summary=False, subject_keys=None):
+    global _fact_columns
+    if _fact_columns is None:
+        # Every column but the citation, which is selected trimmed; read from
+        # the catalog so a new column cannot silently go missing.
+        _fact_columns = [r['attname'] for r in db.execute("""SELECT attname FROM pg_attribute WHERE attrelid='facts'::regclass
+            AND attnum>0 AND NOT attisdropped ORDER BY attnum""").fetchall() if r['attname'] != 'citation']
+    columns = ','.join('f.' + name for name in _fact_columns)
+    return db.execute(f'''SELECT {columns},{citation_sql('f.citation', summary)} AS citation, e.parent_key,e.source_label,e.name AS entity_name,e.kind AS entity_kind, d.id AS decision_id,
         CASE WHEN d.decision='approved' AND delivery.state='revoked' THEN NULL ELSE d.decision END AS decision,d.actor_id,d.value AS decision_value,
         original.version_id AS approval_version_id,d.fact_sha256 AS approved_fact_sha256,d.evidence_sha256 AS approved_evidence_sha256 FROM facts f
         LEFT JOIN entities e ON e.key=f.subject_key
         LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         LEFT JOIN facts original ON original.id=d.fact_id
-        WHERE f.version_id=%s AND NOT f.superseded ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id,))
+        WHERE f.version_id=%s AND NOT f.superseded AND (%s::text[] IS NULL OR f.subject_key=ANY(%s::text[]))
+        ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id, subject_keys, subject_keys)).fetchall()
 
 
 def page_status_rows(db, version_id):
@@ -225,6 +228,14 @@ def document_subject_order(subjects, entities, pages):
     from .semantics import normalize
     import re
 
+    normalized_pages = {}
+
+    def page_texts(page):
+        if id(page) not in normalized_pages:
+            normalized_pages[id(page)] = [normalize(text) for text in
+                [page['text'], *[layer['text'] for layer in (page.get('geometry') or {}).get('layers', [])]]]
+        return normalized_pages[id(page)]
+
     def position(subject):
         entity = entities.get(subject['key'], {})
         citations = [entity['citation']] if entity.get('citation') else []
@@ -248,8 +259,7 @@ def document_subject_order(subjects, entities, pages):
                     visual_positions.append((page.get('reviewOrder',page['number']), region['y'], region['x']))
                 continue
             quote = normalize(cite['sourceText'])
-            texts = [page['text'], *[layer['text'] for layer in (page.get('geometry') or {}).get('layers', [])]]
-            offsets = [normalize(text).find(quote) for text in texts] if quote else []
+            offsets = [text.find(quote) for text in page_texts(page)] if quote else []
             offsets = [offset for offset in offsets if offset >= 0]
             if offsets:
                 text_positions.append((page.get('reviewOrder',page['number']), min(offsets), 0))
@@ -294,7 +304,15 @@ def review_citation_display(citation, keys=REVIEW_LOCATOR_KEYS + ('region',)):
     return {**citation, 'locator': {k: locator[k] for k in keys if k in locator}}
 
 
-def workspace(db, source_id, version_id=None, *, language=None, guidebook=False, interpretation=False):
+def workspace(db, source_id, version_id=None, *, language=None, guidebook=False, interpretation=False,
+              summary=False, detail=None):
+    """A source's review workspace.
+
+    summary: every subject and fact without highlight locations, for paging,
+    counts and references. detail: only the evidence (citations and locations)
+    of the given subject keys, for the page being reviewed. A source without a
+    subject hierarchy pages by its locations, so its summary stays complete.
+    """
     source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
     if not source:
         return None
@@ -302,19 +320,26 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
                          (source_id, version_id) if version_id else (source_id,)).fetchone()
     if not version:
         return None
-    base = source_row(db, source, version)
-    interpretations = page_interpretations(db, version['id'])
+    # Evidence for some subjects needs neither the source header nor page status.
+    base = source_row(db, source, version) if detail is None else None
+    interpretations = page_interpretations(db, version['id']) if detail is None else {}
     subjects = OrderedDict()
-    facts = fact_rows(db, version['id'])
+    keys = sorted(detail) if detail is not None else None
+    if summary and not db.execute('''SELECT EXISTS(SELECT 1 FROM facts f JOIN entities e ON e.key=f.subject_key
+            WHERE f.version_id=%s AND NOT f.superseded) AS hierarchical''', (version['id'],)).fetchone()['hierarchical']:
+        summary = False
+    facts = fact_rows(db, version['id'], summary=summary, subject_keys=keys)
     review_revision = digest([(str(row['id']), row['fact_sha256'], str(row['decision_id'])) for row in facts])
     book=guidebook_projection(db,version['id'],language) if guidebook and version.get('web_recipe') else None
     book_pages={p['id']:p for p in ((book or {}).get('document') or {}).get('pages',[])}
     support={}
-    for row in db.execute('SELECT e.fact_id,e.citation FROM fact_evidence e JOIN facts f ON f.id=e.fact_id WHERE f.version_id=%s AND NOT f.superseded',(version['id'],)):
-        support.setdefault(str(row['fact_id']),[]).append(without_subject(row['citation']))
+    for row in db.execute(f'''SELECT e.fact_id,{citation_sql('e.citation', summary)} AS citation FROM fact_evidence e JOIN facts f ON f.id=e.fact_id
+            WHERE f.version_id=%s AND NOT f.superseded AND (%s::text[] IS NULL OR f.subject_key=ANY(%s::text[]))
+            ORDER BY e.fact_id,e.created_at,e.evidence_sha256''',(version['id'],keys,keys)).fetchall():
+        support.setdefault(str(row['fact_id']),[]).append(row['citation'])
     if book:
         facts=[f for f in facts if str(f['page_id']) in book_pages or any(c['pageId'] in book_pages for c in support.get(str(f['id']),[]))]
-    location_contexts = publication_contexts(db, facts)
+    location_contexts = {} if summary else publication_contexts(db, facts)
     entities = {row['key']: row for row in db.execute('SELECT * FROM entities WHERE version_id=%s', (version['id'],)).fetchall()}
     source_bindings={row['entity_key']:str(row['source_subject_id']) for row in db.execute('''SELECT b.* FROM source_entity_bindings b
         JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s''',(version['id'],)).fetchall()}
@@ -334,7 +359,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     cited_ids.update(entities[key]['citation']['pageId'] for key in needed if key in entities)
     pages = db.execute('''SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence
         FROM pages WHERE (%s AND version_id=%s) OR id=ANY(%s::uuid[]) ORDER BY number''',
-        (not bool(book),version['id'],list(cited_ids|set(book_pages)))).fetchall()
+        (not bool(book) and detail is None,version['id'],list(cited_ids|set(book_pages)))).fetchall()
     missing_containers={p['container_page_id'] for p in pages if p['container_page_id']} - {p['id'] for p in pages}
     if missing_containers:
         pages+=db.execute('SELECT id,number,title,text,image_blob,url,width,height,geometry,container_page_id,web_evidence FROM pages WHERE id=ANY(%s::uuid[])',
@@ -362,7 +387,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
                                 **({'reviewPageIds':list(dict.fromkeys(review_ids))} if book else {}),
-                                'sourceLocations': [locate(focus_citation(review_citation(cite, fact['field'], fact['value']),
+                                'sourceLocations': [] if summary else [locate(focus_citation(review_citation(cite, fact['field'], fact['value']),
                                     location_contexts.get(str(fact['id']))), by_id[cite['pageId']], fact['field'],
                                     fact['entity_name'] or fact['subject_name'], fact['value']) for cite in
                                     [*citations, *fact['citation']['locator'].get('contextCitations', [])]
@@ -377,6 +402,10 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         fact['citation'] = entry['citation'] = review_citation_display(fact['citation'])
         entry['supportingCitations'] = [review_citation_display(c) for c in entry['supportingCitations']]
         support.pop(str(fact['id']), None)
+    if detail is not None:
+        return {'subjects': [{'key': key, 'facts': [
+            {k: fact[k] for k in ('key', 'citation', 'supportingCitations', 'sourceLocations')} for fact in subject['facts']]}
+            for key, subject in subjects.items()]}
     for key in list(subjects):
         ancestor = subjects[key].get('parentKey')
         while ancestor and ancestor not in subjects:
@@ -419,7 +448,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     from .interpretation_views import workspace as interpretation_workspace
     understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2) if interpretation else None
-    return {**({'interpretation':understanding} if understanding else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
+    return {**({'interpretation':understanding} if understanding else {}),**({'scope':'summary'} if summary else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
             'runId': str(version['id']), 'factVisibility':source['fact_visibility'], **({'guidebook':book} if guidebook and book else {}),
             'reviewRevision': review_revision,
             'columns': [{'letter': column_letter(i), 'field': name, **({'label': source_labels[name]} if name in source_labels else {})}

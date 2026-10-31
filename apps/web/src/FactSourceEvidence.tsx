@@ -9,7 +9,7 @@ import {t} from './i18n.js';
 
 export type EvidenceView={scale:number;rotation:number;manual:boolean;left:number;top:number;initialized:boolean;focusKey?:string;presentationVersion?:string|undefined};
 export type EvidenceMemory={views:Map<string,EvidenceView>;pages:Map<string,string>};
-type Props={workspace:FactWorkspace;pageIds:string[];subject:SourceFactSubject|undefined;fact?:ReviewFact|undefined;memory:EvidenceMemory;onExpand?:()=>void;compact?:boolean};
+type Props={workspace:FactWorkspace;pageIds:string[];subject:SourceFactSubject|undefined;fact?:ReviewFact|undefined;memory:EvidenceMemory;onExpand?:()=>void;compact?:boolean;locating?:boolean};
 type SourcePassage={key:string;text:string;heading?:string;active:boolean};
 const overlap=(a:Box,b:Box)=>Math.max(0,Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y));
 const storedRotation=(id:string):number|null=>{try{const value=localStorage.getItem(`rockingest:page-rotation:${id}`);return value!==null&&[0,90,180,270].includes(Number(value))?Number(value):null;}catch{return null;}};
@@ -44,7 +44,7 @@ function HighlightedText({text,quotes}:{text:string;quotes:string[]}){
   return <>{content}</>;
 }
 
-export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpand,compact=false}:Props){
+export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpand,compact=false,locating=false}:Props){
   // Ancestor evidence is available after the group's own pages. It must not
   // turn "Page 12" into page 1 merely because the area heading is cited there.
   const selectedFacts=fact?[fact]:subject?.facts??[];
@@ -142,6 +142,8 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
     restore();const observer=new ResizeObserver(restore);observer.observe(viewport);return()=>{viewReady.current=false;observer.disconnect();};
   },[page?.id]);
   useEffect(()=>{if(page?.presentation&&view.presentationVersion!==page.presentation.version&&!view.manual)focus();},[page?.presentation?.version]);
+  // Locations arrive after the page's summary; show them unless the reviewer has moved the view.
+  useEffect(()=>{if(!locating&&view.initialized&&!view.manual&&current.current.target)reveal(true);},[locating]);
   useLayoutEffect(()=>{if(!pendingScroll.current||!root.current?.clientWidth||!root.current.clientHeight||renderedScale!==view.scale||renderedRotation!==view.rotation)return;
     const pending=pendingScroll.current;pendingScroll.current=undefined;viewReady.current=true;
     if(pending==='evidence')reveal();else root.current.scrollTo(pending);
@@ -234,7 +236,8 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
           <p>{passage.active?<mark className="source-text-highlight" aria-label={t('Highlighted source passage')}>{passage.text}</mark>:passage.text}</p></section>)}
       </div>:page?<div className="evidence-empty-text">{t('Captured text is unavailable. Open the original source to inspect this page.')}</div>:<Empty description={t('Historical or unlocated evidence')}/>}
     </div>
-    {subject&&!unique.length&&!hasTextHighlight?<div className="evidence-notice">{t('An exact highlight is unavailable for this row.')}</div>:null}
+    {subject&&locating?<div className="evidence-notice" role="status">{t('Locating evidence…')}</div>:
+      subject&&!unique.length&&!hasTextHighlight?<div className="evidence-notice">{t('An exact highlight is unavailable for this row.')}</div>:null}
     <Drawer title={t('Captured text')} zIndex={1300} open={textOpen} onClose={()=>setTextOpen(false)} width="min(600px, 100vw)">{pages.map(item=>{const itemPassages=citedPassages(workspace,item.id,subject,fact);return <section key={item.id}><Typography.Title level={5}>{t('Page {0}',workspace.pages.find(p=>p.id===item.id)?.reviewOrder??item.pageNumber)}</Typography.Title>
       {item.text?<pre className="evidence-text"><HighlightedText text={item.text} quotes={itemPassages.filter(passage=>passage.active).map(passage=>passage.text)}/></pre>:<div className="evidence-text evidence-passages">{itemPassages.map(passage=><p key={passage.key}>{passage.text}</p>)}</div>}</section>;})}</Drawer>
   </aside>;
