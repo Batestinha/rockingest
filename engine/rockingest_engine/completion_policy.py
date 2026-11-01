@@ -8,6 +8,13 @@ def enabled(db, version_id):
 
 
 def block(db, row, unit, reason, details=None):
+    """Close a bounded execution that cannot continue on its own strategy.
+
+    'blocked' is transient: the next maintenance pass offers the one retained
+    budget recovery and then settles whatever is still blocked
+    (settle_blocked). No state may wait for a person; human review and feedback
+    act on the settled result.
+    """
     from psycopg.types.json import Jsonb
     from .db import audit
     db.execute("""UPDATE interpretation_units SET state='blocked',technical_blocker=%s,
@@ -36,3 +43,101 @@ def admit_recovery(db,row,unit,packet,plan):
     if not admitted:
         block(db,row,unit,'repeated_recovery_plan')
     return bool(admitted)
+
+
+INPUTS_CHANGED = 'reconciliation_inputs_changed'
+# Settling republishes source readings; bound the work of one maintenance pass.
+SETTLE_BATCH = 8
+
+
+def await_inputs(db, row, unit, comparison):
+    """Changed comparison inputs are a wait on automatic source work, never a blocker."""
+    from psycopg.types.json import Jsonb
+    from .db import audit
+    db.execute("UPDATE interpretation_reconciliations SET status='dependencies' WHERE interpretation_id=%s",
+               (comparison['interpretation_id'],))
+    db.execute("""UPDATE interpretation_units SET state='waiting_dependencies',technical_blocker=NULL,
+        blocked_at=NULL,completed_at=NULL WHERE id=%s""", (row['id'],))
+    if unit is not None:
+        db.execute("""UPDATE units SET receipt=%s,completed_at=now(),retry_at=NULL,error_code=NULL
+            WHERE id=%s AND receipt IS NULL""", (Jsonb({'waitingFor':INPUTS_CHANGED,'acceptedCoverage':False}),unit['id']))
+    audit(db, None, 'interpretation.reconciliation_inputs_changed', row['id'],
+          {'workId': str(unit['id']) if unit else None, 'waitingFor': 'source_interpretations', 'acceptedCoverage': False})
+
+
+def settle_blocked(db, version_id):
+    """Finish every blocked unit automatically; ingestion never waits for manual input.
+
+    Runs after interpretation_budget.recover in the same maintenance pass, so a
+    budget block still receives its one retained recovery first. A source root
+    publishes its current reading with unaccepted records marked uncertain and
+    the open findings as notes. A comparison that could not be resolved is
+    recorded as unresolved and its source readings return to review unchanged.
+    """
+    rows = db.execute("""SELECT i.* FROM interpretation_units i JOIN versions v ON v.id=i.version_id
+        JOIN sources s ON s.id=v.source_id WHERE i.version_id=%s AND v.current AND s.retired_at IS NULL
+        AND i.state='blocked'
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL)
+        ORDER BY i.ordinal LIMIT %s FOR UPDATE OF i SKIP LOCKED""", (version_id, SETTLE_BATCH)).fetchall()
+    settled, republish = [], set()
+    for row in rows:
+        reason = row['technical_blocker'] or 'technical_blocker_unrecorded'
+        comparison = db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',
+                                (row['id'],)).fetchone()
+        if comparison and reason == INPUTS_CHANGED:
+            await_inputs(db, row, None, comparison)
+        elif comparison:
+            settle_comparison(db, row, comparison, reason, republish)
+        else:
+            settle_root(db, row, reason)
+        settled.append(str(row['id']))
+    # Preparation withheld comparison inputs while they ran. Republishing each
+    # finished source once restores exactly the readings it still stands behind.
+    from .interpretation_publish import reconcile as reproject
+    for identifier in sorted(republish):
+        source = db.execute("SELECT * FROM interpretation_units WHERE id=%s AND state='complete'", (identifier,)).fetchone()
+        if source:
+            reproject(db, source, force=True)
+    return settled
+
+
+def settle_root(db, row, reason):
+    from .db import audit
+    from .interpretation import finish_verified
+    from .interpretation_publish import reconcile as reproject
+    published = 0
+    if row['revision_id']:
+        # settled_revision_id makes publication emit unaccepted records as
+        # uncertain facts with their open findings (interpretation_budget.settled_notes);
+        # structurally invalid records stay withheld.
+        db.execute('UPDATE interpretation_units SET settled_revision_id=revision_id WHERE id=%s', (row['id'],))
+        row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (row['id'],)).fetchone()
+        reproject(db, row, force=True)
+        published = db.execute('''SELECT count(DISTINCT p.fact_id) n FROM interpretation_publications p
+            JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND p.revision_id=%s
+            AND f.ready AND NOT f.superseded AND NOT f.removed''', (row['id'], row['revision_id'])).fetchone()['n']
+    finish_verified(db, row, verified=False)
+    db.execute('UPDATE interpretation_units SET technical_blocker=NULL,blocked_at=NULL,settled_reason=%s WHERE id=%s',
+               (reason, row['id']))
+    audit(db, None, 'interpretation.settled_unverified', row['id'],
+          {'reason': reason, 'revisionId': str(row['revision_id']) if row['revision_id'] else None,
+           'publishedFacts': published, 'acceptedCoverage': False, 'humanInputRequired': False})
+
+
+def settle_comparison(db, row, comparison, reason, republish):
+    from .db import audit
+    from .interpretation_publish import protected_sql
+    # A partial resolution never stands in for the compared readings.
+    withdrawn = db.execute(f'''UPDATE facts f SET ready=false WHERE ready AND NOT ({protected_sql()})
+        AND id IN (SELECT fact_id FROM interpretation_publications WHERE interpretation_id=%s)
+        RETURNING id''', (row['id'],)).fetchall()
+    sources = sorted({s['interpretationId'] for s in comparison['input_snapshot']})
+    republish.update(sources)
+    db.execute("""UPDATE interpretation_reconciliations SET status='unresolved',active_proposal_id=NULL
+        WHERE interpretation_id=%s""", (row['id'],))
+    db.execute("""UPDATE interpretation_units SET state='complete',completed_at=now(),technical_blocker=NULL,
+        blocked_at=NULL WHERE id=%s""", (row['id'],))
+    db.execute('UPDATE interpretation_units SET settled_reason=%s WHERE id=%s', (reason, row['id']))
+    audit(db, None, 'interpretation.reconciliation_unresolved', row['id'],
+          {'reason': reason, 'generation': comparison['generation'], 'withdrawnOutputs': len(withdrawn),
+           'republishedSources': sources, 'acceptedCoverage': False, 'humanInputRequired': False})

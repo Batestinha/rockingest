@@ -790,6 +790,10 @@ def prepare(db, version):
     refresh_review_batches(db,version['id'])
     from .interpretation_budget import recover as recover_budget
     recover_budget(db,version['id'])
+    # After its one retained recovery, nothing may remain blocked: ingestion
+    # never waits for manual input (completion_policy.settle_blocked).
+    from .completion_policy import settle_blocked
+    settle_blocked(db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL''',
         (Jsonb({'replacedByRecipe':k.RECIPE,'meaning':'Work replaced by source interpretation manifest; not accepted coverage.'}),version['id'],list(LEGACY)))

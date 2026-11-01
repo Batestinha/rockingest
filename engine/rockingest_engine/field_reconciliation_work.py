@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 
 from . import blobs, knowledge as k, field_reconciliation as contract
 from .db import audit, canonical, connect, digest, stable_id
-from .completion_policy import block
+from .completion_policy import await_inputs, block
 
 
 def context(db,unit):
@@ -131,9 +131,14 @@ def inputs_current(db,comparison):
         if key not in checked:
             source=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(key,)).fetchone()
             packet=json.loads(blobs.read(source['evidence_blob']))
-            checked[key]=check_status(db,source,graph_for(db,source),packet)
-        deps,checks=checked[key]
-        if deps.get(saved['target'])!=saved['dependencySha256'] or checks.get(saved['target'])!='accepted':return False
+            # A source settled at its current revision publishes unaccepted
+            # records as uncertain readings; that reading is final input, not
+            # a change. Otherwise every comparison citing it would re-run forever.
+            settled=bool(source['settled_revision_id']) and str(source['settled_revision_id'])==str(source['revision_id'])
+            checked[key]=(*check_status(db,source,graph_for(db,source),packet),settled)
+        deps,checks,settled=checked[key]
+        if deps.get(saved['target'])!=saved['dependencySha256']:return False
+        if checks.get(saved['target'])!='accepted' and not settled:return False
     return True
 
 
@@ -146,7 +151,7 @@ def commit(db,unit,result):
     if unit['input']['generation']!=comparison['generation']:
         result['superseded']=True;return
     if not inputs_current(db,comparison):
-        block(db,row,unit,'reconciliation_inputs_changed');return
+        await_inputs(db,row,unit,comparison);return
     if result.get('budgetExceeded'):
         block(db,row,unit,'interpretation_budget_exhausted',result['budgetExceeded']);return
     if result.get('validationFindings'):
@@ -302,19 +307,31 @@ def recover(db,unit,code):
     return True
 
 
+REFRESH_BATCH=16
+
+
 def refresh(db,version_id):
     """Dependent identity work and stale source inputs resume through ordinary admission."""
     from .interpretation import graph_for
     from .interpretation_publish import reconcile as reproject
     rows=db.execute('''SELECT r.* FROM interpretation_reconciliations r JOIN interpretation_units i ON i.id=r.interpretation_id
         WHERE r.version_id=%s AND r.protocol=%s AND (r.status='dependencies'
-            OR i.technical_blocker='reconciliation_inputs_changed') FOR UPDATE OF r''',(version_id,contract.PROTOCOL)).fetchall()
+            OR i.technical_blocker='reconciliation_inputs_changed') ORDER BY i.ordinal LIMIT %s FOR UPDATE OF r''',
+        (version_id,contract.PROTOCOL,REFRESH_BATCH)).fetchall()
+    # Comparisons share sources: republish each finished source once per pass
+    # (2026-11-01 rehearsal: 38 Cabo comparisons republished one 28-page root 38 times, 450 s).
+    republish=set()
     for comparison in rows:
         sources=[db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
                  for identifier in sorted({s['interpretationId'] for s in comparison['input_snapshot']})]
-        if any(not source or source['state']!='complete' for source in sources):continue
-        for source in sources:reproject(db,source,force=True)
+        # Wait only on source work that is still running; every running root
+        # finishes or settles automatically. An excluded or missing source has
+        # no reading left to compare and cannot hold the comparison open.
+        if any(source and source['state'] not in ('complete','excluded') for source in sources):continue
+        republish.update(str(source['id']) for source in sources if source and source['state']=='complete')
         db.execute("UPDATE interpretation_reconciliations SET status='superseded' WHERE interpretation_id=%s",(comparison['interpretation_id'],))
         db.execute("""UPDATE interpretation_units SET state='excluded',technical_blocker=NULL,blocked_at=NULL,
             completed_at=now() WHERE id=%s""",(comparison['interpretation_id'],))
         audit(db,None,'interpretation.reconciliation_superseded',comparison['interpretation_id'],{'sourceDependenciesChecked':True})
+    for identifier in sorted(republish):
+        reproject(db,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone(),force=True)

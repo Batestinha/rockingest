@@ -736,6 +736,7 @@
   "{0} / {1} source sections and images verified": "{0} / {1} secções e imagens da fonte verificadas",
   "{0} / {1} source comparisons verified": "{0} / {1} comparações da fonte verificadas",
   "{0} technical blockers remain": "Restam {0} impedimentos técnicos",
+  "{0} checks finished without full AI verification; their facts are marked uncertain for review": "{0} verificações terminaram sem verificação completa por IA; os seus factos estão marcados como incertos para revisão",
   "{0} source disagreements checked and retained for review": "{0} divergências da fonte verificadas e preservadas para revisão",
   "Last hour: {0} checks accepted · {1} reopened": "Última hora: {0} verificações aceites · {1} reabertas",
   "Elapsed: {0} · Active processing: {1}": "Tempo decorrido: {0} · Processamento ativo: {1}",

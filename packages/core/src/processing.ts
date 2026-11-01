@@ -153,6 +153,8 @@ const InterpretationProgressV2Schema=z.object({schemaVersion:z.literal(2),
   activeSeconds:z.number().int().nonnegative(),readyFeatures:z.number().int().nonnegative(),
   referenceImages:z.number().int().nonnegative().default(0)}).strict();
 const InterpretationStageSchema=z.object({required:z.number().int().nonnegative(),verified:z.number().int().nonnegative(),
+  // Finished automatically without every check accepted; facts carry the open findings.
+  settled:z.number().int().nonnegative().default(0),
   outstanding:z.number().int().nonnegative(),blocked:z.number().int().nonnegative(),sourceConflicts:z.number().int().nonnegative(),
   superseded:z.number().int().nonnegative(),startedAt:z.string().nullable(),lastProgressAt:z.string().nullable()}).strict();
 export const InterpretationProgressSchema=z.discriminatedUnion('schemaVersion',[

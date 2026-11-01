@@ -681,3 +681,16 @@ CREATE TABLE IF NOT EXISTS interpretation_budgets (
   PRIMARY KEY(interpretation_id,epoch), CHECK(call_limit=initial_limit+extensions*8)
 );
 INSERT INTO engine_schema(version) VALUES(25) ON CONFLICT DO NOTHING;
+
+-- Bounded work never ends in a state that waits for a person (completion_policy.settle_blocked).
+-- A settled unit is complete without full verification; its facts carry the open findings.
+ALTER TABLE interpretation_units ADD COLUMN IF NOT EXISTS settled_reason text;
+CREATE OR REPLACE FUNCTION interpretation_units_reopen_clears_settlement() RETURNS trigger AS $$
+BEGIN
+  IF NEW.state<>'complete' THEN NEW.settled_reason:=NULL; END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS interpretation_units_reopen_clears_settlement ON interpretation_units;
+CREATE TRIGGER interpretation_units_reopen_clears_settlement BEFORE UPDATE OF state ON interpretation_units
+  FOR EACH ROW WHEN (NEW.state IS DISTINCT FROM OLD.state) EXECUTE FUNCTION interpretation_units_reopen_clears_settlement();
+INSERT INTO engine_schema(version) VALUES(26) ON CONFLICT DO NOTHING;
