@@ -131,6 +131,20 @@ export function AccountActions({connection,revision,canConfigure,onUpdated,onRem
   </Space>{error?<Alert type="error" message={error}/>:null}</Space>;
 }
 
+export function SignInNotices({connectionId}:{connectionId:string}){
+  const [value,setValue]=useState<{email:boolean;whatsapp:boolean}>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  useEffect(()=>{let active=true;void ingestApi.agentNotifications(connectionId).then(next=>{if(active)setValue(next);}).catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};},[connectionId]);
+  const change=async(next:{email:boolean;whatsapp:boolean})=>{setBusy(true);setError(undefined);
+    try{setValue(await ingestApi.setAgentNotifications(connectionId,next));}catch(error){setError(errorText(error));}finally{setBusy(false);}};
+  return <div className="sign-in-notices"><Text>{t('Tell me when this account needs signing in again')}</Text>
+    <Space wrap><Checkbox aria-label={t('Notify me by email')} checked={value?.email??false} disabled={!value||busy}
+      onChange={event=>void change({email:event.target.checked,whatsapp:value?.whatsapp??false})}>{t('Email')}</Checkbox>
+    <Checkbox aria-label={t('Notify me by WhatsApp')} checked={value?.whatsapp??false} disabled={!value||busy}
+      onChange={event=>void change({email:value?.email??false,whatsapp:event.target.checked})}>WhatsApp</Checkbox></Space>
+    <Paragraph type="secondary">{t('Sent to the verified email address or WhatsApp number in your Topomare account. Each person chooses for themselves.')}</Paragraph>
+    {error?<Alert type="error" message={error}/>:null}</div>;
+}
+
 function ConnectionControls({connection,onUpdated,onDisconnect}:{connection:Connection;onUpdated:()=>void;onDisconnect:()=>Promise<void>}){
   const [email,setEmail]=useState(connection.capabilities.accountIdentity?.email??'');
   const [login,setLogin]=useState<LoginStatus>(),[code,setCode]=useState(''),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
@@ -152,6 +166,7 @@ function ConnectionControls({connection,onUpdated,onDisconnect}:{connection:Conn
       {connection.capabilities.modelCatalog.errorCode?<Alert type="warning" message={t(configurationError(connection.capabilities.modelCatalog.errorCode))}/>:null}
       <Space wrap>{connection.capabilities.modelCatalog.models.map(model=><Tag key={model}>{model}</Tag>)}</Space></>:null}
     {connection.accessType==='api'&&connection.authenticationState!=='disconnected'?<div><Text>{t('Account email')} · {t('User supplied')}</Text><Space.Compact className="full-width"><Input aria-label={t('Edit account email')} type="email" value={email} onChange={event=>setEmail(event.target.value)}/><Button disabled={!email||email===connection.capabilities.accountIdentity?.email} onClick={()=>void action(()=>ingestApi.updateAgentConnection(connection.id,{accountEmail:email.trim()}))}>{t('Save email')}</Button></Space.Compact></div>:null}
+    {connection.accessType==='subscription'&&connection.authenticationState!=='disconnected'?<SignInNotices connectionId={connection.id}/>:null}
     <Space wrap><Button danger icon={<LogOut size={14}/>} loading={busy} disabled={connection.authenticationState==='disconnected'} onClick={()=>void action(onDisconnect)}>{t('Disconnect')}</Button>
       {connection.assignedRoutes.length?<Text type="secondary">{t('Preferred for: {0}',connection.assignedRoutes.join(', '))}</Text>:null}</Space>{error||login?.errorCode?<Alert type="error" message={error??t(configurationError(login?.errorCode))}/>:null}</Space>;
 }

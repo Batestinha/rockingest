@@ -32,6 +32,8 @@ const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['DELETE', new RegExp(`^/agent-connections/${UUID}$`), 'configure'],
   ['POST', new RegExp(`^/agent-connections/${UUID}/(test|disconnect|model-catalog/refresh|login|login/code|login/${UUID}/cancel)$`), 'configure'],
   ['GET', new RegExp(`^/agent-connections/${UUID}/(login|tests/${UUID})$`), 'configure'],
+  ['GET', new RegExp(`^/agent-connections/${UUID}/notifications$`), 'configure'],
+  ['PUT', new RegExp(`^/agent-connections/${UUID}/notifications$`), 'configure'],
   ['POST', new RegExp(`^/sources/${UUID}/remove$`), 'operate'],
   ['GET', new RegExp(`^/sources/${UUID}/monitoring$`), 'read'],
   ['PUT', new RegExp(`^/sources/${UUID}/monitoring$`), 'operate'],
@@ -93,6 +95,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       if(path.endsWith('/fact-visibility'))body=z.object({visibility:z.enum(['PRIVATE','MEMBERS','PUBLIC'])}).strict().parse(body);
       if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
       if(path==='/agent-connections'&&request.method==='POST')body=AgentConnectionInputSchema.parse(body);
+      if(path.endsWith('/notifications')&&request.method==='PUT')body=z.object({email:z.boolean(),whatsapp:z.boolean()}).strict().parse(body);
       if(path.endsWith('/test')&&request.method==='POST')body=z.object({model:z.string().min(1).max(160),reasoningSettings:NativeSettingsSchema,needsVision:z.boolean()}).strict().parse(body);
       const response=await engine.request(raw,request.method,actor,body===undefined?undefined:Buffer.isBuffer(body)?body:JSON.stringify(body),
         Buffer.isBuffer(body)?{'content-type':'application/octet-stream','x-upload-sha256':String(request.headers['x-upload-sha256']??'')}:{});

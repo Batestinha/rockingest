@@ -698,3 +698,15 @@ INSERT INTO engine_schema(version) VALUES(26) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS routing_epoch(id int PRIMARY KEY CHECK(id=1), digest text NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO engine_schema(version) VALUES(27) ON CONFLICT DO NOTHING;
+-- v28: per-user sign-in notices for provider accounts (contacts stay in the platform).
+CREATE TABLE IF NOT EXISTS connection_notification_preferences(connection_id uuid NOT NULL, user_id uuid NOT NULL,
+  email boolean NOT NULL DEFAULT false, whatsapp boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(connection_id,user_id));
+CREATE TABLE IF NOT EXISTS connection_notifications(id uuid PRIMARY KEY, connection_id uuid NOT NULL, user_id uuid NOT NULL,
+  channels text[] NOT NULL, reason text NOT NULL, credential_generation text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(), next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  attempts int NOT NULL DEFAULT 0, last_error text, outcome jsonb, sent_at timestamptz, cancelled_at timestamptz,
+  UNIQUE(connection_id,user_id,credential_generation));
+CREATE INDEX IF NOT EXISTS connection_notifications_due ON connection_notifications(next_attempt_at)
+  WHERE sent_at IS NULL AND cancelled_at IS NULL;
+INSERT INTO engine_schema(version) VALUES(28) ON CONFLICT DO NOTHING;

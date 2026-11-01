@@ -659,6 +659,8 @@ export async function uploadDocument(file: File, onProgress: (percentage: number
 const OkSchema = z.object({ ok: z.literal(true) }).passthrough();
 const EntityMutationSchema = z.object({}).passthrough();
 
+const SignInNoticeSchema=z.object({email:z.boolean(),whatsapp:z.boolean()}).strict();
+export type SignInNotice=z.infer<typeof SignInNoticeSchema>;
 export const ingestApi = {
   capturedPages:(id:string,q='',offset=0)=>requestJson(`${WORKSPACE}/sources/${id}/captured?${queryString({q,offset})}`,
     z.object({items:z.array(z.object({id:UuidSchema,pageNumber:z.number(),title:z.string(),text:z.string(),sourceUrl:z.string().nullable(),
@@ -699,6 +701,8 @@ export const ingestApi = {
   agentLogin:(id:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/login`,z.object({state:z.string(),sessionId:UuidSchema}).strict(),{}),
   agentLoginStatus:(id:string)=>requestJson(`${WORKSPACE}/agent-connections/${id}/login`,z.object({state:z.string(),sessionId:UuidSchema.nullable(),verificationUri:z.string().nullable(),userCode:z.string().nullable(),needsCode:z.boolean(),errorCode:z.string().nullable()}).strict()),
   agentLoginCode:(id:string,code:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/login/code`,z.object({state:z.string()}).strict(),{code}),
+  agentNotifications:(id:string)=>requestJson(`${WORKSPACE}/agent-connections/${id}/notifications`,SignInNoticeSchema),
+  setAgentNotifications:(id:string,value:SignInNotice)=>mutationJson('PUT',`${WORKSPACE}/agent-connections/${id}/notifications`,SignInNoticeSchema,value),
   cancelAgentLogin:(id:string,sessionId:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/login/${sessionId}/cancel`,z.object({state:z.literal('cancelled')}).strict(),{}),
   session: () => requestJson("/api/v1/auth/session", SessionSchema, { signal: AbortSignal.timeout(10_000) }),
   viewAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/view-authorization", ViewAuthorizationSchema),
