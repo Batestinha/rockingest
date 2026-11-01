@@ -298,6 +298,10 @@ class SupportScopePersistenceTests(unittest.TestCase):
             self.assertEqual(settle_blocked(db,version),[str(identifier)])
             settled=db.execute('SELECT state,settled_reason FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
             self.assertEqual((settled['state'],settled['settled_reason']),('complete','interpretation_budget_exhausted'))
+            # The settled root keeps its unaccepted checks; refresh must not reopen it.
+            self.assertEqual(scope.refresh(db,version),0)
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchone())
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
 
     def test_idle_completed_source_keeps_its_original_packet_and_native_fact_ids(self):
         identifier,version,_=self.legacy()
