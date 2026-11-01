@@ -617,10 +617,14 @@ OPENAI_RENEWAL_MARGIN = 1800
 def openai_renewal_due(credential_file: str, margin: int = OPENAI_RENEWAL_MARGIN) -> bool:
     """Whether the official client may rotate this ChatGPT refresh token now.
 
-    Unreadable or undated tokens count as due: serializing is always safe.
+    Unreadable or undated tokens count as due: serializing is always safe. A
+    missing file has nothing to renew; the client reports that itself.
     """
+    path = Path(credential_file)
+    if not path.exists():
+        return False
     try:
-        token = json.loads(Path(credential_file).read_text())['tokens']['access_token']
+        token = json.loads(path.read_text())['tokens']['access_token']
         payload = token.split('.')[1]
         expires = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))['exp']
         return float(expires) - time.time() < margin

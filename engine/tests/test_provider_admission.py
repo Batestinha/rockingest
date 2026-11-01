@@ -265,7 +265,9 @@ class AdmissionTests(unittest.TestCase):
         fresh,due=credential(86400),credential(60)
         self.assertFalse(agent_runtime.openai_renewal_due(fresh))
         self.assertTrue(agent_runtime.openai_renewal_due(due))
-        self.assertTrue(agent_runtime.openai_renewal_due(str(self.directory/'missing.json')))
+        self.assertFalse(agent_runtime.openai_renewal_due(str(self.directory/'missing.json')))
+        (self.directory/'garbled.json').write_text('{')
+        self.assertTrue(agent_runtime.openai_renewal_due(str(self.directory/'garbled.json')))
         with agent_runtime.openai_renewal_lease(fresh), agent_runtime.openai_renewal_lease(fresh):pass
         with agent_runtime.openai_renewal_lease(due):
             with self.assertRaisesRegex(agent_runtime.AgentError,'agent_credential_busy'):
