@@ -10,6 +10,7 @@ export * from "./placeObservationComparison.js";
 export * from "./topoExport.js";
 export * from "./processing.js";
 export * from "./factReferences.js";
+export * from "./repeatedFacts.js";
 export * from "./routing.js";
 export * from "./nativeReasoning.js";
 export {SourceSpatialObservationV1Schema, ApprovedFactsEnvelopeV2Schema,

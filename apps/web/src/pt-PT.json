@@ -1006,5 +1006,14 @@
   "The location could not be converted to map coordinates.": "Não foi possível converter a localização em coordenadas de mapa.",
   "The map link in the source could not be read.": "Não foi possível ler a ligação de mapa da fonte.",
   "The map link in the source is not valid.": "A ligação de mapa da fonte não é válida.",
-  "The map link does not match the text next to it.": "A ligação de mapa não corresponde ao texto ao lado."
+  "The map link does not match the text next to it.": "A ligação de mapa não corresponde ao texto ao lado.",
+  "Evidence on {0} pages:": "Evidência em {0} páginas:",
+  "{0} pages:": "{0} páginas:",
+  "main": "principal",
+  "Reviewed elsewhere": "Revisto noutra página",
+  "Reject at most 500 facts at once, counting repeated copies.": "Rejeite no máximo 500 factos de cada vez, contando as cópias repetidas.",
+  "Also extracted from 1 other place. Your decision covers both.": "Também extraído de outro local. A sua decisão aplica-se a ambos.",
+  "Also extracted from {0} other places. Your decision covers all of them.": "Também extraído de {0} outros locais. A sua decisão aplica-se a todos.",
+  "Pages: {0}": "Páginas: {0}",
+  "Website capture": "Captura do site"
 }

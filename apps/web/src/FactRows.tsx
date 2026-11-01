@@ -72,6 +72,10 @@ const RowTree=memo(function RowTree(props:TreeProps){
           <Button type="text" size="small" disabled={busy} aria-label={t('Edit {0}',`${label} · ${title}`)} onClick={()=>onEdit(subject,fact)}>{t('Edit')}</Button></span>:null}
         {fact.approval?<details className="fact-approval"><summary>{t('Approval history')}</summary><a href={`?view=source&source=${workspace.sourceId}&document=${fact.approval.documentId}`}>{t('Original approval source version')}</a></details>:null}
       </div>
+      {fact.repeatedFactKeys?.length?<details className="fact-repeats"><summary>{t(fact.repeatedFactKeys.length===1?
+        'Also extracted from 1 other place. Your decision covers both.':'Also extracted from {0} other places. Your decision covers all of them.',fact.repeatedFactKeys.length)}</summary>
+        {fact.repeatedPageIds?.length?<Typography.Text type="secondary">{t('Pages: {0}',fact.repeatedPageIds.map(id=>{const page=workspace.pages.find(item=>item.id===id);
+          const title=workspace.guidebook?.document?.pages.find(item=>item.id===id)?.title;return `${page?.reviewOrder??page?.pageNumber??'?'}${title?` (${title})`:''}`;}).join(', '))}</Typography.Text>:null}</details>:null}
       {Object.hasOwn(fact,'previousValue')?<Typography.Text type="secondary">{t('Previously:')} {valueText(fact.previousValue)}</Typography.Text>:null}
       {fact.verificationNote?<Typography.Paragraph className="fact-verification-note"><strong>{t('Automatic check:')}</strong> {t(fact.verificationNote)}</Typography.Paragraph>:null}
       {fact.alternatives?.length?<details><summary>{t('Other source versions')}</summary>{fact.alternatives.map((variant,index)=><div key={index}>

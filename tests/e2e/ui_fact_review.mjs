@@ -90,6 +90,14 @@ try{
   assert.equal(await page.locator('.supporting-facts').count(),0,'a sector page shows its routes as its own facts');
   assert.equal(await page.locator('.review-grid .adaptive-fact-row').count(),2);
 
+  // A fact extracted twice is one review item; approving it decides both stored copies.
+  await open('?fixture=repeat');
+  await page.getByText('Also extracted from 1 other place. Your decision covers both.',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-field="grade"][data-fact-key^="sensual/"]').count(),1,'the repeated grade is listed once');
+  await page.evaluate(()=>{window.submitted=undefined;});
+  await button('Approve Grade · Sensual Visions').click();await page.waitForFunction(()=>window.submitted);
+  assert.deepEqual((await page.evaluate(()=>window.submitted)).decisions.map(d=>d.decision),['approved','approved']);
+
   await open('?fixture=web');
   const webGrade=page.getByLabel('Show evidence for Grade · Trikini',{exact:true});
   await webGrade.click();await settled();

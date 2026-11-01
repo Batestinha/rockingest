@@ -8,7 +8,7 @@ import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceD
 import type {z} from 'zod';
 import {ApiError,ingestApi,uploadDocument,archiveWorkspace,type WorkspaceAccess} from './api.js';
 import {CapturedSource} from './CapturedSource.js';
-import {factReference,promptMentions,reviewPageGroups} from '@topomare/rockingest-core';
+import {collapseRepeatedFacts,coveredFacts,factReference,promptMentions,reviewPageGroups} from '@topomare/rockingest-core';
 import {FactSourceEvidence,type EvidenceMemory} from './FactSourceEvidence.js';
 import {FactRows} from './FactRows.js';
 import {isSpatial,SpatialFactEditor} from './SpatialFact.js';
@@ -182,6 +182,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const [expanded,setExpanded]=useState(new Set<string>()),[narrow,setNarrow]=useState(window.innerWidth<1200);
   const screen=useRef<HTMLDivElement>(null),layout=useRef<HTMLDivElement>(null),factList=useRef<HTMLElement>(null),[factWidth,setFactWidth]=useState(40);
   const desiredFactScroll=useRef(0),restoringFactScroll=useRef(false);
+  const autoFocused=useRef<string|undefined>(undefined);
   const evidenceMemory=useRef<EvidenceMemory>({views:new Map(),pages:new Map()});
   useEffect(()=>{const element=screen.current;if(!element)return;
     const style=document.documentElement.style,oldHeight=style.getPropertyValue('--review-visual-height'),oldTop=style.getPropertyValue('--review-visual-top');
@@ -208,10 +209,12 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     return()=>{stopped=true;clearTimeout(timer);generation.current++;};},[load,busy]);
   // Evidence belongs to one fact revision of one edition; a changed revision reloads it.
   const evidenceKey=summary?`${summary.runId}:${summary.reviewRevision??''}:${edition}`:'';
-  const data=useMemo(()=>summary&&(evidence.key===evidenceKey?withEvidence(summary,evidence):summary),[summary,evidence,evidenceKey]);
+  // Repeated extractions of one fact are reviewed once; see collapseRepeatedFacts.
+  const reviewed=useMemo(()=>summary&&collapseRepeatedFacts(summary),[summary]);
+  const data=useMemo(()=>reviewed&&(evidence.key===evidenceKey?withEvidence(reviewed,evidence):reviewed),[reviewed,evidence,evidenceKey]);
   const historical=Boolean(version&&data?.versions.some(item=>item.documentId===version&&!item.current));
   const reviewable=(fact:ReviewFact)=>needsFactReview(fact)&&!historical;
-  const groups=useMemo(()=>summary?reviewPageGroups(summary):[],[summary]);
+  const groups=useMemo(()=>reviewed?reviewPageGroups(reviewed):[],[reviewed]);
   const group=groups.find(item=>item.key===pageKey)??groups.find(item=>item.subjects.some(subject=>subject.facts.length>0))??groups[0];
   const groupIndex=groups.findIndex(item=>item.key===group?.key);
   const visible=useMemo(()=>filterReviewSubjects(group?.subjects??[],{section,information,query:q,needsReview}),[group,section,needsReview,q,information]);
@@ -240,8 +243,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   // A focused row (for example via Next fact) is always mounted in the list behind it.
   useEffect(()=>{if(!activeRow)return;const index=visible.filter(subject=>subject.facts.length>0).findIndex(subject=>subject.key===activeRow);
     if(index>=mountedRows)setMount({key:windowKey,count:Math.ceil((index+1)/ROW_BATCH)*ROW_BATCH});},[activeRow,visible,mountedRows,windowKey]);
-  const renderedSubjects=useMemo(()=>summary?withEvidence({...summary,subjects:windowSubjects},evidence.key===evidenceKey?evidence:emptyEvidence()).subjects:[],[summary,windowSubjects,evidence,evidenceKey]);
-  const renderedSupporting=useMemo(()=>summary&&supportingWindow.length?withEvidence({...summary,subjects:supportingWindow},evidence.key===evidenceKey?evidence:emptyEvidence()).subjects:[],[summary,supportingWindow,evidence,evidenceKey]);
+  const renderedSubjects=useMemo(()=>reviewed?withEvidence({...reviewed,subjects:windowSubjects},evidence.key===evidenceKey?evidence:emptyEvidence()).subjects:[],[reviewed,windowSubjects,evidence,evidenceKey]);
+  const renderedSupporting=useMemo(()=>reviewed&&supportingWindow.length?withEvidence({...reviewed,subjects:supportingWindow},evidence.key===evidenceKey?evidence:emptyEvidence()).subjects:[],[reviewed,supportingWindow,evidence,evidenceKey]);
   const pageSubjectKeys=[...new Set([...[...windowSubjects,...supportingWindow].filter(subject=>subject.facts.length>0).map(subject=>subject.key),...(activeRow?[activeRow]:[])])];
   const missingEvidence=summary?.scope==='summary'?pageSubjectKeys.filter(key=>evidence.key!==evidenceKey||!evidence.subjects.has(key)):[];
   useEffect(()=>{
@@ -277,26 +280,31 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   ]).filter(option=>option.label.toLowerCase().includes(mentionSearch.toLowerCase())).slice(0,30):[];
   const rejectedFacts=reject?reject.workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>reject.keys.includes(fact.key)).map(fact=>({subject,fact}))):[];
   const invalidMentions=reject?promptMentions(prompt).filter(token=>!factReference(reject.workspace,token)):[];
-  // Arrows step between pages that have facts; photo-only pages stay reachable from the picker.
-  const hasFacts=(item:typeof groups[number])=>[...item.subjects,...item.supporting??[]].some(subject=>subject.facts.length>0);
+  // Arrows step between pages with facts of their own. Photo-only pages and pages that only
+  // repeat facts reviewed elsewhere stay reachable from the picker.
+  const hasFacts=(item:typeof groups[number])=>item.subjects.some(subject=>subject.facts.length>0);
+  const repeatsOnly=(item:typeof groups[number])=>!hasFacts(item)&&Boolean(item.supporting?.some(subject=>subject.facts.length>0));
   const stepTo=(direction:1|-1)=>{for(let index=groupIndex+direction;index>=0&&index<groups.length;index+=direction)if(hasFacts(groups[index]!))return groups[index]!;return undefined;};
   const previousGroup=stepTo(-1),nextGroup=stepTo(1);
-  const groupLabel=(item:typeof groups[number])=>(hasFacts(item)?'':`${t('No facts')} · `)+(item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
+  const groupLabel=(item:typeof groups[number])=>(hasFacts(item)?'':`${t(repeatsOnly(item)?'Reviewed elsewhere':'No facts')} · `)+(item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
     item.pageNumbers.length?t('Page {0} of {1}',item.pageNumbers[0],groups.length):t('Historical or unlocated evidence')));
   const toggle=(keys:string[],checked:boolean)=>setSelected(current=>checked?[...new Set([...current,...keys])]:current.filter(key=>!keys.includes(String(key))));
   const decide=async(decision:'approved'|'rejected'|'corrected',single?:{subject:ReviewSubject;fact:ReviewFact},value?:unknown)=>{
     const workspace=decision==='rejected'?reject?.workspace:data;
     if(!workspace?.runId)return;
     const selectedKeys=decision==='rejected'?reject?.keys??[]:selected;
-    const chosen=single?[single]:workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>selectedKeys.includes(fact.key)&&reviewable(fact)).map(fact=>({subject,fact})));
+    const reviewItems=single?[single]:workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>selectedKeys.includes(fact.key)&&reviewable(fact)).map(fact=>({subject,fact})));
+    // Each review item records the same decision on every stored copy, with that copy's own hashes.
+    const chosen=reviewItems.flatMap(({subject,fact})=>summary?coveredFacts(summary,fact).map(item=>({subject,fact:item})):[{subject,fact}]);
     if(!chosen.length)return;
+    if(decision==='rejected'&&chosen.length>500){setError(t('Reject at most 500 facts at once, counting repeated copies.'));return;}
     setBusy(true);
     try{
-      await ingestApi.factDecisions(sourceId,{requestId:crypto.randomUUID(),runId:workspace.runId,
+      for(let start=0;start<chosen.length;start+=500)await ingestApi.factDecisions(sourceId,{requestId:crypto.randomUUID(),runId:workspace.runId,
         ...(decision==='rejected'?{feedback:{prompt,reviewRevision:workspace.reviewRevision!,mentions:promptMentions(prompt)}}:{}),
-        decisions:chosen.map(({subject,fact})=>({subjectKey:subject.key,field:fact.field,factSha256:fact.factSha256,
+        decisions:chosen.slice(start,start+500).map(({subject,fact})=>({subjectKey:subject.key,field:fact.field,factSha256:fact.factSha256,
           evidenceSha256:fact.citation.evidenceSha256,decision,note:'',...(decision==='corrected'?{value}:{})}))});
-      const decided=new Set(chosen.map(({fact})=>fact.key));
+      const decided=new Set(reviewItems.map(({fact})=>fact.key));
       setSelected(current=>current.filter(key=>!decided.has(String(key))));setEdit(undefined);setReject(undefined);setPrompt('');frozen.current=false;await load();
       void message.success(t(decision==='approved'?'Approved. Delivery to RockDB continues in the background.':decision==='corrected'?'Correction saved. Rockingest is verifying it.':'Facts rejected. Rockingest is checking the source and preparing corrections.'));
     }catch(error){setError(errorText(error));if(decision==='rejected'&&error instanceof ApiError&&error.status===409)setStaleDraft(true);}finally{setBusy(false);}
@@ -313,7 +321,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const startReject=(keys:string[])=>{if(!data||!keys.length)return;frozen.current=true;generation.current++;setReject({workspace:data,keys});setPrompt('');setMentionSearch('');setError(undefined);setStaleDraft(false);};
   const focusRow=(subject:ReviewSubject,fact?:ReviewFact)=>{
     if(narrow&&!fact)fact=rowFields(subject).primary.find(f=>['description','access','history','grade'].includes(f.field))??subject.facts[0];
-    const sameTarget=(!narrow||evidenceOpen)&&activeRow===subject.key&&active===fact?.key;
+    // Choosing the selected fact again clears it, except the first choice of a fact the page selected on opening.
+    const sameTarget=(!narrow||evidenceOpen)&&activeRow===subject.key&&active===fact?.key&&!(autoFocused.current!==undefined&&autoFocused.current===fact?.key);
+    autoFocused.current=undefined;
     setActiveRow(sameTarget?undefined:subject.key);setActive(sameTarget?undefined:fact?.key);if(narrow&&!sameTarget)setEvidenceOpen(true);
     else if(!fact){const list=layout.current?.querySelector('.review-grid'),row=list?.querySelector(`[data-row-number="${subject.rowNumber}"]`);
       if(list&&row&&row.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom)list.scrollTop+=row.getBoundingClientRect().top-list.getBoundingClientRect().top;}
@@ -324,7 +334,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   useEffect(()=>{if(narrow||!group||!renderedSubjects.length||opened.current===group.key)return;opened.current=group.key;
     if(active||activeRow)return;
     const first=renderedSubjects.find(subject=>subject.facts.length>0);const fact=first&&(rowFields(first).primary[0]??first.facts[0]);
-    if(first&&fact){setActiveRow(first.key);setActive(fact.key);}},[narrow,group,renderedSubjects,active,activeRow]);
+    if(first&&fact){setActiveRow(first.key);setActive(fact.key);autoFocused.current=fact.key;}},[narrow,group,renderedSubjects,active,activeRow]);
   const changePage=(key:string)=>{setPageKey(key);setActiveRow(undefined);setActive(undefined);setDetailOpen(false);desiredFactScroll.current=0;
     requestAnimationFrame(()=>{if(factList.current)factList.current.scrollTop=0;});};
   const openReference=(key:string)=>{

@@ -49,6 +49,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   // turn "Page 12" into page 1 merely because the area heading is cited there.
   const selectedFacts=fact?[fact]:subject?.facts??[];
   const bookTitle=(id:string)=>workspace.guidebook?.document?.pages.find(item=>item.id===id)?.title;
+  const languages=new Set(workspace.pages.map(item=>item.language).filter(Boolean)).size;
   // A highlight can continue onto another page; every page it marks stays reachable.
   const selectedIds=selectedFacts.length?new Set([pageIds[0],...selectedFacts.flatMap(item=>[item.citation.pageId,
     ...item.supportingCitations?.map(c=>c.pageId)??[],...item.sourceLocations?.filter(l=>l.boxes.length).map(l=>l.pageId)??[]])]):
@@ -61,9 +62,19 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const locations=(fact?[fact]:subject?.facts??[]).flatMap(item=>item.sourceLocations??[]).sort((a,b)=>
     (workspace.pages.find(p=>p.id===a.pageId)?.reviewOrder??a.pageNumber)-(workspace.pages.find(p=>p.id===b.pageId)?.reviewOrder??b.pageNumber));
   const primaryFacts=fact?[fact]:subject?.facts.filter(item=>!['parent','name','source_label'].includes(item.field))??[];
-  const primaryPages=[...new Set((primaryFacts.length?primaryFacts:subject?.facts??[]).flatMap(item=>item.reviewPageIds??[item.citation.pageId]))]
-    .sort((a,b)=>Number(b===pageIds[0])-Number(a===pageIds[0]));
-  const unique=mergedEvidenceBoxes(locations.flatMap(location=>location.boxes.map(box=>({...box,pageId:location.pageId}))));
+  // For one fact, its main evidence is solid and supporting passages are dashed outlines.
+  // A whole subject (no fact chosen) highlights all of its facts' evidence alike.
+  const isMain=(location:typeof locations[number],index:number)=>!fact||(location.role?location.role==='main':index===0);
+  const ownLocations=fact?.sourceLocations??[];
+  const mainLocations=fact?ownLocations.filter(isMain):locations,supportLocations=fact?ownLocations.filter((location,index)=>!isMain(location,index)):[];
+  const unique=mergedEvidenceBoxes(mainLocations.flatMap(location=>location.boxes.map(box=>({...box,pageId:location.pageId}))));
+  const overlaps=(a:{x:number;y:number;width:number;height:number;pageId:string},b:typeof a)=>a.pageId===b.pageId&&
+    Math.min(a.x+a.width,b.x+b.width)>Math.max(a.x,b.x)&&Math.min(a.y+a.height,b.y+b.height)>Math.max(a.y,b.y);
+  const supporting=mergedEvidenceBoxes(supportLocations.flatMap(location=>location.boxes.map(box=>({...box,pageId:location.pageId}))))
+    .filter(box=>!unique.some(main=>overlaps(main,box)));
+  const mainPage=mainLocations.find(location=>location.boxes.length)?.pageId;
+  const primaryPages=[...new Set([...(mainPage?[mainPage]:[]),...(primaryFacts.length?primaryFacts:subject?.facts??[]).flatMap(item=>item.reviewPageIds??[item.citation.pageId])])]
+    .sort((a,b)=>Number(b===pageIds[0])-Number(a===pageIds[0])||Number(b===mainPage)-Number(a===mainPage));
   const groupKey=`${workspace.documentId}:${pageIds.join(',')}`;
   const [pageId,setPageId]=useState(()=>memory.pages.get(groupKey)??primaryPages[0]??pages[0]?.id);
   const page=pages.find(item=>item.id===pageId)??pages[0];
@@ -71,7 +82,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
     .filter(citation=>citation.pageId===page?.id).flatMap(citation=>{
       const result=TopoGeometrySchema.safeParse(citation.locator.featureGeometry);return result.success?[result.data]:[];
     });
-  const boxes=unique.filter(box=>box.pageId===page?.id),target=boxes[0];
+  const boxes=unique.filter(box=>box.pageId===page?.id),supportBoxes=supporting.filter(box=>box.pageId===page?.id),target=boxes[0]??supportBoxes[0];
   const passages=citedPassages(workspace,page?.id,subject,fact),activePassages=passages.filter(passage=>passage.active);
   const activeQuotes=activePassages.map(passage=>passage.text),textHasHighlight=Boolean(page?.text&&sourceTextRanges(page.text,activeQuotes).length);
   const passageOverlay=Boolean(page?.imageUrl&&!boxes.length&&activePassages.length);
@@ -201,7 +212,13 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       {(!compactControls||!page?.imageUrl)&&(pages.some(item=>item.text)||passages.length)?<Button title={t('Captured text')} aria-label={t('Captured text')} icon={<FileText size={18}/>} onClick={()=>setTextOpen(true)}/>:null}
       {onExpand?<Button className="source-expand-button" aria-label={t('Expand source')} title={t('Expand source')} icon={<Maximize size={18}/>} onClick={onExpand}/>:null}
     </div>
-    <nav className="evidence-pages" aria-label={t('Evidence pages')}>{pages.map(item=>{const metadata=workspace.pages.find(p=>p.id===item.id);return <Button key={item.id} type={item.id===page?.id?'primary':'text'} aria-current={item.id===page?.id?'page':undefined} onClick={()=>setPageId(item.id)}>{metadata?.language?`${metadata.language.toUpperCase()} · `:''}{t('Page {0}',metadata?.reviewOrder??item.pageNumber)}{bookTitle(item.id)?` · ${bookTitle(item.id)}`:''}</Button>;})}
+    <nav className="evidence-pages" aria-label={t('Evidence pages')}>
+      {pages.length>1?<span className="evidence-pages-label">{t(selectedFacts.length?'Evidence on {0} pages:':'{0} pages:',pages.length)}</span>:null}
+      {pages.map(item=>{const metadata=workspace.pages.find(p=>p.id===item.id),title=bookTitle(item.id),
+        label=workspace.guidebook&&metadata&&metadata.reviewOrder===undefined?t('Website capture'):
+          `${languages>1&&metadata?.language?`${metadata.language.toUpperCase()} · `:''}${t('Page {0}',metadata?.reviewOrder??item.pageNumber)}`;
+        return <Button key={item.id} type={item.id===page?.id?'primary':'text'} aria-current={item.id===page?.id?'page':undefined} title={title?`${label} · ${title}`:label}
+          onClick={()=>setPageId(item.id)}>{label}{item.id===mainPage&&fact&&pages.length>1?<span className="evidence-main-mark"> · {t('main')}</span>:null}</Button>;})}
       {page?.sourceUrl?<><a href={page.sourceUrl} target="_blank" rel="noreferrer">{t('Open original source')}</a>
         {workspace.guidebook?<a href={`/api/workspace/v1/pages/${page.id}/original`} download>{t('Download captured original')}</a>:null}</>:null}</nav>
     </div>
@@ -217,6 +234,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
         <div className="source-page-surface" data-evidence-page={page.id} style={{width:displayWidth,height:displayHeight,transform:`scale(${view.scale})`,transformOrigin:'0 0'}}>
           <div className="source-page-coordinate-plane" style={{width,height,transform:imageTransform(width,height,view.rotation),transformOrigin:'0 0'}}>
             <img src={page.imageUrl} width={width} height={height} alt={t('Captured source page {0}',workspace.pages.find(p=>p.id===page.id)?.reviewOrder??page.pageNumber)} draggable={false} onLoad={()=>{if(!view.initialized)focus();}}/>
+            {supportBoxes.map((box,index)=><div key={`s${index}`} className="source-fact-highlight supporting" aria-hidden="true" style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}/>)}
             {boxes.map((box,index)=><div key={index} className="source-fact-highlight" aria-hidden="true" style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}/>)}
             {featureGeometry.length?<svg aria-label={t('Linked topo markings')} role="img" viewBox="0 0 1000 1000" preserveAspectRatio="none"
               style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',overflow:'visible'}}>
@@ -239,7 +257,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       </div>:page?<div className="evidence-empty-text">{t('Captured text is unavailable. Open the original source to inspect this page.')}</div>:<Empty description={t('Historical or unlocated evidence')}/>}
     </div>
     {subject&&locating?<div className="evidence-notice" role="status">{t('Locating evidence…')}</div>:
-      subject&&!unique.length&&!hasTextHighlight?<div className="evidence-notice">{t('An exact highlight is unavailable for this row.')}</div>:null}
+      subject&&!unique.length&&!supporting.length&&!hasTextHighlight?<div className="evidence-notice">{t('An exact highlight is unavailable for this row.')}</div>:null}
     <Drawer title={t('Captured text')} zIndex={1300} open={textOpen} onClose={()=>setTextOpen(false)} width="min(600px, 100vw)">{pages.map(item=>{const itemPassages=citedPassages(workspace,item.id,subject,fact);return <section key={item.id}><Typography.Title level={5}>{t('Page {0}',workspace.pages.find(p=>p.id===item.id)?.reviewOrder??item.pageNumber)}</Typography.Title>
       {item.text?<pre className="evidence-text"><HighlightedText text={item.text} quotes={itemPassages.filter(passage=>passage.active).map(passage=>passage.text)}/></pre>:<div className="evidence-text evidence-passages">{itemPassages.map(passage=><p key={passage.key}>{passage.text}</p>)}</div>}</section>;})}</Drawer>
   </aside>;

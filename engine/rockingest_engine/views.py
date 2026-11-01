@@ -185,6 +185,29 @@ def page_status_rows(db, version_id):
         GROUP BY p.id''', (COMPATIBLE_RECIPES, version_id)).fetchall()
 
 
+def review_evidence(field,value,main,extra,shown_pages=()):
+    """Supporting citations worth showing, and the citation to highlight as the main one.
+
+    Merged repeats attach every passage near a mention of a subject; Cabo's
+    "Cabo da Roca" name carried 83 ("Transporte", "Clique aqui", ...). For a short
+    text value (a name, label or grade) only passages stating it support it, and
+    when the primary citation does not state it, a supporting one that does is the
+    highlight to look at. Stored citations and approval hashes are unchanged."""
+    from .semantics import normalize
+    if not isinstance(value,str) or field in ('topo_line','map_position','visual_description'):return extra,main
+    wanted=normalize(value).casefold()
+    if not 0<len(wanted)<=60:return extra,main
+    def states(cite):return wanted in normalize(cite.get('sourceText') or '').casefold()
+    def visual(cite):
+        locator=cite.get('locator') or {}
+        return locator.get('evidenceKind')=='visual' or locator.get('region') is not None
+    kept=[cite for cite in extra if visual(cite) or states(cite)]
+    # Prefer a passage on the fact's own page, then one on a page the reviewer can open.
+    stating=sorted((cite for cite in kept if states(cite)),key=lambda cite:(cite['pageId']!=main['pageId'],cite['pageId'] not in shown_pages))
+    shown=main if states(main) or visual(main) or not stating else stating[0]
+    return kept,shown
+
+
 def distinct_path(path):
     """A section path without consecutive repeats ("Praia da Adraga / Praia da Adraga")."""
     return [name for index,name in enumerate(path or []) if not index or name!=path[index-1]]
@@ -425,7 +448,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
             if str(p['id']) in metadata:
                 m=metadata[str(p['id'])];p.update(reviewOrder=m['ordinal'],language=m['language'],role=m['section']['role'])
     for fact in facts:
-        extra=support.get(str(fact['id']),[])
+        extra,shown=review_evidence(fact['field'],fact['value'],fact['citation'],support.get(str(fact['id']),[]),book_pages or by_id)
         citations=[fact['citation'],*extra]
         review_ids=[c['pageId'] for c in citations if c['pageId'] in book_pages] if book else []
         key = fact['subject_key']
@@ -438,9 +461,10 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
         subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
                                 **({'reviewPageIds':list(dict.fromkeys(review_ids))} if book else {}),
-                                'sourceLocations': [] if summary else [locate(focus_citation(review_citation(cite, fact['field'], fact['value']),
+                                'sourceLocations': [] if summary else [{**locate(focus_citation(review_citation(cite, fact['field'], fact['value']),
                                     location_contexts.get(str(fact['id']))), by_id[cite['pageId']], fact['field'],
-                                    fact['entity_name'] or fact['subject_name'], fact['value']) for cite in
+                                    fact['entity_name'] or fact['subject_name'], fact['value']),
+                                    'role':'main' if cite is shown else 'support' if cite in citations else 'context'} for cite in
                                     [*citations, *fact['citation']['locator'].get('contextCitations', [])]
                                     if cite['pageId'] in by_id and (cite in citations or fact['field'] in ('parent','subject_relation'))],
                                 'supportingCitations': [*extra,*fact['citation']['locator'].get('contextCitations', [])],
