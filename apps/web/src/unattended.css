@@ -384,8 +384,8 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .fact-workspace .review-grid{flex:1 0 120px}
 .source-readiness{display:flex;margin:8px 0}
 .processing-source-heading{margin-bottom:8px}
-.source-diagnostics>.ant-collapse-item>.ant-collapse-header{padding-inline:0!important}
-.source-diagnostics .ant-collapse-content-box{padding-inline:0!important}
+.source-diagnostics{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.source-diagnostics-title{display:block}
 .account-option-text>small{opacity:1;color:var(--review-muted)}
 :root:not([data-theme="dark"]) .ant-tag-gold,:root:not([data-theme="dark"]) .ant-tag-orange{color:#735100}
 :root:not([data-theme="dark"]) .ant-tag-green{color:#276525}

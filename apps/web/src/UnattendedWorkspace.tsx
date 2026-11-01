@@ -144,8 +144,10 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
             {row.progress.facts.awaitingVerification?<Text type="secondary">{t('{0} facts awaiting verification',row.progress.facts.awaitingVerification)}</Text>:null}
             {problemCount(row.progress)?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>
               {t(problemCount(row.progress)===1?'1 processing problem':'{0} processing problems',problemCount(row.progress))}</Tag>:null}</Space>
-          <Collapse ghost className="source-diagnostics" items={[{key:'processing',label:t('Processing details'),children:
-            <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>}]}/>
+          <section className="source-diagnostics" aria-label={t('Processing details')}>
+            <Text strong className="source-diagnostics-title">{t('Processing details')}</Text>
+            <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>
+          </section>
           {row.nextCheckAt?<Text type="secondary">{t('Next website recheck')}: {date(row.nextCheckAt)}</Text>:null}
         </article>)}</div></section>:null;
     })}
