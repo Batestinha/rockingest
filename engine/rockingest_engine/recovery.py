@@ -14,6 +14,11 @@ CITATION_ERRORS = ('extraction_quote_not_in_evidence', 'extraction_context_page_
                    'extraction_identity_not_in_quote', 'extraction_value_not_in_quote',
                    'extraction_field_not_in_quote')
 
+# The provider rejects the routed model or its settings for this account. A
+# retry repeats the same rejection, like a spent allowance; the work settles
+# instead of waiting for someone to change the routing (completion_policy).
+MODEL_REJECTIONS = frozenset(('agent_model_unavailable', 'agent_reasoning_effort_invalid'))
+
 TECHNICAL_ERRORS = frozenset((*COMPLEXITY_ERRORS, 'provider_response_too_large',
     'provider_output_invalid_json', 'provider_output_incomplete', 'agent_provider_error', 'agent_provider_cutoff'))
 

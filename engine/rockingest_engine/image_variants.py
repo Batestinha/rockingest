@@ -597,7 +597,8 @@ def defer(db, unit, code):
     """A failed optimization cannot hold source ingestion indefinitely."""
     limits = {'agent_timeout', 'agent_incomplete_output', 'agent_output_too_large',
               'provider_response_too_large', 'agent_context_too_large', 'provider_output_invalid_json'}
-    if code not in limits or unit['attempt'] < 1:
+    from .recovery import MODEL_REJECTIONS
+    if code not in limits | MODEL_REJECTIONS or code in limits and unit['attempt'] < 1:
         return False
     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
         return False

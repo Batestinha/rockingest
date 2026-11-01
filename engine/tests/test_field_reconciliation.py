@@ -483,3 +483,38 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual((current['state'],current['settled_reason']),('complete','reconciliation_inputs_unstable'))
             self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'unresolved')
             self.assertFalse(contract.prepare(db,row['version_id']))
+
+    def test_model_rejection_settles_a_source_root_like_an_exhausted_allowance(self):
+        # Production 2026-11-01: OpenAI stopped serving the routed model to the
+        # subscription (model_not_found); every call failed and work waited hourly.
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            db.execute('UPDATE interpretation_runs SET behavior_revision=%s WHERE version_id=%s',(POLICY,row['version_id']))
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(review['id'],)).fetchone()
+            self.assertTrue(engine.recover_technical_failure(db,unit,'agent_model_unavailable'))
+            self.assertIsNotNone(db.execute('SELECT receipt FROM units WHERE id=%s',(review['id'],)).fetchone()['receipt'])
+            self.assertEqual(settle_blocked(db,row['version_id']),[identifier])
+            after=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual((after['state'],after['settled_reason']),('complete','agent_model_unavailable'))
+            self.assertTrue(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND ready AND uncertain',(row['version_id'],)).fetchone()['n'])
+            self.assertTrue(engine.completion(db,row['version_id']))
+
+    def test_model_rejection_settles_a_comparison_as_unresolved(self):
+        row,packet=self.comparison();work=self.next_work(str(row['id']))
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work['id'],)).fetchone()
+            self.assertTrue(engine.recover_technical_failure(db,unit,'agent_model_unavailable'))
+            settle_blocked(db,row['version_id'])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual((current['state'],current['settled_reason']),('complete','agent_model_unavailable'))
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'unresolved')
+            self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
+
+    def test_other_waits_are_not_treated_as_model_rejection(self):
+        row,packet=self.comparison();work=self.next_work(str(row['id']))
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work['id'],)).fetchone()
+            self.assertFalse(engine.recover_technical_failure(db,unit,'subscription_rate_limited'))
+            self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(work['id'],)).fetchone()['receipt'])
