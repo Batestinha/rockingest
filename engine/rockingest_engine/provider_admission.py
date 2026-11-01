@@ -21,7 +21,6 @@ WAIT = 'inference_account_wait'
 # it. That route rests and admission moves on to the next configured route;
 # work settles only once no route can take it (recovery.MODEL_REJECTIONS).
 MODEL_REJECTION_SECONDS = 6 * 3600
-MODEL_REJECTED = 'agent_model_unavailable'
 
 
 def route_key(account, choice):
@@ -150,14 +149,16 @@ def waiting_reason(configuration, request, limited):
     # quarantined. Do not mislabel Grok contention as Claude authentication.
     if options(configuration, request, limited):
         return WAIT
-    if not options(configuration, request, lasting(limited)) and any(r['key'].startswith('route:') for r in limited):
-        # Every route has rejected the model or waits for a sign-in: report the
-        # rejection so the work settles instead of waiting for a person.
-        return MODEL_REJECTED
     from .provider import configured_accounts
     policy = configuration['routing']['tasks'].get(request['task'], {})
     ids = {a['id'] for choice in [policy.get('primary'), *policy.get('fallbacks', [])]
            if choice for a in configured_accounts(configuration, choice)}
+    if ids and not options(configuration, request, lasting(limited)):
+        # No route can take this work until a person acts (every route rejected
+        # the model, waits for a sign-in or is unchecked). Report it so the work
+        # settles instead of waiting; a sign-in or routing change reopens it.
+        from .recovery import NO_ROUTE
+        return NO_ROUTE
     states = [r for r in limited if r['key'].removeprefix('provider:') in ids]
     if any(r.get('reason') not in connection_health.AUTH_ERRORS and r.get('seconds', 0) > 0 for r in states):
         return 'provider_rate_limited'

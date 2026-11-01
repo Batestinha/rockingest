@@ -233,7 +233,7 @@ class AdmissionTests(unittest.TestCase):
             admission.reject_route(db,fallback,choice,'agent_model_unavailable')
             self.assertFalse(admission.remaining_routes(db,str(unit['id'])))
         with ExitStack() as stack:
-            with self.assertRaisesRegex(admission.Waiting,'agent_model_unavailable'):
+            with self.assertRaisesRegex(admission.Waiting,'provider_routes_unavailable'):
                 with admission.reserve(self.session(stack),'parser_repair',str(unit['id']),2,self.settings):pass
 
     def test_a_route_waiting_only_for_a_rate_limit_still_counts_as_remaining(self):
@@ -253,6 +253,23 @@ class AdmissionTests(unittest.TestCase):
             connection_health.failed(db,fallback,'agent_auth_revoked')
             self.assertFalse(admission.remaining_routes(db,str(unit['id'])))
             db.execute("DELETE FROM cooldowns WHERE key LIKE 'route:%%' OR key=%s",('provider:'+fallback['id'],))
+
+    def test_openai_calls_serialize_only_while_token_renewal_is_due(self):
+        import base64,json,time
+        from climbing_ingest_worker import agent_runtime
+        def credential(expires_in):
+            payload=base64.urlsafe_b64encode(json.dumps({'exp':time.time()+expires_in}).encode()).decode().rstrip('=')
+            path=self.directory/('auth-%d.json'%expires_in)
+            path.write_text(json.dumps({'tokens':{'access_token':'h.'+payload+'.s'}}))
+            return str(path)
+        fresh,due=credential(86400),credential(60)
+        self.assertFalse(agent_runtime.openai_renewal_due(fresh))
+        self.assertTrue(agent_runtime.openai_renewal_due(due))
+        self.assertTrue(agent_runtime.openai_renewal_due(str(self.directory/'missing.json')))
+        with agent_runtime.openai_renewal_lease(fresh), agent_runtime.openai_renewal_lease(fresh):pass
+        with agent_runtime.openai_renewal_lease(due):
+            with self.assertRaisesRegex(agent_runtime.AgentError,'agent_credential_busy'):
+                with agent_runtime.credential_lock(due,'subscription',timeout=0.1):pass
 
     def test_waiting_span_is_not_failed_execution_or_active_processing_time(self):
         from datetime import datetime,timezone

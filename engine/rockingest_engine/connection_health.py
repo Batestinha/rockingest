@@ -63,7 +63,11 @@ def credentials_changed(db, account, configuration):
         SET credential_generation=excluded.credential_generation,state='verifying',
             revision=connection_health.revision+1,reason=NULL,checked_at=NULL,updated_at=now()''',
         (account['id'], generation(account)))
-    # A refreshed account uses an already configured assignment, never an invented model.
+    queue_check(db, account, configuration)
+
+
+def queue_check(db, account, configuration):
+    """Check the account with an already configured assignment, never an invented model."""
     from .provider import configured_accounts
     from .accounts import task
     routes = configuration.get('routing', {}).get('tasks', {})
@@ -71,10 +75,42 @@ def credentials_changed(db, account, configuration):
         route = routes.get(name, {})
         for choice in [route.get('primary'), *route.get('fallbacks', [])]:
             if choice and any(a['id'] == account['id'] for a in configured_accounts(configuration, choice)):
-                task(db, account['id'], 'test', {'model': choice['model'],
+                return task(db, account['id'], 'test', {'model': choice['model'],
                      'reasoningSettings': choice.get('reasoningSettings', {}), 'needsVision': True,
                      'credentialGeneration': generation(account)})
-                return
+    return None
+
+
+# Official clients renew their rotating refresh tokens only when they run. An
+# account that sits idle can lapse; a small check every few days renews it
+# through the same locked, write-back path as real work.
+KEEPALIVE_IDLE = '3 days'
+
+
+def keepalive(db):
+    settings = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+    if not settings:
+        return []
+    configuration = settings['configuration']
+    unhealthy = {str(r['connection_id']) for r in
+                 db.execute("SELECT connection_id FROM connection_health WHERE state<>'available'").fetchall()}
+    queued = []
+    for account in configuration.get('connections', []):
+        if (not account.get('enabled') or not account.get('credential_file') or account['access_type'] != 'subscription'
+                or account['id'] in unhealthy):
+            continue
+        recent = db.execute(f"""SELECT 1 WHERE EXISTS(SELECT 1 FROM agent_attempts WHERE connection_id=%s
+                AND state='succeeded' AND finished_at>now()-interval '{KEEPALIVE_IDLE}')
+            OR EXISTS(SELECT 1 FROM account_tasks WHERE connection_id=%s AND kind IN ('test','login')
+                AND (state IN ('queued','running','awaiting_user') OR created_at>now()-interval '{KEEPALIVE_IDLE}'))""",
+            (account['id'], account['id'])).fetchone()
+        if recent:
+            continue
+        identifier = queue_check(db, account, configuration)
+        if identifier:
+            audit(db, None, 'connection.keepalive_check', account['id'], {'taskId': str(identifier)})
+            queued.append(account['id'])
+    return queued
 
 
 def verified(db, account, probe):
