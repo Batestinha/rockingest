@@ -4,13 +4,6 @@
 # sandbox. All other hardening, capability drops and resource limits remain in
 # compose.yaml.
 services:
-  agent-broker:
-    security_opt: !override
-      - no-new-privileges:true
-      - apparmor=unconfined
-      - seccomp=unconfined
-      - systempaths=unconfined
-
   auto-patch:
     security_opt: !override
       - no-new-privileges:true
