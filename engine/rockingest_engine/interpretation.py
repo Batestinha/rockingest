@@ -1255,7 +1255,7 @@ def queue_repair(db,row,packet,graph,**extra):
 
 
 def settle_model_rejection(db, unit, code):
-    """Every route rejected the model: close the work as an exhausted allowance.
+    """No route can take the work: close it as an exhausted allowance.
 
     The root is blocked with the rejection as its reason; the same maintenance
     pass settles it (completion_policy.settle_blocked), publishing its current
@@ -1285,7 +1285,9 @@ def recover_technical_failure(db, unit, code):
     """A second exhausted call changes the work instead of repeating it forever."""
     from .recovery import should_replan, MODEL_REJECTIONS
     if code in MODEL_REJECTIONS:
-        return settle_model_rejection(db,unit,code)
+        from .provider_admission import remaining_routes
+        # Another configured route retries the work; settle only when none can.
+        return False if remaining_routes(db,unit['id']) else settle_model_rejection(db,unit,code)
     if unit['input'].get('reconciliationProtocol'):
         from .field_reconciliation_work import recover
         return recover(db,unit,code)

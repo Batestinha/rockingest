@@ -141,3 +141,51 @@ def settle_comparison(db, row, comparison, reason, republish):
     audit(db, None, 'interpretation.reconciliation_unresolved', row['id'],
           {'reason': reason, 'generation': comparison['generation'], 'withdrawnOutputs': len(withdrawn),
            'republishedSources': sources, 'acceptedCoverage': False, 'humanInputRequired': False})
+
+
+def reopen_settled(db, version_id, reasons):
+    """Reopen work settled for the given reasons, e.g. after routing is fixed.
+
+    Roots resume review from their current revision with a fresh allowance
+    (the settled calls were rejected, not spent on the source). Comparisons
+    return to pending at their current generation, withholding their inputs
+    as preparation does; changed inputs are handled by the usual refresh.
+    """
+    import json
+    from . import blobs
+    from .db import audit
+    from .interpretation import graph_for, next_review
+    from .interpretation_publish import protected_sql
+    db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
+    rows = db.execute("""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state='complete'
+        AND i.settled_reason=ANY(%s)
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL)
+        ORDER BY i.ordinal FOR UPDATE OF i""", (version_id, list(reasons))).fetchall()
+    reopened = []
+    for row in rows:
+        comparison = db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',
+                                (row['id'],)).fetchone()
+        if comparison:
+            if comparison['status'] != 'unresolved':
+                continue
+            db.execute("""UPDATE interpretation_reconciliations SET status='pending',active_proposal_id=NULL
+                WHERE interpretation_id=%s""", (row['id'],))
+            db.execute("""UPDATE interpretation_units SET state='pending',revision_id=NULL,completed_at=NULL,
+                technical_blocker=NULL,blocked_at=NULL WHERE id=%s""", (row['id'],))
+            db.execute(f'UPDATE facts f SET ready=false WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})',
+                       (list(comparison['input_fact_ids']),))
+        else:
+            if not row['revision_id']:
+                continue
+            db.execute("""UPDATE interpretation_units SET settled_revision_id=NULL,budget_from=now()
+                WHERE id=%s""", (row['id'],))
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (row['id'],)).fetchone()
+            packet = json.loads(blobs.read(row['evidence_blob']))
+            next_review(db, row, packet, graph_for(db, row), cycle='reopen:' + row['settled_reason'], lane='recovery')
+        audit(db, None, 'interpretation.settlement_reopened', row['id'],
+              {'reason': row['settled_reason'], 'comparison': bool(comparison)})
+        reopened.append(str(row['id']))
+    if reopened:
+        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
+        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+    return reopened

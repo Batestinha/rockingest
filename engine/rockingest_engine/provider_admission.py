@@ -17,6 +17,41 @@ from .db import digest
 
 CAPACITY = 2
 WAIT = 'inference_account_wait'
+# A provider that rejects a model or its settings rejects every request for
+# it. That route rests and admission moves on to the next configured route;
+# work settles only once no route can take it (recovery.MODEL_REJECTIONS).
+MODEL_REJECTION_SECONDS = 6 * 3600
+MODEL_REJECTED = 'agent_model_unavailable'
+
+
+def route_key(account, choice):
+    return 'route:' + digest({'connection': str(account['id']), 'model': choice['model'],
+                              'reasoningSettings': choice.get('reasoningSettings') or {}})
+
+
+def reject_route(db, account, choice, code):
+    db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)
+        ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at),reason=excluded.reason''',
+               (route_key(account, choice), MODEL_REJECTION_SECONDS, code))
+
+
+def limits(db):
+    return db.execute("""SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds,
+        reason FROM cooldowns WHERE reason<>'agent_credential_busy'""").fetchall() + connection_health.states(db)
+
+
+def lasting(limited):
+    # Rate limits lift on their own; route rejections and sign-ins do not.
+    return [r for r in limited if r['key'].startswith('route:') or r.get('reason') in connection_health.AUTH_ERRORS]
+
+
+def remaining_routes(db, work_id):
+    """Whether a route that has not rejected this work can still take it without a person."""
+    request = db.execute('SELECT * FROM provider_admissions WHERE work_id=%s', (work_id,)).fetchone()
+    settings = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+    if not request or not settings:
+        return False
+    return bool(options(settings['configuration'], {**request, 'pinned': None}, lasting(limits(db))))
 
 
 class Waiting(RuntimeError):
@@ -47,9 +82,10 @@ def options(configuration, request, limited):
         request['attempt'] + request['route_offset']) % len(choices)
     choices = choices[start:] + choices[:start]
     probe = request.get('health_probe')
+    rested = {r['key'] for r in limited if r['key'].startswith('route:') and r.get('seconds', 0) > 0}
     result = []
     for choice in choices:
-        accounts = configured_accounts(configuration, choice)
+        accounts = [a for a in configured_accounts(configuration, choice) if route_key(a, choice) not in rested]
         if probe:
             accounts = [a for a in accounts if a['id'] == probe['connectionId']]
         elif primary_count(policy) > 1:
@@ -114,6 +150,10 @@ def waiting_reason(configuration, request, limited):
     # quarantined. Do not mislabel Grok contention as Claude authentication.
     if options(configuration, request, limited):
         return WAIT
+    if not options(configuration, request, lasting(limited)) and any(r['key'].startswith('route:') for r in limited):
+        # Every route has rejected the model or waits for a sign-in: report the
+        # rejection so the work settles instead of waiting for a person.
+        return MODEL_REJECTED
     from .provider import configured_accounts
     policy = configuration['routing']['tasks'].get(request['task'], {})
     ids = {a['id'] for choice in [policy.get('primary'), *policy.get('fallbacks', [])]
@@ -164,8 +204,7 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
             active = [r for r in rows if r['state'] == 'running']
             waiting = [r for r in rows if r['state'] == 'waiting' and not (
                 latest and latest['paused'] and r['unit_id'])]
-            limited = db.execute("""SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds,
-                reason FROM cooldowns WHERE reason<>'agent_credential_busy'""").fetchall() + connection_health.states(db)
+            limited = limits(db)
             configuration = settings['configuration']
             current = next(r for r in rows if str(r['work_id']) == str(work_id))
             chosen = plan(waiting, configuration, limited, [r['exclusive_key'] for r in active if r['exclusive_key']],
