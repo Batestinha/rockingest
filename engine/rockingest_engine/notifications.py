@@ -98,7 +98,9 @@ def send(target, notice, account):
                'userId': str(notice['user_id']), 'channels': sorted(notice['channels']),
                'providerName': PROVIDER_NAMES.get(account['provider'], account['provider']),
                'accountName': str(account.get('name') or '')[:60]}
-    with httpx.Client(timeout=20, follow_redirects=False) as client:
+    # The public token endpoint sits behind Cloudflare, which refuses default
+    # library user agents (2026-11-01: python-urllib got 403).
+    with httpx.Client(timeout=20, follow_redirects=False, headers={'User-Agent': 'rockingest-engine/1'}) as client:
         token = service_token(client, target)
         response = client.post(target['url'], json=payload, headers={'Authorization': 'Bearer ' + token,
                                                                      'Idempotency-Key': str(notice['id'])})

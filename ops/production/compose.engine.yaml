@@ -173,6 +173,12 @@ services:
       ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
       ROCKDB_SOURCE_COPY_ORIGIN: http://rockdb-media:3201
       ROCKDB_SOURCE_COPY_TOKEN_FILE: /run/secrets/rockdb-source-copy-token
+      # Sign-in notices: platform-api delivers; Rockingest authenticates as its
+      # own service client and never sees contact details.
+      ENGINE_NOTIFY_URL: http://platform-api:3200/internal/v1/notifications/provider-sign-in
+      ENGINE_NOTIFY_TOKEN_URL: https://auth.topomare.de/realms/topomare/protocol/openid-connect/token
+      ENGINE_NOTIFY_CLIENT_ID: topomare-rockingest-engine-service
+      ENGINE_NOTIFY_CLIENT_SECRET_FILE: /run/secrets/notify-client-secret
     secrets:
       - source: engine_database_url
         target: engine-database-url
@@ -182,6 +188,8 @@ services:
         target: approved-delivery-token
       - source: rockdb_source_copy_token
         target: rockdb-source-copy-token
+      - source: notify_client_secret
+        target: notify-client-secret
     volumes:
       - type: bind
         source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
@@ -217,6 +225,8 @@ services:
 
 
 secrets:
+  notify_client_secret:
+    file: /etc/topomare/rockingest/secrets/notify-client-secret
   api_database_url:
     file: /etc/topomare/rockingest/secrets/engine-database-url
   archive_database_url:
