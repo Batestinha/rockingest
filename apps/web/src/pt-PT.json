@@ -1024,5 +1024,8 @@
   "Sent to the verified email address or WhatsApp number in your Topomare account. Each person chooses for themselves.": "Enviado para o email ou número de WhatsApp verificado na sua conta Topomare. Cada pessoa escolhe por si.",
   "{0} needs signing in again": "{0} precisa de voltar a iniciar sessão",
   "Work moves to your other accounts meanwhile. Anything no account can take finishes with its facts marked uncertain, and reopens automatically after you sign in.": "Entretanto, o trabalho passa para as suas outras contas. O que nenhuma conta puder fazer termina com os factos marcados como incertos e é reaberto automaticamente depois de iniciar sessão.",
-  "Open Settings": "Abrir definições"
+  "Open Settings": "Abrir definições",
+  "Notifications": "Notificações",
+  "Tell me when no AI account can do a task": "Avisar-me quando nenhuma conta de IA conseguir fazer uma tarefa",
+  "Sent once per task until the accounts or routing change, when work has to finish without AI verification.": "Enviado uma vez por tarefa até as contas ou o encaminhamento mudarem, quando o trabalho tem de terminar sem verificação por IA."
 }

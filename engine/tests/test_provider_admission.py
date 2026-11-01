@@ -235,6 +235,9 @@ class AdmissionTests(unittest.TestCase):
         with ExitStack() as stack:
             with self.assertRaisesRegex(admission.Waiting,'provider_routes_unavailable'):
                 with admission.reserve(self.session(stack),'parser_repair',str(unit['id']),2,self.settings):pass
+        with connect() as db:
+            # Real work found no route: recorded for the "no suitable AI agent" notice.
+            self.assertTrue(db.execute("SELECT 1 FROM route_gaps WHERE task='parser_repair'").fetchone())
 
     def test_a_route_waiting_only_for_a_rate_limit_still_counts_as_remaining(self):
         fallback={**self.account,'id':uid(),'provider':'anthropic'}

@@ -131,18 +131,33 @@ export function AccountActions({connection,revision,canConfigure,onUpdated,onRem
   </Space>{error?<Alert type="error" message={error}/>:null}</Space>;
 }
 
-export function SignInNotices({connectionId}:{connectionId:string}){
-  const [value,setValue]=useState<{email:boolean;whatsapp:boolean}>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
-  useEffect(()=>{let active=true;void ingestApi.agentNotifications(connectionId).then(next=>{if(active)setValue(next);}).catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};},[connectionId]);
-  const change=async(next:{email:boolean;whatsapp:boolean})=>{setBusy(true);setError(undefined);
-    try{setValue(await ingestApi.setAgentNotifications(connectionId,next));}catch(error){setError(errorText(error));}finally{setBusy(false);}};
-  return <div className="sign-in-notices"><Text>{t('Tell me when this account needs signing in again')}</Text>
+type NoticeChoice={email:boolean;whatsapp:boolean};
+function NoticeChoices({label,load,save}:{label:string;load:()=>Promise<NoticeChoice>;save:(value:NoticeChoice)=>Promise<NoticeChoice>}){
+  const [value,setValue]=useState<NoticeChoice>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  useEffect(()=>{let active=true;void load().then(next=>{if(active)setValue(next);}).catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};},[load]);
+  const change=async(next:NoticeChoice)=>{setBusy(true);setError(undefined);
+    try{setValue(await save(next));}catch(error){setError(errorText(error));}finally{setBusy(false);}};
+  return <div className="sign-in-notices"><Text>{label}</Text>
     <Space wrap><Checkbox aria-label={t('Notify me by email')} checked={value?.email??false} disabled={!value||busy}
       onChange={event=>void change({email:event.target.checked,whatsapp:value?.whatsapp??false})}>{t('Email')}</Checkbox>
     <Checkbox aria-label={t('Notify me by WhatsApp')} checked={value?.whatsapp??false} disabled={!value||busy}
       onChange={event=>void change({email:value?.email??false,whatsapp:event.target.checked})}>WhatsApp</Checkbox></Space>
     <Paragraph type="secondary">{t('Sent to the verified email address or WhatsApp number in your Topomare account. Each person chooses for themselves.')}</Paragraph>
     {error?<Alert type="error" message={error}/>:null}</div>;
+}
+
+export function SignInNotices({connectionId}:{connectionId:string}){
+  const load=useCallback(()=>ingestApi.agentNotifications(connectionId),[connectionId]);
+  const save=useCallback((value:NoticeChoice)=>ingestApi.setAgentNotifications(connectionId,value),[connectionId]);
+  return <NoticeChoices label={t('Tell me when this account needs signing in again')} load={load} save={save}/>;
+}
+
+const loadAgentUnavailable=()=>ingestApi.agentUnavailableNotifications();
+const saveAgentUnavailable=(value:NoticeChoice)=>ingestApi.setAgentUnavailableNotifications(value);
+export function AgentUnavailableNotices(){
+  return <Card title={t('Notifications')}><NoticeChoices label={t('Tell me when no AI account can do a task')}
+    load={loadAgentUnavailable} save={saveAgentUnavailable}/>
+    <Paragraph type="secondary">{t('Sent once per task until the accounts or routing change, when work has to finish without AI verification.')}</Paragraph></Card>;
 }
 
 function ConnectionControls({connection,onUpdated,onDisconnect}:{connection:Connection;onUpdated:()=>void;onDisconnect:()=>Promise<void>}){
@@ -332,6 +347,7 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
             <Select aria-label={t('Default capture scope')} value={source.scope} options={[{value:'website',label:t('Same website')},{value:'section',label:t('This section')},{value:'page',label:t('This page')}]} onChange={scope=>setSourceDraft(current=>({base:current?.base??settings.sourceDefaults,value:{...source,scope}}))}/></Space>
         </Card>
         <Card title={t('Activity')}><Paragraph type="secondary">{t('Observed requests and token counts reported by providers. Provider limits are not estimated across different access methods.')}</Paragraph><Descriptions column={{xs:1,sm:2,md:3}} items={activityItems(settings.activity)}/></Card>
+        <AgentUnavailableNotices/>
         <Card title={t('System health')}><Descriptions column={{xs:1,sm:2}} items={[{key:'processing',label:t('Processing'),children:t(settings.health.paused?'Paused':'Enabled')},{key:'calls',label:t('Active agent calls'),children:settings.health.activeCalls},{key:'delivery',label:t('Pending deliveries'),children:settings.health.pendingDeliveries},
           {key:'backup',label:t('Latest backup'),children:settings.health.backupCompletedAt?new Date(settings.health.backupCompletedAt).toLocaleString(getPreferences().language==='pt'?'pt-PT':'en-GB'):t('No completed backup')},{key:'fresh',label:t('Backup health'),children:<Tag color={settings.health.backupFresh?'green':'gold'}>{t(settings.health.backupFresh?'Current':'Needs attention')}</Tag>}]}/>
           {access.operate?<Button loading={busy} onClick={()=>void pause()}>{t(settings.health.paused?'Resume background processing':'Pause background processing')}</Button>:null}</Card>

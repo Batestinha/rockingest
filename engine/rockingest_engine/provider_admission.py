@@ -21,6 +21,7 @@ WAIT = 'inference_account_wait'
 # it. That route rests and admission moves on to the next configured route;
 # work settles only once no route can take it (recovery.MODEL_REJECTIONS).
 MODEL_REJECTION_SECONDS = 6 * 3600
+NO_ROUTE_CODE = 'provider_routes_unavailable'
 
 
 def route_key(account, choice):
@@ -228,6 +229,10 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
                     reason = 'provider_authentication_required'
             else:
                 reason = waiting_reason(configuration, current, limited)
+                if unit and reason == NO_ROUTE_CODE:
+                    # Only real work: account checks pin a single route of their own.
+                    from .notifications import record_route_gap
+                    record_route_gap(db, task)
             if not admitted:
                 db.execute("UPDATE provider_admissions SET wait_code=%s,state=%s WHERE work_id=%s AND state='waiting'",
                            (reason, 'waiting' if durable else 'cancelled', work_id))
