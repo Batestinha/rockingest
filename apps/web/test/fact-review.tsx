@@ -43,6 +43,10 @@ if(query.get('fixture')==='legend'){
       facts:[support(fact(`route${index}`,'grade',index?'6b':'6a',[2],.118+index*.02),[id(2)]),support(fact(`route${index}`,'protection','Sport (green line)',[2],.118+index*.02),[id(2),id(1)])]}))] as typeof data.subjects;
   data.reviewGroups=[{key:id(1),title:'38 · ethics',pageIds:[id(1)],order:1},{key:id(2),title:'601 · sector',pageIds:[id(2)],order:2}];
 }
+if(query.get('fixture')==='repeat'){
+  // The same grade extracted again from a later page: one review item covers both copies.
+  const copy=fact('sensual','grade','6a+',[3],.3);copy.key='sensual/grade-copy';data.subjects[0]!.facts.push(copy);
+}
 if(query.get('fixture')==='many'){
   // An aggregated page like Cabo's "welcome": far more subjects than one batch.
   for(let index=0;index<80;index++)data.subjects.splice(2+index,0,subject(`many${index}`,`Problem ${index+3}`,index+3,[2],.15+index*.008));

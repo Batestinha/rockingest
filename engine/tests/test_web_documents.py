@@ -789,3 +789,16 @@ class ReviewPageTitleTests(unittest.TestCase):
         self.assertEqual(views.review_page_title(row,'Praia do Cavalo'),'Praia da Adraga · Praia do Cavalo')
         self.assertEqual(views.review_page_title(row,'Praia da Adraga'),'Praia da Adraga')
         self.assertEqual(views.distinct_path(['A','A','B','A']),['A','B','A'])
+
+
+class ReviewEvidenceTests(unittest.TestCase):
+    def test_a_short_value_keeps_only_passages_that_state_it_and_highlights_one(self):
+        main={'pageId':'p1','sourceText':'É impossível permanecer indiferente ao ponto mais ocidental da Europa.','locator':{}}
+        heading={'pageId':'p1','sourceText':'BEM-VINDO AO CABO DA ROCA','locator':{}}
+        noise={'pageId':'p2','sourceText':'Contactos de Emergência','locator':{}}
+        photo={'pageId':'p3','sourceText':'Captured image','locator':{'evidenceKind':'visual'}}
+        kept,shown=views.review_evidence('name','Cabo da Roca',main,[heading,noise,photo])
+        self.assertEqual(kept,[heading,photo])
+        self.assertIs(shown,heading)
+        long_value='Território selvagem de falésias íngremes, eternamente castigado por ondas colossais.'
+        self.assertEqual(views.review_evidence('description',long_value,main,[noise]),([noise],main))
