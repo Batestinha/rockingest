@@ -1016,5 +1016,13 @@
   "Also extracted from 1 other place. Your decision covers both.": "Também extraído de outro local. A sua decisão aplica-se a ambos.",
   "Also extracted from {0} other places. Your decision covers all of them.": "Também extraído de {0} outros locais. A sua decisão aplica-se a todos.",
   "Pages: {0}": "Páginas: {0}",
-  "Website capture": "Captura do site"
+  "Website capture": "Captura do site",
+  "Tell me when this account needs signing in again": "Avisar-me quando esta conta precisar de voltar a iniciar sessão",
+  "Notify me by email": "Avisar-me por email",
+  "Notify me by WhatsApp": "Avisar-me por WhatsApp",
+  "Email": "Email",
+  "Sent to the verified email address or WhatsApp number in your Topomare account. Each person chooses for themselves.": "Enviado para o email ou número de WhatsApp verificado na sua conta Topomare. Cada pessoa escolhe por si.",
+  "{0} needs signing in again": "{0} precisa de voltar a iniciar sessão",
+  "Work moves to your other accounts meanwhile. Anything no account can take finishes with its facts marked uncertain, and reopens automatically after you sign in.": "Entretanto, o trabalho passa para as suas outras contas. O que nenhuma conta puder fazer termina com os factos marcados como incertos e é reaberto automaticamente depois de iniciar sessão.",
+  "Open Settings": "Abrir definições"
 }

@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, beginLogin, ingestApi, archiveWorkspace, type Session, type WorkspaceAccess } from "./api.js";
 import {SourcesHome,FactReviewScreen} from "./UnattendedWorkspace.js";
 import {ProcessingSettingsScreen} from "./ProcessingSettings.js";
+import {SignInBanner} from "./SignInBanner.js";
 import './unattended.css';
 
 const {Header,Content}=Layout;
@@ -78,6 +79,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
       </Drawer>
     </Header>
     <Content className="workspace-content">
+      {access.configure&&!archiveWorkspace&&visibleView!=="settings"?<SignInBanner onOpen={()=>navigate({view:"settings"})}/>:null}
       {archiveWorkspace?<Alert type="info" showIcon message={t("Read-only archive")} description={t("These sources and results belong to the previous engine. Processing and review changes are disabled.")}/>:null}
       {visibleView==="queue"?<SourcesHome access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
       {(visibleView==="source"||visibleView==="document")&&(location.sourceId||location.documentId)?<FactReviewScreen key={location.sourceId??location.documentId}

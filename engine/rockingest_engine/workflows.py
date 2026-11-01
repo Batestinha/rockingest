@@ -987,6 +987,8 @@ def maintain_once():
         keepalive(db)
         from .completion_policy import reopen_on_routing_change
         reopen_on_routing_change(db)
+        from .notifications import maintain as maintain_notices
+        maintain_notices(db)
         from .web_documents import upgrade
         upgrade(db)
         from .web_order import maintain as maintain_order

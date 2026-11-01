@@ -27,6 +27,8 @@ def account_activity(rows):
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 from .accounts import router as accounts_router
 app.include_router(accounts_router)
+from .notifications import router as notifications_router
+app.include_router(notifications_router)
 
 
 @app.exception_handler(capture.CaptureError)
