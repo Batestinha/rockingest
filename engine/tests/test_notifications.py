@@ -95,34 +95,29 @@ class NotificationTests(unittest.TestCase):
             db.rollback()
 
 
-    def test_sender_authenticates_as_rockingest_and_sends_no_contact_details(self):
+    def test_sender_presents_the_machine_token_and_sends_no_contact_details(self):
         import httpx, json
         from unittest.mock import patch
         seen = []
 
         def handler(request):
             seen.append(request)
-            if request.url.path.endswith('/token'):
-                return httpx.Response(200, json={'access_token': 'service-token'})
             return httpx.Response(200, json={'email': 'sent', 'whatsapp': 'unverified'})
         real = httpx.Client
-        target = {'url': 'http://platform-api:3200/internal/v1/notifications/provider-sign-in',
-                  'tokenUrl': 'https://auth.example/realms/topomare/protocol/openid-connect/token',
-                  'clientId': 'topomare-rockingest-engine-service', 'secret': 'fixture-secret'}
+        target = {'url': 'http://platform-api:3200/internal/v1/notifications/provider-sign-in', 'token': 'fixture-token'}
         notice = {'id': uid(), 'user_id': self.user, 'channels': ['whatsapp', 'email']}
         with patch('httpx.Client', lambda **kw: real(transport=httpx.MockTransport(handler), **kw)):
             outcome = notifications.send(target, notice, self.account)
         self.assertEqual(outcome, {'whatsapp': 'unverified', 'email': 'sent'})
-        token, call = seen
-        self.assertIn(b'grant_type=client_credentials', token.content)
-        self.assertEqual(token.headers['user-agent'], 'rockingest-engine/1')
-        self.assertEqual((call.headers['authorization'], call.headers['idempotency-key']), ('Bearer service-token', notice['id']))
-        body = json.loads(call.content)
-        self.assertEqual(body, {'schemaVersion': 1, 'purpose': 'provider_sign_in_required', 'app': 'rockingest',
-                                'userId': self.user, 'channels': ['email', 'whatsapp'], 'providerName': 'Claude',
-                                'accountName': 'Claude Max'})
+        (call,) = seen
+        self.assertEqual((call.headers['authorization'], call.headers['idempotency-key']), ('Bearer fixture-token', notice['id']))
+        self.assertEqual(call.headers['user-agent'], 'rockingest-engine/1')
+        self.assertEqual(json.loads(call.content), {'schemaVersion': 1, 'purpose': 'provider_sign_in_required',
+            'app': 'rockingest', 'userId': self.user, 'channels': ['email', 'whatsapp'], 'providerName': 'Claude',
+            'accountName': 'Claude Max'})
+        # 503: a channel failed transiently on the platform side; the notice retries.
         with patch('httpx.Client', lambda **kw: real(transport=httpx.MockTransport(lambda r: httpx.Response(503, json={})), **kw)):
-            with self.assertRaisesRegex(RuntimeError, 'notify_token_503'):
+            with self.assertRaisesRegex(RuntimeError, 'notify_http_503'):
                 notifications.send(target, notice, self.account)
 
 if __name__ == '__main__':

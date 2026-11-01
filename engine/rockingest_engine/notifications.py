@@ -71,25 +71,16 @@ def enqueue_due(db):
 
 
 def configured():
-    """Delivery needs the platform route and a Rockingest service identity (client credentials).
+    """Delivery needs the platform route and the machine token shared with platform-api.
 
-    ENGINE_NOTIFY_URL: platform-api internal route; ENGINE_NOTIFY_TOKEN_URL: Keycloak token
-    endpoint; ENGINE_NOTIFY_CLIENT_ID and ENGINE_NOTIFY_CLIENT_SECRET_FILE: the service client.
-    Until all are present, notices queue and nothing is sent.
+    ENGINE_NOTIFY_URL: platform-api internal route. ENGINE_NOTIFY_TOKEN_FILE: a
+    root-only 32-byte base64url token, the same bytes platform-api checks.
+    Until both are present, notices queue and nothing is sent.
     """
-    names = ('ENGINE_NOTIFY_URL', 'ENGINE_NOTIFY_TOKEN_URL', 'ENGINE_NOTIFY_CLIENT_ID', 'ENGINE_NOTIFY_CLIENT_SECRET_FILE')
-    values = [os.environ.get(name) for name in names]
-    if not all(values) or not Path(values[3]).is_file():
+    url, token = os.environ.get('ENGINE_NOTIFY_URL'), os.environ.get('ENGINE_NOTIFY_TOKEN_FILE')
+    if not url or not token or not Path(token).is_file():
         return None
-    return {'url': values[0], 'tokenUrl': values[1], 'clientId': values[2], 'secret': Path(values[3]).read_text().strip()}
-
-
-def service_token(client, target):
-    response = client.post(target['tokenUrl'], data={'grant_type': 'client_credentials', 'client_id': target['clientId'],
-                                                     'client_secret': target['secret']})
-    if response.status_code >= 400:
-        raise RuntimeError('notify_token_%d' % response.status_code)
-    return response.json()['access_token']
+    return {'url': url, 'token': Path(token).read_text().strip()}
 
 
 def send(target, notice, account):
@@ -98,11 +89,8 @@ def send(target, notice, account):
                'userId': str(notice['user_id']), 'channels': sorted(notice['channels']),
                'providerName': PROVIDER_NAMES.get(account['provider'], account['provider']),
                'accountName': str(account.get('name') or '')[:60]}
-    # The public token endpoint sits behind Cloudflare, which refuses default
-    # library user agents (2026-11-01: python-urllib got 403).
     with httpx.Client(timeout=20, follow_redirects=False, headers={'User-Agent': 'rockingest-engine/1'}) as client:
-        token = service_token(client, target)
-        response = client.post(target['url'], json=payload, headers={'Authorization': 'Bearer ' + token,
+        response = client.post(target['url'], json=payload, headers={'Authorization': 'Bearer ' + target['token'],
                                                                      'Idempotency-Key': str(notice['id'])})
     if response.status_code >= 400:
         raise RuntimeError('notify_http_%d' % response.status_code)
