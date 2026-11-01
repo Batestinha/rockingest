@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 import test_interpretation_v2 as fixtures
 from rockingest_engine import blobs,interpretation as engine,field_reconciliation as contract
 from rockingest_engine import field_reconciliation_work as execution,interpretation_reconcile
-from rockingest_engine.completion_policy import POLICY, settle_blocked
+from rockingest_engine.completion_policy import POLICY, settle_blocked, reopen_settled
 from rockingest_engine.db import add_unit,audit,canonical,connect,digest,uid
 
 
@@ -511,6 +511,39 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual((current['state'],current['settled_reason']),('complete','agent_model_unavailable'))
             self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'unresolved')
             self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
+
+    def test_model_rejection_retries_while_another_route_remains(self):
+        row,packet=self.comparison();work=self.next_work(str(row['id']))
+        with connect() as db, patch('rockingest_engine.provider_admission.remaining_routes',return_value=True):
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work['id'],)).fetchone()
+            self.assertFalse(engine.recover_technical_failure(db,unit,'agent_model_unavailable'))
+            self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(work['id'],)).fetchone()['receipt'])
+            self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'blocked')
+
+    def test_work_settled_on_a_model_rejection_reopens_once_routing_works(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        with connect() as db:
+            root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            db.execute('UPDATE interpretation_runs SET behavior_revision=%s WHERE version_id=%s',(POLICY,root['version_id']))
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(review['id'],)).fetchone()
+            engine.recover_technical_failure(db,unit,'agent_model_unavailable');settle_blocked(db,root['version_id'])
+            self.assertEqual(reopen_settled(db,root['version_id'],['agent_model_unavailable']),[identifier])
+            after=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(after['state'],'verifying')
+            self.assertIsNone(after['settled_reason']);self.assertIsNone(after['settled_revision_id'])
+            self.assertTrue(db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchone())
+            self.assertFalse(engine.completion(db,root['version_id']))
+        row,packet=self.comparison();work=self.next_work(str(row['id']))
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work['id'],)).fetchone()
+            engine.recover_technical_failure(db,unit,'agent_model_unavailable');settle_blocked(db,row['version_id'])
+            self.assertEqual(reopen_settled(db,row['version_id'],['agent_model_unavailable']),[str(row['id'])])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            self.assertEqual((current['state'],current['settled_reason'],comparison['status']),('pending',None,'pending'))
+            self.assertFalse(db.execute('SELECT bool_or(ready) r FROM facts WHERE id=ANY(%s::uuid[])',(list(comparison['input_fact_ids']),)).fetchone()['r'])
+            self.assertEqual(reopen_settled(db,row['version_id'],['agent_model_unavailable']),[])
 
     def test_other_waits_are_not_treated_as_model_rejection(self):
         row,packet=self.comparison();work=self.next_work(str(row['id']))

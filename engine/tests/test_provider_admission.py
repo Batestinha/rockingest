@@ -203,6 +203,57 @@ class AdmissionTests(unittest.TestCase):
                 with self.assertRaisesRegex(admission.Waiting,admission.WAIT):
                     with admission.reserve(b,'topo_extraction',str(second['id']),0,self.settings):pass
 
+    def test_model_rejection_rests_that_route_and_the_next_route_takes_the_work(self):
+        # Production 2026-11-01: OpenAI rejected gpt-6.1-sol for the subscription;
+        # admission kept choosing it and never offered the Claude or Grok fallbacks.
+        class Rejected(Exception):
+            error_code='agent_model_unavailable'
+        fallback={**self.account,'id':uid(),'provider':'anthropic'}
+        choice={**self.choice,'provider':'anthropic','model':'fallback'}
+        config=self.settings['configuration'];config['connections'].append(fallback)
+        config['routing']['tasks']['parser_repair']={'primary':self.choice,'fallbacks':[choice]}
+        with connect() as db:
+            db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(config),))
+            db.execute("DELETE FROM cooldowns WHERE key LIKE 'route:%%'")
+        self.addCleanup(lambda: connect().__enter__().execute("DELETE FROM cooldowns WHERE key LIKE 'route:%%'"))
+        unit=self.unit('parser_observe')
+        with patch.object(provider,'subscription',side_effect=Rejected()), \
+             patch.object(provider,'prepare_call_directory',return_value=((), 'fixture')):
+            with self.assertRaises(Rejected) as raised:
+                provider.invoke('parser_repair','rejected',{},str(unit['id']),0,self.settings)
+        self.assertEqual(raised.exception.retry_after,5)
+        with connect() as db:
+            self.assertTrue(db.execute('SELECT 1 FROM cooldowns WHERE key=%s AND until_at>now()',
+                                       (admission.route_key(self.account,self.choice),)).fetchone())
+            self.assertTrue(admission.remaining_routes(db,str(unit['id'])))
+        with ExitStack() as stack:
+            with admission.reserve(self.session(stack),'parser_repair',str(unit['id']),1,self.settings) as (account,chosen,_):
+                self.assertEqual((account['id'],chosen['model']),(fallback['id'],'fallback'))
+        with connect() as db:
+            admission.reject_route(db,fallback,choice,'agent_model_unavailable')
+            self.assertFalse(admission.remaining_routes(db,str(unit['id'])))
+        with ExitStack() as stack:
+            with self.assertRaisesRegex(admission.Waiting,'agent_model_unavailable'):
+                with admission.reserve(self.session(stack),'parser_repair',str(unit['id']),2,self.settings):pass
+
+    def test_a_route_waiting_only_for_a_rate_limit_still_counts_as_remaining(self):
+        fallback={**self.account,'id':uid(),'provider':'anthropic'}
+        choice={**self.choice,'provider':'anthropic'}
+        config=self.settings['configuration'];config['connections'].append(fallback)
+        config['routing']['tasks']['parser_repair']={'primary':self.choice,'fallbacks':[choice]}
+        unit=self.unit('parser_observe')
+        with connect() as db:
+            db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(config),))
+            db.execute("""INSERT INTO provider_admissions(work_id,attempt,task,needs_vision,quality_first,route_offset)
+                VALUES(%s,0,'parser_repair',false,false,0)""",(unit['id'],))
+            admission.reject_route(db,self.account,self.choice,'agent_model_unavailable')
+            db.execute("""INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+interval '10 minutes','subscription_rate_limited')
+                ON CONFLICT(key) DO UPDATE SET until_at=excluded.until_at,reason=excluded.reason""",('provider:'+fallback['id'],))
+            self.assertTrue(admission.remaining_routes(db,str(unit['id'])))
+            connection_health.failed(db,fallback,'agent_auth_revoked')
+            self.assertFalse(admission.remaining_routes(db,str(unit['id'])))
+            db.execute("DELETE FROM cooldowns WHERE key LIKE 'route:%%' OR key=%s",('provider:'+fallback['id'],))
+
     def test_waiting_span_is_not_failed_execution_or_active_processing_time(self):
         from datetime import datetime,timezone
         unit=self.unit()

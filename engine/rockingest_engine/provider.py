@@ -374,6 +374,11 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 eligible = {a['id'] for option in [policy['primary'], *policy.get('fallbacks', [])] if option
                             for a in configured_accounts(settings['configuration'], option)}
                 retry = work_retry_delay(eligible, limited)
+            from .recovery import MODEL_REJECTIONS
+            if code in MODEL_REJECTIONS:
+                from .provider_admission import reject_route
+                reject_route(db, connection, choice, code)
+                retry = 5  # the next attempt takes the next configured route
         error.retry_after = retry
         raise
     return parsed_response(attempt_id, text, usage, connection, choice, revision)
