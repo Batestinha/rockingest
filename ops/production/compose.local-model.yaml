@@ -12,8 +12,6 @@ services:
     networks: [database, agent-egress, agent-local]
   agent-connection-check:
     networks: [database, agent-egress, agent-local]
-  agent-broker:
-    networks: [database, agent-egress, agent-local]
 networks:
   agent-local:
     name: topomare-rockingest-agent-local-v1
