@@ -542,6 +542,10 @@ class FieldReconciliationTests(unittest.TestCase):
             current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
             comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
             self.assertEqual((current['state'],current['settled_reason'],comparison['status']),('pending',None,'pending'))
+            # It gets fresh work, not the settled run's finished work (production 2026-11-01).
+            engine.admit_fresh(db,row['version_id'])
+            fresh=db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(str(row['id']),)).fetchone()
+            self.assertIsNotNone(fresh);self.assertNotEqual(str(fresh['id']),str(work['id']))
             self.assertFalse(db.execute('SELECT bool_or(ready) r FROM facts WHERE id=ANY(%s::uuid[])',(list(comparison['input_fact_ids']),)).fetchone()['r'])
             self.assertEqual(reopen_settled(db,row['version_id'],['agent_model_unavailable']),[])
 

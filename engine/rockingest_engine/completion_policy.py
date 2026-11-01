@@ -168,8 +168,11 @@ def reopen_settled(db, version_id, reasons):
         if comparison:
             if comparison['status'] != 'unresolved':
                 continue
-            db.execute("""UPDATE interpretation_reconciliations SET status='pending',active_proposal_id=NULL
-                WHERE interpretation_id=%s""", (row['id'],))
+            # A new generation keys new work: work is idempotent on its input,
+            # and the same request would resolve to the settled run's finished
+            # work, leaving the comparison active with nothing to do (2026-11-01).
+            db.execute("""UPDATE interpretation_reconciliations SET status='pending',active_proposal_id=NULL,
+                generation=generation+1 WHERE interpretation_id=%s""", (row['id'],))
             db.execute("""UPDATE interpretation_units SET state='pending',revision_id=NULL,completed_at=NULL,
                 technical_blocker=NULL,blocked_at=NULL WHERE id=%s""", (row['id'],))
             db.execute(f'UPDATE facts f SET ready=false WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})',
