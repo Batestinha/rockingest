@@ -8,8 +8,13 @@ from psycopg.types.json import Jsonb
 import test_interpretation_v2 as fixtures
 from rockingest_engine import blobs,interpretation as engine,field_reconciliation as contract
 from rockingest_engine import field_reconciliation_work as execution,interpretation_reconcile
-from rockingest_engine.completion_policy import POLICY
+from rockingest_engine.completion_policy import POLICY, settle_blocked
 from rockingest_engine.db import add_unit,audit,canonical,connect,digest,uid
+
+
+def engine_progress(db,version_id):
+    from rockingest_engine.interpretation_progress import snapshot
+    return snapshot(db,version_id)
 
 
 class FieldReconciliationTests(unittest.TestCase):
@@ -263,10 +268,17 @@ class FieldReconciliationTests(unittest.TestCase):
         self.execute(work['id'],value)
         with connect() as db:
             current=db.execute('SELECT state,technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
-            self.assertEqual(current,{'state':'blocked','technical_blocker':'reconciliation_inputs_changed'})
-            self.assertIsNone(db.execute('SELECT resolved_at FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['resolved_at'])
+            # Changed inputs wait on automatic source work, never on a person.
+            self.assertEqual(current,{'state':'waiting_dependencies','technical_blocker':None})
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            self.assertIsNone(comparison['resolved_at']);self.assertEqual(comparison['status'],'dependencies')
+            execution.refresh(db,row['version_id'])
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'superseded')
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'excluded')
 
-    def test_budget_exhaustion_keeps_fresh_work_unfinished_and_source_unapproved(self):
+    def test_budget_exhaustion_settles_automatically_with_unverified_facts_marked(self):
+        # Production 2026-10-26..11-01: one exhausted Cabo root stayed blocked
+        # and held 38 comparisons; ingestion must never wait for manual input.
         identifier,work,packet,graph=self.fixture();self.execute(work,graph)
         review=self.next_work(identifier)
         with connect() as db:
@@ -275,9 +287,31 @@ class FieldReconciliationTests(unittest.TestCase):
             version=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
             engine.commit(db,review,version,{'budgetSettled':{'calls':16,'budget':16}})
             after=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
-            self.assertEqual(after['state'],'blocked');self.assertIsNone(after['settled_revision_id'])
-            self.assertFalse(engine.completion(db,row['version_id']))
-            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND uncertain',(row['version_id'],)).fetchone()['n'],0)
+            self.assertEqual(after['state'],'blocked')
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND uncertain AND ready',(row['version_id'],)).fetchone()['n'],0)
+            self.assertEqual(settle_blocked(db,row['version_id']),[identifier])
+            after=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(after['state'],'complete');self.assertIsNone(after['technical_blocker'])
+            self.assertEqual(after['settled_reason'],'interpretation_budget_exhausted')
+            self.assertEqual(str(after['settled_revision_id']),str(after['revision_id']))
+            unverified=db.execute('SELECT * FROM facts WHERE version_id=%s AND uncertain AND ready AND NOT superseded',(row['version_id'],)).fetchall()
+            self.assertTrue(unverified);self.assertTrue(all(f['verification_note'] for f in unverified))
+            self.assertEqual(settle_blocked(db,row['version_id']),[])
+            self.assertTrue(engine.completion(db,row['version_id']))
+            stage=engine_progress(db,row['version_id'])['stages']['interpretation']
+            self.assertEqual((stage['settled'],stage['outstanding'],stage['blocked']),(1,0,0))
+
+    def test_reopening_a_settled_root_clears_its_settlement(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            db.execute('UPDATE interpretation_runs SET behavior_revision=%s WHERE version_id=%s',(POLICY,row['version_id']))
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
+            engine.commit(db,review,version,{'budgetSettled':{'calls':16,'budget':16}})
+            settle_blocked(db,row['version_id'])
+            db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s",(identifier,))
+            self.assertIsNone(db.execute('SELECT settled_reason FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['settled_reason'])
 
     def test_qualified_corrected_and_equivalent_decisions_require_review(self):
         for outcome in ('qualified','corrected','equivalent'):
@@ -360,6 +394,20 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['technical_blocker'],'reconciliation_response_invalid')
             self.assertFalse(engine.completion(db,row['version_id']))
         self.assertIsNone(self.next_work(str(row['id'])))
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            self.assertFalse(db.execute('SELECT bool_or(ready) r FROM facts WHERE id=ANY(%s::uuid[])',(comparison['input_fact_ids'],)).fetchone()['r'])
+            self.assertEqual(settle_blocked(db,row['version_id']),[str(row['id'])])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual((current['state'],current['settled_reason']),('complete','reconciliation_response_invalid'))
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'unresolved')
+            # Both source readings return to review unchanged; no new comparison is started.
+            readings=db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) AND ready AND NOT superseded',(comparison['input_fact_ids'],)).fetchall()
+            self.assertEqual(len(readings),len(comparison['input_fact_ids']))
+            self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
+            self.assertTrue(engine.completion(db,row['version_id']))
+            stage=engine_progress(db,row['version_id'])['stages']['reconciliation']
+            self.assertEqual((stage['settled'],stage['outstanding']),(1,0))
 
     def test_native_context_request_expands_only_retained_original_evidence(self):
         row,packet=self.comparison(extra_context=True);value=self.proposal(packet,'evidence_required')
@@ -397,3 +445,41 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual(finished['stages']['reconciliation']['sourceConflicts'],1)
             add_unit(db,row['version_id'],'page','discovered-late',{})
             self.assertFalse(progress(db,row['version_id'],schema_version=3)['completion']['complete'])
+
+    def test_waiting_comparison_does_not_wait_on_an_excluded_source(self):
+        row,packet=self.comparison()
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            sources=sorted({s['interpretationId'] for s in comparison['input_snapshot']})
+            db.execute("UPDATE interpretation_reconciliations SET status='dependencies' WHERE interpretation_id=%s",(row['id'],))
+            db.execute("UPDATE interpretation_units SET state='waiting_dependencies' WHERE id=%s",(row['id'],))
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE input->>'rootId'=%s AND receipt IS NULL",(str(row['id']),))
+            db.execute("UPDATE interpretation_units SET state='excluded' WHERE id=%s",(sources[0],))
+            execution.refresh(db,row['version_id'])
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'superseded')
+
+    def test_settled_source_reading_is_current_comparison_input(self):
+        row,packet=self.comparison()
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            self.assertTrue(execution.inputs_current(db,comparison))
+            source=comparison['input_snapshot'][0]['interpretationId']
+            db.execute('UPDATE interpretation_checks SET status=%s WHERE interpretation_id=%s',('pending',source))
+            self.assertFalse(execution.inputs_current(db,comparison))
+            db.execute('UPDATE interpretation_units SET settled_revision_id=revision_id WHERE id=%s',(source,))
+            self.assertTrue(execution.inputs_current(db,comparison))
+
+    def test_repeatedly_changing_inputs_stop_rerunning_a_comparison(self):
+        row,packet=self.comparison()
+        with connect() as db:
+            db.execute("""UPDATE interpretation_reconciliations SET status='superseded',generation=%s
+                WHERE interpretation_id=%s""",(contract.MAX_GENERATIONS,row['id']))
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE input->>'rootId'=%s AND receipt IS NULL",(str(row['id']),))
+            db.execute("UPDATE interpretation_units SET state='excluded' WHERE id=%s",(row['id'],))
+            # Refresh republished the sources, so their readings are candidates again.
+            db.execute("UPDATE facts f SET ready=true FROM interpretation_reconciliations r WHERE r.interpretation_id=%s AND f.id=ANY(SELECT jsonb_array_elements_text(r.input_fact_ids)::uuid)",(row['id'],))
+            self.assertFalse(contract.prepare(db,row['version_id']))
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual((current['state'],current['settled_reason']),('complete','reconciliation_inputs_unstable'))
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'unresolved')
+            self.assertFalse(contract.prepare(db,row['version_id']))

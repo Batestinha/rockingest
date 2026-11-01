@@ -14,6 +14,8 @@ from .db import add_unit, audit, canonical, digest, stable_id
 from .semantics import obj, STRING
 
 PROTOCOL = 'native-field-reconciliation-v1'
+# A comparison re-runs after its inputs changed at most this many times.
+MAX_GENERATIONS = 2
 OUTCOMES = ['equivalent','qualified','corrected','conflict','identity_review','evidence_required']
 READING = obj({'id':STRING, 'disposition':{'type':'string','enum':[
     'retained','replaced','unsupported','identity_review','needs_evidence']},
@@ -135,17 +137,32 @@ def prepare(db,version_id):
             (version_id,PROTOCOL,sha,sha)).fetchone()
         if prior and prior['status']!='superseded':
             # Equivalent republished IDs reuse the checked disposition, not another model call.
-            if prior['status']=='resolved' and prior['input_sha256']==sha:
-                outputs=db.execute('''SELECT id FROM facts WHERE id=ANY(%s::uuid[])
-                    AND ready AND NOT superseded AND NOT removed''',(prior['output_fact_ids'],)).fetchall()
-                if outputs:
-                    db.execute(f'''UPDATE facts f SET superseded=true,ready=false
-                        WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})''',([str(i['id']) for i in items],))
-                else:
-                    db.execute("""UPDATE interpretation_units SET state='blocked',completed_at=NULL,
-                        technical_blocker='reconciliation_output_unavailable',blocked_at=now() WHERE id=%s""",
-                        (prior['interpretation_id'],))
-                    created=True
+            if prior['status']!='resolved' or prior['input_sha256']!=sha:continue
+            outputs=db.execute('''SELECT id FROM facts WHERE id=ANY(%s::uuid[])
+                AND ready AND NOT superseded AND NOT removed''',(prior['output_fact_ids'],)).fetchall()
+            if outputs:
+                db.execute(f'''UPDATE facts f SET superseded=true,ready=false
+                    WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})''',([str(i['id']) for i in items],))
+                continue
+            # The resolution's outputs were withdrawn while its inputs returned:
+            # compare the current readings again rather than wait for a person.
+            db.execute("UPDATE interpretation_reconciliations SET status='superseded' WHERE interpretation_id=%s",
+                       (prior['interpretation_id'],))
+            audit(db,None,'interpretation.reconciliation_output_unavailable',prior['interpretation_id'],
+                  {'generation':prior['generation'],'recompare':prior['generation']<MAX_GENERATIONS})
+            prior={**prior,'status':'superseded'}
+        if prior and prior['generation']>=MAX_GENERATIONS:
+            # Inputs keep changing under this comparison. Stop re-running it;
+            # the source readings stay in review as they are.
+            db.execute("UPDATE interpretation_reconciliations SET status='unresolved' WHERE interpretation_id=%s",
+                       (prior['interpretation_id'],))
+            db.execute("""UPDATE interpretation_units SET state='complete',completed_at=now(),technical_blocker=NULL,
+                blocked_at=NULL WHERE id=%s""",(prior['interpretation_id'],))
+            db.execute("UPDATE interpretation_units SET settled_reason='reconciliation_inputs_unstable' WHERE id=%s",
+                       (prior['interpretation_id'],))
+            audit(db,None,'interpretation.reconciliation_unresolved',prior['interpretation_id'],
+                  {'reason':'reconciliation_inputs_unstable','generation':prior['generation'],
+                   'acceptedCoverage':False,'humanInputRequired':False})
             continue
         packet=packet_for(db,version_id,subject,field,records)
         source_key='reconcile:'+sha;identifier=stable_id(version_id,PROTOCOL,sha)

@@ -12,21 +12,25 @@ def snapshot(db,version_id):
     run=db.execute('''SELECT r.*,v.capture_closed,v.complete_at FROM interpretation_runs r
         JOIN versions v ON v.id=r.version_id WHERE r.version_id=%s''',(version_id,)).fetchone()
     if not run:return None
-    stages={name:{'required':0,'verified':0,'outstanding':0,'blocked':0,'sourceConflicts':0,
+    stages={name:{'required':0,'verified':0,'settled':0,'outstanding':0,'blocked':0,'sourceConflicts':0,
                   'superseded':0,'startedAt':None,'lastProgressAt':None}
             for name in ('interpretation','reconciliation')}
     rows=db.execute('''SELECT CASE WHEN r.interpretation_id IS NULL THEN 'interpretation' ELSE 'reconciliation' END stage,
         count(*) FILTER(WHERE i.state<>'excluded') required,
-        count(*) FILTER(WHERE i.state='complete' AND i.settled_revision_id IS NULL AND i.technical_blocker IS NULL) verified,
+        count(*) FILTER(WHERE i.state='complete' AND NOT coalesce(i.settled_revision_id=i.revision_id,false)
+            AND i.settled_reason IS NULL AND i.technical_blocker IS NULL) verified,
+        count(*) FILTER(WHERE i.state='complete' AND (i.settled_revision_id=i.revision_id OR i.settled_reason IS NOT NULL)) settled,
         count(*) FILTER(WHERE i.technical_blocker IS NOT NULL) blocked,
         count(*) FILTER(WHERE r.status='resolved' AND r.outcome='conflict') conflicts,
         count(*) FILTER(WHERE r.status='superseded') superseded,min(i.created_at) started,
-        max(i.completed_at) FILTER(WHERE i.state='complete' AND i.settled_revision_id IS NULL) finished
+        max(i.completed_at) FILTER(WHERE i.state='complete') finished
         FROM interpretation_units i LEFT JOIN interpretation_reconciliations r ON r.interpretation_id=i.id
         WHERE i.version_id=%s GROUP BY 1''',(version_id,)).fetchall()
     for row in rows:
-        stages[row['stage']].update(required=row['required'],verified=row['verified'],
-            outstanding=row['required']-row['verified'],blocked=row['blocked'],sourceConflicts=row['conflicts'],
+        # Settled work finished automatically without every check accepted;
+        # its facts carry the open findings. It is not outstanding work.
+        stages[row['stage']].update(required=row['required'],verified=row['verified'],settled=row['settled'],
+            outstanding=row['required']-row['verified']-row['settled'],blocked=row['blocked'],sourceConflicts=row['conflicts'],
             superseded=row['superseded'],startedAt=iso(row['started']),lastProgressAt=iso(row['finished']))
     semantic=db.execute('''SELECT CASE WHEN r.interpretation_id IS NULL THEN 'interpretation' ELSE 'reconciliation' END stage,
         max(a.created_at) FILTER(WHERE a.details->'progress'->>'advanced'='true' OR a.details->>'complete'='true') advanced,

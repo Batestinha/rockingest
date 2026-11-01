@@ -90,3 +90,20 @@ it('keeps finished originals separate from a technically blocked comparison',()=
   expect(text).toContain('1 technical blockers remain');
   expect(text).not.toContain('All automated work is complete.');
 });
+it('reports automatically settled checks as finished work marked for review, not as blockers',()=>{
+  publishPreferences({language:'en'});
+  const timing={elapsedSeconds:60,activeSeconds:20,activeCoverage:'complete'};
+  const stage={required:3,verified:1,settled:2,outstanding:0,blocked:0,sourceConflicts:0,superseded:0,startedAt:null,lastProgressAt:null};
+  const progress={automatedComplete:true,verification:{total:20},facts:{ready:10,reviewed:0},issues:[],lastProgressAt:null,
+    details:{stages:[],current:[],fullyProcessedPages:20,totalTiming:timing,reviewTiming:timing,verificationAttempts:2,correctionAttempts:1},
+    interpretation:{schemaVersion:3,units:{total:23,started:23,complete:23},findings:{resolved:0,open:4},
+      readyFeatures:0,referenceImages:0,stages:{interpretation:{...stage,required:20,verified:19,settled:1},reconciliation:stage},
+      completion:{complete:true,receipt:'r',discoveryClosed:true,outstandingWork:0,completedAt:null},
+      semanticProgress:{lastAdvancedAt:null,newlyVerified60:0,regressions60:0,resolvedFindings60:0},
+      providerProgress:{lastSuccessAt:null,lastFailureAt:null,running:0,succeeded60:0,failed60:0,errors60:{}},
+      firstPass:{total:20,accepted:12},providerCalls:{reused:0,paid:40,invalidFormat:0},wallSeconds:60,activeSeconds:20}} as unknown as SourceProgress;
+  const text=renderToStaticMarkup(<SourceProcessing progress={progress} kind="file" onHistory={()=>{}}/>).replace(/<[^>]+>/g,'');
+  expect(text).toContain('3 checks finished without full AI verification; their facts are marked uncertain for review');
+  expect(text).not.toContain('technical blockers remain');
+  expect(text).toContain('All automated work is complete.');
+});

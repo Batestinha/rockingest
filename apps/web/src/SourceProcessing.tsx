@@ -82,6 +82,9 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
           {p.interpretation.stages.interpretation.blocked+p.interpretation.stages.reconciliation.blocked>0?
             <Text type="danger" className="source-progress-line">{t('{0} technical blockers remain',
               p.interpretation.stages.interpretation.blocked+p.interpretation.stages.reconciliation.blocked)}</Text>:null}
+          {(p.interpretation.stages.interpretation.settled??0)+(p.interpretation.stages.reconciliation.settled??0)>0?
+            <Text type="secondary" className="source-progress-line">{t('{0} checks finished without full AI verification; their facts are marked uncertain for review',
+              (p.interpretation.stages.interpretation.settled??0)+(p.interpretation.stages.reconciliation.settled??0))}</Text>:null}
           {p.interpretation.stages.reconciliation.sourceConflicts>0?<Text type="secondary" className="source-progress-line">
             {t('{0} source disagreements checked and retained for review',p.interpretation.stages.reconciliation.sourceConflicts)}</Text>:null}
           <Text type="secondary" className="source-progress-line">{t('Last hour: {0} checks accepted · {1} reopened',
