@@ -68,14 +68,24 @@ export function waitReasonText(code:string){
   const known=(waitReasons as Record<string,string>)[code];
   return known?t(known):sentence(code.replaceAll('_',' '));
 }
-/** Pages per hour from the last hour's net verification, and the time left at that pace. */
+/** Pages verified and reopened in the last hour, and the time left at the net pace.
+ *  Both counts are shown: a new comparison round reopens many verified pages at
+ *  once, and a net figure alone then read as "nothing verified" (2026-11-01). */
 export function processingPace(p:SourceProgress,fullyProcessed:number){
   const total=p.verification.total;
   const remaining=total===null?null:Math.max(0,total-fullyProcessed);
   const hour=p.interpretation?.throughput?.windows.find(window=>window.minutes===60);
   const perHour=hour?hour.verification.net:null;
+  const verified=hour?hour.verification.completed:null,reopened=hour?hour.verification.reopened:null;
   const secondsLeft=remaining!==null&&perHour!==null&&perHour>0?Math.round(remaining/perHour*3600):null;
-  return {remaining,perHour,secondsLeft};
+  return {remaining,perHour,verified,reopened,secondsLeft};
+}
+export function paceText(pace:ReturnType<typeof processingPace>){
+  if(pace.verified===null||pace.reopened===null)return t('Pace not measured yet');
+  const counts=pace.reopened>0
+    ?t('{0} pages verified · {1} reopened for another check in the last hour',pace.verified,pace.reopened)
+    :t('{0} pages verified in the last hour',pace.verified);
+  return counts+(pace.secondsLeft!==null?` · ${t('about {0} left at this pace',processingDuration(pace.secondsLeft))}`:'');
 }
 type Health={tone:'success'|'warning'|'danger'|'secondary';text:string};
 export function processingHealth(p:SourceProgress,now=Date.now()):Health{
@@ -104,9 +114,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       <Text strong>{t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages fully processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
       <Text type={health.tone==='secondary'?'secondary':health.tone} className="source-progress-line">{health.text}</Text>
       {!p.automatedComplete?<Text type="secondary" className="source-progress-line">
-        {pace.perHour===null?t('Pace not measured yet'):pace.perHour>0
-          ?t('{0} pages per hour in the last hour',pace.perHour)+(pace.secondsLeft!==null?` · ${t('about {0} left at this pace',processingDuration(pace.secondsLeft))}`:'')
-          :t('No net pages verified in the last hour')}
+        {paceText(pace)}
       </Text>:null}
       <Text type="secondary" className="source-progress-line">{runElapsed===undefined?t('Current-run timing was not recorded.')
         :<>{t('Current run elapsed: {0}',processingDuration(runElapsed))} · {t('Includes pauses and waiting time.')}</>}</Text>
