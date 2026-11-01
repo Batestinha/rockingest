@@ -275,6 +275,30 @@ class SupportScopePersistenceTests(unittest.TestCase):
             self.assertIn('claim:grade3',queued['input']['targets'])
             self.assertFalse(db.execute("SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id WHERE p.interpretation_id=%s AND p.target='claim:grade3' AND f.ready AND NOT f.superseded",(identifier,)).fetchone())
 
+    def test_blocked_root_with_missing_proof_is_left_to_settle_instead_of_requeued(self):
+        # Cabo root #7 (2026-11-01): a spent root reopened by a technical recheck
+        # was blocked again; refresh queued fresh review each pass, so
+        # settle_blocked never found it idle and it cycled for an hour.
+        identifier,version,_=self.legacy()
+        from rockingest_engine.completion_policy import settle_blocked
+        with connect() as db:
+            row,graph,before,after=self.frame(db,identifier)
+            db.execute("""UPDATE units SET receipt=jsonb_set(receipt,'{assessment,checks}',
+                coalesce((SELECT jsonb_agg(c) FROM jsonb_array_elements(receipt->'assessment'->'checks') c
+                    WHERE c->>'target'<>'claim:grade3'),'[]'::jsonb))
+                WHERE id IN (SELECT work_id FROM interpretation_checks
+                    WHERE interpretation_id=%s AND target='claim:grade3')""",(identifier,))
+            db.execute("""UPDATE interpretation_units SET evidence_blob=%s,state='blocked',completed_at=NULL,
+                technical_blocker='interpretation_budget_exhausted',blocked_at=now() WHERE id=%s""",
+                (blobs.put(canonical(after)),identifier))
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchone())
+            self.assertEqual(scope.refresh(db,version),0)
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchone())
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'blocked')
+            self.assertEqual(settle_blocked(db,version),[str(identifier)])
+            settled=db.execute('SELECT state,settled_reason FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual((settled['state'],settled['settled_reason']),('complete','interpretation_budget_exhausted'))
+
     def test_idle_completed_source_keeps_its_original_packet_and_native_fact_ids(self):
         identifier,version,_=self.legacy()
         with connect() as db:

@@ -154,6 +154,10 @@ def refresh(db, version_id):
         FROM interpretation_units i LEFT JOIN native ON native.root=i.id::text
         WHERE i.version_id=%s
         AND i.revision_id IS NOT NULL AND i.state<>'excluded'
+        -- Blocked roots belong to budget recovery and settle_blocked, which
+        -- run later in the same pass. Queuing review here kept a spent root
+        -- cycling block -> new work -> block, so it never settled (2026-11-01).
+        AND i.state<>'blocked'
         AND (EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text
             AND u.receipt IS NULL AND u.kind='review_interpretation')
             OR native.input->>'evidenceBlob'<>i.evidence_blob)
