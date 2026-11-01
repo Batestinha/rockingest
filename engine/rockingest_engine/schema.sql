@@ -710,3 +710,17 @@ CREATE TABLE IF NOT EXISTS connection_notifications(id uuid PRIMARY KEY, connect
 CREATE INDEX IF NOT EXISTS connection_notifications_due ON connection_notifications(next_attempt_at)
   WHERE sent_at IS NULL AND cancelled_at IS NULL;
 INSERT INTO engine_schema(version) VALUES(28) ON CONFLICT DO NOTHING;
+-- v29: notices when no configured AI route can take a task (per-user opt-in).
+CREATE TABLE IF NOT EXISTS workspace_notification_preferences(user_id uuid NOT NULL,
+  topic text NOT NULL CHECK (topic IN ('ai_agent_unavailable')),
+  email boolean NOT NULL DEFAULT false, whatsapp boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id,topic));
+CREATE TABLE IF NOT EXISTS route_gaps(task text NOT NULL, routing_digest text NOT NULL,
+  first_seen_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(task,routing_digest));
+CREATE TABLE IF NOT EXISTS agent_unavailable_notices(id uuid PRIMARY KEY, user_id uuid NOT NULL, task text NOT NULL,
+  routing_digest text NOT NULL, channels text[] NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  next_attempt_at timestamptz NOT NULL DEFAULT now(), attempts int NOT NULL DEFAULT 0, last_error text,
+  outcome jsonb, sent_at timestamptz, cancelled_at timestamptz, UNIQUE(user_id,task,routing_digest));
+CREATE INDEX IF NOT EXISTS agent_unavailable_notices_due ON agent_unavailable_notices(next_attempt_at)
+  WHERE sent_at IS NULL AND cancelled_at IS NULL;
+INSERT INTO engine_schema(version) VALUES(29) ON CONFLICT DO NOTHING;

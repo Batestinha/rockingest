@@ -120,5 +120,55 @@ class NotificationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'notify_http_503'):
                 notifications.send(target, notice, self.account)
 
+    def test_each_user_chooses_ai_agent_unavailable_channels(self):
+        request = SimpleNamespace(json=AsyncMock(return_value={'email': False, 'whatsapp': True}), headers={'x-engine-actor': self.user})
+        self.assertEqual(asyncio.run(notifications.put_workspace_preference(request)), {'email': False, 'whatsapp': True})
+        self.assertEqual(notifications.get_workspace_preference(SimpleNamespace(headers={'x-engine-actor': uid()})),
+                         {'email': False, 'whatsapp': False})
+        with self.assertRaises(HTTPException):
+            asyncio.run(notifications.put_workspace_preference(SimpleNamespace(
+                json=AsyncMock(return_value={'email': True}), headers={'x-engine-actor': self.user})))
+
+    def test_a_task_without_a_route_notifies_subscribers_once_per_routing_state(self):
+        with connect() as db:
+            db.execute('TRUNCATE route_gaps, agent_unavailable_notices, workspace_notification_preferences')
+            db.execute("INSERT INTO workspace_notification_preferences(user_id,topic,email,whatsapp) VALUES(%s,'ai_agent_unavailable',true,false)",
+                       (self.user,))
+            db.execute("INSERT INTO workspace_notification_preferences(user_id,topic,email,whatsapp) VALUES(%s,'ai_agent_unavailable',false,false)",
+                       (uid(),))
+            self.assertFalse(notifications.record_route_gap(db, 'not_a_task'))
+            self.assertTrue(notifications.record_route_gap(db, 'topo_extraction'))
+            self.assertFalse(notifications.record_route_gap(db, 'topo_extraction'))  # same routing state
+            digest = notifications.current_digest(db)
+            self.assertEqual(len(notifications.enqueue_gaps(db, digest)), 1)
+            self.assertEqual(notifications.enqueue_gaps(db, digest), [])
+            sent = []
+            def working(target, notice):
+                sent.append((notice['task'], list(notice['channels'])))
+                return {'email': 'sent'}
+            self.assertEqual(len(notifications.deliver_gaps(db, digest, working)), 1)
+            self.assertEqual(sent, [('topo_extraction', ['email'])])
+            # A routing change cancels undelivered notices and allows a new one if the gap persists.
+            notifications.record_route_gap(db, 'fact_correction')
+            notifications.enqueue_gaps(db, digest)
+            self.assertEqual(notifications.deliver_gaps(db, 'changed-routing', working), [])
+            self.assertIsNotNone(db.execute("SELECT cancelled_at FROM agent_unavailable_notices WHERE task='fact_correction'").fetchone()['cancelled_at'])
+            db.rollback()
+
+    def test_gap_sender_sends_only_the_task(self):
+        import httpx, json
+        from unittest.mock import patch
+        seen = []
+        real = httpx.Client
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(200, json={'whatsapp': 'sent'})
+        target = {'url': 'http://platform-api:3200/internal/v1/notifications/provider-sign-in', 'token': 'fixture-token'}
+        notice = {'id': uid(), 'user_id': self.user, 'channels': ['whatsapp'], 'task': 'topo_verification'}
+        with patch('httpx.Client', lambda **kw: real(transport=httpx.MockTransport(handler), **kw)):
+            self.assertEqual(notifications.send_gap(target, notice), {'whatsapp': 'sent'})
+        self.assertEqual(json.loads(seen[0].content), {'schemaVersion': 1, 'purpose': 'ai_agent_unavailable', 'app': 'rockingest',
+                                                        'userId': self.user, 'channels': ['whatsapp'], 'task': 'topo_verification'})
+
 if __name__ == '__main__':
     unittest.main()

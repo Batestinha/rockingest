@@ -1288,7 +1288,13 @@ def recover_technical_failure(db, unit, code):
     if code in MODEL_REJECTIONS:
         from .provider_admission import remaining_routes
         # Another configured route retries the work; settle only when none can.
-        return False if remaining_routes(db,unit['id']) else settle_model_rejection(db,unit,code)
+        if remaining_routes(db,unit['id']):
+            return False
+        admission=db.execute('SELECT task FROM provider_admissions WHERE work_id=%s',(unit['id'],)).fetchone()
+        if admission:
+            from .notifications import record_route_gap
+            record_route_gap(db,admission['task'])
+        return settle_model_rejection(db,unit,code)
     if unit['input'].get('reconciliationProtocol'):
         from .field_reconciliation_work import recover
         return recover(db,unit,code)
