@@ -240,3 +240,30 @@ def reopen_on_routing_change(db):
         reopened += reopen_settled(db, version['version_id'], ROUTE_SETTLEMENTS)
     audit(db, None, 'interpretation.routing_changed', None, {'reopened': len(reopened)})
     return reopened
+
+
+ORPHANED = 'active_without_work'
+ACTIVE_STATES = ('interpreting', 'verifying', 'repairing', 'diagnosing')
+
+
+def block_orphaned(db, version_id, grace='10 minutes'):
+    """An active unit with no open work waits forever: block it so it settles.
+
+    Every step queues its successor in the same transaction, so this only
+    happens through a defect (2026-11-01: reopened comparisons resolved to their
+    finished work). Settling keeps ingestion moving; the audit names the defect.
+    """
+    from .db import audit
+    rows = db.execute(f"""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state=ANY(%s)
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.receipt IS NULL
+            AND (u.input->>'interpretationId'=i.id::text OR u.input->>'rootId'=i.id::text))
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.completed_at>now()-interval '{grace}'
+            AND (u.input->>'interpretationId'=i.id::text OR u.input->>'rootId'=i.id::text))
+        AND coalesce(i.activated_at,'-infinity')<now()-interval '{grace}'
+        ORDER BY i.ordinal LIMIT %s FOR UPDATE OF i SKIP LOCKED""",
+        (version_id, list(ACTIVE_STATES), SETTLE_BATCH)).fetchall()
+    for row in rows:
+        db.execute("""UPDATE interpretation_units SET state='blocked',technical_blocker=%s,
+            blocked_at=coalesce(blocked_at,now()),completed_at=NULL WHERE id=%s""", (ORPHANED, row['id']))
+        audit(db, None, 'interpretation.active_without_work', row['id'], {'state': row['state']})
+    return [str(r['id']) for r in rows]

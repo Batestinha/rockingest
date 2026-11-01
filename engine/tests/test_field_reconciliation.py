@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 import test_interpretation_v2 as fixtures
 from rockingest_engine import blobs,interpretation as engine,field_reconciliation as contract
 from rockingest_engine import field_reconciliation_work as execution,interpretation_reconcile
-from rockingest_engine.completion_policy import POLICY, settle_blocked, reopen_settled, reopen_on_routing_change
+from rockingest_engine.completion_policy import POLICY, settle_blocked, reopen_settled, reopen_on_routing_change, block_orphaned
 from rockingest_engine.db import add_unit,audit,canonical,connect,digest,uid
 
 
@@ -567,6 +567,21 @@ class FieldReconciliationTests(unittest.TestCase):
             db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(settings),))
             self.assertEqual(reopen_on_routing_change(db),[identifier])
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'verifying')
+            db.rollback()
+
+    def test_an_active_comparison_without_work_settles_instead_of_waiting(self):
+        row,packet=self.comparison();work=self.next_work(str(row['id']))
+        with connect() as db:
+            db.execute("UPDATE units SET receipt='{}',completed_at=now()-interval '1 hour' WHERE id=%s",(work['id'],))
+            db.execute("UPDATE interpretation_units SET activated_at=now()-interval '1 hour' WHERE id=%s",(row['id'],))
+            self.assertEqual(block_orphaned(db,row['version_id']),[str(row['id'])])
+            settle_blocked(db,row['version_id'])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual((current['state'],current['settled_reason']),('complete','active_without_work'))
+            # Work that just finished, or is still open, is never treated as orphaned.
+            other,_=self.comparison();open_work=self.next_work(str(other['id']))
+            db.execute("UPDATE interpretation_units SET activated_at=now()-interval '1 hour' WHERE id=%s",(other['id'],))
+            self.assertEqual(block_orphaned(db,other['version_id']),[])
             db.rollback()
 
     def test_other_waits_are_not_treated_as_model_rejection(self):
