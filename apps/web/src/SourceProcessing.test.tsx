@@ -130,11 +130,23 @@ it('answers what is ready, what is left and how fast before the details',()=>{
   const markup=renderToStaticMarkup(<SourceProcessing progress={caboFixture()} kind="web" onHistory={()=>{}}/>);
   const text=visibleText(markup);
   expect(text).toContain('18,013 facts ready to review · 409 / 664 pages fully processed');
-  expect(text).toContain('5 pages per hour in the last hour · about 2 d 3 h left at this pace');
+  expect(text).toContain('15 pages verified · 10 reopened for another check in the last hour · about 2 d 3 h left at this pace');
   expect(text).toContain('Waiting: Waiting for the server CPU to free up');
   // An expected wait is explained once, not raised as a warning box.
   expect(markup).not.toContain('ant-alert');
   expect(text).not.toContain('inference cpu capacity');
+});
+it('shows verified and reopened pages when a comparison round reopens more than it verifies',()=>{
+  publishPreferences({language:'en'});
+  const progress=caboFixture();
+  if(progress.interpretation?.schemaVersion===3)progress.interpretation.throughput!.windows[1]!.verification={completed:95,reopened:183,net:-88,pagesPerHour:-88};
+  const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>));
+  expect(text).toContain('95 pages verified · 183 reopened for another check in the last hour');
+  expect(text).not.toContain('left at this pace');
+  expect(text).not.toContain('No net pages');
+  const quiet=caboFixture();
+  if(quiet.interpretation?.schemaVersion===3)quiet.interpretation.throughput!.windows[1]!.verification={completed:12,reopened:0,net:12,pagesPerHour:12};
+  expect(visibleText(renderToStaticMarkup(<SourceProcessing progress={quiet} kind="web" onHistory={()=>{}}/>))).toContain('12 pages verified in the last hour · about');
 });
 it('shows capture first in documents and marks moving stages as in progress',()=>{
   publishPreferences({language:'en'});
