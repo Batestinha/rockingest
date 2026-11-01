@@ -4,11 +4,13 @@ x-inference-worker: &inference-worker
   image: "${ROCKINGEST_ENGINE_IMAGE:?set exact engine image}"
   profiles: [core]
   pull_policy: never
-  restart: on-failure
+  # Host policy: systemd starts Rockingest after the storage guard; Docker must not.
+  restart: "no"
   init: true
   read_only: true
   user: "0:62005"
   cgroup_parent: topomare-rockingestai.slice
+  oom_score_adj: 500
   cap_drop: [ALL]
   cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
   security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
@@ -107,14 +109,14 @@ services:
   archive:
     image: "${ROCKINGEST_ARCHIVE_API_IMAGE:?set archived API image}"
     pull_policy: never
-    restart: on-failure
+    restart: "no"
     read_only: true
     init: true
     user: "62005:62005"
     cgroup_parent: topomare-rockingest.slice
     oom_score_adj: 500
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges:true, apparmor=topomare-rockingest]
     entrypoint: [/bin/sh, -euc]
     command:
       - |
@@ -147,7 +149,7 @@ services:
   engine:
     image: "${ROCKINGEST_ENGINE_IMAGE:?set exact engine image}"
     pull_policy: never
-    restart: on-failure
+    restart: "no"
     depends_on:
       database: {condition: service_healthy}
     read_only: true
@@ -159,7 +161,7 @@ services:
     oom_score_adj: 500
     cap_drop: [ALL]
     cap_add: [DAC_OVERRIDE]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges:true, apparmor=topomare-rockingest]
     environment:
       ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
       ENGINE_TOKEN_FILE: /run/secrets/engine-token
