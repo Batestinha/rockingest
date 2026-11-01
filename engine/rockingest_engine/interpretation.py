@@ -1254,9 +1254,38 @@ def queue_repair(db,row,packet,graph,**extra):
     return queued
 
 
+def settle_model_rejection(db, unit, code):
+    """Every route rejected the model: close the work as an exhausted allowance.
+
+    The root is blocked with the rejection as its reason; the same maintenance
+    pass settles it (completion_policy.settle_blocked), publishing its current
+    reading with unaccepted records uncertain. Ingestion never waits for a
+    routing change; feedback or a recheck reopens the work later.
+    """
+    if unit['input'].get('imageVariantComparison'):
+        from .image_variants import defer
+        return defer(db,unit,code)
+    identifier=unit['input'].get('rootId') or unit['input'].get('interpretationId')
+    if unit['kind'] not in KINDS or not identifier:
+        return False
+    row=db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',(identifier,)).fetchone()
+    if not row:
+        return False
+    from .completion_policy import block
+    if row['state'] in ('complete','excluded'):
+        # Superseded or already finished elsewhere; only this execution closes.
+        db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+            WHERE id=%s AND receipt IS NULL''',(Jsonb({'modelRejected':code,'acceptedCoverage':False}),unit['id']))
+        return True
+    block(db,row,unit,code,{'errorCode':code,'workKind':unit['kind'],'attempt':unit['attempt']})
+    return True
+
+
 def recover_technical_failure(db, unit, code):
     """A second exhausted call changes the work instead of repeating it forever."""
-    from .recovery import should_replan
+    from .recovery import should_replan, MODEL_REJECTIONS
+    if code in MODEL_REJECTIONS:
+        return settle_model_rejection(db,unit,code)
     if unit['input'].get('reconciliationProtocol'):
         from .field_reconciliation_work import recover
         return recover(db,unit,code)
