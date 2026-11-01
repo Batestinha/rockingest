@@ -983,6 +983,10 @@ def maintain_once():
         backfill_identities(db)
         from .account_health import schedule_quota_refresh
         schedule_quota_refresh(db)
+        from .connection_health import keepalive
+        keepalive(db)
+        from .completion_policy import reopen_on_routing_change
+        reopen_on_routing_change(db)
         from .web_documents import upgrade
         upgrade(db)
         from .web_order import maintain as maintain_order

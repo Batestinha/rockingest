@@ -610,10 +610,49 @@ def synchronize_subscription_cache(connection, credential, cache_file):
         finally:temporary.unlink(missing_ok=True)
 
 
+# Seconds before access-token expiry from which an OpenAI client may renew.
+OPENAI_RENEWAL_MARGIN = 1800
+
+
+def openai_renewal_due(credential_file: str, margin: int = OPENAI_RENEWAL_MARGIN) -> bool:
+    """Whether the official client may rotate this ChatGPT refresh token now.
+
+    Unreadable or undated tokens count as due: serializing is always safe. A
+    missing file has nothing to renew; the client reports that itself.
+    """
+    path = Path(credential_file)
+    if not path.exists():
+        return False
+    try:
+        token = json.loads(path.read_text())['tokens']['access_token']
+        payload = token.split('.')[1]
+        expires = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))['exp']
+        return float(expires) - time.time() < margin
+    except Exception:
+        return True
+
+
+@contextmanager
+def openai_renewal_lease(credential_file: str):
+    """OpenAI calls on one account run in parallel, except near renewal.
+
+    Two clients renewing the same rotating refresh token at once make the
+    provider treat it as reuse and revoke the sign-in. Only the holder of this
+    lease may start a client while renewal is due; the renewed token is written
+    back before the lease ends, so the next caller sees it as current.
+    """
+    if not openai_renewal_due(credential_file):
+        yield
+        return
+    with credential_lock(credential_file, 'subscription'):
+        yield
+
+
 def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                  openai_executor: Callable[..., str] | None) -> tuple[str, dict[str, Any]]:
     if connection['provider']=='openai':
-        return _subscription(connection,model,request,openai_executor)
+        with openai_renewal_lease(connection['credential_file']):
+            return _subscription(connection,model,request,openai_executor)
     # Official clients rotate opaque refresh tokens. Two disposable homes may
     # not refresh the same generation concurrently. Other accounts can proceed.
     load_credential(connection['credential_file'])

@@ -694,3 +694,7 @@ DROP TRIGGER IF EXISTS interpretation_units_reopen_clears_settlement ON interpre
 CREATE TRIGGER interpretation_units_reopen_clears_settlement BEFORE UPDATE OF state ON interpretation_units
   FOR EACH ROW WHEN (NEW.state IS DISTINCT FROM OLD.state) EXECUTE FUNCTION interpretation_units_reopen_clears_settlement();
 INSERT INTO engine_schema(version) VALUES(26) ON CONFLICT DO NOTHING;
+-- v27: a sign-in or routing change reopens work settled for lack of a route.
+CREATE TABLE IF NOT EXISTS routing_epoch(id int PRIMARY KEY CHECK(id=1), digest text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO engine_schema(version) VALUES(27) ON CONFLICT DO NOTHING;

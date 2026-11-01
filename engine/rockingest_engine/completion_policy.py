@@ -168,8 +168,11 @@ def reopen_settled(db, version_id, reasons):
         if comparison:
             if comparison['status'] != 'unresolved':
                 continue
-            db.execute("""UPDATE interpretation_reconciliations SET status='pending',active_proposal_id=NULL
-                WHERE interpretation_id=%s""", (row['id'],))
+            # A new generation keys new work: work is idempotent on its input,
+            # and the same request would resolve to the settled run's finished
+            # work, leaving the comparison active with nothing to do (2026-11-01).
+            db.execute("""UPDATE interpretation_reconciliations SET status='pending',active_proposal_id=NULL,
+                generation=generation+1 WHERE interpretation_id=%s""", (row['id'],))
             db.execute("""UPDATE interpretation_units SET state='pending',revision_id=NULL,completed_at=NULL,
                 technical_blocker=NULL,blocked_at=NULL WHERE id=%s""", (row['id'],))
             db.execute(f'UPDATE facts f SET ready=false WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})',
@@ -189,3 +192,78 @@ def reopen_settled(db, version_id, reasons):
         db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
         db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
     return reopened
+
+
+# Work settled because no route could take it; reopened when routing changes.
+ROUTE_SETTLEMENTS = ('agent_model_unavailable', 'agent_reasoning_effort_invalid', 'provider_routes_unavailable')
+
+
+def routing_digest(db, configuration):
+    """What admission can use: routes, enabled accounts, their sign-in state and checks.
+
+    Route rests and check timestamps are excluded, so neither an expiring rest
+    nor a keep-alive check reopens anything.
+    """
+    from .db import digest
+    healthy = {str(r['connection_id']): r['state'] == 'available' for r in
+               db.execute('SELECT connection_id,state FROM connection_health').fetchall()}
+    keys = ('model', 'reasoningSettings', 'nativeContract', 'vision', 'registryVersion', 'reasoningEffort')
+    accounts = sorted(({'id': a['id'], 'provider': a['provider'], 'access': a['access_type'],
+        'available': healthy.get(a['id'], True),
+        'checks': sorted({digest({k: v.get(k) for k in keys})
+                          for v in (a.get('capabilities') or {}).get('verifiedConfigurations', [])}),
+        'tested': sorted((a.get('capabilities') or {}).get('testedModels', []))}
+        for a in configuration.get('connections', []) if a.get('enabled') and a.get('credential_file')),
+        key=lambda a: a['id'])
+    return digest({'routing': configuration.get('routing', {}).get('tasks', {}), 'accounts': accounts})
+
+
+def reopen_on_routing_change(db):
+    """A sign-in, a newly passed check or a routing edit reopens route-settled work."""
+    settings = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+    if not settings:
+        return []
+    current = routing_digest(db, settings['configuration'])
+    prior = db.execute('SELECT digest FROM routing_epoch WHERE id=1 FOR UPDATE').fetchone()
+    if prior and prior['digest'] == current:
+        return []
+    db.execute("""INSERT INTO routing_epoch(id,digest) VALUES(1,%s) ON CONFLICT(id)
+        DO UPDATE SET digest=excluded.digest,updated_at=now()""", (current,))
+    if not prior:
+        return []
+    from .db import audit
+    reopened = []
+    versions = db.execute("""SELECT DISTINCT i.version_id FROM interpretation_units i JOIN versions v ON v.id=i.version_id
+        JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL AND i.state='complete'
+        AND i.settled_reason=ANY(%s)""", (list(ROUTE_SETTLEMENTS),)).fetchall()
+    for version in versions:
+        reopened += reopen_settled(db, version['version_id'], ROUTE_SETTLEMENTS)
+    audit(db, None, 'interpretation.routing_changed', None, {'reopened': len(reopened)})
+    return reopened
+
+
+ORPHANED = 'active_without_work'
+ACTIVE_STATES = ('interpreting', 'verifying', 'repairing', 'diagnosing')
+
+
+def block_orphaned(db, version_id, grace='10 minutes'):
+    """An active unit with no open work waits forever: block it so it settles.
+
+    Every step queues its successor in the same transaction, so this only
+    happens through a defect (2026-11-01: reopened comparisons resolved to their
+    finished work). Settling keeps ingestion moving; the audit names the defect.
+    """
+    from .db import audit
+    rows = db.execute(f"""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state=ANY(%s)
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.receipt IS NULL
+            AND (u.input->>'interpretationId'=i.id::text OR u.input->>'rootId'=i.id::text))
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.completed_at>now()-interval '{grace}'
+            AND (u.input->>'interpretationId'=i.id::text OR u.input->>'rootId'=i.id::text))
+        AND coalesce(i.activated_at,'-infinity')<now()-interval '{grace}'
+        ORDER BY i.ordinal LIMIT %s FOR UPDATE OF i SKIP LOCKED""",
+        (version_id, list(ACTIVE_STATES), SETTLE_BATCH)).fetchall()
+    for row in rows:
+        db.execute("""UPDATE interpretation_units SET state='blocked',technical_blocker=%s,
+            blocked_at=coalesce(blocked_at,now()),completed_at=NULL WHERE id=%s""", (ORPHANED, row['id']))
+        audit(db, None, 'interpretation.active_without_work', row['id'], {'state': row['state']})
+    return [str(r['id']) for r in rows]

@@ -123,7 +123,8 @@ class ConnectionHealthTests(unittest.TestCase):
         with patch.object(provider,'native_api',side_effect=failure) as native:
             with self.assertRaises(RuntimeError):
                 provider.invoke('topo_verification','fixture',{},uid(),0,settings)
-            with self.assertRaisesRegex(RuntimeError,'provider_authentication_required'):
+            # No route remains: report it so the work settles instead of waiting.
+            with self.assertRaisesRegex(RuntimeError,'provider_routes_unavailable'):
                 provider.invoke('topo_verification','fixture',{},uid(),0,settings)
             self.assertEqual(native.call_count,1)
         with connect() as db: probe=health.snapshot(db,account)
@@ -148,3 +149,29 @@ class ConnectionHealthTests(unittest.TestCase):
             self.assertEqual(used(db,{'id':root}),2)
             self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts').fetchone()['n'],len(health.AUTH_ERRORS)+3)
             db.rollback()
+
+    def keepalive_account(self):
+        account,config = self.configuration()
+        account.update(access_type='subscription');config['routing']['tasks']['topo_verification']['primary']['accessType']='subscription'
+        with connect() as db:
+            db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(config),))
+            db.execute('DELETE FROM connection_health WHERE connection_id=%s',(account['id'],))
+        return account
+
+    def test_idle_subscription_account_gets_a_keepalive_check(self):
+        account=self.keepalive_account()
+        with connect() as db, patch('rockingest_engine.accounts.enqueue'):
+            self.assertIn(account['id'],health.keepalive(db))
+            task=db.execute("SELECT * FROM account_tasks WHERE connection_id=%s AND kind='test'",(account['id'],)).fetchone()
+            self.assertEqual((task['input']['model'],task['input']['needsVision']),('fixture',True))
+            # The queued check counts as recent activity: no second check.
+            self.assertNotIn(account['id'],health.keepalive(db))
+            db.rollback()
+
+    def test_signed_out_account_gets_no_keepalive_check(self):
+        account=self.keepalive_account()
+        with connect() as db, patch('rockingest_engine.accounts.enqueue'):
+            health.failed(db,account,'agent_auth_revoked')
+            self.assertNotIn(account['id'],health.keepalive(db))
+            db.rollback()
+

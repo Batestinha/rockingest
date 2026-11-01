@@ -91,12 +91,16 @@ def openai_session_identity(credential_file: str) -> dict[str,Any]:
 
 
 def openai_subscription_catalog(credential_file: str, identity: dict[str,Any] | None = None) -> list[dict[str, Any]]:
-    return _openai_subscription_query(credential_file, identity)
+    from .agent_runtime import openai_renewal_lease
+    with openai_renewal_lease(credential_file):
+        return _openai_subscription_query(credential_file, identity)
 
 
 def openai_subscription_rate_limits(credential_file: str) -> dict[str, Any]:
     """Read quota metadata through the same isolated official client, no turn."""
-    return _openai_subscription_query(credential_file, rate_limits=True)
+    from .agent_runtime import openai_renewal_lease
+    with openai_renewal_lease(credential_file):
+        return _openai_subscription_query(credential_file, rate_limits=True)
 
 
 def _openai_subscription_query(credential_file: str, identity: dict[str,Any] | None = None,

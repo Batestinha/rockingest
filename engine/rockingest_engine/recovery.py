@@ -17,7 +17,10 @@ CITATION_ERRORS = ('extraction_quote_not_in_evidence', 'extraction_context_page_
 # The provider rejects the routed model or its settings for this account. A
 # retry repeats the same rejection, like a spent allowance; the work settles
 # instead of waiting for someone to change the routing (completion_policy).
-MODEL_REJECTIONS = frozenset(('agent_model_unavailable', 'agent_reasoning_effort_invalid'))
+# Admission reports NO_ROUTE when no configured route can take the work without
+# a person (all rejected, signed out or unchecked); it settles the same way.
+NO_ROUTE = 'provider_routes_unavailable'
+MODEL_REJECTIONS = frozenset(('agent_model_unavailable', 'agent_reasoning_effort_invalid', NO_ROUTE))
 
 TECHNICAL_ERRORS = frozenset((*COMPLEXITY_ERRORS, 'provider_response_too_large',
     'provider_output_invalid_json', 'provider_output_incomplete', 'agent_provider_error', 'agent_provider_cutoff'))
