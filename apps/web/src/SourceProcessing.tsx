@@ -37,34 +37,84 @@ export function ProcessingTimingHistory({details:d}:{details:ProcessingDetails})
     <Paragraph type="secondary">{t('Elapsed time includes pauses and waits. Active time records worker execution; gaps before timing was introduced are not estimated. Overlapping work is counted once.')}</Paragraph>
   </>;
 }
-function Stage({value,index}:{value:ProcessingDetails['stages'][number];index:number}){
-  const done=['complete','not_needed'].includes(value.state);
-  const count=value.state==='not_needed'?t('Native text is readable'):value.state==='unrecorded'?t('Earlier cleanup was not recorded'):
-    t('{0} / {1} pages',value.completed,value.total??'…');
-  return <li className={`processing-stage processing-stage-${value.state}`}>
-    <span className="processing-stage-icon" aria-hidden="true">{done?<Check size={16}/>:value.state==='running'?<LoaderCircle size={16}/>:index+1}</span>
-    <div className="processing-stage-content"><Text className="processing-stage-title" strong>{t(labels[value.key])}</Text>
-      <Text type="secondary" className="processing-state">{t(states[value.state])}</Text>
+// Website capture counts documents; every other stage counts guidebook pages.
+const stageOrder=['ocr','capture','conversion','extraction','verification','correction','parser_improvement','patch'];
+function Stage({value,index,kind}:{value:ProcessingDetails['stages'][number];index:number;kind:'file'|'web'}){
+  // A stage whose count is moving is in progress even between page attempts.
+  const state=value.state==='pending'&&value.completed>0&&(value.total===null||value.completed<value.total)?'running':value.state;
+  const done=['complete','not_needed'].includes(state);
+  const documents=kind==='web'&&value.key==='capture';
+  const title=documents?'Website documents captured':labels[value.key];
+  const count=state==='not_needed'?t('Native text is readable'):state==='unrecorded'?t('Earlier cleanup was not recorded'):
+    t(documents?'{0} / {1} documents':'{0} / {1} pages',value.completed,value.total??'…');
+  return <li className={`processing-stage processing-stage-${state}`}>
+    <span className="processing-stage-icon" aria-hidden="true">{done?<Check size={16}/>:state==='running'?<LoaderCircle size={16}/>:index+1}</span>
+    <div className="processing-stage-content"><Text className="processing-stage-title" strong>{t(title)}</Text>
+      <Text type="secondary" className="processing-state">{t(states[state])}</Text>
       <Text className="processing-page-count">{count}</Text>
       {value.total!==null&&value.total>0?<Progress percent={Math.min(100,value.completed/value.total*100)} showInfo={false} size="small"
-        aria-label={t('{0}: {1} of {2} pages',t(labels[value.key]),value.completed,value.total)}
+        aria-label={t('{0}: {1} of {2}',t(title),value.completed,value.total)}
         status={done?'success':'normal'}/>:null}
     </div></li>;
+}
+const waitReasons={administrative_pause:'Processing is paused',inference_workers_unavailable:'No AI worker is connected',
+  inference_capacity:'Waiting for a free AI worker',inference_cpu_capacity:'Waiting for the server CPU to free up',
+  inference_memory_capacity:'Waiting for free server memory',host_maintenance:'Server maintenance in progress',
+  host_state_unavailable:'Server load is not being reported',host_state_stale:'Server load report is out of date',
+  host_io_pressure:'Waiting for disk activity to calm down',host_capacity_paused:'Server paused heavy work',
+  host_io_emergency:'Disk is overloaded',host_storage_emergency:'Server storage is nearly full'} as const;
+const sentence=(value:string)=>value.charAt(0).toUpperCase()+value.slice(1);
+export function waitReasonText(code:string){
+  const known=(waitReasons as Record<string,string>)[code];
+  return known?t(known):sentence(code.replaceAll('_',' '));
+}
+/** Pages per hour from the last hour's net verification, and the time left at that pace. */
+export function processingPace(p:SourceProgress,fullyProcessed:number){
+  const total=p.verification.total;
+  const remaining=total===null?null:Math.max(0,total-fullyProcessed);
+  const hour=p.interpretation?.throughput?.windows.find(window=>window.minutes===60);
+  const perHour=hour?hour.verification.net:null;
+  const secondsLeft=remaining!==null&&perHour!==null&&perHour>0?Math.round(remaining/perHour*3600):null;
+  return {remaining,perHour,secondsLeft};
+}
+type Health={tone:'success'|'warning'|'danger'|'secondary';text:string};
+export function processingHealth(p:SourceProgress,now=Date.now()):Health{
+  if(p.automatedComplete)return {tone:'success',text:t('Processing complete')};
+  const blocking=p.issues.find(issue=>issue.kind==='defect'||issue.kind==='external');
+  if(blocking)return {tone:'danger',text:t('Needs attention: {0}',t(blocking.message))};
+  if(p.issues.some(issue=>issue.kind==='paused'))return {tone:'warning',text:t('Processing is paused')};
+  const idleMinutes=p.lastProgressAt?(now-Date.parse(p.lastProgressAt))/60000:null;
+  if(idleMinutes!==null&&idleMinutes>=60)return {tone:'warning',text:t('No progress for {0}',processingDuration(Math.round(idleMinutes*60)))};
+  const wait=p.interpretation?.throughput?.waitReason;
+  if(wait&&!p.details?.current.length)return {tone:'secondary',text:t('Waiting: {0}',waitReasonText(wait))};
+  return {tone:'success',text:t('Running')};
 }
 
 export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourceProgress;kind:'file'|'web';onHistory:()=>void}){
   const d=p.details;
   if(!d)return <div className="processing-fallback"><SourceCaptureProgress progress={p} kind={kind}/><SourceReviewProgress progress={p}/><SourceActivityProgress progress={p} nextCheckAt={null}/></div>;
   const runElapsed=p.interpretation?.schemaVersion===3?p.interpretation.wallSeconds:p.workflow?.timing?.runRealSeconds;
+  const stages=[...d.stages].sort((a,b)=>stageOrder.indexOf(a.key)-stageOrder.indexOf(b.key));
+  const pace=processingPace(p,d.fullyProcessedPages),health=processingHealth(p);
+  const blocking=p.issues.filter(issue=>issue.kind==='defect'||issue.kind==='external');
+  const interpretation=p.interpretation;
+  const blockers=interpretation?.schemaVersion===3?interpretation.stages.interpretation.blocked+interpretation.stages.reconciliation.blocked:0;
   return <>
     <div className="processing-review-summary" role="group" aria-label={t('Current processing run')}><div>
-      <Text strong>{runElapsed===undefined?t('Current-run timing was not recorded.'):t('Current run elapsed: {0}',processingDuration(runElapsed))}</Text>
-      {runElapsed!==undefined?<Text type="secondary" className="source-progress-line">{t('Includes pauses and waiting time.')}</Text>:null}
-    </div></div>
+      <Text strong>{t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages fully processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
+      <Text type={health.tone==='secondary'?'secondary':health.tone} className="source-progress-line">{health.text}</Text>
+      {!p.automatedComplete?<Text type="secondary" className="source-progress-line">
+        {pace.perHour===null?t('Pace not measured yet'):pace.perHour>0
+          ?t('{0} pages per hour in the last hour',pace.perHour)+(pace.secondsLeft!==null?` · ${t('about {0} left at this pace',processingDuration(pace.secondsLeft))}`:'')
+          :t('No net pages verified in the last hour')}
+      </Text>:null}
+      <Text type="secondary" className="source-progress-line">{runElapsed===undefined?t('Current-run timing was not recorded.')
+        :<>{t('Current run elapsed: {0}',processingDuration(runElapsed))} · {t('Includes pauses and waiting time.')}</>}</Text>
+    </div><Button icon={<History size={17}/>} onClick={onHistory}>{t('Processing history')}</Button></div>
     <ol className="processing-stages" aria-label={t('Source processing stages')}>
-      {d.stages.map((stage,index)=><Stage value={stage} index={index} key={stage.key}/>)}
+      {stages.map((stage,index)=><Stage value={stage} index={index} kind={kind} key={stage.key}/>)}
       <li className={`processing-stage processing-stage-${p.automatedComplete?'complete':'pending'}`}>
-        <span className="processing-stage-icon" aria-hidden="true">{p.automatedComplete?<Check size={16}/>:5}</span>
+        <span className="processing-stage-icon" aria-hidden="true">{p.automatedComplete?<Check size={16}/>:stages.length+1}</span>
         <div className="processing-stage-content"><Text strong className="processing-stage-title">{t('Pages ready for review')}</Text>
           <Text type="secondary" className="processing-state">{t(p.automatedComplete?'Processing complete':'Available so far')}</Text>
           <Text className="processing-page-count">{t('{0} / {1} pages',d.fullyProcessedPages,p.verification.total??'…')}</Text>
@@ -72,62 +122,64 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         </div>
       </li>
     </ol>
-    {p.interpretation?<div className="processing-review-summary" role="group" aria-label={t('Source understanding')}>
-      <div><Text strong>{t('{0} / {1} source sections and images verified',
-        p.interpretation.schemaVersion===3?p.interpretation.stages.interpretation.verified:p.interpretation.units.complete,
-        p.interpretation.schemaVersion===3?p.interpretation.stages.interpretation.required:p.interpretation.units.total)}</Text>
-        {p.interpretation.schemaVersion===3?<>
-          <Text type="secondary" className="source-progress-line">{t('{0} / {1} source comparisons verified',
-            p.interpretation.stages.reconciliation.verified,p.interpretation.stages.reconciliation.required)}</Text>
-          {p.interpretation.stages.interpretation.blocked+p.interpretation.stages.reconciliation.blocked>0?
-            <Text type="danger" className="source-progress-line">{t('{0} technical blockers remain',
-              p.interpretation.stages.interpretation.blocked+p.interpretation.stages.reconciliation.blocked)}</Text>:null}
-          {(p.interpretation.stages.interpretation.settled??0)+(p.interpretation.stages.reconciliation.settled??0)>0?
-            <Text type="secondary" className="source-progress-line">{t('{0} checks finished without full AI verification; their facts are marked uncertain for review',
-              (p.interpretation.stages.interpretation.settled??0)+(p.interpretation.stages.reconciliation.settled??0))}</Text>:null}
-          {p.interpretation.stages.reconciliation.sourceConflicts>0?<Text type="secondary" className="source-progress-line">
-            {t('{0} source disagreements checked and retained for review',p.interpretation.stages.reconciliation.sourceConflicts)}</Text>:null}
-          <Text type="secondary" className="source-progress-line">{t('Last hour: {0} checks accepted · {1} reopened',
-            p.interpretation.semanticProgress.newlyVerified60,p.interpretation.semanticProgress.regressions60)}</Text>
-        </>:null}
-        <Text type="secondary" className="source-progress-line">{t('Recorded interpretation activity for this source version: {0}',
-          processingDuration(p.interpretation.activeSeconds))}</Text>
-        <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} awaiting resolution',p.interpretation.findings.resolved,p.interpretation.findings.open)}</Text>
-        <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',p.interpretation.readyFeatures)}</Text>
-        {p.interpretation.referenceImages>0?<Text type="secondary" className="source-progress-line">{t('{0} topo images retained as references; detailed lines not mapped',p.interpretation.referenceImages)}</Text>:null}
-        {p.interpretation.throughput?<div role="group" aria-label={t('Processing rate')} className="processing-throughput">
-          {p.interpretation.throughput.windows.map(window=><Text key={window.minutes} className="source-progress-line">
-            {t('Net pages in last {0} min: {1} extracted · {2} AI verified',window.minutes,window.extraction.net,window.verification.net)}
-            {window.verification.reopened?` · ${t('{0} pages reopened',window.verification.reopened)}`:''}
-          </Text>)}
-          <Text type="secondary" className="source-progress-line">{t('{0} AI workers available · {1} operations queued',p.interpretation.throughput.workersAvailable,p.interpretation.throughput.queuedUnits)}</Text>
-          {p.interpretation.throughput.waitReason?<Text type="secondary" className="source-progress-line">
-            {t('Waiting: {0}',t(p.interpretation.throughput.waitReason.replaceAll('_',' ')))} · {t('Oldest wait: {0}',processingDuration(p.interpretation.throughput.oldestQueuedSeconds))}
-          </Text>:null}
-        </div>:null}
-      </div></div>:null}
-    {p.website?<div className="guidebook-editions" role="group" aria-label={t('Guidebook editions')}>
-      <Text type="secondary">{t('{0} website documents captured',p.capture.pages??0)}</Text>
+    {p.website&&p.website.editions.length>1?<div className="guidebook-editions" role="group" aria-label={t('Guidebook editions')}>
       {p.website.editions.map(edition=><div key={edition.language}><Text strong>{edition.language==='pt'?'Português':edition.language==='en'?'English':edition.language.toUpperCase()}</Text>
         <Text>{edition.constructed?t('{0} / {1} guidebook pages ready',edition.readyPages,edition.pages??'…'):t('Building and checking the guidebook')}</Text></div>)}
     </div>:null}
-    <div className="processing-status"><Clock3 size={16} aria-hidden="true"/>
-      <div>{d.current.length?d.current.map((work,index)=><Text key={index} className="source-progress-line">
-        {t(labels[work.stage])}{work.pageNumber!==null?` · ${t('Page {0}',work.pageNumber)}`:''} · {t('attempt {0}',work.attempt)} · {processingDuration(work.elapsedSeconds)}
-      </Text>):<Text>{t(p.automatedComplete?'All automated work is complete.':p.issues.length?p.activity:'Waiting for the next processing slot.')}</Text>}
-      <Text type="secondary" className="source-progress-line">{t('Last progress: {0}',progressAge(p.lastProgressAt))}</Text></div>
-    </div>
-    {p.issues.length?<Alert type="warning" showIcon message={t(p.activity)} description={p.issues[0]?.retryAt?t('Automatic retry: {0}',date(p.issues[0].retryAt)):undefined}/>:null}
-    <div className="processing-review-summary"><div><Text strong>{t('{0} AI verification attempts · {1} correction attempts',d.verificationAttempts,d.correctionAttempts)}</Text>
-      <Text type="secondary" className="source-progress-line">{t('Checks run on sections and images. A page is verified when all its checks finish.')}</Text>
-    </div><Button icon={<History size={17}/>} onClick={onHistory}>{t('Processing history')}</Button></div>
-    <Collapse ghost className="processing-explanation" items={[{key:'timing',label:t('Historical timing and page-count details'),children:<>
+    {blockers>0?<Text type="danger" className="source-progress-line">{t('{0} technical blockers remain',blockers)}</Text>:null}
+    {blocking.length?<Alert type={blocking.some(issue=>issue.kind==='defect')?'error':'warning'} showIcon message={sentence(t(p.activity))}
+      description={blocking.map((issue,index)=><div key={index}>{t(issue.stage)}: {t(issue.message)}
+        {issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</div>)}/>:null}
+    <Collapse ghost className="processing-explanation" items={[{key:'technical',label:t('Technical details'),forceRender:true,children:<>
+      <div className="processing-status"><Clock3 size={16} aria-hidden="true"/>
+        <div>{d.current.length?d.current.map((work,index)=><Text key={index} className="source-progress-line">
+          {t(labels[work.stage])}{work.pageNumber!==null?` · ${t('Page {0}',work.pageNumber)}`:''} · {t('attempt {0}',work.attempt)} · {processingDuration(work.elapsedSeconds)}
+        </Text>):<Text>{sentence(t(p.automatedComplete?'All automated work is complete.':p.issues.length?p.activity:'Waiting for the next processing slot.'))}</Text>}
+        <Text type="secondary" className="source-progress-line">{t('Last progress: {0}',progressAge(p.lastProgressAt))}</Text></div>
+      </div>
+      {interpretation?<div className="processing-review-summary" role="group" aria-label={t('Source understanding')}><div>
+        <Text strong>{t('{0} / {1} source sections and images verified',
+          interpretation.schemaVersion===3?interpretation.stages.interpretation.verified:interpretation.units.complete,
+          interpretation.schemaVersion===3?interpretation.stages.interpretation.required:interpretation.units.total)}</Text>
+        <Text type="secondary" className="source-progress-line">{t('Sections and images are checked individually; a page counts as processed when all of its checks finish.')}</Text>
+        {interpretation.schemaVersion===3?<>
+          <Text type="secondary" className="source-progress-line">{t('{0} / {1} source comparisons verified',
+            interpretation.stages.reconciliation.verified,interpretation.stages.reconciliation.required)}</Text>
+          {(interpretation.stages.interpretation.settled??0)+(interpretation.stages.reconciliation.settled??0)>0?
+            <Text type="secondary" className="source-progress-line">{t('{0} checks finished without full AI verification; their facts are marked uncertain for review',
+              (interpretation.stages.interpretation.settled??0)+(interpretation.stages.reconciliation.settled??0))}</Text>:null}
+          {interpretation.stages.reconciliation.sourceConflicts>0?<Text type="secondary" className="source-progress-line">
+            {t('{0} source disagreements checked and retained for review',interpretation.stages.reconciliation.sourceConflicts)}</Text>:null}
+          <Text type="secondary" className="source-progress-line">{t('Last hour: {0} checks accepted · {1} reopened',
+            interpretation.semanticProgress.newlyVerified60,interpretation.semanticProgress.regressions60)}</Text>
+        </>:null}
+        <Text type="secondary" className="source-progress-line">{t('Recorded interpretation activity for this source version: {0}',
+          processingDuration(interpretation.activeSeconds))}</Text>
+        <Text type="secondary" className="source-progress-line">{t('{0} findings resolved · {1} awaiting resolution',interpretation.findings.resolved,interpretation.findings.open)}</Text>
+        <Text type="secondary" className="source-progress-line">{t('{0} linked topo features ready',interpretation.readyFeatures)}</Text>
+        {interpretation.referenceImages>0?<Text type="secondary" className="source-progress-line">{t('{0} topo images retained as references; detailed lines not mapped',interpretation.referenceImages)}</Text>:null}
+        {interpretation.throughput?<div role="group" aria-label={t('Processing rate')} className="processing-throughput">
+          {interpretation.throughput.windows.map(window=><Text key={window.minutes} type="secondary" className="source-progress-line">
+            {t('Last {0} min: {1} pages extracted · {2} verified · {3} reopened',window.minutes,
+              window.extraction.completed,window.verification.completed,window.verification.reopened)}
+          </Text>)}
+          <Text type="secondary" className="source-progress-line">{t('{0} AI workers available · {1} operations queued',interpretation.throughput.workersAvailable,interpretation.throughput.queuedUnits)}</Text>
+          {interpretation.throughput.waitReason?<Text type="secondary" className="source-progress-line">
+            {t('Waiting: {0}',waitReasonText(interpretation.throughput.waitReason))} · {t('Oldest wait: {0}',processingDuration(interpretation.throughput.oldestQueuedSeconds))}
+          </Text>:null}
+        </div>:null}
+      </div></div>:null}
+      {p.website?<Text type="secondary" className="source-progress-line">{t('{0} website documents captured',p.capture.pages??0)}</Text>:null}
+      <Text type="secondary" className="source-progress-line">{t('{0} AI verification attempts · {1} correction attempts',d.verificationAttempts,d.correctionAttempts)}</Text>
+      {p.issues.filter(issue=>issue.kind==='wait').map((issue,index)=><Text key={index} type="secondary" className="source-progress-line">
+        {t(issue.stage)}: {t(issue.message)}{issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</Text>)}
+    </>},{key:'timing',label:t('Historical timing and page-count details'),children:<>
       <Paragraph>{t('Pages fully processed have completed all automated checks. Individual facts may become available earlier.')}</Paragraph>
       <Paragraph>{t('{0} pages fully processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewed)}</Paragraph>
-      {p.interpretation?<>
+      {interpretation?<>
         <Paragraph>{t('Source sections and original images are interpreted together. Review pages show the resulting evidence; page layout does not create extra interpretation work.')}</Paragraph>
-        <Paragraph>{t('{0} / {1} interpretations passed their first independent review',p.interpretation.firstPass.accepted,p.interpretation.firstPass.total)}</Paragraph>
-        <Paragraph>{t('{0} provider responses reused · {1} new calls',p.interpretation.providerCalls.reused,p.interpretation.providerCalls.paid)}</Paragraph>
+        <Paragraph>{t('{0} / {1} interpretations passed their first independent review',interpretation.firstPass.accepted,interpretation.firstPass.total)}</Paragraph>
+        <Paragraph>{t('{0} provider responses reused · {1} new calls',interpretation.providerCalls.reused,interpretation.providerCalls.paid)}</Paragraph>
       </>:null}
       <ProcessingTimingHistory details={d}/>
       <Paragraph type="secondary">{t('OCR runs only where needed. Website reconstruction arranges captured text and images into coherent review pages.')}</Paragraph>

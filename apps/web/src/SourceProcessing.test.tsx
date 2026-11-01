@@ -107,3 +107,50 @@ it('reports automatically settled checks as finished work marked for review, not
   expect(text).not.toContain('technical blockers remain');
   expect(text).toContain('All automated work is complete.');
 });
+
+function caboFixture(){
+  const timing={startedAt:null,elapsedSeconds:60,activeSeconds:20,activeCoverage:'complete'};
+  const stage=(key:string,state:string,completed:number,total:number)=>({key,state,completed,total,timing});
+  const progress=timingFixture();
+  progress.facts.ready=18013;progress.lastProgressAt=new Date().toISOString();
+  progress.details={...progress.details!,fullyProcessedPages:409,stages:[stage('conversion','complete',664,664),stage('capture','complete',80,80),
+    stage('extraction','pending',403,664),stage('verification','pending',409,664)]} as SourceProgress['details'];
+  progress.website={editions:[{language:'pt',constructed:true,readyPages:409,pages:664}]} as SourceProgress['website'];
+  progress.capture={...progress.capture,pages:80} as SourceProgress['capture'];
+  if(progress.interpretation?.schemaVersion===3)progress.interpretation.throughput={windows:[
+    {minutes:15,extraction:{completed:2,reopened:0,net:2,pagesPerHour:8},verification:{completed:2,reopened:2,net:0,pagesPerHour:0}},
+    {minutes:60,extraction:{completed:7,reopened:0,net:7,pagesPerHour:7},verification:{completed:15,reopened:10,net:5,pagesPerHour:5}}],
+    activeSeconds60:{},queuedUnits:7,oldestQueuedSeconds:919,waitReason:'inference_cpu_capacity',workersAvailable:2,meanQueueSeconds60:0,maximumQueueSeconds60:0};
+  progress.issues=[{kind:'wait',stage:'recheck',code:'recheck',message:'recheck work in progress',count:1,retryAt:null}] as SourceProgress['issues'];
+  progress.activity='recheck work in progress';
+  return progress;
+}
+it('answers what is ready, what is left and how fast before the details',()=>{
+  publishPreferences({language:'en'});
+  const markup=renderToStaticMarkup(<SourceProcessing progress={caboFixture()} kind="web" onHistory={()=>{}}/>);
+  const text=visibleText(markup);
+  expect(text).toContain('18,013 facts ready to review · 409 / 664 pages fully processed');
+  expect(text).toContain('5 pages per hour in the last hour · about 2 d 3 h left at this pace');
+  expect(text).toContain('Waiting: Waiting for the server CPU to free up');
+  // An expected wait is explained once, not raised as a warning box.
+  expect(markup).not.toContain('ant-alert');
+  expect(text).not.toContain('inference cpu capacity');
+});
+it('shows capture first in documents and marks moving stages as in progress',()=>{
+  publishPreferences({language:'en'});
+  const markup=renderToStaticMarkup(<SourceProcessing progress={caboFixture()} kind="web" onHistory={()=>{}}/>);
+  const stages=visibleText(markup.match(/<ol[^>]*class="processing-stages"[\s\S]*?<\/ol>/)![0]);
+  expect(stages.indexOf('Website documents captured')).toBeLessThan(stages.indexOf('HTML page reconstruction'));
+  expect(stages).toContain('80 / 80 documents');
+  expect(stages).toContain('Pages fully extractedIn progress403 / 664 pages');
+  expect(stages).toMatch(/Pages ready for review/);
+  expect(stages).not.toContain('Pending');
+});
+it('raises a defect as an alert with its stage and retry',()=>{
+  publishPreferences({language:'en'});
+  const progress=caboFixture();
+  progress.issues=[{kind:'defect',stage:'Pages AI verified',code:'x',message:'Model output was rejected',count:1,retryAt:null}] as SourceProgress['issues'];
+  const markup=renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>);
+  expect(markup).toContain('ant-alert');
+  expect(visibleText(markup)).toContain('Needs attention: Model output was rejected');
+});

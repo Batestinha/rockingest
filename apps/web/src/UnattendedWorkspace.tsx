@@ -4,7 +4,7 @@ import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tag,Tree,Typography} from 'antd';
 import {ArrowLeft,BookOpen,Check,ChevronDown,ChevronLeft,ChevronRight,CornerDownRight,FilePlus2,Globe2,Plus,Search,SlidersHorizontal,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
-import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
+import type {FactWorkspace,SourceProgress,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
 import type {z} from 'zod';
 import {ApiError,ingestApi,uploadDocument,archiveWorkspace,type WorkspaceAccess} from './api.js';
 import {CapturedSource} from './CapturedSource.js';
@@ -20,6 +20,10 @@ import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
+// Expected waits are explained in the processing details; only defects and
+// external blockers are problems worth flagging on the source card.
+const problemCount=(progress:SourceProgress)=>progress.issues
+  .filter(issue=>issue.kind==='defect'||issue.kind==='external').reduce((sum,issue)=>sum+issue.count,0);
 
 const {Title,Text,Paragraph}=Typography;
 const ROW_BATCH=30;
@@ -138,7 +142,8 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
               {access.operate?<SourceRemoval sourceId={row.sourceId} name={row.displayName} onRemoved={async()=>{if(data.items.length===1&&offset)setOffset(Math.max(0,offset-30));else await load();}}/>:null}</Space></header>
           <Space wrap className="source-readiness"><Text strong>{t('{0} individual facts ready for review',row.progress.facts.ready)}</Text>
             {row.progress.facts.awaitingVerification?<Text type="secondary">{t('{0} facts awaiting verification',row.progress.facts.awaitingVerification)}</Text>:null}
-            {row.progress.issues.length?<Tag color="gold">{t('{0} processing issues',row.progress.issues.reduce((sum,issue)=>sum+issue.count,0))}</Tag>:null}</Space>
+            {problemCount(row.progress)?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>
+              {t(problemCount(row.progress)===1?'1 processing problem':'{0} processing problems',problemCount(row.progress))}</Tag>:null}</Space>
           <Collapse ghost className="source-diagnostics" items={[{key:'processing',label:t('Processing details'),children:
             <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>}]}/>
           {row.nextCheckAt?<Text type="secondary">{t('Next website recheck')}: {date(row.nextCheckAt)}</Text>:null}
