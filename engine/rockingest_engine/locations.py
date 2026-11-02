@@ -344,13 +344,11 @@ def value_text(value):
 
 
 def region_text(regions, page, quote):
-    """A fact's printed value inside its verified region, as tight lines.
+    """Words printed inside a drawn region, as tight lines.
 
     A region drawn around a printed entry is often looser than its text
     (2026-10-31: Baía's "3 minutes from the parking" box also covered two
-    lines of classic problems). Only text inside the region is used. The
-    citation's own quote is often just the entry number, so only the value
-    counts; a paraphrased value keeps the whole region.
+    lines of classic problems).
     """
     layout = page.get('geometry') or {}
     if layout.get('imageSha256') != page.get('image_blob'):
@@ -374,23 +372,87 @@ def region_text(regions, page, quote):
     return []
 
 
+def verified_regions(locator, page):
+    """A citation's drawn regions, only on the exact image they were drawn on."""
+    if locator.get('imageSha256') != page.get('image_blob') or not locator.get('region'):
+        return []
+    px, py = 3/(page.get('width') or 1000), 3/(page.get('height') or 1000)
+    return [bounds for b in locator.get('regions') or [locator['region']]
+            if (bounds := box([(b['x']-px, b['y']-py), (b['x']+b['width']+px, b['y']+b['height']+py)]))]
+
+
+def sole_printing(page, quote):
+    """Tight lines around words printed exactly once on this page, in one passage.
+
+    Fewer than three letters or digits identify nothing: the parking's "P" is not
+    boulder P, and "1 #" is any entry's number. Repeated words need their cell or subject to choose among them, which this
+    does not attempt ("Boulder" under Type, not in "Boulder Cabo da Roca"). Words
+    scattered across the page are not a passage: stored quotes can run from a page
+    footer to a heading ("DRAFT / NOT FOR DISTRIBUTION [10] Boulder P").
+    """
+    layout = page.get('geometry') or {}
+    quote = ' '.join((quote or '').split())
+    if sum(c.isalnum() for c in quote) < 3 or layout.get('imageSha256') != page.get('image_blob'):
+        return []
+    for layer in layout.get('layers', []):
+        text, offsets = normalized_offsets(layer['text'])
+        found = []
+        for match in re.finditer(r'(?<![\w+*])'+quote_pattern(quote)+r'(?![\w+*])', text, re.IGNORECASE):
+            lower, upper = offsets[match.start()], offsets[match.end()-1]+1
+            found.append([s for s in layer['spans'] if s['end'] > lower and s['start'] < upper])
+        found = [spans for spans in found if spans]
+        if found:
+            boxes = line_boxes(found[0], page.get('width') or 1000, page.get('height') or 1000) if len(found) == 1 else []
+            return boxes if len(boxes) == 1 else []
+    return []
+
+
 def locate(citation, page, field=None, subject=None, value=None):
-    result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': [], 'order': [1, 0]}
+    """Where the reviewer should look, from the most trustworthy evidence available.
+
+    Words printed on the page have exact glyph positions, so they always win.
+    A drawn region is only an approximation: it selects among repeated words and
+    locates what has no text (symbols, lines, photos), but it never overrides a
+    printed fact (2026-11-02: Baía's "Mostly good on the flat terraces" was drawn
+    two rows down, over "DRYING TIME 2 days", with its exact words on the page).
+    """
     locator = citation.get('locator', {})
     if locator.get('evidenceKind') == 'visual':
-        # These regions passed independent visual verification. Never substitute
-        # a same-letter glyph elsewhere on the page (e.g. parking P vs boulder P).
-        if locator.get('imageSha256') == page.get('image_blob') and locator.get('region'):
-            px, py = 3/(page.get('width') or 1000), 3/(page.get('height') or 1000)
-            boxes = [bounds for b in locator.get('regions') or [locator['region']]
-                     if (bounds := box([(b['x']-px, b['y']-py), (b['x']+b['width']+px, b['y']+b['height']+py)]))]
-            boxes = region_text(boxes, page, value_text(value)) or boxes
-            if boxes:
-                result.update(boxes=boxes, order=[boxes[0]['y'], boxes[0]['x']])
-        return result
+        boxes = visual_boxes(citation, page, field, subject, value)
+    else:
+        # A fact's own words, printed once, are more exact than the passage citing them
+        # (a heading, or a whole paragraph). Short values stay within their passage.
+        printed = value_text(value)
+        boxes = (sole_printing(page, printed) if printed and len(printed.strip()) >= 6 else []) or \
+            text_boxes(citation, page, field, subject)
+    result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': boxes, 'order': [1, 0]}
+    if boxes:
+        result['order'] = [boxes[0]['y'], boxes[0]['x']]
+    return result
+
+
+def visual_boxes(citation, page, field, subject, value):
+    locator = citation['locator']
+    regions = verified_regions(locator, page)
+    printed = value_text(value)
+    if tight := (region_text(regions, page, printed) if regions else []):
+        return tight
+    if tight := sole_printing(page, printed):
+        return tight
+    quote = citation.get('sourceText')
+    inside = region_text(regions, page, quote) if regions else []
+    if locator.get('printedQuote'):
+        # A text citation given a region only to choose among repeated words.
+        return inside or sole_printing(page, quote) or regions
+    # A label printed elsewhere shows this region was drawn in the wrong place.
+    # Inside its region the quote is often just an entry number: keep the region.
+    return (not inside and regions and sole_printing(page, quote)) or regions
+
+
+def text_boxes(citation, page, field, subject):
     layout = page.get('geometry') or {}
     if layout.get('imageSha256') != page.get('image_blob'):
-        return result
+        return []
     quote = ' '.join(citation['sourceText'].split())
     bound_block = _source_block(citation, page)
     for layer in layout.get('layers', []):
@@ -429,22 +491,13 @@ def locate(citation, page, field=None, subject=None, value=None):
             # belongs to one field: show that cell, not every cell in the row.
             spans = row_cell_spans(layer, bound_block, field) or spans
         if spans:
-            boxes = line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
-            result['boxes'] = boxes
-            result['order'] = [boxes[0]['y'], boxes[0]['x']]
-            break
-    if not result['boxes']:
-        spans = source_block_spans(citation, page)
-        block = _source_block(citation, page, whole_quote=True) if spans and field else None
-        if block and ' | ' in block.get('text', ''):
-            # Whole-row citations of one field show that field's cell.
-            layer = next((l for l in layout.get('layers', []) if any(s in l.get('spans', []) for s in spans)), None)
-            spans = (row_cell_spans(layer, block, field) if layer else []) or spans
-        if spans:
-            boxes = line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
-            result.update(boxes=boxes, order=[boxes[0]['y'], boxes[0]['x']])
-        else:
-            boxes = source_block_images(citation, page)
-            if boxes:
-                result.update(boxes=boxes, order=[boxes[0]['y'], boxes[0]['x']])
-    return result
+            return line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
+    spans = source_block_spans(citation, page)
+    block = _source_block(citation, page, whole_quote=True) if spans and field else None
+    if block and ' | ' in block.get('text', ''):
+        # Whole-row citations of one field show that field's cell.
+        layer = next((l for l in layout.get('layers', []) if any(s in l.get('spans', []) for s in spans)), None)
+        spans = (row_cell_spans(layer, block, field) if layer else []) or spans
+    if spans:
+        return line_boxes(spans, page.get('width') or 1000, page.get('height') or 1000)
+    return source_block_images(citation, page)
