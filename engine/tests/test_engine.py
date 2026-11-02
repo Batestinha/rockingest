@@ -132,6 +132,22 @@ class PersistenceTests(unittest.TestCase):
     def tearDownClass(cls):
         DBOS.destroy()
 
+    def test_unreadable_evidence_reports_its_cause_without_the_path(self):
+        source=self.source()
+        with connect() as db:
+            version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()['id']
+            data={'url':'https://example.org/unreadable.png','componentOnly':True}
+            identifier=add_unit(db,version,'asset',data['url'],data)
+        with patch('rockingest_engine.capture.fetch',side_effect=PermissionError(13,'Permission denied','/private/blob')):
+            with self.assertLogs('rockingest_engine.workflows','WARNING') as logs:
+                workflows.attempt_unit(identifier,0)
+        self.assertIn('PermissionError',logs.output[0]);self.assertNotIn('/private/blob',logs.output[0])
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+        self.assertEqual(unit['error_code'],'evidence_access_denied')
+        self.assertEqual(unit['last_execution_error'],'evidence_access_denied')
+        self.assertEqual(unit['attempt'],1);self.assertIsNotNone(unit['retry_at'])
+
     def source(self):
         with connect() as db:
             return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Test source', url='https://example.org/', scope='website')
