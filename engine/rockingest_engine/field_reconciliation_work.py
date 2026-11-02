@@ -99,7 +99,7 @@ def perform(unit,settings):
             targets=[c['target'] for c in value['checks']]
             if len(set(targets))!=len(targets) or not set(targets)<=set(data['targets']):
                 raise ValueError('reconciliation_review_scope_escape')
-        else:graph=contract.proposal_graph(value,packet)
+        else:graph=contract.checked_proposal_graph(value,packet)
         return {'fieldReconciliation':True,'value':value,'graph':graph,'review':review,'provider':result['provider']}
     except contract.GraphInvalid as error:
         # Content defects need a correction with the validator's findings; a
