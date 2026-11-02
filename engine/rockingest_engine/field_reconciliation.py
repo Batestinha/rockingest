@@ -208,6 +208,46 @@ class GraphInvalid(ValueError):
         super().__init__('reconciliation_graph_invalid');self.issues=issues
 
 
+# What a model must change when its answer breaks a decision rule. These reach
+# the model as repair findings, so each one says what a correct answer looks like.
+RULE_REASONS={
+    'reconciliation_input_mismatch':'Copy inputDigest exactly from the input.',
+    'reconciliation_readings_incomplete':'Provide exactly one disposition for every reading ID.',
+    'reconciliation_duplicate_claim':'Give every output claim a distinct ID.',
+    'reconciliation_dependent_work_has_claims':'identity_review and evidence_required return no claims.',
+    'reconciliation_empty_resolution':'This outcome needs at least one output claim. '
+        'Use identity_review if identities need correction, or evidence_required if original context is missing.',
+    'reconciliation_conflict_not_explicit':'A conflict outcome marks every output claim uncertain with its supported alternatives. '
+        'If the sources do not disagree, use the outcome that fits instead.',
+    'reconciliation_disposition_invalid':'Every disposition needs a source-grounded reason and may name only output claim IDs.',
+    'reconciliation_disposition_missing_claim':'A retained or replaced reading must name its output claim IDs.',
+    'reconciliation_field_scope_escape':'Output claims may only state the indicated field, with targetId null.',
+    'reconciliation_unknown_subject':'Use only the supplied subject IDs.',
+    'reconciliation_unknown_feature':'Use only the supplied feature IDs.',
+    'reconciliation_subject_scope_escape':'Output claims must be about the indicated subject.',
+    'reconciliation_identity_context_conflict':'The supplied identities disagree. Use identity_review if they need correction.',
+    'reconciliation_unknown_context':'Request only IDs listed in availableContext.',
+    'reconciliation_context_request_invalid':'Use contextRequests with evidence_required, and only with that outcome.',
+}
+
+
+def checked_proposal_graph(value,packet):
+    """Report a broken decision rule as a content defect the model can repair.
+
+    A format repair must preserve contents, so it returns the same answer:
+    65 of 66 such calls on Cabo were byte-identical, and each comparison then
+    settled unresolved without the model ever hearing which rule it broke
+    (2026-11-02). Schema failures stay with format repair.
+    """
+    try:return proposal_graph(value,packet)
+    except GraphInvalid:raise
+    except ValueError as error:
+        code=str(error)
+        raise GraphInvalid([k.finding('decision','proposal',code,
+            RULE_REASONS.get(code,'The proposal breaks a reconciliation rule.'),
+            resolution='Correct the proposal from the original evidence.')]) from error
+
+
 def validation_packet(graph,packet):
     """The targets a field closure answers for: only the anchors it cites.
 

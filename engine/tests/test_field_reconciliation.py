@@ -233,6 +233,31 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['technical_blocker'],
                              'reconciliation_response_invalid')
 
+    def test_broken_decision_rules_reach_a_repair_that_names_the_rule(self):
+        # Production 2026-11-02: these were sent to format repair, which must
+        # preserve contents and returned the same answer byte for byte.
+        row,packet=self.comparison();valid=self.proposal(packet)
+        broken=copy.deepcopy(valid);broken['claims'][0]['uncertain']=False
+        self.execute(self.next_work(str(row['id']))['id'],broken)
+        work=self.next_work(str(row['id']))
+        self.assertEqual(work['kind'],'repair_interpretation')
+        self.assertEqual(work['input']['validationRepairs'],1)
+        finding=work['input']['findings'][0]
+        self.assertEqual(finding['code'],'reconciliation_conflict_not_explicit')
+        self.assertIn('uncertain',finding['reason'])
+        request=execution.native_request(work,packet)
+        self.assertEqual(request['structuredInput']['previousResponse'],broken)
+        self.assertEqual(request['structuredInput']['findings'][0]['code'],finding['code'])
+        # A corrected answer continues to the independent review.
+        self.execute(work['id'],valid)
+        self.assertEqual(self.next_work(str(row['id']))['kind'],'review_interpretation')
+
+    def test_every_decision_rule_has_repair_guidance(self):
+        import inspect,re
+        raised=set(re.findall(r"raise ValueError\('(reconciliation_[a-z_]+)'\)",inspect.getsource(contract.proposal_graph)))
+        self.assertTrue(raised)
+        self.assertEqual(raised-set(contract.RULE_REASONS),set())
+
     def test_protected_fact_and_decision_survive_reconciliation(self):
         row,packet=self.comparison(protected=True)
         with connect() as db:
