@@ -83,7 +83,7 @@ export function processingPace(p:SourceProgress,fullyProcessed:number){
 export function paceText(pace:ReturnType<typeof processingPace>){
   if(pace.verified===null||pace.reopened===null)return t('Pace not measured yet');
   const counts=pace.reopened>0
-    ?t('{0} pages verified · {1} reopened for another check in the last hour',pace.verified,pace.reopened)
+    ?t('In the last hour: {0} pages verified · {1} reopened for another check',pace.verified,pace.reopened)
     :t('{0} pages verified in the last hour',pace.verified);
   return counts+(pace.secondsLeft!==null?` · ${t('about {0} left at this pace',processingDuration(pace.secondsLeft))}`:'');
 }
@@ -134,7 +134,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       {p.website.editions.map(edition=><div key={edition.language}><Text strong>{edition.language==='pt'?'Português':edition.language==='en'?'English':edition.language.toUpperCase()}</Text>
         <Text>{edition.constructed?t('{0} / {1} guidebook pages ready',edition.readyPages,edition.pages??'…'):t('Building and checking the guidebook')}</Text></div>)}
     </div>:null}
-    {blockers>0?<Text type="danger" className="source-progress-line">{t('{0} technical blockers remain',blockers)}</Text>:null}
+    {blockers>0?<Text type="danger" className="source-progress-line">{blockers===1?t('1 technical blocker remains'):t('{0} technical blockers remain',blockers)}</Text>:null}
     {blocking.length?<Alert type={blocking.some(issue=>issue.kind==='defect')?'error':'warning'} showIcon message={sentence(t(p.activity))}
       description={blocking.map((issue,index)=><div key={index}>{t(issue.stage)}: {t(issue.message)}
         {issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</div>)}/>:null}

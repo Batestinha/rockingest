@@ -87,7 +87,7 @@ it('keeps finished originals separate from a technically blocked comparison',()=
   const text=renderToStaticMarkup(<SourceProcessing progress={progress} kind="file" onHistory={()=>{}}/>).replace(/<[^>]+>/g,'');
   expect(text).toContain('20 / 20 source sections and images verified');
   expect(text).toContain('0 / 1 source comparisons verified');
-  expect(text).toContain('1 technical blockers remain');
+  expect(text).toContain('1 technical blocker remains');
   expect(text).not.toContain('All automated work is complete.');
 });
 it('reports automatically settled checks as finished work marked for review, not as blockers',()=>{
@@ -130,7 +130,7 @@ it('answers what is ready, what is left and how fast before the details',()=>{
   const markup=renderToStaticMarkup(<SourceProcessing progress={caboFixture()} kind="web" onHistory={()=>{}}/>);
   const text=visibleText(markup);
   expect(text).toContain('18,013 facts ready to review · 409 / 664 pages fully processed');
-  expect(text).toContain('15 pages verified · 10 reopened for another check in the last hour · about 2 d 3 h left at this pace');
+  expect(text).toContain('In the last hour: 15 pages verified · 10 reopened for another check · about 2 d 3 h left at this pace');
   expect(text).toContain('Waiting: Waiting for the server CPU to free up');
   // An expected wait is explained once, not raised as a warning box.
   expect(markup).not.toContain('ant-alert');
@@ -141,7 +141,7 @@ it('shows verified and reopened pages when a comparison round reopens more than 
   const progress=caboFixture();
   if(progress.interpretation?.schemaVersion===3)progress.interpretation.throughput!.windows[1]!.verification={completed:95,reopened:183,net:-88,pagesPerHour:-88};
   const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>));
-  expect(text).toContain('95 pages verified · 183 reopened for another check in the last hour');
+  expect(text).toContain('In the last hour: 95 pages verified · 183 reopened for another check');
   expect(text).not.toContain('left at this pace');
   expect(text).not.toContain('No net pages');
   const quiet=caboFixture();

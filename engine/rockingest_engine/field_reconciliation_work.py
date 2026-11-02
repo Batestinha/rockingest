@@ -250,7 +250,7 @@ def commit(db,unit,result):
         for identifier,targets in sorted(grouped.items()):
             request_claim_recheck(db,identifier,sorted(targets),
                 'Independently checked source comparison requires identity review: '+value['reason'],
-                str(row['id'])+':'+str(comparison['generation']),technical=True)
+                str(row['id'])+':'+str(comparison['generation']),technical=True,identity=True)
         db.execute("UPDATE interpretation_reconciliations SET status='dependencies' WHERE interpretation_id=%s",(row['id'],))
         db.execute("UPDATE interpretation_units SET state='waiting_dependencies' WHERE id=%s",(row['id'],))
         return
