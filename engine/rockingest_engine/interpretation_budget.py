@@ -33,6 +33,18 @@ def used(db, row):
          [*AUTH_ERRORS,'agent_credential_busy'])).fetchone()['n']
 
 
+def spent_root(row):
+    """A source whose allowance is gone at its current reading, so review cannot run.
+
+    A technical recheck keeps the original budget, so reopening this source only
+    blocks and republishes it again, changing the inputs of every comparison
+    that cites it (Cabo 2026-11-02: one root settled 37 times).
+    """
+    return row['technical_blocker']=='interpretation_budget_exhausted' or (
+        row['settled_reason']=='interpretation_budget_exhausted' and bool(row['settled_revision_id'])
+        and str(row['settled_revision_id'])==str(row['revision_id']))
+
+
 def epoch(row):
     return row['budget_from'].isoformat() if row.get('budget_from') else 'initial'
 

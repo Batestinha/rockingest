@@ -739,6 +739,7 @@
   "{0} technical blockers remain": "Restam {0} impedimentos técnicos",
   "1 technical blocker remains": "Resta 1 impedimento técnico",
   "Automatic re-check changed nothing; this item will finish unverified and stay visible for review": "A nova verificação automática não alterou nada; este item terminará sem verificação e continuará visível para revisão",
+  "The sources for this comparison have no automatic checks left; it will finish unverified and stay visible for review": "As fontes desta comparação já não têm verificações automáticas disponíveis; terminará sem verificação e continuará visível para revisão",
   "{0} checks finished without full AI verification; their facts are marked uncertain for review": "{0} verificações terminaram sem verificação completa por IA; os seus factos estão marcados como incertos para revisão",
   "{0} source disagreements checked and retained for review": "{0} divergências da fonte verificadas e preservadas para revisão",
   "Last hour: {0} checks accepted · {1} reopened": "Última hora: {0} verificações aceites · {1} reabertas",

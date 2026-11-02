@@ -231,6 +231,27 @@ RULE_REASONS={
 }
 
 
+def scoped_review(value,targets):
+    """Keep the checks a review was asked for; return them with what was ignored.
+
+    One surplus acceptance must not discard an otherwise complete review: a
+    format repair preserves contents, so the same answer came back and the
+    comparison settled unresolved (Cabo 2026-11-02, 3 of about 30 checks each).
+    A surplus rejection or contradictory duplicate is a real disagreement and
+    is never dropped.
+    """
+    requested=set(targets);kept={};ignored=[]
+    for check in value['checks']:
+        target=check['target']
+        if target in kept:
+            if kept[target]['status']!=check['status']:raise ValueError('reconciliation_review_scope_escape')
+            ignored.append(target)
+        elif target in requested:kept[target]=check
+        elif check['status']=='accepted':ignored.append(target)
+        else:raise ValueError('reconciliation_review_scope_escape')
+    return {**value,'checks':list(kept.values())},ignored
+
+
 def checked_proposal_graph(value,packet):
     """Report a broken decision rule as a content defect the model can repair.
 

@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 import test_interpretation_v2 as fixtures
 from rockingest_engine import blobs,interpretation as engine,field_reconciliation as contract
 from rockingest_engine import field_reconciliation_work as execution,interpretation_reconcile
-from rockingest_engine.completion_policy import POLICY, settle_blocked, reopen_settled, reopen_on_routing_change, block_orphaned
+from rockingest_engine.completion_policy import POLICY, settle_blocked, reopen_settled, reopen_on_routing_change, block_orphaned, rerun_unresolved_comparisons
 from rockingest_engine.db import add_unit,audit,canonical,connect,digest,uid
 
 
@@ -257,6 +257,97 @@ class FieldReconciliationTests(unittest.TestCase):
         raised=set(re.findall(r"raise ValueError\('(reconciliation_[a-z_]+)'\)",inspect.getsource(contract.proposal_graph)))
         self.assertTrue(raised)
         self.assertEqual(raised-set(contract.RULE_REASONS),set())
+
+    def identity_review_awaiting_decision(self):
+        row,packet=self.comparison();value=self.proposal(packet,'identity_review');value['claims']=[]
+        for reading in value['readings']:reading.update(disposition='identity_review',claimIds=[])
+        self.execute(self.next_work(str(row['id']))['id'],value)
+        work=self.next_work(str(row['id']))
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+        return row,work,sorted({s['interpretationId'] for s in comparison['input_snapshot']})
+
+    def spend(self,identifier):
+        with connect() as db:
+            db.execute("""UPDATE interpretation_units SET state='complete',completed_at=now(),settled_revision_id=revision_id,
+                settled_reason='interpretation_budget_exhausted' WHERE id=%s""",(identifier,))
+
+    def rechecks(self,identifier):
+        with connect() as db:
+            return db.execute("SELECT count(*) n FROM audit WHERE action='interpretation.claim_recheck_requested' AND resource_id=%s",(identifier,)).fetchone()['n']
+
+    def test_spent_sources_are_not_reopened_and_the_comparison_settles(self):
+        # Production 2026-11-02: each recheck reopened a spent root, which blocked
+        # and republished at once, changing the inputs of every comparison citing it.
+        row,work,sources=self.identity_review_awaiting_decision()
+        self.assertGreater(len(sources),1)
+        for identifier in sources:self.spend(identifier)
+        self.execute(work['id'],self.review(work))
+        with connect() as db:
+            state=db.execute('SELECT state,technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual((state['state'],state['technical_blocker']),('blocked','reconciliation_sources_spent'))
+            settle_blocked(db,row['version_id'])
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'unresolved')
+            for identifier in sources:
+                source=db.execute('SELECT state,settled_reason FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+                self.assertEqual((source['state'],source['settled_reason']),('complete','interpretation_budget_exhausted'))
+        for identifier in sources:self.assertEqual(self.rechecks(identifier),0)
+
+    def test_only_sources_with_allowance_are_asked_to_recheck(self):
+        row,work,sources=self.identity_review_awaiting_decision()
+        self.spend(sources[0])
+        self.execute(work['id'],self.review(work))
+        self.assertEqual(self.rechecks(sources[0]),0)
+        self.assertEqual(self.rechecks(sources[1]),1)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'dependencies')
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(sources[0],)).fetchone()['state'],'complete')
+
+    def test_surplus_acceptances_do_not_discard_a_review(self):
+        # Production 2026-11-02: one extra or repeated acceptance among about 30
+        # checks sent the whole review to a format repair that returned it unchanged.
+        row,packet=self.comparison();self.execute(self.next_work(str(row['id']))['id'],self.proposal(packet))
+        work=self.next_work(str(row['id']))
+        value=self.review(work)
+        value['checks'].append(dict(value['checks'][0]))
+        value['checks'].append({'target':'coverage:not-requested','status':'accepted','reason':'Also fine.'})
+        self.execute(work['id'],value)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'resolved')
+            details=db.execute("SELECT details FROM audit WHERE action='interpretation.review' AND resource_id=%s ORDER BY id DESC LIMIT 1",(row['id'],)).fetchone()['details']
+            self.assertEqual(sorted(details['ignoredChecks']),sorted([value['checks'][0]['target'],'coverage:not-requested']))
+
+    def test_surplus_rejections_and_contradictions_are_not_dropped(self):
+        check=lambda target,status:{'target':target,'status':status,'reason':'Checked.'}
+        for checks in ([check('a','accepted'),check('other','rejected')],
+                       [check('a','accepted'),check('a','rejected')]):
+            with self.subTest(checks=checks),self.assertRaises(ValueError):
+                contract.scoped_review({'checks':checks},['a'])
+
+    def test_rerun_covers_only_unresolved_comparisons_with_a_fresh_attempt(self):
+        identifier,work,_,graph=self.fixture();self.execute(work,graph)
+        row,packet=self.comparison();first=self.next_work(str(row['id']))
+        with connect() as db:
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(first['id'],)).fetchone()
+            engine.recover_technical_failure(db,unit,'agent_model_unavailable');settle_blocked(db,row['version_id'])
+            before=db.execute('SELECT generation,input_fact_ids FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            db.execute("""INSERT INTO interpretation_recovery_plans(interpretation_id,dependency_sha256,strategy_sha256,work_id)
+                VALUES(%s,'d','s',%s)""",(row['id'],first['id']))
+            db.execute("""UPDATE interpretation_units SET settled_revision_id=revision_id,settled_reason='interpretation_budget_exhausted',
+                state='complete',completed_at=now() WHERE id=%s""",(identifier,))
+            self.assertEqual(rerun_unresolved_comparisons(db,row['version_id']),[str(row['id'])])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            self.assertEqual((current['state'],current['settled_reason'],comparison['status']),('pending',None,'pending'))
+            self.assertEqual(comparison['generation'],before['generation']+1)
+            self.assertIsNotNone(current['budget_from'])
+            self.assertIsNone(db.execute('SELECT 1 FROM interpretation_recovery_plans WHERE interpretation_id=%s',(row['id'],)).fetchone())
+            root=db.execute('SELECT state,settled_reason FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual((root['state'],root['settled_reason']),('complete','interpretation_budget_exhausted'))
+            self.assertEqual(rerun_unresolved_comparisons(db,row['version_id']),[])
+            engine.admit_fresh(db,row['version_id'])
+            fresh=db.execute("SELECT id FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(str(row['id']),)).fetchone()
+            self.assertIsNotNone(fresh);self.assertNotEqual(str(fresh['id']),str(first['id']))
 
     def test_protected_fact_and_decision_survive_reconciliation(self):
         row,packet=self.comparison(protected=True)
