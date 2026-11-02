@@ -351,6 +351,56 @@ class FieldReconciliationTests(unittest.TestCase):
                        (*[substitutions[c] for c in cols if c in substitutions],item['id']))
             self.assertEqual(original['id'],contract.reading(db,{**item,'id':replacement},{})[0]['id'])
 
+    def test_identity_review_rechecks_reach_the_subject_identity_and_its_parents(self):
+        row,packet=self.comparison();value=self.proposal(packet,'identity_review');value['claims']=[]
+        for reading in value['readings']:reading.update(disposition='identity_review',claimIds=[])
+        self.execute(self.next_work(str(row['id']))['id'],value)
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            for saved in comparison['input_snapshot']:
+                source=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(saved['interpretationId'],)).fetchone()
+                graph=engine.graph_for(db,source)
+                claim=next(c for c in graph['claims'] if 'claim:'+c['id']==saved['target'])
+                entities={e['id']:e for e in graph['entities']};expected=set();ref=claim['subjectId']
+                while ref:
+                    expected.add('entity:'+ref);ref=entities[ref]['parentId']
+                recheck=db.execute("""SELECT details FROM audit WHERE action='interpretation.claim_recheck_requested'
+                    AND resource_id=%s ORDER BY id DESC LIMIT 1""",(source['id'],)).fetchone()['details']
+                self.assertLessEqual(expected|{saved['target']},set(recheck['targets']))
+                self.assertFalse(recheck['candidateChanged'])
+                checks={c['target']:c['status'] for c in db.execute('SELECT target,status FROM interpretation_checks WHERE interpretation_id=%s',(source['id'],)).fetchall()}
+                self.assertTrue(all(checks[t]=='pending' for t in expected if t in checks))
+
+    def test_claim_rechecks_without_an_identity_question_leave_identities_accepted(self):
+        row,_=self.comparison()
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            saved=comparison['input_snapshot'][0]
+            source=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(saved['interpretationId'],)).fetchone()
+            engine.request_claim_recheck(db,source['id'],[saved['target']],'Reassess the value.',str(uid()),technical=True)
+            recheck=db.execute("""SELECT details FROM audit WHERE action='interpretation.claim_recheck_requested'
+                AND resource_id=%s ORDER BY id DESC LIMIT 1""",(source['id'],)).fetchone()['details']
+            self.assertIn(saved['target'],recheck['targets'])
+            self.assertFalse([t for t in recheck['targets'] if t.startswith('entity:')])
+
+    def test_finished_comparison_without_a_candidate_is_not_rechecked_or_logged_every_pass(self):
+        row,_=self.comparison()
+        with connect() as db:
+            db.execute("UPDATE interpretation_units SET state='complete',revision_id=NULL,settled_reason='repeated_recovery_plan' WHERE id=%s",(row['id'],))
+            engine.refresh_identity_citations(db,row['version_id'])
+            engine.refresh_identity_citations(db,row['version_id'])
+            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='interpretation.identity_citations_checked' AND resource_id=%s",(row['id'],)).fetchone()['n'],0)
+
+    def test_a_comparison_without_a_proposal_does_not_unextract_its_pages(self):
+        from rockingest_engine.interpretation_views import page_status
+        row,_=self.comparison()
+        with connect() as db:
+            pages=[p for p in page_status(db,row['version_id']) if str(p['id']) in row['page_ids']]
+            self.assertTrue(pages)
+            self.assertTrue(all(p['extracted'] and not p['extracting'] for p in pages))
+            self.assertFalse(any(p['checked'] for p in pages))
+
     def test_identity_dependency_rechecks_resume_automatically_without_new_budget(self):
         row,packet=self.comparison();value=self.proposal(packet,'identity_review');value['claims']=[]
         with connect() as db:

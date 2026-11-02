@@ -373,7 +373,7 @@ def refresh_identity_citations(db, version_id):
     whether an apparent duplicate really is the same source subject.
     """
     rows=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
-        AND i.state='complete' AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id
+        AND i.state='complete' AND i.revision_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id
             AND a.action='interpretation.identity_citations_checked' AND a.details->>'policy'=%s
             AND a.details->>'revisionId'=i.revision_id::text)
         ORDER BY i.ordinal FOR UPDATE OF i''',(version_id,IDENTITY_CITATION_POLICY)).fetchall()
@@ -1191,12 +1191,30 @@ def next_review(db, row, packet, graph, **extra):
     return queued
 
 
-def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False):
+def claim_identity_targets(graph, targets):
+    """Each claim's subject and link target, with their parents up to the root."""
+    entities={e['id']:e for e in graph['entities']}
+    pending=[ref for c in graph['claims'] if 'claim:'+c['id'] in targets
+             for ref in (c['subjectId'],c['targetId']) if ref]
+    closure=set()
+    while pending:
+        ref=pending.pop()
+        if ref in closure or ref not in entities:continue
+        closure.add(ref)
+        if entities[ref]['parentId']:pending.append(entities[ref]['parentId'])
+    return {'entity:'+ref for ref in closure}
+
+
+def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False, identity=False):
     """Reopen disputed claims for native review without authoring replacements.
 
     This technical entry point has no human approval authority. Existing native
     responses remain immutable, while their current checks are explicitly pending
     until the new independent review arrives. Unaffected geometry is retained.
+    identity=True also reopens the claims' subject identities and their parents.
+    An identity question cannot be answered by rechecking claims alone: the
+    reviewer would never see the binding it is about, and the same question
+    would return unchanged.
     """
     row=db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',(identifier,)).fetchone()
     if not row or not row['revision_id']: raise ValueError('recheck_requires_interpretation')
@@ -1213,7 +1231,8 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     deps,_=check_status(db,row,graph,packet)
     coverage={'coverage:'+anchor for target in requested for anchor in claims[target]['evidence']
               if 'coverage:'+anchor in deps}
-    required=sorted(requested|coverage)
+    identities={t for t in claim_identity_targets(graph,requested) if t in deps} if identity else set()
+    required=sorted(requested|coverage|identities)
     for target in required:
         db.execute("""UPDATE interpretation_checks SET status='pending' WHERE interpretation_id=%s
             AND target=%s AND dependency_sha256=%s""",(identifier,target,deps[target]))

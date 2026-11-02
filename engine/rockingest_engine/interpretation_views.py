@@ -27,9 +27,12 @@ def page_status(db,version_id,page_ids=None):
     for unit in units:
         for page in unit['page_ids']:
             if page in grouped: grouped[page].append(unit)
+    # A comparison of already extracted readings is checking, not extraction.
+    # One with no proposal must not turn a read page back into an unread one.
+    def read_units(page):return [u for u in grouped[str(page['id'])] if not u['source_key'].startswith('reconcile:')]
     return [{'id':p['id'],'pending':sum(u['state']!='complete' for u in grouped[str(p['id'])]) or int(not grouped[str(p['id'])]),
-        'extracting':sum(not u['candidate_graph_blob'] or u['candidate_graph_blob']==empty_sha for u in grouped[str(p['id'])]) or int(not grouped[str(p['id'])]),
-        'extracted':bool(grouped[str(p['id'])]) and all(u['candidate_graph_blob'] and u['candidate_graph_blob']!=empty_sha for u in grouped[str(p['id'])]),
+        'extracting':sum(not u['candidate_graph_blob'] or u['candidate_graph_blob']==empty_sha for u in read_units(p)) or int(not read_units(p)),
+        'extracted':bool(read_units(p)) and all(u['candidate_graph_blob'] and u['candidate_graph_blob']!=empty_sha for u in read_units(p)),
         'repairing':sum(u['state'] in ('repairing','diagnosing') for u in grouped[str(p['id'])]),
         'verifying':sum(u['state']=='verifying' for u in grouped[str(p['id'])]),
         'issues':sum(u['errors'] for u in grouped[str(p['id'])]),

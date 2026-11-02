@@ -95,6 +95,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         activity=progress['activity']='Some source checks are blocked; other work may continue'
         progress['issues'].extend({'kind':'defect','stage':'verification','code':r['code'],
             'message':'Automatic processing limit reached; verification is incomplete' if r['code']=='interpretation_budget_exhausted'
+                else 'Automatic re-check changed nothing; this item will finish unverified and stay visible for review' if r['code']=='repeated_recovery_plan'
                 else r['code'].replace('_',' '),'count':r['n'],'retryAt':None} for r in blockers)
     if processing_details:
         from .processing import details
