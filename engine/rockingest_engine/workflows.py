@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 
 from dbos import DBOS
@@ -790,6 +791,13 @@ def attempt_unit(unit_id, attempt):
         code = str(getattr(error, 'code', getattr(error, 'error_code', str(error))))
         if not code or not code[0].isalpha() or len(code) > 100 or not all(c.isalnum() or c == '_' for c in code):
             code = 'processing_error'
+        # A worker that cannot open stored evidence will not recover by retrying,
+        # and the text of this error is not allowed through the check above.
+        if isinstance(error, PermissionError):
+            code = 'evidence_access_denied'
+        if code in ('processing_error', 'evidence_access_denied'):
+            logging.getLogger(__name__).warning('Unit %s (%s) attempt %s failed: %s',
+                                                unit_id, unit['kind'], attempt, type(error).__name__)
         delay = max(1, min(3600, int(getattr(error, 'retry_after', min(3600, 30 * 2 ** min(attempt, 7))))))
         with connect() as db:
             locked = lock_work_unit(db, unit_id)
