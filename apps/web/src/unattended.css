@@ -447,6 +447,9 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 @media(max-width:600px){.review-controls .review-version-link,.review-controls .background-review-status,.review-controls .guidebook-breadcrumb{display:none}}
 /* Main evidence is solid; passages that only support the fact are dashed outlines. */
 .source-fact-highlight.supporting{background:transparent;outline:1px dashed rgba(0,144,75,.75)}
+.source-fact-highlight.approximate{background:transparent;outline:2px dashed #00904b}
+.source-fact-approximate-label{position:absolute;left:-1px;bottom:calc(100% + 2px);padding:0 4px;font-size:11px;line-height:15px;white-space:nowrap;color:#fff;background:#00703a;border-radius:2px}
+.source-fact-approximate-label.inside{bottom:auto;top:1px}
 .evidence-pages-label{font-size:12px;color:var(--review-muted,#52636c);white-space:nowrap;flex-shrink:0;padding-inline:2px}
 .evidence-main-mark{opacity:.8}
 .fact-repeats{display:block;font-size:12px;margin-top:4px}

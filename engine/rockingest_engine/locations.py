@@ -417,8 +417,13 @@ def locate(citation, page, field=None, subject=None, value=None):
     two rows down, over "DRYING TIME 2 days", with its exact words on the page).
     """
     locator = citation.get('locator', {})
+    drawn = False
     if locator.get('evidenceKind') == 'visual':
         boxes = visual_boxes(citation, page, field, subject, value)
+        # A marked topo feature is a drawing by nature; anything else shown only
+        # by its region is the reviewer's rough pointer, and is labelled as such.
+        drawn = bool(boxes) and boxes == verified_regions(locator, page) and \
+            not (isinstance(value, dict) and value.get('type') == 'topo_feature')
     else:
         # A fact's own words, printed once, are more exact than the passage citing them
         # (a heading, or a whole paragraph). Short values stay within their passage.
@@ -428,6 +433,8 @@ def locate(citation, page, field=None, subject=None, value=None):
     result = {'pageId': str(page['id']), 'pageNumber': page['number'], 'boxes': boxes, 'order': [1, 0]}
     if boxes:
         result['order'] = [boxes[0]['y'], boxes[0]['x']]
+    if drawn:
+        result['approximate'] = True
     return result
 
 

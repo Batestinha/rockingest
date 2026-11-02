@@ -364,6 +364,15 @@ class VisualRegionTextTests(unittest.TestCase):
         self.assertGreater(locate(inside, page, 'access', value='A paraphrase')['boxes'][0]['height'], .2,
                            'a label inside its region does not stand in for the value')
 
+    def test_only_a_region_standing_in_for_a_fact_is_marked_approximate(self):
+        page = entry_page('WALKING TIME 3 minutes from the parking\nCLASSIC PROBLEMS Muro')
+        citation = {'pageId': 'page', 'sourceText': 'Captured image',
+                    'locator': {'evidenceKind': 'visual', 'imageSha256': 'a' * 64, 'region': {'x': .04, 'y': .09, 'width': .6, 'height': .25}}}
+        self.assertTrue(locate(citation, page, 'hazard', value='A paraphrase')['approximate'])
+        self.assertNotIn('approximate', locate(citation, page, 'access', value='3 minutes from the parking'))
+        self.assertNotIn('approximate', locate(citation, page, 'topo_feature', value={'type': 'topo_feature'}))
+        self.assertNotIn('approximate', locate({'sourceText': 'CLASSIC PROBLEMS'}, page))
+
     def test_a_printed_quote_is_never_replaced_by_a_feature_region(self):
         from rockingest_engine.interpretation_locations import focus_citation
         page = entry_page('LANDING Mostly good on the flat terraces\nDRYING TIME 2 days')
