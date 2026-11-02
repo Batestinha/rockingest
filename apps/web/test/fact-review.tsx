@@ -72,7 +72,10 @@ if(query.get('fixture')==='topo'){
   const printed=fact('trikini','access','3 minutes from the parking',[2],.4);
   printed.supportingCitations=[{...printed.citation,locator:{evidenceKind:'visual',featureGeometry:{type:'box',points:[{x:.1,y:.35},{x:.9,y:.5}]},region:{x:.1,y:.35,width:.8,height:.15}}}];
   printed.sourceLocations=[{pageId:id(2),pageNumber:2,boxes:[{x:.1,y:.35,width:.3,height:.03}],order:[.35,.1]}];
-  data.subjects[1]!.facts.push(topo,uncertain,printed);data.columns!.push({field:'topo_line',letter:'d'},{field:'height',letter:'e'},{field:'access',letter:'f'});
+  const drawn=fact('trikini','hazard','A paraphrased warning',[2],.6);
+  drawn.citation.locator={evidenceKind:'visual',region:{x:.1,y:.6,width:.5,height:.1}};
+  drawn.sourceLocations=[{pageId:id(2),pageNumber:2,boxes:[{x:.1,y:.6,width:.5,height:.1}],order:[.6,.1],approximate:true}];
+  data.subjects[1]!.facts.push(topo,uncertain,printed,drawn);data.columns!.push({field:'topo_line',letter:'d'},{field:'height',letter:'e'},{field:'access',letter:'f'},{field:'hazard',letter:'g'});
 }
 (window as unknown as {reviewFixture:FactWorkspace}).reviewFixture=data;
 ingestApi.sourceFacts=async()=>structuredClone(data);

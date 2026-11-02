@@ -17,6 +17,11 @@ try{
   await page.locator('.source-fact-highlight').first().waitFor();
   assert.equal(await markings.count(),0,'a highlighted text fact does not also outline its loose region box');
   assert.equal(await page.locator('.source-fact-highlight').count(),1);
+  assert.equal(await page.locator('.source-fact-highlight.approximate').count(),0,'words located exactly are never labelled approximate');
+  await page.getByRole('button',{name:'Show evidence for Hazard · Trikini',exact:true}).click();
+  await page.locator('.source-fact-highlight.approximate').waitFor();
+  assert.equal(await page.locator('.source-fact-approximate-label').innerText(),'Approximate area');
+  assert.equal(await page.locator('.source-fact-highlight.approximate').evaluate(e=>getComputedStyle(e).outlineStyle),'dashed');
   await page.getByRole('button',{name:'Show evidence for Topo line · Trikini',exact:true}).click();await markings.waitFor();
   assert.equal(await page.getByText('12 m',{exact:true}).count(),1);
   assert.equal(await page.getByText('15 m',{exact:true}).count(),1);

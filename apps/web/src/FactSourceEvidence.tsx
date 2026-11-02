@@ -66,9 +66,13 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const isMain=(location:typeof locations[number],index:number)=>!fact||(location.role?location.role==='main':index===0);
   const ownLocations=fact?.sourceLocations??[];
   const mainLocations=fact?ownLocations.filter(isMain):locations,supportLocations=fact?ownLocations.filter((location,index)=>!isMain(location,index)):[];
-  const unique=mergedEvidenceBoxes(mainLocations.flatMap(location=>location.boxes.map(box=>({...box,pageId:location.pageId}))));
+  const mainBoxes=(approximate:boolean)=>mergedEvidenceBoxes(mainLocations.filter(location=>Boolean(location.approximate)===approximate)
+    .flatMap(location=>location.boxes.map(box=>({...box,pageId:location.pageId}))));
   const overlaps=(a:{x:number;y:number;width:number;height:number;pageId:string},b:typeof a)=>a.pageId===b.pageId&&
     Math.min(a.x+a.width,b.x+b.width)>Math.max(a.x,b.x)&&Math.min(a.y+a.height,b.y+b.height)>Math.max(a.y,b.y);
+  // A drawn region never merges into, or sits over, words located exactly.
+  const exact=mainBoxes(false);
+  const unique=[...exact,...mainBoxes(true).filter(box=>!exact.some(main=>overlaps(main,box))).map(box=>({...box,approximate:true}))];
   const supporting=mergedEvidenceBoxes(supportLocations.flatMap(location=>location.boxes.map(box=>({...box,pageId:location.pageId}))))
     .filter(box=>!unique.some(main=>overlaps(main,box)));
   const mainPage=mainLocations.find(location=>location.boxes.length)?.pageId;
@@ -231,7 +235,9 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
           <div className="source-page-coordinate-plane" style={{width,height,transform:imageTransform(width,height,view.rotation),transformOrigin:'0 0'}}>
             <img src={page.imageUrl} width={width} height={height} alt={t('Captured source page {0}',workspace.pages.find(p=>p.id===page.id)?.reviewOrder??page.pageNumber)} draggable={false} onLoad={()=>{if(!view.initialized)focus();}}/>
             {supportBoxes.map((box,index)=><div key={`s${index}`} className="source-fact-highlight supporting" aria-hidden="true" style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}/>)}
-            {boxes.map((box,index)=><div key={index} className="source-fact-highlight" aria-hidden="true" style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}/>)}
+            {boxes.map((box,index)=>{const drawn='approximate' in box,first=drawn&&boxes.findIndex(item=>'approximate' in item)===index;
+              return <div key={index} className={`source-fact-highlight${drawn?' approximate':''}`} style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}>
+                {first?<span className={`source-fact-approximate-label${box.y<.03?' inside':''}`} style={{transform:`scale(${1/view.scale})`,transformOrigin:box.y<.03?'left top':'left bottom'}}>{t('Approximate area')}</span>:null}</div>;})}
             {featureGeometry.length?<svg aria-label={t('Linked topo markings')} role="img" viewBox="0 0 1000 1000" preserveAspectRatio="none"
               style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',overflow:'visible'}}>
               <title>{t('Linked topo markings')}</title>{featureGeometry.map((geometry,index)=>{

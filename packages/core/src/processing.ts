@@ -93,7 +93,7 @@ export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:Fa
   approval:FactApprovalSchema.nullable(),removed:z.boolean().default(false),verificationNote:z.string().nullable().default(null),
   sourceLocations:z.array(z.object({pageId:z.string().uuid(),pageNumber:z.number().int(),
     boxes:z.array(z.object({x:z.number(),y:z.number(),width:z.number(),height:z.number()}).strict()),
-    order:z.array(z.number()).max(4),role:z.enum(['main','support','context']).optional()}).strict()).optional(),
+    order:z.array(z.number()).max(4),role:z.enum(['main','support','context']).optional(),approximate:z.literal(true).optional()}).strict()).optional(),
   repairId:z.string().uuid().optional(),
   deliverySummary:z.object({revision:z.number().int().positive(),visibility:z.enum(['PRIVATE','MEMBERS','PUBLIC'])}).strict().optional(),
   delivery:z.object({schemaVersion:z.literal(2),revisionId:z.string().uuid(),revision:z.number().int().positive(),
