@@ -2,8 +2,7 @@ import {Button,Drawer,Dropdown,Empty,Typography} from 'antd';
 import {ZoomIn,ZoomOut,ScanLine,RotateCcw,RotateCw,Focus,Maximize,FileText,Ellipsis} from 'lucide-react';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
-import {TopoGeometrySchema} from '@topomare/rockingest-core';
-import {imageTransform,readableScale,rotatedBox,mergedEvidenceBoxes,evidenceQuote,type Box} from './factReviewPresentation.js';
+import {imageTransform,readableScale,rotatedBox,mergedEvidenceBoxes,markedGeometry,evidenceQuote,type Box} from './factReviewPresentation.js';
 import {sourceTextRanges} from './sourceText.js';
 import {t} from './i18n.js';
 
@@ -78,10 +77,7 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const groupKey=`${workspace.documentId}:${pageIds.join(',')}`;
   const [pageId,setPageId]=useState(()=>memory.pages.get(groupKey)??primaryPages[0]??pages[0]?.id);
   const page=pages.find(item=>item.id===pageId)??pages[0];
-  const featureGeometry=selectedFacts.flatMap(item=>[item.citation,...item.supportingCitations??[]])
-    .filter(citation=>citation.pageId===page?.id).flatMap(citation=>{
-      const result=TopoGeometrySchema.safeParse(citation.locator.featureGeometry);return result.success?[result.data]:[];
-    });
+  const featureGeometry=markedGeometry(selectedFacts,page?.id);
   const boxes=unique.filter(box=>box.pageId===page?.id),supportBoxes=supporting.filter(box=>box.pageId===page?.id),target=boxes[0]??supportBoxes[0];
   const passages=citedPassages(workspace,page?.id,subject,fact),activePassages=passages.filter(passage=>passage.active);
   const activeQuotes=activePassages.map(passage=>passage.text),textHasHighlight=Boolean(page?.text&&sourceTextRanges(page.text,activeQuotes).length);

@@ -69,7 +69,10 @@ if(query.get('fixture')==='topo'){
   const uncertain=fact('trikini','height','Conflicting source readings',[2],.3);
   uncertain.value={type:'source_alternatives',value:null,alternatives:[{value:'12 m',evidence:['a']},{value:'15 m',evidence:['b']}],explanation:'Two source editions give different heights.'};
   uncertain.uncertain=true;
-  data.subjects[1]!.facts.push(topo,uncertain);data.columns!.push({field:'topo_line',letter:'d'},{field:'height',letter:'e'});
+  const printed=fact('trikini','access','3 minutes from the parking',[2],.4);
+  printed.supportingCitations=[{...printed.citation,locator:{evidenceKind:'visual',featureGeometry:{type:'box',points:[{x:.1,y:.35},{x:.9,y:.5}]},region:{x:.1,y:.35,width:.8,height:.15}}}];
+  printed.sourceLocations=[{pageId:id(2),pageNumber:2,boxes:[{x:.1,y:.35,width:.3,height:.03}],order:[.35,.1]}];
+  data.subjects[1]!.facts.push(topo,uncertain,printed);data.columns!.push({field:'topo_line',letter:'d'},{field:'height',letter:'e'},{field:'access',letter:'f'});
 }
 (window as unknown as {reviewFixture:FactWorkspace}).reviewFixture=data;
 ingestApi.sourceFacts=async()=>structuredClone(data);
