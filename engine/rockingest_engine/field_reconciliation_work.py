@@ -92,15 +92,14 @@ def perform(unit,settings):
             result=provider.invoke(request['task'],request['prompt'],schema,str(unit['id']),
                 unit['attempt'],settings,image_blobs=request['images'],quality_first=True,structured_input=payload)
         value=result['output'];jsonschema.validate(value,schema)
-        graph=None
+        graph=None;ignored=[]
         if review:
             if value['inputDigest']!=comparison['input_sha256'] or value['proposalDigest']!=digest(payload['proposal']):
                 raise ValueError('reconciliation_review_input_mismatch')
-            targets=[c['target'] for c in value['checks']]
-            if len(set(targets))!=len(targets) or not set(targets)<=set(data['targets']):
-                raise ValueError('reconciliation_review_scope_escape')
+            value,ignored=contract.scoped_review(value,data['targets'])
         else:graph=contract.checked_proposal_graph(value,packet)
-        return {'fieldReconciliation':True,'value':value,'graph':graph,'review':review,'provider':result['provider']}
+        return {'fieldReconciliation':True,'value':value,'graph':graph,'review':review,'provider':result['provider'],
+                'ignoredChecks':ignored}
     except contract.GraphInvalid as error:
         # Content defects need a correction with the validator's findings; a
         # structure-only format repair must preserve them and cannot help.
@@ -214,7 +213,7 @@ def commit(db,unit,result):
         'checked':len(value['checks']),'complete':not remaining and proposal_value['outcome'] not in
         ('identity_review','evidence_required'),'progress':{'advanced':bool(advanced),
         'newlyVerified':len(advanced),'regressions':sum(v=='accepted' and current.get(t)!='accepted' for t,v in before.items()),
-        'resolved':0},'protocol':contract.PROTOCOL})
+        'resolved':0},'protocol':contract.PROTOCOL,'ignoredChecks':result.get('ignoredChecks',[])})
     if remaining:
         if rejected:
             contract.queue(db,row,'repair_interpretation',packet,findings=rejected,cycle=str(unit['id']))
@@ -242,12 +241,20 @@ def commit(db,unit,result):
     if value['outcome']=='identity_review':
         from .interpretation import request_claim_recheck
         from .completion_policy import admit_recovery
-        plan=[{'targets':[s['target']],'evidence':[s['readingId']]} for s in comparison['input_snapshot']]
-        if not admit_recovery(db,row,unit,packet,plan):return
+        from .interpretation_budget import spent_root
         grouped={}
         for saved in comparison['input_snapshot']:
             grouped.setdefault(saved['interpretationId'],set()).add(saved['target'])
+        spent={identifier for identifier in grouped if spent_root(db.execute(
+            'SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone())}
+        # A spent source cannot review anything; with no source left to ask,
+        # settle now rather than wait on work that cannot run.
+        if spent==set(grouped):
+            block(db,row,unit,'reconciliation_sources_spent',{'sources':sorted(spent)});return
+        plan=[{'targets':[s['target']],'evidence':[s['readingId']]} for s in comparison['input_snapshot']]
+        if not admit_recovery(db,row,unit,packet,plan):return
         for identifier,targets in sorted(grouped.items()):
+            if identifier in spent:continue
             request_claim_recheck(db,identifier,sorted(targets),
                 'Independently checked source comparison requires identity review: '+value['reason'],
                 str(row['id'])+':'+str(comparison['generation']),technical=True,identity=True)

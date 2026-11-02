@@ -194,6 +194,40 @@ def reopen_settled(db, version_id, reasons):
     return reopened
 
 
+def rerun_unresolved_comparisons(db, version_id):
+    """Run unresolved comparisons once more after a fix changes what they can do.
+
+    Only comparisons: source roots keep their settlement and spent allowance.
+    Each gets a fresh call allowance and forgets its recovery plans, because the
+    plan guard compares across generations and would refuse the repeat before
+    the changed behaviour could run. The inputs are withheld as preparation does
+    and return through the usual settlement if this attempt also fails.
+    """
+    from .db import audit
+    from .interpretation_publish import protected_sql
+    db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
+    rows = db.execute("""SELECT i.id,i.settled_reason,r.input_fact_ids FROM interpretation_units i
+        JOIN interpretation_reconciliations r ON r.interpretation_id=i.id
+        WHERE i.version_id=%s AND i.state='complete' AND r.status='unresolved'
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL)
+        ORDER BY i.ordinal FOR UPDATE OF i""", (version_id,)).fetchall()
+    for row in rows:
+        forgotten = db.execute('DELETE FROM interpretation_recovery_plans WHERE interpretation_id=%s RETURNING work_id',
+                               (row['id'],)).fetchall()
+        db.execute("""UPDATE interpretation_reconciliations SET status='pending',active_proposal_id=NULL,
+            generation=generation+1 WHERE interpretation_id=%s""", (row['id'],))
+        db.execute("""UPDATE interpretation_units SET state='pending',revision_id=NULL,completed_at=NULL,
+            technical_blocker=NULL,blocked_at=NULL,settled_reason=NULL,budget_from=now() WHERE id=%s""", (row['id'],))
+        db.execute(f'UPDATE facts f SET ready=false WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})',
+                   (list(row['input_fact_ids']),))
+        audit(db, None, 'interpretation.settlement_reopened', row['id'],
+              {'reason': row['settled_reason'], 'comparison': True, 'rerun': True, 'forgottenPlans': len(forgotten)})
+    if rows:
+        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
+        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+    return [str(row['id']) for row in rows]
+
+
 # Work settled because no route could take it; reopened when routing changes.
 ROUTE_SETTLEMENTS = ('agent_model_unavailable', 'agent_reasoning_effort_invalid', 'provider_routes_unavailable')
 
