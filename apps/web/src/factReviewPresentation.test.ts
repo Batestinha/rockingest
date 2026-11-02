@@ -1,7 +1,21 @@
 import {describe,it,expect} from 'vitest';
-import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,pageInterpretationMessage,valueText,evidenceQuote} from './factReviewPresentation.js';
+import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,markedGeometry,pageInterpretationMessage,valueText,evidenceQuote} from './factReviewPresentation.js';
 import type {FactWorkspace,SourceFactSubject,ReviewFact} from '@topomare/rockingest-core';
 describe('review presentation',()=>{
+  it('does not draw a loose region box around a text fact it already highlights',()=>{
+    const box={type:'box',points:[{x:.26,y:.2},{x:.92,y:.24}]},line={type:'polyline',points:[{x:.3,y:.8},{x:.4,y:.2}]};
+    const citation=(featureGeometry:unknown,pageId='p1')=>({pageId,locator:{evidenceKind:'visual',featureGeometry}});
+    const located=[{pageId:'p1',pageNumber:1,boxes:[{x:.3,y:.2,width:.1,height:.01}],order:[.2,.3]}];
+    const fact=(value:unknown,cite:unknown,support:unknown[],sourceLocations:unknown[]=located)=>
+      ({value,citation:cite,supportingCitations:support,sourceLocations}) as unknown as ReviewFact;
+    expect(markedGeometry([fact('3 minutes from the parking',{pageId:'p1',locator:{}},[citation(box)])],'p1')).toEqual([]);
+    expect(markedGeometry([fact('Walk',citation(box),[])],'p1')).toEqual([]);
+    expect(markedGeometry([fact('Walk',citation(line),[])],'p1')).toEqual([line]);
+    expect(markedGeometry([fact({type:'topo_feature'},citation(box),[])],'p1')).toEqual([box]);
+    expect(markedGeometry([fact('Walk',citation(box),[],[])],'p1')).toEqual([box]);
+    expect(markedGeometry([fact('Walk',citation(box,'p2'),[])],'p2')).toEqual([box]);
+    expect(markedGeometry([fact('Walk',citation(box,'p2'),[])],'p1')).toEqual([]);
+  });
   it('keeps a printed summary grade in its climb link',()=>{
     expect(valueText({subjectKey:'climb',name:'Flight Simulator',summary:'Fight Simulator — 6b+'})).toBe('Fight Simulator — 6b+');
     expect(valueText({subjectKey:'climb',name:'Flight Simulator'})).toBe('Flight Simulator');

@@ -1,4 +1,4 @@
-import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
+import {TopoGeometrySchema,type FactWorkspace,type ReviewFact,type SourceFactSubject} from '@topomare/rockingest-core';
 
 export function pageInterpretationMessage(pages:FactWorkspace['pages']):string|undefined {
   const states=pages.map(page=>page.interpretation?.state);
@@ -64,6 +64,23 @@ export function mergedEvidenceBoxes(boxes:(Box&{pageId:string})[]):(Box&{pageId:
     result.push(merged);
   }
   return result;
+}
+/**
+ * Printed markings to draw over a page for these facts. A box geometry on a text fact
+ * only repeats its verified region, which is often looser than the words: Baía's
+ * "3 minutes from the parking" cites a "WALKING TIME" box that also covers two lines of
+ * classic problems. Once such a fact has a highlight here, that highlight is the evidence.
+ * Lines, points, polygons and the boxes of real topo features are markings in themselves.
+ */
+export function markedGeometry(facts:ReviewFact[],pageId:string|undefined) {
+  return facts.flatMap(item=>{
+    const value=item.value as {type?:unknown}|null;
+    const printed=value?.type!=='topo_feature'&&Boolean(item.sourceLocations?.some(location=>location.pageId===pageId&&location.boxes.length));
+    return [item.citation,...item.supportingCitations??[]].filter(citation=>citation.pageId===pageId).flatMap(citation=>{
+      const result=TopoGeometrySchema.safeParse(citation.locator.featureGeometry);
+      return result.success&&!(printed&&result.data.type==='box')?[result.data]:[];
+    });
+  });
 }
 export function rotatedBox(box:Box,rotation:number):Box {
   switch(rotation){
