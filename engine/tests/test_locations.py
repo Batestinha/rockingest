@@ -352,8 +352,40 @@ class VisualRegionTextTests(unittest.TestCase):
         self.assertGreater(locate(citation, page, 'description', value='A paraphrase')['boxes'][0]['height'], .2,
                            'a value not printed in the region keeps the whole region')
         elsewhere = {**citation, 'locator': {**citation['locator'], 'region': {'x': .1, 'y': .25, 'width': .6, 'height': .1}}}
-        self.assertGreater(locate(elsewhere, page, 'access', value='3 minutes from the parking')['boxes'][0]['y'], .2,
-                           'the same words outside the region are never used')
+        self.assertLess(locate(elsewhere, page, 'access', value='3 minutes from the parking')['boxes'][0]['y'], .15,
+                        'words printed once on the page beat a region drawn in the wrong place')
+        self.assertGreater(locate({**elsewhere, 'sourceText': 'Captured image'}, page, 'access', value='V')['boxes'][0]['y'], .2,
+                           'one or two letters elsewhere never replace a region')
+        label = {**elsewhere, 'sourceText': 'WALKING TIME'}
+        self.assertLess(locate(label, page, 'access', value='A paraphrase')['boxes'][0]['y'], .15,
+                        'a printed label outside its region shows the region is misplaced')
+        inside = {**citation, 'sourceText': 'WALKING TIME',
+                  'locator': {**citation['locator'], 'region': {**loose, 'x': .04, 'width': .7}}}
+        self.assertGreater(locate(inside, page, 'access', value='A paraphrase')['boxes'][0]['height'], .2,
+                           'a label inside its region does not stand in for the value')
+
+    def test_a_printed_quote_is_never_replaced_by_a_feature_region(self):
+        from rockingest_engine.interpretation_locations import focus_citation
+        page = entry_page('LANDING Mostly good on the flat terraces\nDRYING TIME 2 days')
+        context = {'anchors': {'text': {'id': 'text', 'kind': 'text', 'pageId': 'page', 'sourceSha256': 'b' * 64},
+                               'image': {'id': 'image', 'kind': 'image', 'pageId': 'page', 'imageSha256': 'a' * 64}},
+                   'feature': {'anchorId': 'image', 'geometry': {'type': 'box', 'points': [{'x': .1, 'y': .24}, {'x': .9, 'y': .34}]}}}
+        citation = {'pageId': 'page', 'sourceText': 'Mostly good on the flat terraces',
+                    'locator': {'anchorId': 'text', 'sourceSha256': 'b' * 64}}
+        boxes = locate(focus_citation(citation, context), page, 'hazard', value='A paraphrase')['boxes']
+        self.assertEqual(len(boxes), 1)
+        self.assertLess(boxes[0]['y'] + boxes[0]['height'], .2)
+        scattered = entry_page('Boulder P heading\nphoto\nphoto\nphoto\nphoto\nphoto\nphoto\nDRAFT footer')
+        quote = focus_citation({**citation, 'sourceText': 'Boulder P heading\nphoto\nphoto\nphoto\nphoto\nphoto\nphoto\nDRAFT footer'}, context)
+        self.assertAlmostEqual(locate(quote, scattered)['boxes'][0]['y'], .24, delta=.01,
+                               msg='a quote scattered down the page is not a passage: the region stays')
+        repeated = entry_page('Type Boulder\nSub Sector Boulder Cabo\nSpot Other')
+        self.assertLess(locate(focus_citation({**citation, 'sourceText': 'Spot Other'}, context), repeated, 'source_type', 'Boulder Cabo', 'Boulder')['boxes'][0]['y'], .4)
+        self.assertEqual(locations.sole_printing(repeated, 'Boulder'), [], 'repeated words are never chosen by proximity')
+        self.assertEqual(locations.sole_printing(entry_page('1 # Name'), '1 #'), [], 'an entry number identifies nothing')
+        heading = {**citation, 'sourceText': 'LANDING'}
+        boxes = locate(heading, page, 'hazard', value='Mostly good on the flat terraces')['boxes']
+        self.assertGreater(boxes[0]['x'], .1, 'a text fact shows its own printed words, not the heading citing them')
 
 
 class CatalogueRowHighlightTests(unittest.TestCase):

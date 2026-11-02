@@ -156,7 +156,7 @@ def focus_citation(citation, context):
     feature = context['feature']
     image = context['anchors'].get(feature['anchorId']) if feature else None
     if image and image['pageId'] == citation['pageId'] == anchor['pageId'] and image.get('imageSha256'):
-        focused.update(evidenceKind='visual', imageSha256=image['imageSha256'],
+        focused.update(evidenceKind='visual', printedQuote=True, imageSha256=image['imageSha256'],
                        region=k.geometry_bounds(feature['geometry']))
         if len(context.get('features', [])) > 1:
             focused['regions'] = [k.geometry_bounds(f['geometry']) for f in context['features']]
