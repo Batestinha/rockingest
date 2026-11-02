@@ -11,11 +11,14 @@ from psycopg.types.json import Jsonb
 
 from . import blobs, knowledge as k, interpretation_evidence as evidence
 from .db import add_unit, audit, canonical, digest, stable_id
-from .semantics import obj, STRING
+from .semantics import normalize, obj, STRING
 
 PROTOCOL = 'native-field-reconciliation-v1'
 # A comparison re-runs after its inputs changed at most this many times.
 MAX_GENERATIONS = 2
+# A subject's field gets at most this many comparisons across all its input sets.
+# Each new input set restarts MAX_GENERATIONS, so this is what bounds the field.
+MAX_SUBJECT_COMPARISONS = 20
 OUTCOMES = ['equivalent','qualified','corrected','conflict','identity_review','evidence_required']
 READING = obj({'id':STRING, 'disposition':{'type':'string','enum':[
     'retained','replaced','unsupported','identity_review','needs_evidence']},
@@ -80,8 +83,103 @@ def reading(db,item,cache):
     return {'id':identity,'value':item['value'],**content},snapshot,packet
 
 
+def stated_value(value):
+    """What a reading states, leaving out the model's explanation of it.
+
+    Publication stores a qualified value with the model's own prose. Two readings
+    of the same printed value are worded differently, so comparing the prose asked
+    a model to compare them (Cabo 2026-11-02: 94 of 324 compared pairs). Both
+    readings stay live; this only decides whether they need a comparison.
+    """
+    if isinstance(value,dict) and value.get('type')=='source_alternatives':
+        return ('source_alternatives',normalize(str(value.get('value'))).casefold(),
+                tuple(sorted(normalize(str(item.get('value'))).casefold() for item in value.get('alternatives') or [])))
+    return normalize(str(value)).casefold()
+
+
 def signature(readings):
     return digest(sorted({r['id'] for r in readings}))
+
+
+def coverage_key(db,saved,subject,field,cache):
+    """What a comparison decided about one reading: its source, value, qualifiers and evidence.
+
+    A reading's ID also hashes claim and entity IDs, which change whenever its
+    source is revised. Those revisions say nothing new about this field, so they
+    must not ask for another comparison. Returns None when the provenance cannot
+    be read, which leaves the reading to be compared.
+    """
+    def load(kind,key,read):
+        if (kind,key) not in cache:cache[(kind,key)]=read()
+        return cache[(kind,key)]
+    fact=db.execute('SELECT value FROM facts WHERE id=%s',(saved['factId'],)).fetchone()
+    source=load('source',saved['interpretationId'],lambda:db.execute(
+        'SELECT source_key FROM interpretation_units WHERE id=%s',(saved['interpretationId'],)).fetchone())
+    graph=load('graph',saved['revisionId'],lambda:(lambda revision:json.loads(blobs.read(revision['graph_blob'])) if revision else None)(
+        db.execute('SELECT graph_blob FROM interpretation_revisions WHERE id=%s',(saved['revisionId'],)).fetchone()))
+    if not fact or not source or not graph:return None
+    claim=next((c for c in graph['claims'] if 'claim:'+c['id']==saved['target']),None)
+    anchors=load('anchors',saved['evidenceBlob'],lambda:{a['id']:a for a in json.loads(blobs.read(saved['evidenceBlob']))['anchors']})
+    if not claim or any(ref not in anchors for ref in claim['evidence']):return None
+    return digest({'sourceKey':source['source_key'],'subjectKey':subject,'field':field,'value':fact['value'],
+                   'uncertain':claim['uncertain'],'alternatives':claim['alternatives'],'note':claim['note'],
+                   'evidence':sorted(digest(anchors[ref]) for ref in claim['evidence'])})
+
+
+def lineage(db,comparison_id,subject,field,cache):
+    """Every reading a comparison has accounted for, through the earlier comparisons it read."""
+    keys=set();ancestors=set();seen={comparison_id};queue=[comparison_id]
+    while queue:
+        row=db.execute('SELECT input_snapshot FROM interpretation_reconciliations WHERE interpretation_id=%s',
+                       (queue.pop(),)).fetchone()
+        for saved in row['input_snapshot'] if row else []:
+            key=coverage_key(db,saved,subject,field,cache)
+            if key:keys.add(key)
+            earlier=saved['interpretationId']
+            if earlier in seen:continue
+            seen.add(earlier)
+            if db.execute('SELECT 1 FROM interpretation_reconciliations WHERE interpretation_id=%s',(earlier,)).fetchone():
+                ancestors.add(earlier);queue.append(earlier)
+    return keys,ancestors
+
+
+def uncompared(db,subject,field,items,cache):
+    """Split live readings by whether a resolved comparison has already decided them.
+
+    Republishing a source restores every reading it published, including ones
+    a comparison already replaced. Feeding those back with that comparison's own
+    output made a new input set each time, and the model re-decided unchanged
+    values (Cabo 2026-11-02: one date compared 16 times, always equivalent).
+
+    Returns the readings that still need comparing, the ones already decided, and
+    the newest comparison still standing.
+    """
+    owners=[row for row in db.execute('''SELECT interpretation_id::text AS id,created_at FROM interpretation_reconciliations
+        WHERE interpretation_id=ANY(%s::uuid[]) AND status='resolved' ORDER BY created_at DESC,interpretation_id''',
+        (sorted({str(item['interpretation_id']) for item in items}),)).fetchall()]
+    if not owners:return items,[],None
+    keys=set();ancestors=set()
+    for owner in owners:
+        if owner['id'] in ancestors:continue
+        found,earlier=lineage(db,owner['id'],subject,field,cache)
+        keys|=found;ancestors|=earlier
+    standing={owner['id'] for owner in owners}-ancestors
+    remaining=[];decided=[]
+    for item in items:
+        identifier=str(item['interpretation_id'])
+        if identifier in standing:remaining.append(item);continue
+        known=identifier in ancestors or coverage_key(db,{'factId':str(item['id']),'interpretationId':identifier,
+            'revisionId':str(item['publication_revision_id']),'target':item['target'],
+            'evidenceBlob':evidence_blob(db,identifier,cache)},subject,field,cache) in keys
+        (decided if known else remaining).append(item)
+    return remaining,decided,owners[0]['id']
+
+
+def evidence_blob(db,identifier,cache):
+    if ('blob',identifier) not in cache:
+        cache[('blob',identifier)]=db.execute('SELECT evidence_blob FROM interpretation_units WHERE id=%s',
+                                              (identifier,)).fetchone()['evidence_blob']
+    return cache[('blob',identifier)]
 
 
 def packet_for(db,version_id,subject,field,records):
@@ -127,8 +225,21 @@ def prepare(db,version_id):
     from .interpretation_reconcile import candidates
     from .interpretation_publish import protected_sql
     db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE',(version_id,))
-    created=False;cache={}
+    created=False;cache={};coverage={}
     for subject,field,items in candidates(db,version_id):
+        items,decided,standing=uncompared(db,subject,field,items,coverage)
+        if decided:
+            # The standing comparison already accounts for these. Withdraw them again
+            # without another model call; protected facts are never touched.
+            withdrawn=db.execute(f'''UPDATE facts f SET superseded=true,ready=false WHERE id=ANY(%s::uuid[])
+                AND NOT f.superseded AND NOT ({protected_sql()}) RETURNING id''',
+                ([str(item['id']) for item in decided],)).fetchall()
+            if withdrawn:
+                audit(db,None,'interpretation.reconciliation_reused',standing,
+                      {'subjectKey':subject,'field':field,'withdrawnReadings':len(withdrawn),
+                       'modelCallsMade':0,'humanApprovalCreated':False})
+        if len({stated_value(item['value']) for item in items})<2:continue
+        if standing and {str(item['interpretation_id']) for item in items}=={standing}:continue
         records=[reading(db,item,cache) for item in items]
         readings=list({r[0]['id']:r[0] for r in records}.values());readings.sort(key=lambda r:r['id'])
         sha=signature(readings)
@@ -166,6 +277,9 @@ def prepare(db,version_id):
             continue
         packet=packet_for(db,version_id,subject,field,records)
         source_key='reconcile:'+sha;identifier=stable_id(version_id,PROTOCOL,sha)
+        spent=db.execute('''SELECT count(*) AS n FROM interpretation_reconciliations WHERE version_id=%s AND protocol=%s
+            AND subject_key=%s AND field=%s AND interpretation_id<>%s''',
+            (version_id,PROTOCOL,subject,field,identifier)).fetchone()['n']>=MAX_SUBJECT_COMPARISONS
         page_ids=evidence.placements(db,version_id,packet['anchors'])
         db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
             SELECT %s,%s,%s,%s,%s,coalesce(max(ordinal),0)+1 FROM interpretation_units WHERE version_id=%s
@@ -182,6 +296,17 @@ def prepare(db,version_id):
                 input_snapshot=excluded.input_snapshot,status='pending',active_proposal_id=NULL,
                 generation=interpretation_reconciliations.generation+1''',
             (identifier,version_id,subject,field,sha,Jsonb(ids),PROTOCOL,Jsonb([r[1] for r in records])))
+        if spent:
+            # Recorded so this input set is not considered again. No work is queued,
+            # and the readings stay in review as they are.
+            db.execute("UPDATE interpretation_reconciliations SET status='unresolved' WHERE interpretation_id=%s",(identifier,))
+            db.execute("""UPDATE interpretation_units SET state='complete',completed_at=now(),technical_blocker=NULL,
+                blocked_at=NULL WHERE id=%s""",(identifier,))
+            db.execute("UPDATE interpretation_units SET settled_reason='reconciliation_subject_exhausted' WHERE id=%s",(identifier,))
+            audit(db,None,'interpretation.reconciliation_unresolved',identifier,
+                  {'reason':'reconciliation_subject_exhausted','limit':MAX_SUBJECT_COMPARISONS,
+                   'acceptedCoverage':False,'humanInputRequired':False})
+            continue
         db.execute(f'UPDATE facts f SET ready=false WHERE id=ANY(%s::uuid[]) AND NOT ({protected_sql()})',(ids,))
         created=True
     return created

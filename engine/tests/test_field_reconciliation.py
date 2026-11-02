@@ -374,6 +374,151 @@ class FieldReconciliationTests(unittest.TestCase):
             else:value['claims'][0]['uncertain']=False
             with self.subTest(change=change),self.assertRaises(ValueError):contract.proposal_graph(value,packet)
 
+    def resolved_comparison(self,protected=False):
+        row,packet=self.comparison(protected=protected)
+        self.execute(self.next_work(str(row['id']))['id'],self.proposal(packet))
+        work=self.next_work(str(row['id']));self.execute(work['id'],self.review(work))
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+        self.assertEqual(comparison['status'],'resolved')
+        return row,comparison
+
+    def republish_sources(self,db,comparison):
+        from rockingest_engine.interpretation_publish import reconcile
+        for identifier in sorted({s['interpretationId'] for s in comparison['input_snapshot']}):
+            reconcile(db,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone(),force=True)
+
+    def comparisons(self,db,version):
+        return db.execute('SELECT count(*) n FROM interpretation_reconciliations WHERE version_id=%s',(version,)).fetchone()['n']
+
+    def live(self,db,version):
+        return db.execute("""SELECT id,value FROM facts WHERE version_id=%s AND field='grade' AND ready
+            AND NOT superseded AND NOT removed ORDER BY id""",(version,)).fetchall()
+
+    def test_republished_readings_reuse_the_checked_comparison_without_a_model_call(self):
+        row,comparison=self.resolved_comparison();version=row['version_id']
+        with connect() as db:
+            before=self.live(db,version)
+            self.republish_sources(db,comparison)
+            self.assertGreater(len(self.live(db,version)),len(before))
+            self.assertFalse(contract.prepare(db,version))
+            self.assertEqual(self.comparisons(db,version),1)
+            self.assertEqual(self.live(db,version),before)
+            count="SELECT count(*) n FROM audit WHERE resource_id=%s AND action='interpretation.reconciliation_reused'"
+            self.assertEqual(db.execute(count,(row['id'],)).fetchone()['n'],1)
+            # A second pass has nothing left to do and records nothing.
+            self.assertFalse(contract.prepare(db,version))
+            self.assertEqual(db.execute(count,(row['id'],)).fetchone()['n'],1)
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL",(version,)).fetchone())
+
+    def revise_source(self,db,comparison,target,change,value):
+        """A source revision republishes the compared claim as a new fact."""
+        saved=comparison['input_snapshot'][0]
+        revision=db.execute('SELECT * FROM interpretation_revisions WHERE id=%s',(saved['revisionId'],)).fetchone()
+        graph=json.loads(blobs.read(revision['graph_blob']))
+        change(next(c for c in graph['claims'] if 'claim:'+c['id']==saved['target']),graph)
+        identifier=uid();fact=uid()
+        work=add_unit(db,comparison['version_id'],'review_interpretation','revision-fixture:'+identifier,{})
+        db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(work,))
+        db.execute("""INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)
+            VALUES(%s,%s,%s,%s,%s,'[]')""",(identifier,saved['interpretationId'],saved['revisionId'],work,blobs.put(canonical(graph))))
+        cols=[c['column_name'] for c in db.execute("SELECT column_name FROM information_schema.columns WHERE table_name='facts' ORDER BY ordinal_position").fetchall()]
+        values={'id':fact,'unit_id':work,'ready':True,'superseded':False,'value':Jsonb(value)}
+        db.execute('INSERT INTO facts('+','.join(cols)+') SELECT '+','.join('%s' if c in values else c for c in cols)+' FROM facts WHERE id=%s',
+                   (*[values[c] for c in cols if c in values],saved['factId']))
+        db.execute("""INSERT INTO interpretation_publications(interpretation_id,target,dependency_sha256,fact_id,revision_id)
+            VALUES(%s,%s,'changed',%s,%s)""",(saved['interpretationId'],target,fact,identifier))
+        return fact
+
+    def test_a_source_revision_with_the_same_value_needs_no_new_comparison(self):
+        row,comparison=self.resolved_comparison();version=row['version_id']
+        saved=comparison['input_snapshot'][0]
+        def rename(claim,graph):
+            for item in graph['coverage']:
+                item['claimIds']=['renamed-claim' if ref==claim['id'] else ref for ref in item['claimIds']]
+            claim['id']='renamed-claim'
+        with connect() as db:
+            before=self.live(db,version)
+            value=db.execute('SELECT value FROM facts WHERE id=%s',(saved['factId'],)).fetchone()['value']
+            fact=self.revise_source(db,comparison,'claim:renamed-claim',rename,value)
+            self.assertFalse(contract.prepare(db,version))
+            self.assertEqual(self.comparisons(db,version),1)
+            self.assertEqual(self.live(db,version),before)
+            self.assertTrue(db.execute('SELECT superseded FROM facts WHERE id=%s',(fact,)).fetchone()['superseded'])
+
+    def new_reading(self,db,comparison,value):
+        """A source publishes a value no comparison has seen, on a revision of its own."""
+        def change(claim,graph):claim['value']=value
+        return self.revise_source(db,comparison,comparison['input_snapshot'][0]['target'],change,value)
+
+    def test_a_new_value_is_compared_against_the_standing_result_only(self):
+        row,comparison=self.resolved_comparison();version=row['version_id']
+        with connect() as db:
+            standing=[str(f['id']) for f in self.live(db,version)]
+            self.republish_sources(db,comparison)
+            fact=self.new_reading(db,comparison,'7a')
+            self.assertTrue(contract.prepare(db,version))
+            self.assertEqual(self.comparisons(db,version),2)
+            latest=db.execute("""SELECT * FROM interpretation_reconciliations WHERE version_id=%s AND status='pending'""",(version,)).fetchone()
+            self.assertEqual(sorted(latest['input_fact_ids']),sorted([*standing,fact]))
+
+    def test_a_subject_field_stops_comparing_at_its_limit_and_settles(self):
+        row,comparison=self.resolved_comparison();version=row['version_id']
+        with connect() as db:
+            before=self.live(db,version)
+            self.republish_sources(db,comparison)
+            fact=self.new_reading(db,comparison,'7a')
+            with patch.object(contract,'MAX_SUBJECT_COMPARISONS',1):
+                self.assertFalse(contract.prepare(db,version))
+                self.assertFalse(contract.prepare(db,version))
+            self.assertEqual(self.comparisons(db,version),2)
+            latest=db.execute("""SELECT r.status,i.state,i.settled_reason FROM interpretation_reconciliations r
+                JOIN interpretation_units i ON i.id=r.interpretation_id WHERE r.version_id=%s AND r.interpretation_id<>%s""",(version,row['id'])).fetchone()
+            self.assertEqual(latest,{'status':'unresolved','state':'complete','settled_reason':'reconciliation_subject_exhausted'})
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL",(version,)).fetchone())
+            # Readings stay in review, and the run can finish.
+            self.assertEqual(sorted(str(f['id']) for f in self.live(db,version)),sorted([*(str(f['id']) for f in before),fact]))
+
+    def test_stated_value_ignores_explanations_but_not_what_is_stated(self):
+        def qualified(value,explanation,*alternatives):
+            return {'type':'source_alternatives','value':value,'explanation':explanation,
+                    'alternatives':[{'value':item,'evidence':['t'+explanation]} for item in alternatives]}
+        same=contract.stated_value
+        self.assertEqual(same(qualified(None,'Impresso: Proj.')),same(qualified(None,'A fonte imprime «Proj.»')))
+        self.assertEqual(same(qualified('IV?','one','IV','V')),same(qualified('IV?','two','V','IV')))
+        self.assertNotEqual(same(qualified('IV?','same')),same(qualified('IV','same')))
+        self.assertNotEqual(same(qualified(None,'same','IV')),same(qualified(None,'same','V')))
+        # A plain value and a qualified one stay different: the qualifier may matter.
+        self.assertNotEqual(same('IV'),same(qualified('IV','same')))
+        self.assertEqual(same('6a +'),same('6a +'))
+
+    def test_differently_explained_readings_of_one_value_need_no_comparison(self):
+        row,comparison=self.resolved_comparison();version=row['version_id']
+        with connect() as db:
+            standing=self.live(db,version);self.assertEqual(len(standing),1)
+            value=dict(standing[0]['value']);self.assertEqual(value['type'],'source_alternatives')
+            fact=self.new_reading(db,comparison,{**value,'explanation':'The same value, worded differently.'})
+            self.assertFalse(contract.prepare(db,version))
+            self.assertEqual(self.comparisons(db,version),1)
+            # Neither reading is withdrawn: nothing compared them.
+            self.assertEqual({str(f['id']) for f in self.live(db,version)},{str(standing[0]['id']),fact})
+            different=self.new_reading(db,comparison,{**value,'value':'7a'})
+            self.assertTrue(contract.prepare(db,version))
+            self.assertEqual(self.comparisons(db,version),2)
+            self.assertIn(different,db.execute("""SELECT input_fact_ids FROM interpretation_reconciliations
+                WHERE version_id=%s AND status='pending'""",(version,)).fetchone()['input_fact_ids'])
+
+    def test_reuse_never_withdraws_a_protected_reading(self):
+        row,comparison=self.resolved_comparison(protected=True);version=row['version_id']
+        with connect() as db:
+            protected=db.execute("""SELECT f.id FROM facts f JOIN decisions d ON d.fact_id=f.id WHERE f.version_id=%s""",(version,)).fetchone()['id']
+            self.republish_sources(db,comparison)
+            self.assertFalse(contract.prepare(db,version))
+            self.assertFalse(contract.prepare(db,version))
+            self.assertEqual(self.comparisons(db,version),1)
+            state=db.execute('SELECT ready,superseded FROM facts WHERE id=%s',(protected,)).fetchone()
+            self.assertEqual(state,{'ready':True,'superseded':False})
+
     def test_stale_input_cannot_supersede_a_new_source_revision(self):
         row,packet=self.comparison()
         self.execute(self.next_work(str(row['id']))['id'],self.proposal(packet))
