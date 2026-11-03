@@ -1,9 +1,15 @@
 """Account availability from durable failures and provider-reported resets."""
 import math
 import time
+import uuid
 
-from climbing_ingest_worker.agent_catalog import openai_subscription_rate_limits
+from climbing_ingest_worker.agent_catalog import openai_redeem_usage_reset, openai_subscription_rate_limits
 from psycopg.types.json import Jsonb
+
+from .db import audit, connect
+
+# A banked reset is scarce: not worth spending when the allowance returns soon anyway.
+MINIMUM_RESET_WAIT = 1800
 
 
 def available_accounts(accounts, preferences, states):
@@ -48,16 +54,40 @@ def exhausted_reset_delay(result, now=None):
     return max(delays, default=0)
 
 
+def _exhausted_windows(snapshot):
+    """Stable for one exhaustion: a redeemed reset moves these times, so the next one has a new key."""
+    bucket = snapshot.get('rateLimits') or (snapshot.get('rateLimitsByLimitId') or {}).get('codex') or {}
+    return sorted(int(window['resetsAt']) for window in (bucket.get('primary'), bucket.get('secondary'))
+                  if isinstance(window, dict) and type(window.get('usedPercent')) in (int, float) and window['usedPercent'] >= 100
+                  and type(window.get('resetsAt')) in (int, float))
+
+
+def redeem_usage_reset(connection, snapshot):
+    """Spend a banked reset when a fresh read shows the allowance is gone. True when usage is back."""
+    wait = exhausted_reset_delay(snapshot)
+    credits = (snapshot.get('rateLimitResetCredits') or {}) if isinstance(snapshot, dict) else {}
+    if wait < MINIMUM_RESET_WAIT or not credits.get('availableCount'):
+        return False
+    key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"rockingest:usage-reset:{connection['id']}:{_exhausted_windows(snapshot)}"))
+    outcome = openai_redeem_usage_reset(connection['credential_file'], key)
+    with connect() as db:
+        audit(db, None, 'connection.usage_reset', None, {'connectionId': connection['id'], 'outcome': outcome, 'secondsSaved': wait})
+    return outcome in ('reset', 'alreadyRedeemed')
+
+
 def provider_retry_delay(connection, error_code, reported=0):
     delay = max(0, int(reported or 0))
-    if (delay or 'rate_limit' not in error_code or connection['provider'] != 'openai'
+    if ('rate_limit' not in error_code or connection['provider'] != 'openai'
             or connection['access_type'] != 'subscription'):
         return delay
     try:
-        return exhausted_reset_delay(openai_subscription_rate_limits(connection['credential_file']))
+        snapshot = openai_subscription_rate_limits(connection['credential_file'])
+        if redeem_usage_reset(connection, snapshot):
+            return 0
+        return delay or exhausted_reset_delay(snapshot)
     except Exception:
         # Preserve the original failure and keep another working account usable.
-        return 0
+        return delay
 
 
 def work_retry_delay(connection_ids, states):

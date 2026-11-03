@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import time
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
@@ -50,13 +51,52 @@ class AccountHealthTests(unittest.TestCase):
             with self.subTest(window=window):
                 self.assertEqual(account_health.exhausted_reset_delay({'rateLimits': {'primary': window}}, now=1000), 0)
 
-    def test_existing_retry_hints_and_other_providers_do_not_start_metadata_clients(self):
+    def test_other_failures_and_providers_do_not_start_metadata_clients(self):
         account = {'provider': 'openai', 'access_type': 'subscription', 'credential_file': '/private/fixture'}
         with patch.object(account_health, 'openai_subscription_rate_limits') as read:
-            self.assertEqual(account_health.provider_retry_delay(account, 'subscription_rate_limited', 7200), 7200)
             self.assertEqual(account_health.provider_retry_delay(account, 'agent_timeout'), 0)
             self.assertEqual(account_health.provider_retry_delay({**account, 'access_type': 'api'}, 'api_rate_limited'), 0)
             read.assert_not_called()
+
+    ACCOUNT = {'id': 'fixture-account', 'provider': 'openai', 'access_type': 'subscription', 'credential_file': '/private/fixture'}
+
+    def exhausted(self, wait=7200, credits=1, used=100):
+        return {'rateLimits': {'primary': {'usedPercent': used, 'resetsAt': time.time() + wait}},
+                'rateLimitResetCredits': {'availableCount': credits}}
+
+    def redeeming(self, snapshot, outcome='reset'):
+        return (patch.object(account_health, 'openai_subscription_rate_limits', return_value=snapshot),
+                patch.object(account_health, 'openai_redeem_usage_reset', return_value=outcome), patch.object(account_health, 'connect'))
+
+    def test_exhausted_allowance_spends_a_banked_reset_and_retries_soon(self):
+        read, redeem, _ = self.redeeming(self.exhausted())
+        with read, redeem as spend, _:
+            self.assertEqual(account_health.provider_retry_delay(self.ACCOUNT, 'subscription_rate_limited', 7200), 0)
+        spend.assert_called_once()
+
+    def test_a_reset_is_kept_unless_the_allowance_is_really_gone_for_a_while(self):
+        for label, snapshot in (('throttled with room left', self.exhausted(used=40)), ('back soon', self.exhausted(wait=600)), ('no resets', self.exhausted(credits=0))):
+            with self.subTest(label):
+                read, redeem, _ = self.redeeming(snapshot)
+                with read, redeem as spend, _:
+                    account_health.provider_retry_delay(self.ACCOUNT, 'subscription_rate_limited')
+                spend.assert_not_called()
+
+    def test_the_same_exhaustion_never_gets_a_second_key(self):
+        snapshot = self.exhausted()
+        read, redeem, _ = self.redeeming(snapshot, 'alreadyRedeemed')
+        with read, redeem as spend, _:
+            self.assertTrue(account_health.redeem_usage_reset(self.ACCOUNT, snapshot))
+            self.assertTrue(account_health.redeem_usage_reset(self.ACCOUNT, snapshot))
+        self.assertEqual(spend.call_args_list[0], spend.call_args_list[1])
+
+    def test_a_failed_redeem_keeps_waiting_for_the_normal_reset(self):
+        read, redeem, _ = self.redeeming(self.exhausted(), 'noCredit')
+        with read, redeem, _:
+            self.assertGreater(account_health.provider_retry_delay(self.ACCOUNT, 'subscription_rate_limited'), 7000)
+        read, redeem, _ = self.redeeming(self.exhausted())
+        with read, patch.object(account_health, 'openai_redeem_usage_reset', side_effect=RuntimeError('unavailable')):
+            self.assertEqual(account_health.provider_retry_delay(self.ACCOUNT, 'subscription_rate_limited', 7200), 7200)
 
     def test_metadata_failure_preserves_the_original_failure_and_fallback(self):
         account = {'provider': 'openai', 'access_type': 'subscription', 'credential_file': '/private/fixture'}
