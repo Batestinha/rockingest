@@ -74,10 +74,59 @@ def anchored(control, page):
     return None
 
 
+def _solve(matrix, values):
+    """Gaussian elimination for the small normal equations of a landmark fit."""
+    rows = [list(row) + [value] for row, value in zip(matrix, values)]
+    size = len(rows)
+    for column in range(size):
+        pivot = max(range(column, size), key=lambda index: abs(rows[index][column]))
+        if abs(rows[pivot][column]) < 1e-9:
+            return None
+        rows[column], rows[pivot] = rows[pivot], rows[column]
+        for index in range(size):
+            if index != column:
+                factor = rows[index][column] / rows[column][column]
+                rows[index] = [a - factor * b for a, b in zip(rows[index], rows[column])]
+    return [rows[index][size] / rows[index][index] for index in range(size)]
+
+
+def landmark_fit(calibration):
+    """Fit an unscaled sketch to real landmarks, for guides that print no coordinates.
+
+    A sketch is not to scale, so the result is only as good as its stated uncertainty.
+    """
+    marks = calibration['landmarks']
+    if len(marks) < 3:
+        return None, 'needs_three_landmarks'
+    latitude = sum(m['latitude'] for m in marks) / len(marks)
+    longitude = sum(m['longitude'] for m in marks) / len(marks)
+    east_per_degree, north_per_degree = 111320 * math.cos(math.radians(latitude)), 110540
+    points = [(m['x'], m['y'], 1.0) for m in marks]
+    normal = [[sum(a[i] * a[j] for a in points) for j in range(3)] for i in range(3)]
+    east = _solve(normal, [sum(a[i] * (m['longitude'] - longitude) * east_per_degree for a, m in zip(points, marks)) for i in range(3)])
+    north = _solve(normal, [sum(a[i] * (m['latitude'] - latitude) * north_per_degree for a, m in zip(points, marks)) for i in range(3)])
+    if not east or not north:
+        return None, 'landmarks_in_one_line'
+    def locate(x, y):
+        return (longitude + (east[0] * x + east[1] * y + east[2]) / east_per_degree,
+                latitude + (north[0] * x + north[1] * y + north[2]) / north_per_degree)
+    return {'locate': locate, 'residual': 0.0, 'method': 'the guide sketch matched to OpenStreetMap landmarks',
+            'controls': len(marks), 'textAnchors': 0, 'uncertainty': float(calibration['uncertaintyMetres'])}, None
+
+
+def spread(longitude, latitude, index, spacing=30.0):
+    """Separate points for boulders whose place within a sector the source does not fix."""
+    radius, angle = spacing * math.sqrt(index), index * 2.39996
+    return (longitude + radius * math.cos(angle) / (111320 * math.cos(math.radians(latitude))),
+            latitude + radius * math.sin(angle) / 110540)
+
+
 def fit(calibration, width, height, page=None):
     """Return a page-to-lon/lat function and its measured error, or (None, reason)."""
     if not calibration.get('isMap'):
         return None, 'not_a_map'
+    if calibration.get('landmarks'):
+        return landmark_fit(calibration)
     from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
     controls = []
     anchors = 0
@@ -275,11 +324,40 @@ def located_markers(db, version):
             yield marker, lon, lat, located, row
 
 
+def located_sectors(db, version):
+    """Each sector marked on a sketch fitted to landmarks."""
+    for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
+        WHERE c.version_id=%s AND c.status='fitted' AND c.calibration ? 'landmarks' ''', (version['id'],)).fetchall():
+        located, _ = fit(row['calibration'], row['width'], row['height'], row)
+        if not located:
+            continue
+        for marker in db.execute('''SELECT * FROM facts WHERE version_id=%s AND page_id=%s AND field='map_position'
+            AND subject_kind='sector' AND NOT superseded AND NOT removed''', (version['id'], row['page_id'])).fetchall():
+            points = (marker['value'].get('geometry') or {}).get('points') or []
+            if points:
+                yield marker, *located['locate'](sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)), located, row
+
+
 def derive(db, version):
     """Turn fitted sketches into positions for boulders, then their sector and area."""
     source = str(version['source_id'])
     created = []
     placed = {}
+    for marker, lon, lat, located, row in located_sectors(db, version):
+        sector = marker['subject_key']
+        placed[sector] = (lon, lat, located, marker, row)
+        children = db.execute("SELECT key FROM entities WHERE parent_key=%s AND kind='boulder' ORDER BY key", (sector,)).fetchall()
+        for index, child in enumerate(children):
+            if not _approved(db, version['id'], child['key']):
+                continue
+            x, y = spread(lon, lat, index)
+            method = located['method'] + '; its place within the sector is not known'
+            placed[child['key']] = (x, y, {**located, 'method': method}, marker, row)
+            created.append(_store(db, version, child['key'], observation('', '', None, x, y, located['uncertainty'], method),
+                                  source, marker, row['work_id'], 'landmark-boulder'))
+        if not children and _approved(db, version['id'], sector):
+            created.append(_store(db, version, sector, observation('', '', None, lon, lat, located['uncertainty'], located['method']),
+                                  source, marker, row['work_id'], 'landmark-sector'))
     for marker, lon, lat, located, row in located_markers(db, version):
         placed[marker['subject_key']] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], marker['subject_key']):
