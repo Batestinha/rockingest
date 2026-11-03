@@ -314,7 +314,8 @@ def model_settings(request: Request):
         result['revision'] = row['revision']
         result['routing'] = row['configuration']['routing']
         result['sourceDefaults'] = row['configuration']['sourceDefaults']
-        attempts = db.execute('SELECT * FROM agent_attempts ORDER BY created_at DESC LIMIT 10000').fetchall()
+        attempts = db.execute('''SELECT connection_id,state,usage,created_at,finished_at,error_code
+            FROM agent_attempts ORDER BY created_at DESC LIMIT 10000''').fetchall()
         result['activity'] = account_activity(attempts)
         old_connections = {item['id']: item for item in result['connections']}
         account_health = {str(item['connection_id']):item for item in db.execute('SELECT * FROM connection_health').fetchall()}

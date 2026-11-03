@@ -1,5 +1,5 @@
-import {describe,expect,it} from 'vitest';
-import {availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities,loginInProgress,loginProgressMessage} from './processingSettingsState.js';
+import {describe,expect,it,vi} from 'vitest';
+import {availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities,loginInProgress,loginProgressMessage,addAccount} from './processingSettingsState.js';
 
 import {defaultRouting} from '@topomare/rockingest-core';
 const assignment={provider:'openai' as const,model:'retained-model',accessType:'subscription' as const,endpoint:null,reasoningSettings:{},
@@ -44,5 +44,24 @@ describe('processing settings state',()=>{
   });
   it('explains service-side check recording failures',()=>{
     expect(configurationError('agent_test_storage_failed')).toContain('record');
+  });
+});
+
+describe('adding an account',()=>{
+  const flow=(over={})=>({existingId:undefined as string|undefined,signIn:true,create:vi.fn(async()=>({id:'new'})),onCreated:vi.fn(),
+    login:vi.fn(async()=>({state:'starting'})),status:vi.fn(async()=>'waiting'),onLogin:vi.fn(),onDone:vi.fn(),...over});
+  it('signs in straight after adding',async()=>{
+    const f=flow();await addAccount(f);
+    expect(f.create).toHaveBeenCalledOnce();expect(f.login).toHaveBeenCalledWith('new');expect(f.onLogin).toHaveBeenCalledWith('waiting');expect(f.onDone).not.toHaveBeenCalled();
+  });
+  it('a failed sign-in leaves the account for a retry that adds nothing new',async()=>{
+    const f=flow({login:vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue({state:'starting'})});
+    await expect(addAccount(f)).rejects.toThrow('no');expect(f.onCreated).toHaveBeenCalledWith('new');
+    await addAccount({...f,existingId:'new'});
+    expect(f.create).toHaveBeenCalledOnce();expect(f.login).toHaveBeenLastCalledWith('new');
+  });
+  it('an account that needs no sign-in finishes at once',async()=>{
+    const f=flow({signIn:false});await addAccount(f);
+    expect(f.login).not.toHaveBeenCalled();expect(f.onDone).toHaveBeenCalledOnce();
   });
 });

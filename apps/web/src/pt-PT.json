@@ -201,7 +201,6 @@
   "Add AI account": "Adicionar conta de IA",
   "Add account": "Adicionar conta",
   "Account name": "Nome da conta",
-  "After adding the account, sign in through the provider’s own login page. Rockingest stores its credential privately.": "Após adicionar a conta, inicie sessão na página do fornecedor. O Rockingest guarda a credencial em privado.",
   "No model mapped": "Sem modelo associado",
   "Candidate: {0}": "Candidato: {0}",
   "Verify upgrade": "Verificar atualização",
@@ -1068,5 +1067,10 @@
   "Publish clean facts automatically": "Publicar automaticamente os factos limpos",
   "Facts that pass every check go to RockDB without review. Flagged places and a small sample stay here for you.": "Os factos que passam todas as verificações seguem para a RockDB sem revisão. Os locais assinalados e uma pequena amostra ficam aqui para si.",
   "Published automatically": "Publicado automaticamente",
-  "Passed every automatic check, so it was published without review.": "Passou todas as verificações automáticas, por isso foi publicado sem revisão."
+  "Passed every automatic check, so it was published without review.": "Passou todas as verificações automáticas, por isso foi publicado sem revisão.",
+  "Add and sign in": "Adicionar e iniciar sessão",
+  "Try signing in again": "Tentar iniciar sessão novamente",
+  "Finish signing in later": "Concluir o início de sessão mais tarde",
+  "The account is saved. If you close this, you can sign in from its card.": "A conta foi guardada. Se fechar isto, pode iniciar sessão a partir do respetivo cartão.",
+  "You sign in on the provider’s own login page next. Rockingest stores its credential privately.": "A seguir, inicia sessão na página do próprio fornecedor. O Rockingest guarda a credencial de forma privada."
 }

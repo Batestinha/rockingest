@@ -67,3 +67,14 @@ export function configurationError(code:string|null|undefined):string{
   };
   return code?messages[code]??`The configuration check could not complete (${code}).`:'Waiting for the configuration check.';
 }
+
+/** Adding an account signs it in as one step. A failed sign-in keeps the account, so retrying never adds a second. */
+export async function addAccount<Status>(flow:{existingId:string|undefined;signIn:boolean;create:()=>Promise<{id:string}>;onCreated:(id:string)=>void;
+  login:(id:string)=>Promise<{state:string;sessionId?:string|null}>;status:(id:string)=>Promise<Status>;onLogin:(status:Status)=>void;onDone:()=>void}){
+  const id=flow.existingId??(await flow.create()).id;
+  if(!flow.existingId)flow.onCreated(id);
+  if(!flow.signIn){flow.onDone();return id;}
+  await flow.login(id);
+  flow.onLogin(await flow.status(id));
+  return id;
+}
