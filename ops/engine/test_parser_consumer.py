@@ -217,16 +217,55 @@ class ConsumerTests(unittest.TestCase):
             source=root/'source';source.mkdir()
             def rpc(operation,**kwargs):
                 return {'claim':job,'verified':{'verified':True}}.get(operation,{})
+            def failing(action):
+                if action=='checkpoint':raise consumer.CommandError('parser_command_failed',exit_code=1)
+                return {}
             # Production 2026-10-24: a draining checkpoint left an unfinished entry
             # that never finished and kept the visual lane disabled.
             with patch.object(c,'rpc',side_effect=rpc) as calls,patch.object(c,'worktree',return_value=source),\
                     patch.object(c,'apply'),patch.object(c,'evaluate',return_value={'cases':[]}),patch.object(c,'tests',return_value=True),\
                     patch.object(c,'git',return_value='tree'),patch.object(c,'build',return_value='new'),\
-                    patch.object(c,'runtime',side_effect=consumer.CommandError('parser_command_failed',exit_code=1)):
+                    patch.object(c,'runtime',side_effect=lambda action,*_:failing(action)):
                 self.assertEqual(c.tick(),{'errorCode':'parser_command_failed'})
             self.assertEqual(c.resources.get('activations'),[])
             self.assertIn('defer',[call.args[0] for call in calls.call_args_list])
             self.assertEqual(json.loads((destination/'last-error.json').read_text())['phase'],'checkpoint')
+
+    def test_failed_stage_before_its_barrier_forgets_its_activation(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'old'})
+            bundle_bytes=b'bundle'
+            manifest={'candidateCommit':'b'*40,'bundleSha256':hashlib.sha256(bundle_bytes).hexdigest()}
+            job={'jobId':'job','attempts':3,'stage':'promotion_queued','owner':'o','baseCommit':'a'*40,'baseImage':'old',
+                 'fixtures':[],'patch':{'files':[{'path':'x'}]},'patchBlob':'p','promotion':manifest}
+            destination=root/'promotions'/'job'/'3';destination.mkdir(parents=True)
+            consumer.save(destination/'request.json',manifest);(destination/'candidate.bundle').write_bytes(bundle_bytes)
+            source=root/'source';source.mkdir()
+            def rpc(operation,**kwargs):
+                return {'claim':job,'verified':{'verified':True}}.get(operation,{})
+            def fail_stage(action,*_):
+                if action=='stage':raise consumer.CommandError('parser_command_failed',exit_code=1)
+                return {}
+            with patch.object(c,'rpc',side_effect=rpc),patch.object(c,'worktree',return_value=source),\
+                    patch.object(c,'apply'),patch.object(c,'evaluate',return_value={'cases':[]}),patch.object(c,'tests',return_value=True),\
+                    patch.object(c,'git',return_value='tree'),patch.object(c,'build',return_value='new'),patch.object(c,'runtime',side_effect=fail_stage):
+                self.assertEqual(c.tick(),{'errorCode':'parser_command_failed'})
+            # Production 2026-11-03: the retained entry kept the job claiming while paused.
+            self.assertEqual(c.resources.get('activations'),[])
+
+    def test_stale_promotion_stops_before_any_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);c=consumer.Consumer({'stateDir':directory,'repository':directory,'controllerImage':'old'})
+            job={'jobId':'job','attempts':1,'stage':'promotion_queued','owner':'o','baseCommit':'a'*40,'baseImage':'old','promotion':{}}
+            def rpc(operation,**kwargs):
+                return {'claim':job}.get(operation,{})
+            with patch.object(c,'rpc',side_effect=rpc) as calls,patch.object(c,'worktree') as worktree,\
+                    patch.object(c,'runtime',side_effect=consumer.CommandError('parser_command_failed',exit_code=1)) as runtime:
+                self.assertEqual(c.tick(),{'errorCode':'parser_command_failed'})
+            worktree.assert_not_called()
+            self.assertEqual(runtime.call_args.args[0],'preflight')
+            self.assertIn('defer',[call.args[0] for call in calls.call_args_list])
 
     def test_runtime_owned_pause_keeps_claiming_while_paused(self):
         with tempfile.TemporaryDirectory() as directory:

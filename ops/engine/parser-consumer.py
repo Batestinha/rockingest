@@ -460,6 +460,12 @@ class Consumer:
         source=None;phase='checkout'
         binding={key:job[key] for key in ('owner','jobId','baseCommit')}
         try:
+            if job['stage']=='promotion_queued':
+                # Hours of verification and a build are wasted on a promotion
+                # that the live release can no longer accept.
+                phase='preflight'
+                self.runtime('preflight',job,job['baseImage'],destination)
+            phase='checkout'
             source=self.worktree(job)
             if job['stage']=='preparing':
                 phase='baseline'
@@ -518,7 +524,7 @@ class Consumer:
             return result
         except Exception as error:
             code=str(error) if re.fullmatch(r'parser_[a-z_]+',str(error)) else 'parser_controller_failed'
-            if phase=='checkpoint':
+            if phase=='checkpoint' or (phase=='stage' and not (destination/'runtime-activation-barrier.json').exists()):
                 # Nothing was staged. A retained entry would never finish (tick
                 # only recovers an active release) and would disable the visual
                 # lane; a retry of this job records it again.

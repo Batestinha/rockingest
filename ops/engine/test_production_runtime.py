@@ -29,7 +29,7 @@ class ProductionRuntimeTests(unittest.TestCase):
             'initialCommit':'a'*40,'initialImage':'sha256:'+'a'*64,'isolatedContainerIds':['isolated']}
         self.request={'action':'checkpoint','stateDir':str(self.destination),'commit':'a'*40,'baseCommit':'b'*40,
                       'image':'sha256:'+'a'*64,'baseImage':'sha256:'+'b'*64,'jobId':'initial'}
-        self.direct=SimpleNamespace(LOCK=self.root/'release.lock')
+        self.direct=SimpleNamespace(LOCK=self.root/'release.lock',read_env=lambda:{'ROCKINGEST_RELEASE_COMMIT':'b'*40})
 
     def instance(self):return runtime.Runtime(self.config,self.authorization,self.request,self.direct)
 
@@ -177,6 +177,37 @@ class ProductionRuntimeTests(unittest.TestCase):
         with patch.object(instance,'quiet'),patch.object(runtime.subprocess,'run',return_value=SimpleNamespace(returncode=1)),patch.object(instance,'source') as source:
             with self.assertRaisesRegex(ValueError,'release_base_changed'):instance.stage()
             source.assert_not_called()
+
+    def test_a_stale_promotion_is_refused_without_pausing(self):
+        instance=self.instance();state,sql=self.database(instance)
+        self.direct.read_env=lambda:{'ROCKINGEST_RELEASE_COMMIT':'c'*40}
+        with sql:
+            with self.assertRaisesRegex(ValueError,'release_base_changed'):instance.checkpoint()
+        self.assertEqual(state['paused'],'f');self.assertFalse(instance.checkpoint_path.exists())
+        self.request['action']='preflight'
+        with self.assertRaisesRegex(ValueError,'release_base_changed'):self.instance().execute()
+        self.direct.read_env=lambda:{'ROCKINGEST_RELEASE_COMMIT':'b'*40}
+        self.assertEqual(self.instance().execute(),{'action':'preflight','ok':True})
+
+    def test_a_stage_failing_before_its_barrier_releases_only_its_own_pause(self):
+        self.request['action']='stage';instance=self.instance()
+        runtime.save(instance.checkpoint_path,{'commit':self.request['commit'],'restoreVerified':True,'wasPaused':False,'settingsRevision':428})
+        runtime.save(instance.pause_owner,{'wasPaused':False})
+        statements=[]
+        with patch.object(instance,'stage',side_effect=ValueError('production_runtime_isolation_not_stopped')),patch.object(instance,'sql',side_effect=statements.append):
+            with self.assertRaisesRegex(ValueError,'isolation_not_stopped'):instance.execute()
+        self.assertEqual(statements,['UPDATE settings SET paused=false WHERE id=1 AND revision=428']);self.assertFalse(instance.pause_owner.exists())
+        # An owner pause, or a stage past its barrier, stays paused for recovery.
+        runtime.save(instance.checkpoint_path,{'commit':self.request['commit'],'restoreVerified':True,'wasPaused':True,'settingsRevision':428})
+        statements.clear()
+        with patch.object(instance,'stage',side_effect=ValueError('x')),patch.object(instance,'sql',side_effect=statements.append):
+            with self.assertRaises(ValueError):instance.execute()
+        self.assertEqual(statements,[])
+        runtime.save(instance.checkpoint_path,{'commit':self.request['commit'],'restoreVerified':True,'wasPaused':False,'settingsRevision':428})
+        runtime.save(self.destination/'runtime-activation-barrier.json',{})
+        with patch.object(instance,'stage',side_effect=ValueError('x')),patch.object(instance,'sql',side_effect=statements.append):
+            with self.assertRaises(ValueError):instance.execute()
+        self.assertEqual(statements,[])
 
     def test_stage_refuses_to_overlap_the_isolated_runtime(self):
         instance=self.instance()

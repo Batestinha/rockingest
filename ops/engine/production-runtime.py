@@ -72,7 +72,7 @@ def validate(config,authorization,request):
         if not re.fullmatch('[a-f0-9]{40}',request[key]):raise ValueError('production_runtime_commit_invalid')
     for key in ('image','baseImage'):
         if not re.fullmatch('sha256:[a-f0-9]{64}',request[key]):raise ValueError('production_runtime_image_invalid')
-    if request['action'] not in ('checkpoint','stage','resume'):raise ValueError('production_runtime_action_invalid')
+    if request['action'] not in ('preflight','checkpoint','stage','resume'):raise ValueError('production_runtime_action_invalid')
     return root,destination
 
 
@@ -95,7 +95,26 @@ class Runtime:
         if int(self.sql("SELECT count(*) FROM agent_attempts WHERE state='running'")):
             raise ValueError('production_runtime_draining')
 
+    def preflight(self):
+        # A promotion built on a release that is no longer live can never be
+        # staged. Refuse it before pausing anything (2026-11-03: a stale job
+        # held production paused for 1h52 while it retried).
+        env=self.direct.read_env()
+        if env['ROCKINGEST_RELEASE_COMMIT'] not in (self.request['baseCommit'],self.request['commit']):
+            raise ValueError('production_runtime_release_base_changed')
+        return {'action':'preflight','ok':True}
+
+    def release_own_pause(self):
+        # Before the activation barrier nothing has changed, so a failed stage
+        # must not keep production paused until a retry happens to succeed.
+        if (self.destination/'runtime-activation-barrier.json').exists() or not self.checkpoint_path.exists():return
+        saved=json.loads(self.checkpoint_path.read_text())
+        if saved.get('wasPaused'):return
+        self.sql('UPDATE settings SET paused=false WHERE id=1 AND revision='+str(int(saved['settingsRevision'])))
+        self.pause_owner.unlink(missing_ok=True)
+
     def checkpoint(self):
+        self.preflight()
         if self.checkpoint_path.exists():saved=json.loads(self.checkpoint_path.read_text())
         else:
             paused=self.sql('SELECT paused FROM settings WHERE id=1')=='t'
@@ -270,11 +289,17 @@ class Runtime:
         return {'action':'resume','ok':True,'paused':self.sql('SELECT paused FROM settings WHERE id=1')=='t'}
 
     def execute(self):
+        if self.request['action']=='preflight':return self.preflight()
         if self.request['action']=='checkpoint':return self.checkpoint()
         saved=json.loads(self.checkpoint_path.read_text())
         if saved.get('commit')!=self.request['commit'] or not saved.get('restoreVerified'):
             raise ValueError('production_runtime_checkpoint_required')
-        return self.stage() if self.request['action']=='stage' else self.resume(saved)
+        if self.request['action']=='resume':return self.resume(saved)
+        try:
+            return self.stage()
+        except Exception:
+            self.release_own_pause()
+            raise
 
 
 def main():
