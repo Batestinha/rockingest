@@ -126,6 +126,7 @@ SETTLED_ROW_SECONDS = 600
 _rows = {}
 _rows_lock = threading.Lock()
 _refreshing = set()
+HOST_WAITS = {'administrative_pause', 'inference_capacity', 'inference_workers_unavailable', 'inference_cpu_capacity', 'inference_memory_capacity'}
 
 
 def source_fingerprints(db, version_ids):
@@ -161,6 +162,19 @@ def _refresh_rows(stale, options):
             _refreshing.difference_update(stale)
 
 
+def _with_current_wait(row, reason):
+    """A saved row with today's wait reason. Pauses and host limits change for every source
+    at once, and a row built during a deploy would otherwise still say paused long after.
+    Reasons specific to a source, such as a sign-in or rate limit, stay as they were."""
+    interpretation = row['progress'].get('interpretation') or {}
+    throughput = interpretation.get('throughput') or {}
+    saved = throughput.get('waitReason')
+    if not saved or saved == reason or not (saved in HOST_WAITS or saved.startswith('host_')):
+        return row
+    return {**row, 'progress': {**row['progress'], 'interpretation': {**interpretation,
+            'throughput': {**throughput, 'waitReason': reason}}}}
+
+
 def overview_rows(db, source_ids, **options):
     """Rows for these sources, in order. Only a source never seen before is built inline:
     the page always answers at once, and a changed source shows at its next refresh."""
@@ -169,6 +183,8 @@ def overview_rows(db, source_ids, **options):
     fingerprints = source_fingerprints(db, [row['id'] for row in versions.values()])
     now = time.monotonic()
     items, expired = [], []
+    from .throughput import current_wait
+    wait = current_wait(db)
     for source_id in source_ids:
         source_id = str(source_id)
         version = versions[source_id]
@@ -180,7 +196,7 @@ def overview_rows(db, source_ids, **options):
             _rows[(source_id, key)] = cached
         elif cached['fingerprint'] != fingerprint or now - cached['at'] > (PROCESSING_ROW_SECONDS if cached['row']['processing'] else SETTLED_ROW_SECONDS):
             expired.append(source_id)
-        items.append(cached['row'])
+        items.append(_with_current_wait(cached['row'], wait))
     with _rows_lock:
         expired = [source_id for source_id in expired if source_id not in _refreshing]
         _refreshing.update(expired)
