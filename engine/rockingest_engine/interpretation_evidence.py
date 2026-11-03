@@ -178,12 +178,51 @@ def _website_bundles(db, version_id):
     yield from image_packets.values()
 
 
+def _layer_spans(page):
+    return [span for layer in (page.get('geometry') or {}).get('layers') or [] for span in layer.get('spans',[])]
+
+
+def tiled_pages(pages):
+    """Find PDFs made by cropping one poster: every page repeats the poster's whole text layer.
+
+    Returns the set of tiled page ids and the poster page that shows all of it. The
+    poster repeats what the crops show at a smaller size, and reading both turns
+    each problem into two records.
+    """
+    groups=defaultdict(list)
+    for page in pages:
+        if len(page['text'] or '')>=200:groups[page['text']].append(page)
+    group=max(groups.values(),key=len,default=[])
+    if len(group)<3:return set(),None
+    ranked=sorted(group,key=lambda page:len(_layer_spans(page)),reverse=True)
+    poster=None
+    if _layer_spans(ranked[0]) and len(_layer_spans(ranked[0]))>=1.5*len(_layer_spans(ranked[1])):poster=ranked[0]
+    return {str(page['id']) for page in pages},poster
+
+
+def visible_text(page,maximum_gap=3):
+    """The parts of a tiled page's text that are actually on the page, as (start,end,text)."""
+    text=semantics.evidence_text(page)
+    layers=(page.get('geometry') or {}).get('layers') or []
+    if len(layers)!=1 or layers[0].get('text')!=text:
+        yield from text_spans(text)
+        return
+    ranges=[]
+    for start,end in sorted((span['start'],span['end']) for span in layers[0].get('spans',[])):
+        if ranges and start<=ranges[-1][1]+maximum_gap:ranges[-1][1]=max(ranges[-1][1],end)
+        else:ranges.append([start,end])
+    for start,end in ranges:
+        if text[start:end].strip():yield start,end,text[start:end]
+
+
 def pdf_bundles(db,version_id):
     pages=db.execute('''SELECT p.* FROM pages p JOIN units u ON u.id=p.unit_id
         WHERE p.version_id=%s AND u.kind='page' ORDER BY p.number''',(version_id,)).fetchall()
+    tiled,poster=tiled_pages(pages)
+    if poster:pages=[page for page in pages if page['id']!=poster['id']]
     all_text=[]
     for page in pages:
-        for start,end,text in text_spans(semantics.evidence_text(page)):
+        for start,end,text in (visible_text(page) if str(page['id']) in tiled else text_spans(semantics.evidence_text(page))):
             all_text.append({'id':anchor_id('text',page['sha256'],f'{page["number"]}:{start}:{end}',text),
                 'kind':'text','text':text,'pageId':str(page['id']),'pageNumber':page['number'],
                 'sourceSha256':page['sha256'],'sourcePart':f'span:{start}:{end}',
