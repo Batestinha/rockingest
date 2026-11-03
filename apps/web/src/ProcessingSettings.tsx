@@ -8,13 +8,13 @@ import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {useWorkspacePreferences} from './use-workspace-preferences.js';
 import {Alert,App,Button,Card,Collapse,Descriptions,Drawer,Input,InputNumber,List,Select,Space,Switch,Tag,Typography,Tabs,Grid,type TabsProps,Empty,Checkbox,Table} from 'antd';
-import {ArrowDown,ArrowUp,LogOut,Network,Plus,RefreshCw,Trash2,X} from 'lucide-react';
+import {Activity,ArrowDown,ArrowUp,LogOut,Network,Plus,RefreshCw,Trash2,X} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {siAnthropic,siGooglegemini,siOpenai,siMeta,siMinimax,siMistralai} from 'simple-icons';
 import {PROVIDERS,nativeControls,nativeSettingsError,nativeSettingsLabel,configurationMatchesAccount,TASK_TYPES,type TaskRole,type TaskRouting,type RoutingPreview,
   type ExactConfiguration,type NativeSettings,type ModelSettings as Settings} from '@topomare/rockingest-core';
 import {ingestApi,type WorkspaceAccess} from './api.js';
-import {availableModels,modelChoiceKey,routingAfterDisconnect,reasoningCapabilities,configurationError,loginInProgress,loginProgressMessage,addAccount} from './processingSettingsState.js';
+import {availableModels,modelChoiceKey,routingAfterDisconnect,reasoningCapabilities,configurationError,loginInProgress,loginProgressMessage,addAccount,responsivenessCheck,responseState,RESPONSE_PATIENCE_SECONDS,type ResponseState} from './processingSettingsState.js';
 
 const {Title,Text,Paragraph}=Typography;
 type Connection=Settings['connections'][number];
@@ -134,6 +134,37 @@ function ConnectionSetup({open,onClose,onSaved}:{open:boolean;onClose:()=>void;o
         <Paragraph type="secondary">{t('You sign in on the provider’s own login page next. Rockingest stores its credential privately.')}</Paragraph>}
       </Space></div>
       {error?<Alert type="error" message={error}/>:null}</Space></Drawer>;
+}
+
+/** Sends a tiny real request through this one account and says whether it answered. */
+export function AccountResponse({connection,canConfigure,testAll}:{connection:Connection;canConfigure:boolean;testAll:number}){
+  const [result,setResult]=useState<ResponseState>({state:'idle'}),[error,setError]=useState<string>();
+  const running=useRef(false),mounted=useRef(true);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  const check=responsivenessCheck(connection),usable=connection.authenticationState==='connected'&&Boolean(check);
+  const start=useCallback(async()=>{
+    if(running.current||!check)return;running.current=true;setError(undefined);setResult({state:'checking',model:check.model});
+    const began=Date.now();
+    try{
+      const {testId}=await ingestApi.checkAgentAccess(connection.id,{...check,needsVision:false});
+      for(;;){
+        await new Promise(resolve=>setTimeout(resolve,1500));if(!mounted.current)return;
+        const next=responseState(check.model,await ingestApi.agentConnectionTest(connection.id,testId),(Date.now()-began)/1000);
+        setResult(next);if(next.state!=='checking')return;
+      }
+    }catch(failure){setResult({state:'idle'});setError(errorText(failure));}
+    finally{running.current=false;}
+  },[connection.id,check?.model]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handled=useRef(testAll);
+  useEffect(()=>{if(testAll!==handled.current){handled.current=testAll;if(usable&&canConfigure)void start();}},[testAll,usable,canConfigure,start]);
+  return <Space wrap className="account-response">
+    <Button icon={<Activity size={14}/>} loading={result.state==='checking'} disabled={!usable||!canConfigure} aria-label={t('Test whether {0} responds',connection.name)} onClick={()=>void start()}>{t('Test response')}</Button>
+    {result.state==='checking'?<Text type="secondary">{t('Waiting for {0} to answer…',result.model)}</Text>:null}
+    {result.state==='responded'?<Text type="success">{t('Responded in {0} sec · {1}',result.seconds,result.model)}</Text>:null}
+    {result.state==='failed'?<Text type="danger">{t('Did not respond · {0}',result.model)}: {t(configurationError(result.code))}</Text>:null}
+    {result.state==='no_answer'?<Text type="warning">{t('No answer after {0} min. It may be at its limit or busy, and the check stays queued.',RESPONSE_PATIENCE_SECONDS/60)}</Text>:null}
+    {!check&&connection.authenticationState==='connected'?<Text type="secondary">{t('Refresh this account to list its models first.')}</Text>:null}
+    {error?<Text type="danger">{error}</Text>:null}</Space>;
 }
 
 export function AccountActions({connection,revision,canConfigure,onUpdated,onRemoved}:{connection:Connection;revision:number;canConfigure:boolean;
@@ -311,7 +342,7 @@ function ModelExplorer({settings,initialTask,onUpdated,previews}:{settings:Setti
 }
 
 export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
-  useWorkspacePreferences();const {message}=App.useApp();const [settings,setSettings]=useState<Settings>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[adding,setAdding]=useState(false);
+  useWorkspacePreferences();const {message}=App.useApp();const [testAll,setTestAll]=useState(0);const [settings,setSettings]=useState<Settings>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[adding,setAdding]=useState(false);
   const [tab,setTab]=useState(initialTab),[resultsTask,setResultsTask]=useState('all'),[previews,setPreviews]=useState<RoutingPreview[]>([]),[explanation,setExplanation]=useState<RoutingPreview>();
   const [taskDraft,setTaskDraft]=useState<{value:TaskRouting;base:TaskRouting}>(),[sourceDraft,setSourceDraft]=useState<{value:Settings['sourceDefaults'];base:Settings['sourceDefaults']}>();
   const refreshing=useRef(new Set<string>()),generation=useRef(0),alive=useRef(true);
@@ -351,11 +382,12 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
           onChange={value=>changeRouting({...routing,tasks:{...routing.tasks,[role]:value}})} onExplain={setExplanation} onResults={task=>{setResultsTask(task);changeTab('models');}}/>)}
         <Alert type="info" message={t('Configurations are saved independently of access checks. Pending configurations cannot run tasks; eligible fallbacks continue processing.')}/>
       </Space>},
-      {key:'accounts',label:t('Accounts'),children:<Card title={t('Connected accounts')} extra={<Button icon={<Plus size={16}/>} onClick={()=>setAdding(true)}>{t('Add account')}</Button>}>
+      {key:'accounts',label:t('Accounts'),children:<Card title={t('Connected accounts')} extra={<Space wrap><Button icon={<Activity size={16}/>} disabled={!access.configure} onClick={()=>setTestAll(count=>count+1)}>{t('Test all accounts')}</Button><Button icon={<Plus size={16}/>} onClick={()=>setAdding(true)}>{t('Add account')}</Button></Space>}>
         <Paragraph type="secondary">{t('Add multiple accounts from each provider. Assignment preferences are optional; accounts stay available when they are not preferred.')}</Paragraph>
         <List className="connection-list" dataSource={settings.connections} renderItem={connection=><List.Item key={connection.id}><Card size="small" className="connection-card" title={<Space wrap><ProviderLogo provider={connection.provider} size={24}/><Text strong>{connection.name}</Text><Tag>{providerLabel(connection.provider)}</Tag><Tag>{t(accessLabel(connection))}</Tag></Space>}>
           <div className="account-identity"><Text strong>{connection.capabilities.accountIdentity?.email??t('Email unavailable')}</Text>{connection.capabilities.accountIdentity?.source==='user'?<Tag>{t('User supplied')}</Tag>:null}{connection.capabilities.accountIdentity?.plan?<Tag>{connection.capabilities.accountIdentity.plan}</Tag>:null}</div>
           <AccountActions connection={connection} revision={settings.revision} canConfigure={access.configure} onUpdated={load} onRemoved={removeAccount}/>
+          <AccountResponse connection={connection} canConfigure={access.configure} testAll={testAll}/>
           <Descriptions size="small" column={{xs:1,sm:2}} items={[{key:'auth',label:t('Authentication'),children:<Tag color={connection.authenticationState==='connected'?'green':'default'}>{t(connection.authenticationState==='connected'?'Connected':connection.authenticationState==='disconnected'?'Disconnected':'Sign-in required')}</Tag>},
             {key:'status',label:t('Provider status'),children:t(connection.providerStatus.state)},{key:'routes',label:t('Account preference'),children:connection.assignedRoutes.length?connection.assignedRoutes.map(route=>t(route)).join(', '):t(connection.enabled&&connection.authenticationState==='connected'?'Available automatically':'Not available')},
             {key:'models',label:t('Models in catalog'),children:connection.capabilities.modelCatalog?.models.length??0}]}/>

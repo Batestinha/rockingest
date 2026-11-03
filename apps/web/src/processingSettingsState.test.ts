@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities,loginInProgress,loginProgressMessage,addAccount} from './processingSettingsState.js';
+import {responsivenessCheck,responseState,RESPONSE_PATIENCE_SECONDS,availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities,loginInProgress,loginProgressMessage,addAccount} from './processingSettingsState.js';
 
 import {defaultRouting} from '@topomare/rockingest-core';
 const assignment={provider:'openai' as const,model:'retained-model',accessType:'subscription' as const,endpoint:null,reasoningSettings:{},
@@ -63,5 +63,21 @@ describe('adding an account',()=>{
   it('an account that needs no sign-in finishes at once',async()=>{
     const f=flow({signIn:false});await addAccount(f);
     expect(f.login).not.toHaveBeenCalled();expect(f.onDone).toHaveBeenCalledOnce();
+  });
+});
+
+describe('account responsiveness check',()=>{
+  const capabilities=(value:object)=>({capabilities:value}) as never;
+  it('uses the last configuration proven to work, then the first listed model',()=>{
+    expect(responsivenessCheck(capabilities({verifiedConfigurations:[{model:'old',reasoningSettings:{}},{model:'new',reasoningSettings:{effort:'high'}}],modelCatalog:{models:['listed']}})))
+      .toEqual({model:'new',reasoningSettings:{effort:'high'}});
+    expect(responsivenessCheck(capabilities({modelCatalog:{models:['listed']}}))).toEqual({model:'listed',reasoningSettings:{}});
+    expect(responsivenessCheck(capabilities({}))).toBeUndefined();
+  });
+  it('reports a response, a failure, and an account that never answers',()=>{
+    expect(responseState('m',{state:'succeeded',errorCode:null},3.4)).toEqual({state:'responded',model:'m',seconds:3});
+    expect(responseState('m',{state:'failed',errorCode:'x'},3)).toEqual({state:'failed',model:'m',code:'x'});
+    expect(responseState('m',{state:'running',errorCode:null},20)).toEqual({state:'checking',model:'m'});
+    expect(responseState('m',{state:'running',errorCode:null},RESPONSE_PATIENCE_SECONDS)).toEqual({state:'no_answer',model:'m'});
   });
 });

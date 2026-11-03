@@ -1073,5 +1073,14 @@
   "You sign in on the provider’s own login page next. Rockingest stores its credential privately.": "A seguir, inicia sessão na página do próprio fornecedor. O Rockingest guarda a credencial de forma privada.",
   "Subscriptions are always tried before API accounts. Equal primaries rotate per work item before ordered fallbacks. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.": "As subscrições são sempre experimentadas antes das contas de API. As configurações principais equivalentes alternam por tarefa antes das alternativas pela ordem definida. Cada uma tenta as contas preferidas, a preferência global e depois outras contas compatíveis. Falhas de acesso ou resultados avaliados de forma independente podem excluir uma configuração. Não são escolhidos outros modelos nem outras definições de raciocínio.",
   "Processing details for {0}": "Detalhes de processamento de {0}",
-  "{0} of {1} pages fully processed": "{0} de {1} páginas totalmente processadas"
+  "{0} of {1} pages fully processed": "{0} de {1} páginas totalmente processadas",
+  "Test response": "Testar resposta",
+  "Test all accounts": "Testar todas as contas",
+  "Test whether {0} responds": "Testar se {0} responde",
+  "Waiting for {0} to answer…": "À espera da resposta de {0}…",
+  "Responded in {0} sec · {1}": "Respondeu em {0} s · {1}",
+  "Did not respond · {0}": "Não respondeu · {0}",
+  "No answer after {0} min. It may be at its limit or busy, and the check stays queued.": "Sem resposta após {0} min. Pode ter atingido o limite ou estar ocupada; o teste continua em fila.",
+  "Refresh this account to list its models first.": "Atualize esta conta para listar primeiro os seus modelos.",
+  "The account answered, but not with the expected test reply.": "A conta respondeu, mas não com a resposta de teste esperada."
 }
