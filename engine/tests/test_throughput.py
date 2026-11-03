@@ -94,21 +94,45 @@ class PersistenceTests(unittest.TestCase):
             queued=db.execute("SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id WHERE w.queue_name='inference' AND u.version_id=ANY(%s::uuid[]) AND w.status='ENQUEUED'",(versions,)).fetchall()
             self.assertEqual(len(queued),2)
             self.assertEqual({row['input']['rootId'] for row in queued},{first,second})
-            # The first source has two pages that can run; the third source waits.
+            extra=add_unit(db,versions[0],'review_interpretation',uid(),{**queued[0]['input'],'rootId':first})
+            scheduler.schedule(db)
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(extra,)).fetchone()['workflow_id'])
+            db.rollback()
+
+    def queue_ages(self,db,versions,hours):
+        # The newest upload must not jump ahead of the oldest.
+        for version,age in zip(versions,hours):
+            db.execute("UPDATE sources SET created_at=now()-%s*interval '1 hour' WHERE id=(SELECT source_id FROM versions WHERE id=%s)",(age,version))
+
+    def test_first_source_takes_both_slots_while_it_can_use_them(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture();third,w3,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(w1,w2,w3))
+            self.queue_ages(db,versions,(3,2,1))
+            # Give the first source a second page that can run; the others wait.
+            db.execute("UPDATE interpretation_units SET version_id=%s,source_key='second' WHERE id=%s",(versions[0],second))
             db.execute('UPDATE units SET version_id=%s WHERE id=%s',(versions[0],w2))
-            db.execute('UPDATE interpretation_units SET version_id=%s WHERE id=%s',(versions[0],second))
             scheduler.schedule(db)
             admitted=db.execute('SELECT id FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',([w1,w2,w3],)).fetchall()
             self.assertEqual({str(r['id']) for r in admitted},{w1,w2})
             db.rollback()
 
-    def test_slot_goes_to_the_next_source_when_the_first_cannot_use_it(self):
+    def test_a_slot_the_first_source_cannot_use_goes_to_the_next_source(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture();third,w3,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(w1,w2,w3))
+            self.queue_ages(db,versions,(3,2,1))
+            # One page cannot fill two slots: the second goes to the next in line, not the last.
+            scheduler.schedule(db)
+            admitted=db.execute('SELECT id FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',([w1,w2,w3],)).fetchall()
+            self.assertEqual({str(r['id']) for r in admitted},{w1,w2})
+            db.rollback()
+
+    def test_work_waiting_on_a_retry_does_not_hold_a_slot_empty(self):
         first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
         with connect() as db:
             versions=self.isolated_roots(db,(w1,w2))
-            for version,hours in zip(versions,(3,2)):
-                db.execute("UPDATE sources SET created_at=now()-%s*interval '1 hour' WHERE id=(SELECT source_id FROM versions WHERE id=%s)",(hours,version))
-            # The first source's only work is waiting on a retry.
+            self.queue_ages(db,versions,(3,2))
             db.execute("UPDATE units SET retry_at=now()+interval '1 hour' WHERE id=%s",(w1,))
             scheduler.schedule(db)
             self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(w1,)).fetchone()['workflow_id'])
