@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
@@ -104,4 +105,14 @@ test('V2 approval preserves canonical payload hash and uses exactly one Platform
       decisions:[{subjectKey:fact.sourceSubjectId,field:fact.field,factSha256:fact.factSha256,evidenceSha256:fact.citation.evidenceSha256,decision:'approved'}]}});
     assert.equal(response.statusCode,200,response.body);assert.equal(authorizations,1);assert.equal(commits,1);
   }finally{await app.close();}
+});
+
+test('the public gateway lets every method the engine facade routes reach it',()=>{
+  const caddy=readFileSync(new URL('../../../ops/caddy/Caddyfile',import.meta.url),'utf8');
+  const allowed=caddy.split('\n').map((line,index,lines)=>({line,next:lines[index+1]??''}))
+    .find(({line,next})=>line.trim().startsWith('method ')&&next.includes('/api/workspace/v1/*'))?.line.trim().split(/\s+/u).slice(1)??[];
+  const facade=readFileSync(new URL('./engineFacade.ts',import.meta.url),'utf8');
+  const methods=new Set([...facade.matchAll(/^\s*\['(GET|POST|PUT|PATCH|DELETE)',/gmu)].map(match=>match[1]!));
+  assert.ok(methods.has('DELETE'));
+  for(const method of methods)assert.ok(allowed.includes(method),`${method} is routed but the gateway refuses it`);
 });
