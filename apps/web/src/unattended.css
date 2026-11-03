@@ -454,3 +454,18 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .evidence-main-mark{opacity:.8}
 .fact-repeats{display:block;font-size:12px;margin-top:4px}
 .fact-repeats summary{cursor:pointer;color:var(--review-muted,#52636c)}
+/* One line per short fact, so a place reads as a card rather than a form. */
+.adaptive-fields{grid-template-columns:minmax(0,1fr);gap:2px}
+.adaptive-fact:not(.narrative-fact):not(.spatial-fact-card){display:grid;grid-template-columns:minmax(84px,max-content) minmax(0,1fr) auto;align-items:center;column-gap:10px}
+.adaptive-fact:not(.narrative-fact):not(.spatial-fact-card)>:nth-child(n+4){grid-column:1/-1}
+.adaptive-fact:not(.narrative-fact):not(.spatial-fact-card)>.fact-state{margin-top:0}
+.adaptive-fact .fact-actions .ant-btn{color:var(--review-muted,#52636c);padding-inline:4px}
+@media(hover:hover){.adaptive-fact .fact-actions,.adaptive-fact .adaptive-fact-label>.ant-checkbox-wrapper{opacity:0;transition:opacity .1s}
+  .adaptive-fact:hover .fact-actions,.adaptive-fact:focus-within .fact-actions,.adaptive-fact.active .fact-actions,
+  .adaptive-fact:hover .adaptive-fact-label>.ant-checkbox-wrapper,.adaptive-fact:focus-within .adaptive-fact-label>.ant-checkbox-wrapper,.adaptive-fact .adaptive-fact-label>.ant-checkbox-wrapper-checked{opacity:1}}
+.place-approve{flex-shrink:0}
+@media(max-width:600px){.adaptive-fact:not(.narrative-fact):not(.spatial-fact-card){grid-template-columns:minmax(72px,max-content) minmax(0,1fr)}
+  .adaptive-fact:not(.narrative-fact):not(.spatial-fact-card)>.fact-state{grid-column:1/-1;justify-content:flex-end}
+  .adaptive-row-heading .place-approve{grid-column:2;justify-self:start}}
+@media(hover:hover){.adaptive-fact{position:relative}.adaptive-fact>.fact-state{min-height:0}
+  .adaptive-fact .fact-actions{position:absolute;top:2px;right:4px;background:var(--workspace-ffffff);border-radius:4px}}

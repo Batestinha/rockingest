@@ -23,6 +23,13 @@ let data:FactWorkspace={sourceId,documentId:sourceId,runId,displayName:'Source r
   reviewRevision:hash,columns:[{letter:'a',field:'$subject'},{letter:'b',field:'name'},{letter:'c',field:'grade'}],
   subjects:[subject('sensual','Sensual Visions',1,[2],.118),subject('trikini','Trikini',2,[2],.138),subject('crossing','Across pages',3,[3,4],.2),subject('last','Last row',4,[5],.2)],
   pages:[1,2,3,4,5].map(page=>({id:id(page),pageNumber:page,width:1191,height:1684,textHeight:18,text:'Retained source text',imageUrl:image,sourceUrl:null})),versions:[],deliveries:[]};
+if(query.get('fixture')==='places'){
+  const place=(key:string,name:string,kind:string,rowNumber:number,parentKey:string|null,facts:ReviewFact[])=>({key,name,rowNumber,kind,section:'BIKINI',parentKey,sourceLabel:'',ready:true,waitingReason:null,facts});
+  data.subjects=[place('g','Boulder G','boulder',1,null,[fact('g','name','Boulder G',[2],.1),fact('g','source_label','G',[2],.1),fact('g','map_position','Marked G on the map',[2],.1),fact('g','subject_relation','Bikini',[2],.1)]),
+    place('r','Ritual Inicial','problem',2,'g',[fact('r','name','Ritual Inicial',[2],.12),fact('r','grade','6b',[2],.12),fact('r','description','Left traverse on the middle of the face, over the pool of water',[2],.12),fact('r','source_label','1',[2],.12),fact('r','subject_relation','Boulder G',[2],.12)]),
+    place('f','Foice','problem',3,'g',[fact('f','name','Foice',[2],.14),fact('f','grade','6b+',[2],.14),{...fact('f','source_label','2?',[2],.14),uncertain:true}]),
+    place('e','Boulder E','boulder',4,null,[fact('e','name','Boulder E',[2],.2),fact('e','subject_relation','Bikini',[2],.2)])] as never;
+}
 if(query.get('fixture')==='long'){
   data.columns!.push({field:'text',letter:'d'},{field:'heading',letter:'e'},{field:'kind',letter:'f'});
   data.subjects.unshift({key:'access',name:'Unnamed subject',rowNumber:1,kind:'access_note',section:'Source · Page 1',ready:true,waitingReason:null,
