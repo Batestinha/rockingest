@@ -94,7 +94,6 @@
   "Source": "Fonte",
   "Activity": "Atividade",
   "Next check": "Próxima verificação",
-  "Add a source. Review its facts when they are ready.": "Adicione uma fonte. Reveja os factos quando estiverem prontos.",
   "Search sources": "Pesquisar fontes",
   "Next scheduled check:": "Próxima verificação agendada:",
   "Source evidence": "Evidências da fonte",
@@ -1072,5 +1071,7 @@
   "Finish signing in later": "Concluir o início de sessão mais tarde",
   "The account is saved. If you close this, you can sign in from its card.": "A conta foi guardada. Se fechar isto, pode iniciar sessão a partir do respetivo cartão.",
   "You sign in on the provider’s own login page next. Rockingest stores its credential privately.": "A seguir, inicia sessão na página do próprio fornecedor. O Rockingest guarda a credencial de forma privada.",
-  "Subscriptions are always tried before API accounts. Equal primaries rotate per work item before ordered fallbacks. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.": "As subscrições são sempre experimentadas antes das contas de API. As configurações principais equivalentes alternam por tarefa antes das alternativas pela ordem definida. Cada uma tenta as contas preferidas, a preferência global e depois outras contas compatíveis. Falhas de acesso ou resultados avaliados de forma independente podem excluir uma configuração. Não são escolhidos outros modelos nem outras definições de raciocínio."
+  "Subscriptions are always tried before API accounts. Equal primaries rotate per work item before ordered fallbacks. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.": "As subscrições são sempre experimentadas antes das contas de API. As configurações principais equivalentes alternam por tarefa antes das alternativas pela ordem definida. Cada uma tenta as contas preferidas, a preferência global e depois outras contas compatíveis. Falhas de acesso ou resultados avaliados de forma independente podem excluir uma configuração. Não são escolhidos outros modelos nem outras definições de raciocínio.",
+  "Processing details for {0}": "Detalhes de processamento de {0}",
+  "{0} of {1} pages fully processed": "{0} de {1} páginas totalmente processadas"
 }

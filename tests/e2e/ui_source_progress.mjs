@@ -11,8 +11,14 @@ try{
     await page.goto(`${process.env.QA_ORIGIN??'http://127.0.0.1:5174'}/test/source-progress.html`);
     await page.getByRole('heading',{name:'Sources',exact:true}).waitFor();
     const root=page.locator('.processing-source-list').first();
+    // Closed rows stay small enough to scan the whole queue without scrolling.
+    const rows=page.locator('.processing-source-card');
+    assert.equal(await page.locator('.source-row-details').count(),0,'details stay closed until asked for');
+    for(const box of await rows.evaluateAll(items=>items.map(item=>item.getBoundingClientRect().height)))assert.ok(box<=(width<820?130:56),`row height ${box} at ${width}px`);
+    for(const button of await page.locator('.source-row-expand').all())await button.click();
+    assert.equal(await page.locator('.source-row-details').count(),await rows.count());
     assert.ok(await root.getByText('6 individual facts ready for review',{exact:true}).first().isVisible());
-    assert.ok(await root.getByText('2721 facts awaiting verification',{exact:true}).isVisible());
+    assert.ok(await root.getByText('2,721 facts awaiting verification',{exact:true}).isVisible());
     assert.ok(await root.getByText('Processing failure',{exact:true}).isVisible());
     assert.ok(await root.getByText('External blocker',{exact:true}).isVisible());
     assert.ok(await root.getByText('pdf_unsupported_text_layer',{exact:true}).isVisible());
@@ -25,7 +31,8 @@ try{
     assert.match(text,/Last progress/u);
     assert.match(text,/Linked files fully ingested: 0 \/ 2/u);
     assert.ok(await page.getByText('2 sources + 2 linked files shown',{exact:true}).isVisible());
-    assert.ok(await page.getByText('Processing paused',{exact:true}).first().isVisible());
+    await page.getByRole('button',{name:'Processing status'}).click();
+    await page.getByText('Processing paused',{exact:true}).first().waitFor();
     assert.equal(await root.getByText('100% ingested · 0 automated work left',{exact:true}).count(),0);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'progress remains readable without horizontal page overflow');
     if(process.env.QA_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.QA_SCREENSHOT_DIR}/source-progress-${width}.png`,fullPage:true});
