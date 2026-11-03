@@ -676,6 +676,7 @@ export const ingestApi = {
   processingChanges:(sourceId:string,entryId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history/${entryId}`,ProcessingChangesSchema),
   sourceFacts:(id:string,documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,scope:'summary-v2'})}`,FactWorkspaceSchema),
   sourceFactEvidence:(id:string,subjectKeys:string[],documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,subjects:subjectKeys.join(',')})}`,FactEvidenceDetailSchema),
+  sourceAutoPublish:(id:string,enabled:boolean)=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/auto-publish`,z.object({enabled:z.boolean()}).strict(),{enabled}),
   sourceFactVisibility:(id:string,visibility:'MEMBERS'|'PUBLIC')=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/fact-visibility`,
     z.object({visibility:z.enum(['MEMBERS','PUBLIC']),updatedFacts:z.number().int().nonnegative()}).strict(),{visibility}),
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,

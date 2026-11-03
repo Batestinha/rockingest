@@ -739,3 +739,7 @@ INSERT INTO engine_schema(version) VALUES(30) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS audit_identity_checks ON audit(resource_id,action,(details->>'policy'),(details->>'revisionId'))
   WHERE action IN ('interpretation.identity_citations_checked','interpretation.identity_support_checked');
 INSERT INTO engine_schema(version) VALUES(31) ON CONFLICT DO NOTHING;
+
+-- NULL follows the source's kind: a guidebook PDF publishes clean facts, a website waits.
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS auto_publish boolean;
+INSERT INTO engine_schema(version) VALUES(32) ON CONFLICT DO NOTHING;

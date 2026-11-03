@@ -259,6 +259,16 @@ async def label(source_id: UUID, request: Request):
     return {'id': str(source_id)}
 
 
+@app.put('/sources/{source_id}/auto-publish')
+async def source_auto_publish(source_id: UUID, request: Request):
+    enabled = (await request.json())['enabled']
+    with connect() as db:
+        if not db.execute('UPDATE sources SET auto_publish=%s WHERE id=%s RETURNING id', (bool(enabled), source_id)).fetchone():
+            intake.fail('source_not_found', 404)
+        audit(db, request.headers['x-engine-actor'], 'source.auto_publish', source_id, {'enabled': bool(enabled)})
+        return {'enabled': bool(enabled)}
+
+
 @app.put('/sources/{source_id}/fact-visibility')
 async def fact_visibility(source_id: UUID, request: Request):
     body=await request.json()

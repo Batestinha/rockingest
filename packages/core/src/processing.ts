@@ -89,7 +89,7 @@ export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:Fa
   // Client-side only: other extractions of this exact fact that one decision also covers.
   repeatedFactKeys:z.array(z.string()).optional(),repeatedPageIds:z.array(z.string()).optional(),
   alternatives:z.array(z.object({value:FactValueSchema,citation:FactCitationSchema}).strict()).max(100).optional(),
-  decision:z.enum(['pending','approved','rejected','corrected']),reviewerUserId:z.string().uuid().nullable(),
+  decision:z.enum(['pending','approved','rejected','corrected']),automatic:z.boolean().optional(),reviewerUserId:z.string().uuid().nullable(),
   approval:FactApprovalSchema.nullable(),removed:z.boolean().default(false),verificationNote:z.string().nullable().default(null),
   sourceLocations:z.array(z.object({pageId:z.string().uuid(),pageNumber:z.number().int(),
     boxes:z.array(z.object({x:z.number(),y:z.number(),width:z.number(),height:z.number()}).strict()),
@@ -175,7 +175,7 @@ export const InterpretationTopoFeatureSchema=z.object({id:z.string().uuid(),key:
   imageSha256:z.string(),geometry:TopoGeometrySchema,subjectKeys:z.array(z.string()),featureKeys:z.array(z.string()),
   citation:FactCitationSchema}).strict();
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
-  factVisibility:z.enum(['PRIVATE','MEMBERS','PUBLIC']).optional(),
+  factVisibility:z.enum(['PRIVATE','MEMBERS','PUBLIC']).optional(),autoPublish:z.boolean().optional(),
   // A summary omits highlight locations; the reviewed page loads them as FactEvidenceDetail.
   scope:z.literal('summary').optional(),
   interpretation:z.object({progress:InterpretationProgressSchema,features:z.array(InterpretationTopoFeatureSchema)}).strict().optional(),

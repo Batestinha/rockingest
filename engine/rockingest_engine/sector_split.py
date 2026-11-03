@@ -193,6 +193,18 @@ def split(db, version, sector_name, sectors, positions):
     return members
 
 
+def repair_promoted(db, version):
+    """Places made sectors with an unchanged value kept the place's revision. Give them their own."""
+    rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS subject_id,s.fact_visibility FROM facts f
+        JOIN source_fact_revisions r ON r.id=f.delivery_revision_id JOIN versions v ON v.id=f.version_id JOIN sources s ON s.id=v.source_id
+        WHERE f.version_id=%s AND f.subject_kind='sector' AND r.payload->>'subjectKind'<>'sector' AND NOT f.superseded
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)''', (version['id'],)).fetchall()
+    for fact in rows:
+        fact_revisions.materialize(db, fact, subject_id=fact['subject_id'], observation=str(fact['observation_id']),
+                                   visibility=fact['fact_visibility'], reason='sector')
+    return len(rows)
+
+
 def main():
     with connect() as db:
         version = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
@@ -203,6 +215,8 @@ def main():
         for sector_name, sectors in SPLITS.items():
             print(sector_name, split(db, version, sector_name, sectors, positions), flush=True)
             db.commit()
+        print('repaired', repair_promoted(db, version), flush=True)
+        db.commit()
 
 
 if __name__ == '__main__':

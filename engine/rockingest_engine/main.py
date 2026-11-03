@@ -60,7 +60,6 @@ def main():
         import uvicorn
         from .api import app
         from .views import warm_overview
-        import threading
         threading.Thread(target=warm_overview, daemon=True).start()
         try:
             uvicorn.run(app, host='0.0.0.0', port=4105, access_log=False)
