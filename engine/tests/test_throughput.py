@@ -163,6 +163,22 @@ class PersistenceTests(unittest.TestCase):
             self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(w2,)).fetchone()['workflow_id'])
             db.rollback()
 
+    def test_a_file_page_left_out_of_the_run_is_not_counted(self):
+        from rockingest_engine.interpretation_views import page_status
+        first,w1,_,_=self.fixture()
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM units WHERE id=%s',(w1,)).fetchone()['version_id']
+            self.assertEqual(len(page_status(db,version)),1)
+            poster=add_unit(db,version,'page','poster',{})
+            sha=blobs.put(b'poster')
+            db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+                VALUES(%s,%s,%s,2,'Poster','poster',%s,%s)""",(uid(),version,poster,sha,sha))
+            self.assertEqual(len(page_status(db,version)),1)
+            # Before any unit exists the run is not prepared, so a page still counts as waiting.
+            db.execute("UPDATE interpretation_units SET state='excluded' WHERE version_id=%s",(version,))
+            self.assertEqual(len(page_status(db,version)),2)
+            db.rollback()
+
     def isolated_roots(self,db,works):
         versions=[db.execute('SELECT version_id FROM units WHERE id=%s',(w,)).fetchone()['version_id'] for w in works]
         db.execute('UPDATE versions SET current=false WHERE NOT(id=ANY(%s::uuid[]))',(versions,))

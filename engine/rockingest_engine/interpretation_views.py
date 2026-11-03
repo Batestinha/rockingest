@@ -8,7 +8,7 @@ from .work_issues import CURRENT_ISSUE_SQL
 
 def page_status(db,version_id,page_ids=None):
     if not db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s',(version_id,)).fetchone(): return None
-    pages=db.execute('''SELECT p.id FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.version_id=%s
+    pages=db.execute('''SELECT p.id,u.kind AS captured_as FROM pages p JOIN units u ON u.id=p.unit_id WHERE p.version_id=%s
         AND (%s::uuid[] IS NULL OR p.id=ANY(%s::uuid[]))
         AND (u.kind='page' OR EXISTS(SELECT 1 FROM review_document_pages r JOIN
             (SELECT DISTINCT ON(language) id FROM review_documents WHERE version_id=%s AND complete ORDER BY language,created_at DESC) d
@@ -27,6 +27,10 @@ def page_status(db,version_id,page_ids=None):
     for unit in units:
         for page in unit['page_ids']:
             if page in grouped: grouped[page].append(unit)
+    # A file page left out of a prepared run, such as the poster behind its own
+    # crops, will never be read. Counting it would hold the total one short forever.
+    if page_ids is None and units:
+        pages=[p for p in pages if p['captured_as']!='page' or grouped[str(p['id'])]]
     # A comparison of already extracted readings is checking, not extraction.
     # One with no proposal must not turn a read page back into an unread one.
     def read_units(page):return [u for u in grouped[str(page['id'])] if not u['source_key'].startswith('reconcile:')]

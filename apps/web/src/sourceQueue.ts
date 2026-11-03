@@ -39,7 +39,14 @@ export function processingOrder<T extends {parent:{addedAt?:string|null}}>(famil
   });
 }
 
-/** A source is taking its turn later when it has nothing running and is not first in line. */
-export function waitingItsTurn(row:Queued,first:string|undefined){
-  return row.sourceId!==first&&!row.progress.details?.current.length;
+const STALLED_AFTER_MS=60*60*1000;
+
+/** Whether any source has made progress recently. Without it, "queued" would hide a stall. */
+export function queueMoving(rows:{progress:{lastProgressAt?:string|null}}[],now=Date.now()){
+  return rows.some(row=>row.progress.lastProgressAt&&now-Date.parse(row.progress.lastProgressAt)<STALLED_AFTER_MS);
+}
+
+/** A source is taking its turn later when it has nothing running, is not first in line, and the queue is moving. */
+export function waitingItsTurn(row:Queued,first:string|undefined,moving=true){
+  return moving&&row.sourceId!==first&&!row.progress.details?.current.length;
 }
