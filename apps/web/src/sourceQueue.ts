@@ -33,7 +33,10 @@ const addedTime=(row:{addedAt?:string|null})=>row.addedAt?Date.parse(row.addedAt
 
 /** Sources finish one at a time, oldest first: the order Processing lists them in. */
 export function processingOrder<T extends {parent:{addedAt?:string|null}}>(families:T[]){
-  return [...families].sort((x,y)=>addedTime(x.parent)-addedTime(y.parent));
+  return [...families].sort((x,y)=>{
+    const a=addedTime(x.parent),b=addedTime(y.parent);
+    return a===b?0:a<b?-1:1;
+  });
 }
 
 /** A source is taking its turn later when it has nothing running and is not first in line. */

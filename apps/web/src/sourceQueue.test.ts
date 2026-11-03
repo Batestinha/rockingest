@@ -45,8 +45,8 @@ describe('source queue placement',()=>{
   });
   it('lists processing sources oldest first, unknown dates last',()=>{
     const family=(addedAt:string|null)=>({parent:{addedAt}});
-    expect(processingOrder([family('2026-11-03T00:00:00Z'),family(null),family('2026-11-01T00:00:00Z')]).map(item=>item.parent.addedAt))
-      .toEqual(['2026-11-01T00:00:00Z','2026-11-03T00:00:00Z',null]);
+    expect(processingOrder([family(null),family('2026-11-03T00:00:00Z'),family(null),family('2026-11-01T00:00:00Z')]).map(item=>item.parent.addedAt))
+      .toEqual(['2026-11-01T00:00:00Z','2026-11-03T00:00:00Z',null,null]);
   });
   it('treats a source as queued only when it is idle and not first in line',()=>{
     const row=(sourceId:string,current:string[])=>({sourceId,progress:{details:{current}} as unknown as SourceProgress});
