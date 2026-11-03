@@ -31,7 +31,7 @@ handle @centralPost {
 }
 
 @workspace {
-	method GET POST PUT PATCH
+	method GET POST PUT PATCH DELETE
 	path /api/workspace/v1/*
 }
 handle @workspace {
