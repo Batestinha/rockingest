@@ -14,7 +14,7 @@ import {siAnthropic,siGooglegemini,siOpenai,siMeta,siMinimax,siMistralai} from '
 import {PROVIDERS,nativeControls,nativeSettingsError,nativeSettingsLabel,configurationMatchesAccount,TASK_TYPES,type TaskRole,type TaskRouting,type RoutingPreview,
   type ExactConfiguration,type NativeSettings,type ModelSettings as Settings} from '@topomare/rockingest-core';
 import {ingestApi,type WorkspaceAccess} from './api.js';
-import {availableModels,modelChoiceKey,routingAfterDisconnect,reasoningCapabilities,configurationError,loginInProgress,loginProgressMessage} from './processingSettingsState.js';
+import {availableModels,modelChoiceKey,routingAfterDisconnect,reasoningCapabilities,configurationError,loginInProgress,loginProgressMessage,addAccount} from './processingSettingsState.js';
 
 const {Title,Text,Paragraph}=Typography;
 type Connection=Settings['connections'][number];
@@ -92,22 +92,47 @@ function Assignment({label,value,connections,onChange,onRefresh,busy}:{label:str
   </div>;
 }
 
+/** Where someone is in signing in, and what they do next. Used while adding an account and on its card. */
+function SignInProgress({connectionId,login,busy,onChange,onError}:{connectionId:string;login:LoginStatus|undefined;busy:boolean;onChange:(next:LoginStatus)=>void;onError:(text:string)=>void}){
+  const [code,setCode]=useState('');
+  const progress=loginProgressMessage(login?.state);
+  const submit=async()=>{try{await ingestApi.agentLoginCode(connectionId,code);setCode('');onChange(await ingestApi.agentLoginStatus(connectionId));}catch(error){onError(errorText(error));}};
+  return <>
+    {progress?<div role="status" aria-live="polite"><Alert type={login?.state==='connected'?'success':'info'} showIcon message={t(progress)}/></div>:null}
+    {login?.verificationUri?<div className="connection-login"><a href={login.verificationUri} target="_blank" rel="noreferrer">{t('Continue on the provider’s login page')}</a>{login.userCode?<Paragraph copyable>{login.userCode}</Paragraph>:null}
+      {login.needsCode?<Space><Input.Password aria-label={t('Provider authorization code')} autoComplete="off" value={code} onChange={event=>setCode(event.target.value)}/><Button loading={busy} disabled={!code} onClick={()=>void submit()}>{t('Complete sign-in')}</Button></Space>:null}</div>:null}
+  </>;
+}
+
 function ConnectionSetup({open,onClose,onSaved}:{open:boolean;onClose:()=>void;onSaved:()=>void}){
   const [name,setName]=useState(''),[provider,setProvider]=useState<Provider>('openai'),[accessType,setAccessType]=useState<Connection['accessType']>('subscription');
   const [email,setEmail]=useState('');
   const [endpoint,setEndpoint]=useState(''),[apiKey,setApiKey]=useState(''),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
-  const save=async()=>{setBusy(true);try{await ingestApi.createAgentConnection({name:name||providerLabel(provider),provider,accessType,
-    ...(accessType==='api'?{...(apiKey?{apiKey,accountEmail:email.trim()}:{}),...(endpoint?{endpoint}:{})}:{})});setApiKey('');setName('');setEndpoint('');setError(undefined);onSaved();onClose();}
-    catch(error){setError(errorText(error));}finally{setBusy(false);}};
-  return <Drawer title={t('Add AI account')} open={open} onClose={()=>{setApiKey('');onClose();}} width={460}
-    footer={<Button type="primary" loading={busy} onClick={()=>void save()}>{t('Add account')}</Button>}><Space direction="vertical" className="full-width" size="middle">
+  const [created,setCreated]=useState<string>(),[login,setLogin]=useState<LoginStatus>();
+  const close=()=>{setApiKey('');setName('');setEndpoint('');setEmail('');setError(undefined);setCreated(undefined);setLogin(undefined);onClose();};
+  const save=async()=>{setBusy(true);setError(undefined);try{
+    await addAccount({existingId:created,signIn:accessType==='subscription',
+      create:()=>ingestApi.createAgentConnection({name:name||providerLabel(provider),provider,accessType,
+        ...(accessType==='api'?{...(apiKey?{apiKey,accountEmail:email.trim()}:{}),...(endpoint?{endpoint}:{})}:{})}),
+      onCreated:id=>{setCreated(id);onSaved();},
+      login:id=>ingestApi.agentLogin(id),status:id=>ingestApi.agentLoginStatus(id),onLogin:setLogin,onDone:close});
+  }catch(error){setError(errorText(error));}finally{setBusy(false);}};
+  useEffect(()=>{if(!created||!loginInProgress(login?.state))return;let active=true;const timer=setInterval(()=>void ingestApi.agentLoginStatus(created).then(value=>{if(!active)return;setLogin(value);setError(undefined);
+    if(value.state==='connected'){onSaved();close();}}).catch(error=>{if(active)setError(errorText(error));}),2000);return()=>{active=false;clearInterval(timer);};},[created,login?.state]);// eslint-disable-line react-hooks/exhaustive-deps
+  const signingIn=Boolean(created&&login);
+  return <Drawer title={t('Add AI account')} open={open} onClose={close} width={460}
+    footer={loginInProgress(login?.state)?<Button onClick={close}>{t('Finish signing in later')}</Button>:<Button type="primary" loading={busy} onClick={()=>void save()}>{accessType==='subscription'?t(created?'Try signing in again':'Add and sign in'):t('Add account')}</Button>}><Space direction="vertical" className="full-width" size="middle">
+      {signingIn?<><SignInProgress connectionId={created!} login={login} busy={busy} onChange={setLogin} onError={setError}/>
+        {loginInProgress(login?.state)?<Text type="secondary">{t('The account is saved. If you close this, you can sign in from its card.')}</Text>:null}</>:null}
+      <div hidden={signingIn}><Space direction="vertical" className="full-width" size="middle">
       <Text>{t('Provider')}</Text><Select aria-label={t('AI provider')} value={provider} options={providers.map(item=>({...item,label:<Space><ProviderLogo provider={item.value as Provider} size={18}/>{item.label}</Space>}))}
         onChange={value=>{setProvider(value);if(!('subscription' in PROVIDERS[value]))setAccessType('api');}}/>
       <Text>{t('Access')}</Text><Select aria-label={t('Provider access')} value={accessType} onChange={setAccessType} options={!('subscription' in PROVIDERS[provider])?[{value:'api',label:'API'}]:[{value:'subscription',label:t('Provider subscription')},{value:'api',label:'API'}]}/>
       <Text>{t('Account name')}</Text><Input aria-label={t('Account name')} placeholder={t('Optional display name')} value={name} onChange={event=>setName(event.target.value)}/>
       {accessType==='api'?<><Text>{t('Account email')}</Text><Input type="email" aria-label={t('Account email')} value={email} onChange={event=>setEmail(event.target.value)}/><Text type="secondary">{t('User supplied. Required when entering an API key; it is not verified by the provider.')}</Text><Text>{t('API credential')}</Text><Input.Password aria-label={t('API credential')} autoComplete="new-password" value={apiKey} onChange={event=>setApiKey(event.target.value)}/>
         <Text>{t('Endpoint')} {provider==='compatible'?'':t('(optional)')}</Text><Input aria-label={t('API endpoint')} placeholder={provider==='compatible'?'https://…/v1':t('Default provider endpoint')} value={endpoint} onChange={event=>setEndpoint(event.target.value)}/></>:
-        <Paragraph type="secondary">{t('After adding the account, sign in through the provider’s own login page. Rockingest stores its credential privately.')}</Paragraph>}
+        <Paragraph type="secondary">{t('You sign in on the provider’s own login page next. Rockingest stores its credential privately.')}</Paragraph>}
+      </Space></div>
       {error?<Alert type="error" message={error}/>:null}</Space></Drawer>;
 }
 
@@ -162,18 +187,15 @@ export function AgentUnavailableNotices(){
 
 function ConnectionControls({connection,onUpdated,onDisconnect}:{connection:Connection;onUpdated:()=>void;onDisconnect:()=>Promise<void>}){
   const [email,setEmail]=useState(connection.capabilities.accountIdentity?.email??'');
-  const [login,setLogin]=useState<LoginStatus>(),[code,setCode]=useState(''),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
+  const [login,setLogin]=useState<LoginStatus>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
   const action=async(work:()=>Promise<unknown>)=>{setBusy(true);try{await work();setError(undefined);onUpdated();}catch(error){setError(errorText(error));}finally{setBusy(false);}};
   useEffect(()=>{if(connection.accessType!=='subscription')return;let active=true;void ingestApi.agentLoginStatus(connection.id).then(value=>{if(active)setLogin(value);}).catch(error=>{if(active)setError(errorText(error));});return()=>{active=false;};},[connection.id,connection.accessType]);
   useEffect(()=>{if(!loginInProgress(login?.state))return;let active=true;const timer=setInterval(()=>void ingestApi.agentLoginStatus(connection.id).then(value=>{if(!active)return;setLogin(value);setError(undefined);if(value.state==='connected')onUpdated();}).catch(error=>{if(active)setError(errorText(error));}),2000);return()=>{active=false;clearInterval(timer);};},[connection.id,login?.state,onUpdated]);
-  const progress=loginProgressMessage(login?.state);
   return <Space direction="vertical" className="full-width" size="middle"><Space wrap>
     {connection.accessType==='subscription'&&connection.authenticationState!=='disconnected'?<Button loading={busy} disabled={loginInProgress(login?.state)} onClick={()=>void action(async()=>{const started=await ingestApi.agentLogin(connection.id);setLogin({state:started.state,sessionId:started.sessionId,verificationUri:null,userCode:null,needsCode:false,errorCode:null});setLogin(await ingestApi.agentLoginStatus(connection.id));})}>{t('Sign in')}</Button>:null}
     <Button icon={<RefreshCw size={14}/>} loading={busy} disabled={connection.authenticationState!=='connected'} onClick={()=>void action(()=>ingestApi.refreshAgentModelCatalog(connection.id))}>{t('Refresh account')}</Button>
     {login?.sessionId&&loginInProgress(login.state)?<Button loading={busy} icon={<X size={14}/>} onClick={()=>void action(async()=>{await ingestApi.cancelAgentLogin(connection.id,login.sessionId!);setLogin(await ingestApi.agentLoginStatus(connection.id));})}>{t('Cancel sign-in')}</Button>:null}</Space>
-    {progress?<div role="status" aria-live="polite"><Alert type={login?.state==='connected'?'success':'info'} showIcon message={t(progress)}/></div>:null}
-    {login?.verificationUri?<div className="connection-login"><a href={login.verificationUri} target="_blank" rel="noreferrer">{t('Continue on the provider’s login page')}</a>{login.userCode?<Paragraph copyable>{login.userCode}</Paragraph>:null}
-      {login.needsCode?<Space><Input.Password aria-label={t('Provider authorization code')} autoComplete="off" value={code} onChange={event=>setCode(event.target.value)}/><Button disabled={!code} onClick={()=>void action(async()=>{await ingestApi.agentLoginCode(connection.id,code);setCode('');setLogin(await ingestApi.agentLoginStatus(connection.id));})}>{t('Complete sign-in')}</Button></Space>:null}</div>:null}
+    <SignInProgress connectionId={connection.id} login={login} busy={busy} onChange={setLogin} onError={setError}/>
     <Paragraph type="secondary">{t('Access checks confirm that the selected configuration can complete a small text or image request. They use provider usage and do not measure task quality.')}</Paragraph>
     {connection.capabilities.modelCatalog?<><Space wrap><Tag color={connection.capabilities.modelCatalog.stale?'gold':'default'}>{t(connection.capabilities.modelCatalog.stale?'Catalog needs refresh':'Catalog retrieved')}</Tag>
       <Text type="secondary">{connection.capabilities.modelCatalog.source==='subscription_client'?t('Official provider client'):t('Provider API')}</Text>
