@@ -765,3 +765,19 @@ CREATE TABLE IF NOT EXISTS source_topo_scans (
     scanned_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO engine_schema(version) VALUES(33) ON CONFLICT DO NOTHING;
+
+-- Separate files that are parts of one guidebook.
+CREATE TABLE IF NOT EXISTS source_guides (
+    id uuid PRIMARY KEY,
+    name text NOT NULL UNIQUE,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS source_guide_parts (
+    source_id uuid PRIMARY KEY REFERENCES sources(id),
+    guide_id uuid NOT NULL REFERENCES source_guides(id),
+    ordinal integer NOT NULL,
+    area_name text NOT NULL,
+    edition text NOT NULL DEFAULT 'current' CHECK (edition IN ('current','earlier')),
+    UNIQUE (guide_id, ordinal)
+);
+INSERT INTO engine_schema(version) VALUES(34) ON CONFLICT DO NOTHING;

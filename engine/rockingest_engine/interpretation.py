@@ -170,6 +170,10 @@ an evidence anchor ID. Use null for a standalone attribute; climb_reference requ
 The original image is the coordinate frame (normalized x,y from its top-left). Read the whole image.
 Represent markings as linked features: route_line connects a printed line and its numbered climb;
 map_marker connects a mapped rock/place; access_path and symbols/legends retain their relationships.
+guideContext, when present, says this file is one part of a guidebook and lists what its other parts state. Use it only
+to understand this part: which area it belongs to and what its references mean, such as a parking name or another sector.
+Never publish a claim from it: every claim still cites this source's own anchors. An edition of earlier means this part comes
+from an older edition, so don't treat the current book as describing its subjects unless this part says so.
 legendSourceContext identifies original source passages retrieved as possible legends. Check whether
 each legend applies to the target image and use the applicable passage to interpret its symbols and
 relationships. This read-only context can explain a target marking; it does not create another extraction
@@ -607,6 +611,8 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     result=from_identity_source(db,row['version_id'],result,graph,
                        maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])),
                        findings=active,evidence_scope=evidence_scope)
+    from .source_guides import attach as attach_guide_context
+    result=attach_guide_context(db,row,result)
     from .source_retrieval import from_identity_images
     obligations=identity_scope if identity_scope is not None else [f['target'] for f in active]
     result=from_identity_images(db,row['version_id'],result,graph,obligations,active,evidence_scope)
@@ -888,7 +894,7 @@ locators saves context without summarizing or dropping source evidence.
         'definitionPolicy','dependencyPolicy','sourceRecipes','reconciliation','identityImageContext',
         'localNumberIdentityPolicy','retiredAreaNumberIdentityKeys',
         'identityComparisons','claimFieldMeanings','geometryReviewPolicy','legendMeaningPolicy','legendSourceContext',
-        'legendContextDeferred','pendingIdentityContext','nativeImageInspections','imageInspectionStage',
+        'legendContextDeferred','guideContext','pendingIdentityContext','nativeImageInspections','imageInspectionStage',
         'nativeImageInspectionRequirements') if key in packet}
     result['anchors']=[{key:a[key] for key in ('id','kind','text','pageNumber','pageId','sourceUrl','headings','rowHtml','sourceLinks','width','height') if key in a}
                        for a in packet['anchors']]
