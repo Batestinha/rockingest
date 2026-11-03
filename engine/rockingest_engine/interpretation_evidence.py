@@ -245,6 +245,14 @@ def visible_text(page,maximum_gap=3):
         if text[start:end].strip():yield start,end,text[start:end]
 
 
+def skipped_poster(db,version_id):
+    """The id of the page pdf_bundles leaves out of a cropped poster, if there is one."""
+    pages=db.execute('''SELECT p.* FROM pages p JOIN units u ON u.id=p.unit_id
+        WHERE p.version_id=%s AND u.kind='page' ORDER BY p.number''',(version_id,)).fetchall()
+    _,poster=tiled_pages(pages)
+    return str(poster['id']) if poster else None
+
+
 def pdf_bundles(db,version_id):
     pages=db.execute('''SELECT p.* FROM pages p JOIN units u ON u.id=p.unit_id
         WHERE p.version_id=%s AND u.kind='page' ORDER BY p.number''',(version_id,)).fetchall()

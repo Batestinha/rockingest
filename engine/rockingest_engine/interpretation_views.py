@@ -27,10 +27,12 @@ def page_status(db,version_id,page_ids=None):
     for unit in units:
         for page in unit['page_ids']:
             if page in grouped: grouped[page].append(unit)
-    # A file page left out of a prepared run, such as the poster behind its own
-    # crops, will never be read. Counting it would hold the total one short forever.
-    if page_ids is None and units:
-        pages=[p for p in pages if p['captured_as']!='page' or grouped[str(p['id'])]]
+    # A poster behind its own crops is deliberately never read. Any other file
+    # page without a unit is unfinished work and still holds the source open.
+    if page_ids is None and units and any(p['captured_as']=='page' and not grouped[str(p['id'])] for p in pages):
+        from .interpretation_evidence import skipped_poster
+        poster=skipped_poster(db,version_id)
+        pages=[p for p in pages if str(p['id'])!=poster]
     # A comparison of already extracted readings is checking, not extraction.
     # One with no proposal must not turn a read page back into an unread one.
     def read_units(page):return [u for u in grouped[str(page['id'])] if not u['source_key'].startswith('reconcile:')]
