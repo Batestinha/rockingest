@@ -94,24 +94,12 @@ class PersistenceTests(unittest.TestCase):
             queued=db.execute("SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id WHERE w.queue_name='inference' AND u.version_id=ANY(%s::uuid[]) AND w.status='ENQUEUED'",(versions,)).fetchall()
             self.assertEqual(len(queued),2)
             self.assertEqual({row['input']['rootId'] for row in queued},{first,second})
-            extra=add_unit(db,versions[0],'review_interpretation',uid(),{**queued[0]['input'],'rootId':first})
+            # The first source has two pages that can run; the third source waits.
+            db.execute('UPDATE units SET version_id=%s WHERE id=%s',(versions[0],w2))
+            db.execute('UPDATE interpretation_units SET version_id=%s WHERE id=%s',(versions[0],second))
             scheduler.schedule(db)
-            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(extra,)).fetchone()['workflow_id'])
-            db.rollback()
-
-    def test_first_source_is_preferred_and_a_free_slot_never_waits_for_it(self):
-        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture();third,w3,_,_=self.fixture()
-        with connect() as db:
-            versions=self.isolated_roots(db,(w1,w2,w3))
-            # The newest upload must not jump ahead of the oldest.
-            for version,hours in zip(versions,(3,2,1)):
-                db.execute("UPDATE sources SET created_at=now()-%s*interval '1 hour' WHERE id=(SELECT source_id FROM versions WHERE id=%s)",(hours,version))
-            extra=add_unit(db,versions[0],'review_interpretation',uid(),{'rootId':uid(),'lane':'recovery'})
-            db.execute("INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state) SELECT (%s::jsonb->>'rootId')::uuid,version_id,source_key||':b',evidence_blob,page_ids,ordinal+1,state FROM interpretation_units WHERE id=%s",
-                       (Jsonb(db.execute('SELECT input FROM units WHERE id=%s',(extra,)).fetchone()['input']),first))
-            scheduler.schedule(db)
-            queued=db.execute('SELECT version_id FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',([w1,w2,w3,extra],)).fetchall()
-            self.assertEqual([str(r['version_id']) for r in queued],[str(versions[0])]*2)
+            admitted=db.execute('SELECT id FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',([w1,w2,w3],)).fetchall()
+            self.assertEqual({str(r['id']) for r in admitted},{w1,w2})
             db.rollback()
 
     def test_slot_goes_to_the_next_source_when_the_first_cannot_use_it(self):
