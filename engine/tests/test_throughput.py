@@ -163,6 +163,29 @@ class PersistenceTests(unittest.TestCase):
             self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(w2,)).fetchone()['workflow_id'])
             db.rollback()
 
+    def test_only_a_poster_behind_its_crops_is_left_out_of_the_page_count(self):
+        from rockingest_engine.interpretation_views import page_status
+        first,w1,_,_=self.fixture()
+        text='Sub Sector Vivac 1. Bruce Lee, V8. '*10
+        crop=[{'start':i,'end':i+1,'box':{'x':.1,'y':.1,'width':.1,'height':.1}} for i in range(4)]
+        poster=[{'start':i,'end':i+1,'box':{'x':.1,'y':.1,'width':.1,'height':.1}} for i in range(40)]
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM units WHERE id=%s',(w1,)).fetchone()['version_id']
+            db.execute('UPDATE pages SET text=%s,geometry=%s WHERE version_id=%s',
+                       (text,Jsonb({'layers':[{'text':text,'spans':crop}]}),version))
+            ids={}
+            for number,name,spans in ((2,'crop',crop),(3,'crop2',crop),(4,'poster',poster)):
+                unit=add_unit(db,version,'page',name,{});sha=blobs.put(name.encode());ids[name]=uid()
+                db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,geometry)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(ids[name],version,unit,number,name,text,sha,sha,
+                    Jsonb({'layers':[{'text':text,'spans':spans}]})))
+            counted={str(row['id']) for row in page_status(db,version)}
+            self.assertEqual(len(counted),3)
+            self.assertNotIn(ids['poster'],counted)
+            # Crops without a unit are unfinished work, not skipped pages.
+            self.assertIn(ids['crop'],counted)
+            db.rollback()
+
     def isolated_roots(self,db,works):
         versions=[db.execute('SELECT version_id FROM units WHERE id=%s',(w,)).fetchone()['version_id'] for w in works]
         db.execute('UPDATE versions SET current=false WHERE NOT(id=ANY(%s::uuid[]))',(versions,))

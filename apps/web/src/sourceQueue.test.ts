@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {SourceProgress} from '@topomare/rockingest-core';
-import {processingOrder,queuePages,queueSection,reviewedPages,sectionStartsOpen,waitingItsTurn} from './sourceQueue.js';
+import {processingOrder,queueMoving,queuePages,queueSection,reviewedPages,sectionStartsOpen,waitingItsTurn} from './sourceQueue.js';
 
 const progress=(values:object)=>({verification:{completed:5,total:20},...values}) as unknown as SourceProgress;
 
@@ -53,5 +53,14 @@ describe('source queue placement',()=>{
     expect(waitingItsTurn(row('b',[]),'a')).toBe(true);
     expect(waitingItsTurn(row('a',[]),'a')).toBe(false);
     expect(waitingItsTurn(row('b',['running']),'a')).toBe(false);
+  });
+  it('stops calling sources queued once nothing in the queue has moved for an hour',()=>{
+    const now=Date.parse('2026-11-03T12:00:00Z');
+    const at=(lastProgressAt:string|null)=>({progress:{lastProgressAt}});
+    expect(queueMoving([at('2026-11-03T08:00:00Z'),at('2026-11-03T11:30:00Z')],now)).toBe(true);
+    expect(queueMoving([at('2026-11-03T08:00:00Z'),at(null)],now)).toBe(false);
+    const row={sourceId:'b',progress:{details:{current:[]}} as unknown as SourceProgress};
+    expect(waitingItsTurn(row,'a',true)).toBe(true);
+    expect(waitingItsTurn(row,'a',false)).toBe(false);
   });
 });
