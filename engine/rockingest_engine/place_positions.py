@@ -6,8 +6,8 @@ correct them in Rockdev. Calculated positions are delivered without a review
 decision, on the user's instruction (2026-11-03), once their subject has an
 approved fact.
 """
-import json
 import math
+import re
 
 import jsonschema
 from psycopg.types.json import Jsonb
@@ -34,8 +34,11 @@ SCHEMA = {'type': 'object', 'additionalProperties': False,
               'scaleBarMetres': {'type': ['number', 'null'], 'exclusiveMinimum': 0},
               'north': _SEGMENT,
               'notes': {'type': 'string', 'maxLength': 2000}}}
+CALIBRATION_VERSION = 'v2'
 PROMPT = '''This image is one page of a climbing guidebook. Report what it prints for placing it on a real map.
 All positions are fractions of the image size: x from the left edge, y from the top edge.
+Magenta grid lines were added to this copy, labelled with their fraction every 0.1 and drawn every 0.05. They are not
+part of the page. Read each position against the nearest grid lines, to three decimal places.
 controls: every printed geographic coordinate pair, copied exactly, with the position of the coordinate text.
 scaleBar: the two ends of the printed scale bar. scaleBarMetres: the length it states, in metres.
 north: the direction of the north arrow, from its tail (x1,y1) to its head (x2,y2).
@@ -44,16 +47,47 @@ isMap: true only if the page shows a map or aerial sketch with positions marked 
 Return only the required structured result.'''
 
 
-def fit(calibration, width, height):
+def _degrees(text):
+    """Each degree-minute-second group in a text, ignoring how its symbols were recognised."""
+    return [(int(d), int(m), float(sec.replace(',', '.'))) for d, m, sec in
+            re.findall(r'(\d{1,3})\s*[°º*]\s*(\d{1,2})\s*[\'’′]\s*(\d{1,2}(?:[.,]\d+)?)', text)]
+
+
+def anchored(control, page):
+    """The exact position of a printed coordinate from the page's text layer, if it has one.
+
+    A model places labels less exactly than it reads them, by up to a tenth of a rotated page.
+    """
+    wanted = _degrees(control['coordinateText'])
+    if len(wanted) != 2:
+        return None
+    layers = (page.get('geometry') or {}).get('layers') or []
+    for layer in layers:
+        found = {}
+        for span in layer.get('spans', []):
+            for group in _degrees(layer['text'][span['start']:span['end']]):
+                if group in wanted:
+                    found.setdefault(group, span['box'])
+        if len(found) == 2:
+            boxes = list(found.values())
+            return {'x': sum(b['x'] + b['width'] / 2 for b in boxes) / 2, 'y': sum(b['y'] + b['height'] / 2 for b in boxes) / 2}
+    return None
+
+
+def fit(calibration, width, height, page=None):
     """Return a page-to-lon/lat function and its measured error, or (None, reason)."""
     if not calibration.get('isMap'):
         return None, 'not_a_map'
     from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
     controls = []
+    anchors = 0
     for control in calibration['controls']:
         parsed = parse_printed_coordinates(' '.join(control['coordinateText'].split()), datum='WGS84')
         if parsed['status'] == 'coordinate_candidate':
-            controls.append(((control['x'] * width, control['y'] * height), parsed['coordinates']))
+            position = anchored(control, page) if page else None
+            anchors += bool(position)
+            position = position or control
+            controls.append(((position['x'] * width, position['y'] * height), parsed['coordinates']))
     if not controls:
         return None, 'no_readable_coordinates'
     latitude = sum(c[1][1] for c in controls) / len(controls)
@@ -96,7 +130,7 @@ def fit(calibration, width, height):
     def locate(x, y):
         e, n = linear(x * width, y * height)
         return to_degrees(e + east, n + north)
-    return {'locate': locate, 'residual': residual, 'method': method, 'controls': len(controls),
+    return {'locate': locate, 'residual': residual, 'method': method, 'controls': len(controls), 'textAnchors': anchors,
             'uncertainty': round(max(residual, MINIMUM_UNCERTAINTY_METRES), 1)}, None
 
 
@@ -137,26 +171,48 @@ def _hull(points):
     return {'type': 'Polygon', 'coordinates': [[[round(x, 7), round(y, 7)] for x, y in ring + ring[:1]]]}
 
 
+def gridded(blob):
+    """A copy of a page with a labelled grid, so positions are read rather than estimated."""
+    import io
+    from PIL import Image, ImageDraw
+    with Image.open(blobs.path(blob)) as source:
+        image = source.convert('RGB')
+    draw = ImageDraw.Draw(image)
+    width, height = image.size
+    for step in range(1, 20):
+        fraction = step / 20
+        major = step % 2 == 0
+        colour, line = (255, 0, 200), 2 if major else 1
+        draw.line([(fraction * width, 0), (fraction * width, height)], fill=colour, width=line)
+        draw.line([(0, fraction * height), (width, fraction * height)], fill=colour, width=line)
+        if major:
+            draw.text((fraction * width + 2, 2), f'{fraction:.1f}', fill=colour)
+            draw.text((2, fraction * height + 2), f'{fraction:.1f}', fill=colour)
+    output = io.BytesIO()
+    image.save(output, 'PNG')
+    return blobs.put(output.getvalue())
+
+
 def perform(unit, settings):
     from . import provider
     from .db import connect
     with connect() as db:
         page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     result = provider.invoke('topo_extraction', PROMPT, SCHEMA, str(unit['id']), unit['attempt'], settings,
-                             image_blobs=[page['image_blob']], quality_first=True)
+                             image_blobs=[gridded(page['image_blob'])], quality_first=True)
     jsonschema.validate(result['output'], SCHEMA)
     return {'calibration': result['output'], 'provider': result['provider']}
 
 
 def commit(db, unit, result):
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
-    located, reason = fit(result['calibration'], page['width'], page['height'])
+    located, reason = fit(result['calibration'], page['width'], page['height'], page)
     db.execute('''INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail)
         VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(page_id) DO UPDATE SET work_id=excluded.work_id,calibration=excluded.calibration,
         status=excluded.status,detail=excluded.detail,created_at=now()''',
         (page['id'], unit['version_id'], unit['id'], Jsonb(result['calibration']), 'fitted' if located else 'unusable',
          Jsonb({'reason': reason} if reason else {'method': located['method'], 'residualMetres': round(located['residual'], 1),
-                                                  'controls': located['controls']})))
+                                                  'controls': located['controls'], 'textAnchors': located['textAnchors']})))
     receipt = {'calibrated': bool(located), 'reason': reason, 'provider': result['provider']}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
     return receipt
@@ -190,6 +246,12 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
              'Approximate position calculated from the source sketch map.', RECIPE))
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
         fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id), visibility='MEMBERS')
+    elif found['value'] != value:
+        # A better fit becomes a new revision. Rockdev's merge still keeps any local edit.
+        db.execute('UPDATE facts SET value=%s WHERE id=%s', (Jsonb(value), identifier))
+        found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+        fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id),
+                                   visibility='MEMBERS', successor=True)
     return identifier
 
 
@@ -198,9 +260,11 @@ def derive(db, version):
     source = str(version['source_id'])
     created = []
     placed = {}
-    for row in db.execute('''SELECT c.*,p.width,p.height FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
+    for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
         WHERE c.version_id=%s AND c.status='fitted' ''', (version['id'],)).fetchall():
-        located, _ = fit(row['calibration'], row['width'], row['height'])
+        located, _ = fit(row['calibration'], row['width'], row['height'], row)
+        if not located:
+            continue
         markers = db.execute('''SELECT f.*,e.source_label FROM facts f JOIN entities e ON e.key=f.subject_key
             WHERE f.version_id=%s AND f.page_id=%s AND f.field='map_position' AND f.subject_kind='boulder'
             AND NOT f.superseded AND NOT f.removed''', (version['id'], row['page_id'])).fetchall()
@@ -295,9 +359,10 @@ def schedule(db):
     for version in versions:
         pages = db.execute('''SELECT DISTINCT f.page_id FROM facts f WHERE f.version_id=%s AND f.field='map_position' AND f.subject_kind='boulder'
             AND NOT f.superseded AND NOT f.removed AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration'
-            AND u.input->>'pageId'=f.page_id::text)''', (version['id'],)).fetchall()
+            AND u.input->>'pageId'=f.page_id::text AND u.input_key=%s||':'||f.page_id::text)''',
+            (version['id'], CALIBRATION_VERSION)).fetchall()
         for page in [] if paused else pages:
-            unit = add_unit(db, version['id'], 'map_calibration', str(page['page_id']), {'pageId': str(page['page_id'])})
+            unit = add_unit(db, version['id'], 'map_calibration', CALIBRATION_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id'])})
             workflow = f'map-calibration:{unit}:0'
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
             enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')

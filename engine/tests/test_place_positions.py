@@ -51,6 +51,21 @@ class FitTests(unittest.TestCase):
         self.assertIn('disagree',positions.fit(far,WIDTH,HEIGHT)[1])
 
 
+class TextAnchorTests(unittest.TestCase):
+    PAGE={'geometry':{'layers':[{'text':'Bikini 38°41\'35.6"N 9º26\'06.5"W','spans':[
+        {'start':0,'end':6,'box':{'x':.1,'y':.1,'width':.1,'height':.1}},
+        {'start':7,'end':19,'box':{'x':.5,'y':.2,'width':.1,'height':.02}},
+        {'start':20,'end':31,'box':{'x':.5,'y':.24,'width':.1,'height':.02}}]}]}}
+
+    def test_a_coordinate_uses_its_text_position_over_the_models_reading(self):
+        position=positions.anchored({'coordinateText':'38°41\'35.6"N 9°26\'06.5"W','x':.9,'y':.9},self.PAGE)
+        self.assertAlmostEqual(position['x'],.55);self.assertAlmostEqual(position['y'],.23)
+
+    def test_a_coordinate_missing_from_the_text_keeps_the_models_reading(self):
+        self.assertIsNone(positions.anchored({'coordinateText':'38°41\'39.9"N 9°26\'06.5"W','x':.9,'y':.9},self.PAGE))
+        self.assertIsNone(positions.anchored({'coordinateText':'38.69 N, 9.43 W','x':.9,'y':.9},self.PAGE))
+
+
 class PrintedCoordinateTests(unittest.TestCase):
     def raw(self,text,basis='printed_coordinates'):
         return {'basis':basis,'coordinateText':text,'sourceCrs':None,'sourceDatum':None,'sourceAxisOrder':None,'role':'area_reference',
