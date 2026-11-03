@@ -53,8 +53,7 @@ def metrics(db,version_id):
         AND u.receipt IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
         AND NOT EXISTS(SELECT 1 FROM execution_spans s WHERE s.unit_id=u.id AND s.finished_at IS NULL AND s.heartbeat_at>now()-interval '15 seconds')''',(version_id,)).fetchone()
     workers=db.execute("SELECT count(*) n FROM inference_workers WHERE heartbeat_at>now()-interval '15 seconds'").fetchone()['n']
-    paused=(db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused',False)
-    waiting='administrative_pause' if paused else inference_admission.reason() or ('inference_workers_unavailable' if not workers else 'inference_capacity')
+    waiting=current_wait(db)
     queue_times=db.execute('''SELECT coalesce(avg(greatest(0,extract(epoch FROM(s.started_at-u.eligible_at)))),0) AS mean,
         coalesce(max(greatest(0,extract(epoch FROM(s.started_at-u.eligible_at)))),0) AS maximum
         FROM execution_spans s JOIN units u ON u.id=s.unit_id WHERE s.version_id=%s
@@ -64,6 +63,13 @@ def metrics(db,version_id):
         'waitReason':waiting if pending['n'] else None,'workersAvailable':workers,
         'meanQueueSeconds60':max(0,round(float(queue_times['mean']),2)),
         'maximumQueueSeconds60':max(0,round(float(queue_times['maximum']),2))}
+
+def current_wait(db):
+    """Why queued work is not running at this moment, for every source alike."""
+    workers=db.execute("SELECT count(*) n FROM inference_workers WHERE heartbeat_at>now()-interval '15 seconds'").fetchone()['n']
+    paused=(db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused',False)
+    return 'administrative_pause' if paused else inference_admission.reason() or ('inference_workers_unavailable' if not workers else 'inference_capacity')
+
 
 def heartbeat(stop):
     from .db import connect

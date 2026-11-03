@@ -81,3 +81,30 @@ class ReadingAgain(unittest.TestCase):
         import inspect
         from rockingest_engine import source_rerun
         self.assertIn('if not withdrawn:', inspect.getsource(source_rerun.rerun))
+
+
+class SavedRowWait(unittest.TestCase):
+    def row(self, reason):
+        return {'sourceId': 'a', 'progress': {'facts': {}, 'interpretation': {'units': 3, 'throughput': {'waitReason': reason, 'workersAvailable': 2}}}}
+
+    def test_a_row_saved_during_a_pause_shows_the_current_wait(self):
+        from rockingest_engine.views import _with_current_wait
+        saved = self.row('administrative_pause')
+        fresh = _with_current_wait(saved, 'inference_capacity')
+        self.assertEqual(fresh['progress']['interpretation']['throughput'], {'waitReason': 'inference_capacity', 'workersAvailable': 2})
+        self.assertEqual(fresh['progress']['interpretation']['units'], 3)
+        # The saved row stays untouched: other requests share it.
+        self.assertEqual(saved['progress']['interpretation']['throughput']['waitReason'], 'administrative_pause')
+
+    def test_a_host_limit_is_also_refreshed(self):
+        from rockingest_engine.views import _with_current_wait
+        fresh = _with_current_wait(self.row('host_io_pressure'), 'administrative_pause')
+        self.assertEqual(fresh['progress']['interpretation']['throughput']['waitReason'], 'administrative_pause')
+
+    def test_a_source_specific_wait_and_no_wait_are_left_alone(self):
+        from rockingest_engine.views import _with_current_wait
+        for reason in ('provider_rate_limited', 'provider_authentication_required', None):
+            saved = self.row(reason)
+            self.assertIs(_with_current_wait(saved, 'administrative_pause'), saved)
+        plain = {'sourceId': 'a', 'progress': {'facts': {}}}
+        self.assertIs(_with_current_wait(plain, 'administrative_pause'), plain)
