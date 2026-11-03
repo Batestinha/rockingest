@@ -1059,5 +1059,10 @@
   "Sections and images are checked individually; a page counts as processed when all of its checks finish.": "As secções e imagens são verificadas individualmente; uma página conta como processada quando todas as suas verificações terminam.",
   "Last {0} min: {1} pages extracted · {2} verified · {3} reopened": "Últimos {0} min: {1} páginas extraídas · {2} verificadas · {3} reabertas",
   "1 processing problem": "1 problema de processamento",
-  "{0} processing problems": "{0} problemas de processamento"
+  "{0} processing problems": "{0} problemas de processamento",
+  "Approve with {0} problems": "Aprovar com {0} problemas",
+  "This page: 1 place to review": "Esta página: 1 local por rever",
+  "This page: {0} places to review": "Esta página: {0} locais por rever",
+  "Submitting {0} of {1} facts": "A submeter {0} de {1} factos",
+  "Approve with 1 problem": "Aprovar com 1 problema"
 }

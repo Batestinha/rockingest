@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import time
 
 from dbos import DBOS
 from psycopg.types.json import Jsonb
@@ -1152,14 +1153,28 @@ def recover_jobs(db):
         enqueue(db, 'deliver', key, [str(item['id']), attempt], queue='delivery', delay=30)
 
 
+# Finished sources get their safety-net check less often: events still schedule them directly.
+SETTLED_RECHECK_SECONDS=600
+_settled_checked={}
+
+
 def maintain_interpretations(db):
     # Capture and document construction keep their existing durable workflow.
     # V2 owns every subsequent interpretation/recovery obligation.
-    versions=db.execute("""SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
+    versions=db.execute("""SELECT v.id,v.complete_at IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.receipt IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM interpretation_units i WHERE i.version_id=v.id AND i.state NOT IN ('complete','excluded')) AS settled
+        FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL ORDER BY v.captured_at""").fetchall()
+    db.commit()
     for version in versions:
+        if version['settled'] and time.monotonic()-_settled_checked.get(version['id'],-SETTLED_RECHECK_SECONDS)<SETTLED_RECHECK_SECONDS:
+            continue
         schedule_next(db,version['id'])
         # Identity/contract changes may reopen another root's pages. Reconcile
         # every selected page after preparation, writing only actual changes.
         from .throughput import record_pages
         record_pages(db,version['id'])
+        # One source at a time: a review must not wait on the whole pass.
+        db.commit()
+        if version['settled']:_settled_checked[version['id']]=time.monotonic()

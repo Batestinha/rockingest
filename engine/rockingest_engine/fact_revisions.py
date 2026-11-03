@@ -106,22 +106,24 @@ def materialize(db, fact, *, subject_id, observation, visibility='MEMBERS', sour
     return unsigned
 
 
-def refresh_successors(db, observation):
+def refresh_successors(db, observations):
     """Invalidate competing preparations, then rebase unapproved drafts automatically.
 
     The old prepared payload and immutable revision remain in the audit trail.
     A reviewer must see the new exact hash before making a new decision.
+    Takes one observation or a list of them.
     """
+    observations = [str(item) for item in observations] if isinstance(observations, (list, set, tuple)) else [str(observations)]
     db.execute('''UPDATE decision_requests SET state='stale' WHERE state='prepared'
         AND payload->>'schemaVersion'='2' AND EXISTS(
-          SELECT 1 FROM jsonb_array_elements(payload->'facts') f WHERE f->>'observationId'=%s)''', (str(observation),))
-    rows=db.execute('''SELECT f.*,o.source_subject_id,s.fact_visibility FROM facts f
+          SELECT 1 FROM jsonb_array_elements(payload->'facts') f WHERE f->>'observationId'=ANY(%s::text[]))''', (observations,))
+    rows=db.execute('''SELECT f.*,o.id AS observation_key,o.source_subject_id,s.fact_visibility FROM facts f
         JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         JOIN source_observation_identities o ON o.id=r.observation_id
-        JOIN sources s ON s.id=o.source_id WHERE o.id=%s AND NOT f.superseded
-        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)''',(observation,)).fetchall()
+        JOIN sources s ON s.id=o.source_id WHERE o.id=ANY(%s::uuid[]) AND NOT f.superseded
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)''',(observations,)).fetchall()
     for fact in rows:
-        materialize(db,fact,subject_id=str(fact['source_subject_id']),observation=str(observation),visibility=fact['fact_visibility'])
+        materialize(db,fact,subject_id=str(fact['source_subject_id']),observation=str(fact['observation_key']),visibility=fact['fact_visibility'])
 
 
 def exact_revision(db, fact):
@@ -132,6 +134,29 @@ def exact_revision(db, fact):
     if not row or row['sha256'] != fact['fact_sha256'] or wire_digest(row['payload']) != row['sha256']:
         raise ValueError('review_revision_binding_invalid')
     return row
+
+
+def exact_revisions(db, facts):
+    """exact_revision for many facts in one query, keyed by fact id."""
+    rows = {str(row['fact_id']): row for row in db.execute('SELECT * FROM source_fact_revisions WHERE id=ANY(%s::uuid[])',
+                                                           ([fact['delivery_revision_id'] for fact in facts],)).fetchall()}
+    for fact in facts:
+        row = rows.get(str(fact['id']))
+        if not row or row['id'] != fact['delivery_revision_id'] or row['sha256'] != fact['fact_sha256'] or wire_digest(row['payload']) != row['sha256']:
+            raise ValueError('review_revision_binding_invalid')
+    return rows
+
+
+def assert_all_current(db, revisions):
+    """assert_current for many revisions in one query. Locks in a fixed order, so two reviews cannot deadlock."""
+    observations = sorted({str(revision['observation_id']) for revision in revisions})
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended('source-observation:'||o,0)) FROM unnest(%s::text[]) o", (observations,))
+    prior = {str(row['observation_id']): str(row['id']) for row in db.execute('''SELECT DISTINCT ON(r.observation_id) r.observation_id,r.id
+        FROM source_fact_revisions r WHERE r.observation_id=ANY(%s::uuid[]) AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=r.fact_id
+            AND d.fact_sha256=r.sha256 AND d.decision='approved') ORDER BY r.observation_id,r.revision DESC,r.created_at DESC''', (observations,)).fetchall()}
+    for revision in revisions:
+        if prior.get(str(revision['observation_id'])) != revision['payload']['previousRevisionId']:
+            raise ValueError('review_revision_predecessor_changed')
 
 
 def assert_current(db, revision):

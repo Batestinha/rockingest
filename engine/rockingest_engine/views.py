@@ -1,5 +1,7 @@
 from collections import OrderedDict
 from datetime import datetime, timezone, timedelta
+import threading
+import time
 
 from .db import digest
 from .locations import locate, review_citation
@@ -109,19 +111,92 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
             'lastApprovedAt': None, 'progress': progress}
 
 
+# A source's row takes dozens of queries, and the page asks for all of them every 15 s.
+# A finished source reuses its row until something about it changes; one still being
+# processed also refreshes its timings in the background, while the page gets the last row.
+PROCESSING_ROW_SECONDS = 60
+SETTLED_ROW_SECONDS = 600
+_rows = {}
+_rows_lock = threading.Lock()
+_refreshing = set()
+
+
+def source_fingerprints(db, version_ids):
+    """What a source's review state depends on, for all of them in one query."""
+    return {str(row['id']): row['fingerprint'] for row in db.execute('''SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.capture_closed,v.sha256,
+          s.display_name,s.next_check_at,s.fact_visibility,
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at),sum(u.attempt),count(u.workflow_id),count(u.error_code))
+             FROM units u WHERE u.version_id=v.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE f.ready),count(*) FILTER(WHERE f.superseded),count(*) FILTER(WHERE f.removed),
+                sum(hashtext(f.fact_sha256)::bigint),count(f.inherited_decision_id)) FROM facts f WHERE f.version_id=v.id),
+          (SELECT concat_ws('/',count(*),max(d.created_at)) FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=v.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state NOT IN ('delivered','revoked')),count(*) FILTER(WHERE state='revoked'))
+             FROM deliveries WHERE version_id=v.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at))
+             FROM interpretation_units i WHERE i.version_id=v.id)) AS fingerprint
+        FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[])''', (list(version_ids),)).fetchall()}
+
+
+def _refresh_rows(stale, options):
+    from .db import connect
+    try:
+        with connect() as db:
+            for source_id in stale:
+                source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
+                version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (source_id,)).fetchone()
+                if source and version:
+                    fingerprint = source_fingerprints(db, [version['id']]).get(str(version['id']))
+                    _rows[(source_id, options)] = {'fingerprint': fingerprint, 'at': time.monotonic(),
+                                                   'row': source_row(db, source, version, **dict(options))}
+                db.rollback()
+    finally:
+        with _rows_lock:
+            _refreshing.difference_update(stale)
+
+
+def overview_rows(db, source_ids, **options):
+    """Rows for these sources, in order. Only a source never seen before is built inline:
+    the page always answers at once, and a changed source shows at its next refresh."""
+    key = tuple(sorted(options.items()))
+    versions = {str(row['source_id']): row for row in db.execute('SELECT * FROM versions WHERE source_id=ANY(%s::uuid[]) AND current', (source_ids,)).fetchall()}
+    fingerprints = source_fingerprints(db, [row['id'] for row in versions.values()])
+    now = time.monotonic()
+    items, expired = [], []
+    for source_id in source_ids:
+        source_id = str(source_id)
+        version = versions[source_id]
+        cached = _rows.get((source_id, key))
+        fingerprint = fingerprints[str(version['id'])]
+        if not cached:
+            source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
+            cached = {'fingerprint': fingerprint, 'at': now, 'row': source_row(db, source, version, **options)}
+            _rows[(source_id, key)] = cached
+        elif cached['fingerprint'] != fingerprint or now - cached['at'] > (PROCESSING_ROW_SECONDS if cached['row']['processing'] else SETTLED_ROW_SECONDS):
+            expired.append(source_id)
+        items.append(cached['row'])
+    with _rows_lock:
+        expired = [source_id for source_id in expired if source_id not in _refreshing]
+        _refreshing.update(expired)
+    if expired:
+        threading.Thread(target=_refresh_rows, args=(expired, key), daemon=True).start()
+    return items
+
+
+def warm_overview():
+    """So the first visit after a restart does not build every row itself."""
+    from .db import connect
+    with connect() as db:
+        overview(db, review_page_progress=True, processing_details=True, interpretation='v3')
+
+
 def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False):
-    rows = db.execute('''SELECT s.id FROM sources s WHERE retired_at IS NULL AND
-        (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
-          WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s)) ORDER BY created_at DESC LIMIT 30 OFFSET %s''',
-                      (f'%{q}%', f'%{q}%', offset)).fetchall()
-    items = []
-    for row in rows:
-        source = db.execute('SELECT * FROM sources WHERE id=%s', (row['id'],)).fetchone()
-        version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (row['id'],)).fetchone()
-        items.append(source_row(db, source, version, review_page_progress=review_page_progress, processing_details=processing_details, interpretation=interpretation))
-    total = db.execute('''SELECT count(*) AS n FROM sources s WHERE retired_at IS NULL AND
-        (display_name ILIKE %s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
-          WHERE v.source_id=s.id AND v.current AND p.text ILIKE %s))''', (f'%{q}%', f'%{q}%')).fetchone()['n']
+    # Searching page text only when there is something to search for.
+    matches = '''retired_at IS NULL''' if not q else '''retired_at IS NULL AND (display_name ILIKE %(q)s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
+          WHERE v.source_id=s.id AND v.current AND p.text ILIKE %(q)s))'''
+    rows = db.execute(f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC LIMIT 30 OFFSET %(offset)s', {'q': f'%{q}%', 'offset': offset}).fetchall()
+    items = overview_rows(db, [str(row['id']) for row in rows], review_page_progress=review_page_progress,
+                          processing_details=processing_details, interpretation=interpretation) if rows else []
+    total = db.execute(f'SELECT count(*) AS n FROM sources s WHERE {matches}', {'q': f'%{q}%'}).fetchone()['n']
     now = iso(datetime.now(timezone.utc))
     paused = (db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused')
     busy = any(item['progress'].get('details', {}).get('current') for item in items) if processing_details else any(item['processing'] for item in items)

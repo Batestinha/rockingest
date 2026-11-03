@@ -733,3 +733,9 @@ CREATE TABLE IF NOT EXISTS source_map_calibrations(page_id uuid PRIMARY KEY REFE
   work_id uuid NOT NULL REFERENCES units(id), calibration jsonb NOT NULL, status text NOT NULL CHECK(status IN ('fitted','unusable')),
   detail jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO engine_schema(version) VALUES(30) ON CONFLICT DO NOTHING;
+
+-- One past duplicate loop left about 17,000 identical audit rows per interpretation,
+-- and the "already checked?" tests scanned them all on every maintenance pass.
+CREATE INDEX IF NOT EXISTS audit_identity_checks ON audit(resource_id,action,(details->>'policy'),(details->>'revisionId'))
+  WHERE action IN ('interpretation.identity_citations_checked','interpretation.identity_support_checked');
+INSERT INTO engine_schema(version) VALUES(31) ON CONFLICT DO NOTHING;

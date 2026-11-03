@@ -35,7 +35,8 @@ describe('review presentation',()=>{
       {field:'rock_type',value:'Limestone'}, {field:'parent',value:'Coast'}]} as SourceFactSubject;
     const fields=rowFields(row);
     expect(fields.primary.map(f=>f.field)).toEqual(['name','access','hazard','history','source_drying_time','rock_type','climb_reference']);
-    expect(fields.secondary.map(f=>f.field)).toEqual(['parent']);
+    expect(fields.secondary).toEqual([]);
+    expect(fields.bookkeeping.map(f=>f.field)).toEqual(['parent']);
     expect(rowFields({...row,kind:'problem'}).primary.map(f=>f.field)).toEqual(['name','access','hazard','history','climb_reference']);
   });
   it('keeps a failed or pending map interpretation distinct from a checked empty page',()=>{
