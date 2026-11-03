@@ -95,12 +95,16 @@ class Runtime:
         if int(self.sql("SELECT count(*) FROM agent_attempts WHERE state='running'")):
             raise ValueError('production_runtime_draining')
 
-    def preflight(self):
-        # A promotion built on a release that is no longer live can never be
-        # staged. Refuse it before pausing anything (2026-11-03: a stale job
-        # held production paused for 1h52 while it retried).
+    def live_engine_image(self):
         env=self.direct.read_env()
-        if env['ROCKINGEST_RELEASE_COMMIT'] not in (self.request['baseCommit'],self.request['commit']):
+        return run(['docker','image','inspect',env['ROCKINGEST_ENGINE_IMAGE'],'--format','{{.Id}}']).strip()
+
+    def preflight(self):
+        # A promotion is built from one engine image. It can land only on that
+        # image, whatever web-only releases happened since. Refuse a stale one
+        # before pausing anything (2026-11-03: a stale job held production
+        # paused for 1h52 while it retried).
+        if self.live_engine_image() not in (self.request['baseImage'],self.request['image']):
             raise ValueError('production_runtime_release_base_changed')
         return {'action':'preflight','ok':True}
 
@@ -242,9 +246,8 @@ class Runtime:
                 result=subprocess.run(['docker','inspect',identifier],capture_output=True,text=True)
                 if result.returncode==0 and json.loads(result.stdout)[0]['State']['Running']:
                     raise ValueError('production_runtime_isolation_not_stopped')
+            self.preflight()
             env=direct.read_env()
-            if env['ROCKINGEST_RELEASE_COMMIT'] not in (request['baseCommit'],request['commit']):
-                raise ValueError('production_runtime_release_base_changed')
             (source,bundle),tree=self.source()
             previous=self.destination/'previous-release.json'
             if not previous.exists():
