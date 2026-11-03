@@ -1013,6 +1013,8 @@ def maintain_once():
             from .parser_visual import expire as expire_visual
             expire_visual(db)
             maintain_interpretations(db)
+            from .place_positions import schedule as schedule_place_positions
+            schedule_place_positions(db)
             from .parser_repair import maintain as maintain_parser_repairs
             maintain_parser_repairs(db)
             from .parser_component_feedback import maintain as maintain_observations
@@ -1022,8 +1024,6 @@ def maintain_once():
             return
         from .source_context import refresh
         refresh(db)
-        from .place_positions import schedule as schedule_place_positions
-        schedule_place_positions(db)
         recover_interpretations(db)
         recover_image_limits(db)
         from .empty_web_text import retire_pending as retire_empty_text

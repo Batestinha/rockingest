@@ -139,6 +139,18 @@ def _point(raw, geographic):
     return [first, second] if axis == 'easting_northing' else [second, first]
 
 
+def earth_view(text):
+    """A saved Google Earth view looks at the place a guide links to: usable as an
+    approximate area reference, and marked as such where it is used."""
+    match = re.match(r'https://earth\.google\.com/web/@([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)', text.strip())
+    if not match:
+        return None
+    latitude, longitude = float(match[1]), float(match[2])
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return None
+    return {'status': 'coordinate_candidate', 'semantics': 'earth_view_center', 'coordinates': [longitude, latitude], 'issues': []}
+
+
 def first_printed_coordinates(text):
     """The first alternative stating both hemispheres; a source may print a pair of forms."""
     from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
@@ -171,7 +183,7 @@ def normalize(raw):
             result['raw'] = dict(raw)
             result['assumptions'] = ['wgs84_datum_assumed']
     if raw['basis'] == 'map_link':
-        parsed = parse_map_payload(raw.get('coordinateText') or '')
+        parsed = earth_view(raw.get('coordinateText') or '') or parse_map_payload(raw.get('coordinateText') or '')
         result['linkSemantics'] = parsed['semantics']
         if parsed['status'] != 'coordinate_candidate':
             result['issues'] = parsed['issues'] or ['unresolved_map_link']

@@ -1,3 +1,4 @@
+import inspect
 import math
 import unittest
 
@@ -73,3 +74,10 @@ class PrintedCoordinateTests(unittest.TestCase):
         value=spatial.observation(self.raw('https://earth.google.com/web/@38.7655,-9.4897,44a,160d,35y','map_link'),'s','sector')
         self.assertEqual(value['normalized']['geometry']['coordinates'],[-9.4897,38.7655])
         self.assertIn('approximate_center_of_saved_map_view',value['normalization']['warnings'])
+
+
+class WiringTests(unittest.TestCase):
+    def test_the_live_maintenance_path_schedules_positions(self):
+        from rockingest_engine import workflows
+        source=inspect.getsource(workflows.maintain_once)
+        self.assertLess(source.index('schedule_place_positions(db)'),source.index("enqueue(db, 'maintain'"))
