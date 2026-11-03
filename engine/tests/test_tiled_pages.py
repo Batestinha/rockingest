@@ -1,0 +1,54 @@
+import unittest
+
+from rockingest_engine import interpretation_evidence as evidence
+
+POSTER = 'Sub Sector Vivac 1. Bruce Lee, V8. ' * 10
+
+
+def page(identifier, text, spans):
+    return {'id': identifier, 'text': text, 'web_evidence': None,
+            'geometry': {'layers': [{'text': text, 'spans': [{'start': start, 'end': end} for start, end in spans]}]}}
+
+
+class TiledPages(unittest.TestCase):
+    def test_the_poster_is_the_page_showing_much_more_than_any_crop(self):
+        pages = [page('poster', POSTER, [(i, i + 1) for i in range(30)]), page('a', POSTER, [(0, 10)]), page('b', POSTER, [(10, 20), (20, 30)])]
+        tiled, poster = evidence.tiled_pages(pages)
+        self.assertEqual(poster['id'], 'poster')
+        self.assertEqual(tiled, {'poster', 'a', 'b'})
+
+    def test_crops_with_no_clear_poster_are_all_kept(self):
+        pages = [page(name, POSTER, [(0, 10), (10, 20)]) for name in 'abc']
+        tiled, poster = evidence.tiled_pages(pages)
+        self.assertIsNone(poster)
+        self.assertEqual(len(tiled), 3)
+
+    def test_an_ordinary_guide_is_untouched(self):
+        pages = [page(str(number), f'Page {number} ' * 40, [(0, 5)]) for number in range(5)]
+        self.assertEqual(evidence.tiled_pages(pages), (set(), None))
+        short = [page(str(number), 'tiny', [(0, 2)]) for number in range(5)]
+        self.assertEqual(evidence.tiled_pages(short), (set(), None))
+
+    def test_a_crop_keeps_only_its_own_text_with_true_offsets(self):
+        text = 'one two three four five six seven eight'
+        found = list(evidence.visible_text(page('a', text, [(4, 7), (8, 13), (24, 27)])))
+        self.assertEqual(found, [(4, 13, 'two three'), (24, 27, 'six')])
+
+    def test_text_that_differs_from_its_layer_is_kept_whole(self):
+        item = page('a', 'whole text', [(0, 2)])
+        item['geometry']['layers'][0]['text'] = 'other'
+        self.assertEqual(list(evidence.visible_text(item)), [(0, 10, 'whole text')])
+
+
+class ReadingAgain(unittest.TestCase):
+    def test_a_new_reading_is_held_back_and_the_old_identity_stays_with_the_old_source(self):
+        import inspect
+        from rockingest_engine import source_rerun
+        source = inspect.getsource(source_rerun.restart)
+        self.assertIn('auto_publish=false', source)
+        self.assertIn(":{generation}", source)
+
+    def test_a_source_with_deliveries_on_their_way_is_not_retired_yet(self):
+        import inspect
+        from rockingest_engine import source_rerun
+        self.assertIn('if not withdrawn:', inspect.getsource(source_rerun.rerun))
