@@ -990,6 +990,16 @@ def legacy_interpretation_pages(db):
         (semantics.COMPATIBLE_RECIPES, semantics.RECIPE)).fetchall()
 
 
+@DBOS.step(retries_allowed=False)
+def deliver_source_topos():
+    """Outside the maintenance transaction, so a slow RockDB holds nothing up."""
+    from .source_topos import deliver_pending
+    try:
+        deliver_pending()
+    except Exception as error:
+        print(f'source topo delivery retained for the next pass: {type(error).__name__}', flush=True)
+
+
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect() as db:
@@ -1018,6 +1028,8 @@ def maintain_once():
             schedule_place_positions(db)
             from .auto_publish import maintain as auto_publish
             auto_publish(db)
+            from .source_topos import maintain as scan_source_topos
+            scan_source_topos(db)
             from .parser_repair import maintain as maintain_parser_repairs
             maintain_parser_repairs(db)
             from .parser_component_feedback import maintain as maintain_observations
@@ -1123,6 +1135,7 @@ def maintain_once():
 @DBOS.workflow(name='maintain', max_recovery_attempts=None)
 def maintain_workflow():
     maintain_once()
+    deliver_source_topos()
 
 
 def recover_jobs(db):
