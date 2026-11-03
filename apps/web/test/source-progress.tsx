@@ -10,7 +10,7 @@ const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const now=new Date().toISOString();
 const progress={capture:{state:'complete',pages:121,totalPages:121,discoveredPages:121,bytesReceived:null},
   extraction:{completed:27,total:121},verification:{completed:5,total:121},presentation:{completed:0,total:121},
-  facts:{ready:6,awaitingVerification:2721,reviewed:0},automatedComplete:false,activity:'Waiting for an extraction slot',
+  facts:{ready:6,awaitingVerification:2721,reviewed:0,pagesReviewable:121,pagesReviewed:3},automatedComplete:false,activity:'Waiting for an extraction slot',
   lastProgressAt:'2026-10-07T17:10:00Z',remaining:[{stage:'Pages to extract',count:94},{stage:'Page checks',count:116}],issues:[]};
 const base={documentId:null,sourceKind:'web',sourceUrl:'https://cabodaroca.pt',parentSourceId:null,originPageUrl:null,
   status:'ready_for_review',activity:'Queued for processing',pendingFacts:2727,processing:true,nextCheckAt:'2026-11-06T16:11:31Z',lastApprovedAt:null,progress};
