@@ -13,6 +13,7 @@ import { ApiError, beginLogin, ingestApi, archiveWorkspace, type Session, type W
 import {SourcesHome,FactReviewScreen} from "./UnattendedWorkspace.js";
 import {ProcessingSettingsScreen} from "./ProcessingSettings.js";
 import {SignInBanner} from "./SignInBanner.js";
+import {useApplicationUpdate} from "./applicationUpdate.js";
 import './unattended.css';
 
 const {Header,Content}=Layout;
@@ -40,6 +41,7 @@ function currentLocation():Location {
   return {view:query.get("view")==="settings"?"settings":"queue"};
 }
 function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
+  const updateAvailable=useApplicationUpdate();
   if(archiveWorkspace)access={...access,review:false,operate:false,submit:false,configure:false};
   useWorkspacePreferences();
   const {message}=AntApp.useApp();
@@ -79,6 +81,8 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
       </Drawer>
     </Header>
     <Content className="workspace-content">
+      {updateAvailable?<Alert className="application-update" type="warning" showIcon message={t("Update Rockingest")} description={t("An update is ready for this page. Finish any edits you have open, then update. Unfinished uploads can be resumed afterwards.")}
+        action={<Button type="primary" onClick={()=>window.location.reload()}>{t("Update Rockingest")}</Button>}/>:null}
       {access.configure&&!archiveWorkspace&&visibleView!=="settings"?<SignInBanner onOpen={()=>navigate({view:"settings"})}/>:null}
       {archiveWorkspace?<Alert type="info" showIcon message={t("Read-only archive")} description={t("These sources and results belong to the previous engine. Processing and review changes are disabled.")}/>:null}
       {visibleView==="queue"?<SourcesHome access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
