@@ -743,3 +743,25 @@ INSERT INTO engine_schema(version) VALUES(31) ON CONFLICT DO NOTHING;
 -- NULL follows the source's kind: a guidebook PDF publishes clean facts, a website waits.
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS auto_publish boolean;
 INSERT INTO engine_schema(version) VALUES(32) ON CONFLICT DO NOTHING;
+
+-- Clean guidebook photos with their vector problem lines, on their way to Rockdev.
+CREATE TABLE IF NOT EXISTS source_topos (
+    id uuid PRIMARY KEY,
+    version_id uuid NOT NULL REFERENCES versions(id),
+    image_sha256 text NOT NULL,
+    image_blob text NOT NULL,
+    payload jsonb NOT NULL,
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','delivered','failed')),
+    error_code text,
+    attempts integer NOT NULL DEFAULT 0,
+    retry_at timestamptz,
+    delivered_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (version_id, image_sha256)
+);
+CREATE TABLE IF NOT EXISTS source_topo_scans (
+    version_id uuid PRIMARY KEY REFERENCES versions(id),
+    detail jsonb NOT NULL,
+    scanned_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO engine_schema(version) VALUES(33) ON CONFLICT DO NOTHING;
