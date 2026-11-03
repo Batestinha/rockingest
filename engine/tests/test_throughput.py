@@ -139,6 +139,30 @@ class PersistenceTests(unittest.TestCase):
             self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(w2,)).fetchone()['workflow_id'])
             db.rollback()
 
+    def test_earliest_source_with_waiting_pages_is_admitted_when_a_slot_is_free(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(w1,w2))
+            self.queue_ages(db,versions,(3,2))
+            db.execute("UPDATE interpretation_units SET state='pending' WHERE id=ANY(%s::uuid[])",([first,second],))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state,inventory_sha256) SELECT id,'r','active','x' FROM versions WHERE id=ANY(%s::uuid[]) ON CONFLICT(version_id) DO UPDATE SET state='active'",(versions,))
+            with patch.object(scheduler,'admit_fresh') as admit:
+                scheduler.admit_first_in_queue(db)
+            self.assertEqual([str(c.args[1]) for c in admit.call_args_list],[str(versions[0])])
+            db.rollback()
+
+    def test_a_failed_admission_does_not_stop_scheduling(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(w1,w2))
+            self.queue_ages(db,versions,(3,2))
+            db.execute("UPDATE interpretation_units SET state='pending' WHERE id=%s",(first,))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state,inventory_sha256) SELECT id,'r','active','x' FROM versions WHERE id=ANY(%s::uuid[]) ON CONFLICT(version_id) DO UPDATE SET state='active'",(versions,))
+            with patch.object(scheduler,'admit_fresh',side_effect=RuntimeError('boom')):
+                scheduler.schedule(db)
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(w2,)).fetchone()['workflow_id'])
+            db.rollback()
+
     def isolated_roots(self,db,works):
         versions=[db.execute('SELECT version_id FROM units WHERE id=%s',(w,)).fetchone()['version_id'] for w in works]
         db.execute('UPDATE versions SET current=false WHERE NOT(id=ANY(%s::uuid[]))',(versions,))

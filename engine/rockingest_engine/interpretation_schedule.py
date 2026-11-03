@@ -1,6 +1,8 @@
 """Arbitrate DBOS admission by measured active work, with durable ownership."""
+import logging
+
 from .db import enqueue
-from .interpretation import KINDS
+from .interpretation import KINDS,admit_fresh
 from .inference_admission import reason as admission_reason,AI_KINDS
 from .review_batches import preferred_review
 
@@ -117,6 +119,28 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
     return min(eligible,key=score)
 
 
+def admit_first_in_queue(db):
+    """Start the earliest source's next pages as soon as a slot is free.
+
+    Maintenance reaches each source only now and then, so a source that finished
+    its admitted pages lost its slots to later sources while its own pages waited.
+    A failure here costs this preference and never the scheduling pass.
+    """
+    row=db.execute("""SELECT i.version_id FROM interpretation_units i
+        JOIN interpretation_runs r ON r.version_id=i.version_id AND r.state='active'
+        JOIN versions v ON v.id=i.version_id JOIN sources s ON s.id=v.source_id
+        LEFT JOIN sources parent ON parent.id=s.parent_id
+        WHERE i.state='pending' AND v.current AND s.retired_at IS NULL
+        ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,v.id LIMIT 1""").fetchone()
+    if not row:return
+    try:
+        with db.transaction():
+            if db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',(row['version_id'],)).fetchone():
+                admit_fresh(db,row['version_id'])
+    except Exception:
+        logging.getLogger(__name__).exception('admit_first_in_queue failed for %s',row['version_id'])
+
+
 def schedule(db):
     if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext('rockingest-understanding-admission')) AS acquired").fetchone()['acquired']: return
     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
@@ -137,6 +161,7 @@ def schedule(db):
     from .inference_lanes import interpretation_slots
     slots=interpretation_slots(db,len(running),CAPACITY)
     if slots<=0:return
+    admit_first_in_queue(db)
     candidates=db.execute('''WITH image_comparisons AS MATERIALIZED (
         SELECT id,input->'imageVariantRoots' roots FROM units
         WHERE receipt IS NULL AND kind='review_interpretation' AND input ? 'imageVariantComparison')
