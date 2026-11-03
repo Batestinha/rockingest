@@ -15,7 +15,8 @@ import {isSpatial,SpatialFactEditor} from './SpatialFact.js';
 import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpretationMessage} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
-import {SourceProcessing,ProcessingHistoryDrawer} from './SourceProcessing.js';
+import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './SourceProcessing.js';
+import {queuePages,sectionStartsOpen} from './sourceQueue.js';
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
@@ -95,6 +96,8 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
   useWorkspacePreferences();
   const [data,setData]=useState<Overview>(),[error,setError]=useState<string>(),[q,setQ]=useState(''),[offset,setOffset]=useState(0),[adding,setAdding]=useState(false);
   const [history,setHistory]=useState<{sourceId:string;documentId:string;displayName:string}>();
+  const [expanded,setExpanded]=useState(new Set<string>()),[sectionChoice,setSectionChoice]=useState<Partial<Record<keyof typeof sourceStatus,boolean>>>({});
+  const toggle=(sourceId:string)=>setExpanded(current=>{const next=new Set(current);if(!next.delete(sourceId))next.add(sourceId);return next;});
   const generation=useRef(0);
   const load=useCallback(async()=>{const attempt=++generation.current;
     try{const next=await ingestApi.sourcesOverview(q,offset);if(attempt===generation.current){setData(next);setError(undefined);}}
@@ -114,7 +117,6 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'))}),{ready:0,waiting:0,defects:0,external:0});
   return <div className="sources-home"><div className="page-heading"><div><Title level={1}>{t("Sources")}</Title></div>
     {access.operate?<Button type="primary" size="large" icon={<Plus size={18}/>} onClick={()=>setAdding(true)}>{t("Add sources")}</Button>:null}</div>
-    <Paragraph type="secondary" className="source-introduction">{t("Add a source. Review its facts when they are ready.")}</Paragraph>
     <Input className="source-search" aria-label={t("Search sources")} prefix={<Search size={17}/>} placeholder={t("Search sources")} value={q} onChange={event=>{setQ(event.target.value);setOffset(0);}} allowClear/>
     {error?<Alert type="error" message={error}/>:null}
     {data&&totals?<div className="source-overview-progress" role="group" aria-label={t('Progress for sources shown')}>
@@ -132,24 +134,35 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     {!data&&!error?<Spin/>:null}
     {data&&data.total===0?<Empty description={q?t("No sources match your search"):t("Your sources will appear here")}/>:null}
     {data&&(['ready_for_review','processing','approved'] as const).map(status=>{
-      const selected=families.filter(family=>family.status===status),rows=selected.flatMap(family=>family.rows);
+      // Sources with problems sort first, so they are visible without scrolling.
+      const selected=families.filter(family=>family.status===status).sort((x,y)=>
+        Number(y.rows.some(row=>problemCount(row.progress)>0))-Number(x.rows.some(row=>problemCount(row.progress)>0))),rows=selected.flatMap(family=>family.rows);
+      const problems=rows.reduce((sum,row)=>sum+Number(problemCount(row.progress)>0),0);
+      const isOpen=sectionChoice[status]??sectionStartsOpen(status,Boolean(q),problems);
       return rows.length?<section key={status} className="source-section">
-        <Title level={2}>{t(sourceStatus[status])} <Text type="secondary">{rows.length>selected.length?t('{0} sources + {1} linked files',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text></Title>
-        <Paragraph type="secondary">{t(sourceStatusCopy[status])}</Paragraph>
-        <div className="processing-source-list">{rows.map(row=><article className={`processing-source-card${row.parentSourceId?' source-child':''}`} key={row.sourceId} aria-label={row.displayName}>
-          <header className="processing-source-heading"><div>{name(row)}
-            {status!=='processing'&&!row.progress.automatedComplete?<Tag color="blue">{t('Still processing')}</Tag>:null}</div><Space wrap>{open(row)}
-              {access.operate?<SourceRemoval sourceId={row.sourceId} name={row.displayName} onRemoved={async()=>{if(data.items.length===1&&offset)setOffset(Math.max(0,offset-30));else await load();}}/>:null}</Space></header>
-          <Space wrap className="source-readiness"><Text strong>{t('{0} individual facts ready for review',row.progress.facts.ready)}</Text>
-            {row.progress.facts.awaitingVerification?<Text type="secondary">{t('{0} facts awaiting verification',row.progress.facts.awaitingVerification)}</Text>:null}
-            {problemCount(row.progress)?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>
-              {t(problemCount(row.progress)===1?'1 processing problem':'{0} processing problems',problemCount(row.progress))}</Tag>:null}</Space>
-          <section className="source-diagnostics" aria-label={t('Processing details')}>
-            <Text strong className="source-diagnostics-title">{t('Processing details')}</Text>
-            <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>
-          </section>
-          {row.nextCheckAt?<Text type="secondary">{t('Next website recheck')}: {date(row.nextCheckAt)}</Text>:null}
-        </article>)}</div></section>:null;
+        <Title level={2} className="source-section-title"><button type="button" className="source-section-toggle" aria-expanded={isOpen} title={t(sourceStatusCopy[status])} onClick={()=>setSectionChoice(current=>({...current,[status]:!isOpen}))}>
+          {isOpen?<ChevronDown size={18} aria-hidden="true"/>:<ChevronRight size={18} aria-hidden="true"/>}<span>{t(sourceStatus[status])}</span></button> <Text type="secondary">{rows.length>selected.length?t('{0} sources + {1} linked files',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text></Title>
+        {isOpen?<div className="processing-source-list">{rows.map(row=>{
+          const pages=queuePages(row.progress),health=processingHealth(row.progress),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
+          return <article className={`processing-source-card source-row${row.parentSourceId?' source-child':''}${open_?' source-row-open':''}`} key={row.sourceId} aria-label={row.displayName}>
+          <div className="source-row-summary">
+            <Button type="text" className="source-row-expand" aria-expanded={open_} aria-label={t('Processing details for {0}',row.displayName)} icon={open_?<ChevronDown size={16}/>:<ChevronRight size={16}/>} onClick={()=>toggle(row.sourceId)}/>
+            <div className="source-row-name">{name(row)}</div>
+            <div className="source-row-pages">{pages.total?<><Progress percent={pages.percent} showInfo={false} size="small" aria-label={t('{0} of {1} pages fully processed',pages.completed,pages.total)}/><Text type="secondary">{t('{0} / {1} pages',pages.completed,pages.total)}</Text></>:null}</div>
+            <div className="source-row-state" title={health.text}>{problemTotal?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>
+              {t(problemTotal===1?'1 processing problem':'{0} processing problems',problemTotal)}</Tag>:<Text type={health.tone==='secondary'?'secondary':health.tone} ellipsis>{health.text}</Text>}</div>
+            <div className="source-row-facts">{row.progress.facts.ready?<Text strong>{t('{0} to review',row.progress.facts.ready)}</Text>:null}</div>
+            <div className="source-row-action">{open(row)}</div>
+          </div>
+          {open_?<div className="source-row-details">
+            {row.progress.details&&row.progress.facts.awaitingVerification?<Text type="secondary" className="source-readiness">{t('{0} facts awaiting verification',row.progress.facts.awaitingVerification)}</Text>:null}
+            <section className="source-diagnostics" aria-label={t('Processing details')}>
+              <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>
+            </section>
+            {row.nextCheckAt?<Text type="secondary">{t('Next website recheck')}: {date(row.nextCheckAt)}</Text>:null}
+            {access.operate?<div className="source-row-removal"><SourceRemoval sourceId={row.sourceId} name={row.displayName} onRemoved={async()=>{if(data.items.length===1&&offset)setOffset(Math.max(0,offset-30));else await load();}}/></div>:null}
+          </div>:null}
+        </article>;})}</div>:null}</section>:null;
     })}
     {data&&data.total>30?<Pagination current={offset/30+1} pageSize={30} total={data.total} showSizeChanger={false} onChange={page=>setOffset((page-1)*30)}/>:null}
     <SourceIntake open={adding} onClose={()=>setAdding(false)} onAdded={()=>void load()}/>

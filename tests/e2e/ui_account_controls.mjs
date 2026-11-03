@@ -42,6 +42,7 @@ try{
     const source=page.locator('.processing-source-card').filter({has:page.getByRole('button',{name:'Cabo da Roca',exact:true})});
     await source.waitFor();assert.equal(await page.locator('.processing-source-card').count(),4);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'source-card controls fit viewport');
+    await source.locator('.source-row-expand').click();
     await source.getByRole('button',{name:'Remove source',exact:true}).click();
     await page.getByRole('dialog').getByRole('button',{name:'Remove source',exact:true}).click();
     await page.waitForFunction(()=>document.querySelectorAll('.processing-source-card').length===3);
