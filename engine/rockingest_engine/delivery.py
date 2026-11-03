@@ -86,7 +86,8 @@ def deliver_once(delivery_id, attempt):
                                (missing['id'], Jsonb(receipt)))
         else:
             with httpx.Client(timeout=30, follow_redirects=False) as client:
-                receipt = checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + ('/v2/catalog/approved-deliveries' if v2 else '/v1/catalog/approved-deliveries'),
+                automatic = v2 and all(fact['approval']['kind'] == 'system_derivation' for fact in row['payload']['facts'])
+                receipt = checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + ('/v2/catalog/system-deliveries' if automatic else '/v2/catalog/approved-deliveries' if v2 else '/v1/catalog/approved-deliveries'),
                     headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},
                     json={'schemaVersion': 2 if v2 else 1, 'contract': 'catalog.approved-delivery.v2' if v2 else 'catalog.approved-delivery.v1',
                           'authorizationId': str(row['authorization_id']), 'payload': row['payload']}))

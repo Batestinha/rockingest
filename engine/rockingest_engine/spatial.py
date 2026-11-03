@@ -41,6 +41,8 @@ axis labels, hemispheres or the source format. Copy precisionText, uncertaintyTe
 extentText and relativeLocation when stated; use null when absent. The ordinary
 value retains the source wording. Supply spatial=null for other claims.
 Bind coordinates to the explicitly described area, sector, boulder or place.
+A named group of boulders with its own label on a map is a sector, not a place. Use place
+only for somewhere that is not climbing, such as parking or a landmark.
 Distinguish a subject position, area reference, entrance, parking, trailhead,
 approach and boundary; use role=unknown when the source does not establish it.
 A sector coordinate is never inherited by its boulders. A map camera centre is
@@ -137,6 +139,17 @@ def _point(raw, geographic):
     return [first, second] if axis == 'easting_northing' else [second, first]
 
 
+def first_printed_coordinates(text):
+    """The first alternative stating both hemispheres; a source may print a pair of forms."""
+    from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
+    for part in re.split(r'[|]', text or ''):
+        part = ' '.join(part.split())
+        if re.search(r'\d\s*\S*\s*[NS]\b', part, re.I) and re.search(r'\d\s*\S*\s*[EWO]\b', part, re.I):
+            if parse_printed_coordinates(part, datum='WGS84')['status'] == 'coordinate_candidate':
+                return part
+    return None
+
+
 def normalize(raw):
     """Return deterministic normalization details; no subject inference or I/O."""
     result = {'recipe': RECIPE, 'raw': dict(raw), 'status': 'unresolved', 'geometry': None,
@@ -148,6 +161,15 @@ def normalize(raw):
         return result
     identifier = crs_identifier(raw)
     geometry = None
+    if identifier is None and raw['basis'] == 'printed_coordinates':
+        text = first_printed_coordinates(raw.get('coordinateText'))
+        # A guidebook's explicit latitude and longitude mean WGS84 in practice. The
+        # result says this was assumed, and the original text is kept beside it.
+        if text:
+            raw = {**raw, 'coordinateText': text}
+            identifier = 'EPSG:4326'
+            result['raw'] = dict(raw)
+            result['assumptions'] = ['wgs84_datum_assumed']
     if raw['basis'] == 'map_link':
         parsed = parse_map_payload(raw.get('coordinateText') or '')
         result['linkSemantics'] = parsed['semantics']
@@ -156,6 +178,8 @@ def normalize(raw):
             return result
         identifier = 'EPSG:4326'
         geometry = {'type': 'Point', 'coordinates': parsed['coordinates']}
+        if parsed['semantics'] == 'earth_view_center':
+            result['assumptions'] = ['approximate_center_of_saved_map_view']
     if identifier is None:
         result['issues'] = ['unknown_or_unsupported_source_crs']
         return result
@@ -198,6 +222,7 @@ def normalize(raw):
         except ProjError:
             pass  # Identity transforms do not necessarily select an operation.
         grids = sorted({grid.short_name for step in operation.operations for grid in step.grids})
+        result['issues'] = list(result.get('assumptions', []))
         result.update(status='normalized', geometry=geometry, crs='EPSG:4326', axisOrder='longitude_latitude',
                       transform={'operation': operation.definition, 'description': operation.description, 'grids': grids,
                                  'accuracyMeters': transformer.accuracy if transformer.accuracy >= 0 else None,
@@ -215,6 +240,8 @@ def observation(raw, source_subject_id, subject_kind, parent_source_subject_id=N
     """Build the shared review value, retaining source strings and limitations."""
     result = normalize(raw)
     source_crs, datum, axis = raw.get('sourceCrs'), raw.get('sourceDatum'), raw.get('sourceAxisOrder')
+    if result.get('assumptions'):
+        datum = datum or 'WGS84'
     if result['status'] == 'normalized':
         # These are source-established reference properties, not geographic
         # guesses: a named datum or a documented pin format fixes the CRS.

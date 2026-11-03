@@ -60,7 +60,7 @@ export const ReviewedFactRevisionV1Schema=z.object({
     inputs:z.array(FactReferenceV1Schema).max(100),scannerDerived:z.boolean()}).strict(),
   factSha256:Sha256Schema,citation:ApprovedFactCitationSchema,
   approval:z.object({id:UuidSchema,actorUserId:UuidSchema,documentId:UuidSchema,
-    factSha256:Sha256Schema,evidenceSha256:Sha256Schema,kind:z.enum(['fact_decision','topo_export','field_review'])}).strict(),
+    factSha256:Sha256Schema,evidenceSha256:Sha256Schema,kind:z.enum(['fact_decision','topo_export','field_review','system_derivation'])}).strict(),
 }).strict().superRefine((fact,ctx)=>{
   if((fact.revision===1)!==(fact.previousRevisionId===null)||fact.previousRevisionId===fact.revisionId)
     ctx.addIssue({code:'custom',message:'Revisions must identify their immediate predecessor; initial revisions have none'});

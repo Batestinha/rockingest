@@ -102,7 +102,14 @@ def parse_map_payload(payload: str) -> dict[str, Any]:
     osm = host in {"openstreetmap.org", "www.openstreetmap.org"}
     apple = host == "maps.apple.com"
     coordinate: str | None = None
-    if google:
+    if host == "earth.google.com":
+        # A saved Google Earth view looks at the place a guide links to: usable as
+        # an approximate area reference, and marked as such where it is used.
+        match = re.match(r"/web/@([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)", url.path)
+        if match:
+            coordinate = f"{match[1]},{match[2]}"
+            result["semantics"] = "earth_view_center"
+    elif google:
         if params.get("destination"):
             coordinate = params["destination"][0]
             result["semantics"] = "route_destination"
@@ -132,7 +139,7 @@ def parse_map_payload(payload: str) -> dict[str, Any]:
         parsed = parse_printed_coordinates(coordinate, datum="WGS84", axis_order="latitude_longitude")
         result.update({key: value for key, value in parsed.items() if key not in {"schemaVersion", "status", "issues"}})
         result["issues"].extend(parsed["issues"])
-        if parsed["status"] == "coordinate_candidate" and result["semantics"] in {"explicit_pin", "explicit_point", "route_destination"}:
+        if parsed["status"] == "coordinate_candidate" and result["semantics"] in {"earth_view_center", "explicit_pin", "explicit_point", "route_destination"}:
             result["status"] = "coordinate_candidate"
         elif result["semantics"] == "camera_center":
             result["issues"].append("camera_center_is_not_destination")

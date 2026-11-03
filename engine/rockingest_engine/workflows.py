@@ -246,6 +246,10 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind == 'map_calibration':
+        from .place_positions import perform as calibrate
+        with connect() as db: settings=db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+        return calibrate(unit,settings)
     if kind in ('parser_observe','parser_verify_observation'):
         from .parser_component_feedback import perform as observe_component
         return observe_component(unit)
@@ -536,6 +540,9 @@ def schedule_repair(db, unit, data, issues):
 
 
 def commit_result(db, unit, source, version, result):
+    if unit['kind'] == 'map_calibration':
+        from .place_positions import commit as commit_calibration
+        return commit_calibration(db,unit,result)
     if unit['kind'] in ('parser_observe','parser_verify_observation'):
         from .parser_component_feedback import commit as commit_observation
         return commit_observation(db,unit,result)
@@ -1015,6 +1022,8 @@ def maintain_once():
             return
         from .source_context import refresh
         refresh(db)
+        from .place_positions import schedule as schedule_place_positions
+        schedule_place_positions(db)
         recover_interpretations(db)
         recover_image_limits(db)
         from .empty_web_text import retire_pending as retire_empty_text

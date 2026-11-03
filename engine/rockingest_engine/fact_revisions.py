@@ -61,8 +61,12 @@ def latest_approved(db, identifier):
                       (identifier,)).fetchone()
 
 
-def materialize(db, fact, *, subject_id, observation, visibility='PRIVATE', source_key=None):
-    """Publish an exact hash for the reviewer; never rewrite a human decision."""
+def materialize(db, fact, *, subject_id, observation, visibility='MEMBERS', source_key=None, successor=False):
+    """Publish an exact hash for the reviewer; never rewrite a human decision.
+
+    A successor is a new revision after an approved one. The earlier decision and
+    revision stay as they are, and the automatic delivery records its own decision.
+    """
     protected = db.execute('''SELECT 1 FROM decisions WHERE fact_id=%s
         UNION ALL SELECT 1 FROM facts WHERE id=%s AND inherited_decision_id IS NOT NULL
         UNION ALL SELECT 1 FROM decision_requests r WHERE r.state='prepared'
@@ -70,7 +74,7 @@ def materialize(db, fact, *, subject_id, observation, visibility='PRIVATE', sour
                 SELECT 1 FROM jsonb_array_elements(r.input->'body'->'decisions') d
                 WHERE d->>'factSha256'=%s) LIMIT 1''',
                            (fact['id'], fact['id'], str(fact['version_id']), fact['fact_sha256'])).fetchone()
-    if protected:
+    if protected and not successor:
         return None
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('source-observation:'+observation,))
     predecessor = latest_approved(db, observation)
