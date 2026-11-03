@@ -20,11 +20,15 @@ def primary_count(policy):
         raise ValueError('invalid_primary_configuration_count')
     return count
 
+def subscriptions_first(choices):
+    """A subscription is always tried before an API account, whatever order they were set in."""
+    return sorted(choices,key=lambda choice:choice.get('accessType')!='subscription')
+
 def ordered_choices(policy,work_key):
     choices=configurations(policy);count=primary_count(policy)
-    if count<2:return choices
+    if count<2:return subscriptions_first(choices)
     offset=int(hashlib.sha256(str(work_key).encode()).hexdigest()[:16],16)%count
-    return choices[offset:count]+choices[:offset]+choices[count:]
+    return subscriptions_first(choices[offset:count]+choices[:offset]+choices[count:])
 
 def endpoint(row:dict[str,Any])->str|None:
     if row['access_type']=='subscription':return None
@@ -107,7 +111,7 @@ def enumerate_candidates(routing:dict[str,Any],rows:list[dict[str,Any]],task:str
             candidates.append({'connectionId':cid,'provider':row['provider'],'model':model,'accessType':row['access_type'],'endpoint':endpoint(row),
                 'reasoningSettings':settings,'accessChecked':checked,'available':available,'preferred':cid in accounts,
                 'basis':'primary' if position==0 else 'fallback','position':position,'assessed':assessed,'passed':passed,'failed':failed,'reason':reason,'configurationKey':key,
-                '_rank':(position,accounts.index(cid) if cid in accounts else len(accounts),row.get('active_calls',0),cid)})
+                '_rank':(row['access_type']!='subscription',position,accounts.index(cid) if cid in accounts else len(accounts),row.get('active_calls',0),cid)})
         if not matched:excluded.append({'connectionId':'','model':model,'position':position,'reason':'No account supports this provider and access method.'})
     candidates.sort(key=lambda item:item.pop('_rank'))
     return {'task':task,'asOf':now.isoformat(),'candidates':candidates,'excluded':excluded[:500],

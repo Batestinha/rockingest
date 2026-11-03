@@ -113,3 +113,35 @@ class TaskRoutingTests(unittest.TestCase):
                 with self.subTest(provider=provider),patch('climbing_ingest_worker.agent_runtime.api_post',return_value=reply) as post:
                     native_api({'provider':provider,'access_type':'api','credential_file':'private'},model,AgentRequest('test','prompt','job',Path('/tmp'),reasoning_settings=settings))
                     for key,value in expected.items():self.assertEqual(post.call_args.args[2][key],value)
+
+
+class SubscriptionsFirst(unittest.TestCase):
+    def configuration(self,access,model):
+        return {'provider':'openai','accessType':access,'model':model,'reasoningSettings':{},'accountPreferences':[]}
+
+    def test_a_subscription_comes_before_an_api_account_set_ahead_of_it(self):
+        from climbing_ingest_worker.task_routing import ordered_choices
+        api,subscription=self.configuration('api','a'),self.configuration('subscription','s')
+        self.assertEqual(ordered_choices({'primary':api,'fallbacks':[subscription]},'work'),[subscription,api])
+
+    def test_rotation_among_equal_primaries_never_puts_api_first(self):
+        from climbing_ingest_worker.task_routing import ordered_choices
+        api,one,two=self.configuration('api','a'),self.configuration('subscription','1'),self.configuration('subscription','2')
+        seen=set()
+        for work in range(20):
+            order=ordered_choices({'primary':api,'fallbacks':[one,two],'primaryCount':3},str(work))
+            self.assertEqual(order[-1],api)
+            seen.add(order[0]['model'])
+        self.assertEqual(seen,{'1','2'},'subscriptions still share the work')
+
+    def test_candidates_list_subscriptions_before_an_api_primary(self):
+        api=configuration(accessType='api',endpoint='https://api.openai.com/v1')
+        policy=policies(api,[configuration()])
+        rows=[account('paid',access_type='api',endpoint='https://api.openai.com/v1'),account('plan')]
+        candidates=routing.enumerate_candidates(policy,rows,'topo_extraction',{})['candidates']
+        self.assertEqual([item['accessType'] for item in candidates][0],'subscription')
+
+    def test_only_api_accounts_still_work(self):
+        from climbing_ingest_worker.task_routing import ordered_choices
+        api=self.configuration('api','a')
+        self.assertEqual(ordered_choices({'primary':api,'fallbacks':[]},'work'),[api])

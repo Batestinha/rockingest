@@ -9,7 +9,7 @@ from pathlib import Path
 
 from psycopg.types.json import Jsonb
 from climbing_ingest_worker.agent_runtime import subscription_slot, AgentError
-from climbing_ingest_worker.task_routing import ordered_choices, primary_count, access_checked
+from climbing_ingest_worker.task_routing import ordered_choices, primary_count, subscriptions_first, access_checked
 
 from . import connection_health
 from .account_health import available_accounts
@@ -80,7 +80,7 @@ def options(configuration, request, limited):
         return []
     start = 0 if request['quality_first'] or primary_count(policy) > 1 else (
         request['attempt'] + request['route_offset']) % len(choices)
-    choices = choices[start:] + choices[:start]
+    choices = subscriptions_first(choices[start:] + choices[:start])
     probe = request.get('health_probe')
     rested = {r['key'] for r in limited if r['key'].startswith('route:') and r.get('seconds', 0) > 0}
     result = []
@@ -109,10 +109,14 @@ def plan(requests, configuration, limited, occupied=(), slots=CAPACITY):
     for request in requests:
         if len(result) >= slots:
             break
+        subscription_busy = False
         for account, choice in options(configuration, request, limited):
             key = exclusive_key(account)
             if key and key in occupied:
+                subscription_busy = True
                 continue
+            if subscription_busy and account['access_type'] != 'subscription':
+                break  # A busy subscription frees up soon; only an unusable one justifies paying for API.
             result[str(request['work_id'])] = account, choice
             if key:
                 occupied.add(key)

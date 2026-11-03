@@ -428,7 +428,6 @@
   "Enable thinking": "Ativar raciocínio",
   "Disable adaptive thinking": "Desativar raciocínio adaptativo",
   "Choose exact models and provider reasoning settings for each task. Fallbacks run in the order you set. Independent task results can exclude a poor configuration; they never introduce or reorder models.": "Escolha modelos exatos e definições de raciocínio do fornecedor para cada tarefa. As alternativas são usadas pela ordem definida. Resultados independentes podem excluir uma configuração inadequada; nunca introduzem modelos nem alteram a ordem.",
-  "Equal primaries rotate per work item before ordered fallbacks. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.": "As configurações principais equivalentes alternam por tarefa antes das alternativas pela ordem definida. Cada uma tenta as contas preferidas, a preferência global e depois outras contas compatíveis. Falhas de acesso ou resultados avaliados de forma independente podem excluir uma configuração. Não são escolhidos outros modelos nem outras definições de raciocínio.",
   "Fit width": "Ajustar à largura",
   "Highlighted source region": "Região da fonte destacada",
   "Cited source passage": "Passagem citada da fonte",
@@ -1072,5 +1071,6 @@
   "Try signing in again": "Tentar iniciar sessão novamente",
   "Finish signing in later": "Concluir o início de sessão mais tarde",
   "The account is saved. If you close this, you can sign in from its card.": "A conta foi guardada. Se fechar isto, pode iniciar sessão a partir do respetivo cartão.",
-  "You sign in on the provider’s own login page next. Rockingest stores its credential privately.": "A seguir, inicia sessão na página do próprio fornecedor. O Rockingest guarda a credencial de forma privada."
+  "You sign in on the provider’s own login page next. Rockingest stores its credential privately.": "A seguir, inicia sessão na página do próprio fornecedor. O Rockingest guarda a credencial de forma privada.",
+  "Subscriptions are always tried before API accounts. Equal primaries rotate per work item before ordered fallbacks. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.": "As subscrições são sempre experimentadas antes das contas de API. As configurações principais equivalentes alternam por tarefa antes das alternativas pela ordem definida. Cada uma tenta as contas preferidas, a preferência global e depois outras contas compatíveis. Falhas de acesso ou resultados avaliados de forma independente podem excluir uma configuração. Não são escolhidos outros modelos nem outras definições de raciocínio."
 }
