@@ -998,6 +998,11 @@ def deliver_source_topos():
         deliver_pending()
     except Exception as error:
         print(f'source topo delivery retained for the next pass: {type(error).__name__}', flush=True)
+    from .source_labels import send_labels
+    try:
+        send_labels()
+    except Exception as error:
+        print(f'source labels retained for the next pass: {type(error).__name__}', flush=True)
 
 
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
