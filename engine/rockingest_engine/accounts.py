@@ -674,6 +674,13 @@ def run_account(identifier):
             patch = catalog(account)
         elif row['kind'] == 'quota':
             quota = openai_subscription_rate_limits(account['credential_file'])
+            # A reset earned, or an exhaustion missed, while this account was cooling down.
+            from .account_health import redeem_usage_reset
+            try:
+                if redeem_usage_reset(account, quota):
+                    quota = openai_subscription_rate_limits(account['credential_file'])
+            except Exception:
+                pass  # Keep the read: the account simply waits for its normal reset.
         else:
             config = settings['configuration']; body = row['input']
             if body.get('credentialGeneration',connection_health.generation(account)) != connection_health.generation(account):

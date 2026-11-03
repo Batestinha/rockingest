@@ -103,8 +103,15 @@ def openai_subscription_rate_limits(credential_file: str) -> dict[str, Any]:
         return _openai_subscription_query(credential_file, rate_limits=True)
 
 
+def openai_redeem_usage_reset(credential_file: str, idempotency_key: str) -> str:
+    """Spend one banked usage reset. The same key never spends a second one."""
+    from .agent_runtime import openai_renewal_lease
+    with openai_renewal_lease(credential_file):
+        return _openai_subscription_query(credential_file, reset_key=idempotency_key).get('outcome','')
+
+
 def _openai_subscription_query(credential_file: str, identity: dict[str,Any] | None = None,
-                               *, rate_limits: bool = False) -> Any:
+                               *, rate_limits: bool = False, reset_key: str | None = None) -> Any:
     if identity is not None:identity.update(openai_session_identity(credential_file))
     child = codex_child_process_config()
     with disposable_codex_directory(prefix='agent-catalog-') as workspace:
@@ -118,7 +125,7 @@ def _openai_subscription_query(credential_file: str, identity: dict[str,Any] | N
         selector.register(process.stderr, selectors.EVENT_READ)
         buffer = b''
         total = 0
-        deadline = time.monotonic() + (8 if rate_limits else 22)
+        deadline = time.monotonic() + (8 if rate_limits else 30 if reset_key else 22)
 
         def send(message: dict[str, Any]) -> None:
             process.stdin.write(json.dumps(message).encode() + b'\n')
@@ -157,6 +164,8 @@ def _openai_subscription_query(credential_file: str, identity: dict[str,Any] | N
             send({'method': 'initialized', 'params': {}})
             if rate_limits:
                 return rpc(101, 'account/rateLimits/read')
+            if reset_key:
+                return rpc(102, 'account/rateLimitResetCredit/consume', {'idempotencyKey': reset_key})
             if identity is not None:
                 catalog_deadline=deadline
                 deadline=min(deadline,time.monotonic()+3)
