@@ -1,7 +1,7 @@
 import { t } from "./i18n.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
-import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tag,Tree,Typography} from 'antd';
+import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tag,Tree,Typography,Switch} from 'antd';
 import {ArrowLeft,BookOpen,Check,ChevronDown,ChevronLeft,ChevronRight,CornerDownRight,FilePlus2,Globe2,Plus,Search,SlidersHorizontal,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
 import type {FactWorkspace,SourceProgress,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
@@ -381,6 +381,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     try{await ingestApi.sourceFactVisibility(sourceId,visibility as 'MEMBERS'|'PUBLIC');await load();
       void message.success(t('Visibility for approved facts from this source: {0}.',t(fieldLabel(visibility.toLowerCase()))));}
     catch(error){setError(errorText(error));}finally{setBusy(false);}};
+  const changeAutoPublish=async(enabled:boolean)=>{setBusy(true);
+    try{await ingestApi.sourceAutoPublish(sourceId,enabled);await load();}catch(error){setError(errorText(error));}finally{setBusy(false);}};
   const visibilitySelect=(className:string)=>data?.factVisibility?<Select className={className} aria-label={t('Visibility after approval')} value={data.factVisibility} disabled={!access.review||busy||historical||Boolean(reject)}
     popupMatchSelectWidth={false} options={['MEMBERS','PUBLIC'].map(value=>({value,label:t(fieldLabel(value.toLowerCase()))}))} onChange={value=>void changeVisibility(value)}/>:null;
   const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t(selected.length===1?'1 fact selected':'{0} facts selected',selected.length)}</Text>
@@ -430,6 +432,10 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
         <Text strong>{t('Visibility after approval')}</Text>
         {visibilitySelect('full-width')}
         <Text type="secondary">{t('Applies to unapproved and future facts. Existing approvals keep their recorded visibility. Review and approve facts to deliver them to RockDB.')}</Text>
+      </Space>:null}
+      {data?.autoPublish!==undefined?<Space direction="vertical" className="full-width" style={{marginBottom:16}}>
+        <Space><Switch aria-label={t('Publish clean facts automatically')} checked={data.autoPublish} disabled={!access.submit||busy||historical} onChange={enabled=>void changeAutoPublish(enabled)}/><Text strong>{t('Publish clean facts automatically')}</Text></Space>
+        <Text type="secondary">{t('Facts that pass every check go to RockDB without review. Flagged places and a small sample stay here for you.')}</Text>
       </Space>:null}
       {data?.processing?<Paragraph>{t('Background processing: {0}. You can review ready facts.',t(data.activity))}</Paragraph>:null}
       {data?.versions.length?<Select className="review-version-select" disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{width:'100%',marginBottom:16}} onChange={value=>{setVersion(value);setPageKey(undefined);setActiveRow(undefined);setActive(undefined);setSelected([]);setSection('all');setInformation('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}

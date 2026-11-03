@@ -1016,6 +1016,8 @@ def maintain_once():
             maintain_interpretations(db)
             from .place_positions import schedule as schedule_place_positions
             schedule_place_positions(db)
+            from .auto_publish import maintain as auto_publish
+            auto_publish(db)
             from .parser_repair import maintain as maintain_parser_repairs
             maintain_parser_repairs(db)
             from .parser_component_feedback import maintain as maintain_observations

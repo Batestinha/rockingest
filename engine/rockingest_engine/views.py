@@ -226,7 +226,7 @@ def fact_rows(db, version_id, *, summary=False, subject_keys=None):
             AND attnum>0 AND NOT attisdropped ORDER BY attnum""").fetchall() if r['attname'] != 'citation']
     columns = ','.join('f.' + name for name in _fact_columns)
     return db.execute(f'''SELECT {columns},{citation_sql('f.citation', summary)} AS citation, e.parent_key,e.source_label,e.name AS entity_name,e.kind AS entity_kind, d.id AS decision_id,
-        CASE WHEN d.decision='approved' AND delivery.state='revoked' THEN NULL ELSE d.decision END AS decision,d.actor_id,d.value AS decision_value,
+        CASE WHEN d.decision='approved' AND delivery.state='revoked' THEN NULL ELSE d.decision END AS decision,d.actor_id,d.value AS decision_value,d.note AS decision_note,
         original.version_id AS approval_version_id,d.fact_sha256 AS approved_fact_sha256,d.evidence_sha256 AS approved_evidence_sha256 FROM facts f
         LEFT JOIN entities e ON e.key=f.subject_key
         LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
@@ -537,6 +537,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
                     'factSha256': fact['approved_fact_sha256'], 'evidenceSha256': fact['approved_evidence_sha256'], 'kind': 'fact_decision'} if fact['decision'] == 'approved' else None
         subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
+                                'automatic': bool(fact['decision'] == 'approved' and (fact['decision_note'] or '').startswith('Automatic:')),
                                 **({'reviewPageIds':list(dict.fromkeys(review_ids))} if book else {}),
                                 'sourceLocations': [] if summary else [{**locate(focus_citation(review_citation(cite, fact['field'], fact['value']),
                                     location_contexts.get(str(fact['id']))), by_id[cite['pageId']], fact['field'],
@@ -606,7 +607,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     from .interpretation_views import workspace as interpretation_workspace
     understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2) if interpretation and not summary else None
     return {**({'interpretation':understanding} if understanding else {}),**({'scope':'summary'} if summary else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
-            'runId': str(version['id']), 'factVisibility':source['fact_visibility'], **({'guidebook':book} if guidebook and book else {}),
+            'runId': str(version['id']), 'factVisibility':source['fact_visibility'], 'autoPublish':source['kind']=='file' if source['auto_publish'] is None else source['auto_publish'], **({'guidebook':book} if guidebook and book else {}),
             'reviewRevision': review_revision,
             'columns': [{'letter': column_letter(i), 'field': name, **({'label': source_labels[name]} if name in source_labels else {})}
                         for i, name in enumerate(fields)],

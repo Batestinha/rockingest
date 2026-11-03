@@ -24,5 +24,12 @@ class SectorSplitTests(unittest.TestCase):
         self.assertFalse(split._pointed_at('Porco Voador', 'old'))
 
 
+class RevisionIdentity(unittest.TestCase):
+    def test_a_reason_is_part_of_a_revision_id(self):
+        import inspect
+        from rockingest_engine import fact_revisions
+        self.assertIn("*([reason] if reason else [])", inspect.getsource(fact_revisions.materialize))
+
+
 if __name__ == '__main__':
     unittest.main()

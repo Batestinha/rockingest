@@ -23,6 +23,7 @@ const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['POST', new RegExp(`^/pdf-links/${UUID}/decision$`), 'operate'],
   ['POST', new RegExp(`^/sources/${UUID}/fact-decisions$`), 'review'],
   ['PUT', new RegExp(`^/sources/${UUID}/fact-visibility$`), 'review'],
+  ['PUT', new RegExp(`^/sources/${UUID}/auto-publish$`), 'submit'],
   ['GET', /^\/(processing-settings|model-settings|model-results|routing-preview)$/, 'configure'],
   ['PUT', /^\/(task-routing|source-defaults)$/, 'configure'],
   ['GET', /^\/automation-control$/, 'configure'],
@@ -94,6 +95,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       let body=request.body;
       if(path==='/uploads'&&request.method==='POST')body=CreateSourceUploadSchema.parse(body);
       if(path==='/task-routing'&&request.method==='PUT')body=TaskRoutingInputSchema.parse(body);
+      if(path.endsWith('/auto-publish'))body=z.object({enabled:z.boolean()}).strict().parse(body);
       if(path.endsWith('/fact-visibility'))body=z.object({visibility:z.enum(['MEMBERS','PUBLIC'])}).strict().parse(body);
       if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
       if(path==='/agent-connections'&&request.method==='POST')body=AgentConnectionInputSchema.parse(body);

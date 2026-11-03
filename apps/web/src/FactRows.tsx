@@ -65,6 +65,7 @@ const RowTree=memo(function RowTree(props:TreeProps){
       <div className="fact-state">
         {notableDelivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(notableDelivery.visibility.toLowerCase()))} · {t('Revision {0}',notableDelivery.revision)}</Tag>:null}
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
+        {fact.automatic?<Tag title={t('Passed every automatic check, so it was published without review.')}>{t('Published automatically')}</Tag>:null}
         {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
           {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction to review':'Needs review')}</Tag>:null}
         {canReview&&reviewable(fact)&&!fact.removed?<span className="fact-actions">

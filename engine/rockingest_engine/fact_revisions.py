@@ -61,7 +61,7 @@ def latest_approved(db, identifier):
                       (identifier,)).fetchone()
 
 
-def materialize(db, fact, *, subject_id, observation, visibility='MEMBERS', source_key=None, successor=False):
+def materialize(db, fact, *, subject_id, observation, visibility='MEMBERS', source_key=None, successor=False, reason=None):
     """Publish an exact hash for the reviewer; never rewrite a human decision.
 
     A successor is a new revision after an approved one. The earlier decision and
@@ -87,7 +87,8 @@ def materialize(db, fact, *, subject_id, observation, visibility='MEMBERS', sour
     value = None if fact['removed'] else fact['value']
     unsigned = {
         'sourceSubjectId': subject_id, 'subjectKind': fact['subject_kind'], 'observationId': observation,
-        'revisionId': stable_id(observation, previous_id, str(fact['id']), visibility, digest(value)),
+        # A reason tells apart two revisions that differ other than in value, such as a subject's kind.
+        'revisionId': stable_id(observation, previous_id, str(fact['id']), visibility, digest(value), *([reason] if reason else [])),
         'revision': number, 'previousRevisionId': previous_id,
         'sourceVersionId': str(fact['version_id']), 'operation': 'retract' if fact['removed'] else 'upsert',
         'field': fact['field'], 'value': value,

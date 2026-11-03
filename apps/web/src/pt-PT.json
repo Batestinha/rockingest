@@ -1064,5 +1064,9 @@
   "This page: 1 place to review": "Esta página: 1 local por rever",
   "This page: {0} places to review": "Esta página: {0} locais por rever",
   "Submitting {0} of {1} facts": "A submeter {0} de {1} factos",
-  "Approve with 1 problem": "Aprovar com 1 problema"
+  "Approve with 1 problem": "Aprovar com 1 problema",
+  "Publish clean facts automatically": "Publicar automaticamente os factos limpos",
+  "Facts that pass every check go to RockDB without review. Flagged places and a small sample stay here for you.": "Os factos que passam todas as verificações seguem para a RockDB sem revisão. Os locais assinalados e uma pequena amostra ficam aqui para si.",
+  "Published automatically": "Publicado automaticamente",
+  "Passed every automatic check, so it was published without review.": "Passou todas as verificações automáticas, por isso foi publicado sem revisão."
 }
