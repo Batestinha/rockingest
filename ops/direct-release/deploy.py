@@ -23,6 +23,7 @@ RELEASES = BASE / "releases"
 CURRENT = BASE / "direct-current"
 BUNDLES = BASE / "source-bundles"
 BUNDLE_LINK = BASE / "source.bundle"
+PARSER_CONFIG = Path("/etc/topomare/rockingest/engine-parser-production.json")
 ENV_STORE = Path("/etc/topomare/rockingest/direct-releases/current.env")
 RUNTIME_ENV = Path("/etc/topomare/rockingest/runtime.env")
 SECURITY_COMPOSE = Path("/etc/topomare/rockingest/compose.security.yaml")
@@ -327,6 +328,33 @@ def native_routing_snapshot(source_dir, attempt):
     return target
 
 
+def require_live_parser_improvement(source):
+    """A landed parser improvement exists only on the server until it is merged."""
+    promoted = run("docker", "exec", "rockingest-database-1", "psql", "-XAt", "-U", "climbing", "-d", "rockingest_engine_v1", "-c",
+                   "SELECT commit_sha FROM parser_releases WHERE retired_at IS NULL AND job_id IS NOT NULL", capture=True).strip()
+    if promoted and subprocess.run(["git", "-C", str(source), "merge-base", "--is-ancestor", promoted, "HEAD"],
+                                   capture_output=True).returncode:
+        raise RuntimeError(f"Merge parser improvement {promoted} first (refs/heads/parser-releases/{promoted} "
+                           "in the production repository); this release would silently remove it")
+
+
+def register_parser_release(commit, bundle):
+    """Parser improvements build on the live engine, so hand them this one."""
+    try:
+        configuration = json.loads(PARSER_CONFIG.read_text())
+        repository = configuration["repository"]
+        heads = run("git", "bundle", "list-heads", str(bundle), capture=True).split("\n")
+        reference = next(line.split()[1] for line in heads if line.startswith(commit))
+        run("git", "-c", "core.hooksPath=/dev/null", "-C", repository, "fetch", "--quiet", str(bundle),
+            f"{reference}:refs/heads/engine-releases/{commit}")
+        image = run("docker", "inspect", "rockingest-engine-1", "--format", "{{.Image}}", capture=True).strip()
+        print(run("docker", "exec", "rockingest-engine-1", "python", "-m", "rockingest_engine.parser_release",
+                  commit, image, capture=True), flush=True)
+    except Exception as error:
+        # Stale improvements are refused without pausing, so the release stands.
+        print(f"parser baseline was not updated: {error}", file=sys.stderr)
+
+
 def activate(source, commit, tree, source_dir, bundle, images, migrate):
     attempt = STATE / commit
     attempt.mkdir(parents=True, exist_ok=True)
@@ -491,12 +519,16 @@ def main():
             migrate_only(source_dir, commit)
             return
         images = dict(reused)
+        if args.action == "deploy" and "engine" in images:
+            require_live_parser_improvement(source)
         for role in dict.fromkeys(args.role):
             images[role] = build_role(role, commit, source_dir, bundle, args.builder,
                                      runtime_base=runtime_bases.get(role), source_checkout=source,
                                      scratch_root=args.scratch_root)
         if args.action == "deploy":
             activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate)
+            if "engine" in images:
+                register_parser_release(commit, bundle)
 
 
 if __name__ == "__main__":
