@@ -188,6 +188,30 @@ class AdmissionTests(unittest.TestCase):
             with admission.reserve(db,'topo_extraction',str(new['id']),0,self.settings):pass
         with connect() as db:self.assertEqual(db.execute('SELECT state FROM provider_admissions WHERE work_id=%s',(old['id'],)).fetchone()['state'],'cancelled')
 
+    def subscription_and_api(self):
+        api={**self.account,'id':uid(),'provider':'openai','access_type':'api'}
+        config={'connections':[self.account,api],'routing':{'tasks':{'topo_extraction':{
+            'primary':{'provider':'openai','accessType':'api','model':'fixture','reasoningSettings':{}},
+            'fallbacks':[self.choice]}}}}
+        return api,config
+
+    def request(self,**values):
+        return {'work_id':uid(),'task':'topo_extraction','attempt':0,'route_offset':0,'quality_first':False,'needs_vision':False,**values}
+
+    def test_subscription_goes_first_even_when_api_was_set_ahead_and_on_retries(self):
+        api,config=self.subscription_and_api()
+        for values in ({},{'attempt':1},{'route_offset':1},{'quality_first':True}):
+            self.assertEqual([account['id'] for account,_ in admission.options(config,self.request(**values),[])],
+                             [self.account['id'],api['id']],values)
+
+    def test_api_takes_work_only_when_no_subscription_is_usable(self):
+        api,config=self.subscription_and_api()
+        request=self.request()
+        busy=admission.exclusive_key(self.account)
+        self.assertEqual(admission.plan([request],config,[],occupied=[busy]),{},'a busy subscription is waited for')
+        limited=[{'key':'provider:'+self.account['id'],'seconds':60,'reason':'agent_rate_limited'}]
+        self.assertEqual(admission.plan([request],config,limited)[str(request['work_id'])][0]['id'],api['id'])
+
     def test_busy_healthy_fallback_is_not_reported_as_authentication_failure(self):
         claude={**self.account,'id':uid(),'provider':'anthropic'}
         config=self.settings['configuration'];config['connections'].append(claude)

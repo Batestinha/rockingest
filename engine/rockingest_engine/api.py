@@ -424,6 +424,7 @@ def routing_preview():
                     'preferred': connection['id'] in choice.get('accountPreferences', []) or connection['id'] == config['routing'].get('preferredAccountId'),
                     'basis': 'primary' if position == 0 else 'fallback', 'position': position, 'assessed': 0, 'passed': 0, 'failed': 0,
                     'reason': 'configured_route' if available else 'provider_account_unavailable', 'configurationKey': digest(choice)})
+        candidates.sort(key=lambda item: item['accessType'] != 'subscription')
         previews.append({'task': task, 'asOf': views.iso(datetime.now(timezone.utc)), 'candidates': candidates, 'excluded': excluded,
                          'candidateCount': len(candidates), 'excludedCount': 0, 'next': next((item for item in candidates if item['available'] and item['accessChecked']), None)})
     return {'previews': previews}
