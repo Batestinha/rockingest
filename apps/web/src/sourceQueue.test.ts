@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {SourceProgress} from '@topomare/rockingest-core';
-import {queuePages,sectionStartsOpen} from './sourceQueue.js';
+import {queuePages,queueSection,reviewedPages,sectionStartsOpen} from './sourceQueue.js';
 
 const progress=(values:object)=>({verification:{completed:5,total:20},...values}) as unknown as SourceProgress;
 
@@ -21,8 +21,26 @@ describe('source queue sections',()=>{
   it('collapses finished sources unless a search or problem needs them',()=>{
     expect(sectionStartsOpen('ready_for_review',false,0)).toBe(true);
     expect(sectionStartsOpen('processing',false,0)).toBe(true);
-    expect(sectionStartsOpen('approved',false,0)).toBe(false);
-    expect(sectionStartsOpen('approved',true,0)).toBe(true);
-    expect(sectionStartsOpen('approved',false,1)).toBe(true);
+    expect(sectionStartsOpen('reviewed',false,0)).toBe(false);
+    expect(sectionStartsOpen('reviewed',true,0)).toBe(true);
+    expect(sectionStartsOpen('reviewed',false,1)).toBe(true);
+  });
+});
+
+describe('source queue placement',()=>{
+  const placed=(automatedComplete:boolean,ready:number,awaitingVerification:number,reviewed:number)=>queueSection({automatedComplete,facts:{ready,awaitingVerification,reviewed}} as unknown as SourceProgress);
+  it('keeps a source in Processing until automated work finishes, even with facts to review or decided',()=>{
+    expect(placed(false,5,0,0)).toBe('processing');
+    expect(placed(false,0,0,9)).toBe('processing');
+  });
+  it('only moves a source to Reviewed when every fact has a decision',()=>{
+    expect(placed(true,1,0,99)).toBe('ready_for_review');
+    expect(placed(true,0,1,99)).toBe('ready_for_review');
+    expect(placed(true,0,0,0)).toBe('ready_for_review');
+    expect(placed(true,0,0,99)).toBe('reviewed');
+  });
+  it('counts reviewed pages only among pages with facts',()=>{
+    expect(reviewedPages({facts:{pagesReviewable:20,pagesReviewed:5}} as unknown as SourceProgress)).toEqual({completed:5,total:20,percent:25});
+    expect(reviewedPages({facts:{}} as unknown as SourceProgress).total).toBe(0);
   });
 });

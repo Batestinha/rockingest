@@ -1,5 +1,8 @@
+import io
 import unittest
 from unittest.mock import patch
+
+from PIL import Image
 
 from rockingest_engine import source_topos as topos
 from rockingest_engine.db import connect, migrate
@@ -51,6 +54,22 @@ class Delivering(unittest.TestCase):
         with connect() as db:
             rows = db.execute("""SELECT 1 FROM pg_constraint WHERE conrelid='source_topos'::regclass AND contype='u'""").fetchall()
         self.assertEqual(len(rows), 1)
+
+
+class DisplayPhotoTests(unittest.TestCase):
+    def photo(self, size):
+        output = io.BytesIO()
+        Image.new('RGB', size, 'grey').save(output, 'JPEG')
+        return output.getvalue()
+
+    def test_small_photo_is_enlarged_keeping_its_shape(self):
+        with Image.open(io.BytesIO(topos.display_photo(self.photo((501, 376))))) as image:
+            self.assertEqual(image.size, (1503, 1128))
+            self.assertEqual(image.format, 'JPEG')
+
+    def test_large_photo_is_left_alone(self):
+        data = self.photo((1500, 2000))
+        self.assertEqual(topos.display_photo(data), data)
 
 
 if __name__ == '__main__':

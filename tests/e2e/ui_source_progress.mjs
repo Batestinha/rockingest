@@ -11,10 +11,12 @@ try{
     await page.goto(`${process.env.QA_ORIGIN??'http://127.0.0.1:5174'}/test/source-progress.html`);
     await page.getByRole('heading',{name:'Sources',exact:true}).waitFor();
     const root=page.locator('.processing-source-list').first();
+    assert.ok(await page.getByRole('button',{name:'Processing',exact:true}).isVisible());
+    assert.ok(await root.getByText('3 / 121 pages reviewed',{exact:true}).first().isVisible());
     // Closed rows stay small enough to scan the whole queue without scrolling.
     const rows=page.locator('.processing-source-card');
     assert.equal(await page.locator('.source-row-details').count(),0,'details stay closed until asked for');
-    for(const box of await rows.evaluateAll(items=>items.map(item=>item.getBoundingClientRect().height)))assert.ok(box<=(width<820?130:56),`row height ${box} at ${width}px`);
+    for(const box of await rows.evaluateAll(items=>items.map(item=>item.getBoundingClientRect().height)))assert.ok(box<=(width<820?150:56),`row height ${box} at ${width}px`);
     for(const button of await page.locator('.source-row-expand').all())await button.click();
     assert.equal(await page.locator('.source-row-details').count(),await rows.count());
     assert.ok(await root.getByText('6 individual facts ready for review',{exact:true}).first().isVisible());

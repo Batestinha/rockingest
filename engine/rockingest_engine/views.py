@@ -22,13 +22,16 @@ def column_letter(index):
     return result
 
 
-def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False):
+def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False):
     units = db.execute("SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
         count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,
         count(*) FILTER(WHERE NOT f.ready) AS unverified,
         count(DISTINCT coalesce(p.container_page_id,p.id)) FILTER(WHERE f.ready AND
-            (d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked'))) AS ready_pages
+            (d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked'))) AS ready_pages,
+        count(DISTINCT coalesce(p.container_page_id,p.id)) AS fact_pages,
+        count(DISTINCT coalesce(p.container_page_id,p.id)) FILTER(WHERE
+            d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS undecided_pages
         FROM facts f JOIN pages p ON p.id=f.page_id
         LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id
             ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
@@ -72,6 +75,10 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
     if review_page_progress or processing_details:
         # Opt in so already-loaded clients with a strict schema keep working.
         progress['facts']['pagesWithReady'] = counts['ready_pages'] if version['sha256'] is not None else 0
+    if reviewed_pages:
+        # A page counts once every fact on it has a decision. Pages with no facts have nothing to review.
+        progress['facts']['pagesReviewable'] = counts['fact_pages']
+        progress['facts']['pagesReviewed'] = counts['fact_pages'] - counts['undecided_pages']
     if version.get('web_recipe'):
         book=guidebook_projection(db,version['id'])
         captured=db.execute('SELECT count(*) AS n FROM captured_documents WHERE version_id=%s',(version['id'],)).fetchone()['n']
@@ -186,16 +193,16 @@ def warm_overview():
     """So the first visit after a restart does not build every row itself."""
     from .db import connect
     with connect() as db:
-        overview(db, review_page_progress=True, processing_details=True, interpretation='v3')
+        overview(db, review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True)
 
 
-def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False):
+def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False):
     # Searching page text only when there is something to search for.
     matches = '''retired_at IS NULL''' if not q else '''retired_at IS NULL AND (display_name ILIKE %(q)s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %(q)s))'''
     rows = db.execute(f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC LIMIT 30 OFFSET %(offset)s', {'q': f'%{q}%', 'offset': offset}).fetchall()
     items = overview_rows(db, [str(row['id']) for row in rows], review_page_progress=review_page_progress,
-                          processing_details=processing_details, interpretation=interpretation) if rows else []
+                          processing_details=processing_details, interpretation=interpretation, reviewed_pages=reviewed_pages) if rows else []
     total = db.execute(f'SELECT count(*) AS n FROM sources s WHERE {matches}', {'q': f'%{q}%'}).fetchone()['n']
     now = iso(datetime.now(timezone.utc))
     paused = (db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused')

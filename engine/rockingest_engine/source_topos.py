@@ -14,7 +14,7 @@ import os
 import httpx
 import pypdfium2
 import pypdfium2.raw as pdfium
-from PIL import Image
+from PIL import Image, ImageFilter
 from psycopg.types.json import Jsonb
 
 from . import blobs
@@ -23,6 +23,7 @@ from .db import audit, connect, stable_id
 MINIMUM_PHOTO_WIDTH = 300
 MATCH_LIMIT = 0.03  # Mean distance in page fractions between a drawn line and a traced one.
 BATCH = 3
+DISPLAY_SHORT_SIDE = 1000  # Guide photos are small; the line width and dashes are drawn for photos about this size.
 
 
 def _colours(path):
@@ -135,6 +136,20 @@ def _traced(db, version_id, number):
             for row in rows if (row['value'].get('geometry') or {}).get('points')]
 
 
+def display_photo(data):
+    """Enlarge a small guide photo so its drawn lines look like those on a person's photo."""
+    with Image.open(io.BytesIO(data)) as image:
+        width, height = image.size
+        factor = math.ceil(DISPLAY_SHORT_SIDE / min(width, height))
+        if factor < 2:
+            return data
+        factor = min(factor, 4)
+        larger = image.convert('RGB').resize((width * factor, height * factor), Image.LANCZOS)
+    output = io.BytesIO()
+    larger.filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2)).save(output, 'JPEG', quality=90, optimize=True)
+    return output.getvalue()
+
+
 def scan(db, version):
     """Collect one topo per distinct photo; a reused photo gathers all its lines."""
     document = pypdfium2.PdfDocument(blobs.path(version['original_blob']))
@@ -162,15 +177,17 @@ def scan(db, version):
     finally:
         document.close()
     title = db.execute('SELECT display_name FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['display_name']
-    for sha, entry in photos.items():
-        with Image.open(io.BytesIO(entry['data'])) as image:
+    for entry in photos.values():
+        data = display_photo(entry['data'])
+        sha = hashlib.sha256(data).hexdigest()
+        with Image.open(io.BytesIO(data)) as image:
             width, height = image.size
         payload = {'schemaVersion': 1, 'contract': 'rockingest.source-topo.v1', 'sourceId': str(version['source_id']),
                    'sourceDocumentId': str(version['id']), 'imageSha256': sha, 'mimeType': 'image/jpeg', 'width': width, 'height': height,
                    'page': entry['page'], 'citation': f"{title}, p. {entry['page']}"[:2000], 'lines': list(entry['lines'].values())}
         db.execute('''INSERT INTO source_topos(id,version_id,image_sha256,image_blob,payload) VALUES(%s,%s,%s,%s,%s)
             ON CONFLICT (version_id,image_sha256) DO NOTHING''',
-            (stable_id(version['id'], 'source-topo', sha), version['id'], sha, blobs.put(entry['data']), Jsonb(payload)))
+            (stable_id(version['id'], 'source-topo', sha), version['id'], sha, blobs.put(data), Jsonb(payload)))
     detail = {'topos': len(photos), 'lines': sum(len(entry['lines']) for entry in photos.values()), 'unmatchedLines': unmatched}
     db.execute('INSERT INTO source_topo_scans(version_id,detail) VALUES(%s,%s) ON CONFLICT DO NOTHING', (version['id'], Jsonb(detail)))
     audit(db, None, 'source.topos_scanned', version['source_id'], detail)

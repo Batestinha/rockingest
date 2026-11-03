@@ -1082,5 +1082,11 @@
   "Did not respond · {0}": "Não respondeu · {0}",
   "No answer after {0} min. It may be at its limit or busy, and the check stays queued.": "Sem resposta após {0} min. Pode ter atingido o limite ou estar ocupada; o teste continua em fila.",
   "Refresh this account to list its models first.": "Atualize esta conta para listar primeiro os seus modelos.",
-  "The account answered, but not with the expected test reply.": "A conta respondeu, mas não com a resposta de teste esperada."
+  "The account answered, but not with the expected test reply.": "A conta respondeu, mas não com a resposta de teste esperada.",
+  "Processed, ready for review": "Processadas, prontas para revisão",
+  "Automated work is finished. Extracted facts need a human decision.": "O trabalho automático terminou. Os factos extraídos precisam de uma decisão humana.",
+  "Capture, extraction, verification or recovery is underway. Facts already extracted can be reviewed.": "Captura, extração, verificação ou recuperação em curso. Os factos já extraídos podem ser revistos.",
+  "{0} / {1} pages reviewed": "{0} / {1} páginas revistas",
+  "{0} of {1} pages reviewed": "{0} de {1} páginas revistas",
+  "{0} / {1} pages processed": "{0} / {1} páginas processadas"
 }

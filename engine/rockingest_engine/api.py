@@ -73,10 +73,10 @@ def state():
 
 
 @app.get('/sources-overview/v2')
-def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False, interpretation: str | None = None):
+def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False, interpretation: str | None = None, reviewedPages: bool = False):
     with connect() as db:
         return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress, processing_details=processingDetails,
-                              interpretation='v3' if interpretation=='v3' else interpretation=='v2')
+                              interpretation='v3' if interpretation=='v3' else interpretation=='v2', reviewed_pages=reviewedPages)
 
 
 @app.get('/processing-activity')

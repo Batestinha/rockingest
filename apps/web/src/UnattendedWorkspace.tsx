@@ -16,7 +16,7 @@ import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpret
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
 import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './SourceProcessing.js';
-import {queuePages,sectionStartsOpen} from './sourceQueue.js';
+import {queuePages,queueSection,reviewedPages,sectionStartsOpen,type QueueSection} from './sourceQueue.js';
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
@@ -28,10 +28,10 @@ const problemCount=(progress:SourceProgress)=>progress.issues
 
 const {Title,Text,Paragraph}=Typography;
 const ROW_BATCH=30;
-export const sourceStatus={ready_for_review:'Ready for review',processing:'Processing',approved:'Nothing to review'} as const;
-export const sourceStatusCopy={ready_for_review:'Extracted facts need a human decision.',
-  processing:'Capture, extraction, verification or recovery is underway.',
-  approved:'Every extracted fact has a decision. Websites are still checked for changes on their schedule.'} as const;
+export const sourceStatus={processing:'Processing',ready_for_review:'Processed, ready for review',reviewed:'Reviewed'} as const;
+export const sourceStatusCopy={ready_for_review:'Automated work is finished. Extracted facts need a human decision.',
+  processing:'Capture, extraction, verification or recovery is underway. Facts already extracted can be reviewed.',
+  reviewed:'Every extracted fact has a decision. Websites are still checked for changes on their schedule.'} as const;
 const errorText=(error:unknown)=>error instanceof Error?error.message:t('The request could not be completed.');
 const date=(value:string|null)=>value?new Date(value).toLocaleString(getPreferences().language === 'pt' ? 'pt-PT' : 'en-GB'):'';
 type Overview=z.infer<typeof SourceOverviewV2Schema>;
@@ -92,11 +92,15 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
   </Drawer>;
 }
 
+/** A family sits in the section of its least finished source, so linked files never leave it behind. */
+const sectionOrder:QueueSection[]=['processing','ready_for_review','reviewed'];
+const familySection=(rows:Overview['items'])=>sectionOrder[Math.min(...rows.map(row=>sectionOrder.indexOf(queueSection(row.progress))))]!;
+
 export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:string)=>void}){
   useWorkspacePreferences();
   const [data,setData]=useState<Overview>(),[error,setError]=useState<string>(),[q,setQ]=useState(''),[offset,setOffset]=useState(0),[adding,setAdding]=useState(false);
   const [history,setHistory]=useState<{sourceId:string;documentId:string;displayName:string}>();
-  const [expanded,setExpanded]=useState(new Set<string>()),[sectionChoice,setSectionChoice]=useState<Partial<Record<keyof typeof sourceStatus,boolean>>>({});
+  const [expanded,setExpanded]=useState(new Set<string>()),[sectionChoice,setSectionChoice]=useState<Partial<Record<QueueSection,boolean>>>({});
   const toggle=(sourceId:string)=>setExpanded(current=>{const next=new Set(current);if(!next.delete(sourceId))next.add(sourceId);return next;});
   const generation=useRef(0);
   const load=useCallback(async()=>{const attempt=++generation.current;
@@ -133,9 +137,9 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     </div>:null}
     {!data&&!error?<Spin/>:null}
     {data&&data.total===0?<Empty description={q?t("No sources match your search"):t("Your sources will appear here")}/>:null}
-    {data&&(['ready_for_review','processing','approved'] as const).map(status=>{
+    {data&&(['processing','ready_for_review','reviewed'] as const).map(status=>{
       // Sources with problems sort first, so they are visible without scrolling.
-      const selected=families.filter(family=>family.status===status).sort((x,y)=>
+      const selected=families.filter(family=>familySection(family.rows)===status).sort((x,y)=>
         Number(y.rows.some(row=>problemCount(row.progress)>0))-Number(x.rows.some(row=>problemCount(row.progress)>0))),rows=selected.flatMap(family=>family.rows);
       const problems=rows.reduce((sum,row)=>sum+Number(problemCount(row.progress)>0),0);
       const isOpen=sectionChoice[status]??sectionStartsOpen(status,Boolean(q),problems);
@@ -143,12 +147,13 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
         <Title level={2} className="source-section-title"><button type="button" className="source-section-toggle" aria-expanded={isOpen} title={t(sourceStatusCopy[status])} onClick={()=>setSectionChoice(current=>({...current,[status]:!isOpen}))}>
           {isOpen?<ChevronDown size={18} aria-hidden="true"/>:<ChevronRight size={18} aria-hidden="true"/>}<span>{t(sourceStatus[status])}</span></button> <Text type="secondary">{rows.length>selected.length?t('{0} sources + {1} linked files',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text></Title>
         {isOpen?<div className="processing-source-list">{rows.map(row=>{
-          const pages=queuePages(row.progress),health=processingHealth(row.progress),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
+          const pages=queuePages(row.progress),reviewed=reviewedPages(row.progress),health=processingHealth(row.progress),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
           return <article className={`processing-source-card source-row${row.parentSourceId?' source-child':''}${open_?' source-row-open':''}`} key={row.sourceId} aria-label={row.displayName}>
           <div className="source-row-summary">
             <Button type="text" className="source-row-expand" aria-expanded={open_} aria-label={t('Processing details for {0}',row.displayName)} icon={open_?<ChevronDown size={16}/>:<ChevronRight size={16}/>} onClick={()=>toggle(row.sourceId)}/>
             <div className="source-row-name">{name(row)}</div>
-            <div className="source-row-pages">{pages.total?<><Progress percent={pages.percent} showInfo={false} size="small" aria-label={t('{0} of {1} pages fully processed',pages.completed,pages.total)}/><Text type="secondary">{t('{0} / {1} pages',pages.completed,pages.total)}</Text></>:null}</div>
+            <div className="source-row-pages">{pages.total?<><Progress percent={pages.percent} showInfo={false} size="small" aria-label={t('{0} of {1} pages fully processed',pages.completed,pages.total)}/><Text type="secondary">{t('{0} / {1} pages processed',pages.completed,pages.total)}</Text></>:null}</div>
+            <div className="source-row-pages source-row-reviewed">{status!=='reviewed'&&reviewed.total?<><Progress percent={reviewed.percent} showInfo={false} size="small" strokeColor="var(--ant-color-success,#4cac8c)" aria-label={t('{0} of {1} pages reviewed',reviewed.completed,reviewed.total)}/><Text type="secondary">{t('{0} / {1} pages reviewed',reviewed.completed,reviewed.total)}</Text></>:null}</div>
             <div className="source-row-state" title={health.text}>{problemTotal?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>
               {t(problemTotal===1?'1 processing problem':'{0} processing problems',problemTotal)}</Tag>:<Text type={health.tone==='secondary'?'secondary':health.tone} ellipsis>{health.text}</Text>}</div>
             <div className="source-row-facts">{row.progress.facts.ready?<Text strong>{t('{0} to review',row.progress.facts.ready)}</Text>:null}</div>
