@@ -27,20 +27,29 @@ def selected_facts(db, source_id, body):
                          (source_id, body['runId'])).fetchone()
     if not version or not version['sha256']:
         fail('review_source_not_ready')
-    selected = []
-    if not 1 <= len(body.get('decisions', [])) <= 500:
+    decisions = body.get('decisions', [])
+    if not 1 <= len(decisions) <= 500:
         fail('invalid_decisions', 400)
-    for decision in body['decisions']:
-        fact = db.execute('''SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND field=%s
-            AND fact_sha256=%s AND evidence_sha256=%s AND ready AND NOT superseded''',
-                          (version['id'], decision['subjectKey'], decision['field'], decision['factSha256'], decision['evidenceSha256'])).fetchone()
+    if any(decision['decision'] not in ('approved', 'rejected', 'corrected') for decision in decisions):
+        fail('invalid_decision', 400)
+    # One query each, so a full batch does not cost a thousand round trips.
+    candidates = {}
+    for fact in db.execute('''SELECT * FROM facts WHERE version_id=%s AND fact_sha256=ANY(%s) AND ready AND NOT superseded ORDER BY id''',
+                           (version['id'], [decision['factSha256'] for decision in decisions])).fetchall():
+        candidates.setdefault((fact['subject_key'], fact['field'], fact['fact_sha256'], fact['evidence_sha256']), fact)
+    chosen = []
+    for decision in decisions:
+        fact = candidates.get((decision['subjectKey'], decision['field'], decision['factSha256'], decision['evidenceSha256']))
         if not fact:
             fail('review_evidence_changed')
-        if decision['decision'] not in ('approved', 'rejected', 'corrected'):
-            fail('invalid_decision', 400)
-        prior = db.execute('''SELECT d.id,d.decision,delivery.state AS delivery_state FROM decisions d
-            LEFT JOIN deliveries delivery ON delivery.id=d.request_id WHERE d.fact_id=%s OR d.id=%s
-            ORDER BY d.created_at DESC,d.id DESC LIMIT 1''', (fact['id'], fact['inherited_decision_id'])).fetchone()
+        chosen.append((fact, decision))
+    priors = {row['fact_id']: row for row in db.execute('''SELECT f.id AS fact_id,latest.* FROM facts f CROSS JOIN LATERAL(
+        SELECT d.id,d.decision,delivery.state AS delivery_state FROM decisions d LEFT JOIN deliveries delivery ON delivery.id=d.request_id
+        WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id ORDER BY d.created_at DESC,d.id DESC LIMIT 1) latest
+        WHERE f.id=ANY(%s::uuid[])''', ([fact['id'] for fact, _ in chosen],)).fetchall()}
+    selected = []
+    for fact, decision in chosen:
+        prior = priors.get(fact['id'])
         if prior and prior['decision'] == 'approved' and prior['delivery_state'] != 'revoked':
             fail('fact_already_approved')
         selected.append((fact, decision, str(prior['id']) if prior else None))
@@ -65,8 +74,12 @@ def prepare(db, actor, source_id, body):
         fail('review_contract_changed')
     v2=revision_flags=={True}
     payload_facts = []
-    if v2 and len({str(fact_revisions.exact_revision(db,f)['observation_id']) for f in approved_facts})!=len(approved_facts):
+    revisions = fact_revisions.exact_revisions(db, approved_facts) if v2 else {}
+    if v2 and len({str(revision['observation_id']) for revision in revisions.values()})!=len(approved_facts):
         fail('competing_observation_revisions')
+    if v2:
+        try: fact_revisions.assert_all_current(db,list(revisions.values()))
+        except ValueError: fail('review_revision_predecessor_changed')
     preconditions = {}
     for fact, decision, prior_id in selected:
         preconditions[str(fact['id'])] = prior_id
@@ -74,9 +87,7 @@ def prepare(db, actor, source_id, body):
             continue
         approval_id = stable_id(request_id, str(fact['id']))
         if v2:
-            revision=fact_revisions.exact_revision(db,fact)
-            try: fact_revisions.assert_current(db,revision)
-            except ValueError: fail('review_revision_predecessor_changed')
+            revision=revisions[str(fact['id'])]
             payload_facts.append({**revision['payload'],'factSha256':revision['sha256'],
                 'approval':{'id':approval_id,'actorUserId':actor,'documentId':str(version['id']),
                     'factSha256':revision['sha256'],'evidenceSha256':fact['evidence_sha256'],'kind':'fact_decision'}})
@@ -111,11 +122,11 @@ def commit(db, actor, source_id, request_id, authorization):
     body = row['input']['body']
     version, selected = selected_facts(db, source_id, body)
     v2=bool(row['payload'] and row['payload'].get('schemaVersion')==2)
+    approved_facts=[fact for fact,decision,_ in selected if decision['decision']=='approved']
+    revisions=fact_revisions.exact_revisions(db,approved_facts) if v2 else {}
     if v2:
-        for fact,decision,_ in selected:
-            if decision['decision']=='approved':
-                try: fact_revisions.assert_current(db,fact_revisions.exact_revision(db,fact))
-                except ValueError: fail('review_revision_predecessor_changed')
+        try: fact_revisions.assert_all_current(db,list(revisions.values()))
+        except ValueError: fail('review_revision_predecessor_changed')
     if row['payload']:
         required = {'schemaVersion': 1, 'contract': 'platform.approved-delivery.v1', 'payloadSha256': row['payload_sha256'],
                     'idempotencyKey': request_id, 'approvingUserId': actor, 'destination': 'rockdb', 'applicationKey': 'climbing-ingest'}
@@ -150,11 +161,12 @@ def commit(db, actor, source_id, request_id, authorization):
                                                                   'feedback': prompt, 'targetIds': [str(fact['id'])]})
     db.execute("UPDATE decision_requests SET state='committed',authorization_id=%s WHERE id=%s",
                (authorization['id'] if authorization else None, request_id))
-    if v2:
-        for fact,decision,_ in selected:
-            if decision['decision']=='approved':
-                fact_revisions.refresh_successors(db,fact_revisions.exact_revision(db,fact)['observation_id'])
-    schedule_next(db, version['id'])
+    if v2 and revisions:
+        fact_revisions.refresh_successors(db,[str(revision['observation_id']) for revision in revisions.values()])
+    # An approval creates no work, and planning a large source takes many seconds
+    # while holding its lock. Rejections and corrections do create work.
+    if len(approved_facts)!=len(selected):
+        schedule_next(db, version['id'])
     audit(db, actor, 'facts.decided', source_id, {'requestId': request_id, 'count': len(selected), 'payloadSha256': row['payload_sha256']})
     return decision_receipt(db, request_id)
 

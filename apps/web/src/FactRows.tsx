@@ -10,8 +10,9 @@ import {isSpatial,SpatialFact} from './SpatialFact.js';
 type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.Key[];activeRow?:string|undefined;activeFact?:string|undefined;
   busy:boolean;canReview:boolean;reviewable:(fact:ReviewFact)=>boolean;onSelect:(keys:string[],checked:boolean)=>void;
   onFocus:(subject:SourceFactSubject,fact?:ReviewFact)=>void;onEdit:(subject:SourceFactSubject,fact:ReviewFact)=>void;
-  canSubmit?:boolean;onApprove?:((subject:SourceFactSubject,fact:ReviewFact)=>void)|undefined;onReject?:((subject:SourceFactSubject,fact:ReviewFact)=>void)|undefined;
+  canSubmit?:boolean;onReject?:((subject:SourceFactSubject,fact:ReviewFact)=>void)|undefined;
   onReference?:((subjectKey:string)=>void)|undefined;
+  onApprovePlace?:((subjects:SourceFactSubject[])=>void)|undefined;
   expanded:Set<string>;onExpand:(key:string)=>void;detail?:boolean};
 
 function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWorkspace;onReference?:((key:string)=>void)|undefined}){
@@ -46,7 +47,7 @@ type TreeProps=Props&{root:SourceFactSubject;childrenByParent:Map<string,SourceF
 // One top-level subject and its nested entries. It re-renders only when its own
 // signature changes, so a source page with hundreds of subjects stays responsive.
 const RowTree=memo(function RowTree(props:TreeProps){
-  const {workspace,busy,canReview,reviewable,onSelect,onFocus,onEdit,onApprove,onReject,expanded,onExpand,childrenByParent,selectedSet}=props;
+  const {workspace,busy,canReview,reviewable,onSelect,onFocus,onEdit,onApprovePlace,onReject,expanded,onExpand,childrenByParent,selectedSet}=props;
   const selected={includes:(key:React.Key)=>selectedSet.has(String(key))};
   const canSubmit=props.canSubmit??true;
   const renderFact=(subject:SourceFactSubject,fact:ReviewFact)=>{
@@ -67,7 +68,6 @@ const RowTree=memo(function RowTree(props:TreeProps){
         {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
           {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction to review':'Needs review')}</Tag>:null}
         {canReview&&reviewable(fact)&&!fact.removed?<span className="fact-actions">
-          {onApprove&&canSubmit?<Button type="text" size="small" disabled={busy} aria-label={t('Approve {0}',`${label} · ${title}`)} onClick={()=>onApprove(subject,fact)}>{t('Approve')}</Button>:null}
           {onReject?<Button type="text" size="small" disabled={busy} aria-label={t('Reject {0}',`${label} · ${title}`)} onClick={()=>onReject(subject,fact)}>{t('Reject')}</Button>:null}
           <Button type="text" size="small" disabled={busy} aria-label={t('Edit {0}',`${label} · ${title}`)} onClick={()=>onEdit(subject,fact)}>{t('Edit')}</Button></span>:null}
         {fact.approval?<details className="fact-approval"><summary>{t('Approval history')}</summary><a href={`?view=source&source=${workspace.sourceId}&document=${fact.approval.documentId}`}>{t('Original approval source version')}</a></details>:null}
@@ -88,6 +88,9 @@ const RowTree=memo(function RowTree(props:TreeProps){
     const children=childrenByParent.get(subject.key)??[];
     const title=subjectTitle(subject),fields=rowFields(subject),keys=subject.facts.filter(reviewable).map(f=>f.key),checked=keys.filter(key=>selected.includes(key)).length;
     const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)).length;
+    // One approval covers the place, and a boulder's problems with it. A sector or area
+    // only covers its own facts: its problems are many, and the page approves those.
+    const covered=subject.kind==='boulder'?[subject,...children]:[subject],approvable=covered.reduce((total,item)=>total+item.facts.filter(reviewable).length,0);
     const identity=rowIdentity(subject),secondary=secondaryFacts(subject);
     // A parent place with no facts on this page is context: a plain heading, not a numbered row.
     if(!subject.facts.length)return <div key={subject.key} role="listitem" className="adaptive-fact-row context-only" data-subject-key={subject.key} data-parent-key={subject.parentKey??undefined} data-row-number={subject.rowNumber}>
@@ -104,6 +107,8 @@ const RowTree=memo(function RowTree(props:TreeProps){
         <span className="row-number" title={t('Reference in this source: type @{0} in rejection instructions',String(subject.rowNumber))}>@{subject.rowNumber}</span>
         <span className="row-review-count">{!subject.facts.length?t('Context only'):pending?t(pending===1?'1 to review':'{0} to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('All decided')}</span>
       </div>
+      {onApprovePlace&&canReview&&canSubmit&&approvable?<Button className="place-approve" type="primary" size="small" disabled={busy} aria-label={t('Approve {0}',title)}
+        onClick={event=>{event.stopPropagation();onApprovePlace(covered);}}>{t(covered.length===2?'Approve with 1 problem':covered.length>2?'Approve with {0} problems':'Approve',covered.length-1)}</Button>:null}
       <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}</div>
       <div className="adaptive-fields">{[...(identity?[identity]:[]),...fields.primary.filter(f=>f!==identity),...(open?secondary:[])].map(fact=>renderFact(subject,fact))}</div>
       {secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
@@ -124,7 +129,7 @@ export function FactRows(props:Props){
     onSelect:(keys:string[],checked:boolean)=>latest.current.onSelect(keys,checked),
     onFocus:(subject:SourceFactSubject,fact?:ReviewFact)=>latest.current.onFocus(subject,fact),
     onEdit:(subject:SourceFactSubject,fact:ReviewFact)=>latest.current.onEdit(subject,fact),
-    onApprove:(subject:SourceFactSubject,fact:ReviewFact)=>latest.current.onApprove?.(subject,fact),
+    onApprovePlace:(subjects:SourceFactSubject[])=>latest.current.onApprovePlace?.(subjects),
     onReject:(subject:SourceFactSubject,fact:ReviewFact)=>latest.current.onReject?.(subject,fact),
     onReference:(key:string)=>latest.current.onReference?.(key),
     onExpand:(key:string)=>latest.current.onExpand(key)}),[]);
@@ -139,7 +144,7 @@ export function FactRows(props:Props){
     return {childrenByParent,roots:roots.map(root=>({root,members:members(root)}))};
   },[subjects]);
   const selectedSet=useMemo(()=>new Set(props.selected.map(String)),[props.selected]);
-  const shared=`${props.busy?1:0}${props.canReview?1:0}${props.canSubmit===false?0:1}${props.detail?1:0}${props.onApprove?1:0}${props.onReject?1:0}`;
+  const shared=`${props.busy?1:0}${props.canReview?1:0}${props.canSubmit===false?0:1}${props.detail?1:0}${props.onApprovePlace?1:0}${props.onReject?1:0}`;
   return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{tree.roots.map(({root,members})=>{
     let signature=shared;
     for(const member of members){
@@ -147,7 +152,7 @@ export function FactRows(props:Props){
       if(props.expanded.has(member.key))signature+=`|e${member.key}`;
       for(const fact of member.facts){signature+=selectedSet.has(fact.key)?'1':'0';if(props.activeFact===fact.key)signature+=`|f${fact.key}`;}
     }
-    return <RowTree key={root.key} {...props} {...handlers} {...(props.onApprove?{}:{onApprove:undefined})} {...(props.onReject?{}:{onReject:undefined})} {...(props.onReference?{}:{onReference:undefined})}
+    return <RowTree key={root.key} {...props} {...handlers} {...(props.onApprovePlace?{}:{onApprovePlace:undefined})} {...(props.onReject?{}:{onReject:undefined})} {...(props.onReference?{}:{onReference:undefined})}
       root={root} childrenByParent={tree.childrenByParent} selectedSet={selectedSet} signature={signature}/>;
   })}</div>;
 }

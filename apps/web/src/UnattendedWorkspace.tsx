@@ -296,25 +296,35 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const groupLabel=(item:typeof groups[number])=>(hasFacts(item)?'':`${t(repeatsOnly(item)?'Reviewed elsewhere':'No facts')} · `)+(item.title??(item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
     item.pageNumbers.length?t('Page {0} of {1}',item.pageNumbers[0],groups.length):t('Historical or unlocated evidence')));
   const toggle=(keys:string[],checked:boolean)=>setSelected(current=>checked?[...new Set([...current,...keys])]:current.filter(key=>!keys.includes(String(key))));
-  const decide=async(decision:'approved'|'rejected'|'corrected',single?:{subject:ReviewSubject;fact:ReviewFact},value?:unknown)=>{
+  const decide=async(decision:'approved'|'rejected'|'corrected',single?:{subject:ReviewSubject;fact:ReviewFact},value?:unknown,places?:ReviewSubject[])=>{
     const workspace=decision==='rejected'?reject?.workspace:data;
     if(!workspace?.runId)return;
     const selectedKeys=decision==='rejected'?reject?.keys??[]:selected;
-    const reviewItems=single?[single]:workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>selectedKeys.includes(fact.key)&&reviewable(fact)).map(fact=>({subject,fact})));
+    const reviewItems=single?[single]:places?places.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>({subject,fact}))):
+      workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>selectedKeys.includes(fact.key)&&reviewable(fact)).map(fact=>({subject,fact})));
     // Each review item records the same decision on every stored copy, with that copy's own hashes.
     const chosen=reviewItems.flatMap(({subject,fact})=>summary?coveredFacts(summary,fact).map(item=>({subject,fact:item})):[{subject,fact}]);
     if(!chosen.length)return;
     if(decision==='rejected'&&chosen.length>500){setError(t('Reject at most 500 facts at once, counting repeated copies.'));return;}
     setBusy(true);
+    const progress='review-submit',large=chosen.length>500;
     try{
-      for(let start=0;start<chosen.length;start+=500)await ingestApi.factDecisions(sourceId,{requestId:crypto.randomUUID(),runId:workspace.runId,
+      for(let start=0;start<chosen.length;start+=500){
+        if(large)void message.open({key:progress,type:'loading',duration:0,content:t('Submitting {0} of {1} facts',Math.min(start+500,chosen.length),chosen.length)});
+        await ingestApi.factDecisions(sourceId,{requestId:crypto.randomUUID(),runId:workspace.runId,
         ...(decision==='rejected'?{feedback:{prompt,reviewRevision:workspace.reviewRevision!,mentions:promptMentions(prompt)}}:{}),
         decisions:chosen.slice(start,start+500).map(({subject,fact})=>({subjectKey:subject.key,field:fact.field,factSha256:fact.factSha256,
           evidenceSha256:fact.citation.evidenceSha256,decision,note:'',...(decision==='corrected'?{value}:{})}))});
+      }
       const decided=new Set(reviewItems.map(({fact})=>fact.key));
-      setSelected(current=>current.filter(key=>!decided.has(String(key))));setEdit(undefined);setReject(undefined);setPrompt('');frozen.current=false;await load();
+      setSelected(current=>current.filter(key=>!decided.has(String(key))));setEdit(undefined);setReject(undefined);setPrompt('');frozen.current=false;
+      // Approved facts show as approved straight away. The refresh that follows confirms them
+      // in the background, which for a large source takes seconds nobody needs to wait through.
+      if(decision==='approved'){const done=new Set(chosen.map(({fact})=>fact.key));
+        setSummary(current=>current&&{...current,subjects:current.subjects.map(subject=>({...subject,facts:subject.facts.map(fact=>done.has(fact.key)?{...fact,decision:'approved' as const}:fact)}))});}
+      else await load();
       void message.success(t(decision==='approved'?'Approved. Delivery to RockDB continues in the background.':decision==='corrected'?'Correction saved. Rockingest is verifying it.':'Facts rejected. Rockingest is checking the source and preparing corrections.'));
-    }catch(error){setError(errorText(error));if(decision==='rejected'&&error instanceof ApiError&&error.status===409)setStaleDraft(true);}finally{setBusy(false);}
+    }catch(error){setError(errorText(error));if(decision==='rejected'&&error instanceof ApiError&&error.status===409)setStaleDraft(true);}finally{message.destroy(progress);setBusy(false);}
   };
   const refreshDraft=async()=>{
     if(!reject)return;setBusy(true);
@@ -356,7 +366,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     requestAnimationFrame(()=>factList.current?.querySelector(`[data-row-number="${target.rowNumber}"]`)?.scrollIntoView({block:'nearest'}));
   };
   const rowProps=data?{workspace:data,selected,activeRow:activeSubject?.key,activeFact:active,busy,canReview:access.review&&!historical,reviewable,onSelect:toggle,onFocus:focusRow,onEdit:editFact,
-    canSubmit:access.submit,onApprove:(subject:ReviewSubject,fact:ReviewFact)=>void decide('approved',{subject,fact}),onReject:(_:ReviewSubject,fact:ReviewFact)=>startReject([fact.key]),
+    canSubmit:access.submit,onApprovePlace:(places:ReviewSubject[])=>void decide('approved',undefined,undefined,places),onReject:(_:ReviewSubject,fact:ReviewFact)=>startReject([fact.key]),
     onReference:openReference,
     expanded,onExpand:(key:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;})}:undefined;
   const pageNavigation=(focused=false)=><nav className="source-page-navigation" aria-label={t(focused?'Evidence source pages':'Source pages')}>
@@ -376,7 +386,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t(selected.length===1?'1 fact selected':'{0} facts selected',selected.length)}</Text>
     {data?.factVisibility?<span className="review-visibility"><Text type="secondary">{t('Visible to')}</Text>{visibilitySelect('review-visibility-select')}</span>:null}
     <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>startReject(selected.map(String))}>{t('Reject selected')}</Button>
-    <Button type="primary" icon={<Check size={16}/>} loading={busy} disabled={!access.submit||!selected.length||selected.length>500} onClick={()=>void decide('approved')}>{t('Approve and submit')}</Button></div>:null;
+    <Button type="primary" icon={<Check size={16}/>} loading={busy} disabled={!access.submit||!selected.length} onClick={()=>void decide('approved')}>{t('Approve and submit')}</Button></div>:null;
   const evidencePane=data?<FactSourceEvidence workspace={data} pageIds={group?.pageIds??[]} subject={activeSubject} fact={activeFact} memory={evidenceMemory.current} compact={narrow} locating={missingEvidence.length>0}
     {...(!evidenceOpen?{onExpand:()=>setEvidenceOpen(true)}:{})}/>:null;
   const sourceCounts=reviewCounts(data?.subjects??[]),pageCounts=reviewCounts(group?.subjects??[]),shownCounts=reviewCounts(visible);
@@ -454,7 +464,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       <Button aria-expanded={filtersOpen} icon={<SlidersHorizontal size={17}/>} onClick={()=>setFiltersOpen(!filtersOpen)}>{activeFilters?t('Filters ({0})',activeFilters):t('Filters')}</Button>
       {narrow?<Button onClick={()=>setEvidenceOpen(true)}>{t('View source')}</Button>:null}</div>
       <div className="review-list-summary"><div className="review-page-counts" aria-live="polite">
-        <Text>{pageCounts.facts?t('This page: {0} to review of {1}',pageCounts.readyFacts,factCountLabel(pageCounts.facts)):t('This page has no extracted facts')}</Text>
+        <Text>{pageCounts.facts?t(pageCounts.readySubjects===1?'This page: 1 place to review':'This page: {0} places to review',pageCounts.readySubjects):t('This page has no extracted facts')}</Text>
         {shownCounts.facts!==pageCounts.facts?<Text type="secondary">{t('Showing {0}',factCountLabel(shownCounts.facts))}</Text>:null}
       </div><div className="review-page-actions">
       <Checkbox className="needs-review-toggle" checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Only facts needing review')}</Checkbox>

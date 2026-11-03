@@ -35,6 +35,7 @@ handle @centralPost {
 	path /api/workspace/v1/*
 }
 handle @workspace {
+	encode zstd gzip
 	reverse_proxy api:4100 {
 		header_up -Authorization
 	}

@@ -255,11 +255,8 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
     return identifier
 
 
-def derive(db, version):
-    """Turn fitted sketches into positions for boulders, then their sector and area."""
-    source = str(version['source_id'])
-    created = []
-    placed = {}
+def located_markers(db, version):
+    """Each boulder marker on a fitted map page, with where the fit puts it."""
     for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
         WHERE c.version_id=%s AND c.status='fitted' ''', (version['id'],)).fetchall():
         located, _ = fit(row['calibration'], row['width'], row['height'], row)
@@ -275,10 +272,19 @@ def derive(db, version):
             if not points:
                 continue
             lon, lat = located['locate'](sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points))
-            placed[marker['subject_key']] = (lon, lat, located, marker, row)
-            if _approved(db, version['id'], marker['subject_key']):
-                value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
-                created.append(_store(db, version, marker['subject_key'], value, source, marker, row['work_id'], 'boulder:' + str(row['page_id'])))
+            yield marker, lon, lat, located, row
+
+
+def derive(db, version):
+    """Turn fitted sketches into positions for boulders, then their sector and area."""
+    source = str(version['source_id'])
+    created = []
+    placed = {}
+    for marker, lon, lat, located, row in located_markers(db, version):
+        placed[marker['subject_key']] = (lon, lat, located, marker, row)
+        if _approved(db, version['id'], marker['subject_key']):
+            value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
+            created.append(_store(db, version, marker['subject_key'], value, source, marker, row['work_id'], 'boulder:' + str(row['page_id'])))
     # A container sits at the middle of its located children, and a sector covers them.
     for level in ('sector', 'area'):
         groups = {}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 import hmac
 import os
 from pathlib import Path
@@ -25,6 +26,8 @@ def account_activity(rows):
             'averageDurationMs': None, 'lastAttemptAt': views.iso(max((row['created_at'] for row in rows), default=None))}
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+WORKSPACE_CACHE_ENTRIES = 4  # Cabo's summary is 24 MB.
+_workspaces = OrderedDict()
 from .accounts import router as accounts_router
 app.include_router(accounts_router)
 from .notifications import router as notifications_router
@@ -143,14 +146,31 @@ def facts(source_id: UUID, documentId: UUID | None = None, language: str | None 
     if (scope not in (None, 'summary', 'summary-v2')) or (detail is not None and (scope or len(detail) > 1000)):
         intake.fail('invalid_workspace_scope', 400)
     with connect() as db:
+        # A large source's summary takes seconds and is asked for repeatedly while
+        # someone reviews it. It is the same until something about the source changes.
+        key = (source_id, documentId, language, guidebook, interpretation, scope)
+        if detail is None:
+            version = db.execute('SELECT id FROM versions WHERE source_id=%s AND ' + ('id=%s' if documentId else 'current'),
+                                 (source_id, documentId) if documentId else (source_id,)).fetchone()
+            fingerprint = version and views.source_fingerprints(db, [version['id']]).get(str(version['id']))
+            cached = _workspaces.get(key)
+            if cached and cached[0] == fingerprint:
+                _workspaces.move_to_end(key)
+                return Response(cached[1], media_type='application/json')
         result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook,
                                  interpretation=False if detail is not None else 'v3' if interpretation=='v3' else interpretation=='v2',
                                  summary=scope in ('summary', 'summary-v2'), detail=detail, compact=scope == 'summary-v2')
         if result is None:
             intake.fail('source_not_found', 404)
     # Serialized directly: FastAPI's encoder copies the whole workspace first.
-    return Response(json.dumps(review_payload(result, compact=scope == 'summary-v2'), default=json_default, ensure_ascii=False,
-                               separators=(',', ':')).encode(), media_type='application/json')
+    body = json.dumps(review_payload(result, compact=scope == 'summary-v2'), default=json_default, ensure_ascii=False,
+                      separators=(',', ':')).encode()
+    if detail is None and fingerprint:
+        _workspaces[key] = (fingerprint, body)
+        _workspaces.move_to_end(key)
+        while len(_workspaces) > WORKSPACE_CACHE_ENTRIES:
+            _workspaces.popitem(last=False)
+    return Response(body, media_type='application/json')
 
 
 @app.get('/sources/{source_id}/review-document')

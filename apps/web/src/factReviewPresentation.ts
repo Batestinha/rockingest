@@ -39,11 +39,16 @@ const primary=new Set(['spatial_observation','climbing_discipline','name','headi
 const areaKinds=new Set(['area','sector','place']);
 const identity=new Set(['name','parent','subject_relation','source_label']);
 export const narrativeField=(field:string)=>['text','description','access','hazard','history','protection','first_ascent','visual_description'].includes(field)||field.startsWith('source_')&&field!=='source_label';
-export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secondary:ReviewFact[]} {
+// How a place connects to the rest of the source, not climbing information. These follow
+// the place's approval and stay out of the way, unless a check found something about them.
+const BOOKKEEPING=new Set(['subject_relation','parent','source_label','map_position','topo_feature']);
+export const isBookkeeping=(fact:ReviewFact)=>BOOKKEEPING.has(fact.field)&&!fact.uncertain&&!fact.verificationNote&&!fact.removed&&!Object.hasOwn(fact,'previousValue');
+export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secondary:ReviewFact[];bookkeeping:ReviewFact[]} {
   const prominent=(fact:ReviewFact)=>primary.has(fact.field)||areaKinds.has(subject.kind)&&!identity.has(fact.field);
   const priority=(fact:ReviewFact)=>fact.field==='name'?0:fact.field==='access'?1:fact.field==='hazard'?2:fact.field==='history'?3:fact.field==='climb_reference'?6:4;
-  const main=subject.facts.filter(prominent).sort((a,b)=>priority(a)-priority(b));
-  return {primary:main.length?main:subject.facts.slice(0,3),secondary:main.length?subject.facts.filter(f=>!prominent(f)):subject.facts.slice(3)};
+  const bookkeeping=subject.facts.filter(isBookkeeping),shown=subject.facts.filter(fact=>!isBookkeeping(fact));
+  const main=shown.filter(prominent).sort((a,b)=>priority(a)-priority(b));
+  return {primary:main.length?main:shown.slice(0,3),secondary:main.length?shown.filter(f=>!prominent(f)):shown.slice(3),bookkeeping};
 }
 export type QuarterTurn=0|90|180|270;
 export type Box={x:number;y:number;width:number;height:number};

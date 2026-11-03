@@ -31,7 +31,7 @@ export function rowIdentity(subject:SourceFactSubject){
     !Object.hasOwn(fact,'previousValue')&&!fact.verificationNote&&['pending','approved'].includes(fact.decision));
 }
 
-export const secondaryFacts=(subject:SourceFactSubject)=>rowFields(subject).secondary.filter(fact=>fact!==rowIdentity(subject));
+export const secondaryFacts=(subject:SourceFactSubject)=>{const fields=rowFields(subject);return [...fields.secondary.filter(fact=>fact!==rowIdentity(subject)),...fields.bookkeeping];};
 export const collapsedFactCount=(subjects:SourceFactSubject[],expanded:Set<string>)=>subjects.reduce((total,subject)=>
   total+(expanded.has(subject.key)?0:secondaryFacts(subject).length),0);
 
