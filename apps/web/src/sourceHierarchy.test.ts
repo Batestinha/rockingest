@@ -4,7 +4,7 @@ import {sourceFamilies} from './sourceHierarchy.js';
 const source=(sourceId:string,parentSourceId:string|null,status:'processing'|'ready_for_review'|'approved'='processing')=>({
   sourceId,parentSourceId,status,displayName:sourceId,documentId:null,sourceKind:parentSourceId?'file' as const:'web' as const,
   sourceUrl:null,originPageUrl:null,activity:'Processing',pendingFacts:0,processing:status==='processing',
-  nextCheckAt:null,lastApprovedAt:null});
+  nextCheckAt:null,lastApprovedAt:null,addedAt:null});
 
 describe('source families',()=>{
   it('keeps children below their website regardless of creation order or status',()=>{

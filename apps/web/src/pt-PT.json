@@ -1033,6 +1033,7 @@
   "{0} / {1} documents": "{0} / {1} documentos",
   "{0}: {1} of {2}": "{0}: {1} de {2}",
   "Processing is paused": "O processamento está em pausa",
+  "Queued: waiting its turn": "Em fila: a aguardar a sua vez",
   "No AI worker is connected": "Nenhum processo de IA está ligado",
   "Waiting for a free AI worker": "À espera de um processo de IA livre",
   "Waiting for the server CPU to free up": "À espera de que o processador do servidor fique livre",
