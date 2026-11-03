@@ -724,3 +724,12 @@ CREATE TABLE IF NOT EXISTS agent_unavailable_notices(id uuid PRIMARY KEY, user_i
 CREATE INDEX IF NOT EXISTS agent_unavailable_notices_due ON agent_unavailable_notices(next_attempt_at)
   WHERE sent_at IS NULL AND cancelled_at IS NULL;
 INSERT INTO engine_schema(version) VALUES(29) ON CONFLICT DO NOTHING;
+-- v30: facts are visible to members or the public. A map page's scale, north and coordinates.
+ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_fact_visibility_check;
+UPDATE sources SET fact_visibility='MEMBERS' WHERE fact_visibility='PRIVATE';
+ALTER TABLE sources ALTER COLUMN fact_visibility SET DEFAULT 'MEMBERS';
+ALTER TABLE sources ADD CONSTRAINT sources_fact_visibility_check CHECK(fact_visibility IN ('MEMBERS','PUBLIC'));
+CREATE TABLE IF NOT EXISTS source_map_calibrations(page_id uuid PRIMARY KEY REFERENCES pages(id), version_id uuid NOT NULL REFERENCES versions(id),
+  work_id uuid NOT NULL REFERENCES units(id), calibration jsonb NOT NULL, status text NOT NULL CHECK(status IN ('fitted','unusable')),
+  detail jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO engine_schema(version) VALUES(30) ON CONFLICT DO NOTHING;

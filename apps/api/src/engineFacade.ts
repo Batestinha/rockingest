@@ -94,7 +94,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       let body=request.body;
       if(path==='/uploads'&&request.method==='POST')body=CreateSourceUploadSchema.parse(body);
       if(path==='/task-routing'&&request.method==='PUT')body=TaskRoutingInputSchema.parse(body);
-      if(path.endsWith('/fact-visibility'))body=z.object({visibility:z.enum(['PRIVATE','MEMBERS','PUBLIC'])}).strict().parse(body);
+      if(path.endsWith('/fact-visibility'))body=z.object({visibility:z.enum(['MEMBERS','PUBLIC'])}).strict().parse(body);
       if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
       if(path==='/agent-connections'&&request.method==='POST')body=AgentConnectionInputSchema.parse(body);
       if((path.endsWith('/notifications')||path==='/notification-preferences/ai-agent-unavailable')&&request.method==='PUT')body=z.object({email:z.boolean(),whatsapp:z.boolean()}).strict().parse(body);

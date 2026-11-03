@@ -8,7 +8,7 @@ from . import fact_revisions
 
 
 def visibility(db, actor, source_id, scope):
-    if scope not in ('PRIVATE','MEMBERS','PUBLIC'):fail('invalid_fact_visibility',400)
+    if scope not in ('MEMBERS','PUBLIC'):fail('invalid_fact_visibility',400)
     version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current FOR UPDATE',(source_id,)).fetchone()
     if not version:fail('source_not_found',404)
     db.execute('UPDATE sources SET fact_visibility=%s WHERE id=%s',(scope,source_id))

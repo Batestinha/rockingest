@@ -36,11 +36,11 @@ class SourceSpatialTests(unittest.TestCase):
         result = spatial.normalize(raw(coordinateText='38.5,-9.25', sourceAxisOrder='latitude_longitude'))
         self.assertEqual(result['geometry']['coordinates'], [-9.25, 38.5])
 
-    def test_unknown_datum_is_preserved_without_wgs84_default(self):
+    def test_an_unstated_datum_is_assumed_and_says_so(self):
         result = spatial.normalize(raw(sourceDatum=None))
-        self.assertEqual(result['status'], 'unresolved')
-        self.assertIsNone(result['crs'])
-        self.assertIsNone(result['geometry'])
+        self.assertEqual(result['status'], 'normalized')
+        self.assertEqual(result['assumptions'], ['wgs84_datum_assumed'])
+        self.assertEqual(result['issues'], ['wgs84_datum_assumed'])
         self.assertEqual(result['raw']['coordinateText'], '38.5 N, 9.25 O')
 
     def test_dms_and_source_accuracy_are_separate(self):

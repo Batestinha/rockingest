@@ -368,11 +368,11 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <Button aria-label={t('Next page')} title={t('Next page')} icon={<ChevronRight size={18}/>} disabled={!nextGroup||Boolean(reject)} onClick={()=>{if(nextGroup)changePage(nextGroup.key);}}/>
   </nav>;
   const changeVisibility=async(visibility:string)=>{setBusy(true);
-    try{await ingestApi.sourceFactVisibility(sourceId,visibility as 'PRIVATE'|'MEMBERS'|'PUBLIC');await load();
+    try{await ingestApi.sourceFactVisibility(sourceId,visibility as 'MEMBERS'|'PUBLIC');await load();
       void message.success(t('Visibility for approved facts from this source: {0}.',t(fieldLabel(visibility.toLowerCase()))));}
     catch(error){setError(errorText(error));}finally{setBusy(false);}};
   const visibilitySelect=(className:string)=>data?.factVisibility?<Select className={className} aria-label={t('Visibility after approval')} value={data.factVisibility} disabled={!access.review||busy||historical||Boolean(reject)}
-    popupMatchSelectWidth={false} options={['PRIVATE','MEMBERS','PUBLIC'].map(value=>({value,label:t(fieldLabel(value.toLowerCase()))}))} onChange={value=>void changeVisibility(value)}/>:null;
+    popupMatchSelectWidth={false} options={['MEMBERS','PUBLIC'].map(value=>({value,label:t(fieldLabel(value.toLowerCase()))}))} onChange={value=>void changeVisibility(value)}/>:null;
   const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t(selected.length===1?'1 fact selected':'{0} facts selected',selected.length)}</Text>
     {data?.factVisibility?<span className="review-visibility"><Text type="secondary">{t('Visible to')}</Text>{visibilitySelect('review-visibility-select')}</span>:null}
     <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>startReject(selected.map(String))}>{t('Reject selected')}</Button>

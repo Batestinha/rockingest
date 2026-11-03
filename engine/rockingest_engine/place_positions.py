@@ -1,0 +1,313 @@
+"""Locate source subjects on the map from printed coordinates and sketch maps.
+
+A sketch's scale bar and north arrow fix its scale and rotation, and its printed
+coordinates fix where it sits. Results are approximate and say so; a person can
+correct them in Rockdev. Calculated positions are delivered without a review
+decision, on the user's instruction (2026-11-03), once their subject has an
+approved fact.
+"""
+import json
+import math
+
+import jsonschema
+from psycopg.types.json import Jsonb
+
+from . import blobs, fact_revisions, spatial
+from .db import add_unit, audit, enqueue, stable_id
+
+RECIPE = 'source-sketch-georeference-v1'
+MINIMUM_UNCERTAINTY_METRES = 10.0
+INCONSISTENT_METRES = 50.0
+BATCH = 400
+_NUMBER = {'type': 'number', 'minimum': 0, 'maximum': 1}
+_SEGMENT = {'type': ['object', 'null'], 'additionalProperties': False, 'required': ['x1', 'y1', 'x2', 'y2'],
+            'properties': {key: _NUMBER for key in ('x1', 'y1', 'x2', 'y2')}}
+SCHEMA = {'type': 'object', 'additionalProperties': False,
+          'required': ['isMap', 'controls', 'scaleBar', 'scaleBarMetres', 'north', 'notes'],
+          'properties': {
+              'isMap': {'type': 'boolean'},
+              'controls': {'type': 'array', 'maxItems': 32, 'items': {
+                  'type': 'object', 'additionalProperties': False, 'required': ['coordinateText', 'x', 'y'],
+                  'properties': {'coordinateText': {'type': 'string', 'minLength': 3, 'maxLength': 200},
+                                 'x': _NUMBER, 'y': _NUMBER}}},
+              'scaleBar': _SEGMENT,
+              'scaleBarMetres': {'type': ['number', 'null'], 'exclusiveMinimum': 0},
+              'north': _SEGMENT,
+              'notes': {'type': 'string', 'maxLength': 2000}}}
+PROMPT = '''This image is one page of a climbing guidebook. Report what it prints for placing it on a real map.
+All positions are fractions of the image size: x from the left edge, y from the top edge.
+controls: every printed geographic coordinate pair, copied exactly, with the position of the coordinate text.
+scaleBar: the two ends of the printed scale bar. scaleBarMetres: the length it states, in metres.
+north: the direction of the north arrow, from its tail (x1,y1) to its head (x2,y2).
+Use null for anything not printed. Never estimate a scale or direction that the page does not show.
+isMap: true only if the page shows a map or aerial sketch with positions marked on it.
+Return only the required structured result.'''
+
+
+def fit(calibration, width, height):
+    """Return a page-to-lon/lat function and its measured error, or (None, reason)."""
+    if not calibration.get('isMap'):
+        return None, 'not_a_map'
+    from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
+    controls = []
+    for control in calibration['controls']:
+        parsed = parse_printed_coordinates(' '.join(control['coordinateText'].split()), datum='WGS84')
+        if parsed['status'] == 'coordinate_candidate':
+            controls.append(((control['x'] * width, control['y'] * height), parsed['coordinates']))
+    if not controls:
+        return None, 'no_readable_coordinates'
+    latitude = sum(c[1][1] for c in controls) / len(controls)
+    longitude = sum(c[1][0] for c in controls) / len(controls)
+    to_metres = lambda lon, lat: ((lon - longitude) * 111320 * math.cos(math.radians(latitude)), (lat - latitude) * 110540)
+    to_degrees = lambda east, north: (longitude + east / (111320 * math.cos(math.radians(latitude))), latitude + north / 110540)
+    targets = [to_metres(*c[1]) for c in controls]
+    points = [c[0] for c in controls]
+    bar, arrow, metres = calibration.get('scaleBar'), calibration.get('north'), calibration.get('scaleBarMetres')
+    length = lambda s: math.hypot((s['x2'] - s['x1']) * width, (s['y2'] - s['y1']) * height)
+    if bar and arrow and metres and length(bar) > 0 and length(arrow) > 0:
+        scale = metres / length(bar)
+        nx, ny = (arrow['x2'] - arrow['x1']) * width / length(arrow), (arrow['y2'] - arrow['y1']) * height / length(arrow)
+        ex, ey = -ny, nx  # Clockwise from north on a page whose y axis points down.
+        linear = lambda x, y: ((x * ex + y * ey) * scale, (x * nx + y * ny) * scale)
+        method = 'scale bar and north arrow, placed by printed coordinates'
+    elif len(controls) >= 2:
+        # Without a bar and arrow, two or more coordinates fix scale and rotation.
+        cx, cy = sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
+        tx, ty = sum(t[0] for t in targets) / len(targets), sum(t[1] for t in targets) / len(targets)
+        a = b = d = 0.0
+        for (x, y), (e, n) in zip(points, targets):
+            u, v = x - cx, -(y - cy)
+            a += u * (e - tx) + v * (n - ty)
+            b += u * (n - ty) - v * (e - tx)
+            d += u * u + v * v
+        if d == 0:
+            return None, 'coordinates_at_one_point'
+        a, b = a / d, b / d
+        linear = lambda x, y: (a * x + b * y, b * x - a * y)
+        method = 'printed coordinates only'
+    else:
+        return None, 'needs_scale_bar_and_north_arrow_or_two_coordinates'
+    mapped = [linear(*p) for p in points]
+    east = sum(t[0] - m[0] for t, m in zip(targets, mapped)) / len(points)
+    north = sum(t[1] - m[1] for t, m in zip(targets, mapped)) / len(points)
+    residual = max(math.hypot(t[0] - m[0] - east, t[1] - m[1] - north) for t, m in zip(targets, mapped))
+    if residual > INCONSISTENT_METRES:
+        return None, f'printed_coordinates_disagree_by_{round(residual)}_metres'
+    def locate(x, y):
+        e, n = linear(x * width, y * height)
+        return to_degrees(e + east, n + north)
+    return {'locate': locate, 'residual': residual, 'method': method, 'controls': len(controls),
+            'uncertainty': round(max(residual, MINIMUM_UNCERTAINTY_METRES), 1)}, None
+
+
+def observation(subject_id, kind, parent_id, longitude, latitude, uncertainty, method, *, extent=None):
+    geometry = {'type': 'Point', 'coordinates': [round(longitude, 7), round(latitude, 7)]}
+    return {'schemaVersion': 1, 'contract': 'source.spatial-observation.v1',
+            'subject': {'sourceSubjectId': subject_id, 'kind': kind, 'parentSourceSubjectId': parent_id},
+            'role': 'subject_position',
+            'raw': {'basis': 'source_geometry', 'coordinateText': None, 'geometryText': None, 'precisionText': None,
+                    'uncertaintyText': None, 'extentText': None, 'relativeLocation': 'Calculated from the source sketch map.',
+                    'crs': 'EPSG:4326', 'datum': 'WGS84', 'axisOrder': 'longitude_latitude'},
+            'normalized': {'crs': 'EPSG:4326', 'geometry': geometry}, 'sourcePrecision': None,
+            'positionalUncertainty': {'horizontalMetres': uncertainty, 'confidenceLevel': None,
+                                      'method': 'Approximate, calculated from ' + method},
+            'extent': extent,
+            'normalization': {'recipeVersion': RECIPE, 'software': 'rockingest', 'softwareVersion': '1',
+                              'operation': method, 'grids': [], 'warnings': ['approximate_position_from_sketch', 'wgs84_datum_assumed']},
+            'unknownReasons': {'crs': None, 'datum': None, 'axisOrder': None,
+                               'sourcePrecision': 'A sketch map states no measurement precision.',
+                               'positionalUncertainty': None, 'normalization': None,
+                               'extent': None if extent else 'A point does not establish an area.'}}
+
+
+def _hull(points):
+    points = sorted(set(points))
+    if len(points) < 3:
+        return None
+    def half(items):
+        out = []
+        for p in items:
+            while len(out) >= 2 and (out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0]) <= 0:
+                out.pop()
+            out.append(p)
+        return out[:-1]
+    ring = half(points) + half(points[::-1])
+    if len(ring) < 3:
+        return None
+    return {'type': 'Polygon', 'coordinates': [[[round(x, 7), round(y, 7)] for x, y in ring + ring[:1]]]}
+
+
+def perform(unit, settings):
+    from . import provider
+    from .db import connect
+    with connect() as db:
+        page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
+    result = provider.invoke('topo_extraction', PROMPT, SCHEMA, str(unit['id']), unit['attempt'], settings,
+                             image_blobs=[page['image_blob']], quality_first=True)
+    jsonschema.validate(result['output'], SCHEMA)
+    return {'calibration': result['output'], 'provider': result['provider']}
+
+
+def commit(db, unit, result):
+    page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
+    located, reason = fit(result['calibration'], page['width'], page['height'])
+    db.execute('''INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail)
+        VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(page_id) DO UPDATE SET work_id=excluded.work_id,calibration=excluded.calibration,
+        status=excluded.status,detail=excluded.detail,created_at=now()''',
+        (page['id'], unit['version_id'], unit['id'], Jsonb(result['calibration']), 'fitted' if located else 'unusable',
+         Jsonb({'reason': reason} if reason else {'method': located['method'], 'residualMetres': round(located['residual'], 1),
+                                                  'controls': located['controls']})))
+    receipt = {'calibrated': bool(located), 'reason': reason, 'provider': result['provider']}
+    db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
+    return receipt
+
+
+def _subject(db, entity_key):
+    return db.execute('''SELECT e.*,b.source_subject_id,parent.source_subject_id AS parent_subject_id FROM entities e
+        JOIN source_entity_bindings b ON b.entity_key=e.key
+        LEFT JOIN source_entity_bindings parent ON parent.entity_key=e.parent_key WHERE e.key=%s''', (entity_key,)).fetchone()
+
+
+def _approved(db, version_id, subject_key):
+    return bool(db.execute('''SELECT 1 FROM facts f JOIN decisions d ON d.fact_id=f.id WHERE f.version_id=%s AND f.subject_key=%s
+        AND d.decision='approved' LIMIT 1''', (version_id, subject_key)).fetchone())
+
+
+def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
+    subject = _subject(db, entity)
+    value['subject'].update(sourceSubjectId=str(subject['source_subject_id']), kind=subject['kind'],
+                            parentSourceSubjectId=str(subject['parent_subject_id']) if subject['parent_subject_id'] else None)
+    from .reviewed_contract import validate_spatial
+    validate_spatial(value)
+    identifier = stable_id(version['id'], entity, RECIPE, origin)
+    observation_id = fact_revisions.observation_id(db, source, str(subject['source_subject_id']), 'sketch-position:' + origin)
+    found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+    if not found:
+        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+            fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,'spatial_observation',%s,%s,%s,%s,false,%s,true,%s)''',
+            (identifier, version['id'], citation_fact['page_id'], unit_id, entity, subject['kind'], citation_fact['subject_name'], Jsonb(value),
+             Jsonb(citation_fact['citation']), stable_id(identifier, 'draft').replace('-', '') * 2, citation_fact['evidence_sha256'],
+             'Approximate position calculated from the source sketch map.', RECIPE))
+        found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+        fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id), visibility='MEMBERS')
+    return identifier
+
+
+def derive(db, version):
+    """Turn fitted sketches into positions for boulders, then their sector and area."""
+    source = str(version['source_id'])
+    created = []
+    placed = {}
+    for row in db.execute('''SELECT c.*,p.width,p.height FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
+        WHERE c.version_id=%s AND c.status='fitted' ''', (version['id'],)).fetchall():
+        located, _ = fit(row['calibration'], row['width'], row['height'])
+        markers = db.execute('''SELECT f.*,e.source_label FROM facts f JOIN entities e ON e.key=f.subject_key
+            WHERE f.version_id=%s AND f.page_id=%s AND f.field='map_position' AND f.subject_kind='boulder'
+            AND NOT f.superseded AND NOT f.removed''', (version['id'], row['page_id'])).fetchall()
+        for marker in markers:
+            if marker['value'].get('label') != marker['source_label']:
+                continue  # Numbered dots mark problems on the boulder, not the boulder itself.
+            points = (marker['value'].get('geometry') or {}).get('points') or []
+            if not points:
+                continue
+            lon, lat = located['locate'](sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points))
+            placed[marker['subject_key']] = (lon, lat, located, marker, row)
+            if _approved(db, version['id'], marker['subject_key']):
+                value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
+                created.append(_store(db, version, marker['subject_key'], value, source, marker, row['work_id'], 'boulder:' + str(row['page_id'])))
+    # A container sits at the middle of its located children, and a sector covers them.
+    for level in ('sector', 'area'):
+        groups = {}
+        for key, item in list(placed.items()):
+            entity = db.execute('SELECT parent_key FROM entities WHERE key=%s', (key,)).fetchone()
+            parent = entity and entity['parent_key']
+            if parent and db.execute('SELECT kind FROM entities WHERE key=%s', (parent,)).fetchone()['kind'] == level:
+                groups.setdefault(parent, []).append(item)
+        for parent, items in groups.items():
+            lon, lat = sum(i[0] for i in items) / len(items), sum(i[1] for i in items) / len(items)
+            first = items[0]
+            placed[parent] = (lon, lat, first[2], first[3], first[4])
+            if not _approved(db, version['id'], parent):
+                continue
+            extent = _hull([(i[0], i[1]) for i in items]) if level == 'sector' else None
+            value = observation('', '', None, lon, lat, first[2]['uncertainty'], first[2]['method'], extent=extent)
+            citation = db.execute('''SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
+                ORDER BY field='name' DESC LIMIT 1''', (version['id'], parent)).fetchone() or first[3]
+            created.append(_store(db, version, parent, value, source, citation, first[4]['work_id'], level))
+    return created
+
+
+def pending_system_facts(db, version_id):
+    """Located facts with no decision whose subject a person has already approved something for."""
+    return db.execute('''SELECT f.* FROM facts f WHERE f.version_id=%s AND f.field='spatial_observation' AND f.ready
+        AND NOT f.superseded AND NOT f.removed AND f.delivery_revision_id IS NOT NULL AND f.value->'normalized'<>'null'::jsonb
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256)
+        AND EXISTS(SELECT 1 FROM facts other JOIN decisions d ON d.fact_id=other.id WHERE other.version_id=f.version_id
+            AND other.subject_key=f.subject_key AND d.decision='approved') ORDER BY f.id LIMIT %s''', (version_id, BATCH)).fetchall()
+
+
+def deliver(db, version, facts, reason):
+    """Record and queue one automatic delivery. No person approved these exact revisions."""
+    if not facts:
+        return None
+    from .reviewed_contract import validate_envelope
+    # Older sources record no uploader; the person who approved its facts stands in.
+    actor = str(db.execute('''SELECT coalesce((SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
+        WHERE f.version_id=%s AND d.note NOT LIKE 'Automatic:%%' ORDER BY d.created_at DESC LIMIT 1),
+        (SELECT actor_id FROM sources WHERE id=%s)) AS actor''', (version['id'], version['source_id'])).fetchone()['actor'])
+    source = str(version['source_id'])
+    request_id = stable_id(version['id'], 'system-delivery', reason, *sorted(str(f['fact_sha256']) for f in facts))
+    if db.execute('SELECT 1 FROM decision_requests WHERE id=%s', (request_id,)).fetchone():
+        return request_id
+    items = []
+    for fact in facts:
+        revision = fact_revisions.exact_revision(db, fact)
+        items.append({**revision['payload'], 'factSha256': revision['sha256'],
+                      'approval': {'id': stable_id(request_id, str(fact['id'])), 'actorUserId': actor, 'documentId': str(version['id']),
+                                   'factSha256': revision['sha256'], 'evidenceSha256': fact['evidence_sha256'], 'kind': 'system_derivation'}})
+    payload = {'schemaVersion': 2, 'contract': 'rockingest.approved-facts.v2', 'sourceSystem': 'CLIMBING_INGEST', 'sourceId': source,
+               'sourceDocumentId': str(version['id']), 'ingestionRunId': str(version['id']), 'sourceSha256': version['sha256'],
+               'idempotencyKey': request_id, 'submittedByUserId': actor, 'facts': items}
+    validate_envelope(payload)
+    sha = fact_revisions.wire_digest(payload)
+    authorization = stable_id(request_id, 'system-authorization')
+    db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256,state,authorization_id)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,'committed',%s)''',
+        (request_id, source, actor, sha, Jsonb({'system': reason}), Jsonb(payload), sha, authorization))
+    db.execute('INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id,workflow_id) VALUES(%s,%s,%s,%s,%s,%s)',
+               (request_id, version['id'], Jsonb(payload), sha, authorization, f'deliver:{request_id}:0'))
+    enqueue(db, 'deliver', f'deliver:{request_id}:0', [request_id, 0], queue='delivery')
+    for fact in facts:
+        db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
+            VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+            (stable_id(request_id, str(fact['id'])), request_id, fact['id'], actor, fact['fact_sha256'], fact['evidence_sha256'],
+             Jsonb(fact['value']), 'Automatic: ' + reason))
+    audit(db, None, 'facts.system_delivered', version['source_id'], {'requestId': request_id, 'count': len(facts), 'reason': reason,
+                                                                     'humanApprovalCreated': False})
+    return request_id
+
+
+def schedule(db):
+    """One calibration per map page in finished sources; then keep positions delivered."""
+    paused = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']
+    versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
+        WHERE v.current AND s.retired_at IS NULL AND r.state='complete' ''').fetchall()
+    for version in versions:
+        pages = db.execute('''SELECT DISTINCT f.page_id FROM facts f WHERE f.version_id=%s AND f.field='map_position' AND f.subject_kind='boulder'
+            AND NOT f.superseded AND NOT f.removed AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration'
+            AND u.input->>'pageId'=f.page_id::text)''', (version['id'],)).fetchall()
+        for page in [] if paused else pages:
+            unit = add_unit(db, version['id'], 'map_calibration', str(page['page_id']), {'pageId': str(page['page_id'])})
+            workflow = f'map-calibration:{unit}:0'
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        # A failed attempt returns here after its delay: the source scheduler has no turn for this work.
+        for unit in [] if paused else db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
+            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''', (version['id'],)).fetchall():
+            workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
+            enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
+        derive(db, version)
+        facts = pending_system_facts(db, version['id'])
+        if facts:
+            deliver(db, version, facts, 'calculated map positions')

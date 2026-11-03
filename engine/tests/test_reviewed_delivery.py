@@ -76,10 +76,31 @@ class RevisionTests(unittest.TestCase):
         with patch('rockingest_engine.review.schedule_next'):
             with connect() as db:return review.commit(db,ACTOR,fixture['source'],prepared['id'],authorization)
 
+    def test_an_approved_fact_gets_a_successor_without_rewriting_its_decision(self):
+        from rockingest_engine import place_migration,place_positions
+        f=self.fixture();fact=self.candidate(f);prepared,auth=self.prepare(f,fact);self.commit(f,prepared,auth)
+        with connect() as db:
+            first=db.execute('SELECT * FROM source_fact_revisions WHERE id=%s',(fact['delivery_revision_id'],)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            current=db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone()
+            revisions.materialize(db,current,subject_id=f['subject'],observation=f['observation'],visibility='PUBLIC',successor=True)
+            current=db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone()
+            self.assertNotEqual(current['fact_sha256'],fact['fact_sha256'])
+            request=place_positions.deliver(db,version,[current],'test')
+            self.assertEqual(request,place_positions.deliver(db,version,[current],'test'))
+            payload=db.execute('SELECT payload FROM deliveries WHERE id=%s',(request,)).fetchone()['payload']
+            fact_out=payload['facts'][0]
+            self.assertEqual((fact_out['revision'],fact_out['previousRevisionId'],fact_out['visibility'],fact_out['approval']['kind']),
+                             (2,str(first['id']),'PUBLIC','system_derivation'))
+            decisions=db.execute('SELECT decision,note,fact_sha256 FROM decisions WHERE fact_id=%s ORDER BY created_at',(fact['id'],)).fetchall()
+            self.assertEqual(len(decisions),2);self.assertEqual(decisions[0]['fact_sha256'],fact['fact_sha256'])
+            self.assertEqual(decisions[1]['note'],'Automatic: test')
+            self.assertEqual(str(revisions.latest_approved(db,f['observation'])['id']),fact_out['revisionId'])
+
     def test_exact_single_approval_idempotency_and_v2_seal(self):
         f=self.fixture();fact=self.candidate(f);prepared,auth=self.prepare(f,fact)
         payload=prepared['payload'];self.assertEqual(payload['schemaVersion'],2)
-        self.assertEqual(payload['facts'][0]['visibility'],'PRIVATE')
+        self.assertEqual(payload['facts'][0]['visibility'],'MEMBERS')
         with connect() as db:self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s',(fact['id'],)).fetchone())
         receipt=self.commit(f,prepared,auth);self.assertEqual(receipt,self.commit(f,prepared,auth))
         with connect() as db:
