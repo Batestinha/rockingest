@@ -112,7 +112,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         progress['details'] = details(db, source, version, progress)
     return {'sourceId': str(source['id']), 'documentId': str(version['id']), 'displayName': source['display_name'],
             'sourceKind': source['kind'], 'sourceUrl': source['url'], 'parentSourceId': str(source['parent_id']) if source['parent_id'] else None,
-            'originPageUrl': source['origin_url'], 'status': 'ready_for_review' if counts['pending'] else 'approved' if complete else 'processing',
+            'addedAt': iso(source['created_at']), 'originPageUrl': source['origin_url'], 'status': 'ready_for_review' if counts['pending'] else 'approved' if complete else 'processing',
             'activity': activity, 'pendingFacts': counts['pending'], 'processing': not complete,
             'nextCheckAt': iso(source['next_check_at']) if source['monitor_minutes'] else None,
             'lastApprovedAt': None, 'progress': progress}

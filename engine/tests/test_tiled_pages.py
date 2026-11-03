@@ -1,4 +1,8 @@
+import io
 import unittest
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
 
 from rockingest_engine import interpretation_evidence as evidence
 
@@ -33,6 +37,31 @@ class TiledPages(unittest.TestCase):
         text = 'one two three four five six seven eight'
         found = list(evidence.visible_text(page('a', text, [(4, 7), (8, 13), (24, 27)])))
         self.assertEqual(found, [(4, 13, 'two three'), (24, 27, 'six')])
+
+    def inked_page(self, text, spans):
+        picture = Image.new('RGB', (100, 100), 'white')
+        ImageDraw.Draw(picture).rectangle((40, 40, 60, 50), fill='black')
+        data = io.BytesIO()
+        picture.save(data, 'PNG')
+        item = page('a', text, [])
+        item['image_blob'] = 'picture'
+        item['geometry']['layers'][0]['spans'] = spans
+        return item, data.getvalue()
+
+    def test_a_crop_drops_hidden_text_lying_over_blank_paper(self):
+        text = 'printed entry and hidden neighbour'
+        spans = [{'start': 0, 'end': 13, 'box': {'x': .42, 'y': .42, 'width': .1, 'height': .05}},
+                 {'start': 18, 'end': 34, 'box': {'x': .9, 'y': .9, 'width': .09, 'height': .05}}]
+        item, picture = self.inked_page(text, spans)
+        with patch.object(evidence.blobs, 'read', return_value=picture):
+            self.assertEqual(list(evidence.visible_text(item)), [(0, 13, 'printed entry')])
+
+    def test_a_crop_keeps_all_its_text_when_the_picture_cannot_be_read(self):
+        text = 'printed entry and hidden neighbour'
+        spans = [{'start': 18, 'end': 34, 'box': {'x': .9, 'y': .9, 'width': .09, 'height': .05}}]
+        item, _ = self.inked_page(text, spans)
+        with patch.object(evidence.blobs, 'read', return_value=b'not a picture'):
+            self.assertEqual(list(evidence.visible_text(item)), [(18, 34, 'hidden neighbour')])
 
     def test_text_that_differs_from_its_layer_is_kept_whole(self):
         item = page('a', 'whole text', [(0, 2)])

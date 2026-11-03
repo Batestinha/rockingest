@@ -75,7 +75,10 @@ class ReviewHandoffPersistenceTests(unittest.TestCase):
         return identifier,work
 
     def run_schedule(self,db):
-        with patch.object(engine,'refresh_pending_handoffs',return_value={}),patch.object(scheduler,'admission_reason',return_value=None):
+        # Each fixture is its own source; these tests are about turns between
+        # roots, which is how work is ordered inside the source being finished.
+        with patch.object(engine,'refresh_pending_handoffs',return_value={}),patch.object(scheduler,'admission_reason',return_value=None),\
+             patch.object(scheduler,'first_in_queue',side_effect=lambda candidates:candidates):
             scheduler.schedule(db)
 
     def test_one_preferred_followup_keeps_the_other_slot_in_fair_rotation(self):

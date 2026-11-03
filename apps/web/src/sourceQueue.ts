@@ -27,3 +27,19 @@ export function queueSection(progress:SourceProgress):QueueSection{
 export function sectionStartsOpen(section:QueueSection,searching:boolean,problems:number){
   return section!=='reviewed'||searching||problems>0;
 }
+
+type Queued={sourceId:string;addedAt?:string|null;progress:SourceProgress};
+const addedTime=(row:{addedAt?:string|null})=>row.addedAt?Date.parse(row.addedAt):Number.POSITIVE_INFINITY;
+
+/** Sources finish one at a time, oldest first: the order Processing lists them in. */
+export function processingOrder<T extends {parent:{addedAt?:string|null}}>(families:T[]){
+  return [...families].sort((x,y)=>{
+    const a=addedTime(x.parent),b=addedTime(y.parent);
+    return a===b?0:a<b?-1:1;
+  });
+}
+
+/** A source is taking its turn later when it has nothing running and is not first in line. */
+export function waitingItsTurn(row:Queued,first:string|undefined){
+  return row.sourceId!==first&&!row.progress.details?.current.length;
+}

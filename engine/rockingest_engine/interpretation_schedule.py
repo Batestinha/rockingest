@@ -50,6 +50,20 @@ def correction_review(kind,previous):
             and previous.get('outcome')=='completed')
 
 
+def first_in_queue(candidates):
+    """Only the earliest source's work, among sources that can use a slot right now.
+
+    Sources are finished one at a time, oldest first, and linked files follow
+    the source that found them. This is a preference and never a wait: callers
+    pass only work that could start now, so a source whose work is all running,
+    retrying or locked drops out and the slot goes to the next source.
+    """
+    ranked=[c['queue_position'] for c in candidates if c.get('queue_position') is not None]
+    if not ranked:return candidates
+    first=min(ranked)
+    return [c for c in candidates if c.get('queue_position') in (first,None)]
+
+
 def choose(candidates, costs, last_served=None, *, finish_reviews=False,
            groups=None,occupied_families=()):
     if not candidates: return None
@@ -58,6 +72,7 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
     # failure returns to ordinary fairness instead of renewing this priority.
     replays=[c for c in candidates if c.get('retained_result_retry',False)]
     if replays:return min(replays,key=lambda c:c['ordinal'])
+    candidates=first_in_queue(candidates)
     last_served=last_served or {}
     # Equal entitlement for new coverage and recovery; an empty lane lends its
     # allocation. Charge actual active seconds, not queue entries or descendants.
@@ -127,6 +142,8 @@ def schedule(db):
         WHERE receipt IS NULL AND kind='review_interpretation' AND input ? 'imageVariantComparison')
         SELECT u.*,extract(epoch FROM i.activated_at) AS root_activated_seconds,
         i.source_key AS root_source_key,
+        extract(epoch FROM coalesce(parent.created_at,s.created_at)) AS family_added_seconds,
+        extract(epoch FROM s.created_at) AS source_added_seconds,
         (u.error_code='processing_error'
          AND (u.input->>'revisionId') IS NOT DISTINCT FROM i.revision_id::text
          AND EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id
@@ -135,12 +152,15 @@ def schedule(db):
              AND a.raw_output_blob IS NOT NULL)) AS retained_result_retry
         FROM units u JOIN interpretation_units i ON i.id::text=u.input->>'rootId'
         JOIN versions v ON v.id=u.version_id
-        JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+        JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
+        WHERE v.current AND s.retired_at IS NULL
         AND u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL
         AND NOT EXISTS(SELECT 1 FROM image_comparisons c WHERE c.id<>u.id
             AND c.roots ? (u.input->>'rootId'))
         AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
+    for candidate in candidates:
+        candidate['queue_position']=(float(candidate['family_added_seconds']),float(candidate['source_added_seconds']),str(candidate['version_id']))
     reviews=[r for r in running if r['kind']=='review_interpretation']
     history_inputs=candidates+[{'version_id':r['version_id'],'input':{'rootId':r['root']}} for r in reviews]
     # Inspect the stage before each in-flight review. Its own current span

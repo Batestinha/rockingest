@@ -16,7 +16,7 @@ import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpret
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
 import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './SourceProcessing.js';
-import {queuePages,queueSection,reviewedPages,sectionStartsOpen,type QueueSection} from './sourceQueue.js';
+import {queuePages,queueSection,reviewedPages,sectionStartsOpen,type QueueSection,processingOrder,waitingItsTurn} from './sourceQueue.js';
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
@@ -139,15 +139,17 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     {data&&data.total===0?<Empty description={q?t("No sources match your search"):t("Your sources will appear here")}/>:null}
     {data&&(['processing','ready_for_review','reviewed'] as const).map(status=>{
       // Sources with problems sort first, so they are visible without scrolling.
-      const selected=families.filter(family=>familySection(family.rows)===status).sort((x,y)=>
+      const inSection=families.filter(family=>familySection(family.rows)===status);
+      const selected=(status==='processing'?processingOrder(inSection):inSection).sort((x,y)=>
         Number(y.rows.some(row=>problemCount(row.progress)>0))-Number(x.rows.some(row=>problemCount(row.progress)>0))),rows=selected.flatMap(family=>family.rows);
+      const firstInLine=status==='processing'?processingOrder(inSection)[0]?.rows.find(row=>row.processing)?.sourceId:undefined;
       const problems=rows.reduce((sum,row)=>sum+Number(problemCount(row.progress)>0),0);
       const isOpen=sectionChoice[status]??sectionStartsOpen(status,Boolean(q),problems);
       return rows.length?<section key={status} className="source-section">
         <Title level={2} className="source-section-title"><button type="button" className="source-section-toggle" aria-expanded={isOpen} title={t(sourceStatusCopy[status])} onClick={()=>setSectionChoice(current=>({...current,[status]:!isOpen}))}>
           {isOpen?<ChevronDown size={18} aria-hidden="true"/>:<ChevronRight size={18} aria-hidden="true"/>}<span>{t(sourceStatus[status])}</span></button> <Text type="secondary">{rows.length>selected.length?t('{0} sources + {1} linked files',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text></Title>
         {isOpen?<div className="processing-source-list">{rows.map(row=>{
-          const pages=queuePages(row.progress),reviewed=reviewedPages(row.progress),health=processingHealth(row.progress),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
+          const pages=queuePages(row.progress),reviewed=reviewedPages(row.progress),health=processingHealth(row.progress,Date.now(),status==='processing'&&waitingItsTurn(row,firstInLine)),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
           return <article className={`processing-source-card source-row${row.parentSourceId?' source-child':''}${open_?' source-row-open':''}`} key={row.sourceId} aria-label={row.displayName}>
           <div className="source-row-summary">
             <Button type="text" className="source-row-expand" aria-expanded={open_} aria-label={t('Processing details for {0}',row.displayName)} icon={open_?<ChevronDown size={16}/>:<ChevronRight size={16}/>} onClick={()=>toggle(row.sourceId)}/>
