@@ -687,7 +687,8 @@ def run_account(identifier):
                 raise RuntimeError('credential_generation_changed')
             config['routing']['tasks']['topo_verification'] = {'primary': {'provider': account['provider'], 'accessType': account['access_type'],
                 'model': body['model'], 'endpoint': account.get('endpoint'), 'reasoningSettings': body.get('reasoningSettings', {}), 'accountPreferences': [account['id']]}, 'fallbacks': []}
-            config['connections'] = [account]
+            # A check answers for this account even while it is switched off for ordinary work.
+            config['connections'] = [{**account, 'enabled': True}]
             image = None
             expected={'ok':True}
             prompt='Return {"ok":true}.'
@@ -706,8 +707,11 @@ def run_account(identifier):
             result = provider.invoke('topo_verification',prompt,schema,identifier,0,settings,image,
                 health_probe=probe if image else None)
             if result['output'] != expected: raise RuntimeError('model_access_check_failed')
+            # Repeated checks refresh one entry rather than growing the list.
+            others = [item for item in account['capabilities'].get('verifiedConfigurations', []) if (item.get('model'), item.get('reasoningSettings'), bool(item.get('vision')))
+                      != (body['model'], body.get('reasoningSettings', {}), bool(body.get('needsVision')))]
             patch = {'testedModels': list(set(account['capabilities'].get('testedModels', []) + [body['model']])),
-                'verifiedConfigurations': account['capabilities'].get('verifiedConfigurations', []) + [{'model': body['model'],
+                'verifiedConfigurations': others + [{'model': body['model'],
                 'reasoningSettings': body.get('reasoningSettings', {}), 'vision': bool(body.get('needsVision')),
                 'nativeContract':'2026-10-06.1','verifiedAt': datetime.now(timezone.utc).isoformat()}]}
         with connect() as db:

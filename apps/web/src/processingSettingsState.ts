@@ -49,6 +49,7 @@ export function configurationError(code:string|null|undefined):string{
     agent_model_unavailable:'This model is not available through this account.',
     agent_reasoning_effort_invalid:'This model does not support the selected reasoning setting.',
     agent_auth_unavailable:'Sign in to this account again.',
+    model_access_check_failed:'The account answered, but not with the expected test reply.',
     subscription_rate_limited:'The provider has temporarily limited this account. Another suitable account will be tried.',
     agent_test_waiting:'Waiting for the processing service to become available.',
     agent_workspace_paused:'Background processing is paused. Resume it to complete the check.',
@@ -77,4 +78,22 @@ export async function addAccount<Status>(flow:{existingId:string|undefined;signI
   await flow.login(id);
   flow.onLogin(await flow.status(id));
   return id;
+}
+
+/** The configuration a responsiveness check uses: the last one proven to work, else the first model listed. */
+type Verified=NonNullable<Connection['capabilities']['verifiedConfigurations']>[number];
+export function responsivenessCheck(connection:Pick<Connection,'capabilities'>):{model:string;reasoningSettings:NonNullable<Verified['reasoningSettings']>}|undefined{
+  const verified=connection.capabilities.verifiedConfigurations?.at(-1);
+  if(verified)return {model:verified.model,reasoningSettings:verified.reasoningSettings??{}};
+  const model=connection.capabilities.modelCatalog?.models[0];
+  return model?{model,reasoningSettings:{}}:undefined;
+}
+export const RESPONSE_PATIENCE_SECONDS=180;
+export type ResponseState={state:'idle'}|{state:'checking';model:string}|{state:'responded';model:string;seconds:number}|
+  {state:'failed';model:string;code:string|null}|{state:'no_answer';model:string};
+/** Turns one poll of the check into what the account row shows. */
+export function responseState(model:string,status:{state:string;errorCode:string|null},elapsedSeconds:number):ResponseState{
+  if(status.state==='succeeded')return {state:'responded',model,seconds:Math.max(1,Math.round(elapsedSeconds))};
+  if(status.state==='failed'||status.state==='cancelled')return {state:'failed',model,code:status.errorCode};
+  return elapsedSeconds>=RESPONSE_PATIENCE_SECONDS?{state:'no_answer',model}:{state:'checking',model};
 }

@@ -38,6 +38,9 @@ try{
     assert.deepEqual(calls[0].input,{enabled:false,expectedRevision:7});assert.deepEqual(calls[1].input,{enabled:true,expectedRevision:7});
     assert.equal(calls[3].input.confirmSourceId,calls[3].id);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'controls fit mobile viewport');
+    await page.goto(origin+'/test/account-controls.html?language='+language);
+    await page.getByRole('button',{name:language==='pt'?'Testar se Fixture account responde':'Test whether Fixture account responds'}).click();
+    await page.getByText(language==='pt'?/Respondeu em \d+ s/u:/Responded in \d+ sec/u).waitFor();
     await page.goto(origin+'/test/source-progress.html');
     const source=page.locator('.processing-source-card').filter({has:page.getByRole('button',{name:'Cabo da Roca',exact:true})});
     await source.waitFor();assert.equal(await page.locator('.processing-source-card').count(),4);

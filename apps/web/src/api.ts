@@ -694,7 +694,7 @@ export const ingestApi = {
   removeAgentConnection:(id:string,expectedRevision:number)=>mutationJson('DELETE',`${WORKSPACE}/agent-connections/${id}`,
     z.object({id:UuidSchema,state:z.literal('removed'),revision:z.number().int()}).strict(),{expectedRevision,confirmConnectionId:id}),
   agentConnectionTest:(id:string,testId:string)=>requestJson(`${WORKSPACE}/agent-connections/${id}/tests/${testId}`,
-    z.object({testId:UuidSchema,model:z.string(),reasoningSettings:NativeSettingsSchema.nullable(),state:z.enum(['queued','running','succeeded','failed']),errorCode:z.string().nullable(),createdAt:z.string()}).strict()),
+    z.object({testId:UuidSchema,model:z.string(),reasoningSettings:NativeSettingsSchema.nullable(),state:z.enum(['queued','running','succeeded','failed','cancelled']),errorCode:z.string().nullable(),createdAt:z.string()}).strict()),
   refreshAgentModelCatalog:(id:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/model-catalog/refresh`,
     z.object({state:z.enum(['ready','stale','refreshing']),modelCount:z.number().int(),errorCode:z.string().nullable()}).strict(),{}),
   disconnectAgentConnection:(id:string,expectedRevision:number)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/disconnect`,
