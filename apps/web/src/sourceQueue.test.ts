@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {SourceProgress} from '@topomare/rockingest-core';
-import {queuePages,queueSection,reviewedPages,sectionStartsOpen} from './sourceQueue.js';
+import {processingOrder,queuePages,queueSection,reviewedPages,sectionStartsOpen,waitingItsTurn} from './sourceQueue.js';
 
 const progress=(values:object)=>({verification:{completed:5,total:20},...values}) as unknown as SourceProgress;
 
@@ -42,5 +42,16 @@ describe('source queue placement',()=>{
   it('counts reviewed pages only among pages with facts',()=>{
     expect(reviewedPages({facts:{pagesReviewable:20,pagesReviewed:5}} as unknown as SourceProgress)).toEqual({completed:5,total:20,percent:25});
     expect(reviewedPages({facts:{}} as unknown as SourceProgress).total).toBe(0);
+  });
+  it('lists processing sources oldest first, unknown dates last',()=>{
+    const family=(addedAt:string|null)=>({parent:{addedAt}});
+    expect(processingOrder([family('2026-11-03T00:00:00Z'),family(null),family('2026-11-01T00:00:00Z')]).map(item=>item.parent.addedAt))
+      .toEqual(['2026-11-01T00:00:00Z','2026-11-03T00:00:00Z',null]);
+  });
+  it('treats a source as queued only when it is idle and not first in line',()=>{
+    const row=(sourceId:string,current:string[])=>({sourceId,progress:{details:{current}} as unknown as SourceProgress});
+    expect(waitingItsTurn(row('b',[]),'a')).toBe(true);
+    expect(waitingItsTurn(row('a',[]),'a')).toBe(false);
+    expect(waitingItsTurn(row('b',['running']),'a')).toBe(false);
   });
 });

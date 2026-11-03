@@ -210,7 +210,7 @@ export const FactDecisionInputSchema=z.object({requestId:z.string().uuid(),runId
     decision:z.enum(['approved','rejected','corrected']),value:FactValueSchema.optional(),note:z.string().max(4000).default('')}).strict()).min(1).max(500)}).strict();
 export const SourceOverviewSchema=z.object({items:z.array(z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
   displayName:z.string(),sourceKind:z.enum(['file','web']),sourceUrl:z.string().nullable(),
-  parentSourceId:z.string().uuid().nullable().default(null),originPageUrl:z.string().nullable().default(null),
+  parentSourceId:z.string().uuid().nullable().default(null),addedAt:z.string().nullable().default(null),originPageUrl:z.string().nullable().default(null),
   status:z.enum(['ready_for_review','processing','approved']),activity:z.string(),pendingFacts:z.number().int(),
   processing:z.boolean(),nextCheckAt:z.string().datetime({offset:true}).nullable(),lastApprovedAt:z.string().datetime({offset:true}).nullable()}).strict()),
   total:z.number().int(),pollAfterMs:z.number().int()}).strict();

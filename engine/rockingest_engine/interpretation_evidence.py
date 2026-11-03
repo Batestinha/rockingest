@@ -1,11 +1,13 @@
 """Coherent source evidence with stable anchors and independent page placement."""
 from __future__ import annotations
 
+import io
 import json
 import re
 from collections import defaultdict
 
 from bs4 import BeautifulSoup
+from PIL import Image
 from psycopg.types.json import Jsonb
 
 from . import blobs, semantics
@@ -178,6 +180,10 @@ def _website_bundles(db, version_id):
     yield from image_packets.values()
 
 
+INK_LEVEL=200
+INK_MARGIN=2
+
+
 def _layer_spans(page):
     return [span for layer in (page.get('geometry') or {}).get('layers') or [] for span in layer.get('spans',[])]
 
@@ -200,15 +206,39 @@ def tiled_pages(pages):
     return {str(page['id']) for page in pages},poster
 
 
+def _ink_mask(page):
+    """The page picture as dark-pixel marks, or None when there is no readable picture."""
+    if not page.get('image_blob'):return None
+    try:
+        with Image.open(io.BytesIO(blobs.read(page['image_blob']))) as image:
+            return image.convert('L').point(lambda value:255 if value<INK_LEVEL else 0)
+    except (OSError,ValueError):return None
+
+
+def _on_ink(mask,span):
+    """Whether anything is printed under a text span. A span without a box stays."""
+    box=span.get('box')
+    if mask is None or not box:return True
+    width,height=mask.size
+    area=(max(0,int(box['x']*width)-INK_MARGIN),max(0,int(box['y']*height)-INK_MARGIN),
+          min(width,int((box['x']+box['width'])*width)+INK_MARGIN+1),
+          min(height,int((box['y']+box['height'])*height)+INK_MARGIN+1))
+    return area[0]<area[2] and area[1]<area[3] and mask.crop(area).getbbox() is not None
+
+
 def visible_text(page,maximum_gap=3):
-    """The parts of a tiled page's text that are actually on the page, as (start,end,text)."""
+    """The parts of a tiled page's text that are actually printed there, as (start,end,text).
+
+    A crop carries the poster's whole hidden text. Text can lie on the page and
+    still have blank paper beneath it, where no reader can find the entry.
+    """
     text=semantics.evidence_text(page)
     layers=(page.get('geometry') or {}).get('layers') or []
     if len(layers)!=1 or layers[0].get('text')!=text:
         yield from text_spans(text)
         return
-    ranges=[]
-    for start,end in sorted((span['start'],span['end']) for span in layers[0].get('spans',[])):
+    ranges=[];mask=_ink_mask(page)
+    for start,end in sorted((span['start'],span['end']) for span in layers[0].get('spans',[]) if _on_ink(mask,span)):
         if ranges and start<=ranges[-1][1]+maximum_gap:ranges[-1][1]=max(ranges[-1][1],end)
         else:ranges.append([start,end])
     for start,end in ranges:

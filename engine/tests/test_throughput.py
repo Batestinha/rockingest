@@ -99,6 +99,34 @@ class PersistenceTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(extra,)).fetchone()['workflow_id'])
             db.rollback()
 
+    def test_first_source_is_preferred_and_a_free_slot_never_waits_for_it(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture();third,w3,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(w1,w2,w3))
+            # The newest upload must not jump ahead of the oldest.
+            for version,hours in zip(versions,(3,2,1)):
+                db.execute("UPDATE sources SET created_at=now()-%s*interval '1 hour' WHERE id=(SELECT source_id FROM versions WHERE id=%s)",(hours,version))
+            extra=add_unit(db,versions[0],'review_interpretation',uid(),{'rootId':uid(),'lane':'recovery'})
+            db.execute("INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state) SELECT (%s::jsonb->>'rootId')::uuid,version_id,source_key||':b',evidence_blob,page_ids,ordinal+1,state FROM interpretation_units WHERE id=%s",
+                       (Jsonb(db.execute('SELECT input FROM units WHERE id=%s',(extra,)).fetchone()['input']),first))
+            scheduler.schedule(db)
+            queued=db.execute('SELECT version_id FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',([w1,w2,w3,extra],)).fetchall()
+            self.assertEqual([str(r['version_id']) for r in queued],[str(versions[0])]*2)
+            db.rollback()
+
+    def test_slot_goes_to_the_next_source_when_the_first_cannot_use_it(self):
+        first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(w1,w2))
+            for version,hours in zip(versions,(3,2)):
+                db.execute("UPDATE sources SET created_at=now()-%s*interval '1 hour' WHERE id=(SELECT source_id FROM versions WHERE id=%s)",(hours,version))
+            # The first source's only work is waiting on a retry.
+            db.execute("UPDATE units SET retry_at=now()+interval '1 hour' WHERE id=%s",(w1,))
+            scheduler.schedule(db)
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(w1,)).fetchone()['workflow_id'])
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(w2,)).fetchone()['workflow_id'])
+            db.rollback()
+
     def isolated_roots(self,db,works):
         versions=[db.execute('SELECT version_id FROM units WHERE id=%s',(w,)).fetchone()['version_id'] for w in works]
         db.execute('UPDATE versions SET current=false WHERE NOT(id=ANY(%s::uuid[]))',(versions,))

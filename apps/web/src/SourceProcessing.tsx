@@ -88,11 +88,12 @@ export function paceText(pace:ReturnType<typeof processingPace>){
   return counts+(pace.secondsLeft!==null?` · ${t('about {0} left at this pace',processingDuration(pace.secondsLeft))}`:'');
 }
 type Health={tone:'success'|'warning'|'danger'|'secondary';text:string};
-export function processingHealth(p:SourceProgress,now=Date.now()):Health{
+export function processingHealth(p:SourceProgress,now=Date.now(),waitingTurn=false):Health{
   if(p.automatedComplete)return {tone:'success',text:t('Processing complete')};
   const blocking=p.issues.find(issue=>issue.kind==='defect'||issue.kind==='external');
   if(blocking)return {tone:'danger',text:t('Needs attention: {0}',t(blocking.message))};
   if(p.issues.some(issue=>issue.kind==='paused'))return {tone:'warning',text:t('Processing is paused')};
+  if(waitingTurn)return {tone:'secondary',text:t('Queued: waiting its turn')};
   const idleMinutes=p.lastProgressAt?(now-Date.parse(p.lastProgressAt))/60000:null;
   if(idleMinutes!==null&&idleMinutes>=60)return {tone:'warning',text:t('No progress for {0}',processingDuration(Math.round(idleMinutes*60)))};
   const wait=p.interpretation?.throughput?.waitReason;
