@@ -2,7 +2,7 @@ import {Button,Checkbox,Tag,Typography} from 'antd';
 import {ChevronDown,ChevronUp} from 'lucide-react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 import {memo,useMemo,useRef,useState} from 'react';
-import {fieldLabel,factFieldLabel,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
+import {fieldLabel,factFieldLabel,isBookkeeping,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
 import {t} from './i18n.js';
 import {rowIdentity,secondaryFacts} from './reviewCounts.js';
 import {isSpatial,SpatialFact} from './SpatialFact.js';
@@ -66,7 +66,7 @@ const RowTree=memo(function RowTree(props:TreeProps){
         {notableDelivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(notableDelivery.visibility.toLowerCase()))} · {t('Revision {0}',notableDelivery.revision)}</Tag>:null}
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
         {fact.automatic?<Tag title={t('Passed every automatic check, so it was published without review.')}>{t('Published automatically')}</Tag>:null}
-        {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
+        {!subject.facts.every(f=>f.decision==='approved')&&(fact.decision!=='pending'||!fact.ready)?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
           {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction to review':'Needs review')}</Tag>:null}
         {canReview&&reviewable(fact)&&!fact.removed?<span className="fact-actions">
           {onReject?<Button type="text" size="small" disabled={busy} aria-label={t('Reject {0}',`${label} · ${title}`)} onClick={()=>onReject(subject,fact)}>{t('Reject')}</Button>:null}
@@ -88,7 +88,7 @@ const RowTree=memo(function RowTree(props:TreeProps){
     if(ancestors.has(subject.key))return null;
     const children=childrenByParent.get(subject.key)??[];
     const title=subjectTitle(subject),fields=rowFields(subject),keys=subject.facts.filter(reviewable).map(f=>f.key),checked=keys.filter(key=>selected.includes(key)).length;
-    const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)).length;
+    const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)&&!isBookkeeping(f)).length;
     // One approval covers the place, and a boulder's problems with it. A sector or area
     // only covers its own facts: its problems are many, and the page approves those.
     const covered=subject.kind==='boulder'?[subject,...children]:[subject],approvable=covered.reduce((total,item)=>total+item.facts.filter(reviewable).length,0);
@@ -105,13 +105,13 @@ const RowTree=memo(function RowTree(props:TreeProps){
           onChange={event=>onSelect(keys,event.target.checked)}/>:null}
         <Button type="text" className="adaptive-row-title" aria-label={`${subject.rowNumber}. ${title}`} onClick={()=>onFocus(subject)}>
           <span><strong>{title}</strong></span></Button>
-        <span className="row-number" title={t('Reference in this source: type @{0} in rejection instructions',String(subject.rowNumber))}>@{subject.rowNumber}</span>
-        <span className="row-review-count">{!subject.facts.length?t('Context only'):pending?t(pending===1?'1 to review':'{0} to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('All decided')}</span>
-      </div>
       {onApprovePlace&&canReview&&canSubmit&&approvable?<Button className="place-approve" type="primary" size="small" disabled={busy} aria-label={t('Approve {0}',title)}
         onClick={event=>{event.stopPropagation();onApprovePlace(covered);}}>{t(covered.length===2?'Approve with 1 problem':covered.length>2?'Approve with {0} problems':'Approve',covered.length-1)}</Button>:null}
+        <span className="row-number" title={t('Reference in this source: type @{0} in rejection instructions',String(subject.rowNumber))}>@{subject.rowNumber}</span>
+        <span className="row-review-count">{!subject.facts.length?t('Context only'):onApprovePlace&&canSubmit&&approvable?null:pending?t(pending===1?'1 to review':'{0} to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('All decided')}</span>
+      </div>
       <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}</div>
-      <div className="adaptive-fields">{[...(identity?[identity]:[]),...fields.primary.filter(f=>f!==identity),...(open?secondary:[])].map(fact=>renderFact(subject,fact))}</div>
+      <div className="adaptive-fields">{[...(identity&&open?[identity]:[]),...fields.primary.filter(f=>f!==identity),...(open?secondary:[])].map(fact=>renderFact(subject,fact))}</div>
       {secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
         {open?t('Fewer details'):t(secondary.length===1?'1 more detail':'{0} more details',secondary.length)}</Button>:null}
       {children.length?<div className="adaptive-fact-children" role="list" aria-label={t('Entries in {0}',title)}>

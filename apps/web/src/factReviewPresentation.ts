@@ -44,7 +44,7 @@ export const narrativeField=(field:string)=>['text','description','access','haza
 const BOOKKEEPING=new Set(['subject_relation','parent','source_label','map_position','topo_feature']);
 export const isBookkeeping=(fact:ReviewFact)=>BOOKKEEPING.has(fact.field)&&!fact.uncertain&&!fact.verificationNote&&!fact.removed&&!Object.hasOwn(fact,'previousValue');
 export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secondary:ReviewFact[];bookkeeping:ReviewFact[]} {
-  const prominent=(fact:ReviewFact)=>primary.has(fact.field)||areaKinds.has(subject.kind)&&!identity.has(fact.field);
+  const prominent=(fact:ReviewFact)=>primary.has(fact.field)||Boolean(fact.uncertain)||areaKinds.has(subject.kind)&&!identity.has(fact.field);
   const priority=(fact:ReviewFact)=>fact.field==='name'?0:fact.field==='access'?1:fact.field==='hazard'?2:fact.field==='history'?3:fact.field==='climb_reference'?6:4;
   const bookkeeping=subject.facts.filter(isBookkeeping),shown=subject.facts.filter(fact=>!isBookkeeping(fact));
   const main=shown.filter(prominent).sort((a,b)=>priority(a)-priority(b));

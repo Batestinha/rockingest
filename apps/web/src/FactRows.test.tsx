@@ -29,7 +29,7 @@ it('names facts in plain words and offers direct approval and rejection',()=>{
   expect(markup).toContain('aria-label="Approve Trikini"');
   expect(markup).toContain('aria-label="Reject Grade · Trikini"');
   expect(markup).not.toContain('fact-reference');
-  expect(markup).toContain('1 to review');
+  expect(renderToStaticMarkup(<FactRows workspace={workspace} subjects={[subject]} selected={[]} busy={false} canReview reviewable={()=>true} onSelect={()=>{}} onFocus={()=>{}} onEdit={()=>{}} expanded={new Set()} onExpand={()=>{}}/>)).toContain('1 to review');
   expect(render(false)).not.toContain('Approve Grade');
 });
 
