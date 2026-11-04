@@ -228,3 +228,33 @@ class OnePositionPerSubject(unittest.TestCase):
              patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value['normalized']['geometry']['coordinates']))):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
         self.assertEqual(stored, [('boulder', [2.0, 3.0])])
+
+    def test_a_sector_marked_on_two_pages_uses_the_more_exact_page_and_keeps_it(self):
+        rough, exact = {'uncertainty': 1000.0, 'method': 'rough'}, {'uncertainty': 80.0, 'method': 'exact'}
+        marks = [({'id': 'a', 'subject_key': 'sector'}, 1.0, 1.0, rough, {'page_id': 'p1', 'work_id': 'w'}),
+                 ({'id': 'b', 'subject_key': 'sector'}, 5.0, 5.0, exact, {'page_id': 'p2', 'work_id': 'w'})]
+        first = list(positions.best_marks(marks))
+        self.assertEqual(first[0][2:5], (5.0, 5.0, exact))
+        self.assertEqual(first, list(positions.best_marks(reversed(marks))))
+
+    def test_placing_twice_writes_nothing_new(self):
+        stored = {}
+        class Result:
+            def __init__(self, rows=()): self.rows = list(rows)
+            def fetchone(self): return self.rows[0] if self.rows else None
+            def fetchall(self): return self.rows
+        class Db:
+            def execute(self, sql, *a):
+                return Result([{'key': 'child'}] if 'parent_key=%s' in sql and 'boulder' in sql else [])
+        located = {'uncertainty': 80.0, 'method': 'exact'}
+        marks = [({'id': 'a', 'subject_key': 'sector'}, 1.0, 1.0, located, {'page_id': 'p1', 'work_id': 'w'}),
+                 ({'id': 'b', 'subject_key': 'sector'}, 5.0, 5.0, located, {'page_id': 'p2', 'work_id': 'w'})]
+        def store(db, version, key, value, *rest):
+            stored.setdefault(key, []).append(value['normalized']['geometry']['coordinates'])
+        with patch.object(positions, 'located_sectors', side_effect=lambda *_: list(marks)), patch.object(positions, 'located_markers', return_value=[]), \
+             patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
+             patch.object(positions, '_store', side_effect=store):
+            positions.derive(Db(), {'id': 'v', 'source_id': 's'})
+            positions.derive(Db(), {'id': 'v', 'source_id': 's'})
+        self.assertEqual(len(stored['child']), 2)
+        self.assertEqual(stored['child'][0], stored['child'][1])

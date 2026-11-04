@@ -306,13 +306,26 @@ def located_sectors(db, version):
                 yield marker, *located['locate'](sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)), located, row
 
 
+def best_marks(marks):
+    """One stable position per subject, or a subject drawn twice is rewritten on every pass.
+
+    The most exact page wins, and several marks on that page give their middle.
+    """
+    by_subject = {}
+    for mark in marks:
+        by_subject.setdefault(mark[0]['subject_key'], []).append(mark)
+    for subject_key, found in sorted(by_subject.items()):
+        found.sort(key=lambda item: (item[3]['uncertainty'], str(item[4]['page_id']), str(item[0]['id'])))
+        best = [item for item in found if item[4]['page_id'] == found[0][4]['page_id']]
+        yield (subject_key, best[0][0], sum(item[1] for item in best) / len(best), sum(item[2] for item in best) / len(best), best[0][3], best[0][4])
+
+
 def derive(db, version):
     """Turn fitted sketches into positions for boulders, then their sector and area."""
     source = str(version['source_id'])
     created = []
     placed = {}
-    for marker, lon, lat, located, row in located_sectors(db, version):
-        sector = marker['subject_key']
+    for sector, marker, lon, lat, located, row in best_marks(located_sectors(db, version)):
         placed[sector] = (lon, lat, located, marker, row)
         children = db.execute("SELECT key FROM entities WHERE parent_key=%s AND kind='boulder' ORDER BY key", (sector,)).fetchall()
         for index, child in enumerate(children):
@@ -326,14 +339,7 @@ def derive(db, version):
         if not children and _approved(db, version['id'], sector):
             created.append(_store(db, version, sector, observation('', '', None, lon, lat, located['uncertainty'], located['method']),
                                   source, marker, row['work_id'], 'landmark-sector'))
-    # A subject drawn twice on one page has one position, or it would be rewritten on every pass.
-    marked = {}
-    for marker, lon, lat, located, row in located_markers(db, version):
-        marked.setdefault(marker['subject_key'], []).append((marker, lon, lat, located, row))
-    for subject_key, marks in sorted(marked.items()):
-        marks.sort(key=lambda item: str(item[0]['id']))
-        marker, _, _, located, row = marks[0]
-        lon, lat = sum(m[1] for m in marks) / len(marks), sum(m[2] for m in marks) / len(marks)
+    for subject_key, marker, lon, lat, located, row in best_marks(located_markers(db, version)):
         placed[subject_key] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], subject_key):
             value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
