@@ -275,13 +275,13 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
 def located_markers(db, version):
     """Each boulder marker on a fitted map page, with where the fit puts it."""
     for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
-        WHERE c.version_id=%s AND c.status='fitted' ''', (version['id'],)).fetchall():
+        WHERE c.version_id=%s AND c.status='fitted' ORDER BY p.number''', (version['id'],)).fetchall():
         located, _ = fit(row['calibration'], row['width'], row['height'], row)
         if not located:
             continue
         markers = db.execute('''SELECT f.*,e.source_label FROM facts f JOIN entities e ON e.key=f.subject_key
             WHERE f.version_id=%s AND f.page_id=%s AND f.field='map_position' AND f.subject_kind='boulder'
-            AND NOT f.superseded AND NOT f.removed''', (version['id'], row['page_id'])).fetchall()
+            AND NOT f.superseded AND NOT f.removed ORDER BY f.id''', (version['id'], row['page_id'])).fetchall()
         for marker in markers:
             if marker['value'].get('label') != marker['source_label']:
                 continue  # Numbered dots mark problems on the boulder, not the boulder itself.
@@ -300,7 +300,7 @@ def located_sectors(db, version):
         if not located:
             continue
         for marker in db.execute('''SELECT * FROM facts WHERE version_id=%s AND page_id=%s AND field='map_position'
-            AND subject_kind='sector' AND NOT superseded AND NOT removed''', (version['id'], row['page_id'])).fetchall():
+            AND subject_kind='sector' AND NOT superseded AND NOT removed ORDER BY id''', (version['id'], row['page_id'])).fetchall():
             points = (marker['value'].get('geometry') or {}).get('points') or []
             if points:
                 yield marker, *located['locate'](sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)), located, row
@@ -326,11 +326,18 @@ def derive(db, version):
         if not children and _approved(db, version['id'], sector):
             created.append(_store(db, version, sector, observation('', '', None, lon, lat, located['uncertainty'], located['method']),
                                   source, marker, row['work_id'], 'landmark-sector'))
+    # A subject drawn twice on one page has one position, or it would be rewritten on every pass.
+    marked = {}
     for marker, lon, lat, located, row in located_markers(db, version):
-        placed[marker['subject_key']] = (lon, lat, located, marker, row)
-        if _approved(db, version['id'], marker['subject_key']):
+        marked.setdefault(marker['subject_key'], []).append((marker, lon, lat, located, row))
+    for subject_key, marks in sorted(marked.items()):
+        marks.sort(key=lambda item: str(item[0]['id']))
+        marker, _, _, located, row = marks[0]
+        lon, lat = sum(m[1] for m in marks) / len(marks), sum(m[2] for m in marks) / len(marks)
+        placed[subject_key] = (lon, lat, located, marker, row)
+        if _approved(db, version['id'], subject_key):
             value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
-            created.append(_store(db, version, marker['subject_key'], value, source, marker, row['work_id'], 'boulder:' + str(row['page_id'])))
+            created.append(_store(db, version, subject_key, value, source, marker, row['work_id'], 'boulder:' + str(row['page_id'])))
     # A container sits at the middle of its located children, and a sector covers them.
     for level in ('sector', 'area'):
         groups = {}

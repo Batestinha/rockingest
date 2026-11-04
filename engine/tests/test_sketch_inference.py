@@ -210,3 +210,21 @@ class UnplacedSubjects(unittest.TestCase):
     def test_a_climb_with_no_parent_still_gets_a_position(self):
         rows = [{'key': 'climb', 'kind': 'problem', 'parent_key': None}]
         self.assertEqual([row['key'] for row, _ in self.run_on(rows, {})], ['climb'])
+
+
+class OnePositionPerSubject(unittest.TestCase):
+    def test_a_subject_drawn_twice_is_stored_once_at_the_middle(self):
+        located = {'uncertainty': 1000.0, 'method': 'test'}
+        marks = [({'id': 'b', 'subject_key': 'boulder'}, 1.0, 2.0, located, {'page_id': 'p', 'work_id': 'w'}),
+                 ({'id': 'a', 'subject_key': 'boulder'}, 3.0, 4.0, located, {'page_id': 'p', 'work_id': 'w'})]
+        stored = []
+        class Result:
+            def fetchone(self): return None
+            def fetchall(self): return []
+        class Db:
+            def execute(self, *a, **k): return Result()
+        with patch.object(positions, 'located_sectors', return_value=[]), patch.object(positions, 'located_markers', return_value=marks), \
+             patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
+             patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value['normalized']['geometry']['coordinates']))):
+            positions.derive(Db(), {'id': 'v', 'source_id': 's'})
+        self.assertEqual(stored, [('boulder', [2.0, 3.0])])
