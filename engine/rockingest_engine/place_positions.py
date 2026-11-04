@@ -560,6 +560,35 @@ def state_current_parents(db, version):
     return moved
 
 
+def keep_marked_boulders(db, version):
+    """What the map marks as a boulder stays one, even if a reading grouped its rocks into a sector.
+
+    Rockdev cannot change what a record is, so a change like that left the two apps disagreeing.
+    A record with a named boulder or a sector inside it really is a group, and stays as it is.
+    """
+    rows = db.execute("""SELECT e.*,o.id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        JOIN source_subject_identities o ON o.id=b.source_subject_id
+        WHERE e.version_id=%(version)s AND e.kind='sector'
+        AND EXISTS(SELECT 1 FROM facts f WHERE f.subject_key=e.key AND f.field='map_position' AND f.subject_kind='boulder' AND NOT f.superseded AND NOT f.removed)
+        AND NOT EXISTS(SELECT 1 FROM facts f WHERE f.subject_key=e.key AND f.field='map_position' AND f.subject_kind='sector' AND NOT f.superseded AND NOT f.removed)
+        AND NOT EXISTS(SELECT 1 FROM entities child WHERE child.parent_key=e.key AND (child.kind='sector' OR (child.kind='boulder' AND EXISTS(
+            SELECT 1 FROM facts named WHERE named.subject_key=child.key AND named.field='name' AND NOT named.superseded AND NOT named.removed))))""",
+        {'version': version['id']}).fetchall()
+    changed = []
+    for entity in rows:
+        db.execute("UPDATE entities SET kind='boulder' WHERE key=%s", (entity['key'],))
+        for fact in db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+            WHERE f.subject_key=%s AND f.subject_kind<>'boulder' AND NOT f.superseded AND NOT f.removed""", (entity['key'],)).fetchall():
+            value = fact['value']
+            if isinstance(value, dict) and isinstance(value.get('subject'), dict):
+                value = {**value, 'subject': {**value['subject'], 'kind': 'boulder'}}
+            db.execute('UPDATE facts SET subject_kind=%s,value=%s WHERE id=%s', ('boulder', Jsonb(value), fact['id']))
+            fact_revisions.materialize(db, {**fact, 'subject_kind': 'boulder', 'value': value}, subject_id=str(entity['subject_id']),
+                                       observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason='the map marks a boulder')
+            changed.append(str(fact['id']))
+    return changed
+
+
 def adopt_orphans(db, version):
     """Nothing in a source sits outside its tree: a boulder or climb no page ties to anything joins
     the sector it is drawn beside, or otherwise the source's area, for a person to correct in Rockdev."""
@@ -735,6 +764,7 @@ def schedule(db):
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
             enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
         stored = derive(db, version)
+        keep_marked_boulders(db, version)
         adopt_orphans(db, version)
         adopt_into_sectors(db, version)
         state_current_parents(db, version)

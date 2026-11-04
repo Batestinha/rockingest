@@ -196,6 +196,29 @@ class Belonging(unittest.TestCase):
             self.assertEqual(latest['targetSourceSubjectId'], str(sector))
             db.rollback()
 
+    def test_what_the_map_marks_as_a_boulder_stays_one(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'an-area', 'area')
+            self.entity(db, base, source, 'a-sector', 'sector', 'an-area')
+            for key, inner in (('marked', 'rock'), ('group', 'named-rock')):
+                self.entity(db, base, source, key, 'sector', 'a-sector')
+                self.fact(db, base, source, key, 'boulder', 'map_position', {'kind': 'map_marker', 'label': 'I'})
+                self.fact(db, base, source, key, 'sector', 'name', key)
+                self.entity(db, base, source, inner, 'boulder', key)
+            self.fact(db, base, source, 'rock', 'boulder', 'description', 'Something printed.')
+            self.fact(db, base, source, 'named-rock', 'boulder', 'name', 'Named')
+            version = {'id': base['version_id'], 'source_id': source['id']}
+            self.assertEqual(len(place_positions.keep_marked_boulders(db, version)), 1)
+            self.assertEqual(place_positions.keep_marked_boulders(db, version), [])
+            kinds = {row['key']: row['kind'] for row in db.execute("SELECT key,kind FROM entities WHERE key IN ('marked','group')").fetchall()}
+            self.assertEqual(kinds, {'marked': 'boulder', 'group': 'sector'})
+            revision = db.execute("SELECT r.payload FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id WHERE f.subject_key='marked' AND f.field='name'").fetchone()['payload']
+            self.assertEqual(revision['subjectKind'], 'boulder')
+            place_positions.adopt_orphans(db, version)
+            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='rock'").fetchone()['parent_key'], 'a-sector')
+            db.rollback()
+
     def test_nothing_stays_outside_the_tree(self):
         source, base = self.ready_fact()
         with connect() as db:
