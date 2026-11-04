@@ -226,7 +226,7 @@ class Belonging(unittest.TestCase):
             self.entity(db, base, source, 'a-sector', 'sector', 'an-area')
             self.entity(db, base, source, 'inside', 'boulder', 'a-sector')
             self.fact(db, base, source, 'inside', 'boulder', 'spatial_observation', self.at(-9.0, 38.0))
-            for key, kind, longitude in (('near', 'boulder', -9.001), ('far', 'boulder', -9.1), ('climb', 'problem', -9.0005), ('unplaced', 'problem', None)):
+            for key, kind, longitude in (('near', 'boulder', -9.001), ('far', 'boulder', -9.1), ('climb', 'problem', -9.0005), ('unplaced', 'problem', None), ('mill', 'place', -9.0002)):
                 self.entity(db, base, source, key, kind)
                 self.fact(db, base, source, key, kind, 'description', 'Something printed.')
                 if longitude:
@@ -235,11 +235,11 @@ class Belonging(unittest.TestCase):
             self.entity(db, base, source, 'on-a-boulder', 'boulder', 'lump')
             self.fact(db, base, source, 'on-a-boulder', 'boulder', 'description', 'Something printed.')
             version = {'id': base['version_id'], 'source_id': source['id']}
-            self.assertEqual(len(place_positions.adopt_orphans(db, version)), 5)
+            self.assertEqual(len(place_positions.adopt_orphans(db, version)), 6)
             self.assertEqual(place_positions.adopt_orphans(db, version), [])
             parents = {row['key']: row['parent_key'] for row in db.execute(
-                "SELECT key,parent_key FROM entities WHERE key IN ('near','far','climb','unplaced','on-a-boulder')").fetchall()}
-            self.assertEqual(parents, {'near': 'a-sector', 'far': 'an-area', 'climb': 'a-sector', 'unplaced': 'an-area', 'on-a-boulder': 'a-sector'})
+                "SELECT key,parent_key FROM entities WHERE key IN ('near','far','climb','unplaced','on-a-boulder','mill')").fetchall()}
+            self.assertEqual(parents, {'near': 'a-sector', 'far': 'an-area', 'climb': 'a-sector', 'unplaced': 'an-area', 'on-a-boulder': 'a-sector', 'mill': 'a-sector'})
             db.rollback()
 
     def test_a_sector_with_no_name_and_nothing_in_it_is_withdrawn(self):

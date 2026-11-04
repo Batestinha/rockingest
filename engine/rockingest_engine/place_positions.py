@@ -590,12 +590,12 @@ def keep_marked_boulders(db, version):
 
 
 def adopt_orphans(db, version):
-    """Nothing in a source sits outside its tree: a boulder or climb no page ties to anything joins
+    """Nothing in a source sits outside its tree: a boulder, climb or landmark no page ties to anything joins
     the sector it is drawn beside, or otherwise the source's area, for a person to correct in Rockdev."""
     from .source_guides import _subject, _system_fact
     entities = db.execute('SELECT e.*,p.kind AS parent_kind,p.parent_key AS grandparent FROM entities e LEFT JOIN entities p ON p.key=e.parent_key WHERE e.version_id=%s',
                           (version['id'],)).fetchall()
-    orphans = [row for row in entities if row['kind'] in ('boulder', *FOLLOWS_PARENT) and (not row['parent_key'] or (row['kind'] == 'boulder' and row['parent_kind'] == 'boulder'))]
+    orphans = [row for row in entities if row['kind'] in ('boulder', 'place', *FOLLOWS_PARENT) and (not row['parent_key'] or (row['kind'] == 'boulder' and row['parent_kind'] == 'boulder'))]
     if not orphans:
         return []
     rows = db.execute("""SELECT DISTINCT ON(subject_key) subject_key,value#>'{normalized,geometry,coordinates}' AS coordinates,
