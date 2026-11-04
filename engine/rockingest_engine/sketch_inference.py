@@ -20,8 +20,8 @@ import urllib.request
 import jsonschema
 
 STAGE = 'sketch'
-UNIT_VERSION = 'sketch-v2'
-READING_VERSION = 2
+UNIT_VERSION = 'sketch-v3'
+READING_VERSION = 3
 AGREEMENT_METRES = 3000.0
 CONTEXT_CHARACTERS = 6000
 LOOKUP_AGENT = 'Topomare-Rockingest/1 (+https://topomare.de)'
