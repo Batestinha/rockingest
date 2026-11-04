@@ -391,6 +391,7 @@ def document_subject_order(subjects, entities, pages):
 
     normalized_pages = {}
     positions = {}
+    entries = {}
 
     def page_texts(page):
         if id(page) not in normalized_pages:
@@ -398,8 +399,21 @@ def document_subject_order(subjects, entities, pages):
                 [page['text'], *[layer['text'] for layer in (page.get('geometry') or {}).get('layers', [])]]]
         return normalized_pages[id(page)]
 
+    def descendants(subject, seen):
+        for child in children.get(subject['key'], []):
+            if child['key'] not in seen:
+                seen.add(child['key'])
+                yield child
+                yield from descendants(child, seen)
+
     def entry_pages(subject):
-        return {f['citation']['pageId'] for child in children.get(subject['key'], []) for f in child['facts']}
+        """Pages printing this place's entries. Marks on a map are visual citations, so
+        they only count for a place whose entries have no printed text anywhere."""
+        if subject['key'] not in entries:
+            cited = [f['citation'] for child in descendants(subject, {subject['key']}) for f in child['facts']]
+            printed = {c['pageId'] for c in cited if c.get('locator', {}).get('evidenceKind') != 'visual'}
+            entries[subject['key']] = printed or {c['pageId'] for c in cited}
+        return entries[subject['key']]
 
     def position(subject):
         if subject['key'] in positions:
@@ -435,7 +449,9 @@ def document_subject_order(subjects, entities, pages):
             if offsets:
                 text_positions.append((page.get('reviewOrder',page['number']), min(offsets), 0))
         # Never sort an unfound quote at -1, or use a UUID as reading order.
-        anchor = min(text_positions or visual_positions or [(float('inf'), 0, 0)])
+        # A quote the text layer cannot find still shows which page the entry is on.
+        located = [(page.get('reviewOrder', page['number']), float('inf'), 0) for page in map(pages.get, [c['pageId'] for c in citations]) if page]
+        anchor = min(text_positions or visual_positions or located or [(float('inf'), 0, 0)])
         label = subject.get('sourceLabel') or subject['name']
         natural = tuple((0, int(part)) if part.isdigit() else (1, normalize(part))
                         for part in re.split(r'(\d+)', label))

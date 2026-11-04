@@ -127,9 +127,17 @@ class PrintedOrder(unittest.TestCase):
     def test_boulders_follow_the_book_and_not_an_earlier_map(self):
         rows = [self.subject(name, name[-1], [self.fact('map', y), self.fact('book', y2)], 'sector')
                 for name, y, y2 in (('Boulder C', .1, .7), ('Boulder A', .9, .1), ('Boulder B', .5, .4))]
-        rows += [self.subject(f'{name} 1', '1', [self.fact('book')], name) for name in ('Boulder A', 'Boulder B', 'Boulder C')]
+        # Problems are numbered on the map too, which must not make it their printed page.
+        rows += [self.subject(f'{name} 1', '1', [self.fact('map', .3), self.fact('book')], name) for name in ('Boulder A', 'Boulder B', 'Boulder C')]
         rows.append(self.subject('sector', None, [self.fact('map', .05)]))
         self.assertEqual(self.order(*rows), ['sector', 'Boulder A', 'Boulder A 1', 'Boulder B', 'Boulder B 1', 'Boulder C', 'Boulder C 1'])
+
+    def test_a_sector_named_in_the_introduction_follows_its_own_entries(self):
+        rows = [self.subject('Late sector', None, [self.fact('map', .1), self.fact('next', .1)]),
+                self.subject('Early sector', None, [self.fact('book', .1)]),
+                self.subject('late boulder', 'A', [self.fact('next')], 'Late sector'),
+                self.subject('early boulder', 'A', [self.fact('book')], 'Early sector')]
+        self.assertEqual(self.order(*rows), ['Early sector', 'early boulder', 'Late sector', 'late boulder'])
 
     def test_labels_on_one_page_follow_their_printed_sequence(self):
         rows = [self.subject(f'p{label}', label, [self.fact('book', y)], None)
