@@ -5,19 +5,10 @@ from rockingest_engine import interpretation, source_guides as guides
 
 
 class GuideShape(unittest.TestCase):
-    def files(self):
-        return [name for _, files in guides.SINTRA[1] for name in files]
-
-    def test_every_part_appears_once_and_the_superseded_file_is_left_out(self):
-        files = self.files()
-        self.assertEqual(len(files), 16)
-        self.assertEqual(len(set(files)), 16)
-        self.assertFalse(any('Praia do Cavalo' in name for name in files))
-
-    def test_gigante_is_an_earlier_edition_under_tapada(self):
-        self.assertEqual(guides.EARLIER_EDITION, {'2. Gigante.pdf'})
-        tapada = dict(guides.SINTRA[1])['Tapada']
-        self.assertIn('2. Gigante.pdf', tapada)
+    def test_nothing_names_a_particular_book(self):
+        source = inspect.getsource(guides)
+        for printed in ('SINTRA', 'Sintra', 'Malveira', 'Tapada'):
+            self.assertNotIn(printed, source)
 
     def test_an_earlier_edition_cannot_speak_for_the_current_book(self):
         self.assertIn("other['edition'] == 'earlier' and part['edition'] == 'current'", inspect.getsource(guides.context))
@@ -43,6 +34,21 @@ class Context(unittest.TestCase):
 
 
 class Arrangement(unittest.TestCase):
+    def test_a_reread_cannot_lose_what_the_arrangement_said(self):
+        class Db:
+            def __init__(self):
+                self.calls = []
+
+            def execute(self, sql, params=()):
+                self.calls.append(sql)
+                return self
+
+            def fetchone(self):
+                return {'id': 'fact'}
+        db = Db()
+        self.assertEqual(guides._system_fact(db, {'id': 'v'}, {'key': 'k'}, 'name', 'x', {}, 'MEMBERS', 'area'), guides.stable_id('v', 'k', 'guide', 'name', 'area'))
+        self.assertIn('superseded=false', db.calls[-1])
+
     def test_only_sectors_without_a_parent_move(self):
         self.assertIn("parent_key IS NULL", inspect.getsource(guides.arrange))
 
