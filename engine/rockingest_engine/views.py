@@ -386,16 +386,34 @@ def page_interpretations(db, version_id):
 def document_subject_order(subjects, entities, pages):
     """Order the hierarchy by its printed entries, not by incidental map facts."""
     from .semantics import normalize
+    from itertools import groupby
     import re
 
     normalized_pages = {}
     positions = {}
+    entries = {}
 
     def page_texts(page):
         if id(page) not in normalized_pages:
             normalized_pages[id(page)] = [normalize(text) for text in
                 [page['text'], *[layer['text'] for layer in (page.get('geometry') or {}).get('layers', [])]]]
         return normalized_pages[id(page)]
+
+    def descendants(subject, seen):
+        for child in children.get(subject['key'], []):
+            if child['key'] not in seen:
+                seen.add(child['key'])
+                yield child
+                yield from descendants(child, seen)
+
+    def entry_pages(subject):
+        """Pages printing this place's entries. Marks on a map are visual citations, so
+        they only count for a place whose entries have no printed text anywhere."""
+        if subject['key'] not in entries:
+            cited = [f['citation'] for child in descendants(subject, {subject['key']}) for f in child['facts']]
+            printed = {c['pageId'] for c in cited if c.get('locator', {}).get('evidenceKind') != 'visual'}
+            entries[subject['key']] = printed or {c['pageId'] for c in cited}
+        return entries[subject['key']]
 
     def position(subject):
         if subject['key'] in positions:
@@ -410,6 +428,10 @@ def document_subject_order(subjects, entities, pages):
         edition_citations=[c for f in subject['facts'] for c in [f['citation'],*f.get('supportingCitations',[])]
                            if c['pageId'] in f.get('reviewPageIds',[])]
         if edition_citations:citations=edition_citations
+        # A boulder marked on an earlier overview map is printed where its problems are.
+        # Its place on the map says nothing about the order of the book.
+        printed = entry_pages(subject)
+        citations = [cite for cite in citations if cite['pageId'] in printed] or citations
         text_positions, visual_positions = [], []
         for cite in citations:
             page = pages.get(cite['pageId'])
@@ -427,7 +449,9 @@ def document_subject_order(subjects, entities, pages):
             if offsets:
                 text_positions.append((page.get('reviewOrder',page['number']), min(offsets), 0))
         # Never sort an unfound quote at -1, or use a UUID as reading order.
-        anchor = min(text_positions or visual_positions or [(float('inf'), 0, 0)])
+        # A quote the text layer cannot find still shows which page the entry is on.
+        located = [(page.get('reviewOrder', page['number']), float('inf'), 0) for page in map(pages.get, [c['pageId'] for c in citations]) if page]
+        anchor = min(text_positions or visual_positions or located or [(float('inf'), 0, 0)])
         label = subject.get('sourceLabel') or subject['name']
         natural = tuple((0, int(part)) if part.isdigit() else (1, normalize(part))
                         for part in re.split(r'(\d+)', label))
@@ -439,17 +463,27 @@ def document_subject_order(subjects, entities, pages):
         children.setdefault(subject.get('parentKey'), []).append(subject)
     ordered, visited = [], set()
 
+    def printed_sequence(family):
+        """Reading position, except that labelled entries on one page follow their printed
+        labels (A, B, C; 1, 2, 2', 3). OCR and layout decide nothing a label already says."""
+        result = []
+        for _, group in groupby(sorted(family, key=position), key=lambda subject: position(subject)[0]):
+            group = list(group)
+            if all(re.fullmatch(r"[^\W_]{1,3}'{0,2}", subject.get('sourceLabel') or '') for subject in group):
+                group.sort(key=lambda subject: position(subject)[3:])
+            result += group
+        return result
+
     def visit(subject):
         if subject['key'] in visited:
             return
         visited.add(subject['key'])
         ordered.append(subject)
-        for child in sorted(children.get(subject['key'], []), key=position):
+        for child in printed_sequence(children.get(subject['key'], [])):
             visit(child)
 
-    for subject in sorted(subjects.values(), key=position):
-        if subject.get('parentKey') not in subjects:
-            visit(subject)
+    for subject in printed_sequence([subject for subject in subjects.values() if subject.get('parentKey') not in subjects]):
+        visit(subject)
     for subject in sorted(subjects.values(), key=position):
         visit(subject)  # Preserve malformed historical rows without looping.
     return ordered
