@@ -1,7 +1,13 @@
 import {describe,it,expect} from 'vitest';
-import {subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,markedGeometry,pageInterpretationMessage,valueText,evidenceQuote} from './factReviewPresentation.js';
+import {printedOrder,subjectTitle,rowFields,rotatedBox,readableScale,mergedEvidenceBoxes,markedGeometry,pageInterpretationMessage,valueText,evidenceQuote} from './factReviewPresentation.js';
 import type {FactWorkspace,SourceFactSubject,ReviewFact} from '@topomare/rockingest-core';
 describe('review presentation',()=>{
+  it('lists a climb the way a guide prints it, wherever its facts came from',()=>{
+    const facts=['topo_line','hazard','description','quality','grade','name'].map(field=>({field}) as ReviewFact);
+    expect(printedOrder(facts).map(f=>f.field)).toEqual(['name','grade','quality','description','hazard','topo_line']);
+    const row={kind:'problem',facts:[...facts].map(f=>({...f,value:'x'}))} as unknown as SourceFactSubject;
+    expect(rowFields(row).primary.map(f=>f.field).slice(0,4)).toEqual(['name','grade','description','topo_line']);
+  });
   it('does not draw a loose region box around a text fact it already highlights',()=>{
     const box={type:'box',points:[{x:.26,y:.2},{x:.92,y:.24}]},line={type:'polyline',points:[{x:.3,y:.8},{x:.4,y:.2}]};
     const citation=(featureGeometry:unknown,pageId='p1')=>({pageId,locator:{evidenceKind:'visual',featureGeometry}});
