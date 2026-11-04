@@ -74,46 +74,6 @@ def anchored(control, page):
     return None
 
 
-def _solve(matrix, values):
-    """Gaussian elimination for the small normal equations of a landmark fit."""
-    rows = [list(row) + [value] for row, value in zip(matrix, values)]
-    size = len(rows)
-    for column in range(size):
-        pivot = max(range(column, size), key=lambda index: abs(rows[index][column]))
-        if abs(rows[pivot][column]) < 1e-9:
-            return None
-        rows[column], rows[pivot] = rows[pivot], rows[column]
-        for index in range(size):
-            if index != column:
-                factor = rows[index][column] / rows[column][column]
-                rows[index] = [a - factor * b for a, b in zip(rows[index], rows[column])]
-    return [rows[index][size] / rows[index][index] for index in range(size)]
-
-
-def landmark_fit(calibration):
-    """Fit an unscaled sketch to real landmarks, for guides that print no coordinates.
-
-    A sketch is not to scale, so the result is only as good as its stated uncertainty.
-    """
-    marks = calibration['landmarks']
-    if len(marks) < 3:
-        return None, 'needs_three_landmarks'
-    latitude = sum(m['latitude'] for m in marks) / len(marks)
-    longitude = sum(m['longitude'] for m in marks) / len(marks)
-    east_per_degree, north_per_degree = 111320 * math.cos(math.radians(latitude)), 110540
-    points = [(m['x'], m['y'], 1.0) for m in marks]
-    normal = [[sum(a[i] * a[j] for a in points) for j in range(3)] for i in range(3)]
-    east = _solve(normal, [sum(a[i] * (m['longitude'] - longitude) * east_per_degree for a, m in zip(points, marks)) for i in range(3)])
-    north = _solve(normal, [sum(a[i] * (m['latitude'] - latitude) * north_per_degree for a, m in zip(points, marks)) for i in range(3)])
-    if not east or not north:
-        return None, 'landmarks_in_one_line'
-    def locate(x, y):
-        return (longitude + (east[0] * x + east[1] * y + east[2]) / east_per_degree,
-                latitude + (north[0] * x + north[1] * y + north[2]) / north_per_degree)
-    return {'locate': locate, 'residual': 0.0, 'method': 'the guide sketch matched to OpenStreetMap landmarks',
-            'controls': len(marks), 'textAnchors': 0, 'uncertainty': float(calibration['uncertaintyMetres'])}, None
-
-
 def spread(longitude, latitude, index, spacing=30.0):
     """Separate points for boulders whose place within a sector the source does not fix."""
     radius, angle = spacing * math.sqrt(index), index * 2.39996
@@ -123,10 +83,15 @@ def spread(longitude, latitude, index, spacing=30.0):
 
 def fit(calibration, width, height, page=None):
     """Return a page-to-lon/lat function and its measured error, or (None, reason)."""
+    if calibration.get('sketchFit'):
+        from .sketch_inference import locator
+        found = calibration['sketchFit']
+        return {'locate': locator(found), 'residual': found['residual'], 'method': found['method'],
+                'controls': len(found['matched']), 'textAnchors': 0, 'uncertainty': found['uncertainty']}, None
+    if calibration.get('unplacedReason'):
+        return None, calibration['unplacedReason']
     if not calibration.get('isMap'):
         return None, 'not_a_map'
-    if calibration.get('landmarks'):
-        return landmark_fit(calibration)
     from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
     controls = []
     anchors = 0
@@ -243,6 +208,9 @@ def gridded(blob):
 
 
 def perform(unit, settings):
+    if unit['input'].get('stage') == 'sketch':
+        from .sketch_inference import perform as infer
+        return infer(unit, settings)
     from . import provider
     from .db import connect
     with connect() as db:
@@ -325,9 +293,9 @@ def located_markers(db, version):
 
 
 def located_sectors(db, version):
-    """Each sector marked on a sketch fitted to landmarks."""
+    """Each sector marked on a sketch placed by inference."""
     for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
-        WHERE c.version_id=%s AND c.status='fitted' AND c.calibration ? 'landmarks' ''', (version['id'],)).fetchall():
+        WHERE c.version_id=%s AND c.status='fitted' AND c.calibration ? 'sketchFit' ''', (version['id'],)).fetchall():
         located, _ = fit(row['calibration'], row['width'], row['height'], row)
         if not located:
             continue
@@ -382,7 +350,115 @@ def derive(db, version):
             citation = db.execute('''SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
                 ORDER BY field='name' DESC LIMIT 1''', (version['id'], parent)).fetchone() or first[3]
             created.append(_store(db, version, parent, value, source, citation, first[4]['work_id'], level))
+    if not open_placement_work(db, version['id']):
+        created += fill_unplaced(db, version, placed)
     return created
+
+
+# A climb appears at its boulder, so it only needs its own position when it has no parent to appear at.
+FOLLOWS_PARENT = ('problem', 'route', 'pitch')
+
+
+def known_positions(db, version_id):
+    """Every subject already placed in this source, with how exact that is."""
+    return {row['subject_key']: (*row['value']['normalized']['geometry']['coordinates'],
+                                 (row['value'].get('positionalUncertainty') or {}).get('horizontalMetres') or 500.0)
+            for row in db.execute("""SELECT subject_key,value FROM facts WHERE version_id=%s AND field='spatial_observation'
+                AND NOT superseded AND NOT removed AND value#>>'{normalized,geometry,type}'='Point' ORDER BY created_at""", (version_id,)).fetchall()}
+
+
+def source_anchor(db, version, known):
+    """Where this source is, however roughly, for a subject nothing else can place."""
+    if known:
+        points = list(known.values())
+        lon, lat = sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
+        reach = max(math.hypot((p[0] - lon) * 111320 * math.cos(math.radians(lat)), (p[1] - lat) * 110540) for p in points)
+        return lon, lat, max(reach, 500.0), 'the other places this source locates'
+    row = db.execute("""SELECT calibration->'localityPlace' AS place FROM source_map_calibrations WHERE version_id=%s
+        AND calibration ? 'localityPlace' ORDER BY created_at DESC LIMIT 1""", (version['id'],)).fetchone()
+    if row:
+        place = row['place']
+        return place['longitude'], place['latitude'], place['uncertainty'], 'the place the source names, ' + place['name']
+    return None
+
+
+def unplaced_subjects(db, version_id, known):
+    """Approved subjects that would otherwise be on the list and not on the map."""
+    rows = db.execute("""SELECT DISTINCT e.key,e.kind,e.parent_key FROM facts f JOIN entities e ON e.key=f.subject_key
+        JOIN decisions d ON d.fact_id=f.id AND d.decision='approved' WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed
+        ORDER BY e.key""", (version_id,)).fetchall()
+    approved = {row['key']: row for row in rows}
+    def appears_at(key):
+        seen = set()
+        while key in approved and key not in seen:
+            if key in known:
+                return known[key]
+            seen.add(key)
+            key = approved[key]['parent_key']
+        return None
+    out = []
+    for row in rows:
+        if row['key'] in known:
+            continue
+        parent = appears_at(row['parent_key']) if row['parent_key'] else None
+        if row['kind'] in FOLLOWS_PARENT and row['parent_key'] in approved:
+            continue
+        out.append((row, parent))
+    return out
+
+
+def fill_unplaced(db, version, placed):
+    """Nothing stays off the map. A rough position says how rough it is, and a person can correct it in Rockdev."""
+    known = known_positions(db, version['id'])
+    subjects = unplaced_subjects(db, version['id'], known)
+    if not subjects:
+        return []
+    anchor = source_anchor(db, version, known)
+    created = []
+    for index, (row, parent) in enumerate(subjects):
+        if parent:
+            lon, lat, uncertainty = parent
+            method = 'its parent place; its own place within it is not known'
+        elif anchor:
+            lon, lat, uncertainty, method = anchor
+            method = method + '; its own place is not known'
+        else:
+            continue
+        citation = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
+            ORDER BY field='name' DESC LIMIT 1""", (version['id'], row['key'])).fetchone()
+        x, y = spread(lon, lat, index)
+        created.append(_store(db, version, row['key'], observation('', '', None, x, y, float(uncertainty), method),
+                              str(version['source_id']), citation, citation['unit_id'], 'inferred'))
+    return created
+
+
+def open_placement_work(db, version_id):
+    return bool(db.execute("""SELECT 1 FROM units WHERE version_id=%s AND kind='map_calibration' AND receipt IS NULL LIMIT 1""", (version_id,)).fetchone())
+
+
+def sketch_pages(db, version_id):
+    """Map pages whose markers have no position because the page prints no usable coordinates."""
+    from .sketch_inference import UNIT_VERSION
+    return db.execute("""SELECT DISTINCT f.page_id FROM facts f LEFT JOIN source_map_calibrations c ON c.page_id=f.page_id
+        WHERE f.version_id=%(version)s AND f.field='map_position' AND f.subject_kind IN ('boulder','sector') AND NOT f.superseded AND NOT f.removed
+        AND (c.page_id IS NULL AND f.subject_kind='sector' OR c.status='unusable' AND c.detail->>'reason'<>'not_a_map' OR c.calibration ? 'landmarks')
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration' AND u.receipt IS NULL AND u.input->>'pageId'=f.page_id::text)
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.input_key=%(version_key)s||':'||f.page_id::text)
+        AND NOT EXISTS(SELECT 1 FROM facts placed WHERE placed.version_id=f.version_id AND placed.subject_key=f.subject_key AND placed.field='spatial_observation'
+            AND NOT placed.superseded AND NOT placed.removed AND placed.value#>>'{normalized,geometry,type}'='Point')""",
+        {'version': version_id, 'version_key': UNIT_VERSION}).fetchall()
+
+
+def locality_page(db, version):
+    """A page for working out where a source is, when subjects need it and nothing says yet."""
+    from .sketch_inference import UNIT_VERSION
+    known = known_positions(db, version['id'])
+    if known or not unplaced_subjects(db, version['id'], known) or source_anchor(db, version, known):
+        return None
+    if db.execute("""SELECT 1 FROM units WHERE version_id=%s AND kind='map_calibration' AND (input_key LIKE %s OR receipt IS NULL) LIMIT 1""",
+                  (version['id'], UNIT_VERSION + ':%')).fetchone():
+        return None
+    return db.execute('SELECT id AS page_id FROM pages WHERE version_id=%s ORDER BY number LIMIT 1', (version['id'],)).fetchone()
 
 
 def pending_system_facts(db, version_id):
@@ -450,6 +526,18 @@ def schedule(db):
             workflow = f'map-calibration:{unit}:0'
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
             enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings
+        extra = [] if paused else sketch_pages(db, version['id'])
+        if not paused and not extra:
+            single = locality_page(db, version)
+            extra = [single] if single else []
+        for page in extra:
+            unit = add_unit(db, version['id'], 'map_calibration', UNIT_VERSION + ':' + str(page['page_id']),
+                            {'pageId': str(page['page_id']), 'stage': STAGE})
+            workflow = f'map-calibration:{unit}:0'
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        refit_from_siblings(db, version)
         # A failed attempt returns here after its delay: the source scheduler has no turn for this work.
         for unit in [] if paused else db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
             AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''', (version['id'],)).fetchall():
