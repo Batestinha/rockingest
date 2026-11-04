@@ -1434,6 +1434,20 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(progress['facts']['pagesWithReady'], 1, 'facts on a component belong to its review page')
             self.assertEqual(views.source_row(db, source, {**version, 'sha256': None},
                 review_page_progress=True)['progress']['facts']['pagesWithReady'], 0)
+            decide = lambda note, at: db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note,created_at)
+                SELECT %s,%s,id,%s,'approved',fact_sha256,evidence_sha256,value,%s,%s::timestamptz FROM facts WHERE id=%s''', (uid(), uid(), uid(), note, at, fact['id']))
+            db.execute('UPDATE facts SET superseded=true WHERE version_id=%s AND id<>%s', (version['id'], fact['id']))
+            human = lambda: views.source_row(db, source, version, reviewed_pages=True, human_review=True)['progress']['facts']
+            self.assertEqual((human()['pagesReviewable'], human()['pagesReviewed'], human()['pagesAutomatic']), (1, 0, 0), 'still to review')
+            decide('Automatic: clean fact from a reliable source', '2030-01-01')
+            facts = human()
+            self.assertEqual((facts['pagesReviewable'], facts['pagesReviewed'], facts['pagesAutomatic'], facts['reviewedByPerson']), (0, 0, 1, 0),
+                             'an automatic approval is nobody having reviewed the page')
+            self.assertEqual(views.source_row(db, source, version, reviewed_pages=True)['progress']['facts']['pagesReviewed'], 1, 'old clients keep the old projection')
+            self.assertNotIn('pagesAutomatic', views.source_row(db, source, version, reviewed_pages=True)['progress']['facts'], 'old strict clients keep the old projection')
+            decide('', '2030-01-02')
+            facts = human()
+            self.assertEqual((facts['pagesReviewable'], facts['pagesReviewed'], facts['pagesAutomatic'], facts['reviewedByPerson']), (1, 1, 0, 1))
             db.execute('UPDATE facts SET ready=false WHERE version_id=%s', (version['id'],))
             self.assertEqual(views.source_row(db, source, version, review_page_progress=True)['progress']['facts']['pagesWithReady'], 0)
             db.execute('UPDATE facts SET ready=true WHERE version_id=%s', (version['id'],))

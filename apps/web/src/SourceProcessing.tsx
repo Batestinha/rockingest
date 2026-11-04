@@ -184,7 +184,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         {t(issue.stage)}: {t(issue.message)}{issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</Text>)}
     </>},{key:'timing',label:t('Historical timing and page-count details'),children:<>
       <Paragraph>{t('Pages fully processed have completed all automated checks. Individual facts may become available earlier.')}</Paragraph>
-      <Paragraph>{t('{0} pages fully processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewed)}</Paragraph>
+      <Paragraph>{t('{0} pages fully processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewedByPerson??p.facts.reviewed)}</Paragraph>
       {interpretation?<>
         <Paragraph>{t('Source sections and original images are interpreted together. Review pages show the resulting evidence; page layout does not create extra interpretation work.')}</Paragraph>
         <Paragraph>{t('{0} / {1} interpretations passed their first independent review',interpretation.firstPass.accepted,interpretation.firstPass.total)}</Paragraph>

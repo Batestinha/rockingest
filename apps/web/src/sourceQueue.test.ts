@@ -40,7 +40,8 @@ describe('source queue placement',()=>{
     expect(placed(true,0,0,99)).toBe('reviewed');
   });
   it('counts reviewed pages only among pages with facts',()=>{
-    expect(reviewedPages({facts:{pagesReviewable:20,pagesReviewed:5}} as unknown as SourceProgress)).toEqual({completed:5,total:20,percent:25});
+    expect(reviewedPages({facts:{pagesReviewable:20,pagesReviewed:5}} as unknown as SourceProgress)).toEqual({completed:5,total:20,automatic:0,percent:25});
+    expect(reviewedPages({facts:{pagesReviewable:11,pagesReviewed:0,pagesAutomatic:15}} as unknown as SourceProgress)).toEqual({completed:0,total:11,automatic:15,percent:0});
     expect(reviewedPages({facts:{}} as unknown as SourceProgress).total).toBe(0);
   });
   it('lists processing sources oldest first, unknown dates last',()=>{

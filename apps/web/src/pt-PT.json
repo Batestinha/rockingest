@@ -1089,6 +1089,9 @@
   "Capture, extraction, verification or recovery is underway. Facts already extracted can be reviewed.": "Captura, extração, verificação ou recuperação em curso. Os factos já extraídos podem ser revistos.",
   "{0} / {1} pages reviewed": "{0} / {1} páginas revistas",
   "{0} of {1} pages reviewed": "{0} de {1} páginas revistas",
+  "All facts decided": "Todos os factos decididos",
+  "1 page approved automatically": "1 página aprovada automaticamente",
+  "{0} pages approved automatically": "{0} páginas aprovadas automaticamente",
   "{0} / {1} pages processed": "{0} / {1} páginas processadas",
   "Update Rockingest": "Atualizar o Rockingest",
   "An update is ready for this page. Finish any edits you have open, then update. Unfinished uploads can be resumed afterwards.": "Há uma atualização pronta para esta página. Termine as edições em curso e depois atualize. Os carregamentos por terminar podem ser retomados depois."

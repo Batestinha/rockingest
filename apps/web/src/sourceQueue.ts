@@ -9,11 +9,11 @@ export function queuePages(progress:SourceProgress){
   return {completed,total,percent:total?Math.floor(completed/total*100):0};
 }
 
-/** Pages whose every fact has a decision, out of the pages that have facts. */
+/** Pages a person finished, out of those a person decided on or still has to. Automatic approvals count for neither. */
 export function reviewedPages(progress:SourceProgress){
   const total=progress.facts.pagesReviewable??0;
   const completed=Math.min(total,progress.facts.pagesReviewed??0);
-  return {completed,total,percent:total?Math.floor(completed/total*100):0};
+  return {completed,total,automatic:progress.facts.pagesAutomatic??0,percent:total?Math.floor(completed/total*100):0};
 }
 
 /** A source moves to Reviewed only once processing is finished and every one of its facts has a decision. */

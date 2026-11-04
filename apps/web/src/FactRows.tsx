@@ -2,7 +2,7 @@ import {Button,Checkbox,Tag,Typography} from 'antd';
 import {ChevronDown,ChevronUp} from 'lucide-react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
 import {memo,useMemo,useRef,useState} from 'react';
-import {fieldLabel,factFieldLabel,isBookkeeping,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
+import {fieldLabel,factFieldLabel,isBookkeeping,printedOrder,rowFields,subjectTitle,valueText,narrativeField} from './factReviewPresentation.js';
 import {t} from './i18n.js';
 import {rowIdentity,secondaryFacts} from './reviewCounts.js';
 import {isSpatial,SpatialFact} from './SpatialFact.js';
@@ -111,7 +111,7 @@ const RowTree=memo(function RowTree(props:TreeProps){
         <span className="row-review-count">{!subject.facts.length?t('Context only'):onApprovePlace&&canSubmit&&approvable?null:pending?t(pending===1?'1 to review':'{0} to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('All decided')}</span>
       </div>
       <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}</div>
-      <div className="adaptive-fields">{[...(identity&&open?[identity]:[]),...fields.primary.filter(f=>f!==identity),...(open?secondary:[])].map(fact=>renderFact(subject,fact))}</div>
+      <div className="adaptive-fields">{printedOrder([...(identity&&open?[identity]:[]),...fields.primary.filter(f=>f!==identity),...(open?secondary:[])]).map(fact=>renderFact(subject,fact))}</div>
       {secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
         {open?t('Fewer details'):t(secondary.length===1?'1 more detail':'{0} more details',secondary.length)}</Button>:null}
       {children.length?<div className="adaptive-fact-children" role="list" aria-label={t('Entries in {0}',title)}>

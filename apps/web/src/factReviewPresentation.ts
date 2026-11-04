@@ -43,11 +43,17 @@ export const narrativeField=(field:string)=>['text','description','access','haza
 // the place's approval and stay out of the way, unless a check found something about them.
 const BOOKKEEPING=new Set(['subject_relation','parent','source_label','map_position','topo_feature']);
 export const isBookkeeping=(fact:ReviewFact)=>BOOKKEEPING.has(fact.field)&&!fact.uncertain&&!fact.verificationNote&&!fact.removed&&!Object.hasOwn(fact,'previousValue');
+// The order a guidebook prints an entry in: what it is, how hard, what it is like, then what to know.
+const PRINTED_ORDER=['name','source_name','source_nome','heading','label','grade','source_grade','quality','source_stars','climbing_discipline','status',
+  'description','text','access','hazard','protection','history'];
+const AFTER_PRINTED=PRINTED_ORDER.length,LAST=new Set(['first_ascent','opened_by','opened_at','spatial_observation','topo_line','topo_reference','climb_reference']);
+const printedRank=(fact:ReviewFact)=>{const rank=PRINTED_ORDER.indexOf(fact.field);return rank>=0?rank:LAST.has(fact.field)?AFTER_PRINTED+1:AFTER_PRINTED;};
+/** Stable, so facts of equal rank keep the order they arrived in. */
+export const printedOrder=(facts:ReviewFact[])=>[...facts].sort((a,b)=>printedRank(a)-printedRank(b));
 export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secondary:ReviewFact[];bookkeeping:ReviewFact[]} {
   const prominent=(fact:ReviewFact)=>primary.has(fact.field)||Boolean(fact.uncertain)||areaKinds.has(subject.kind)&&!identity.has(fact.field);
-  const priority=(fact:ReviewFact)=>fact.field==='name'?0:fact.field==='access'?1:fact.field==='hazard'?2:fact.field==='history'?3:fact.field==='climb_reference'?6:4;
   const bookkeeping=subject.facts.filter(isBookkeeping),shown=subject.facts.filter(fact=>!isBookkeeping(fact));
-  const main=shown.filter(prominent).sort((a,b)=>priority(a)-priority(b));
+  const main=printedOrder(shown.filter(prominent));
   return {primary:main.length?main:shown.slice(0,3),secondary:main.length?shown.filter(f=>!prominent(f)):shown.slice(3),bookkeeping};
 }
 export type QuarterTurn=0|90|180|270;
