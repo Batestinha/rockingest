@@ -536,6 +536,30 @@ def adopt_into_sectors(db, version):
     return moved
 
 
+def state_current_parents(db, version):
+    """A boulder's latest stated parent is what the catalogue shows, so it must be the sector it is in.
+
+    An earlier reading can have stated the area after the sector, which left the apps disagreeing.
+    """
+    from .source_guides import _subject, _system_fact
+    rows = db.execute("""SELECT DISTINCT ON(e.key) e.*,b.source_subject_id::text AS parent_subject,f.value->>'targetSourceSubjectId' AS stated
+        FROM entities e JOIN entities p ON p.key=e.parent_key AND p.kind='sector' JOIN source_entity_bindings b ON b.entity_key=p.key
+        JOIN source_entity_bindings own ON own.entity_key=e.key
+        JOIN facts f ON f.subject_key=e.key AND f.field='subject_relation' AND NOT f.superseded AND NOT f.removed AND f.value->>'relation'='parent'
+        WHERE e.version_id=%s AND e.kind='boulder' ORDER BY e.key,f.created_at DESC,f.id DESC""", (version['id'],)).fetchall()
+    moved = []
+    for row in rows:
+        if row['stated'] == row['parent_subject']:
+            continue
+        template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
+            ORDER BY field='subject_relation' DESC LIMIT 1""", (version['id'], row['key'])).fetchone()
+        relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': row['parent_subject']}
+        stated = _system_fact(db, version, row, 'subject_relation', relation, template, 'MEMBERS', 'current:' + row['parent_subject'])
+        if stated:
+            moved.append(stated)
+    return moved
+
+
 def adopt_orphans(db, version):
     """Nothing in a source sits outside its tree: a boulder or climb no page ties to anything joins
     the sector it is drawn beside, or otherwise the source's area, for a person to correct in Rockdev."""
@@ -713,6 +737,7 @@ def schedule(db):
         stored = derive(db, version)
         adopt_orphans(db, version)
         adopt_into_sectors(db, version)
+        state_current_parents(db, version)
         withdraw_empty_sectors(db, version)
         replaced = retract_replaced(db, version, stored)
         facts = pending_system_facts(db, version['id'])

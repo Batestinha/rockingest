@@ -181,6 +181,21 @@ class Belonging(unittest.TestCase):
             self.assertEqual(relation['targetSourceSubjectId'], str(sector))
             db.rollback()
 
+    def test_a_boulders_latest_stated_parent_is_its_sector(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            area = self.entity(db, base, source, 'an-area', 'area')
+            sector = self.entity(db, base, source, 'a-sector', 'sector', 'an-area')
+            self.entity(db, base, source, 'rock', 'boulder', 'a-sector')
+            relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1}
+            self.fact(db, base, source, 'rock', 'boulder', 'subject_relation', {**relation, 'targetSourceSubjectId': str(area)})
+            version = {'id': base['version_id'], 'source_id': source['id']}
+            self.assertEqual(len(place_positions.state_current_parents(db, version)), 1)
+            self.assertEqual(place_positions.state_current_parents(db, version), [])
+            latest = db.execute("SELECT value FROM facts WHERE subject_key='rock' AND field='subject_relation' ORDER BY created_at DESC,recipe='source-guide-v1' DESC LIMIT 1").fetchone()['value']
+            self.assertEqual(latest['targetSourceSubjectId'], str(sector))
+            db.rollback()
+
     def test_nothing_stays_outside_the_tree(self):
         source, base = self.ready_fact()
         with connect() as db:
