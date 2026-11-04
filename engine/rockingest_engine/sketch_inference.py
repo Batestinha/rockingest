@@ -20,8 +20,11 @@ import urllib.request
 import jsonschema
 
 STAGE = 'sketch'
-UNIT_VERSION = 'sketch-v3'
-READING_VERSION = 3
+UNIT_VERSION = 'sketch-v4'
+READING_VERSION = 4
+# Rough guesses must not anchor anything, or one wrong match spreads through a guide.
+TRUSTED_UNCERTAINTY_METRES = 300.0
+GUIDE_AREA_REACH_METRES = 3000.0
 AGREEMENT_METRES = 3000.0
 CONTEXT_CHARACTERS = 6000
 LOOKUP_AGENT = 'Topomare-Rockingest/1 (+https://topomare.de)'
@@ -175,15 +178,35 @@ def _name(text):
     return ' '.join(re.sub(r'[^a-z0-9]+', ' ', plain).split())
 
 
+def _guide_positions(db, version_id):
+    """Places this source or another part of its guide has located exactly."""
+    return db.execute("""SELECT f.subject_name,f.value->'normalized'->'geometry' AS geometry,v.id=%(version)s AS own
+        FROM versions own JOIN versions v ON v.current AND (v.id=own.id OR v.source_id IN (
+            SELECT other.source_id FROM source_guide_parts mine JOIN source_guide_parts other ON other.guide_id=mine.guide_id WHERE mine.source_id=own.source_id))
+        JOIN facts f ON f.version_id=v.id WHERE own.id=%(version)s AND f.field='spatial_observation' AND NOT f.superseded AND NOT f.removed
+        AND f.subject_kind IN ('sector','area','place') AND f.value#>>'{normalized,geometry,type}'='Point'
+        AND coalesce((f.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0)<=%(trusted)s""",
+        {'version': version_id, 'trusted': TRUSTED_UNCERTAINTY_METRES}).fetchall()
+
+
 def sibling_positions(db, version_id):
-    """Places other parts of the same guide have already located, by name."""
-    rows = db.execute("""SELECT f.subject_name,f.value->'normalized'->'geometry' AS geometry
-        FROM source_guide_parts mine JOIN source_guide_parts other ON other.guide_id=mine.guide_id AND other.source_id<>mine.source_id
-        JOIN versions own ON own.source_id=mine.source_id AND own.id=%s
-        JOIN versions v ON v.source_id=other.source_id AND v.current
-        JOIN facts f ON f.version_id=v.id WHERE f.field='spatial_observation' AND NOT f.superseded AND NOT f.removed
-        AND f.subject_kind IN ('sector','area','place') AND f.value#>>'{normalized,geometry,type}'='Point'""", (version_id,)).fetchall()
-    return {_name(row['subject_name']): row['geometry']['coordinates'] for row in rows if row['subject_name']}
+    """Places other parts of the same guide have located exactly, by name."""
+    return {_name(row['subject_name']): row['geometry']['coordinates'] for row in _guide_positions(db, version_id)
+            if row['subject_name'] and not row['own']}
+
+
+def guide_anchor(rows, names):
+    """A place the guide itself has located, which beats any search for a name it may share."""
+    positions = {}
+    for row in rows:
+        if row['subject_name']:
+            positions.setdefault(_name(row['subject_name']), []).append(row['geometry']['coordinates'])
+    for name in names:
+        points = positions.get(_name((name or '').split(',')[0]))
+        if points:
+            return {'name': name.split(',')[0].strip(), 'longitude': sum(p[0] for p in points) / len(points),
+                    'latitude': sum(p[1] for p in points) / len(points), 'uncertainty': GUIDE_AREA_REACH_METRES}
+    return None
 
 
 def _simplify(line, most=60):
@@ -477,6 +500,7 @@ def perform(unit, settings):
         page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
         prose = source_prose(db, unit['version_id'], page['id'])
         siblings = sibling_positions(db, unit['version_id'])
+        guide_rows = _guide_positions(db, unit['version_id'])
         names = db.execute("""SELECT s.display_name,p.area_name FROM versions v JOIN sources s ON s.id=v.source_id
             LEFT JOIN source_guide_parts p ON p.source_id=s.id WHERE v.id=%s""", (unit['version_id'],)).fetchone()
     images = [gridded(page['image_blob'])] if page['image_blob'] else None
@@ -485,7 +509,7 @@ def perform(unit, settings):
     reading = result['output']
     jsonschema.validate(reading, SCHEMA)
     try:
-        locality = first_place(reading['places'])
+        locality = guide_anchor(guide_rows, [names['area_name'], *reading['places']]) or first_place(reading['places'])
         fallback = None if locality else fallback_place(siblings, names['display_name'], names['area_name'])
         features = _features(reading, locality or fallback, siblings)
         anchor = locality or fallback

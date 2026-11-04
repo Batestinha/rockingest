@@ -6,6 +6,7 @@ correct them in Rockdev. Calculated positions are delivered without a review
 decision, on the user's instruction (2026-11-03), once their subject has an
 approved fact.
 """
+import hashlib
 import math
 import re
 
@@ -370,14 +371,17 @@ def derive(db, version):
 
 # A climb appears at its boulder, so it only needs its own position when it has no parent to appear at.
 FOLLOWS_PARENT = ('problem', 'route', 'pitch')
+FILLED_IN = 'its own place'
 
 
 def known_positions(db, version_id):
     """Every subject already placed in this source, with how exact that is."""
+    # A position filled in from a parent is worked out again, so it follows a better parent.
     return {row['subject_key']: (*row['value']['normalized']['geometry']['coordinates'],
                                  (row['value'].get('positionalUncertainty') or {}).get('horizontalMetres') or 500.0)
             for row in db.execute("""SELECT subject_key,value FROM facts WHERE version_id=%s AND field='spatial_observation'
-                AND NOT superseded AND NOT removed AND value#>>'{normalized,geometry,type}'='Point' ORDER BY created_at""", (version_id,)).fetchall()}
+                AND NOT superseded AND NOT removed AND value#>>'{normalized,geometry,type}'='Point'
+                AND coalesce(value#>>'{normalization,operation}','') NOT LIKE %s ORDER BY created_at""", (version_id, '%' + FILLED_IN + '%')).fetchall()}
 
 
 def source_anchor(db, version, known):
@@ -428,18 +432,19 @@ def fill_unplaced(db, version, placed):
         return []
     anchor = source_anchor(db, version, known)
     created = []
-    for index, (row, parent) in enumerate(subjects):
+    for row, parent in subjects:
         if parent:
             lon, lat, uncertainty = parent
-            method = 'its parent place; its own place within it is not known'
+            method = 'its parent place; ' + FILLED_IN + ' within it is not known'
         elif anchor:
             lon, lat, uncertainty, method = anchor
-            method = method + '; its own place is not known'
+            method = method + '; ' + FILLED_IN + ' is not known'
         else:
             continue
         citation = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
             ORDER BY field='name' DESC LIMIT 1""", (version['id'], row['key'])).fetchone()
-        x, y = spread(lon, lat, index)
+        # Fixed per subject, so another subject appearing does not move this one.
+        x, y = spread(lon, lat, int(hashlib.sha256(str(row['key']).encode()).hexdigest()[:6], 16) % 400)
         created.append(_store(db, version, row['key'], observation('', '', None, x, y, float(uncertainty), method),
                               str(version['source_id']), citation, citation['unit_id'], 'inferred'))
     return created

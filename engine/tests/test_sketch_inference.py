@@ -101,6 +101,31 @@ class NamesakesInOtherTowns(unittest.TestCase):
             self.assertEqual(sketch._features(read, {'longitude': 0, 'latitude': 0, 'uncertainty': 1}, {})[0]['lines'], [])
 
 
+class TheGuideBeatsANameSearch(unittest.TestCase):
+    rows = [{'subject_name': 'Test Area', 'geometry': {'coordinates': [-9.0, 40.0]}, 'own': False},
+            {'subject_name': 'TEST AREA', 'geometry': {'coordinates': [-9.002, 40.002]}, 'own': True}]
+
+    def test_a_place_the_guide_located_is_used(self):
+        found = sketch.guide_anchor(self.rows, [None, 'Test Area, Some Town, Some Country'])
+        self.assertEqual((found['name'], found['uncertainty']), ('Test Area', sketch.GUIDE_AREA_REACH_METRES))
+        self.assertAlmostEqual(found['longitude'], -9.001)
+
+    def test_a_place_the_guide_does_not_know_falls_through_to_the_map(self):
+        self.assertIsNone(sketch.guide_anchor(self.rows, ['Elsewhere, Some Country']))
+
+    def test_rough_guesses_are_not_trusted_as_anchors(self):
+        seen = {}
+        class Result:
+            def fetchall(self): return []
+        class Db:
+            def execute(self, sql, values):
+                seen.update(values)
+                return Result()
+        sketch._guide_positions(Db(), 'v')
+        self.assertEqual(seen['trusted'], sketch.TRUSTED_UNCERTAINTY_METRES)
+        self.assertLess(sketch.TRUSTED_UNCERTAINTY_METRES, 1000)
+
+
 class AlwaysSomewhere(unittest.TestCase):
     place = {'name': 'Test Town', 'longitude': ORIGIN[0], 'latitude': ORIGIN[1], 'uncertainty': 2500.0}
     fallback = {'name': 'Fallback', 'longitude': -7.0, 'latitude': 38.0, 'uncertainty': 9000.0}
