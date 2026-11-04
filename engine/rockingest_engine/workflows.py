@@ -1033,6 +1033,8 @@ def maintain_once():
             schedule_place_positions(db)
             from .auto_publish import maintain as auto_publish
             auto_publish(db)
+            from .book_reading import maintain as read_books
+            read_books(db)
             from .source_guides import maintain as arrange_guides
             arrange_guides(db)
             from .source_topos import maintain as scan_source_topos

@@ -209,6 +209,9 @@ def gridded(blob):
 
 
 def perform(unit, settings):
+    if unit['input'].get('stage') == 'book':
+        from .book_reading import perform as read_book
+        return read_book(unit, settings)
     if unit['input'].get('stage') == 'sketch':
         from .sketch_inference import perform as infer
         return infer(unit, settings)
@@ -223,6 +226,9 @@ def perform(unit, settings):
 
 
 def commit(db, unit, result):
+    if unit['input'].get('stage') == 'book':
+        from .book_reading import commit as commit_book
+        return commit_book(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     located, reason = fit(result['calibration'], page['width'], page['height'], page)
     db.execute('''INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail)

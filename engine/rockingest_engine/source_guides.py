@@ -7,7 +7,6 @@ and the area a file sits under comes from how the guide is arranged.
 """
 import copy
 import json
-import sys
 
 from psycopg.types.json import Jsonb
 
@@ -19,41 +18,24 @@ CONTEXT_FIELDS = ('access', 'approach', 'parking', 'description', 'rock_type', '
 CONTEXT_BUDGET = 12000
 REASON = 'Area from how the guide is arranged'
 
-# Areas in the guide's order, each with its files in order. "2. Gigante.pdf" comes
-# from an earlier edition: the current book omits Gigante. "Praia do Cavalo" is not
-# a part, because Cabo da Roca's version is more recent.
-SINTRA = ('Sintra Boulder Guide', [
-    ('Malveira', ['1. Obélix, Satã-Satã, Peter Pan.pdf', '2. Campo Base S, Campo Base N, Katana Wall.pdf', '3. Dinossauros, Monte da Cruz.pdf', '4. Vivendas.pdf']),
-    ('Pedra Amarela', ['Pedra Amarela.pdf']),
-    ('Peninha', ['Peninha.pdf']),
-    ('Capuchos', ['Capuchos.pdf']),
-    ('Monte Rodel', ['Monte Rodel.pdf']),
-    ('Vale das Acácias', ['Vale das Acácias.pdf']),
-    ('Altos Picos', ['Altos Picos.pdf']),
-    ('Albarrasintra', ['1. Mito & Meca.pdf', '2. Blairwitch Woods; Cavaleiro Monge, Pedra Branca.pdf']),
-    ('São Pedro', ['São Pedro.pdf']),
-    ('Tapada', ['1. FHM & Grande Canhão, Éden, Canal & Arca.pdf', '2. Gigante.pdf', '3. Purgatório & Encosta, Paises Baixos, Prison, Fortaleza & Encosta.pdf']),
-])
-EARLIER_EDITION = {'2. Gigante.pdf'}
 
 
-def seed(db, guide=SINTRA):
-    name, areas = guide
+def arrange_book(db, name, parts):
+    """Record what a reading found: parts in order, as (source id, area name). What is already arranged stays."""
     guide_id = stable_id('source-guide', name)
     db.execute('INSERT INTO source_guides(id,name) VALUES(%s,%s) ON CONFLICT DO NOTHING', (guide_id, name))
-    ordinal, missing = 0, []
-    for area, files in areas:
-        for filename in files:
-            ordinal += 1
-            source = db.execute("SELECT id FROM sources WHERE display_name=%s AND kind='file' AND retired_at IS NULL", (filename,)).fetchone()
-            if not source:
-                missing.append(filename)
-                continue
-            db.execute('''INSERT INTO source_guide_parts(source_id,guide_id,ordinal,area_name,edition) VALUES(%s,%s,%s,%s,%s)
-                ON CONFLICT (source_id) DO UPDATE SET guide_id=excluded.guide_id,ordinal=excluded.ordinal,area_name=excluded.area_name,edition=excluded.edition''',
-                       (source['id'], guide_id, ordinal, area, 'earlier' if filename in EARLIER_EDITION else 'current'))
-    audit(db, None, 'source.guide_arranged', None, {'guide': name, 'parts': ordinal - len(missing), 'missing': missing})
-    return {'guide': name, 'parts': ordinal - len(missing), 'missing': missing}
+    guide_id = db.execute('SELECT id FROM source_guides WHERE name=%s', (name,)).fetchone()['id']
+    ordinal = db.execute('SELECT coalesce(max(ordinal),0) AS n FROM source_guide_parts WHERE guide_id=%s', (guide_id,)).fetchone()['n']
+    added = 0
+    for source_id, area in parts:
+        if db.execute('SELECT 1 FROM source_guide_parts WHERE source_id=%s', (source_id,)).fetchone():
+            continue
+        ordinal += 1
+        added += 1
+        db.execute('INSERT INTO source_guide_parts(source_id,guide_id,ordinal,area_name) VALUES(%s,%s,%s,%s)', (source_id, guide_id, ordinal, area or ''))
+    if added:
+        audit(db, None, 'source.guide_arranged', None, {'guide': name, 'parts': added})
+    return guide_id
 
 
 def part_of(db, version_id):
@@ -130,10 +112,15 @@ def _area(db, version, part):
     return db.execute('SELECT * FROM entities WHERE key=%s', (key,)).fetchone()
 
 
+def _revive(db, identifier):
+    """Rereading a page withdraws what was filed under it, and an arrangement is not that page's to withdraw."""
+    return db.execute("""UPDATE facts SET superseded=false,ready=true WHERE id=%s AND superseded AND NOT removed RETURNING id""", (identifier,)).fetchone()
+
+
 def _system_fact(db, version, entity, field, value, template, visibility, origin):
     identifier = stable_id(version['id'], entity['key'], 'guide', field, origin)
     if db.execute('SELECT 1 FROM facts WHERE id=%s', (identifier,)).fetchone():
-        return None
+        return identifier if _revive(db, identifier) else None
     db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,fact_sha256,
         evidence_sha256,uncertain,verification_note,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,%s,true,%s)''',
                (identifier, version['id'], template['page_id'], template['unit_id'], entity['key'], entity['kind'], entity['name'], field, Jsonb(value),
@@ -148,7 +135,7 @@ def _system_fact(db, version, entity, field, value, template, visibility, origin
 def arrange(db, version):
     """Give a finished part its area. Facts only ever add a parent where a sector has none."""
     part = part_of(db, version['id'])
-    if not part:
+    if not part or not part['area_name']:
         return []
     area = _area(db, version, part)
     if not area:
@@ -164,6 +151,10 @@ def arrange(db, version):
     for sector in db.execute("SELECT * FROM entities WHERE version_id=%s AND kind='sector' AND parent_key IS NULL", (version['id'],)).fetchall():
         db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (area['key'], sector['key']))
         created.append(_system_fact(db, version, sector, 'subject_relation', copy.deepcopy(relation), template, visibility, 'parent'))
+    # Sectors already under this area stay there even after a reread withdrew the statement saying so.
+    for sector in db.execute("SELECT key FROM entities WHERE version_id=%s AND kind='sector' AND parent_key=%s", (version['id'], area['key'])).fetchall():
+        identifier = stable_id(version['id'], sector['key'], 'guide', 'subject_relation', 'parent')
+        created.append(identifier if _revive(db, identifier) else None)
     return [item for item in created if item]
 
 
@@ -179,9 +170,3 @@ def maintain(db):
             ORDER BY f.id LIMIT %s''', (version['id'], BATCH)).fetchall()
         if rows:
             deliver(db, version, rows, REASON)
-
-
-if __name__ == '__main__':
-    with connect() as database:
-        print(json.dumps(seed(database)), flush=True)
-    sys.exit(0)

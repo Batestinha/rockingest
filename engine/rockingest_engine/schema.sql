@@ -781,3 +781,18 @@ CREATE TABLE IF NOT EXISTS source_guide_parts (
     UNIQUE (guide_id, ordinal)
 );
 INSERT INTO engine_schema(version) VALUES(34) ON CONFLICT DO NOTHING;
+
+-- What climbing region a source's book is about, as read from the book.
+CREATE TABLE IF NOT EXISTS source_regions (
+    source_id uuid PRIMARY KEY REFERENCES sources(id),
+    reading_version integer NOT NULL,
+    work_id uuid NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 240),
+    kind text NOT NULL,
+    stated boolean NOT NULL,
+    evidence text NOT NULL DEFAULT '',
+    book text,
+    agent_name text,
+    read_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO engine_schema(version) VALUES(35) ON CONFLICT DO NOTHING;
