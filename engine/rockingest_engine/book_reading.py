@@ -30,8 +30,8 @@ COVER_PIXELS = 1100
 OPENING_PAGES = 3
 OPENING_CHARACTERS = 1200
 MOST_NAMES = 40
-# Off until the readings have been looked at: a region that has been delivered can't simply be renamed.
-PUBLISH_REGIONS = False
+# A region that has been delivered is not renamed by a later reading; a person corrects it in Rockdev.
+PUBLISH_REGIONS = True
 RECIPE = 'source-region-v1'
 REASON = 'Region from what the book covers'
 
