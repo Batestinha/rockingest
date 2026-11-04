@@ -30,8 +30,8 @@ COVER_PIXELS = 1100
 OPENING_PAGES = 3
 OPENING_CHARACTERS = 1200
 MOST_NAMES = 40
-# A region that has been delivered is not renamed by a later reading; a person corrects it in Rockdev.
 PUBLISH_REGIONS = True
+REGION_REPLACED = 'A later reading of the book names another region.'
 RECIPE = 'source-region-v1'
 REASON = 'Region from what the book covers'
 
@@ -250,15 +250,23 @@ def _region_entity(db, version, region, template):
 
 
 def arrange_region(db, version, region):
-    """State the region and put the source's top places under it. A region once stated stays, as Rockdev is where it gets corrected."""
+    """State the region and put the source's top places under it.
+
+    When a later reading names another region, this states that one and withdraws the old one.
+    A name a person corrected stays, because Rockdev keeps what people edit.
+    """
     from .place_positions import _store, observation
     from .source_guides import _subject, _system_fact
-    if db.execute("SELECT 1 FROM entities WHERE version_id=%s AND kind='region'", (version['id'],)).fetchone():
+    stated = db.execute("""SELECT DISTINCT e.* FROM entities e JOIN facts f ON f.subject_key=e.key WHERE e.version_id=%s AND e.kind='region'
+        AND f.field='name' AND NOT f.removed""", (version['id'],)).fetchall()
+    if any(row['name'].casefold() == region['name'].casefold() for row in stated):
         return
     template = db.execute("""SELECT f.* FROM facts f JOIN pages p ON p.id=f.page_id WHERE f.version_id=%s AND f.field='name'
-        AND NOT f.superseded AND NOT f.removed AND f.ready ORDER BY p.number,f.id LIMIT 1""", (version['id'],)).fetchone()
+        AND f.subject_kind<>'region' AND NOT f.superseded AND NOT f.removed AND f.ready ORDER BY p.number,f.id LIMIT 1""", (version['id'],)).fetchone()
     points = positions(db, version['id'])
-    top = db.execute("""SELECT * FROM entities WHERE version_id=%s AND kind IN ('area','sector') AND parent_key IS NULL ORDER BY kind,key""", (version['id'],)).fetchall()
+    old = [row['key'] for row in stated]
+    top = db.execute("""SELECT * FROM entities WHERE version_id=%s AND kind IN ('area','sector') AND (parent_key IS NULL OR parent_key=ANY(%s)) ORDER BY kind,key""",
+                     (version['id'], old)).fetchall()
     if not template or not points or not top:
         return
     visibility = db.execute('SELECT fact_visibility FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['fact_visibility']
@@ -274,9 +282,25 @@ def arrange_region(db, version, region):
     _store(db, version, entity['key'], value, str(version['source_id']), template, template['unit_id'], 'region')
     target = str(_subject(db, entity['key']))
     relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': target}
+    # A relation is stored once per origin, so a new region needs its own.
+    origin = 'region-parent' if not old else 'region-parent:' + region['name'].casefold()
     for child in top:
         db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (entity['key'], child['key']))
-        _system_fact(db, version, child, 'subject_relation', dict(relation), template, visibility, 'region-parent')
+        _system_fact(db, version, child, 'subject_relation', dict(relation), template, visibility, origin)
+    _withdraw_regions(db, version, old)
+
+
+def _withdraw_regions(db, version, keys):
+    """Retract a replaced region and the relations that pointed at it."""
+    if not keys:
+        return
+    subjects = [str(row['source_subject_id']) for row in db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=ANY(%s)', (keys,)).fetchall()]
+    for fact in db.execute("""SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,r.payload->>'visibility' AS visibility FROM facts f
+        JOIN source_fact_revisions r ON r.id=f.delivery_revision_id WHERE f.version_id=%s AND NOT f.removed AND NOT f.superseded
+        AND (f.subject_key=ANY(%s) OR (f.field='subject_relation' AND f.value->>'targetSourceSubjectId'=ANY(%s)))""", (version['id'], keys, subjects)).fetchall():
+        db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (REGION_REPLACED, fact['id']))
+        fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': REGION_REPLACED}, subject_id=fact['source_subject_id'],
+                                   observation=str(fact['observation_id']), visibility=fact['visibility'], successor=True)
 
 
 def publish(db):
@@ -294,3 +318,9 @@ def publish(db):
             ORDER BY e.kind<>'region',f.field<>'name',f.id LIMIT 200""", (version['id'],)).fetchall()
         if rows:
             deliver(db, version, rows, REASON)
+        withdrawn = db.execute("""SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
+            WHERE f.version_id=%s AND f.removed AND f.verification_note=%s AND r.previous_revision_id IS NOT NULL
+            AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT 200""",
+            (version['id'], REGION_REPLACED)).fetchall()
+        if withdrawn:
+            deliver(db, version, withdrawn, REGION_REPLACED)

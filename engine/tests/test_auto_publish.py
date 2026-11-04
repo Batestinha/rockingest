@@ -3,7 +3,8 @@ import unittest
 
 import test_engine as fixtures
 from psycopg.types.json import Jsonb
-from rockingest_engine import auto_publish, fact_revisions, main, place_positions
+from rockingest_engine import auto_publish, book_reading, fact_revisions, main, place_positions
+from rockingest_engine.place_positions import observation
 from rockingest_engine.db import connect, uid
 
 
@@ -185,6 +186,30 @@ class Belonging(unittest.TestCase):
             gone = {row['subject_key']: row['removed'] for row in db.execute(
                 "SELECT subject_key,removed FROM facts WHERE field='spatial_observation' AND subject_key IN ('leftover','named','holding')").fetchall()}
             self.assertEqual(gone, {'leftover': True, 'named': False, 'holding': False})
+            db.rollback()
+
+
+class RegionFollowsTheReading(Belonging):
+    def test_a_later_reading_states_the_new_region_and_withdraws_the_old(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'the-area', 'area')
+            self.fact(db, base, source, 'the-area', 'area', 'name', 'The Area')
+            point = observation('', '', None, -9.0, 38.0, 10.0, 'test')
+            self.fact(db, base, source, 'the-area', 'area', 'spatial_observation', point)
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            live = lambda: {row['name'] for row in db.execute("""SELECT e.name FROM entities e JOIN facts f ON f.subject_key=e.key
+                WHERE e.version_id=%s AND e.kind='region' AND f.field='name' AND NOT f.removed""", (version['id'],)).fetchall()}
+            parent = lambda: db.execute("""SELECT p.name FROM entities e JOIN entities p ON p.key=e.parent_key WHERE e.key='the-area'""").fetchone()['name']
+            book_reading.arrange_region(db, version, {'name': 'First Reading', 'kind': 'municipality'})
+            self.assertEqual((live(), parent()), ({'First Reading'}, 'First Reading'))
+            book_reading.arrange_region(db, version, {'name': 'first reading', 'kind': 'municipality'})
+            self.assertEqual(live(), {'First Reading'})
+            book_reading.arrange_region(db, version, {'name': 'Later Reading', 'kind': 'mountain_range'})
+            self.assertEqual((live(), parent()), ({'Later Reading'}, 'Later Reading'))
+            relations = db.execute("""SELECT f.removed,r.payload->>'operation' AS operation FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+                WHERE f.subject_key='the-area' AND f.field='subject_relation' ORDER BY f.removed""").fetchall()
+            self.assertEqual([(row['removed'], row['operation']) for row in relations], [(False, 'upsert'), (True, 'retract')])
             db.rollback()
 
 
