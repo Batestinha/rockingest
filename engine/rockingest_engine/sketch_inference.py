@@ -368,12 +368,13 @@ def agreeing(features):
     """Only the matches that lie together. A name search also finds namesakes in other towns,
     and a sketch shows one small area, so the largest group of nearby features is the real one."""
     anchors = [f for f in features if f['kind'] in ANCHORS and f.get('lines')]
-    seeds = [line[0][:2] for f in anchors for line in f['lines']] + [point[:2] for f in anchors for line in f['lines'] for point in line[::8]]
+    # A distinctive named place is the better tie-break: a road name is often shared between towns.
+    seeds = [(point[:2], f['kind'] != 'road') for f in anchors for line in f['lines'] for point in line[::8]]
     def near(point, seed):
         return _distance(point, seed) <= AGREEMENT_METRES
     def supporters(seed):
         return sum(any(near(point, seed) for line in f['lines'] for point in line) for f in anchors)
-    best = max(seeds, key=lambda seed: (supporters(seed), -_distance(seed, seeds[0])), default=None)
+    best = max(seeds, key=lambda seed: (supporters(seed[0]), seed[1]), default=(None,))[0]
     if best is None:
         return features
     kept = []

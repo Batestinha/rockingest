@@ -83,6 +83,11 @@ class NamesakesInOtherTowns(unittest.TestCase):
         want = true_world(.5, .4)
         self.assertLess(math.hypot((lon - want[0]) * EAST, (lat - want[1]) * 110540), 150)
 
+    def test_a_named_place_wins_when_nothing_else_agrees(self):
+        road = {'name': 'Shared Road Name', 'kind': 'road', 'points': [{'x': .1, 'y': .1}], 'lines': [[[ORIGIN[0] + .5, ORIGIN[1]], [ORIGIN[0] + .51, ORIGIN[1]]]]}
+        kept = sketch.agreeing([road, feature('Test Building', 'point', BUILDING)])
+        self.assertEqual([len(f['lines']) for f in kept], [0, 1])
+
     def test_a_climbing_sector_is_never_looked_up_on_a_general_map(self):
         read = {'landmarks': [{'name': 'Test Sector', 'kind': 'sector', 'points': [{'x': .5, 'y': .5}]}]}
         with patch.object(sketch, 'resolve', side_effect=AssertionError('sectors are not map lookups')):
