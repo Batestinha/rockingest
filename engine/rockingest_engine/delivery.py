@@ -1,5 +1,6 @@
 import hashlib
 import os
+import time
 from pathlib import Path
 
 import httpx
@@ -9,6 +10,15 @@ from psycopg.types.json import Jsonb
 from . import blobs
 from .db import connect, digest, enqueue
 from .fact_revisions import wire_digest
+
+COPY_TURN_SECONDS = 60
+
+
+def retry_delay(code, attempt):
+    # A missing predecessor is usually an earlier batch about to land, not a fault.
+    if code == 'fact_predecessor_missing':
+        return min(120, 10 * (attempt + 1))
+    return min(3600, 30 * 2 ** min(attempt, 7))
 
 
 def token(name):
@@ -30,7 +40,7 @@ def checked_json(response):
 
 
 def source_copy(version):
-    """One chunk per durable invocation so large sources release the worker slot."""
+    """Copy for at most one turn of the shared queue, so a very large source still releases the worker."""
     origin = os.environ['ROCKDB_SOURCE_COPY_ORIGIN']
     headers = {'authorization': 'Bearer ' + token('ROCKDB_SOURCE_COPY_TOKEN_FILE')}
     filename = blobs.path(version['original_blob'])
@@ -41,7 +51,10 @@ def source_copy(version):
                                                                             'sha256': version['sha256'], 'sizeBytes': size}))
         if type(progress['offset']) is not int or not 0 <= progress['offset'] <= size:
             raise RuntimeError('source_copy_invalid_offset')
-        if not progress['complete'] and progress['offset'] < size:
+        # One turn on the shared queue copies as much as it can. A chunk per turn took
+        # the best part of an hour for a large guide while every source's facts waited.
+        deadline = time.monotonic() + COPY_TURN_SECONDS
+        while not progress['complete'] and progress['offset'] < size:
             with filename.open('rb') as stream:
                 stream.seek(progress['offset'])
                 data = stream.read(min(1048576, size - progress['offset']))
@@ -50,7 +63,7 @@ def source_copy(version):
             if next_progress['offset'] != progress['offset'] + len(data):
                 raise RuntimeError('source_copy_checkpoint_mismatch')
             progress = next_progress
-            if progress['offset'] < size:
+            if progress['offset'] < size and time.monotonic() > deadline:
                 return None
         receipt = progress['receipt'] or checked_json(client.post(endpoint + '/complete', headers=headers, timeout=240))
     unsigned = {key: value for key, value in receipt.items() if key != 'receiptSha256'}
@@ -109,7 +122,7 @@ def deliver_once(delivery_id, attempt):
             return
         code = str(error) if str(error) in ('delivery_authorization_denied', 'delivery_seal_invalid', 'delivery_receipt_mismatch',
                                            'source_copy_receipt_mismatch','fact_predecessor_missing') else 'delivery_service_unavailable'
-        delay = min(3600, 30 * 2 ** min(attempt, 7))
+        delay = retry_delay(code, attempt)
     with connect() as db:
         db.execute("UPDATE deliveries SET state='waiting',error_code=%s,workflow_id=%s,attempt=%s WHERE id=%s AND state NOT IN ('delivered','revoked')",
                    (code, f'deliver:{delivery_id}:{attempt + 1}', attempt + 1, delivery_id))
