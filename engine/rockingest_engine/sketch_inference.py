@@ -20,8 +20,8 @@ import urllib.request
 import jsonschema
 
 STAGE = 'sketch'
-UNIT_VERSION = 'sketch-v2'
-READING_VERSION = 2
+UNIT_VERSION = 'sketch-v3'
+READING_VERSION = 3
 AGREEMENT_METRES = 3000.0
 CONTEXT_CHARACTERS = 6000
 LOOKUP_AGENT = 'Topomare-Rockingest/1 (+https://topomare.de)'
@@ -96,7 +96,13 @@ def search(text, *, around=None):
 
 
 def road_nearby(name, longitude, latitude, radius=AGREEMENT_METRES):
-    """A road by its name or number close to known landmarks, which a name search can miss. Best effort."""
+    """A road by its name or number close to known landmarks, which a wider search can miss.
+
+    A wide search returns only its first few matches, often namesakes elsewhere.
+    """
+    found = [line for result in search(name, around=_box(longitude, latitude, radius)) for line in _lines(result.get('geojson'))]
+    if found:
+        return found
     pattern = re.sub(r'[\\"]', '', name)
     query = (f'[out:json][timeout:20];(way(around:{radius:.0f},{latitude:.6f},{longitude:.6f})[highway]["name"~"{pattern}",i];'
              f'way(around:{radius:.0f},{latitude:.6f},{longitude:.6f})[highway]["ref"~"{pattern}",i];);out geom 40;')

@@ -442,7 +442,7 @@ def sketch_pages(db, version_id):
     return db.execute("""SELECT DISTINCT f.page_id FROM facts f LEFT JOIN source_map_calibrations c ON c.page_id=f.page_id
         WHERE f.version_id=%(version)s AND f.field='map_position' AND f.subject_kind IN ('boulder','sector') AND NOT f.superseded AND NOT f.removed
         AND (c.page_id IS NULL AND f.subject_kind='sector' OR c.status='unusable' AND c.detail->>'reason'<>'not_a_map' OR c.calibration ? 'landmarks'
-             OR c.calibration ? 'sketchFit' AND coalesce((c.calibration->>'readingVersion')::int,1)<%(reading)s)
+             OR c.calibration#>>'{sketchFit,level}'='rough' AND coalesce((c.calibration->>'readingVersion')::int,1)<%(reading)s)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration' AND u.receipt IS NULL AND u.input->>'pageId'=f.page_id::text)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.input_key=%(version_key)s||':'||f.page_id::text)
         AND (c.calibration ? 'sketchFit' OR NOT EXISTS(SELECT 1 FROM facts placed WHERE placed.version_id=f.version_id AND placed.subject_key=f.subject_key

@@ -88,6 +88,13 @@ class NamesakesInOtherTowns(unittest.TestCase):
         kept = sketch.agreeing([road, feature('Test Building', 'point', BUILDING)])
         self.assertEqual([len(f['lines']) for f in kept], [0, 1])
 
+    def test_a_road_is_searched_for_again_close_to_the_agreed_landmarks(self):
+        here = {'geojson': {'type': 'LineString', 'coordinates': [[1.0, 2.0], [1.001, 2.0]]}}
+        with patch.object(sketch, 'search', return_value=[here]) as lookup, patch.object(sketch, '_fetch', side_effect=AssertionError('no fallback is needed')):
+            self.assertEqual(sketch.road_nearby('Test Road', 1.0, 2.0), [[[1.0, 2.0], [1.001, 2.0]]])
+        west, _, east, _ = lookup.call_args.kwargs['around']
+        self.assertLess(east - west, .2)
+
     def test_a_climbing_sector_is_never_looked_up_on_a_general_map(self):
         read = {'landmarks': [{'name': 'Test Sector', 'kind': 'sector', 'points': [{'x': .5, 'y': .5}]}]}
         with patch.object(sketch, 'resolve', side_effect=AssertionError('sectors are not map lookups')):
