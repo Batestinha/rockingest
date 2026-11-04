@@ -283,3 +283,30 @@ class OnePositionPerSubject(unittest.TestCase):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
         self.assertEqual(len(stored['child']), 2)
         self.assertEqual(stored['child'][0], stored['child'][1])
+
+
+class FilledPositionsStayPut(unittest.TestCase):
+    def fill(self, anchor, existing):
+        stored = []
+        class Result:
+            def __init__(self, row): self.row = row
+            def fetchone(self): return self.row
+        class Db:
+            def execute(self, sql, *a):
+                return Result(existing if 'NOT superseded AND NOT removed\'\'\'' in sql or sql.lstrip().startswith('SELECT value') else {'unit_id': 'u', 'page_id': 'p', 'citation': {}, 'evidence_sha256': 'e', 'subject_name': 'x'})
+        with patch.object(positions, 'known_positions', return_value={}), patch.object(positions, 'unplaced_subjects', return_value=[({'key': 'k', 'kind': 'place', 'parent_key': None}, None)]), \
+             patch.object(positions, 'source_anchor', return_value=(*anchor, 2000.0, 'the source')), patch.object(positions, 'stable_id', return_value='id'), \
+             patch.object(positions, '_store', side_effect=lambda *a, **k: stored.append(a[3]) or 'id'):
+            positions.fill_unplaced(Db(), {'id': 'v', 'source_id': 's'}, {})
+        return stored
+
+    def test_noise_in_the_anchor_writes_nothing(self):
+        existing = {'value': {'normalized': {'geometry': {'coordinates': [-8.5, 40.0]}}}}
+        self.assertEqual(self.fill((-8.5001, 40.0001), existing), [])
+
+    def test_a_real_move_of_the_anchor_is_written(self):
+        existing = {'value': {'normalized': {'geometry': {'coordinates': [-8.5, 40.0]}}}}
+        self.assertEqual(len(self.fill((-8.3, 40.2), existing)), 1)
+
+    def test_a_first_position_is_written(self):
+        self.assertEqual(len(self.fill((-8.5, 40.0), None)), 1)

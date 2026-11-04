@@ -387,7 +387,7 @@ def known_positions(db, version_id):
                                  (row['value'].get('positionalUncertainty') or {}).get('horizontalMetres') or 500.0)
             for row in db.execute("""SELECT subject_key,value FROM facts WHERE version_id=%s AND field='spatial_observation'
                 AND NOT superseded AND NOT removed AND value#>>'{normalized,geometry,type}'='Point'
-                AND coalesce(value#>>'{normalization,operation}','') NOT LIKE %s ORDER BY created_at""", (version_id, '%' + FILLED_IN + '%')).fetchall()}
+                AND coalesce(value#>>'{normalization,operation}','') NOT LIKE %s ORDER BY created_at,id""", (version_id, '%' + FILLED_IN + '%')).fetchall()}
 
 
 def source_anchor(db, version, known):
@@ -430,6 +430,21 @@ def unplaced_subjects(db, version_id, known):
     return out
 
 
+def settled(db, version, entity, longitude, latitude, uncertainty):
+    """A filled-in position stays put unless its anchor has really moved.
+
+    It is only known to within its uncertainty, so a small change is not news, and
+    writing it would send a new revision through RockDB and Rockdev on every pass.
+    """
+    found = db.execute('''SELECT value FROM facts WHERE id=%s AND NOT superseded AND NOT removed''',
+                       (stable_id(version['id'], entity, RECIPE, 'inferred'),)).fetchone()
+    point = (found and found['value'].get('normalized') or {}).get('geometry', {}).get('coordinates') if found else None
+    if not point:
+        return False
+    moved = math.hypot((point[0] - longitude) * 111320 * math.cos(math.radians(latitude)), (point[1] - latitude) * 110540)
+    return moved <= max(float(uncertainty) * 0.25, 50.0)
+
+
 def fill_unplaced(db, version, placed):
     """Nothing stays off the map. A rough position says how rough it is, and a person can correct it in Rockdev."""
     known = known_positions(db, version['id'])
@@ -451,6 +466,8 @@ def fill_unplaced(db, version, placed):
             ORDER BY field='name' DESC LIMIT 1""", (version['id'], row['key'])).fetchone()
         # Fixed per subject, so another subject appearing does not move this one.
         x, y = spread(lon, lat, int(hashlib.sha256(str(row['key']).encode()).hexdigest()[:6], 16) % 400)
+        if settled(db, version, row['key'], x, y, uncertainty):
+            continue
         created.append(_store(db, version, row['key'], observation('', '', None, x, y, float(uncertainty), method),
                               str(version['source_id']), citation, citation['unit_id'], 'inferred'))
     return created
