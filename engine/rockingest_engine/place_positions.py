@@ -438,25 +438,25 @@ def open_placement_work(db, version_id):
 
 def sketch_pages(db, version_id):
     """Map pages whose markers have no position because the page prints no usable coordinates."""
-    from .sketch_inference import UNIT_VERSION
+    from .sketch_inference import READING_VERSION, UNIT_VERSION
     return db.execute("""SELECT DISTINCT f.page_id FROM facts f LEFT JOIN source_map_calibrations c ON c.page_id=f.page_id
         WHERE f.version_id=%(version)s AND f.field='map_position' AND f.subject_kind IN ('boulder','sector') AND NOT f.superseded AND NOT f.removed
-        AND (c.page_id IS NULL AND f.subject_kind='sector' OR c.status='unusable' AND c.detail->>'reason'<>'not_a_map' OR c.calibration ? 'landmarks')
+        AND (c.page_id IS NULL AND f.subject_kind='sector' OR c.status='unusable' AND c.detail->>'reason'<>'not_a_map' OR c.calibration ? 'landmarks'
+             OR c.calibration ? 'sketchFit' AND coalesce((c.calibration->>'readingVersion')::int,1)<%(reading)s)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration' AND u.receipt IS NULL AND u.input->>'pageId'=f.page_id::text)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.input_key=%(version_key)s||':'||f.page_id::text)
-        AND NOT EXISTS(SELECT 1 FROM facts placed WHERE placed.version_id=f.version_id AND placed.subject_key=f.subject_key AND placed.field='spatial_observation'
-            AND NOT placed.superseded AND NOT placed.removed AND placed.value#>>'{normalized,geometry,type}'='Point')""",
-        {'version': version_id, 'version_key': UNIT_VERSION}).fetchall()
+        AND (c.calibration ? 'sketchFit' OR NOT EXISTS(SELECT 1 FROM facts placed WHERE placed.version_id=f.version_id AND placed.subject_key=f.subject_key
+            AND placed.field='spatial_observation' AND NOT placed.superseded AND NOT placed.removed AND placed.value#>>'{normalized,geometry,type}'='Point'))""",
+        {'version': version_id, 'version_key': UNIT_VERSION, 'reading': READING_VERSION}).fetchall()
 
 
 def locality_page(db, version):
     """A page for working out where a source is, when subjects need it and nothing says yet."""
-    from .sketch_inference import UNIT_VERSION
     known = known_positions(db, version['id'])
     if known or not unplaced_subjects(db, version['id'], known) or source_anchor(db, version, known):
         return None
-    if db.execute("""SELECT 1 FROM units WHERE version_id=%s AND kind='map_calibration' AND (input_key LIKE %s OR receipt IS NULL) LIMIT 1""",
-                  (version['id'], UNIT_VERSION + ':%')).fetchone():
+    if db.execute("""SELECT 1 FROM units WHERE version_id=%s AND kind='map_calibration' AND (input_key LIKE 'sketch-%%' OR receipt IS NULL) LIMIT 1""",
+                  (version['id'],)).fetchone():
         return None
     return db.execute('SELECT id AS page_id FROM pages WHERE version_id=%s ORDER BY number LIMIT 1', (version['id'],)).fetchone()
 

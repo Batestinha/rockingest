@@ -69,6 +69,31 @@ class FittingASketch(unittest.TestCase):
         self.assertIsNone(sketch.fit_sketch([feature('Road A', 'road', ROAD, extend=.5), trail], WIDTH, HEIGHT))
 
 
+class NamesakesInOtherTowns(unittest.TestCase):
+    def test_a_namesake_far_away_does_not_spoil_the_fit(self):
+        road = feature('Test Road', 'road', ROAD, extend=.5)
+        road['lines'].append([[ORIGIN[0] + .3, ORIGIN[1] + .3], [ORIGIN[0] + .31, ORIGIN[1] + .3]])
+        far = {'name': 'Second Road', 'kind': 'road', 'points': [{'x': .5, 'y': .8}, {'x': .6, 'y': .9}], 'lines': [[[ORIGIN[0] - .4, ORIGIN[1] + .2], [ORIGIN[0] - .39, ORIGIN[1] + .2]]]}
+        building = feature('Test Building', 'point', BUILDING)
+        kept = sketch.agreeing([road, far, building])
+        self.assertEqual([len(f['lines']) for f in kept], [1, 0, 1])
+        found = sketch.fit_sketch(kept, WIDTH, HEIGHT)
+        self.assertEqual(found['level'], 'fitted')
+        lon, lat = sketch.locator(found)(.5, .4)
+        want = true_world(.5, .4)
+        self.assertLess(math.hypot((lon - want[0]) * EAST, (lat - want[1]) * 110540), 150)
+
+    def test_a_named_place_wins_when_nothing_else_agrees(self):
+        road = {'name': 'Shared Road Name', 'kind': 'road', 'points': [{'x': .1, 'y': .1}], 'lines': [[[ORIGIN[0] + .5, ORIGIN[1]], [ORIGIN[0] + .51, ORIGIN[1]]]]}
+        kept = sketch.agreeing([road, feature('Test Building', 'point', BUILDING)])
+        self.assertEqual([len(f['lines']) for f in kept], [0, 1])
+
+    def test_a_climbing_sector_is_never_looked_up_on_a_general_map(self):
+        read = {'landmarks': [{'name': 'Test Sector', 'kind': 'sector', 'points': [{'x': .5, 'y': .5}]}]}
+        with patch.object(sketch, 'resolve', side_effect=AssertionError('sectors are not map lookups')):
+            self.assertEqual(sketch._features(read, {'longitude': 0, 'latitude': 0, 'uncertainty': 1}, {})[0]['lines'], [])
+
+
 class AlwaysSomewhere(unittest.TestCase):
     place = {'name': 'Test Town', 'longitude': ORIGIN[0], 'latitude': ORIGIN[1], 'uncertainty': 2500.0}
     fallback = {'name': 'Fallback', 'longitude': -7.0, 'latitude': 38.0, 'uncertainty': 9000.0}
@@ -155,7 +180,7 @@ class WhatTheAgentMayDo(unittest.TestCase):
 
     def test_a_sibling_part_can_anchor_a_named_sector(self):
         siblings = {'test sector': [-8.1, 40.0]}
-        read = {'landmarks': [{'name': 'TEST Sector', 'kind': 'point', 'points': [{'x': .5, 'y': .5}]}]}
+        read = {'landmarks': [{'name': 'TEST Sector', 'kind': 'sector', 'points': [{'x': .5, 'y': .5}]}]}
         with patch.object(sketch, 'resolve', side_effect=AssertionError('no lookup is needed')):
             features = sketch._features(read, None, siblings)
         self.assertEqual(features[0]['lines'], [[[-8.1, 40.0]]])
