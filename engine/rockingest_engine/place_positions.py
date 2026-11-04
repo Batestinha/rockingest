@@ -595,7 +595,7 @@ def adopt_orphans(db, version):
     from .source_guides import _subject, _system_fact
     entities = db.execute('SELECT e.*,p.kind AS parent_kind,p.parent_key AS grandparent FROM entities e LEFT JOIN entities p ON p.key=e.parent_key WHERE e.version_id=%s',
                           (version['id'],)).fetchall()
-    orphans = [row for row in entities if row['kind'] in ('boulder', 'place', *FOLLOWS_PARENT) and (not row['parent_key'] or (row['kind'] == 'boulder' and row['parent_kind'] == 'boulder'))]
+    orphans = [row for row in entities if row['kind'] in ('boulder', 'place', *FOLLOWS_PARENT) and (not row['parent_key'] or (row['kind'] in ('boulder', 'place') and row['parent_kind'] == row['kind']))]
     if not orphans:
         return []
     rows = db.execute("""SELECT DISTINCT ON(subject_key) subject_key,value#>'{normalized,geometry,coordinates}' AS coordinates,
@@ -616,7 +616,7 @@ def adopt_orphans(db, version):
         if not template or not bound:
             continue
         place = position.get(orphan['key'])
-        target = orphan['grandparent'] if orphan['parent_kind'] == 'boulder' and orphan['grandparent'] else None
+        target = orphan['grandparent'] if orphan['parent_kind'] == orphan['kind'] and orphan['grandparent'] else None
         nearest = min(((_metres(place['coordinates'], mark), sector) for sector, mark in marks), default=None, key=lambda item: item[0]) if place else None
         if not target and nearest and not place['filled'] and nearest[0] <= NEAR_A_SECTOR_METRES:
             target = nearest[1]
