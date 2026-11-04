@@ -154,22 +154,29 @@ class Belonging(unittest.TestCase):
     def at(self, longitude, latitude):
         return {'role': 'subject_position', 'normalized': {'geometry': {'type': 'Point', 'coordinates': [longitude, latitude]}}}
 
-    def test_a_boulder_among_a_sectors_boulders_joins_it_and_a_distant_one_stays(self):
+    def test_a_boulder_tied_only_to_its_area_joins_the_nearest_sector_there(self):
         source, base = self.ready_fact()
         with connect() as db:
             self.entity(db, base, source, 'an-area', 'area')
+            self.entity(db, base, source, 'other-area', 'area')
             sector = self.entity(db, base, source, 'a-sector', 'sector', 'an-area')
+            self.entity(db, base, source, 'far-sector', 'sector', 'an-area')
+            self.entity(db, base, source, 'elsewhere', 'sector', 'other-area')
             self.entity(db, base, source, 'inside', 'boulder', 'a-sector')
+            self.entity(db, base, source, 'in-far', 'boulder', 'far-sector')
+            self.entity(db, base, source, 'in-elsewhere', 'boulder', 'elsewhere')
             self.entity(db, base, source, 'beside', 'boulder', 'an-area')
-            self.entity(db, base, source, 'far', 'boulder', 'an-area')
-            self.fact(db, base, source, 'inside', 'boulder', 'spatial_observation', self.at(-9.0, 38.0))
-            self.fact(db, base, source, 'beside', 'boulder', 'spatial_observation', self.at(-9.0003, 38.0))
-            self.fact(db, base, source, 'far', 'boulder', 'spatial_observation', self.at(-9.02, 38.0))
+            self.entity(db, base, source, 'distant', 'boulder', 'an-area')
+            self.entity(db, base, source, 'alone', 'boulder', 'other-area')
+            self.entity(db, base, source, 'no-sectors', 'area')
+            self.entity(db, base, source, 'stays', 'boulder', 'no-sectors')
+            for key, longitude in (('inside', -9.0), ('in-far', -9.2), ('in-elsewhere', -9.4), ('beside', -9.0003), ('distant', -9.05), ('alone', -9.0), ('stays', -9.0)):
+                self.fact(db, base, source, key, 'boulder', 'spatial_observation', self.at(longitude, 38.0))
             version = {'id': base['version_id'], 'source_id': source['id']}
-            self.assertEqual(len(place_positions.adopt_into_sectors(db, version)), 1)
+            self.assertEqual(len(place_positions.adopt_into_sectors(db, version)), 3)
             self.assertEqual(place_positions.adopt_into_sectors(db, version), [])
-            parents = {row['key']: row['parent_key'] for row in db.execute("SELECT key,parent_key FROM entities WHERE key IN ('beside','far')").fetchall()}
-            self.assertEqual(parents, {'beside': 'a-sector', 'far': 'an-area'})
+            parents = {row['key']: row['parent_key'] for row in db.execute("SELECT key,parent_key FROM entities WHERE key IN ('beside','distant','alone','stays')").fetchall()}
+            self.assertEqual(parents, {'beside': 'a-sector', 'distant': 'a-sector', 'alone': 'elsewhere', 'stays': 'no-sectors'})
             relation = db.execute("SELECT value FROM facts WHERE subject_key='beside' AND field='subject_relation'").fetchone()['value']
             self.assertEqual(relation['targetSourceSubjectId'], str(sector))
             db.rollback()
