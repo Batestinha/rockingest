@@ -234,12 +234,15 @@ class Belonging(unittest.TestCase):
             self.entity(db, base, source, 'lump', 'boulder', 'a-sector')
             self.entity(db, base, source, 'on-a-boulder', 'boulder', 'lump')
             self.fact(db, base, source, 'on-a-boulder', 'boulder', 'description', 'Something printed.')
+            self.entity(db, base, source, 'road', 'place', 'a-sector')
+            self.entity(db, base, source, 'gate', 'place', 'road')
+            self.fact(db, base, source, 'gate', 'place', 'description', 'Something printed.')
             version = {'id': base['version_id'], 'source_id': source['id']}
-            self.assertEqual(len(place_positions.adopt_orphans(db, version)), 6)
+            self.assertEqual(len(place_positions.adopt_orphans(db, version)), 7)
             self.assertEqual(place_positions.adopt_orphans(db, version), [])
             parents = {row['key']: row['parent_key'] for row in db.execute(
-                "SELECT key,parent_key FROM entities WHERE key IN ('near','far','climb','unplaced','on-a-boulder','mill')").fetchall()}
-            self.assertEqual(parents, {'near': 'a-sector', 'far': 'an-area', 'climb': 'a-sector', 'unplaced': 'an-area', 'on-a-boulder': 'a-sector', 'mill': 'a-sector'})
+                "SELECT key,parent_key FROM entities WHERE key IN ('near','far','climb','unplaced','on-a-boulder','mill','gate')").fetchall()}
+            self.assertEqual(parents, {'near': 'a-sector', 'far': 'an-area', 'climb': 'a-sector', 'unplaced': 'an-area', 'on-a-boulder': 'a-sector', 'mill': 'a-sector', 'gate': 'a-sector'})
             db.rollback()
 
     def test_a_sector_with_no_name_and_nothing_in_it_is_withdrawn(self):
