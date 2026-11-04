@@ -16,6 +16,7 @@ import jsonschema
 from psycopg.types.json import Jsonb
 
 from . import blobs
+from . import fact_revisions
 from .db import add_unit, audit, enqueue, stable_id
 
 READING_VERSION = 1
@@ -29,6 +30,10 @@ COVER_PIXELS = 1100
 OPENING_PAGES = 3
 OPENING_CHARACTERS = 1200
 MOST_NAMES = 40
+# Off until the readings have been looked at: a region that has been delivered can't simply be renamed.
+PUBLISH_REGIONS = False
+RECIPE = 'source-region-v1'
+REASON = 'Region from what the book covers'
 
 KINDS = ['mountain_range', 'coast', 'valley', 'island', 'park', 'municipality', 'other']
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['books'], 'properties': {'books': {
@@ -89,6 +94,8 @@ def maintain(db):
     """One reading at a time, oldest first, so each knows the regions read before it."""
     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
         return
+    if PUBLISH_REGIONS:
+        publish(db)
     for unit in db.execute("""SELECT id,attempt FROM units WHERE kind='map_calibration' AND input->>'stage'='book'
             AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL""").fetchall():
         _start(db, unit['id'], unit['attempt'])
@@ -219,3 +226,68 @@ def commit(db, unit, result):
     receipt = {'books': [{'title': book['title'], 'region': book['resolved']['name'], 'parts': len(book['parts'])} for book in result['reading']['books']], 'provider': result['provider']}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
     return receipt
+
+
+def spread(points):
+    """A rough outline of these places, so a region can be framed on a map."""
+    west, east = min(point[0] for point in points), max(point[0] for point in points)
+    south, north = min(point[1] for point in points), max(point[1] for point in points)
+    margin = 0.01
+    west, east, south, north = west - margin, east + margin, south - margin, north + margin
+    return {'type': 'Polygon', 'coordinates': [[[west, south], [east, south], [east, north], [west, north], [west, south]]]}
+
+
+def _region_entity(db, version, region, template):
+    key = stable_id(version['id'], 'region', region['name'].casefold())
+    db.execute("""INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
+        VALUES(%s,%s,'region',%s,'',NULL,%s,%s) ON CONFLICT DO NOTHING""",
+               (key, version['id'], region['name'], Jsonb(['region:' + region['name'].casefold()]), Jsonb(template['citation'])))
+    fact_revisions.bind_subject(db, str(version['source_id']), {'key': key})
+    return db.execute('SELECT * FROM entities WHERE key=%s', (key,)).fetchone()
+
+
+def arrange_region(db, version, region):
+    """State the region and put the source's top places under it. A region once stated stays, as Rockdev is where it gets corrected."""
+    from .place_positions import _store, observation
+    from .source_guides import _subject, _system_fact
+    if db.execute("SELECT 1 FROM entities WHERE version_id=%s AND kind='region'", (version['id'],)).fetchone():
+        return
+    template = db.execute("""SELECT f.* FROM facts f JOIN pages p ON p.id=f.page_id WHERE f.version_id=%s AND f.field='name'
+        AND NOT f.superseded AND NOT f.removed AND f.ready ORDER BY p.number,f.id LIMIT 1""", (version['id'],)).fetchone()
+    points = positions(db, version['id'])
+    top = db.execute("""SELECT * FROM entities WHERE version_id=%s AND kind IN ('area','sector') AND parent_key IS NULL ORDER BY kind,key""", (version['id'],)).fetchall()
+    if not template or not points or not top:
+        return
+    visibility = db.execute('SELECT fact_visibility FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['fact_visibility']
+    entity = _region_entity(db, version, region, template)
+    if not _system_fact(db, version, entity, 'name', region['name'], template, visibility, 'region'):
+        return
+    centre = middle(points)
+    value = observation('', '', None, centre[0], centre[1], None, 'the middle of the places in this region', extent=spread(points))
+    value['raw']['relativeLocation'] = 'Calculated from where the places in this region are.'
+    value['normalization']['warnings'] = ['approximate_position_from_places', 'wgs84_datum_assumed']
+    value['positionalUncertainty'] = None
+    value['unknownReasons']['positionalUncertainty'] = 'A region has no single position.'
+    _store(db, version, entity['key'], value, str(version['source_id']), template, template['unit_id'], 'region')
+    target = str(_subject(db, entity['key']))
+    relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': target}
+    for child in top:
+        db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (entity['key'], child['key']))
+        _system_fact(db, version, child, 'subject_relation', dict(relation), template, visibility, 'region-parent')
+
+
+def publish(db):
+    """Regions of finished sources, delivered once a person or automation has approved something inside them."""
+    from .place_positions import deliver
+    for version in db.execute("""SELECT v.*,r.name AS region_name,r.kind AS region_kind FROM versions v JOIN sources s ON s.id=v.source_id
+            JOIN source_regions r ON r.source_id=s.id JOIN interpretation_runs i ON i.version_id=v.id AND i.state='complete'
+            WHERE v.current AND s.retired_at IS NULL""").fetchall():
+        arrange_region(db, version, {'name': version['region_name'], 'kind': version['region_kind']})
+        rows = db.execute("""SELECT f.* FROM facts f JOIN entities e ON e.key=f.subject_key WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed
+            AND f.delivery_revision_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)
+            AND (e.kind='region' OR (f.field='subject_relation' AND f.value->>'targetSourceSubjectId' IN (SELECT b.source_subject_id::text FROM source_entity_bindings b
+                JOIN entities region ON region.key=b.entity_key WHERE region.version_id=f.version_id AND region.kind='region')))
+            AND EXISTS(SELECT 1 FROM facts other JOIN decisions d ON d.fact_id=other.id AND d.decision='approved' WHERE other.version_id=f.version_id)
+            ORDER BY e.kind<>'region',f.field<>'name',f.id LIMIT 200""", (version['id'],)).fetchall()
+        if rows:
+            deliver(db, version, rows, REASON)

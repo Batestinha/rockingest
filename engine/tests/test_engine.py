@@ -1389,6 +1389,36 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('''SELECT count(*) AS n FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                 WHERE u.version_id=%s AND w.queue_name='capture' AND w.status IN ('ENQUEUED','PENDING')''', (first['version_id'],)).fetchone()['n'], 1)
 
+    def test_a_region_read_from_a_book_is_stated_above_its_areas_and_delivered(self):
+        from rockingest_engine import book_reading, fact_revisions as revisions
+        source, fact = self.ready_fact()
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
+            area = uid()
+            db.execute("""INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
+                VALUES(%s,%s,'area','Hillside','',NULL,%s,%s)""", (area, version['id'], Jsonb(['area:hillside']), Jsonb(fact['citation'])))
+            revisions.bind_subject(db, str(source['id']), {'key': area})
+            db.execute("""INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,fact_sha256,evidence_sha256,uncertain,ready,recipe)
+                VALUES(%s,%s,%s,%s,%s,'area','Hillside','spatial_observation',%s,%s,%s,%s,false,true,'fixture')""",
+                       (uid(), version['id'], fact['page_id'], fact['unit_id'], area, Jsonb({'normalized': {'geometry': {'type': 'Point', 'coordinates': [-9.4, 38.8]}}}),
+                        Jsonb(fact['citation']), 'a' * 64, fact['evidence_sha256']))
+            book_reading.arrange_region(db, version, {'name': 'Some Range', 'kind': 'mountain_range'})
+            region = db.execute("SELECT * FROM entities WHERE version_id=%s AND kind='region'", (version['id'],)).fetchone()
+            self.assertEqual(region['name'], 'Some Range')
+            self.assertEqual(db.execute('SELECT parent_key FROM entities WHERE key=%s', (area,)).fetchone()['parent_key'], region['key'])
+            fields = {row['field']: row for row in db.execute('SELECT * FROM facts WHERE subject_key=%s', (region['key'],)).fetchall()}
+            self.assertEqual(fields['name']['value'], 'Some Range')
+            self.assertEqual(fields['spatial_observation']['value']['normalized']['geometry']['coordinates'], [-9.4, 38.8])
+            self.assertEqual(fields['spatial_observation']['value']['extent']['type'], 'Polygon')
+            relation = db.execute("SELECT * FROM facts WHERE subject_key=%s AND field='subject_relation'", (area,)).fetchone()
+            self.assertEqual(relation['value']['targetSourceSubjectId'], str(db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (region['key'],)).fetchone()['source_subject_id']))
+            book_reading.arrange_region(db, version, {'name': 'Another Range', 'kind': 'coast'})
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM entities WHERE version_id=%s AND kind='region'", (version['id'],)).fetchone()['n'], 1, 'a stated region stays')
+            from rockingest_engine.place_positions import deliver
+            rows = db.execute('''SELECT * FROM facts WHERE id=ANY(%s::uuid[])''', ([fields['name']['id'], fields['spatial_observation']['id'], relation['id']],)).fetchall()
+            self.assertTrue(deliver(db, version, rows, 'fixture'), 'the delivery contract accepts a region')
+            db.rollback()
+
     def test_review_has_addressable_rows_and_exact_website_groups(self):
         source, fact = self.ready_fact()
         with connect() as db:
