@@ -98,32 +98,6 @@ class WiringTests(unittest.TestCase):
         self.assertLess(source.index('schedule_place_positions(db)'),source.index("enqueue(db, 'maintain'"))
 
 
-class LandmarkPositions(unittest.TestCase):
-    def setUp(self):
-        from rockingest_engine.source_landmarks import PENOITA
-        self.calibration = PENOITA
-        self.located, reason = positions.fit(PENOITA, 1224, 1584)
-        self.assertIsNone(reason)
-
-    def test_landmarks_land_on_themselves_and_the_result_stays_approximate(self):
-        for mark in self.calibration['landmarks']:
-            lon, lat = self.located['locate'](mark['x'], mark['y'])
-            self.assertAlmostEqual(lon, mark['longitude'], places=6)
-            self.assertAlmostEqual(lat, mark['latitude'], places=6)
-        self.assertEqual(self.located['uncertainty'], 400)
-        self.assertIn('OpenStreetMap', self.located['method'])
-
-    def test_sectors_keep_their_arrangement_from_the_sketch(self):
-        locate = self.located['locate']
-        sol_poente, parque = locate(0.288, 0.349), locate(0.698, 0.185)
-        self.assertLess(sol_poente[0], parque[0], 'Sol Poente is west of Parque de Merendas')
-        self.assertLess(sol_poente[1], parque[1], 'Sol Poente is south of Parque de Merendas')
-
-    def test_too_few_or_collinear_landmarks_are_refused(self):
-        marks = self.calibration['landmarks']
-        self.assertEqual(positions.fit({**self.calibration, 'landmarks': marks[:2]}, 1, 1)[1], 'needs_three_landmarks')
-        line = [{**marks[0], 'x': v, 'y': v} for v in (0.1, 0.2, 0.3)]
-        self.assertEqual(positions.fit({**self.calibration, 'landmarks': line}, 1, 1)[1], 'landmarks_in_one_line')
-
+class SketchSpreading(unittest.TestCase):
     def test_boulders_without_a_known_place_do_not_sit_on_one_point(self):
         self.assertEqual(len({positions.spread(-8.13, 40.69, index) for index in range(30)}), 30)

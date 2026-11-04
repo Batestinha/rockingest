@@ -1,0 +1,156 @@
+"""Fitting uses invented maps: no real source's names or positions belong here."""
+import math
+import unittest
+from unittest.mock import patch
+
+import jsonschema
+
+from rockingest_engine import place_positions as positions
+from rockingest_engine import sketch_inference as sketch
+
+WIDTH, HEIGHT = 1000, 1400
+ORIGIN = (-8.5, 41.0)
+EAST = 111320 * math.cos(math.radians(ORIGIN[1]))
+
+
+def true_world(x, y, degrees=35.0, metres=900.0):
+    """Where a page fraction really is, on an invented world with a known answer."""
+    scale = metres / max(WIDTH, HEIGHT)
+    u, v = (x - .5) * WIDTH * scale, -(y - .5) * HEIGHT * scale
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    return ORIGIN[0] + (c * u - s * v) / EAST, ORIGIN[1] + (s * u + c * v) / 110540
+
+
+def wobble(index, size):
+    return size * math.sin(index * 2.1)
+
+
+def feature(name, kind, page, *, noise=0.0, extend=0.0):
+    points = [{'x': x, 'y': y} for x, y in page]
+    world = [true_world(x + wobble(i, noise), y + wobble(i + 3, noise)) for i, (x, y) in enumerate(page)]
+    if extend:
+        (ax, ay), (bx, by) = world[0], world[-1]
+        world = [(ax - (bx - ax) * extend, ay - (by - ay) * extend), *world, (bx + (bx - ax) * extend, by + (by - ay) * extend)]
+    return {'name': name, 'kind': kind, 'points': points, 'lines': [[list(point) for point in world]]}
+
+
+ROAD = [(.3, .95), (.32, .7), (.4, .5), (.55, .3), (.7, .1)]
+SECOND_ROAD = [(.45, .98), (.6, .88), (.8, .84), (.98, .8)]
+BUILDING = [(.7, .75)]
+
+
+class FittingASketch(unittest.TestCase):
+    def assert_near(self, found, x, y, metres):
+        lon, lat = sketch.locator(found)(x, y)
+        want = true_world(x, y)
+        self.assertLess(math.hypot((lon - want[0]) * EAST, (lat - want[1]) * 110540), metres)
+
+    def test_a_road_and_a_building_place_a_marker_with_unknown_direction_and_scale(self):
+        found = sketch.fit_sketch([feature('Test Road', 'road', ROAD, extend=.5), feature('Test Building', 'point', BUILDING)], WIDTH, HEIGHT)
+        self.assertEqual(found['level'], 'fitted')
+        self.assert_near(found, .5, .4, 120)
+
+    def test_two_roads_are_enough_and_a_drawing_need_not_be_exact(self):
+        found = sketch.fit_sketch([feature('Road A', 'road', ROAD, noise=.01, extend=.5), feature('Road B', 'road', SECOND_ROAD, noise=.01, extend=.5)], WIDTH, HEIGHT)
+        self.assertIsNotNone(found)
+        self.assert_near(found, .6, .6, found['uncertainty'] + 60)
+        self.assertGreaterEqual(found['uncertainty'], 50)
+
+    def test_one_feature_cannot_fix_a_sketch(self):
+        self.assertIsNone(sketch.fit_sketch([feature('Road A', 'road', ROAD, extend=.5)], WIDTH, HEIGHT))
+
+    def test_landmarks_that_contradict_the_sketch_are_refused_or_stated_as_poor(self):
+        far = {'name': 'Elsewhere', 'kind': 'point', 'points': [{'x': .7, 'y': .75}], 'lines': [[[ORIGIN[0] + .4, ORIGIN[1] + .4]]]}
+        found = sketch.fit_sketch([feature('Road A', 'road', ROAD, extend=.5), far], WIDTH, HEIGHT)
+        self.assertTrue(found is None or found['uncertainty'] > 500)
+
+    def test_a_trail_alone_with_one_road_does_not_count_as_two_features(self):
+        trail = feature(None, 'trail', [(.2, .2), (.3, .4)])
+        self.assertIsNone(sketch.fit_sketch([feature('Road A', 'road', ROAD, extend=.5), trail], WIDTH, HEIGHT))
+
+
+class AlwaysSomewhere(unittest.TestCase):
+    place = {'name': 'Test Town', 'longitude': ORIGIN[0], 'latitude': ORIGIN[1], 'uncertainty': 2500.0}
+    fallback = {'name': 'Fallback', 'longitude': -7.0, 'latitude': 38.0, 'uncertainty': 9000.0}
+
+    def conclude(self, features, locality=place):
+        return sketch.conclude({'landmarks': []}, features, locality, self.fallback, WIDTH, HEIGHT)
+
+    def test_only_a_locality_keeps_the_arrangement_and_states_its_uncertainty(self):
+        found = self.conclude([])
+        self.assertEqual((found['level'], found['uncertainty']), ('rough', 2500.0))
+        left, right = sketch.locator(found)(.2, .5), sketch.locator(found)(.8, .5)
+        self.assertLess(left[0], right[0])
+        self.assertLess(abs(sketch.locator(found)(.5, .5)[1] - ORIGIN[1]), .001)
+
+    def test_one_landmark_anchors_on_that_landmark(self):
+        one = feature('Test Building', 'point', BUILDING)
+        found = self.conclude([one])
+        lon, lat = sketch.locator(found)(.7, .75)
+        self.assertAlmostEqual(lon, one['lines'][0][0][0], places=6)
+        self.assertAlmostEqual(lat, one['lines'][0][0][1], places=6)
+        self.assertEqual(found['level'], 'rough')
+
+    def test_no_locality_uses_the_fallback(self):
+        self.assertEqual(self.conclude([], locality=None)['matched'], ['Fallback'])
+
+    def test_when_no_name_is_known_the_country_is_still_a_place(self):
+        with patch.object(sketch, 'locate_locality', return_value=None):
+            self.assertIs(sketch.fallback_place('file.pdf', None), sketch.COUNTRY)
+
+    def test_a_stored_fit_becomes_a_map_position_with_its_uncertainty(self):
+        found = self.conclude([])
+        located, reason = positions.fit({'sketchFit': found, 'isMap': False}, WIDTH, HEIGHT)
+        self.assertIsNone(reason)
+        self.assertEqual(located['uncertainty'], 2500.0)
+        self.assertIn('Test Town', located['method'])
+        value = positions.observation('', '', None, *located['locate'](.5, .5), located['uncertainty'], located['method'])
+        self.assertEqual(value['positionalUncertainty']['horizontalMetres'], 2500.0)
+        self.assertIn('approximate_position_from_sketch', value['normalization']['warnings'])
+
+
+class WhatTheAgentMayDo(unittest.TestCase):
+    def test_the_agent_cannot_return_coordinates(self):
+        reading = {'isMap': True, 'locality': 'x', 'notes': '', 'landmarks': [
+            {'name': 'A', 'kind': 'point', 'points': [{'x': .1, 'y': .1}], 'longitude': -8.0}]}
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(reading, sketch.SCHEMA)
+        reading['landmarks'][0]['points'] = [{'x': 41.0, 'y': -8.0}]
+        del reading['landmarks'][0]['longitude']
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(reading, sketch.SCHEMA)
+
+    def test_the_prompt_forbids_stating_coordinates(self):
+        self.assertIn('Never state coordinates', sketch.PROMPT)
+
+    def test_no_source_specific_place_is_built_in(self):
+        import inspect
+        text = inspect.getsource(sketch)
+        for word in ('Penha', 'Penoita', 'Guimar', 'Gigante', 'Tapada'):
+            self.assertNotIn(word, text)
+
+    def test_a_sibling_part_can_anchor_a_named_sector(self):
+        siblings = {'test sector': [-8.1, 40.0]}
+        read = {'landmarks': [{'name': 'TEST Sector', 'kind': 'point', 'points': [{'x': .5, 'y': .5}]}]}
+        with patch.object(sketch, 'resolve', side_effect=AssertionError('no lookup is needed')):
+            features = sketch._features(read, None, siblings)
+        self.assertEqual(features[0]['lines'], [[[-8.1, 40.0]]])
+
+
+class UnplacedSubjects(unittest.TestCase):
+    def run_on(self, rows, known):
+        class Result:
+            def fetchall(self_inner): return rows
+        class Db:
+            def execute(self_inner, *a, **k): return Result()
+        return positions.unplaced_subjects(Db(), 'v', known)
+
+    def test_boulders_get_their_own_position_and_climbs_follow_them(self):
+        rows = [{'key': 'area', 'kind': 'area', 'parent_key': None}, {'key': 'boulder', 'kind': 'boulder', 'parent_key': 'area'},
+                {'key': 'climb', 'kind': 'problem', 'parent_key': 'boulder'}]
+        found = {row['key']: parent for row, parent in self.run_on(rows, {'area': (-8.0, 40.0, 900.0)})}
+        self.assertEqual(found, {'boulder': (-8.0, 40.0, 900.0)})
+
+    def test_a_climb_with_no_parent_still_gets_a_position(self):
+        rows = [{'key': 'climb', 'kind': 'problem', 'parent_key': None}]
+        self.assertEqual([row['key'] for row, _ in self.run_on(rows, {})], ['climb'])
