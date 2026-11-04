@@ -330,7 +330,9 @@ def best_marks(marks):
 def derive(db, version):
     """Turn fitted sketches into positions for boulders, then their sector and area."""
     source = str(version['source_id'])
-    created = []
+    # One position per subject in a pass: the last one worked out. Storing the others would
+    # revive what retract_replaced withdraws, over and over.
+    chosen = {}
     placed = {}
     for sector, marker, lon, lat, located, row in best_marks(located_sectors(db, version)):
         placed[sector] = (lon, lat, located, marker, row)
@@ -341,16 +343,14 @@ def derive(db, version):
             x, y = spread(lon, lat, index)
             method = located['method'] + '; its place within the sector is not known'
             placed[child['key']] = (x, y, {**located, 'method': method}, marker, row)
-            created.append(_store(db, version, child['key'], observation('', '', None, x, y, located['uncertainty'], method),
-                                  source, marker, row['work_id'], 'landmark-boulder'))
+            chosen[child['key']] = (observation('', '', None, x, y, located['uncertainty'], method), marker, row['work_id'], 'landmark-boulder')
         if not children and _approved(db, version['id'], sector):
-            created.append(_store(db, version, sector, observation('', '', None, lon, lat, located['uncertainty'], located['method']),
-                                  source, marker, row['work_id'], 'landmark-sector'))
+            chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method']), marker, row['work_id'], 'landmark-sector')
     for subject_key, marker, lon, lat, located, row in best_marks(located_markers(db, version)):
         placed[subject_key] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], subject_key):
             value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
-            created.append(_store(db, version, subject_key, value, source, marker, row['work_id'], 'boulder:' + str(row['page_id'])))
+            chosen[subject_key] = (value, marker, row['work_id'], 'boulder:' + str(row['page_id']))
     # A container sits at the middle of its located children, and a sector covers them.
     for level in ('sector', 'area'):
         groups = {}
@@ -369,7 +369,8 @@ def derive(db, version):
             value = observation('', '', None, lon, lat, first[2]['uncertainty'], first[2]['method'], extent=extent)
             citation = db.execute('''SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
                 ORDER BY field='name' DESC LIMIT 1''', (version['id'], parent)).fetchone() or first[3]
-            created.append(_store(db, version, parent, value, source, citation, first[4]['work_id'], level))
+            chosen[parent] = (value, citation, first[4]['work_id'], level)
+    created = [_store(db, version, key, value, source, citation, unit, origin) for key, (value, citation, unit, origin) in chosen.items()]
     if not open_placement_work(db, version['id']):
         created += fill_unplaced(db, version, placed)
     return created
