@@ -380,6 +380,9 @@ def derive(db, version):
 FOLLOWS_PARENT = ('problem', 'route', 'pitch')
 FILLED_IN = 'its own place'
 REPLACED = 'A better position replaced this one.'
+LEFTOVER = 'Nothing in this source is in this sector.'
+# Close enough to a sector's boulders to read as one group on the map.
+SAME_SECTOR_METRES = 100.0
 
 
 def known_positions(db, version_id):
@@ -494,9 +497,56 @@ def retract_replaced(db, version, stored):
             fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': REPLACED}, subject_id=fact['source_subject_id'],
                                        observation=str(fact['observation_id']), visibility='MEMBERS', successor=True)
     return db.execute('''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
-        WHERE f.version_id=%s AND f.field='spatial_observation' AND f.recipe=%s AND f.removed AND r.previous_revision_id IS NOT NULL
+        WHERE f.version_id=%s AND f.removed AND f.verification_note=ANY(%s) AND r.previous_revision_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT %s''',
-        (version['id'], RECIPE, BATCH)).fetchall()
+        (version['id'], [REPLACED, LEFTOVER], BATCH)).fetchall()
+
+
+def adopt_into_sectors(db, version):
+    """A boulder drawn among a sector's boulders belongs to that sector, even where the book only ties it to the area."""
+    from .source_guides import _subject, _system_fact
+    known = {row['subject_key']: row['coordinates'] for row in db.execute("""SELECT f.subject_key,f.value#>'{normalized,geometry,coordinates}' AS coordinates
+        FROM facts f WHERE f.version_id=%s AND f.field='spatial_observation' AND f.subject_kind='boulder' AND NOT f.superseded AND NOT f.removed
+        AND f.value#>>'{normalized,geometry,type}'='Point' AND f.value->>'role'='subject_position'
+        AND coalesce(f.value#>>'{normalization,operation}','') NOT LIKE %s ORDER BY coalesce((f.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0) DESC""",
+        (version['id'], '%' + FILLED_IN + '%')).fetchall()}
+    boulders = db.execute("""SELECT e.*,p.kind AS parent_kind,p.parent_key AS grandparent FROM entities e JOIN entities p ON p.key=e.parent_key
+        WHERE e.version_id=%s AND e.kind='boulder' AND p.kind IN ('sector','area')""", (version['id'],)).fetchall()
+    members = [(row['parent_key'], row['grandparent'], known[row['key']]) for row in boulders if row['parent_kind'] == 'sector' and row['key'] in known]
+    moved = []
+    for boulder in boulders:
+        if boulder['parent_kind'] != 'area' or boulder['key'] not in known:
+            continue
+        here = known[boulder['key']]
+        near = [(_metres(here, point), sector) for sector, area, point in members if area == boulder['parent_key']]
+        if not near or min(near, key=lambda item: item[0])[0] > SAME_SECTOR_METRES:
+            continue
+        sector = min(near, key=lambda item: item[0])[1]
+        template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
+            ORDER BY field='subject_relation' DESC LIMIT 1""", (version['id'], boulder['key'])).fetchone()
+        if not template:
+            continue
+        db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (sector, boulder['key']))
+        relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': str(_subject(db, sector))}
+        moved.append(_system_fact(db, version, boulder, 'subject_relation', relation, template, 'MEMBERS', 'nearby-sector'))
+    return moved
+
+
+def _metres(a, b):
+    return math.hypot((a[0] - b[0]) * 111320 * math.cos(math.radians(a[1])), (a[1] - b[1]) * 110540)
+
+
+def withdraw_empty_sectors(db, version):
+    """A sector left with no name of its own and nothing in it is a leftover of an earlier reading, not a place."""
+    for fact in db.execute("""SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id FROM facts f
+        JOIN source_fact_revisions r ON r.id=f.delivery_revision_id JOIN entities e ON e.key=f.subject_key
+        WHERE f.version_id=%(version)s AND e.kind='sector' AND NOT f.superseded AND NOT f.removed
+        AND NOT EXISTS(SELECT 1 FROM entities child WHERE child.parent_key=e.key)
+        AND NOT EXISTS(SELECT 1 FROM facts other WHERE other.version_id=f.version_id AND other.subject_key=e.key AND NOT other.superseded AND NOT other.removed
+            AND other.field NOT IN ('spatial_observation','subject_relation'))""", {'version': version['id']}).fetchall():
+        db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (LEFTOVER, fact['id']))
+        fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': LEFTOVER}, subject_id=fact['source_subject_id'],
+                                   observation=str(fact['observation_id']), visibility='MEMBERS', successor=True)
 
 
 def open_placement_work(db, version_id):
@@ -509,7 +559,7 @@ def sketch_pages(db, version_id):
     return db.execute("""SELECT DISTINCT f.page_id FROM facts f LEFT JOIN source_map_calibrations c ON c.page_id=f.page_id
         WHERE f.version_id=%(version)s AND f.field='map_position' AND f.subject_kind IN ('boulder','sector') AND NOT f.superseded AND NOT f.removed
         AND (c.page_id IS NULL AND f.subject_kind='sector' OR c.status='unusable' AND c.detail->>'reason'<>'not_a_map' OR c.calibration ? 'landmarks'
-             OR c.calibration#>>'{sketchFit,level}'='rough' AND coalesce((c.calibration->>'readingVersion')::int,1)<%(reading)s)
+             OR c.calibration ? 'sketchFit' AND coalesce((c.calibration->>'readingVersion')::int,1)<%(reading)s)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration' AND u.receipt IS NULL AND u.input->>'pageId'=f.page_id::text)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.input_key=%(version_key)s||':'||f.page_id::text)
         AND (c.calibration ? 'sketchFit' OR NOT EXISTS(SELECT 1 FROM facts placed WHERE placed.version_id=f.version_id AND placed.subject_key=f.subject_key
@@ -612,6 +662,8 @@ def schedule(db):
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
             enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
         stored = derive(db, version)
+        adopt_into_sectors(db, version)
+        withdraw_empty_sectors(db, version)
         replaced = retract_replaced(db, version, stored)
         facts = pending_system_facts(db, version['id'])
         if facts:

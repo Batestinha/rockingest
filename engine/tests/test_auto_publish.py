@@ -128,6 +128,66 @@ class ReplacedPositions(unittest.TestCase):
             db.rollback()
 
 
+class Belonging(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.PersistenceTests.setUp
+    source = fixtures.PersistenceTests.source
+    ready_fact = fixtures.PersistenceTests.ready_fact
+
+    def entity(self, db, base, source, key, kind, parent=None):
+        db.execute("INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation) VALUES(%s,%s,%s,%s,'',%s,'[]',%s)",
+                   (key, base['version_id'], kind, key, parent, Jsonb(base['citation'])))
+        return fact_revisions.bind_subject(db, source['id'], {'key': key})
+
+    def fact(self, db, base, source, key, kind, field, value):
+        identifier = uid()
+        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,'',true,%s)''',
+            (identifier, base['version_id'], base['page_id'], base['unit_id'], key, kind, key, field, Jsonb(value), Jsonb(base['citation']),
+             identifier.replace('-', '') * 2, base['evidence_sha256'], base['recipe']))
+        subject = str(fact_revisions.bind_subject(db, source['id'], {'key': key}))
+        fact = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+        fact_revisions.materialize(db, fact, subject_id=subject, observation=str(fact_revisions.observation_id(db, source['id'], subject, identifier)))
+
+    def at(self, longitude, latitude):
+        return {'role': 'subject_position', 'normalized': {'geometry': {'type': 'Point', 'coordinates': [longitude, latitude]}}}
+
+    def test_a_boulder_among_a_sectors_boulders_joins_it_and_a_distant_one_stays(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'an-area', 'area')
+            sector = self.entity(db, base, source, 'a-sector', 'sector', 'an-area')
+            self.entity(db, base, source, 'inside', 'boulder', 'a-sector')
+            self.entity(db, base, source, 'beside', 'boulder', 'an-area')
+            self.entity(db, base, source, 'far', 'boulder', 'an-area')
+            self.fact(db, base, source, 'inside', 'boulder', 'spatial_observation', self.at(-9.0, 38.0))
+            self.fact(db, base, source, 'beside', 'boulder', 'spatial_observation', self.at(-9.0003, 38.0))
+            self.fact(db, base, source, 'far', 'boulder', 'spatial_observation', self.at(-9.02, 38.0))
+            version = {'id': base['version_id'], 'source_id': source['id']}
+            self.assertEqual(len(place_positions.adopt_into_sectors(db, version)), 1)
+            self.assertEqual(place_positions.adopt_into_sectors(db, version), [])
+            parents = {row['key']: row['parent_key'] for row in db.execute("SELECT key,parent_key FROM entities WHERE key IN ('beside','far')").fetchall()}
+            self.assertEqual(parents, {'beside': 'a-sector', 'far': 'an-area'})
+            relation = db.execute("SELECT value FROM facts WHERE subject_key='beside' AND field='subject_relation'").fetchone()['value']
+            self.assertEqual(relation['targetSourceSubjectId'], str(sector))
+            db.rollback()
+
+    def test_a_sector_with_no_name_and_nothing_in_it_is_withdrawn(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            for key in ('leftover', 'named', 'holding'):
+                self.entity(db, base, source, key, 'sector')
+                self.fact(db, base, source, key, 'sector', 'spatial_observation', self.at(-9.0, 38.0))
+            self.fact(db, base, source, 'named', 'sector', 'name', 'Named')
+            self.entity(db, base, source, 'child', 'boulder', 'holding')
+            place_positions.withdraw_empty_sectors(db, {'id': base['version_id'], 'source_id': source['id']})
+            gone = {row['subject_key']: row['removed'] for row in db.execute(
+                "SELECT subject_key,removed FROM facts WHERE field='spatial_observation' AND subject_key IN ('leftover','named','holding')").fetchall()}
+            self.assertEqual(gone, {'leftover': True, 'named': False, 'holding': False})
+            db.rollback()
+
+
 class WorkerStartup(unittest.TestCase):
     def test_main_does_not_shadow_its_module_imports(self):
         # An inner import made `threading` local to main() and crashed every worker on start.
