@@ -270,9 +270,9 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
              'Approximate position calculated from the source sketch map.', RECIPE))
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
         fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id), visibility='MEMBERS')
-    elif found['value'] != value:
+    elif found['value'] != value or found['removed']:
         # A better fit becomes a new revision. Rockdev's merge still keeps any local edit.
-        db.execute('UPDATE facts SET value=%s WHERE id=%s', (Jsonb(value), identifier))
+        db.execute('UPDATE facts SET value=%s,removed=false WHERE id=%s', (Jsonb(value), identifier))
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
         fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id),
                                    visibility='MEMBERS', successor=True)
@@ -378,6 +378,7 @@ def derive(db, version):
 # A climb appears at its boulder, so it only needs its own position when it has no parent to appear at.
 FOLLOWS_PARENT = ('problem', 'route', 'pitch')
 FILLED_IN = 'its own place'
+REPLACED = 'A better position replaced this one.'
 
 
 def known_positions(db, version_id):
@@ -471,6 +472,30 @@ def fill_unplaced(db, version, placed):
         created.append(_store(db, version, row['key'], observation('', '', None, x, y, float(uncertainty), method),
                               str(version['source_id']), citation, citation['unit_id'], 'inferred'))
     return created
+
+
+def retract_replaced(db, version, stored):
+    """A subject has one calculated position: the one this pass chose.
+
+    A position worked out from another page, or from an earlier reading of the map, otherwise
+    stays current everywhere and can sit kilometres from where the subject now is.
+    Returns the retractions still to be delivered.
+    """
+    if stored:
+        keys = {str(row['id']): row['subject_key'] for row in db.execute('SELECT id,subject_key FROM facts WHERE id=ANY(%s::uuid[])', (stored,)).fetchall()}
+        chosen = {keys[str(identifier)]: str(identifier) for identifier in stored}
+        for fact in db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id FROM facts f
+            JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+            WHERE f.version_id=%s AND f.field='spatial_observation' AND f.recipe=%s AND NOT f.removed AND NOT f.superseded
+            AND f.subject_key=ANY(%s) AND NOT f.id=ANY(%s::uuid[])''',
+                (version['id'], RECIPE, list(chosen), list(chosen.values()))).fetchall():
+            db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (REPLACED, fact['id']))
+            fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': REPLACED}, subject_id=fact['source_subject_id'],
+                                       observation=str(fact['observation_id']), visibility='MEMBERS', successor=True)
+    return db.execute('''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
+        WHERE f.version_id=%s AND f.field='spatial_observation' AND f.recipe=%s AND f.removed AND r.previous_revision_id IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT %s''',
+        (version['id'], RECIPE, BATCH)).fetchall()
 
 
 def open_placement_work(db, version_id):
@@ -585,7 +610,10 @@ def schedule(db):
             workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
             enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
-        derive(db, version)
+        stored = derive(db, version)
+        replaced = retract_replaced(db, version, stored)
         facts = pending_system_facts(db, version['id'])
         if facts:
             deliver(db, version, facts, 'calculated map positions')
+        if replaced:
+            deliver(db, version, replaced, REPLACED)

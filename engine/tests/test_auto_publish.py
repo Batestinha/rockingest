@@ -1,7 +1,10 @@
 import inspect
 import unittest
 
-from rockingest_engine import auto_publish, main
+import test_engine as fixtures
+from psycopg.types.json import Jsonb
+from rockingest_engine import auto_publish, fact_revisions, main, place_positions
+from rockingest_engine.db import connect, uid
 
 
 class AutoPublishRules(unittest.TestCase):
@@ -12,12 +15,117 @@ class AutoPublishRules(unittest.TestCase):
 
     def test_flagged_facts_keep_their_whole_place_in_review(self):
         rule = inspect.getsource(auto_publish.clean_facts)
-        for flag in ('NOT ready', 'uncertain', 'Open review finding', 'source_alternatives', 'subject_key NOT IN'):
+        for flag in ('subject_key NOT IN', 'structure'):
             self.assertIn(flag, rule)
+        for flag in ('NOT {fact}ready', 'uncertain', 'Open review finding', 'source_alternatives'):
+            self.assertIn(flag, inspect.getsource(auto_publish.doubt))
 
     def test_no_person_is_recorded_as_having_approved(self):
         self.assertTrue(auto_publish.REASON)
         self.assertIn('coalesce(s.auto_publish,s.kind=', inspect.getsource(auto_publish.maintain))
+
+
+UNKNOWN = {'type': 'source_alternatives', 'value': None, 'alternatives': [], 'explanation': 'The book prints a placeholder.'}
+CHOICE = {'type': 'source_alternatives', 'value': None, 'alternatives': ['One', 'Other'], 'explanation': 'Two spellings.'}
+
+
+class WhatReachesTheCatalogue(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.PersistenceTests.setUp
+    source = fixtures.PersistenceTests.source
+    ready_fact = fixtures.PersistenceTests.ready_fact
+
+    def released(self, *facts):
+        """Fields released for each (subject, kind, field, value, uncertain) of an invented place."""
+        source, base = self.ready_fact()
+        with connect() as db:
+            for subject, kind, field, value, uncertain in facts:
+                identifier = uid()
+                db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                        fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'',true,%s)''',
+                    (identifier, base['version_id'], base['page_id'], base['unit_id'], subject, kind, subject, field, Jsonb(value), Jsonb(base['citation']),
+                     identifier.replace('-', '') * 2, base['evidence_sha256'], uncertain, base['recipe']))
+                fact = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+                subject_id = str(uid())
+                db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)', (subject_id, source['id']))
+                fact_revisions.materialize(db, fact, subject_id=subject_id, observation=str(
+                    fact_revisions.observation_id(db, source['id'], subject_id, identifier)))
+            rows = auto_publish.clean_facts(db, base['version_id'])
+            db.rollback()
+        return {(row['subject_key'], row['field']) for row in rows if row['subject_key'] != base['subject_key']}
+
+    def test_a_printed_unknown_does_not_hold_a_problem_back(self):
+        released = self.released(('s1', 'problem', 'grade', UNKNOWN, True), ('s1', 'problem', 'description', 'A wall.', False))
+        self.assertIn(('s1', 'grade'), released)
+        self.assertIn(('s1', 'description'), released)
+
+    def test_a_real_doubt_stays_with_a_person_but_never_the_structure(self):
+        released = self.released(('s2', 'sector', 'spellings', CHOICE, True), ('s2', 'sector', 'name', 'Sector', False),
+                                 ('s2', 'sector', 'subject_relation', {'relation': 'parent'}, False),
+                                 ('s2', 'sector', 'description', 'Above the road.', False))
+        self.assertEqual(released, {('s2', 'name'), ('s2', 'subject_relation')})
+
+    def test_a_doubtful_name_is_not_released_as_structure(self):
+        self.assertEqual(self.released(('s3', 'boulder', 'name', CHOICE, True)), set())
+
+    def test_the_sample_never_holds_back_where_a_boulder_belongs(self):
+        subject = next(f's{n}' for n in range(5000) if self.sampled(f's{n}'))
+        released = self.released((subject, 'boulder', 'subject_relation', {'relation': 'parent'}, False),
+                                 (subject, 'boulder', 'description', 'Tall.', False))
+        self.assertEqual(released, {(subject, 'subject_relation')})
+
+    def sampled(self, key):
+        with connect() as db:
+            return db.execute('SELECT abs(hashtext(%s)::bigint)%%%s=0 AS sampled', (key, auto_publish.SAMPLE_ONE_IN)).fetchone()['sampled']
+
+
+class ReplacedPositions(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.PersistenceTests.setUp
+    source = fixtures.PersistenceTests.source
+    ready_fact = fixtures.PersistenceTests.ready_fact
+
+    def position(self, db, source, base, subject_key, subject_id, value, approved=True):
+        identifier = uid()
+        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe)
+            VALUES(%s,%s,%s,%s,%s,'boulder',%s,'spatial_observation',%s,%s,%s,%s,false,'',true,%s)''',
+            (identifier, base['version_id'], base['page_id'], base['unit_id'], subject_key, subject_key, Jsonb(value), Jsonb(base['citation']),
+             identifier.replace('-', '') * 2, base['evidence_sha256'], place_positions.RECIPE))
+        fact = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+        observation = fact_revisions.observation_id(db, source['id'], subject_id, identifier)
+        fact_revisions.materialize(db, fact, subject_id=subject_id, observation=str(observation))
+        fact = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+        if approved:
+            request = uid()
+            db.execute("INSERT INTO decision_requests(id,source_id,actor_id,state,input,input_sha256) VALUES(%s,%s,%s,'delivered','{}',%s)",
+                       (request, source['id'], uid(), request))
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,'Automatic: test')''',
+                (uid(), request, fact['id'], uid(), fact['fact_sha256'], fact['evidence_sha256'], Jsonb(value)))
+        return identifier
+
+    def test_only_the_position_chosen_this_pass_stays_current(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            subject_id = str(uid())
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)', (subject_id, source['id']))
+            wrong = self.position(db, source, base, 'boulder-a', subject_id, {'at': 'earlier reading'})
+            never_sent = self.position(db, source, base, 'boulder-a', subject_id, {'at': 'never approved'}, approved=False)
+            right = self.position(db, source, base, 'boulder-a', subject_id, {'at': 'best page'})
+            version = {'id': base['version_id'], 'source_id': source['id']}
+            pending = place_positions.retract_replaced(db, version, [wrong, right])
+            state = {str(row['id']): row['removed'] for row in db.execute('SELECT id,removed FROM facts WHERE id=ANY(%s::uuid[])', ([wrong, never_sent, right],)).fetchall()}
+            self.assertEqual(state, {wrong: True, never_sent: True, right: False})
+            # Only what reached the catalogue needs withdrawing from it.
+            self.assertEqual([str(row['id']) for row in pending], [wrong])
+            revision = db.execute('SELECT r.payload FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id WHERE f.id=%s', (wrong,)).fetchone()['payload']
+            self.assertEqual((revision['operation'], revision['value'], revision['revision']), ('retract', None, 2))
+            self.assertEqual(place_positions.retract_replaced(db, version, []), pending)
+            db.rollback()
 
 
 class WorkerStartup(unittest.TestCase):
