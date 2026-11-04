@@ -381,8 +381,6 @@ FOLLOWS_PARENT = ('problem', 'route', 'pitch')
 FILLED_IN = 'its own place'
 REPLACED = 'A better position replaced this one.'
 LEFTOVER = 'Nothing in this source is in this sector.'
-# Close enough to a sector's boulders to read as one group on the map.
-SAME_SECTOR_METRES = 100.0
 # A subject nothing ties to a place is taken to be in a sector this close.
 NEAR_A_SECTOR_METRES = 300.0
 
@@ -505,32 +503,36 @@ def retract_replaced(db, version, stored):
 
 
 def adopt_into_sectors(db, version):
-    """A boulder drawn among a sector's boulders belongs to that sector, even where the book only ties it to the area."""
+    """A boulder the book ties only to its area joins the nearest sector there, as Rockdev keeps every boulder
+    in a sector and both apps must agree. The guess is the source's to state and a person's to correct in Rockdev."""
     from .source_guides import _subject, _system_fact
-    known = {row['subject_key']: row['coordinates'] for row in db.execute("""SELECT f.subject_key,f.value#>'{normalized,geometry,coordinates}' AS coordinates
-        FROM facts f WHERE f.version_id=%s AND f.field='spatial_observation' AND f.subject_kind='boulder' AND NOT f.superseded AND NOT f.removed
-        AND f.value#>>'{normalized,geometry,type}'='Point' AND f.value->>'role'='subject_position'
-        AND coalesce(f.value#>>'{normalization,operation}','') NOT LIKE %s ORDER BY coalesce((f.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0) DESC""",
-        (version['id'], '%' + FILLED_IN + '%')).fetchall()}
-    boulders = db.execute("""SELECT e.*,p.kind AS parent_kind,p.parent_key AS grandparent FROM entities e JOIN entities p ON p.key=e.parent_key
-        WHERE e.version_id=%s AND e.kind='boulder' AND p.kind IN ('sector','area')""", (version['id'],)).fetchall()
-    members = [(row['parent_key'], row['grandparent'], known[row['key']]) for row in boulders if row['parent_kind'] == 'sector' and row['key'] in known]
+    known = {}
+    for row in db.execute("""SELECT subject_key,value#>'{normalized,geometry,coordinates}' AS coordinates,
+            coalesce(value#>>'{normalization,operation}','') LIKE %s AS filled FROM facts
+        WHERE version_id=%s AND field='spatial_observation' AND NOT superseded AND NOT removed AND value#>>'{normalized,geometry,type}'='Point'
+        AND value->>'role'='subject_position'""", ('%' + FILLED_IN + '%', version['id'])).fetchall():
+        if row['subject_key'] not in known or known[row['subject_key']]['filled']:
+            known[row['subject_key']] = row
+    entities = db.execute("""SELECT e.*,p.kind AS parent_kind,p.parent_key AS grandparent FROM entities e LEFT JOIN entities p ON p.key=e.parent_key
+        WHERE e.version_id=%s AND e.kind IN ('boulder','sector')""", (version['id'],)).fetchall()
+    marks = [(row['parent_key'], row['grandparent'], known[row['key']]['coordinates']) for row in entities
+             if row['kind'] == 'boulder' and row['parent_kind'] == 'sector' and row['key'] in known and not known[row['key']]['filled']]
+    marks += [(row['key'], row['parent_key'], known[row['key']]['coordinates']) for row in entities if row['kind'] == 'sector' and row['key'] in known]
     moved = []
-    for boulder in boulders:
-        if boulder['parent_kind'] != 'area' or boulder['key'] not in known:
+    for boulder in entities:
+        if boulder['kind'] != 'boulder' or boulder['parent_kind'] != 'area' or boulder['key'] not in known:
             continue
-        here = known[boulder['key']]
-        near = [(_metres(here, point), sector) for sector, area, point in members if area == boulder['parent_key']]
-        if not near or min(near, key=lambda item: item[0])[0] > SAME_SECTOR_METRES:
-            continue
-        sector = min(near, key=lambda item: item[0])[1]
+        here = known[boulder['key']]['coordinates']
+        near = [(_metres(here, point), sector) for sector, area, point in marks if area == boulder['parent_key']]
         template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
             ORDER BY field='subject_relation' DESC LIMIT 1""", (version['id'], boulder['key'])).fetchone()
-        if not template:
+        bound = db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (boulder['key'],)).fetchone()
+        if not near or not template or not bound:
             continue
+        sector = min(near, key=lambda item: item[0])[1]
         db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (sector, boulder['key']))
         relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': str(_subject(db, sector))}
-        moved.append(_system_fact(db, version, boulder, 'subject_relation', relation, template, 'MEMBERS', 'nearby-sector'))
+        moved.append(_system_fact(db, version, boulder, 'subject_relation', relation, template, 'MEMBERS', 'sector:' + str(sector)))
     return moved
 
 
@@ -709,8 +711,8 @@ def schedule(db):
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
             enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
         stored = derive(db, version)
-        adopt_into_sectors(db, version)
         adopt_orphans(db, version)
+        adopt_into_sectors(db, version)
         withdraw_empty_sectors(db, version)
         replaced = retract_replaced(db, version, stored)
         facts = pending_system_facts(db, version['id'])
