@@ -47,16 +47,21 @@ class Reading(unittest.TestCase):
 
     def test_a_stated_region_is_never_replaced_by_a_municipality(self):
         fail = lambda *_: self.fail('no lookup is needed')
-        self.assertEqual(books.resolve(self.book(), [[1, 2]], fail)['name'], 'Some Range')
+        self.assertEqual(books.resolve(self.book(), [[1, 2]], locate=fail)['name'], 'Some Range')
 
     def test_an_unstated_region_falls_back_on_the_municipality_its_places_are_in(self):
         seen = []
-        region = books.resolve(self.book(False), [[1, 2], [3, 4], [5, 6]], lambda x, y: seen.append((x, y)) or 'Town')
+        region = books.resolve(self.book(False), [[1, 2], [3, 4], [5, 6]], locate=lambda x, y: seen.append((x, y)) or 'Town')
         self.assertEqual((region['name'], region['kind'], region['agentName'], seen), ('Town', 'municipality', 'Some Range', [(3, 4)]))
 
     def test_the_agent_judgement_stands_when_nothing_can_be_looked_up(self):
-        self.assertEqual(books.resolve(self.book(False), [], lambda *_: self.fail('no places'))['name'], 'Some Range')
-        self.assertEqual(books.resolve(self.book(False), [[1, 2]], lambda *_: None)['name'], 'Some Range')
+        self.assertEqual(books.resolve(self.book(False), [], locate=lambda *_: self.fail('no places'))['name'], 'Some Range')
+        self.assertEqual(books.resolve(self.book(False), [[1, 2]], locate=lambda *_: None)['name'], 'Some Range')
+
+    def test_a_region_another_book_states_is_kept_over_a_municipality(self):
+        region = books.resolve(self.book(False), [[1, 2]], {'some range'}, lambda *_: self.fail('no lookup is needed'))
+        self.assertEqual(region['name'], 'Some Range')
+        self.assertEqual(books.resolve(self.book(False), [[1, 2]], {'another range'}, lambda *_: 'Town')['name'], 'Town')
 
     def test_nothing_names_a_particular_book(self):
         source = inspect.getsource(books)

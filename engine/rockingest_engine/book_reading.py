@@ -19,8 +19,8 @@ from . import blobs
 from . import fact_revisions
 from .db import add_unit, audit, enqueue, stable_id
 
-READING_VERSION = 1
-UNIT_VERSION = 'book-v1'
+READING_VERSION = 2
+UNIT_VERSION = 'book-v2'
 # Files added within this long of each other are one upload.
 BATCH_GAP_MINUTES = 15
 # Long enough for an upload in progress to finish arriving.
@@ -178,10 +178,11 @@ def municipality(longitude, latitude):
     return next((address[key] for key in ('municipality', 'town', 'city', 'county') if address.get(key)), None)
 
 
-def resolve(book, points, locate=municipality):
-    """The region to use: what the book states, else the municipality its places are in, else the agent's judgement."""
+def resolve(book, points, stated_elsewhere=(), locate=municipality):
+    """The region to use: what a book states, else the municipality its places are in, else the agent's judgement."""
     region = {**book['region'], 'agentName': book['region']['name']}
-    if region['stated']:
+    # A real region some other book names is better evidence than a municipal border.
+    if region['stated'] or region['name'].casefold() in stated_elsewhere:
         return region
     where = middle(points)
     name = locate(where[0], where[1]) if where else None
@@ -196,6 +197,7 @@ def perform(unit, settings):
             WHERE s.id=ANY(%s::uuid[]) AND s.retired_at IS NULL ORDER BY s.created_at,s.id''', (unit['input']['sourceIds'],)).fetchall()
         described = [describe(db, row) for row in rows]
         known = [row['name'] for row in db.execute('SELECT DISTINCT name FROM source_regions WHERE source_id<>ALL(%s::uuid[]) ORDER BY name', (unit['input']['sourceIds'],)).fetchall()]
+        stated = {row['name'].casefold() for row in db.execute('SELECT DISTINCT name FROM source_regions WHERE stated AND source_id<>ALL(%s::uuid[])', (unit['input']['sourceIds'],)).fetchall()}
         points = {row['display_name']: positions(db, row['version_id']) for row in rows}
     files = [item for item, _ in described]
     covers = [_small(cover) for _, cover in described if cover][:MOST_COVERS]
@@ -203,8 +205,9 @@ def perform(unit, settings):
     result = provider.invoke('topo_extraction', PROMPT + payload, SCHEMA, str(unit['id']), unit['attempt'], settings, image_blobs=covers or None, quality_first=True)
     reading = result['output']
     check(reading, [item['file'] for item in files])
+    stated |= {book['region']['name'].casefold() for book in reading['books'] if book['region']['stated']}
     for book in reading['books']:
-        book['resolved'] = resolve(book, [point for part in book['parts'] for point in points[part['file']]])
+        book['resolved'] = resolve(book, [point for part in book['parts'] for point in points[part['file']]], stated)
     return {'reading': reading, 'sources': {row['display_name']: str(row['id']) for row in rows}, 'provider': result['provider']}
 
 
