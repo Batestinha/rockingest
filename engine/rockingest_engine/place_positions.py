@@ -383,6 +383,8 @@ REPLACED = 'A better position replaced this one.'
 LEFTOVER = 'Nothing in this source is in this sector.'
 # Close enough to a sector's boulders to read as one group on the map.
 SAME_SECTOR_METRES = 100.0
+# A subject nothing ties to a place is taken to be in a sector this close.
+NEAR_A_SECTOR_METRES = 300.0
 
 
 def known_positions(db, version_id):
@@ -532,6 +534,51 @@ def adopt_into_sectors(db, version):
     return moved
 
 
+def adopt_orphans(db, version):
+    """Nothing in a source sits outside its tree: a boulder or climb no page ties to anything joins
+    the sector it is drawn beside, or otherwise the source's area, for a person to correct in Rockdev."""
+    from .source_guides import _subject, _system_fact
+    entities = db.execute('SELECT e.*,p.kind AS parent_kind,p.parent_key AS grandparent FROM entities e LEFT JOIN entities p ON p.key=e.parent_key WHERE e.version_id=%s',
+                          (version['id'],)).fetchall()
+    orphans = [row for row in entities if row['kind'] in ('boulder', *FOLLOWS_PARENT) and (not row['parent_key'] or (row['kind'] == 'boulder' and row['parent_kind'] == 'boulder'))]
+    if not orphans:
+        return []
+    rows = db.execute("""SELECT DISTINCT ON(subject_key) subject_key,value#>'{normalized,geometry,coordinates}' AS coordinates,
+            coalesce(value#>>'{normalization,operation}','') LIKE %s AS filled FROM facts
+        WHERE version_id=%s AND field='spatial_observation' AND NOT superseded AND NOT removed AND value#>>'{normalized,geometry,type}'='Point'
+        ORDER BY subject_key,coalesce(value#>>'{normalization,operation}','') LIKE %s""", ('%' + FILLED_IN + '%', version['id'], '%' + FILLED_IN + '%')).fetchall()
+    position = {row['subject_key']: row for row in rows}
+    kinds = {row['key']: row for row in entities}
+    marks = [(row['parent_key'], position[row['key']]['coordinates']) for row in entities
+             if row['kind'] == 'boulder' and row['parent_kind'] == 'sector' and row['key'] in position and not position[row['key']]['filled']]
+    marks += [(row['key'], position[row['key']]['coordinates']) for row in entities if row['kind'] == 'sector' and row['key'] in position and not position[row['key']]['filled']]
+    areas = [row for row in entities if row['kind'] == 'area']
+    moved = []
+    for orphan in orphans:
+        template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed ORDER BY field='name' DESC LIMIT 1""",
+                              (version['id'], orphan['key'])).fetchone()
+        bound = db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (orphan['key'],)).fetchone()
+        if not template or not bound:
+            continue
+        place = position.get(orphan['key'])
+        target = orphan['grandparent'] if orphan['parent_kind'] == 'boulder' and orphan['grandparent'] else None
+        nearest = min(((_metres(place['coordinates'], mark), sector) for sector, mark in marks), default=None, key=lambda item: item[0]) if place else None
+        if not target and nearest and not place['filled'] and nearest[0] <= NEAR_A_SECTOR_METRES:
+            target = nearest[1]
+        if not target and nearest:
+            # Too far to say which sector, but the nearest one says which area.
+            sector = kinds[nearest[1]]
+            target = sector['parent_key'] if sector['parent_kind'] == 'area' else None
+        if not target and len(areas) == 1:
+            target = areas[0]['key']
+        if not target or target == orphan['key']:
+            continue
+        db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (target, orphan['key']))
+        relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': str(_subject(db, target))}
+        moved.append(_system_fact(db, version, orphan, 'subject_relation', relation, template, 'MEMBERS', 'tree:' + str(target)))
+    return moved
+
+
 def _metres(a, b):
     return math.hypot((a[0] - b[0]) * 111320 * math.cos(math.radians(a[1])), (a[1] - b[1]) * 110540)
 
@@ -663,6 +710,7 @@ def schedule(db):
             enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
         stored = derive(db, version)
         adopt_into_sectors(db, version)
+        adopt_orphans(db, version)
         withdraw_empty_sectors(db, version)
         replaced = retract_replaced(db, version, stored)
         facts = pending_system_facts(db, version['id'])
