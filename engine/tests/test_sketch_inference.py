@@ -285,6 +285,27 @@ class OnePositionPerSubject(unittest.TestCase):
         self.assertEqual(stored['child'][0], stored['child'][1])
 
 
+class OnePositionPerPass(unittest.TestCase):
+    def test_a_subject_placed_two_ways_is_stored_once(self):
+        stored = []
+        class Result:
+            def __init__(self, rows=()): self.rows = list(rows)
+            def fetchone(self): return self.rows[0] if self.rows else None
+            def fetchall(self): return self.rows
+        class Db:
+            def execute(self, sql, *a):
+                return Result([{'key': 'child'}] if 'parent_key=%s' in sql and 'boulder' in sql else [])
+        located = {'uncertainty': 80.0, 'method': 'exact'}
+        row = {'page_id': 'p1', 'work_id': 'w'}
+        sector = [({'id': 'a', 'subject_key': 'sector'}, 1.0, 1.0, located, row)]
+        marker = [({'id': 'b', 'subject_key': 'child'}, 5.0, 5.0, located, row)]
+        with patch.object(positions, 'located_sectors', side_effect=lambda *_: list(sector)), patch.object(positions, 'located_markers', side_effect=lambda *_: list(marker)), \
+             patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
+             patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value['normalized']['geometry']['coordinates']))):
+            positions.derive(Db(), {'id': 'v', 'source_id': 's'})
+        self.assertEqual([item for item in stored if item[0] == 'child'], [('child', [5.0, 5.0])])
+
+
 class FilledPositionsStayPut(unittest.TestCase):
     def fill(self, anchor, existing):
         stored = []
