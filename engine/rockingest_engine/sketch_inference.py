@@ -20,7 +20,9 @@ import urllib.request
 import jsonschema
 
 STAGE = 'sketch'
-UNIT_VERSION = 'sketch-v1'
+UNIT_VERSION = 'sketch-v2'
+READING_VERSION = 2
+AGREEMENT_METRES = 3000.0
 CONTEXT_CHARACTERS = 6000
 LOOKUP_AGENT = 'Topomare-Rockingest/1 (+https://topomare.de)'
 NOMINATIM = 'https://nominatim.openstreetmap.org/search'
@@ -40,7 +42,7 @@ SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['isMap',
               'landmarks': {'type': 'array', 'maxItems': 16, 'items': {
                   'type': 'object', 'additionalProperties': False, 'required': ['name', 'kind', 'points'],
                   'properties': {'name': {'type': ['string', 'null']},
-                                 'kind': {'enum': ['point', 'road', 'trail', 'parking']},
+                                 'kind': {'enum': ['point', 'sector', 'road', 'trail', 'parking']},
                                  'points': {'type': 'array', 'minItems': 1, 'maxItems': 16, 'items': _POINT}}}},
               'notes': {'type': 'string'}}}
 PROMPT = '''This image is one page of a climbing guidebook, and below it is what the guide says about itself.
@@ -49,9 +51,10 @@ places: where this is anywhere in the world, as searches for a map, most specifi
 for example a village with its municipality and country, then the municipality with its country, then the country.
 Use what the guide states. Where it does not say, give your best judgement from its names, language and publisher:
 always give at least a country, because every place in a guide has to appear somewhere on the map.
-landmarks: each real-world thing this page names or draws, other than climbing boulders and sectors, unless the
-name is another climbing sector shown here.
-- point: a named place such as a building, peak or climbing sector, at the middle of where it is drawn.
+landmarks: each real-world thing this page names or draws, other than the boulders themselves.
+- point: a place with a distinctive name that a general map would know, such as a named building, peak or village, at
+the middle of where it is drawn. Leave out generic labels such as WC, Parking or Viewpoint.
+- sector: a named climbing sector or crag, at the middle of where it is drawn.
 - road: a named or numbered road. Copy the printed name exactly, and trace it with up to 16 points along the drawing.
 - trail: a drawn path, named or not, traced the same way.
 - parking: a drawn parking place, named or not.
@@ -90,6 +93,18 @@ def search(text, *, around=None):
     if around:
         query.update(viewbox=','.join(f'{value:.6f}' for value in around), bounded=1)
     return _fetch(urllib.request.Request(NOMINATIM + '?' + urllib.parse.urlencode(query), headers={'User-Agent': LOOKUP_AGENT}))
+
+
+def road_nearby(name, longitude, latitude, radius=AGREEMENT_METRES):
+    """A road by its name or number close to known landmarks, which a name search can miss. Best effort."""
+    pattern = re.sub(r'[\\"]', '', name)
+    query = (f'[out:json][timeout:20];(way(around:{radius:.0f},{latitude:.6f},{longitude:.6f})[highway]["name"~"{pattern}",i];'
+             f'way(around:{radius:.0f},{latitude:.6f},{longitude:.6f})[highway]["ref"~"{pattern}",i];);out geom 40;')
+    request = urllib.request.Request(OVERPASS, data=urllib.parse.urlencode({'data': query}).encode(), headers={'User-Agent': LOOKUP_AGENT})
+    try:
+        return [[[node['lon'], node['lat']] for node in element['geometry']] for element in _fetch(request)['elements'] if element.get('geometry')]
+    except (OSError, ValueError, KeyError):
+        return []
 
 
 def unnamed_features(longitude, latitude, radius):
@@ -208,7 +223,8 @@ def _nearest(point, segments):
     return best, best_distance
 
 
-WEIGHTS = {'point': 2.0, 'road': 1.5, 'parking': 0.5, 'trail': 0.5}
+WEIGHTS = {'point': 2.0, 'sector': 2.0, 'road': 1.5, 'parking': 0.5, 'trail': 0.5}
+ANCHORS = ('point', 'sector', 'road')
 
 
 def _samples(features, width, height):
@@ -264,7 +280,7 @@ def fit_sketch(features, width, height):
     of scales are tried. Returns None unless two different features agree on an answer.
     """
     usable = [f for f in features if f.get('lines')]
-    if len({f['name'] or f['kind'] for f in usable if f['kind'] in ('point', 'road')}) < 2:
+    if len({f['name'] or f['kind'] for f in usable if f['kind'] in ANCHORS}) < 2:
         return None
     origin = usable[0]['lines'][0][0]
     frame = _Frame(origin[0], origin[1])
@@ -335,21 +351,49 @@ def _features(reading, locality, siblings):
     for landmark in reading['landmarks']:
         lines = []
         sibling = siblings.get(_name(landmark.get('name')))
-        if landmark['kind'] == 'point' and sibling:
+        if landmark['kind'] in ('point', 'sector') and sibling:
             lines = [[sibling]]
         elif landmark['kind'] in ('point', 'road'):
+            # A climbing sector's name means nothing to a general map: only another part of the guide can place it.
             lines = resolve(landmark, locality)
         features.append({**landmark, 'lines': lines, 'siblingAnchor': bool(sibling)})
     return features
 
 
+def _distance(a, b):
+    return math.hypot((a[0] - b[0]) * 111320 * math.cos(math.radians(a[1])), (a[1] - b[1]) * 110540)
+
+
+def agreeing(features):
+    """Only the matches that lie together. A name search also finds namesakes in other towns,
+    and a sketch shows one small area, so the largest group of nearby features is the real one."""
+    anchors = [f for f in features if f['kind'] in ANCHORS and f.get('lines')]
+    seeds = [line[0][:2] for f in anchors for line in f['lines']] + [point[:2] for f in anchors for line in f['lines'] for point in line[::8]]
+    def near(point, seed):
+        return _distance(point, seed) <= AGREEMENT_METRES
+    def supporters(seed):
+        return sum(any(near(point, seed) for line in f['lines'] for point in line) for f in anchors)
+    best = max(seeds, key=lambda seed: (supporters(seed), -_distance(seed, seeds[0])), default=None)
+    if best is None:
+        return features
+    kept = []
+    for feature in features:
+        if feature['kind'] not in ANCHORS or not feature.get('lines'):
+            kept.append(feature)
+            continue
+        lines = [[point for point in line if near(point, best)] for line in feature['lines']]
+        kept.append({**feature, 'lines': [line for line in lines if line]})
+    return kept
+
+
 def conclude(reading, features, locality, fallback, width, height):
     """The best placement the evidence allows, or None if the map knows nothing it was told."""
+    features = agreeing(features)
     fitted = fit_sketch(features, width, height)
     if fitted:
         return fitted
     for feature in features:
-        if feature['kind'] == 'point' and feature['lines']:
+        if feature['kind'] in ('point', 'sector') and feature['lines']:
             lon, lat = feature['lines'][0][0][:2]
             # One landmark fixes where the sketch is, but not its scale or direction.
             return rough_placement({'name': feature['name'], 'longitude': lon, 'latitude': lat, 'uncertainty': 1000.0},
@@ -407,11 +451,11 @@ def refit_from_siblings(db, version):
     siblings = sibling_positions(db, version['id']) if rows else {}
     for row in rows:
         read = row['calibration'].get('landmarksRead') or []
-        known = [f for f in read if f['kind'] == 'point' and _name(f['name']) in siblings]
+        known = [f for f in read if f['kind'] in ('point', 'sector') and _name(f['name']) in siblings]
         if not known:
             continue
         features = [{**f, 'lines': [[siblings[_name(f['name'])]]] if f in known else f['lines']} for f in read]
-        sketch = fit_sketch(features, row['width'] or 1000, row['height'] or 1000)
+        sketch = fit_sketch(agreeing(features), row['width'] or 1000, row['height'] or 1000)
         if sketch:
             calibration = {**row['calibration'], 'sketchFit': sketch, 'landmarksRead': [_stored(f) for f in features]}
             db.execute('UPDATE source_map_calibrations SET calibration=%s,detail=%s WHERE page_id=%s',
@@ -438,16 +482,27 @@ def perform(unit, settings):
         fallback = None if locality else fallback_place(siblings, names['display_name'], names['area_name'])
         features = _features(reading, locality or fallback, siblings)
         anchor = locality or fallback
-        if anchor and anchor['uncertainty'] <= SEARCH_RADIUS_METRES and any(f['kind'] in ('trail', 'parking') for f in features):
-            extra = unnamed_features(anchor['longitude'], anchor['latitude'], SEARCH_RADIUS_METRES / 5)
+        # The stated place may be broad, so look for paths around the landmarks that agree.
+        together = [line[0] for f in agreeing(features) if f['kind'] in ANCHORS for line in f['lines']]
+        if together:
+            anchor_point = {'longitude': together[0][0], 'latitude': together[0][1], 'uncertainty': 0.0}
+        else:
+            anchor_point = anchor
+        if anchor_point and anchor_point['uncertainty'] <= SEARCH_RADIUS_METRES and any(f['kind'] in ('trail', 'parking') for f in features):
+            extra = unnamed_features(anchor_point['longitude'], anchor_point['latitude'], SEARCH_RADIUS_METRES / 5)
             for feature in features:
                 if feature['kind'] in extra:
                     feature['lines'] = extra[feature['kind']]
+        agreed = agreeing(features)
+        if together:
+            for feature, trimmed in zip(features, agreed):
+                if feature['kind'] == 'road' and feature['name'] and not trimmed['lines']:
+                    feature['lines'] = road_nearby(feature['name'], together[0][0], together[0][1])
     except OSError as error:
         raise LookupUnavailable(str(error)) from error
     sketch = conclude(reading, features, locality, fallback, page['width'] or 1000, page['height'] or 1000)
     calibration = {'isMap': reading['isMap'], 'controls': [], 'scaleBar': None, 'scaleBarMetres': None, 'north': None,
-                   'notes': reading['notes'], 'places': reading['places'], 'landmarksRead': [_stored(f) for f in features]}
+                   'notes': reading['notes'], 'places': reading['places'], 'readingVersion': READING_VERSION, 'landmarksRead': [_stored(f) for f in features]}
     if sketch:
         calibration.update(sketchFit=sketch, localityPlace=anchor)
     else:
