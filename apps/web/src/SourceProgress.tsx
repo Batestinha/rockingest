@@ -46,7 +46,7 @@ export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
     </>:null}
     <Text type="secondary">{t('Grouped by subject and source page.')}</Text>
     <Text>{t('{0} facts awaiting verification',p.facts.awaitingVerification)}</Text>
-    <Text type="secondary">{t('{0} facts reviewed by a person',p.facts.reviewed)}</Text>
+    <Text type="secondary">{t('{0} facts reviewed by a person',p.facts.reviewedByPerson??p.facts.reviewed)}</Text>
   </div>;
 }
 const issueLabels={defect:'Processing failure',external:'External blocker',wait:'Expected wait',paused:'Paused'} as const;

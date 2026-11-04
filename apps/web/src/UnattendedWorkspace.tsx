@@ -28,7 +28,7 @@ const problemCount=(progress:SourceProgress)=>progress.issues
 
 const {Title,Text,Paragraph}=Typography;
 const ROW_BATCH=30;
-export const sourceStatus={processing:'Processing',ready_for_review:'Processed, ready for review',reviewed:'Reviewed'} as const;
+export const sourceStatus={processing:'Processing',ready_for_review:'Processed, ready for review',reviewed:'All facts decided'} as const;
 export const sourceStatusCopy={ready_for_review:'Automated work is finished. Extracted facts need a human decision.',
   processing:'Capture, extraction, verification or recovery is underway. Facts already extracted can be reviewed.',
   reviewed:'Every extracted fact has a decision. Websites are still checked for changes on their schedule.'} as const;
@@ -156,7 +156,7 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
             <Button type="text" className="source-row-expand" aria-expanded={open_} aria-label={t('Processing details for {0}',row.displayName)} icon={open_?<ChevronDown size={16}/>:<ChevronRight size={16}/>} onClick={()=>toggle(row.sourceId)}/>
             <div className="source-row-name">{name(row)}</div>
             <div className="source-row-pages">{pages.total?<><Progress percent={pages.percent} showInfo={false} size="small" aria-label={t('{0} of {1} pages fully processed',pages.completed,pages.total)}/><Text type="secondary">{t('{0} / {1} pages processed',pages.completed,pages.total)}</Text></>:null}</div>
-            <div className="source-row-pages source-row-reviewed">{status!=='reviewed'&&reviewed.total?<><Progress percent={reviewed.percent} showInfo={false} size="small" strokeColor="var(--ant-color-success,#4cac8c)" aria-label={t('{0} of {1} pages reviewed',reviewed.completed,reviewed.total)}/><Text type="secondary">{t('{0} / {1} pages reviewed',reviewed.completed,reviewed.total)}</Text></>:null}</div>
+            <div className="source-row-pages source-row-reviewed">{status!=='reviewed'&&reviewed.total?<><Progress percent={reviewed.percent} showInfo={false} size="small" strokeColor="var(--ant-color-success,#4cac8c)" aria-label={t('{0} of {1} pages reviewed',reviewed.completed,reviewed.total)}/><Text type="secondary">{t('{0} / {1} pages reviewed',reviewed.completed,reviewed.total)}</Text></>:null}{reviewed.automatic?<Text type="secondary">{t(reviewed.automatic===1?'1 page approved automatically':'{0} pages approved automatically',reviewed.automatic)}</Text>:null}</div>
             <div className="source-row-state" title={health.text}>{problemTotal?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>
               {t(problemTotal===1?'1 processing problem':'{0} processing problems',problemTotal)}</Tag>:<Text type={health.tone==='secondary'?'secondary':health.tone} ellipsis>{health.text}</Text>}</div>
             <div className="source-row-facts">{row.progress.facts.ready?<Text strong>{t('{0} to review',row.progress.facts.ready)}</Text>:null}</div>
