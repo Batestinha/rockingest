@@ -108,3 +108,38 @@ class SavedRowWait(unittest.TestCase):
             self.assertIs(_with_current_wait(saved, 'administrative_pause'), saved)
         plain = {'sourceId': 'a', 'progress': {'facts': {}}}
         self.assertIs(_with_current_wait(plain, 'administrative_pause'), plain)
+
+
+class PrintedOrder(unittest.TestCase):
+    def fact(self, page, y=None, text='entry', field='name'):
+        locator = {'evidenceKind': 'visual', 'region': {'x': .1, 'y': y}} if y is not None else {}
+        return {'field': field, 'value': {}, 'citation': {'pageId': page, 'sourceText': text, 'locator': locator}}
+
+    def subject(self, key, label, facts, parent=None):
+        return {'key': key, 'name': key, 'sourceLabel': label, 'parentKey': parent, 'facts': facts}
+
+    def order(self, *rows):
+        from rockingest_engine import views
+        pages = {'map': {'number': 6, 'text': '', 'geometry': None}, 'book': {'number': 8, 'text': 'entry', 'geometry': None},
+                 'next': {'number': 9, 'text': 'entry', 'geometry': None}}
+        return [row['key'] for row in views.document_subject_order({row['key']: row for row in rows}, {}, pages)]
+
+    def test_boulders_follow_the_book_and_not_an_earlier_map(self):
+        rows = [self.subject(name, name[-1], [self.fact('map', y), self.fact('book', y2)], 'sector')
+                for name, y, y2 in (('Boulder C', .1, .7), ('Boulder A', .9, .1), ('Boulder B', .5, .4))]
+        rows += [self.subject(f'{name} 1', '1', [self.fact('book')], name) for name in ('Boulder A', 'Boulder B', 'Boulder C')]
+        rows.append(self.subject('sector', None, [self.fact('map', .05)]))
+        self.assertEqual(self.order(*rows), ['sector', 'Boulder A', 'Boulder A 1', 'Boulder B', 'Boulder B 1', 'Boulder C', 'Boulder C 1'])
+
+    def test_labels_on_one_page_follow_their_printed_sequence(self):
+        rows = [self.subject(f'p{label}', label, [self.fact('book', y)], None)
+                for label, y in (('3', .1), ("2'", .2), ('10', .3), ('2', .4), ('1', .5))]
+        self.assertEqual(self.order(*rows), ['p1', 'p2', "p2'", 'p3', 'p10'])
+
+    def test_a_later_page_still_comes_later(self):
+        rows = [self.subject('A', 'A', [self.fact('next', .1)]), self.subject('B', 'B', [self.fact('book', .9)])]
+        self.assertEqual(self.order(*rows), ['B', 'A'])
+
+    def test_unlabelled_entries_keep_their_reading_position(self):
+        rows = [self.subject('Zebra', None, [self.fact('book', .1)]), self.subject('Apple', None, [self.fact('book', .9)])]
+        self.assertEqual(self.order(*rows), ['Zebra', 'Apple'])
