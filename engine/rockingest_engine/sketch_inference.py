@@ -29,15 +29,14 @@ SEARCH_RADIUS_METRES = 15000.0
 SHORTEST_SKETCH_METRES, LONGEST_SKETCH_METRES = 80.0, 8000.0
 NOMINAL_SKETCH_METRES = 1000.0
 MOST_FITTED_UNCERTAINTY = 1500.0
-# The middle of the working area, for a guide that gives no usable place at all.
-COUNTRY = {'name': 'Portugal', 'longitude': -8.0, 'latitude': 39.5, 'uncertainty': 300000.0}
+LARGEST_PLACE_METRES = 1500000.0
 
 _POINT = {'type': 'object', 'additionalProperties': False, 'required': ['x', 'y'],
           'properties': {'x': {'type': 'number', 'minimum': 0, 'maximum': 1}, 'y': {'type': 'number', 'minimum': 0, 'maximum': 1}}}
-SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['isMap', 'locality', 'landmarks', 'notes'],
+SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['isMap', 'places', 'landmarks', 'notes'],
           'properties': {
               'isMap': {'type': 'boolean'},
-              'locality': {'type': ['string', 'null']},
+              'places': {'type': 'array', 'minItems': 1, 'maxItems': 5, 'items': {'type': 'string', 'minLength': 2}},
               'landmarks': {'type': 'array', 'maxItems': 16, 'items': {
                   'type': 'object', 'additionalProperties': False, 'required': ['name', 'kind', 'points'],
                   'properties': {'name': {'type': ['string', 'null']},
@@ -46,8 +45,10 @@ SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['isMap',
               'notes': {'type': 'string'}}}
 PROMPT = '''This image is one page of a climbing guidebook, and below it is what the guide says about itself.
 The guide prints no usable coordinates. Report what would let someone find this place on a real map.
-locality: the most specific place the guide's words or this page state, as a search for a map, for example a
-parish, town and municipality. Use only what the guide states; use null if it states nothing.
+places: where this is anywhere in the world, as searches for a map, most specific first and ending with the country,
+for example a village with its municipality and country, then the municipality with its country, then the country.
+Use what the guide states. Where it does not say, give your best judgement from its names, language and publisher:
+always give at least a country, because every place in a guide has to appear somewhere on the map.
 landmarks: each real-world thing this page names or draws, other than climbing boulders and sectors, unless the
 name is another climbing sector shown here.
 - point: a named place such as a building, peak or climbing sector, at the middle of where it is drawn.
@@ -133,7 +134,7 @@ def locate_locality(text):
         south, north, west, east = (float(value) for value in result['boundingbox'])
         longitude, latitude = float(result['lon']), float(result['lat'])
         size = math.hypot((east - west) * 111320 * math.cos(math.radians(latitude)), (north - south) * 110540)
-        return {'name': text, 'longitude': longitude, 'latitude': latitude, 'uncertainty': max(1000.0, min(size / 2, 50000.0))}
+        return {'name': text, 'longitude': longitude, 'latitude': latitude, 'uncertainty': max(1000.0, min(size / 2, LARGEST_PLACE_METRES))}
     return None
 
 
@@ -141,7 +142,8 @@ def resolve(landmark, locality):
     """Real-world candidates for a named landmark near the locality, as lists of lon/lat points."""
     if not landmark.get('name') or not locality:
         return []
-    results = search(landmark['name'], around=_box(locality['longitude'], locality['latitude'], SEARCH_RADIUS_METRES))
+    radius = max(SEARCH_RADIUS_METRES, locality['uncertainty'])
+    results = search(landmark['name'], around=_box(locality['longitude'], locality['latitude'], radius))
     if landmark['kind'] == 'road':
         return [line for result in results for line in _lines(result.get('geojson'))]
     return [[[float(result['lon']), float(result['lat'])]] for result in results[:3]]
@@ -342,7 +344,7 @@ def _features(reading, locality, siblings):
 
 
 def conclude(reading, features, locality, fallback, width, height):
-    """The best placement the evidence allows. There is always one."""
+    """The best placement the evidence allows, or None if the map knows nothing it was told."""
     fitted = fit_sketch(features, width, height)
     if fitted:
         return fitted
@@ -352,7 +354,8 @@ def conclude(reading, features, locality, fallback, width, height):
             # One landmark fixes where the sketch is, but not its scale or direction.
             return rough_placement({'name': feature['name'], 'longitude': lon, 'latitude': lat, 'uncertainty': 1000.0},
                                    width, height, feature['points'][0])
-    return rough_placement(locality or fallback, width, height)
+    anchor = locality or fallback
+    return rough_placement(anchor, width, height) if anchor else None
 
 
 def source_prose(db, version_id, page_id):
@@ -373,13 +376,22 @@ def source_prose(db, version_id, page_id):
     return '\n'.join(parts) + '\n\n' + text[:CONTEXT_CHARACTERS]
 
 
-def fallback_place(version_name, area_name):
-    """Somewhere to put a source whose agent found no locality: its own names, then the country."""
-    for text in (area_name, re.sub(r'\.[a-z0-9]+$', '', version_name or '').replace('_', ' ')):
+def first_place(places):
+    """The most specific of these the map knows."""
+    for text in places:
         found = locate_locality(text) if text else None
         if found:
             return found
-    return COUNTRY
+    return None
+
+
+def fallback_place(siblings, version_name, area_name):
+    """Somewhere for a source whose stated places the map does not know."""
+    if siblings:
+        points = list(siblings.values())
+        lon, lat = sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
+        return {'name': 'the other parts of this guide', 'longitude': lon, 'latitude': lat, 'uncertainty': 5000.0}
+    return first_place([area_name, re.sub(r'\.[a-z0-9]+$', '', version_name or '').replace('_', ' ')])
 
 
 def _stored(feature):
@@ -422,11 +434,12 @@ def perform(unit, settings):
     reading = result['output']
     jsonschema.validate(reading, SCHEMA)
     try:
-        locality = locate_locality(reading['locality'])
-        fallback = fallback_place(names['display_name'], names['area_name']) if not locality else COUNTRY
-        features = _features(reading, locality or (fallback if fallback is not COUNTRY else None), siblings)
-        if locality and any(f['kind'] in ('trail', 'parking') for f in features):
-            extra = unnamed_features(locality['longitude'], locality['latitude'], SEARCH_RADIUS_METRES / 5)
+        locality = first_place(reading['places'])
+        fallback = None if locality else fallback_place(siblings, names['display_name'], names['area_name'])
+        features = _features(reading, locality or fallback, siblings)
+        anchor = locality or fallback
+        if anchor and anchor['uncertainty'] <= SEARCH_RADIUS_METRES and any(f['kind'] in ('trail', 'parking') for f in features):
+            extra = unnamed_features(anchor['longitude'], anchor['latitude'], SEARCH_RADIUS_METRES / 5)
             for feature in features:
                 if feature['kind'] in extra:
                     feature['lines'] = extra[feature['kind']]
@@ -434,7 +447,9 @@ def perform(unit, settings):
         raise LookupUnavailable(str(error)) from error
     sketch = conclude(reading, features, locality, fallback, page['width'] or 1000, page['height'] or 1000)
     calibration = {'isMap': reading['isMap'], 'controls': [], 'scaleBar': None, 'scaleBarMetres': None, 'north': None,
-                   'notes': reading['notes'], 'locality': reading['locality'], 'sketchFit': sketch,
-                   'localityPlace': locality or fallback,
-                   'landmarksRead': [_stored(f) for f in features]}
+                   'notes': reading['notes'], 'places': reading['places'], 'landmarksRead': [_stored(f) for f in features]}
+    if sketch:
+        calibration.update(sketchFit=sketch, localityPlace=anchor)
+    else:
+        calibration['unplacedReason'] = 'the_map_knows_none_of_the_places_given'
     return {'calibration': calibration, 'provider': result['provider']}

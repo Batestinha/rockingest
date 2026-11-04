@@ -88,6 +88,8 @@ def fit(calibration, width, height, page=None):
         found = calibration['sketchFit']
         return {'locate': locator(found), 'residual': found['residual'], 'method': found['method'],
                 'controls': len(found['matched']), 'textAnchors': 0, 'uncertainty': found['uncertainty']}, None
+    if calibration.get('unplacedReason'):
+        return None, calibration['unplacedReason']
     if not calibration.get('isMap'):
         return None, 'not_a_map'
     from climbing_ingest_worker.source_coordinates import parse_printed_coordinates

@@ -94,9 +94,29 @@ class AlwaysSomewhere(unittest.TestCase):
     def test_no_locality_uses_the_fallback(self):
         self.assertEqual(self.conclude([], locality=None)['matched'], ['Fallback'])
 
-    def test_when_no_name_is_known_the_country_is_still_a_place(self):
+    def test_nothing_is_ever_placed_in_a_default_country(self):
         with patch.object(sketch, 'locate_locality', return_value=None):
-            self.assertIs(sketch.fallback_place('file.pdf', None), sketch.COUNTRY)
+            self.assertIsNone(sketch.fallback_place({}, 'file.pdf', None))
+        self.assertIsNone(sketch.conclude({'landmarks': []}, [], None, None, WIDTH, HEIGHT))
+        located, reason = positions.fit({'unplacedReason': 'the_map_knows_none_of_the_places_given', 'isMap': True, 'controls': []}, WIDTH, HEIGHT)
+        self.assertIsNone(located)
+        self.assertEqual(reason, 'the_map_knows_none_of_the_places_given')
+
+    def test_the_most_specific_place_the_map_knows_wins_anywhere_in_the_world(self):
+        known = {'Far Country': {'name': 'Far Country', 'longitude': 120.0, 'latitude': -30.0, 'uncertainty': 900000.0}}
+        with patch.object(sketch, 'locate_locality', side_effect=lambda text: known.get(text)):
+            self.assertEqual(sketch.first_place(['Unknown Village', 'Far Country'])['longitude'], 120.0)
+
+    def test_a_country_sized_place_widens_the_search_for_its_landmarks(self):
+        place = {'name': 'Far Country', 'longitude': 120.0, 'latitude': -30.0, 'uncertainty': 900000.0}
+        with patch.object(sketch, 'search', return_value=[]) as lookup:
+            sketch.resolve({'name': 'Test Road', 'kind': 'road'}, place)
+        west, _, east, _ = lookup.call_args.kwargs['around']
+        self.assertGreater(east - west, 10)
+
+    def test_other_parts_of_a_guide_place_a_source_that_names_nowhere_known(self):
+        found = sketch.fallback_place({'a': [10.0, 40.0], 'b': [12.0, 42.0]}, 'file.pdf', None)
+        self.assertEqual((found['longitude'], found['latitude']), (11.0, 41.0))
 
     def test_a_stored_fit_becomes_a_map_position_with_its_uncertainty(self):
         found = self.conclude([])
@@ -111,7 +131,7 @@ class AlwaysSomewhere(unittest.TestCase):
 
 class WhatTheAgentMayDo(unittest.TestCase):
     def test_the_agent_cannot_return_coordinates(self):
-        reading = {'isMap': True, 'locality': 'x', 'notes': '', 'landmarks': [
+        reading = {'isMap': True, 'places': ['Somewhere'], 'notes': '', 'landmarks': [
             {'name': 'A', 'kind': 'point', 'points': [{'x': .1, 'y': .1}], 'longitude': -8.0}]}
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(reading, sketch.SCHEMA)
@@ -123,10 +143,14 @@ class WhatTheAgentMayDo(unittest.TestCase):
     def test_the_prompt_forbids_stating_coordinates(self):
         self.assertIn('Never state coordinates', sketch.PROMPT)
 
+    def test_the_agent_must_always_give_somewhere(self):
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate({'isMap': False, 'places': [], 'notes': '', 'landmarks': []}, sketch.SCHEMA)
+
     def test_no_source_specific_place_is_built_in(self):
         import inspect
         text = inspect.getsource(sketch)
-        for word in ('Penha', 'Penoita', 'Guimar', 'Gigante', 'Tapada'):
+        for word in ('Penha', 'Penoita', 'Guimar', 'Gigante', 'Tapada', 'Portugal'):
             self.assertNotIn(word, text)
 
     def test_a_sibling_part_can_anchor_a_named_sector(self):
