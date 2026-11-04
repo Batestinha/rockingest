@@ -74,22 +74,6 @@ def anchored(control, page):
     return None
 
 
-def _solve(matrix, values):
-    """Gaussian elimination for the small normal equations of a landmark fit."""
-    rows = [list(row) + [value] for row, value in zip(matrix, values)]
-    size = len(rows)
-    for column in range(size):
-        pivot = max(range(column, size), key=lambda index: abs(rows[index][column]))
-        if abs(rows[pivot][column]) < 1e-9:
-            return None
-        rows[column], rows[pivot] = rows[pivot], rows[column]
-        for index in range(size):
-            if index != column:
-                factor = rows[index][column] / rows[column][column]
-                rows[index] = [a - factor * b for a, b in zip(rows[index], rows[column])]
-    return [rows[index][size] / rows[index][index] for index in range(size)]
-
-
 def spread(longitude, latitude, index, spacing=30.0):
     """Separate points for boulders whose place within a sector the source does not fix."""
     radius, angle = spacing * math.sqrt(index), index * 2.39996
@@ -307,7 +291,7 @@ def located_markers(db, version):
 
 
 def located_sectors(db, version):
-    """Each sector marked on a sketch fitted to landmarks."""
+    """Each sector marked on a sketch placed by inference."""
     for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
         WHERE c.version_id=%s AND c.status='fitted' AND c.calibration ? 'sketchFit' ''', (version['id'],)).fetchall():
         located, _ = fit(row['calibration'], row['width'], row['height'], row)
