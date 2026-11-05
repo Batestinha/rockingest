@@ -98,6 +98,40 @@ class WiringTests(unittest.TestCase):
         self.assertLess(source.index('schedule_place_positions(db)'),source.index("enqueue(db, 'maintain'"))
 
 
+class OneSourceNeverStopsThePass(unittest.TestCase):
+    def test_a_source_that_fails_leaves_the_others_running(self):
+        calls = []
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchone(self): return {'paused': False}
+            def fetchall(self): return self.rows
+        class Db:
+            def execute(self, sql, *args): return Result([{'id': 'a'}, {'id': 'b'}])
+            def transaction(self):
+                class Scope:
+                    def __enter__(self): return self
+                    def __exit__(self, *args): return False
+                return Scope()
+        def one(db, version, paused):
+            calls.append(version['id'])
+            if version['id'] == 'a':
+                raise ValueError('this source only')
+        original, positions._schedule_version = positions._schedule_version, one
+        try:
+            with self.assertLogs(positions.__name__, 'ERROR'):
+                positions.schedule(Db())
+        finally:
+            positions._schedule_version = original
+        self.assertEqual(calls, ['a', 'b'])
+
+    def test_a_source_nobody_has_uploaded_or_approved_has_nothing_to_deliver(self):
+        class Result:
+            def fetchone(self): return {'actor': None}
+        class Db:
+            def execute(self, *args): return Result()
+        self.assertIsNone(positions.deliver(Db(), {'id': 'v', 'source_id': 's'}, [{'id': 'f'}], 'why'))
+
+
 class SketchSpreading(unittest.TestCase):
     def test_boulders_without_a_known_place_do_not_sit_on_one_point(self):
         self.assertEqual(len({positions.spread(-8.13, 40.69, index) for index in range(30)}), 30)

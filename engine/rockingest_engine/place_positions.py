@@ -7,6 +7,7 @@ decision, on the user's instruction (2026-11-03), once their subject has an
 approved fact.
 """
 import hashlib
+import logging
 import math
 import re
 
@@ -850,9 +851,13 @@ def deliver(db, version, facts, reason):
         return None
     from .reviewed_contract import validate_envelope
     # Older sources record no uploader; the person who approved its facts stands in.
-    actor = str(db.execute('''SELECT coalesce((SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
+    actor = db.execute('''SELECT coalesce((SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
         WHERE f.version_id=%s AND d.note NOT LIKE 'Automatic:%%' ORDER BY d.created_at DESC LIMIT 1),
-        (SELECT actor_id FROM sources WHERE id=%s)) AS actor''', (version['id'], version['source_id'])).fetchone()['actor'])
+        (SELECT actor_id FROM sources WHERE id=%s)) AS actor''', (version['id'], version['source_id'])).fetchone()['actor']
+    if actor is None:
+        # Nobody has uploaded or approved this source, so nothing of it has left: its current facts go when it is published.
+        return None
+    actor = str(actor)
     source = str(version['source_id'])
     request_id = stable_id(version['id'], 'system-delivery', reason, *sorted(str(f['fact_sha256']) for f in facts))
     if db.execute('SELECT 1 FROM decision_requests WHERE id=%s', (request_id,)).fetchone():
@@ -891,62 +896,71 @@ def schedule(db):
     versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
         WHERE v.current AND s.retired_at IS NULL AND r.state='complete' ''').fetchall()
     for version in versions:
-        pages = db.execute('''SELECT DISTINCT f.page_id FROM facts f WHERE f.version_id=%s AND f.field='map_position' AND f.subject_kind='boulder'
-            AND NOT f.superseded AND NOT f.removed AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration'
-            AND u.input->>'pageId'=f.page_id::text AND u.input_key=%s||':'||f.page_id::text)''',
-            (version['id'], CALIBRATION_VERSION)).fetchall()
-        for page in [] if paused else pages:
-            unit = add_unit(db, version['id'], 'map_calibration', CALIBRATION_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id'])})
-            workflow = f'map-calibration:{unit}:0'
-            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
-        from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings
-        extra = [] if paused else sketch_pages(db, version['id'])
-        if not paused and not extra:
-            single = locality_page(db, version)
-            extra = [single] if single else []
-        for page in extra:
-            unit = add_unit(db, version['id'], 'map_calibration', UNIT_VERSION + ':' + str(page['page_id']),
-                            {'pageId': str(page['page_id']), 'stage': STAGE})
-            workflow = f'map-calibration:{unit}:0'
-            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
-        from . import label_nature
-        for due in [] if paused else label_nature.pages_due(db, version['id']):
-            unit = add_unit(db, version['id'], 'map_calibration', due['key'], due['input'])
-            workflow = f'map-calibration:{unit}:0'
-            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
-        for page in [] if paused else reread_pages(db, version['id']):
-            unit = add_unit(db, version['id'], 'map_calibration', REREAD_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id']), 'stage': REREAD_STAGE})
-            workflow = f'map-calibration:{unit}:0'
-            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
-        refit_from_siblings(db, version)
-        # A failed attempt returns here after its delay: the source scheduler has no turn for this work.
-        for unit in [] if paused else db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
-            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''', (version['id'],)).fetchall():
-            workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
-            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
-            enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
-        from . import linked_maps
-        wanted = None if paused else linked_maps.due(db, version['id'])
-        if wanted:
-            unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-            workflow = f'map-calibration:{unit}:0'
-            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
-        linked = linked_maps.apply(db, version)
-        stored = derive(db, version) + linked
-        keep_marked_boulders(db, version)
-        label_nature.apply(db, version)
-        adopt_orphans(db, version)
-        adopt_into_sectors(db, version)
-        state_current_parents(db, version)
-        withdraw_empty_sectors(db, version)
-        replaced = retract_replaced(db, version, stored)
-        facts = pending_system_facts(db, version['id'])
-        if facts:
-            deliver(db, version, facts, 'calculated map positions')
-        if replaced:
-            deliver(db, version, replaced, REPLACED)
+        # One source's trouble is that source's: the other sources carry on and this one is tried again next pass.
+        try:
+            with db.transaction():
+                _schedule_version(db, version, paused)
+        except Exception:
+            logging.getLogger(__name__).exception('positions pass failed for source version %s', version['id'])
+
+
+def _schedule_version(db, version, paused):
+    pages = db.execute('''SELECT DISTINCT f.page_id FROM facts f WHERE f.version_id=%s AND f.field='map_position' AND f.subject_kind='boulder'
+        AND NOT f.superseded AND NOT f.removed AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration'
+        AND u.input->>'pageId'=f.page_id::text AND u.input_key=%s||':'||f.page_id::text)''',
+        (version['id'], CALIBRATION_VERSION)).fetchall()
+    for page in [] if paused else pages:
+        unit = add_unit(db, version['id'], 'map_calibration', CALIBRATION_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id'])})
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings
+    extra = [] if paused else sketch_pages(db, version['id'])
+    if not paused and not extra:
+        single = locality_page(db, version)
+        extra = [single] if single else []
+    for page in extra:
+        unit = add_unit(db, version['id'], 'map_calibration', UNIT_VERSION + ':' + str(page['page_id']),
+                        {'pageId': str(page['page_id']), 'stage': STAGE})
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    from . import label_nature
+    for due in [] if paused else label_nature.pages_due(db, version['id']):
+        unit = add_unit(db, version['id'], 'map_calibration', due['key'], due['input'])
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    for page in [] if paused else reread_pages(db, version['id']):
+        unit = add_unit(db, version['id'], 'map_calibration', REREAD_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id']), 'stage': REREAD_STAGE})
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    refit_from_siblings(db, version)
+    # A failed attempt returns here after its delay: the source scheduler has no turn for this work.
+    for unit in [] if paused else db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
+        AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''', (version['id'],)).fetchall():
+        workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
+        enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
+    from . import linked_maps
+    wanted = None if paused else linked_maps.due(db, version['id'])
+    if wanted:
+        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    linked = linked_maps.apply(db, version)
+    stored = derive(db, version) + linked
+    keep_marked_boulders(db, version)
+    label_nature.apply(db, version)
+    adopt_orphans(db, version)
+    adopt_into_sectors(db, version)
+    state_current_parents(db, version)
+    withdraw_empty_sectors(db, version)
+    replaced = retract_replaced(db, version, stored)
+    facts = pending_system_facts(db, version['id'])
+    if facts:
+        deliver(db, version, facts, 'calculated map positions')
+    if replaced:
+        deliver(db, version, replaced, REPLACED)
