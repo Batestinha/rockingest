@@ -453,6 +453,9 @@ def next_page():
             JOIN pages p ON p.id=f.page_id JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
             WHERE f.field='topo_line' AND NOT f.superseded AND NOT f.removed AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
               AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='topo_repair' AND u.input_key=%s||':'||p.number)
+              -- A problem can't take a second import, so a page whose lines are all delivered has nothing to do.
+              AND f.subject_key NOT IN (SELECT b.entity_key FROM source_topos t CROSS JOIN LATERAL jsonb_array_elements(t.payload->'lines') line
+                  JOIN source_entity_bindings b ON b.source_subject_id::text=line->>'sourceSubjectId' WHERE t.version_id=f.version_id)
             GROUP BY f.version_id,p.number ORDER BY size,f.version_id,p.number LIMIT 1""", (WORK_VERSION,)).fetchone()
 
 

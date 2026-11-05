@@ -17,6 +17,8 @@ UNIT_VERSION = 'label-nature-v2'
 ACTED_ON = ('terrain_feature', 'single_rock', 'not_a_place')
 REASON = 'the guide prints this name on the ground, not as a place to climb'
 ROCK_REASON = 'the guide names one rock here, not a sector'
+# All a located label has. A sector with anything more has a section of its own.
+LABEL_FIELDS = ('name', 'source_name', 'source_label', 'subject_relation', 'spatial_observation', 'map_position', 'topo_feature')
 DOCUMENT_REASON = 'this name belongs to the document, not the ground'
 NATURES = ('climbing_place', 'terrain_feature', 'single_rock', 'not_a_place', 'several_sectors', 'not_shown')
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['labels'], 'properties': {'labels': {'type': 'array', 'items': {
@@ -158,18 +160,75 @@ def _withdraw(db, entity, reason):
 
 def _has_boulder_named(db, version, entity):
     return bool(db.execute("""SELECT 1 FROM entities e JOIN facts n ON n.subject_key=e.key AND n.field='name' AND NOT n.superseded AND NOT n.removed
-        WHERE e.version_id=%s AND e.kind='boulder' AND lower(n.value#>>'{}')=%s LIMIT 1""", (version['id'], entity['printed'].strip().lower())).fetchone())
+        WHERE e.version_id=%s AND e.kind IN ('boulder','problem') AND lower(n.value#>>'{}')=%s LIMIT 1""", (version['id'], entity['printed'].strip().lower())).fetchone())
+
+
+def _deliver_changes(db, version, changed):
+    """An approved statement is not sent again by itself, so a change of what it describes needs its own delivery."""
+    from .place_positions import deliver
+    deliver(db, version, db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id', (changed,)).fetchall(), 'what the guide uses these names for')
+
+
+def located_labels(db, version_id):
+    """Sectors that are only a printed name with coordinates, where the source has a climb or boulder of that name.
+
+    A guide locates its well-known boulders by name. A real sector has a section of its own, saying how to get
+    there or what the rock is like; one of these labels has nothing but the name and where it is.
+    """
+    return db.execute("""SELECT e.*,o.id AS subject_id,n.value#>>'{}' AS printed FROM entities e
+        JOIN source_entity_bindings b ON b.entity_key=e.key JOIN source_subject_identities o ON o.id=b.source_subject_id
+        JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
+        WHERE e.version_id=%(version)s AND e.kind='sector'
+          AND EXISTS(SELECT 1 FROM facts c WHERE c.subject_key=e.key AND c.field='spatial_observation' AND c.value#>>'{raw,basis}'='printed_coordinates' AND NOT c.superseded AND NOT c.removed)
+          -- A source whose sectors were split deliberately from one page has already been decided.
+          AND NOT EXISTS(SELECT 1 FROM entities split WHERE split.version_id=e.version_id AND split.name LIKE '%% (split)')
+          AND NOT EXISTS(SELECT 1 FROM facts x WHERE x.subject_key=e.key AND NOT x.superseded AND NOT x.removed AND x.field<>ALL(%(label_fields)s))
+          AND EXISTS(SELECT 1 FROM facts same WHERE same.version_id=e.version_id AND same.subject_key<>e.key AND same.field='name' AND same.subject_kind IN ('boulder','problem')
+              AND NOT same.superseded AND NOT same.removed AND lower(same.value#>>'{}')=lower(n.value#>>'{}'))""",
+        {'version': version_id, 'label_fields': list(LABEL_FIELDS)}).fetchall()
+
+
+def _named_boulder(db, version_id, name):
+    """The boulder a name belongs to: called that itself, or holding the climb of that name."""
+    row = db.execute("""SELECT coalesce(CASE WHEN e.kind='boulder' THEN e.key END,up.key) AS key FROM facts n JOIN entities e ON e.key=n.subject_key
+        LEFT JOIN entities up ON up.key=e.parent_key AND up.kind='boulder'
+        WHERE n.version_id=%s AND n.field='name' AND n.subject_kind IN ('boulder','problem') AND NOT n.superseded AND NOT n.removed AND lower(n.value#>>'{}')=lower(%s)
+        ORDER BY e.kind='boulder' DESC,e.key LIMIT 1""", (version_id, name)).fetchone()
+    return row['key'] if row else None
+
+
+def _hand_over_coordinates(db, version, label):
+    """The coordinates printed by a name are that boulder's own, and help place the rest of its map."""
+    from .source_guides import _subject, _system_fact
+    target = _named_boulder(db, version['id'], label['printed'])
+    if not target:
+        return
+    if db.execute("""SELECT 1 FROM facts WHERE subject_key=%s AND field='spatial_observation' AND value#>>'{raw,basis}'='printed_coordinates' AND NOT superseded AND NOT removed LIMIT 1""", (target,)).fetchone():
+        return
+    printed = db.execute("""SELECT * FROM facts WHERE subject_key=%s AND field='spatial_observation' AND value#>>'{raw,basis}'='printed_coordinates' AND NOT superseded AND NOT removed ORDER BY created_at DESC LIMIT 1""", (label['key'],)).fetchone()
+    boulder = db.execute('SELECT * FROM entities WHERE key=%s', (target,)).fetchone()
+    if not printed or not db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (target,)).fetchone():
+        return
+    value = {**printed['value'], 'subject': {**(printed['value'].get('subject') or {}), 'sourceSubjectId': str(_subject(db, target)), 'kind': 'boulder'}}
+    _system_fact(db, version, boulder, 'spatial_observation', value, printed, 'MEMBERS', 'printed-by-name:' + str(label['key']))
 
 
 def apply(db, version):
     """A sector the guide uses for something else stops being one, and what was filed under it moves up a level."""
+    changed = []
+    for label in located_labels(db, version['id']):
+        _hand_over_coordinates(db, version, label)
+        _move_children_up(db, version, label)
+        changed += _withdraw(db, label, ROCK_REASON)
+    if changed:
+        _deliver_changes(db, version, changed)
+    changed_labels, changed = changed, []
     # A vote is only a vote once every page of the guide has had its say.
     if guide_reading_open(db, version['id']):
-        return []
+        return changed_labels
     decided = {name: nature for name, nature in decide(guide_answers(db, version['id'])).items() if nature in ACTED_ON}
     if not decided:
-        return []
-    changed = []
+        return changed_labels
     rows = db.execute("""SELECT e.*,o.id AS subject_id,n.value#>>'{}' AS printed FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
         JOIN source_subject_identities o ON o.id=b.source_subject_id
         JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
@@ -184,6 +243,9 @@ def apply(db, version):
         # where the source itself has that rock as a boulder, so the sector was only its label.
         if nature == 'single_rock' and not _has_boulder_named(db, version, entity):
             continue
+        # A wall or stack with routes on it is a place to climb, however it looks on the page.
+        if db.execute("SELECT 1 FROM entities WHERE parent_key=%s AND kind IN ('route','pitch') LIMIT 1", (entity['key'],)).fetchone():
+            continue
         _move_children_up(db, version, entity)
         if nature == 'terrain_feature':
             changed += _become(db, entity, 'place', REASON)
@@ -191,8 +253,6 @@ def apply(db, version):
             changed += _withdraw(db, entity, ROCK_REASON)
         else:
             changed += _withdraw(db, entity, DOCUMENT_REASON)
-    # An approved statement is not sent again by itself, so a change of what it describes needs its own delivery.
     if changed:
-        from .place_positions import deliver
-        deliver(db, version, db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id', (changed,)).fetchall(), 'what the guide uses these names for')
-    return changed
+        _deliver_changes(db, version, changed)
+    return changed_labels + changed
