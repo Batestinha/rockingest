@@ -327,6 +327,16 @@ def best_marks(marks):
         yield (subject_key, best[0][0], sum(item[1] for item in best) / len(best), sum(item[2] for item in best) / len(best), best[0][3], best[0][4])
 
 
+def rough_among_exact(members):
+    """Where rough members of a group belong, given (key, longitude, latitude, uncertainty) for each."""
+    exact = [member for member in members if member[3] <= EXACT_METRES]
+    if not exact:
+        return {}
+    middle = sum(member[1] for member in exact) / len(exact), sum(member[2] for member in exact) / len(exact)
+    return {member[0]: spread(*middle, int(hashlib.sha256(str(member[0]).encode()).hexdigest()[:6], 16) % 400)
+            for member in members if member[3] >= ROUGH_METRES}
+
+
 def derive(db, version):
     """Turn fitted sketches into positions for boulders, then their sector and area."""
     source = str(version['source_id'])
@@ -351,6 +361,20 @@ def derive(db, version):
         if _approved(db, version['id'], subject_key):
             value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
             chosen[subject_key] = (value, marker, row['work_id'], 'boulder:' + str(row['page_id']))
+    # A sketch placed only by a rough name says little beside boulders the guide locates exactly.
+    sectors = {}
+    for key, item in placed.items():
+        entity = db.execute('SELECT parent_key,kind FROM entities WHERE key=%s', (key,)).fetchone()
+        if entity and entity.get('parent_key') and entity.get('kind') == 'boulder':
+            sectors.setdefault(entity['parent_key'], []).append((key, item[0], item[1], item[2]['uncertainty']))
+    for members in sectors.values():
+        for key, (x, y) in rough_among_exact(members).items():
+            item = placed[key]
+            method = 'the boulders the guide locates beside it'
+            placed[key] = (x, y, {**item[2], 'uncertainty': BESIDE_EXACT_METRES, 'method': method}, item[3], item[4])
+            if key in chosen:
+                value, citation, unit, origin = chosen[key]
+                chosen[key] = (observation('', '', None, x, y, BESIDE_EXACT_METRES, method), citation, unit, origin)
     # A container sits at the middle of its located children, and a sector covers them.
     for level in ('sector', 'area'):
         groups = {}
@@ -380,6 +404,7 @@ def derive(db, version):
 FOLLOWS_PARENT = ('problem', 'route', 'pitch')
 FILLED_IN = 'its own place'
 REPLACED = 'A better position replaced this one.'
+EXACT_METRES, ROUGH_METRES, BESIDE_EXACT_METRES = 100.0, 1000.0, 300.0
 LEFTOVER = 'Nothing in this source is in this sector.'
 # A subject nothing ties to a place is taken to be in a sector this close.
 NEAR_A_SECTOR_METRES = 300.0
@@ -657,16 +682,21 @@ def open_placement_work(db, version_id):
 
 def sketch_pages(db, version_id):
     """Map pages whose markers have no position because the page prints no usable coordinates."""
-    from .sketch_inference import READING_VERSION, UNIT_VERSION
+    from .sketch_inference import READING_VERSION, UNIT_VERSION, _guide_positions, _name, shared_names
+    # A map placed by a name the guide shares between places was placed nowhere in particular.
+    rows = _guide_positions(db, version_id)
+    shared = shared_names(rows)
+    ambiguous = sorted({row['subject_name'] for row in rows if row['subject_name'] and _name(row['subject_name']) in shared})
     return db.execute("""SELECT DISTINCT f.page_id FROM facts f LEFT JOIN source_map_calibrations c ON c.page_id=f.page_id
         WHERE f.version_id=%(version)s AND f.field='map_position' AND f.subject_kind IN ('boulder','sector') AND NOT f.superseded AND NOT f.removed
         AND (c.page_id IS NULL AND f.subject_kind='sector' OR c.status='unusable' AND c.detail->>'reason'<>'not_a_map' OR c.calibration ? 'landmarks'
-             OR c.calibration ? 'sketchFit' AND coalesce((c.calibration->>'readingVersion')::int,1)<%(reading)s)
+             OR c.calibration ? 'sketchFit' AND coalesce((c.calibration->>'readingVersion')::int,1)<%(reading)s
+             OR c.calibration#>'{sketchFit,matched}' ?| %(ambiguous)s)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration' AND u.receipt IS NULL AND u.input->>'pageId'=f.page_id::text)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.input_key=%(version_key)s||':'||f.page_id::text)
         AND (c.calibration ? 'sketchFit' OR NOT EXISTS(SELECT 1 FROM facts placed WHERE placed.version_id=f.version_id AND placed.subject_key=f.subject_key
             AND placed.field='spatial_observation' AND NOT placed.superseded AND NOT placed.removed AND placed.value#>>'{normalized,geometry,type}'='Point'))""",
-        {'version': version_id, 'version_key': UNIT_VERSION, 'reading': READING_VERSION}).fetchall()
+        {'version': version_id, 'version_key': UNIT_VERSION, 'reading': READING_VERSION, 'ambiguous': ambiguous}).fetchall()
 
 
 def locality_page(db, version):

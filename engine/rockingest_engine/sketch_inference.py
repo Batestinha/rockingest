@@ -20,10 +20,11 @@ import urllib.request
 import jsonschema
 
 STAGE = 'sketch'
-UNIT_VERSION = 'sketch-v4'
+UNIT_VERSION = 'sketch-v5'
 READING_VERSION = 4
 # Rough guesses must not anchor anything, or one wrong match spreads through a guide.
 TRUSTED_UNCERTAINTY_METRES = 300.0
+SAME_PLACE_METRES = 2000.0
 GUIDE_AREA_REACH_METRES = 3000.0
 AGREEMENT_METRES = 3000.0
 CONTEXT_CHARACTERS = 6000
@@ -189,17 +190,30 @@ def _guide_positions(db, version_id):
         {'version': version_id, 'trusted': TRUSTED_UNCERTAINTY_METRES}).fetchall()
 
 
+def shared_names(rows):
+    """Names the guide uses for places far apart, such as a generic term for a boulder field: they locate nothing."""
+    points = {}
+    for row in rows:
+        if row['subject_name']:
+            points.setdefault(_name(row['subject_name']), []).append(row['geometry']['coordinates'])
+    return {name for name, found in points.items()
+            if max(_distance(a, b) for a in found for b in found) > SAME_PLACE_METRES}
+
+
 def sibling_positions(db, version_id):
     """Places other parts of the same guide have located exactly, by name."""
-    return {_name(row['subject_name']): row['geometry']['coordinates'] for row in _guide_positions(db, version_id)
-            if row['subject_name'] and not row['own']}
+    rows = _guide_positions(db, version_id)
+    shared = shared_names(rows)
+    return {_name(row['subject_name']): row['geometry']['coordinates'] for row in rows
+            if row['subject_name'] and not row['own'] and _name(row['subject_name']) not in shared}
 
 
 def guide_anchor(rows, names):
     """A place the guide itself has located, which beats any search for a name it may share."""
     positions = {}
+    shared = shared_names(rows)
     for row in rows:
-        if row['subject_name']:
+        if row['subject_name'] and _name(row['subject_name']) not in shared:
             positions.setdefault(_name(row['subject_name']), []).append(row['geometry']['coordinates'])
     for name in names:
         points = positions.get(_name((name or '').split(',')[0]))

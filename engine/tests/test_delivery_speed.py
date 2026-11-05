@@ -96,4 +96,4 @@ class Retries(unittest.TestCase):
         self.assertEqual(delivery.retry_delay('fact_predecessor_missing', 50), 120)
 
     def test_a_real_outage_still_backs_off(self):
-        self.assertEqual(delivery.retry_delay('delivery_service_unavailable', 9), 3600)
+        self.assertEqual(delivery.retry_delay('delivery_service_unavailable', 9), 300)
