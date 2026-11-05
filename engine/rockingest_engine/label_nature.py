@@ -12,8 +12,8 @@ import jsonschema
 
 STAGE = 'label_nature'
 UNIT_VERSION = 'label-nature-v1'
-# Answers are recorded first. Facts change only once they have been checked against real pages.
-APPLY = False
+# Checked on the real pages on 5 November: the answers agree with what the pages show.
+APPLY = True
 REASON = 'the guide prints this name on the ground, not as a place to climb'
 NATURES = ('climbing_place', 'terrain_feature', 'several_sectors', 'not_shown')
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['labels'], 'properties': {'labels': {'type': 'array', 'items': {
@@ -130,4 +130,8 @@ def apply(db, version):
             if template and bound and entity['parent_key']:
                 relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': str(_subject(db, entity['parent_key']))}
                 _system_fact(db, version, child, 'subject_relation', relation, template, 'MEMBERS', 'ground:' + str(entity['parent_key']))
+    # An approved statement is not sent again by itself, so a change of what it describes needs its own delivery.
+    if changed:
+        from .place_positions import deliver
+        deliver(db, version, db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id', (changed,)).fetchall(), REASON)
     return changed
