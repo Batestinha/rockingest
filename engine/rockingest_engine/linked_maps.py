@@ -16,7 +16,7 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 
 STAGE = 'linked_map'
-UNIT_VERSION = 'linked-map-v1'
+UNIT_VERSION = 'linked-map-v2'
 AGENT = 'Rockingest/1 (reads maps its guides link to)'
 MAP_ID = re.compile(r'[?&]mid=([\w-]{20,})')
 SPOT = re.compile(r'google\.[a-z.]+/maps/@(-?\d+\.\d+),(-?\d+\.\d+)')
@@ -38,7 +38,7 @@ def spelled(name):
 def climb_name(name):
     """A marker's name without the grade and start type a map adds to it."""
     text = re.split(r'\bAKA\b', name or '', flags=re.I)[0]
-    text = re.sub(r'\([^)]*\)', ' ', text)
+    text = re.sub(r'\([^)]*\)|\[[^\]]*\]', ' ', text)
     text = re.sub(r'^\s*\d+\s*[-–.]\s*', ' ', text)
     text = re.sub(r'\b(CS|SS|SD)\b|\bV(\d+\+?|B|\?)(?=\W|$)|\b\d[abc]\+?(?=\W|$)', ' ', text)
     return spelled(text)
@@ -47,23 +47,26 @@ def climb_name(name):
 def marker_kind(name):
     if re.search(r'\((setor|sector)\)', name or '', re.I):
         return 'sector'
-    if re.search(r'\((parking|estacionamento|parque)\)', name or '', re.I):
+    if re.search(r'\((parking|estacionamento|parque)\)|^\s*(parking|estacionamento|parque de estacionamento)\b', name or '', re.I):
         return 'parking'
     return 'place'
 
 
 def parse_map(text):
-    """A map's name and its point markers."""
+    """A map's name, its point markers and the lines drawn on it."""
     root = ElementTree.fromstring(text)
     title = root.find(f'.//{KML}Document/{KML}name')
-    markers = []
+    markers, lines = [], []
     for mark in root.iter(KML + 'Placemark'):
         name, point = mark.find(KML + 'name'), mark.find(f'{KML}Point/{KML}coordinates')
+        drawn = mark.find(f'{KML}LineString/{KML}coordinates')
+        if name is not None and name.text and drawn is not None and drawn.text:
+            lines.append({'name': name.text.strip(), 'points': [[float(n) for n in pair.split(',')[:2]] for pair in drawn.text.split()]})
         if name is None or not name.text or point is None or not point.text:
             continue
         values = point.text.strip().split(',')
         markers.append({'name': name.text.strip(), 'kind': marker_kind(name.text), 'point': [float(values[0]), float(values[1])]})
-    return {'name': title.text if title is not None else '', 'markers': markers}
+    return {'name': title.text if title is not None else '', 'markers': markers, 'lines': lines}
 
 
 def _get(url):
