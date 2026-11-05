@@ -1,0 +1,332 @@
+"""Photos with their problem lines printed into them: remove the ink and draw the lines on layers.
+
+Each traced line says where to look; the ink's own colour, read from the photo along that line,
+says what to remove, so no guide's colours are assumed. A line that shows no colour (black or
+white ink) can't be told from rock, so its photo is left for now and the reason recorded.
+
+Usage: python -m rockingest_engine.topo_repair plan <version> <out> [page ...]
+       python -m rockingest_engine.topo_repair queue <version> <out>
+"""
+import collections
+import hashlib
+import io
+import json
+import os
+import sys
+
+from psycopg.types.json import Jsonb
+
+from . import blobs
+from .db import audit, connect, stable_id
+from .source_topos import display_photo
+
+MINIMUM_PHOTO_WIDTH = 300
+ON_ONE_PHOTO = 0.8  # Share of a traced line that must fall on the photo it belongs to.
+CORRIDOR_SHARE, CORRIDOR_SMALLEST = 0.035, 14  # How far printed ink can be from an AI trace.
+INK_SATURATION, INK_VALUE = 90, 100
+INK_TOP_PERCENT, INK_SMALLEST_SAMPLE = 15, 12
+HUE_REACH, INK_CLOSENESS = 8, 0.72
+WIDE_REACH, WIDE_CLOSENESS = 3, 0.88
+WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its windows overlap.
+MINIMUM_PAPER_SHARE = 0.15  # A page stored as one scan shows at least this much plain paper.
+GUTTER_SHARE, PAPER_COLUMN_SHARE, MINIMUM_PANEL_SHARE = 0.6, 0.6, 0.12
+
+
+def photo_points(points, box):
+    """A page-fraction line in fractions of the photo at `box` (left, top, right, bottom)."""
+    x0, y0, x1, y1 = box
+    return [{'x': round(min(1, max(0, (p['x'] - x0) / (x1 - x0))), 5), 'y': round(min(1, max(0, (p['y'] - y0) / (y1 - y0))), 5)} for p in points]
+
+
+def inside_share(points, box):
+    return sum(box[0] <= p['x'] <= box[2] and box[1] <= p['y'] <= box[3] for p in points) / len(points) if points else 0
+
+
+def best_photo(points, photos):
+    """The photo holding the line, or None when it doesn't sit on one photo."""
+    if not photos:
+        return None
+    best = max(photos, key=lambda photo: inside_share(points, photo['box']))
+    return best if inside_share(points, best['box']) >= ON_ONE_PHOTO else None
+
+
+def _trace(shape, points, thickness):
+    import cv2
+    import numpy as np
+    h, w = shape[:2]
+    pixels = np.array([[p['x'] * (w - 1), p['y'] * (h - 1)] for p in points], 'int32')
+    band = np.zeros((h, w), 'uint8')
+    cv2.polylines(band, [pixels], False, 1, thickness=max(1, thickness))
+    return band, pixels
+
+
+def ink_colour(hsv, points, reach):
+    """The ink along a traced line as (hue, saturation, value), or None when it shows no colour.
+
+    Printed ink is the most saturated thing along its own line, so it is measured from those pixels.
+    """
+    import numpy as np
+    band, _ = _trace(hsv.shape, points, reach)
+    sample = hsv[band > 0]
+    if not len(sample):
+        return None
+    top = sample[sample[:, 1] >= np.percentile(sample[:, 1], 100 - INK_TOP_PERCENT)]
+    top = top[(top[:, 1] > INK_SATURATION) & (top[:, 2] > INK_VALUE)]
+    if len(top) < INK_SMALLEST_SAMPLE:
+        return None
+    # Hue wraps at 180, so reds are measured either side of zero.
+    angles = top[:, 0].astype('float32') * 2 * np.pi / 180
+    hue = int(round(np.arctan2(np.sin(angles).mean(), np.cos(angles).mean()) * 180 / (2 * np.pi))) % 180
+    return hue, float(np.median(top[:, 1])), float(np.median(top[:, 2]))
+
+
+def ink_mask(rgb, lines):
+    """Printed line ink: pixels of each line's own colour, close to that line.
+
+    Colour alone would take rock and lichen, so only what lies near a traced line goes, plus the
+    line's numeral just beyond its ends. Returns None when a line's colour can't be read.
+    """
+    import cv2
+    import numpy as np
+    h, w = rgb.shape[:2]
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    reach = max(CORRIDOR_SMALLEST, round(max(h, w) * CORRIDOR_SHARE))
+    mask = np.zeros((h, w), 'uint8')
+    for line in lines:
+        colour = ink_colour(hsv, line['points'], reach)
+        if colour is None:
+            return None
+        hue, saturation, value = colour
+        distance = np.abs(hsv[..., 0].astype('int16') - hue)
+        same = (np.minimum(distance, 180 - distance) <= HUE_REACH) & (hsv[..., 1] >= saturation * INK_CLOSENESS) & (hsv[..., 2] >= value * INK_CLOSENESS)
+        band, pixels = _trace(hsv.shape, line['points'], reach)
+        for end in (pixels[0], pixels[-1]):
+            cv2.circle(band, tuple(int(v) for v in end), reach * 2, 1, -1)
+        mask |= (same & (band > 0)).astype('uint8')
+        # A trace can wander off the printed line, and numerals sit beside it. Further out, only a near-exact match counts.
+        wide, _ = _trace(hsv.shape, line['points'], reach * WIDE_REACH)
+        exact = (np.minimum(distance, 180 - distance) <= HUE_REACH * 0.75) & (hsv[..., 1] >= saturation * WIDE_CLOSENESS) & (hsv[..., 2] >= value * WIDE_CLOSENESS)
+        mask |= (exact & (wide > 0)).astype('uint8')
+    return cv2.dilate(mask, np.ones((5, 5), 'uint8'))
+
+
+def _session(model):
+    import onnxruntime as ort
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = int(os.environ.get('TOPO_REPAIR_THREADS', '2'))
+    return ort.InferenceSession(model, providers=['CPUExecutionProvider'], sess_options=options)
+
+
+def windows(mask, size=WINDOW, overlap=WINDOW_OVERLAP):
+    """Top-left corners of the windows covering the masked pixels, at the photo's own resolution."""
+    import numpy as np
+    h, w = mask.shape[:2]
+    step = size - overlap
+    corners = []
+    for y in sorted({min(y, max(0, h - size)) for y in range(0, max(1, h), step)}):
+        for x in sorted({min(x, max(0, w - size)) for x in range(0, max(1, w), step)}):
+            if np.any(mask[y:y + size, x:x + size]):
+                corners.append((x, y))
+    return corners
+
+
+def paint_out(session, rgb, mask):
+    """Paint out the mask window by window, so the rock keeps its detail."""
+    import cv2
+    import numpy as np
+    names = [item.name for item in session.get_inputs()]
+    result = rgb.copy()
+    h, w = rgb.shape[:2]
+    for x, y in windows(mask):
+        crop, hole = result[y:y + WINDOW, x:x + WINDOW], mask[y:y + WINDOW, x:x + WINDOW]
+        ch, cw = crop.shape[:2]
+        image = cv2.resize(crop, (WINDOW, WINDOW), interpolation=cv2.INTER_CUBIC).astype('float32') / 255
+        small = (cv2.resize(hole, (WINDOW, WINDOW), interpolation=cv2.INTER_NEAREST) > 0).astype('float32')
+        out = session.run(None, {names[0]: image.transpose(2, 0, 1)[None], names[1]: small[None, None]})[0][0].transpose(1, 2, 0)
+        out = out * 255 if out.max() <= 1.5 else out
+        back = cv2.resize(np.clip(out, 0, 255).astype('uint8'), (cw, ch), interpolation=cv2.INTER_CUBIC)
+        soft = cv2.GaussianBlur((hole > 0).astype('float32'), (5, 5), 0)[..., None]
+        soft = np.maximum(soft, (hole > 0)[..., None].astype('float32'))
+        result[y:y + ch, x:x + cw] = (back * soft + crop * (1 - soft)).astype('uint8')
+    return result
+
+
+def panels(rgb):
+    """The photos on a page stored as one scan, as (left, top, right, bottom) in pixels.
+
+    Pale gutters separate the rows; within a row the flat paper holding the text is not photo.
+    An image with no such layout is one photo.
+    """
+    import cv2
+    import numpy as np
+    h, w = rgb.shape[:2]
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    quantised = (rgb // 16).astype('int32')
+    codes = quantised[..., 0] * 256 + quantised[..., 1] * 16 + quantised[..., 2]
+    common = np.bincount(codes.ravel()).argmax()
+    paper = np.array([common // 256, (common // 16) % 16, common % 16]) * 16 + 8
+    is_paper = np.abs(rgb.astype('int16') - paper).max(axis=2) < 28
+    if is_paper.mean() < MINIMUM_PAPER_SHARE:
+        return [(0, 0, w, h)]
+    pale = (hsv[..., 2] > 170) & (hsv[..., 1] < 40)
+    gutter_rows = pale.mean(axis=1) > GUTTER_SHARE
+    found = []
+    def runs(flags):
+        start = None
+        for index, flag in enumerate(list(flags) + [False]):
+            if flag and start is None:
+                start = index
+            elif not flag and start is not None:
+                yield start, index
+                start = None
+    for top, bottom in runs(~gutter_rows):
+        if bottom - top < h * MINIMUM_PANEL_SHARE:
+            continue
+        columns = is_paper[top:bottom].mean(axis=0) < PAPER_COLUMN_SHARE
+        columns &= pale[top:bottom].mean(axis=0) < GUTTER_SHARE
+        for left, right in runs(columns):
+            if right - left >= w * MINIMUM_PANEL_SHARE:
+                found.append((left, top, right, bottom))
+    return found or [(0, 0, w, h)]
+
+
+def _traced(db, version_id):
+    rows = db.execute("""SELECT p.number,f.subject_name,f.value,b.source_subject_id FROM facts f JOIN pages p ON p.id=f.page_id
+        JOIN source_entity_bindings b ON b.entity_key=f.subject_key WHERE f.version_id=%s AND f.field='topo_line' AND f.subject_kind='problem'
+        AND NOT f.superseded AND NOT f.removed AND f.delivery_revision_id IS NOT NULL ORDER BY p.number,f.created_at DESC""", (version_id,)).fetchall()
+    pages = collections.defaultdict(list)
+    for row in rows:
+        pages[row['number']].append(row)
+    return pages
+
+
+def _photos(page):
+    import numpy as np
+    import pypdfium2.raw as raw
+    from PIL import Image
+    from .source_topos import _image_bytes
+    width, height = page.get_size()
+    photos = []
+    for item in page.get_objects(max_depth=4):
+        if item.type != raw.FPDF_PAGEOBJ_IMAGE or item.get_px_size()[0] < MINIMUM_PHOTO_WIDTH:
+            continue
+        left, bottom, right, top = item.get_bounds()
+        data = _image_bytes(item)
+        box = (left / width, 1 - top / height, right / width, 1 - bottom / height)
+        rgb = np.array(Image.open(io.BytesIO(data)).convert('RGB'))
+        h, w = rgb.shape[:2]
+        for x0, y0, x1, y1 in panels(rgb):
+            span_x, span_y = box[2] - box[0], box[3] - box[1]
+            photos.append({'rgb': rgb[y0:y1, x0:x1], 'box': (box[0] + span_x * x0 / w, box[1] + span_y * y0 / h, box[0] + span_x * x1 / w, box[1] + span_y * y1 / h),
+                           'lines': [], 'extra': []})
+    return photos
+
+
+def plan(version_id, out, model, only=()):
+    """Repair every photo with traced lines into `out`, for inspection. Nothing is delivered."""
+    import numpy as np
+    import pypdfium2
+    from PIL import Image, ImageDraw
+    with connect() as db:
+        version = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
+        pages = _traced(db, version_id)
+    document = pypdfium2.PdfDocument(blobs.path(version['original_blob']))
+    session = _session(model)
+    seen, report = set(), {'photos': [], 'skipped': []}
+    for number in sorted(pages):
+        if only and number not in only:
+            continue
+        page = document[number - 1]
+        photos = _photos(page)
+        for row in pages[number]:
+            points = (row['value'].get('geometry') or {}).get('points') or []
+            subject = str(row['source_subject_id'])
+            photo = best_photo(points, photos) if len(points) >= 2 else None
+            if not photo:
+                report['skipped'].append({'page': number, 'name': row['subject_name'], 'reason': 'not on one photo' if len(points) >= 2 else 'no points'})
+                continue
+            line = {'points': photo_points(points, photo['box'])}
+            if subject in seen:
+                # A problem drawn twice gets one editable line, but both photos lose the printed one.
+                photo['extra'].append(line)
+                report['skipped'].append({'page': number, 'name': row['subject_name'], 'reason': 'second line for a problem'})
+                continue
+            seen.add(subject)
+            photo['lines'].append({**line, 'sourceSubjectId': subject, 'label': (row['value'].get('label') or '?')[:100], 'name': row['subject_name']})
+        for index, photo in enumerate(photos):
+            if not photo['lines']:
+                continue
+            rgb = photo['rgb']
+            mask = ink_mask(rgb, photo['lines'] + photo['extra'])
+            if mask is None:
+                report['skipped'].append({'page': number, 'name': [line['name'] for line in photo['lines']], 'reason': 'line colour not readable'})
+                continue
+            fixed = paint_out(session, rgb, mask)
+            buffer = io.BytesIO()
+            Image.fromarray(fixed).save(buffer, 'JPEG', quality=92, optimize=True)
+            data = display_photo(buffer.getvalue())
+            folder = os.path.join(out, f'p{number:03d}-{index}')
+            os.makedirs(folder, exist_ok=True)
+            with open(folder + '/repaired.jpg', 'wb') as handle:
+                handle.write(data)
+            height, width = rgb.shape[:2]
+            with Image.open(io.BytesIO(data)) as shown:
+                shown_width, shown_height = shown.size
+            topo = {'page': number, 'width': shown_width, 'height': shown_height, 'imageSha256': hashlib.sha256(data).hexdigest(), 'maskPercent': round(float(mask.mean()) * 100, 1),
+                    'names': [line['name'] for line in photo['lines']],
+                    'lines': [{key: line[key] for key in ('sourceSubjectId', 'label', 'points')} for line in photo['lines']]}
+            with open(folder + '/topo.json', 'w') as handle:
+                json.dump(topo, handle)
+            drawn = Image.fromarray(fixed)
+            pen = ImageDraw.Draw(drawn)
+            for line in photo['lines']:
+                pen.line([(p['x'] * width, p['y'] * height) for p in line['points']], fill=(255, 40, 40), width=2)
+            sheet = Image.new('RGB', (width * 3 + 20, height), 'white')
+            sheet.paste(Image.fromarray(rgb), (0, 0))
+            sheet.paste(Image.fromarray(fixed), (width + 10, 0))
+            sheet.paste(drawn, (2 * width + 20, 0))
+            sheet.save(folder + '/sheet.jpg', quality=85)
+            report['photos'].append({'folder': os.path.basename(folder), 'names': topo['names'], 'maskPercent': topo['maskPercent']})
+            print('photo', number, index, topo['names'], topo['maskPercent'], flush=True)
+        page.close()
+    with open(os.path.join(out, 'report.json'), 'w') as handle:
+        json.dump(report, handle, indent=1)
+    return report
+
+
+def queue(version_id, out):
+    """Send a planned repair down the normal delivery chain, which brings it to RockDB and Rockdev."""
+    with connect() as db:
+        version = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
+        title = db.execute('SELECT display_name FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['display_name']
+        taken = {line['sourceSubjectId'] for row in db.execute('SELECT payload FROM source_topos WHERE version_id=%s', (version_id,)).fetchall() for line in row['payload']['lines']}
+        queued = 0
+        for name in sorted(os.listdir(out)):
+            path = os.path.join(out, name, 'topo.json')
+            if not os.path.exists(path):
+                continue
+            with open(path) as handle:
+                topo = json.load(handle)
+            # A problem can't take a second import, so a line already delivered stays as it is.
+            lines = [line for line in topo['lines'] if line['sourceSubjectId'] not in taken]
+            if not lines:
+                continue
+            with open(os.path.join(out, name, 'repaired.jpg'), 'rb') as handle:
+                data = handle.read()
+            sha = topo['imageSha256']
+            payload = {'schemaVersion': 1, 'contract': 'rockingest.source-topo.v1', 'sourceId': str(version['source_id']), 'sourceDocumentId': str(version_id),
+                       'imageSha256': sha, 'mimeType': 'image/jpeg', 'width': topo['width'], 'height': topo['height'], 'page': topo['page'],
+                       'citation': f"{title}, p. {topo['page']} (printed lines removed from the photo)"[:2000], 'lines': lines}
+            inserted = db.execute("""INSERT INTO source_topos(id,version_id,image_sha256,image_blob,payload) VALUES(%s,%s,%s,%s,%s)
+                ON CONFLICT (version_id,image_sha256) DO NOTHING RETURNING id""", (stable_id(version_id, 'source-topo', sha), version_id, sha, blobs.put(data), Jsonb(payload))).fetchone()
+            queued += bool(inserted)
+        audit(db, None, 'source.printed_topos_queued', version['source_id'], {'count': queued})
+    return queued
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'plan':
+        result = plan(sys.argv[2], sys.argv[3], os.environ['TOPO_REPAIR_MODEL'], {int(item) for item in sys.argv[4:]})
+        print(len(result['photos']), 'photos', len(result['skipped']), 'skipped')
+    else:
+        print(queue(sys.argv[2], sys.argv[3]), 'queued')
