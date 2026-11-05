@@ -15,7 +15,7 @@ def named(**kinds):
 
 
 class ReadingAMap(unittest.TestCase):
-    def test_markers_with_their_kind_and_no_lines(self):
+    def test_markers_with_their_kind(self):
         found = maps.parse_map(KML)
         self.assertEqual(found['name'], 'A Guide Map')
         self.assertEqual([(m['name'], m['kind']) for m in found['markers']], [('Crag One (Setor)', 'sector'), ('Crag One (Parking)', 'parking'), ('Fine Climb V5 CS V6', 'place')])

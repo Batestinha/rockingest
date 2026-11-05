@@ -228,6 +228,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'linked_map':
         from .linked_maps import perform as read_linked_map
         return read_linked_map(unit, settings)
+    if unit['input'].get('stage') == 'access_reading':
+        from .access_reading import perform as read_access
+        return read_access(unit, settings)
     from . import provider
     from .db import connect
     with connect() as db:
@@ -248,6 +251,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'linked_map':
         from .linked_maps import commit as commit_linked_map
         return commit_linked_map(db, unit, result)
+    if unit['input'].get('stage') == 'access_reading':
+        from .access_reading import commit as commit_access
+        return commit_access(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     located, reason = fit(result['calibration'], page['width'], page['height'], page)
     if unit['input'].get('stage') == REREAD_STAGE and not reread_is_better(db, page, located):
@@ -950,6 +956,14 @@ def _schedule_version(db, version, paused):
         workflow = f'map-calibration:{unit}:0'
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    from . import access_reading
+    wanted = None if paused else access_reading.due(db, version)
+    if wanted:
+        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    access_reading.apply(db, version)
     linked = linked_maps.apply(db, version)
     stored = derive(db, version) + linked
     keep_marked_boulders(db, version)

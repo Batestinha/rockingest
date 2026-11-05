@@ -1,0 +1,86 @@
+import unittest
+
+from rockingest_engine import access_reading as access, linked_maps as maps
+
+CONTEXT = {
+    'sectors': {'S1': {'key': 'crag', 'name': 'Crag One'}, 'S2': {'key': 'hill', 'name': 'High Hill'}},
+    'parkings': {'P1': {'name': 'Lower lot', 'where': 'by the bridge', 'point': [-8.0, 40.0]}, 'P2': {'name': 'Far lot', 'where': None, 'point': None}},
+    'climbs': {'C1': {'key': 'line', 'name': 'Fine Line', 'notes': ['Very high, bad landing']}},
+    'said': '',
+}
+EMPTY = {'parkings': [], 'approaches': [], 'tide_sectors': [], 'climbs': []}
+TRAIL = {'name': 'Trilho Crag One', 'points': [[-8.01, 40.01], [-8.0, 40.0001]]}
+
+
+def by_field(wanted, field):
+    return [item for item in wanted if item[1] == field]
+
+
+class ParkingAndSectors(unittest.TestCase):
+    def test_one_parking_can_serve_several_sectors(self):
+        wanted = access.wanted_facts(CONTEXT, {**EMPTY, 'parkings': [{'parking': 'P1', 'sectors': ['S1', 'S2'], 'evidence': 'said so'}]}, [])
+        self.assertEqual({item[0] for item in by_field(wanted, access.SERVED_BY)}, {'crag', 'hill'})
+
+    def test_an_answer_cannot_point_at_something_that_does_not_exist(self):
+        wanted = access.wanted_facts(CONTEXT, {**EMPTY, 'parkings': [{'parking': 'P9', 'sectors': ['S1'], 'evidence': ''}, {'parking': 'P1', 'sectors': ['S9'], 'evidence': ''}]}, [])
+        self.assertEqual(wanted, [])
+
+
+class Approaches(unittest.TestCase):
+    def test_directions_for_two_sectors_are_two_approaches_each_with_one_owner(self):
+        walk = {'parking': 'P1', 'directions': 'Follow the river.', 'minutes': 10, 'metres': None, 'steepness': None, 'safety': None}
+        wanted = access.wanted_facts(CONTEXT, {**EMPTY, 'approaches': [{**walk, 'sector': 'S1'}, {**walk, 'sector': 'S2'}]}, [])
+        self.assertEqual(sorted(item[0] for item in by_field(wanted, access.APPROACH)), ['crag', 'hill'])
+
+    def test_a_trail_on_the_map_becomes_the_sectors_approach_and_runs_from_its_parking(self):
+        wanted = access.wanted_facts(CONTEXT, EMPTY, [{'name': 'Map', 'lines': [TRAIL]}])
+        ((sector, _, _, value),) = by_field(wanted, access.APPROACH)
+        self.assertEqual(sector, 'crag')
+        self.assertEqual(value['line']['coordinates'][0], [-8.0, 40.0001])
+        self.assertEqual(value['parking']['name'], 'Lower lot')
+        self.assertEqual(value['lineOrigin'], 'linked-map')
+        self.assertEqual({item[0] for item in by_field(wanted, access.SERVED_BY)}, {'crag'})
+
+    def test_the_guides_directions_join_the_drawn_trail_rather_than_repeat_it(self):
+        walk = {'sector': 'S1', 'parking': 'P1', 'directions': 'Follow the river.', 'minutes': 10, 'metres': None, 'steepness': 3, 'safety': None}
+        ((_, _, _, value),) = by_field(access.wanted_facts(CONTEXT, {**EMPTY, 'approaches': [walk]}, [{'name': 'Map', 'lines': [TRAIL]}]), access.APPROACH)
+        self.assertEqual(value['directions'], 'Follow the river.')
+        self.assertEqual(value['steepnessStars'], 3)
+        self.assertIsNotNone(value['line'])
+
+    def test_a_line_is_an_approach_only_if_its_name_says_it_walks_to_a_sector(self):
+        names = {'crag': 'Crag One'}
+        self.assertEqual(access.trail_sector('Percurso para Setor Crag One', names), 'crag')
+        self.assertEqual(access.trail_sector('Opção trilho Crag One', names), 'crag')
+        self.assertIsNone(access.trail_sector('Setor Crag One [S1]', names))
+        self.assertIsNone(access.trail_sector('Trilho Elsewhere', names))
+
+
+class Characteristics(unittest.TestCase):
+    def test_a_climbs_note_becomes_rockexplorers_characteristics(self):
+        answer = {'climb': 'C1', 'landing': 1, 'highball': True, 'height_metres': 7, 'tide': False, 'evidence': 'Very high, bad landing'}
+        values = {item[3]['key']: item[3]['value'] for item in access.wanted_facts(CONTEXT, {**EMPTY, 'climbs': [answer]}, [])}
+        self.assertEqual(values, {'LANDING': {'stars': 1}, 'HIGHBALL': {'heightMetres': 7}})
+
+    def test_a_sector_the_sea_reaches_is_tide_dependent(self):
+        ((subject, _, _, value),) = access.wanted_facts(CONTEXT, {**EMPTY, 'tide_sectors': [{'sector': 'S1', 'evidence': 'waves'}]}, [])
+        self.assertEqual((subject, value['key']), ('crag', 'TIDE_DEPENDENT'))
+
+
+class SameParking(unittest.TestCase):
+    def test_a_map_and_a_page_marking_one_parking_are_one_parking(self):
+        kept = access._distinct_parkings([{'name': 'P', 'where': None, 'point': [-8.0, 40.0]}, {'name': 'Lot', 'where': 'by the bridge', 'point': [-8.0001, 40.0]}])
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0]['where'], 'by the bridge')
+
+
+class MapLines(unittest.TestCase):
+    def test_a_map_keeps_its_lines_and_names_parkings_either_way(self):
+        found = maps.parse_map("""<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>M</name>
+        <Placemark><name>Estacionamento 1</name><Point><coordinates>-8.1,40.1,0</coordinates></Point></Placemark>
+        <Placemark><name>Trilho X</name><LineString><coordinates>-8.1,40.1,0 -8.2,40.2,0</coordinates></LineString></Placemark></Document></kml>""")
+        self.assertEqual(found['markers'][0]['kind'], 'parking')
+        self.assertEqual(found['lines'], [{'name': 'Trilho X', 'points': [[-8.1, 40.1], [-8.2, 40.2]]}])
+
+    def test_a_section_code_is_not_part_of_a_name(self):
+        self.assertEqual(maps.climb_name('[S1] Bloco 1 (Barco)'), 'bloco1')

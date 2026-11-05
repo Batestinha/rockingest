@@ -25,7 +25,7 @@ def column_letter(index):
 def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False):
     # Refining a finished source happens in the background: it is not the source being processed, and waiting its turn is no problem.
     units = db.execute("""SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s
-        AND coalesce(input->>'stage','') NOT IN ('label_nature','reread','linked_map') AND kind<>'topo_repair'""", (version['id'],)).fetchall()
+        AND coalesce(input->>'stage','') NOT IN ('label_nature','reread','linked_map','access_reading') AND kind<>'topo_repair'""", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
         count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,
         count(*) FILTER(WHERE NOT f.ready) AS unverified,
