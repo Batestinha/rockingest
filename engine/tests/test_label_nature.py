@@ -45,6 +45,21 @@ class BecomingALandmark(unittest.TestCase):
                    (uid(), version_id, 'test:' + uid(), Jsonb({'stage': labels.STAGE, 'names': [name]}),
                     Jsonb({'labels': [{'name': name, 'nature': nature, 'parts': [], 'evidence': 'test'}]})))
 
+    def test_a_wall_holding_routes_stays_a_place_whatever_the_page_looks_like(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'an-area', 'area')
+            self.entity(db, base, source, 'wall', 'sector', 'an-area')
+            self.fact(db, base, source, 'wall', 'sector', 'name', 'Big Wall')
+            self.entity(db, base, source, 'a-route', 'route', 'wall')
+            self.answer(db, base['version_id'], 'Big Wall', 'terrain_feature')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            version = {**version, 'sha256': version['sha256'] or 'a' * 64}
+            with patch('rockingest_engine.reviewed_contract.validate_envelope'):
+                labels.apply(db, version)
+            self.assertEqual(db.execute("SELECT kind FROM entities WHERE key='wall'").fetchone()['kind'], 'sector')
+            db.rollback()
+
     def test_a_named_rock_stops_being_a_sector_and_only_what_is_acted_on_changes(self):
         source, base = self.ready_fact()
         with connect() as db:
@@ -65,6 +80,45 @@ class BecomingALandmark(unittest.TestCase):
             self.assertEqual(live('label'), 0, 'the rock is already there, so the sector was only its label')
             self.assertEqual(live('chapter'), 0)
             self.assertGreater(live('lone'), 0)
+            db.rollback()
+
+    def test_a_name_printed_with_coordinates_for_a_climb_is_not_a_sector(self):
+        source, base = self.ready_fact()
+        printed = {'role': 'subject_position', 'raw': {'basis': 'printed_coordinates'}, 'normalized': {'geometry': {'type': 'Point', 'coordinates': [-9.4, 38.7]}}, 'subject': {'kind': 'sector'}}
+        with connect() as db:
+            self.entity(db, base, source, 'an-area', 'area')
+            self.entity(db, base, source, 'label', 'sector', 'an-area')
+            self.fact(db, base, source, 'label', 'sector', 'name', 'Famous Climb')
+            self.fact(db, base, source, 'label', 'sector', 'spatial_observation', printed)
+            self.entity(db, base, source, 'rock-a', 'boulder', 'label')
+            self.fact(db, base, source, 'rock-a', 'boulder', 'name', 'Boulder A')
+            self.entity(db, base, source, 'the-climb', 'problem', 'rock-a')
+            self.fact(db, base, source, 'the-climb', 'problem', 'name', 'Famous Climb')
+            # A real sector shares a climb's name but has a section of its own.
+            self.entity(db, base, source, 'real', 'sector', 'an-area')
+            self.fact(db, base, source, 'real', 'sector', 'name', 'Real Place')
+            self.fact(db, base, source, 'real', 'sector', 'spatial_observation', printed)
+            self.fact(db, base, source, 'real', 'sector', 'access', 'Walk from the road.')
+            self.entity(db, base, source, 'namesake', 'problem', 'real')
+            self.fact(db, base, source, 'namesake', 'problem', 'name', 'Real Place')
+            self.assertEqual([row['key'] for row in labels.located_labels(db, base['version_id'])], ['label'])
+            db.execute("SAVEPOINT split_source")
+            self.entity(db, base, source, 'old', 'sector', 'an-area')
+            db.execute("UPDATE entities SET name='A & B (split)' WHERE key='old'")
+            self.assertEqual(labels.located_labels(db, base['version_id']), [], 'a deliberately split source has been decided')
+            db.execute("ROLLBACK TO SAVEPOINT split_source")
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            version = {**version, 'sha256': version['sha256'] or 'a' * 64}
+            with patch('rockingest_engine.reviewed_contract.validate_envelope'):
+                self.assertGreater(len(labels.apply(db, version)), 0)
+            live = lambda key: db.execute('SELECT count(*) AS n FROM facts WHERE subject_key=%s AND NOT superseded AND NOT removed', (key,)).fetchone()['n']
+            self.assertEqual(live('label'), 0)
+            self.assertGreater(live('real'), 0)
+            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='rock-a'").fetchone()['parent_key'], 'an-area')
+            handed = db.execute("""SELECT value FROM facts WHERE subject_key='rock-a' AND field='spatial_observation' AND NOT superseded AND NOT removed""").fetchone()['value']
+            self.assertEqual(handed['raw']['basis'], 'printed_coordinates')
+            self.assertEqual(handed['subject']['kind'], 'boulder')
+            self.assertEqual(labels.located_labels(db, base['version_id']), [])
             db.rollback()
 
     def test_a_name_the_guide_uses_for_the_ground_stops_being_a_sector_and_what_was_under_it_moves_up(self):
