@@ -1,0 +1,252 @@
+{
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "const": "LANDING"
+        },
+        "valueSchemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "value": {
+          "type": "object",
+          "properties": {
+            "stars": {
+              "type": "number",
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            }
+          },
+          "required": [
+            "stars"
+          ],
+          "additionalProperties": false
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "key",
+        "valueSchemaVersion",
+        "value",
+        "schemaVersion",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "const": "HIGHBALL"
+        },
+        "valueSchemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "value": {
+          "type": "object",
+          "properties": {
+            "heightMetres": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 100
+            }
+          },
+          "additionalProperties": false
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "key",
+        "valueSchemaVersion",
+        "value",
+        "schemaVersion",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "const": "TIDE_DEPENDENT"
+        },
+        "valueSchemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "value": {
+          "type": "object",
+          "properties": {
+            "maximumUsableHeightMetres": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 20
+            },
+            "referenceStation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "datum": {
+              "type": "string",
+              "const": "CHART_DATUM"
+            }
+          },
+          "additionalProperties": false,
+          "dependencies": {
+            "maximumUsableHeightMetres": [
+              "referenceStation",
+              "datum"
+            ],
+            "referenceStation": [
+              "maximumUsableHeightMetres",
+              "datum"
+            ],
+            "datum": [
+              "maximumUsableHeightMetres",
+              "referenceStation"
+            ]
+          }
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "key",
+        "valueSchemaVersion",
+        "value",
+        "schemaVersion",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "const": "APPROACH_STEEPNESS"
+        },
+        "valueSchemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "value": {
+          "type": "object",
+          "properties": {
+            "stars": {
+              "type": "number",
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            }
+          },
+          "required": [
+            "stars"
+          ],
+          "additionalProperties": false
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "key",
+        "valueSchemaVersion",
+        "value",
+        "schemaVersion",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "const": "APPROACH_SAFETY"
+        },
+        "valueSchemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "value": {
+          "type": "object",
+          "properties": {
+            "stars": {
+              "type": "number",
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            }
+          },
+          "required": [
+            "stars"
+          ],
+          "additionalProperties": false
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "key",
+        "valueSchemaVersion",
+        "value",
+        "schemaVersion",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/characteristic.schema.json"
+}

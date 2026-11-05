@@ -268,6 +268,11 @@ def wanted_facts(context, reading, maps):
             characteristic(climb['key'], 'HIGHBALL', {'heightMetres': height} if height and 0 < height <= 100 else {}, answer['evidence'])
         if answer['tide']:
             characteristic(climb['key'], 'TIDE_DEPENDENT', {}, answer['evidence'])
+    # Validate before persisting, using the same owner definitions as both apps.
+    from .climbing_core import validate_claim
+    sector_keys = {item['key'] for item in sectors.values()}
+    for subject, field, _identity, value in wanted:
+        validate_claim('sector' if subject in sector_keys else 'problem', field, value)
     return wanted
 
 

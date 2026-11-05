@@ -1,0 +1,143 @@
+{
+  "contract": "topomare.characteristics.registry.v1",
+  "version": 1,
+  "definitions": {
+    "LANDING": {
+      "key": "LANDING",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Landing",
+        "description": "Landing quality; 3 stars is best.",
+        "starLabels": [
+          "Poor",
+          "Adequate",
+          "Good"
+        ]
+      },
+      "scale": {
+        "minimum": 1,
+        "maximum": 3,
+        "unit": "STAR",
+        "direction": "HIGHER_IS_BETTER"
+      }
+    },
+    "HIGHBALL": {
+      "key": "HIGHBALL",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Highball",
+        "description": "A highball problem, optionally with a known positive height in metres."
+      }
+    },
+    "TIDE_DEPENDENT": {
+      "key": "TIDE_DEPENDENT",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM",
+        "AREA",
+        "SECTOR",
+        "BOULDER"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Tide dependent",
+        "description": "Usability depends on tide; a measured limit names its reference station and chart datum."
+      }
+    },
+    "APPROACH_DISTANCE": {
+      "key": "APPROACH_DISTANCE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "APPROACH_ROUTE"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "DERIVED",
+      "presentation": {
+        "label": "Approach distance",
+        "description": "Derived from route length; 3 stars is shortest.",
+        "starLabels": [
+          "Long",
+          "Moderate",
+          "Short"
+        ]
+      },
+      "scale": {
+        "minimum": 1,
+        "maximum": 3,
+        "unit": "STAR",
+        "direction": "HIGHER_IS_BETTER"
+      }
+    },
+    "APPROACH_STEEPNESS": {
+      "key": "APPROACH_STEEPNESS",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "APPROACH_ROUTE"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Approach steepness",
+        "description": "Overall walking-gradient rating; 3 stars is gentlest.",
+        "starLabels": [
+          "Steep",
+          "Moderate",
+          "Gentle"
+        ]
+      },
+      "scale": {
+        "minimum": 1,
+        "maximum": 3,
+        "unit": "STAR",
+        "direction": "HIGHER_IS_BETTER"
+      }
+    },
+    "APPROACH_SAFETY": {
+      "key": "APPROACH_SAFETY",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "APPROACH_ROUTE"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Approach safety",
+        "description": "Overall approach safety rating; 3 stars is safest.",
+        "starLabels": [
+          "Hazardous",
+          "Mixed",
+          "Secure"
+        ]
+      },
+      "scale": {
+        "minimum": 1,
+        "maximum": 3,
+        "unit": "STAR",
+        "direction": "HIGHER_IS_BETTER"
+      }
+    }
+  }
+}

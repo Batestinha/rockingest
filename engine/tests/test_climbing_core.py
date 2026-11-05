@@ -1,0 +1,42 @@
+import hashlib
+import json
+import unittest
+from pathlib import Path
+
+from rockingest_engine.climbing_core import validate_claim
+
+
+class ClimbingCoreClaims(unittest.TestCase):
+    def test_generated_owner_files_match_the_pinned_manifest(self):
+        root = Path(__file__).parents[1] / 'rockingest_engine' / 'contracts'
+        manifest = json.loads((root / 'rockexplorer.manifest.json').read_text())
+        self.assertEqual(manifest['owner'], 'Batestinha/rockexplorer')
+        for name, digest in manifest['files'].items():
+            self.assertEqual(hashlib.sha256((root / name).read_bytes()).hexdigest(), digest, name)
+
+    def test_access_is_a_sector_claim_with_reusable_parking(self):
+        value = {'schemaVersion': 1, 'parking': {'name': 'Lower lot', 'point': [-8, 40], 'where': None}, 'evidence': 'Page 4'}
+        validate_claim('sector', 'served_by_parking', value)
+        with self.assertRaises(ValueError):
+            validate_claim('boulder', 'served_by_parking', value)
+
+    def test_tide_measurements_require_station_and_datum(self):
+        value = {'schemaVersion': 1, 'key': 'TIDE_DEPENDENT', 'valueSchemaVersion': 1, 'value': {'maximumUsableHeightMetres': 2}, 'evidence': 'Guide'}
+        with self.assertRaises(Exception):
+            validate_claim('sector', 'characteristic', value)
+        value['value'].update(referenceStation='Test station', datum='CHART_DATUM')
+        validate_claim('sector', 'characteristic', value)
+
+    def test_characteristics_apply_to_the_same_subjects_as_the_editor(self):
+        value = {'schemaVersion': 1, 'key': 'HIGHBALL', 'valueSchemaVersion': 1, 'value': {'heightMetres': 7}, 'evidence': 'Guide'}
+        validate_claim('problem', 'characteristic', value)
+        with self.assertRaises(ValueError):
+            validate_claim('sector', 'characteristic', value)
+
+    def test_unlocated_approaches_keep_directions_without_inventing_a_line(self):
+        value = {'schemaVersion': 1, 'name': None, 'parking': None, 'directions': 'Follow the stream.',
+                 'minutes': 10, 'metres': None, 'steepnessStars': None, 'safetyStars': None, 'line': None, 'lineOrigin': None}
+        validate_claim('sector', 'approach_route', value)
+        value['lineOrigin'] = 'linked-map'
+        with self.assertRaises(Exception):
+            validate_claim('sector', 'approach_route', value)

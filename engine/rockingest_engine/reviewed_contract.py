@@ -1,4 +1,4 @@
-"""Pinned RockDB V2 structure plus cross-field semantics for Python producers."""
+"""Retained delivery envelope plus Rockexplorer semantics for Python producers."""
 import json
 import math
 from functools import lru_cache
@@ -7,6 +7,7 @@ from pathlib import Path
 import jsonschema
 
 from .fact_revisions import wire_digest
+from .climbing_core import validate_claim
 
 
 @lru_cache(maxsize=8)
@@ -58,6 +59,8 @@ def validate_envelope(payload):
         raise ValueError('duplicate_reviewed_revision')
     for fact in payload['facts']:
         validate_value(fact['value'])
+        if fact['operation'] == 'upsert':
+            validate_claim(fact['subjectKind'], fact['field'], fact['value'])
         if fact['approval']['actorUserId']!=payload['submittedByUserId']:
             raise ValueError('reviewed_actor_mismatch')
         if (fact['revision']==1)!=(fact['previousRevisionId'] is None) or fact['revisionId']==fact['previousRevisionId']:

@@ -4,7 +4,11 @@
 
 - Rockingest owns immutable capture, extraction, candidates, fact reviews,
   parser improvement, exact approved-fact delivery, sealed proposals and receipts.
-- RockDB alone owns canonical Catalog data. Never add canonical tables, direct
+- Rockexplorer owns canonical climbing records and the semantic definitions
+  used by this producer. Generate structured claims against its pinned schemas;
+  retain source evidence and uncertainty rather than overwriting human corrections.
+  Existing RockDB delivery endpoints remain compatible during the checked core
+  migration. Never add canonical tables, direct
   Catalog SQL, dual writes, or publication fallback. Preserve strict V1
   `POST /v1/catalog/proposals`. The separately versioned approved-fact intake
   at `POST /v1/catalog/approved-deliveries` remains compatible with sealed V1

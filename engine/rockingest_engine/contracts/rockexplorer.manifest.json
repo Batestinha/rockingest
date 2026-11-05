@@ -1,0 +1,10 @@
+{
+  "owner": "Batestinha/rockexplorer",
+  "generator": "scripts/climbing-schemas.mjs",
+  "files": {
+    "rockexplorer.served_by_parking.schema.json": "2d662c4969d7ce326dc586643600f20353a15fee1d7cd97ebc420fa3cd31ec91",
+    "rockexplorer.approach_route.schema.json": "394246a3f237c499d870cfc8d7630eaf668e3f1a51ea3b6f82d33973916ab675",
+    "rockexplorer.characteristic.schema.json": "07e30b9c2d419c5ebef17bbdf3c31d06fec25f5bad4d5c7e535bf03c11c8cef8",
+    "rockexplorer.characteristics.json": "0966e332aaf2fb0425ece3d784712104744252f00d8eded4bc0b4b71c950a768"
+  }
+}
