@@ -285,6 +285,26 @@ class OnePositionPerSubject(unittest.TestCase):
         self.assertEqual(stored['child'][0], stored['child'][1])
 
 
+class SharedNamesAndRoughPlaces(unittest.TestCase):
+    def row(self, name, longitude, latitude):
+        return {'subject_name': name, 'geometry': {'coordinates': [longitude, latitude]}, 'own': False}
+
+    def test_a_name_used_for_places_far_apart_locates_nothing(self):
+        rows = [self.row('Rock Field', -9.0, 38.0), self.row('Rock Field', -9.1, 38.0), self.row('Only One', -9.2, 38.0), self.row('Only One', -9.2001, 38.0)]
+        self.assertEqual(sketch.shared_names(rows), {'rock field'})
+        self.assertIsNone(sketch.guide_anchor(rows, ['Rock Field']))
+        self.assertEqual(sketch.guide_anchor(rows, ['Rock Field', 'Only One'])['name'], 'Only One')
+
+    def test_a_rough_boulder_joins_the_exact_ones_beside_it(self):
+        moved = positions.rough_among_exact([('a', -9.0, 38.0, 10.0), ('b', -9.0002, 38.0, 10.0), ('far', -9.3, 38.0, 3000.0), ('fair', -9.01, 38.0, 500.0)])
+        self.assertEqual(set(moved), {'far'})
+        self.assertLess(abs(moved['far'][0] - -9.0001), 0.01)
+        self.assertEqual(moved, positions.rough_among_exact([('a', -9.0, 38.0, 10.0), ('b', -9.0002, 38.0, 10.0), ('far', -9.3, 38.0, 3000.0)]))
+
+    def test_with_nothing_exact_rough_boulders_stay(self):
+        self.assertEqual(positions.rough_among_exact([('a', -9.0, 38.0, 3000.0), ('b', -9.3, 38.0, 1000.0)]), {})
+
+
 class OnePositionPerPass(unittest.TestCase):
     def test_a_subject_placed_two_ways_is_stored_once(self):
         stored = []

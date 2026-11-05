@@ -14,11 +14,15 @@ from .fact_revisions import wire_digest
 COPY_TURN_SECONDS = 60
 
 
+MOST_RETRY_SECONDS = 300
+
+
 def retry_delay(code, attempt):
     # A missing predecessor is usually an earlier batch about to land, not a fault.
     if code == 'fact_predecessor_missing':
         return min(120, 10 * (attempt + 1))
-    return min(3600, 30 * 2 ** min(attempt, 7))
+    # Waiting holds up the source's later facts, so a long failure is still tried often.
+    return min(MOST_RETRY_SECONDS, 30 * 2 ** min(attempt, 7))
 
 
 def token(name):
