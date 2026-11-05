@@ -7,7 +7,7 @@ line, with the editable one on top. Each editable line then follows the printed 
 
 Usage: python -m rockingest_engine.topo_repair plan <version> <out> [page ...]
        python -m rockingest_engine.topo_repair queue <version> <out>
-       python -m rockingest_engine.topo_repair work
+       python -m rockingest_engine.topo_repair work   (run by a timer, stops when there is nothing to do)
 """
 import collections
 import hashlib
@@ -33,7 +33,7 @@ WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its window
 STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands out, and how much of its line must show it.
 OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
 LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 3, 0.6  # Numerals and specks a first pass leaves behind.
-WORK_LOAD_LIMIT, WORK_PAUSE_SECONDS = 6, 60  # Only on a quiet machine: photos are not urgent.
+WORK_LOAD_LIMIT, WORK_SECONDS = 6, 1500  # Only on a quiet machine: photos are not urgent.
 WORK_VERSION = 'topo-repair-v1'
 MINIMUM_PAPER_SHARE = 0.15  # A page stored as one scan shows at least this much plain paper.
 GUTTER_SHARE, PAPER_COLUMN_SHARE, MINIMUM_PANEL_SHARE = 0.6, 0.6, 0.12
@@ -457,16 +457,16 @@ def next_page():
 
 
 def work():
-    """Repair one page at a time for as long as the machine is quiet."""
+    """Repair one page at a time while the machine stays quiet, up to a time limit. A timer starts this again."""
     import tempfile
     import time
     from .db import add_unit
     model = os.environ['TOPO_REPAIR_MODEL']
-    while True:
-        target = next_page() if os.getloadavg()[0] < WORK_LOAD_LIMIT else None
+    deadline = time.monotonic() + WORK_SECONDS
+    while time.monotonic() < deadline and os.getloadavg()[0] < WORK_LOAD_LIMIT:
+        target = next_page()
         if not target:
-            time.sleep(WORK_PAUSE_SECONDS)
-            continue
+            return
         version, number = target['version_id'], target['number']
         receipt = {}
         try:

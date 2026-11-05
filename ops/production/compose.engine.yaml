@@ -84,51 +84,6 @@ services:
       <<: *inference-environment
       ENGINE_EXECUTOR_ID: engine-inference-b
 
-  # Removes printed lines from guide photos, one page at a time, only while the machine is quiet.
-  topo-repair:
-    image: "${ROCKINGEST_ENGINE_IMAGE:?set exact engine image}"
-    profiles: [core]
-    pull_policy: never
-    restart: "no"
-    init: true
-    read_only: true
-    user: "0:62005"
-    cgroup_parent: topomare-rockingestai.slice
-    oom_score_adj: 800
-    cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_READ_SEARCH, SETGID, SETUID]
-    security_opt: [no-new-privileges:true]
-    entrypoint: [python, -m, rockingest_engine.topo_repair]
-    command: [work]
-    environment:
-      ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
-      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
-      PYTHONPATH: /opt/topo-repair/deps:/app/engine:/app/adapters
-      TOPO_REPAIR_MODEL: /opt/topo-repair/model/lama_fp32.onnx
-      TOPO_REPAIR_THREADS: "2"
-      HOME: /tmp
-    secrets:
-      - source: engine_database_url
-        target: engine-database-url
-    volumes:
-      - type: bind
-        source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
-        target: /var/lib/rockingest/engine
-        bind: {create_host_path: false}
-      - type: bind
-        source: /srv/topomare-data/apps/rockingest/topo-repair
-        target: /opt/topo-repair
-        read_only: true
-        bind: {create_host_path: false}
-    networks: [database]
-    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=1g,mode=1777"]
-    mem_limit: 3g
-    cpus: 2.0
-    cpu_shares: 256
-    pids_limit: 128
-    depends_on:
-      database: {condition: service_healthy}
-
   api:
     depends_on: !override
       database: {condition: service_healthy}

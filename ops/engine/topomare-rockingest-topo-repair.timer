@@ -1,0 +1,10 @@
+[Unit]
+Description=Start Rockingest topo repair
+
+[Timer]
+OnBootSec=15min
+OnUnitInactiveSec=5min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
