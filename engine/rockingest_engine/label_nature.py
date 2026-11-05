@@ -7,6 +7,8 @@ filed boulders under something nobody climbs. A model looks at each page that ma
 import collections
 import hashlib
 import json
+import re
+import unicodedata
 
 import jsonschema
 
@@ -19,6 +21,10 @@ REASON = 'the guide prints this name on the ground, not as a place to climb'
 ROCK_REASON = 'the guide names one rock here, not a sector'
 # All a located label has. A sector with anything more has a section of its own.
 LABEL_FIELDS = ('name', 'source_name', 'source_label', 'subject_relation', 'spatial_observation', 'map_position', 'topo_feature')
+# What a heading on a map can have without having a section in the guide.
+NOT_A_SECTION = LABEL_FIELDS + ('access', 'climbing_discipline', 'climb_reference')
+SECTIONS_ARE_THE_NORM = 0.5  # Only a guide giving most of its sectors a section says anything by not giving one.
+NO_SECTION_REASON = 'the guide gives every real sector a section, and this name has none'
 DOCUMENT_REASON = 'this name belongs to the document, not the ground'
 NATURES = ('climbing_place', 'terrain_feature', 'single_rock', 'not_a_place', 'several_sectors', 'not_shown')
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['labels'], 'properties': {'labels': {'type': 'array', 'items': {
@@ -188,6 +194,39 @@ def located_labels(db, version_id):
         {'version': version_id, 'label_fields': list(LABEL_FIELDS)}).fetchall()
 
 
+def spelled(name):
+    """Two spellings of a name: case, accents and punctuation aside."""
+    plain = unicodedata.normalize('NFD', name or '')
+    return ''.join(char for char in plain if char.isalnum()).lower()
+
+
+def no_section_in_guide(sectors, titles):
+    """Which sector names lack a section anywhere in a guide that gives its sectors sections.
+
+    `sectors` is (name, fields) for every sector in the guide's parts; `titles` the names of its files. A name that
+    is part of a heading joining sectors, or of a file's title, is covered by that heading's section or that file.
+    """
+    fields = collections.defaultdict(set)
+    for name, found in sectors:
+        fields[spelled(name)] |= set(found or []) - set(NOT_A_SECTION)
+    if not fields or sum(bool(found) for found in fields.values()) / len(fields) < SECTIONS_ARE_THE_NORM:
+        return set()
+    covered = {spelled(part) for name, _ in sectors if re.search('[&,;]', name) for part in re.split('[&,;]', name)}
+    for title in titles:
+        for part in re.split(r'[&,;]|\.pdf$|^\s*\d+\.', title, flags=re.I):
+            covered.add(spelled(part))
+    return {name for name, found in fields.items() if not found and name not in covered and name}
+
+
+def guide_without_section(db, version_id):
+    rows = db.execute("""WITH parts AS (SELECT DISTINCT coalesce(others.source_id,own.source_id) AS source_id FROM versions own
+            LEFT JOIN source_guide_parts me ON me.source_id=own.source_id LEFT JOIN source_guide_parts others ON others.guide_id=me.guide_id WHERE own.id=%s)
+        SELECT s.display_name,n.value#>>'{}' AS name,(SELECT array_agg(DISTINCT x.field) FROM facts x WHERE x.subject_key=e.key AND NOT x.superseded AND NOT x.removed) AS fields
+        FROM parts JOIN sources s ON s.id=parts.source_id JOIN versions v ON v.source_id=s.id AND v.current JOIN entities e ON e.version_id=v.id AND e.kind='sector'
+        JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed""", (version_id,)).fetchall()
+    return no_section_in_guide([(row['name'], row['fields']) for row in rows], {row['display_name'] for row in rows})
+
+
 def _named_boulder(db, version_id, name):
     """The boulder a name belongs to: called that itself, or holding the climb of that name."""
     row = db.execute("""SELECT coalesce(CASE WHEN e.kind='boulder' THEN e.key END,up.key) AS key FROM facts n JOIN entities e ON e.key=n.subject_key
@@ -220,6 +259,22 @@ def apply(db, version):
         _hand_over_coordinates(db, version, label)
         _move_children_up(db, version, label)
         changed += _withdraw(db, label, ROCK_REASON)
+    missing = guide_without_section(db, version['id'])
+    if missing:
+        for entity in db.execute("""SELECT e.*,o.id AS subject_id,n.value#>>'{}' AS printed FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+            JOIN source_subject_identities o ON o.id=b.source_subject_id
+            JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
+            WHERE e.version_id=%s AND e.kind='sector' AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('route','pitch'))
+              AND NOT EXISTS(SELECT 1 FROM entities split WHERE split.version_id=e.version_id AND split.name LIKE '%% (split)')""", (version['id'],)).fetchall():
+            if spelled(entity['printed']) not in missing:
+                continue
+            _move_children_up(db, version, entity)
+            if _named_boulder(db, version['id'], entity['printed']):
+                _hand_over_coordinates(db, version, entity)
+                changed += _withdraw(db, entity, NO_SECTION_REASON)
+            else:
+                # Nothing else carries the name, and it is still something the guide points to.
+                changed += _become(db, entity, 'place', NO_SECTION_REASON)
     if changed:
         _deliver_changes(db, version, changed)
     changed_labels, changed = changed, []
@@ -256,3 +311,25 @@ def apply(db, version):
     if changed:
         _deliver_changes(db, version, changed)
     return changed_labels + changed
+
+
+def check(db, known):
+    """What the pipeline still reads as a sector among names known not to be. Used to judge it, never by it."""
+    found = {}
+    for guide, names in known['guides'].items():
+        rows = db.execute("""SELECT DISTINCT n.value#>>'{}' AS name FROM entities e JOIN versions v ON v.id=e.version_id AND v.current
+            JOIN source_guide_parts p ON p.source_id=v.source_id JOIN source_guides g ON g.id=p.guide_id AND g.name=%s
+            JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
+            WHERE e.kind='sector'""", (guide,)).fetchall()
+        still = {spelled(row['name']) for row in rows}
+        found[guide] = [name for name in names if spelled(name) in still]
+    return found
+
+
+if __name__ == '__main__':
+    import sys
+    from .db import connect
+    with open(sys.argv[1]) as handle:
+        known_names = json.load(handle)
+    with connect() as database:
+        print(json.dumps(check(database, known_names), ensure_ascii=False))
