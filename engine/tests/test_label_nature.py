@@ -31,6 +31,36 @@ class LabelNature(unittest.TestCase):
         self.assertNotIn('caos', labels.PROMPT.lower())
 
 
+class SectorsNeedSections(unittest.TestCase):
+    SECTION = ['name', 'description', 'rock_type']
+
+    def test_a_name_with_no_section_in_a_guide_that_gives_them_stops_being_a_sector(self):
+        sectors = [('Real One', self.SECTION), ('Real Two', self.SECTION), ('Real Three', self.SECTION), ('LABEL', ['name', 'access', 'spatial_observation'])]
+        self.assertEqual(labels.no_section_in_guide(sectors, []), {'label'})
+
+    def test_a_guide_without_sections_says_nothing_by_not_giving_one(self):
+        self.assertEqual(labels.no_section_in_guide([('One', ['name']), ('Two', ['name']), ('Three', ['name', 'description'])], []), set())
+
+    def test_parts_of_a_joined_heading_are_covered_by_its_section(self):
+        sectors = [('Pair & TRIO', self.SECTION), ('Pair', ['name']), ('Trio', ['name']), ('Other', self.SECTION), ('Third', self.SECTION), ('Label', ['name'])]
+        self.assertEqual(labels.no_section_in_guide(sectors, []), {'label'})
+
+    def test_a_file_named_after_a_place_covers_it(self):
+        sectors = [('Crag', self.SECTION), ('Wall', self.SECTION), ('Own File', ['name']), ('Inside', ['name'])]
+        self.assertEqual(labels.no_section_in_guide(sectors, ['2. Own File.pdf']), {'inside'})
+
+    def test_two_spellings_share_one_section(self):
+        self.assertEqual(labels.no_section_in_guide([('Sat\u00e3 - Sat\u00e3', self.SECTION), ('SATA SATA', ['name']), ('Other', self.SECTION)], []), set())
+
+    def test_the_names_a_person_confirmed_stay_out_of_the_rule(self):
+        import inspect, json, os
+        known = json.load(open(os.path.join(os.path.dirname(__file__), 'fixtures', 'known_misread_sectors.json')))
+        source = inspect.getsource(labels).lower()
+        for names in known['guides'].values():
+            for name in names:
+                self.assertNotIn(name.lower(), source)
+
+
 class BecomingALandmark(unittest.TestCase):
     setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
     tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
