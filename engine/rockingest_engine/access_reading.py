@@ -307,7 +307,8 @@ def apply(db, version):
             db.execute('UPDATE facts SET value=%s,removed=false WHERE id=%s', (Jsonb(value), identifier))
             found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
             fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation), visibility='MEMBERS', successor=True)
-    for fact in db.execute('SELECT * FROM facts WHERE version_id=%s AND recipe=%s AND NOT removed AND NOT superseded AND NOT id=ANY(%s::uuid[])', (version['id'], RECIPE, [str(i) for i in keep])).fetchall():
+    for fact in db.execute('''SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        WHERE f.version_id=%s AND f.recipe=%s AND NOT f.removed AND NOT f.superseded AND NOT f.id=ANY(%s::uuid[])''', (version['id'], RECIPE, [str(i) for i in keep])).fetchall():
         subject = _subject(db, fact['subject_key'])
         db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (GONE, fact['id']))
         fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': GONE}, subject_id=str(subject['source_subject_id']),
