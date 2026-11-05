@@ -113,6 +113,7 @@ def fit(calibration, width, height, page=None):
     points = [c[0] for c in controls]
     bar, arrow, metres = calibration.get('scaleBar'), calibration.get('north'), calibration.get('scaleBarMetres')
     length = lambda s: math.hypot((s['x2'] - s['x1']) * width, (s['y2'] - s['y1']) * height)
+    scale = None
     if bar and arrow and metres and length(bar) > 0 and length(arrow) > 0:
         scale = metres / length(bar)
         nx, ny = (arrow['x2'] - arrow['x1']) * width / length(arrow), (arrow['y2'] - arrow['y1']) * height / length(arrow)
@@ -141,6 +142,11 @@ def fit(calibration, width, height, page=None):
     north = sum(t[1] - m[1] for t, m in zip(targets, mapped)) / len(points)
     residual = max(math.hypot(t[0] - m[0] - east, t[1] - m[1] - north) for t, m in zip(targets, mapped))
     if residual > INCONSISTENT_METRES:
+        # Guides are rarely perfectly to scale. Their coordinates alone still beat knowing only which place a map is of.
+        anchors = [((p[0] / width, p[1] / height), coordinates) for p, (_, coordinates) in zip(points, controls)]
+        tolerant = fit_from_anchors(anchors, width, height, scale)
+        if tolerant:
+            return {**tolerant, 'method': f'{len(anchors)} printed coordinates on this map, which is not quite to scale'}, None
         return None, f'printed_coordinates_disagree_by_{round(residual)}_metres'
     def locate(x, y):
         e, n = linear(x * width, y * height)
@@ -237,6 +243,10 @@ def commit(db, unit, result):
         return commit_labels(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     located, reason = fit(result['calibration'], page['width'], page['height'], page)
+    if unit['input'].get('stage') == REREAD_STAGE and not reread_is_better(db, page, located):
+        receipt = {'calibrated': False, 'reason': 'not better than what the page has', 'provider': result['provider']}
+        db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
+        return receipt
     db.execute('''INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail)
         VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(page_id) DO UPDATE SET work_id=excluded.work_id,calibration=excluded.calibration,
         status=excluded.status,detail=excluded.detail,created_at=now()''',
@@ -246,6 +256,28 @@ def commit(db, unit, result):
     receipt = {'calibrated': bool(located), 'reason': reason, 'provider': result['provider']}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
     return receipt
+
+
+def reread_is_better(db, page, located):
+    """A second reading replaces a page's fit only if it is more exact, so nothing can get worse."""
+    if not located:
+        return False
+    current = db.execute('SELECT * FROM source_map_calibrations WHERE page_id=%s', (page['id'],)).fetchone()
+    if not current or current['status'] != 'fitted':
+        return True
+    existing, _ = fit(current['calibration'], page['width'], page['height'], page)
+    return not existing or located['uncertainty'] < existing['uncertainty']
+
+
+def reread_pages(db, version_id):
+    """Pages known only roughly where the guide prints a coordinate: their scale bar and direction can place them."""
+    return db.execute("""SELECT DISTINCT p.id AS page_id FROM pages p JOIN facts printed ON printed.page_id=p.id AND printed.version_id=p.version_id
+            AND printed.field='spatial_observation' AND printed.value#>>'{raw,basis}'='printed_coordinates' AND NOT printed.superseded AND NOT printed.removed
+        LEFT JOIN source_map_calibrations c ON c.page_id=p.id
+        WHERE p.version_id=%(version)s AND (c.page_id IS NULL OR c.status<>'fitted' OR c.calibration#>>'{sketchFit,level}'='rough')
+          AND EXISTS(SELECT 1 FROM facts m WHERE m.page_id=p.id AND m.field='map_position' AND m.subject_kind='boulder' AND NOT m.superseded AND NOT m.removed)
+          AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=p.version_id AND u.input_key=%(key)s||':'||p.id::text)""",
+        {'version': version_id, 'key': REREAD_VERSION}).fetchall()
 
 
 def _subject(db, entity_key):
@@ -285,11 +317,87 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
     return identifier
 
 
+def anchors_on_page(db, version_id, page_id):
+    """Boulders the guide gives coordinates for that the same page marks: a map's own anchors, in page fractions."""
+    rows = db.execute("""SELECT DISTINCT ON(m.subject_key) m.value#>'{geometry,points}' AS points,o.value#>'{normalized,geometry,coordinates}' AS coordinates
+        FROM facts m JOIN entities e ON e.key=m.subject_key
+        JOIN facts o ON o.subject_key=m.subject_key AND o.field='spatial_observation' AND NOT o.superseded AND NOT o.removed
+            AND o.value#>>'{raw,basis}'='printed_coordinates' AND o.value#>>'{normalized,geometry,type}'='Point'
+        WHERE m.version_id=%s AND m.page_id=%s AND m.field='map_position' AND m.subject_kind='boulder' AND NOT m.superseded AND NOT m.removed
+            AND m.value->>'label'=e.source_label ORDER BY m.subject_key,o.created_at DESC""", (version_id, page_id)).fetchall()
+    anchors = []
+    for row in rows:
+        points = row['points'] or []
+        if points and row['coordinates']:
+            anchors.append(((sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)), tuple(row['coordinates'])))
+    return anchors
+
+
+def _similarity(anchors, width, height):
+    """Scale, rotation and shift from page to ground that best fit the anchors, and how far off each is."""
+    latitude = sum(a[1][1] for a in anchors) / len(anchors)
+    longitude = sum(a[1][0] for a in anchors) / len(anchors)
+    east = lambda lon: (lon - longitude) * 111320 * math.cos(math.radians(latitude))
+    north = lambda lat: (lat - latitude) * 110540
+    points = [(a[0][0] * width, a[0][1] * height) for a in anchors]
+    targets = [(east(a[1][0]), north(a[1][1])) for a in anchors]
+    cx, cy = sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
+    tx, ty = sum(t[0] for t in targets) / len(targets), sum(t[1] for t in targets) / len(targets)
+    a = b = d = 0.0
+    for (x, y), (e, n) in zip(points, targets):
+        u, v = x - cx, -(y - cy)
+        a += u * (e - tx) + v * (n - ty)
+        b += u * (n - ty) - v * (e - tx)
+        d += u * u + v * v
+    if d == 0:
+        return None
+    a, b = a / d, b / d
+    def to_ground(x, y):
+        u, v = x * width - cx, -(y * height - cy)
+        e, n = a * u - b * v + tx, b * u + a * v + ty
+        return longitude + e / (111320 * math.cos(math.radians(latitude))), latitude + n / 110540
+    return to_ground
+
+
+def fit_from_anchors(anchors, width, height, metres_per_pixel=None):
+    """A page fitted to the boulders the guide locates on it. Its error is measured by leaving each anchor out in turn.
+
+    Guides are rarely perfectly to scale, so a fit a little off is kept with that error stated: it is
+    still far better than knowing only which place the map is of.
+    """
+    if len(anchors) < 2:
+        return None
+    to_ground = _similarity(anchors, width, height)
+    if not to_ground:
+        return None
+    # Two anchors can't check each other, so a wrong one shows only as a scale no map could have.
+    across = _metres(to_ground(0, 0), to_ground(1, 1))
+    if metres_per_pixel and not ANCHOR_SCALE_RANGE[0] <= across / math.hypot(width, height) / metres_per_pixel <= ANCHOR_SCALE_RANGE[1]:
+        return None
+    if across > WIDEST_MAP_METRES:
+        return None
+    errors = []
+    for index, anchor in enumerate(anchors):
+        others = anchors[:index] + anchors[index + 1:]
+        without = _similarity(others, width, height) if len(others) >= 2 else None
+        if without:
+            lon, lat = without(*anchor[0])
+            errors.append(_metres((lon, lat), anchor[1]))
+    uncertainty = max(errors) if errors else TWO_ANCHORS_METRES
+    if uncertainty > ANCHORED_LIMIT_METRES:
+        return None
+    return {'locate': to_ground, 'residual': uncertainty, 'method': f'{len(anchors)} boulders the guide locates on this map',
+            'controls': len(anchors), 'textAnchors': 0, 'uncertainty': round(max(uncertainty, MINIMUM_UNCERTAINTY_METRES), 1)}
+
+
 def located_markers(db, version):
     """Each boulder marker on a fitted map page, with where the fit puts it."""
     for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
-        WHERE c.version_id=%s AND c.status='fitted' ORDER BY p.number''', (version['id'],)).fetchall():
-        located, _ = fit(row['calibration'], row['width'], row['height'], row)
+        WHERE c.version_id=%s ORDER BY p.number''', (version['id'],)).fetchall():
+        located = fit(row['calibration'], row['width'], row['height'], row)[0] if row['status'] == 'fitted' else None
+        # A map's own anchors beat a fit that only knows which place the map is of.
+        if not located or located['uncertainty'] > ANCHORED_LIMIT_METRES:
+            located = fit_from_anchors(anchors_on_page(db, version['id'], row['page_id']), row['width'], row['height']) or located
         if not located:
             continue
         markers = db.execute('''SELECT f.*,e.source_label FROM facts f JOIN entities e ON e.key=f.subject_key
@@ -406,6 +514,11 @@ def derive(db, version):
     return created
 
 
+REREAD_STAGE, REREAD_VERSION = 'reread', 'reread-v1'
+# How far off a fit to a map's own anchors may be, and what two anchors alone are taken to be good to.
+ANCHORED_LIMIT_METRES, TWO_ANCHORS_METRES = 150.0, 40.0
+# A fit's scale may differ from a printed bar by this much, and no one map spans further than this.
+ANCHOR_SCALE_RANGE, WIDEST_MAP_METRES = (0.5, 2.0), 5000.0
 # A climb appears at its boulder, so it only needs its own position when it has no parent to appear at.
 FOLLOWS_PARENT = ('problem', 'route', 'pitch')
 FILLED_IN = 'its own place'
@@ -795,6 +908,11 @@ def schedule(db):
         from . import label_nature
         for due in [] if paused else label_nature.pages_due(db, version['id']):
             unit = add_unit(db, version['id'], 'map_calibration', due['key'], due['input'])
+            workflow = f'map-calibration:{unit}:0'
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        for page in [] if paused else reread_pages(db, version['id']):
+            unit = add_unit(db, version['id'], 'map_calibration', REREAD_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id']), 'stage': REREAD_STAGE})
             workflow = f'map-calibration:{unit}:0'
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
             enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')

@@ -1,11 +1,13 @@
 """Photos with their problem lines printed into them: remove the ink and draw the lines on layers.
 
 Each traced line says where to look; the ink's own colour, read from the photo along that line,
-says what to remove, so no guide's colours are assumed. A line that shows no colour (black or
-white ink) can't be told from rock, so its photo is left for now and the reason recorded.
+says what to remove, so no guide's colours are assumed. Black or white ink shows no colour, so it is
+told from the rock by standing out as a thin stroke. Where neither works the photo keeps its printed
+line, with the editable one on top. Each editable line then follows the printed ink, not the trace.
 
 Usage: python -m rockingest_engine.topo_repair plan <version> <out> [page ...]
        python -m rockingest_engine.topo_repair queue <version> <out>
+       python -m rockingest_engine.topo_repair work
 """
 import collections
 import hashlib
@@ -28,6 +30,11 @@ INK_TOP_PERCENT, INK_SMALLEST_SAMPLE = 15, 12
 HUE_REACH, INK_CLOSENESS = 8, 0.72
 WIDE_REACH, WIDE_CLOSENESS = 3, 0.88
 WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its windows overlap.
+STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands out, and how much of its line must show it.
+OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
+LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 3, 0.6  # Numerals and specks a first pass leaves behind.
+WORK_LOAD_LIMIT, WORK_PAUSE_SECONDS = 6, 60  # Only on a quiet machine: photos are not urgent.
+WORK_VERSION = 'topo-repair-v1'
 MINIMUM_PAPER_SHARE = 0.15  # A page stored as one scan shows at least this much plain paper.
 GUTTER_SHARE, PAPER_COLUMN_SHARE, MINIMUM_PANEL_SHARE = 0.6, 0.6, 0.12
 
@@ -80,11 +87,54 @@ def ink_colour(hsv, points, reach):
     return hue, float(np.median(top[:, 1])), float(np.median(top[:, 2]))
 
 
+def _colour_strokes(hsv, line, reach, colour, closeness=1.0):
+    """Pixels of the line's colour close to it, and near-exact ones further out."""
+    import cv2
+    import numpy as np
+    hue, saturation, value = colour
+    distance = np.abs(hsv[..., 0].astype('int16') - hue)
+    near_hue = np.minimum(distance, 180 - distance)
+    same = (near_hue <= HUE_REACH) & (hsv[..., 1] >= saturation * INK_CLOSENESS * closeness) & (hsv[..., 2] >= value * INK_CLOSENESS * closeness)
+    band, pixels = _trace(hsv.shape, line['points'], reach)
+    for end in (pixels[0], pixels[-1]):
+        cv2.circle(band, tuple(int(v) for v in end), reach * 2, 1, -1)
+    # A trace can wander off the printed line, and numerals sit beside it. Further out, only a near-exact match counts.
+    wide, _ = _trace(hsv.shape, line['points'], reach * WIDE_REACH)
+    exact = (near_hue <= HUE_REACH * 0.75) & (hsv[..., 1] >= saturation * WIDE_CLOSENESS * closeness) & (hsv[..., 2] >= value * WIDE_CLOSENESS * closeness)
+    return (same & (band > 0)) | (exact & (wide > 0))
+
+
+def plain_strokes(rgb, line, reach):
+    """A black or white line, told from rock by standing out as a thin stroke along its own trace. None when it doesn't."""
+    import cv2
+    import numpy as np
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(9, reach // 2 | 1), max(9, reach // 2 | 1)))
+    band, pixels = _trace(gray.shape, line['points'], reach)
+    best = None
+    for strength in (cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel), cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)):
+        strokes = (strength >= STROKE_CONTRAST) & (band > 0)
+        found = cv2.dilate(strokes.astype('uint8'), np.ones((reach // 2 | 1, reach // 2 | 1), 'uint8'))
+        path, _ = _trace(gray.shape, line['points'], 1)
+        share = found[path > 0].mean() if (path > 0).any() else 0
+        if share >= STROKE_SHARE and (best is None or share > best[0]):
+            best = (share, strokes)
+    return best[1] if best else None
+
+
+def line_strokes(rgb, hsv, line, reach):
+    """What this line's printed ink is, whichever way it can be told, with the colour when it has one."""
+    colour = ink_colour(hsv, line['points'], reach)
+    if colour is not None:
+        return _colour_strokes(hsv, line, reach, colour), colour
+    return plain_strokes(rgb, line, reach), None
+
+
 def ink_mask(rgb, lines):
     """Printed line ink: pixels of each line's own colour, close to that line.
 
     Colour alone would take rock and lichen, so only what lies near a traced line goes, plus the
-    line's numeral just beyond its ends. Returns None when a line's colour can't be read.
+    line's numeral just beyond its ends. Returns None when a line's ink can't be told.
     """
     import cv2
     import numpy as np
@@ -93,21 +143,80 @@ def ink_mask(rgb, lines):
     reach = max(CORRIDOR_SMALLEST, round(max(h, w) * CORRIDOR_SHARE))
     mask = np.zeros((h, w), 'uint8')
     for line in lines:
-        colour = ink_colour(hsv, line['points'], reach)
-        if colour is None:
+        strokes, _ = line_strokes(rgb, hsv, line, reach)
+        if strokes is None:
             return None
-        hue, saturation, value = colour
-        distance = np.abs(hsv[..., 0].astype('int16') - hue)
-        same = (np.minimum(distance, 180 - distance) <= HUE_REACH) & (hsv[..., 1] >= saturation * INK_CLOSENESS) & (hsv[..., 2] >= value * INK_CLOSENESS)
-        band, pixels = _trace(hsv.shape, line['points'], reach)
-        for end in (pixels[0], pixels[-1]):
-            cv2.circle(band, tuple(int(v) for v in end), reach * 2, 1, -1)
-        mask |= (same & (band > 0)).astype('uint8')
-        # A trace can wander off the printed line, and numerals sit beside it. Further out, only a near-exact match counts.
-        wide, _ = _trace(hsv.shape, line['points'], reach * WIDE_REACH)
-        exact = (np.minimum(distance, 180 - distance) <= HUE_REACH * 0.75) & (hsv[..., 1] >= saturation * WIDE_CLOSENESS) & (hsv[..., 2] >= value * WIDE_CLOSENESS)
-        mask |= (exact & (wide > 0)).astype('uint8')
+        mask |= strokes.astype('uint8')
     return cv2.dilate(mask, np.ones((5, 5), 'uint8'))
+
+
+def leftovers(original, painted, lines):
+    """Ink of the lines' own colours still showing after painting, such as part of a numeral."""
+    import cv2
+    import numpy as np
+    h, w = original.shape[:2]
+    before, after = cv2.cvtColor(original, cv2.COLOR_RGB2HSV), cv2.cvtColor(painted, cv2.COLOR_RGB2HSV)
+    reach = max(CORRIDOR_SMALLEST, round(max(h, w) * CORRIDOR_SHARE))
+    mask = np.zeros((h, w), 'uint8')
+    for line in lines:
+        colour = ink_colour(before, line['points'], reach)
+        if colour is not None:
+            mask |= _colour_strokes(after, line, reach, colour, LEFTOVER_CLOSENESS).astype('uint8')
+    return cv2.dilate(mask, np.ones((11, 11), 'uint8'))
+
+
+def follow_ink(rgb, line, reach):
+    """The line along its printed ink: the cheapest path between its ends, within reach of the trace, that keeps to the ink.
+
+    The trace is only a reading of where the line goes. Where no ink can be found, it stands as read.
+    """
+    import heapq
+    import cv2
+    import numpy as np
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    strokes, _ = line_strokes(rgb, hsv, line, reach)
+    if strokes is None or not strokes.any():
+        return line['points']
+    h, w = strokes.shape
+    band, pixels = _trace(strokes.shape, line['points'], reach)
+    ink = strokes & (band > 0)
+    if not ink.any():
+        return line['points']
+    cost = np.where(ink, 1, OFF_INK_COST)
+    distances, labels = cv2.distanceTransformWithLabels((~ink).astype('uint8'), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    ys, xs = np.nonzero(ink)
+    nearest = {int(label): (int(y), int(x)) for label, y, x in zip(labels[ys, xs], ys, xs)}
+    def snapped(pixel):
+        x, y = int(pixel[0]), int(pixel[1])
+        return nearest.get(int(labels[y, x]), (y, x)) if distances[y, x] <= reach else (y, x)
+    start, goal = snapped(pixels[0]), snapped(pixels[-1])
+    band[start] = band[goal] = 1
+    best, came, queue_ = {start: 0}, {}, [(0, start)]
+    while queue_:
+        spent, here = heapq.heappop(queue_)
+        if here == goal:
+            break
+        if spent > best.get(here, 1e18):
+            continue
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                y, x = here[0] + dy, here[1] + dx
+                if (dy or dx) and 0 <= y < h and 0 <= x < w and band[y, x]:
+                    next_cost = spent + cost[y, x] * (1.414 if dy and dx else 1)
+                    if next_cost < best.get((y, x), 1e18):
+                        best[(y, x)] = next_cost
+                        came[(y, x)] = here
+                        heapq.heappush(queue_, (next_cost, (y, x)))
+    if goal not in best:
+        return line['points']
+    path = [goal]
+    while path[-1] != start:
+        path.append(came[path[-1]])
+    path.reverse()
+    if sum(bool(ink[y, x]) for y, x in path) / len(path) < FOLLOWS_INK_SHARE:
+        return line['points']
+    curve = cv2.approxPolyDP(np.array([[x, y] for y, x in path], 'int32').reshape(-1, 1, 2), max(3.0, reach * 0.3), False)
+    return [{'x': round(float(x) / max(1, w - 1), 5), 'y': round(float(y) / max(1, h - 1), 5)} for [[x, y]] in curve] if len(curve) >= 2 else line['points']
 
 
 def _session(model):
@@ -232,7 +341,7 @@ def plan(version_id, out, model, only=()):
         pages = _traced(db, version_id)
     document = pypdfium2.PdfDocument(blobs.path(version['original_blob']))
     session = _session(model)
-    seen, report = set(), {'photos': [], 'skipped': []}
+    seen, report = set(), {'photos': [], 'skipped': [], 'kept': []}
     for number in sorted(pages):
         if only and number not in only:
             continue
@@ -257,11 +366,22 @@ def plan(version_id, out, model, only=()):
             if not photo['lines']:
                 continue
             rgb = photo['rgb']
-            mask = ink_mask(rgb, photo['lines'] + photo['extra'])
+            drawn_lines = photo['lines'] + photo['extra']
+            mask = ink_mask(rgb, drawn_lines)
+            reach = max(CORRIDOR_SMALLEST, round(max(rgb.shape[:2]) * CORRIDOR_SHARE))
             if mask is None:
-                report['skipped'].append({'page': number, 'name': [line['name'] for line in photo['lines']], 'reason': 'line colour not readable'})
-                continue
-            fixed = paint_out(session, rgb, mask)
+                # The ink can't be told from the rock: the printed line stays, with the editable line on top.
+                fixed, mask = rgb, np.zeros(rgb.shape[:2], 'uint8')
+                report['kept'].append({'page': number, 'name': [line['name'] for line in photo['lines']]})
+            else:
+                for line in photo['lines']:
+                    line['points'] = follow_ink(rgb, line, reach)
+                fixed = paint_out(session, rgb, mask)
+                for _ in range(LEFTOVER_PASSES):
+                    remaining = leftovers(rgb, fixed, drawn_lines)
+                    if not remaining.any():
+                        break
+                    fixed = paint_out(session, fixed, remaining)
             buffer = io.BytesIO()
             Image.fromarray(fixed).save(buffer, 'JPEG', quality=92, optimize=True)
             data = display_photo(buffer.getvalue())
@@ -324,8 +444,47 @@ def queue(version_id, out):
     return queued
 
 
+def next_page():
+    """The smallest unfinished source first, so a whole one is done before a large one starts."""
+    with connect() as db:
+        if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
+            return None
+        return db.execute("""SELECT f.version_id,p.number,count(*) OVER (PARTITION BY f.version_id) AS size FROM facts f
+            JOIN pages p ON p.id=f.page_id JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
+            WHERE f.field='topo_line' AND NOT f.superseded AND NOT f.removed AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
+              AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='topo_repair' AND u.input_key=%s||':'||p.number)
+            GROUP BY f.version_id,p.number ORDER BY size,f.version_id,p.number LIMIT 1""", (WORK_VERSION,)).fetchone()
+
+
+def work():
+    """Repair one page at a time for as long as the machine is quiet."""
+    import tempfile
+    import time
+    from .db import add_unit
+    model = os.environ['TOPO_REPAIR_MODEL']
+    while True:
+        target = next_page() if os.getloadavg()[0] < WORK_LOAD_LIMIT else None
+        if not target:
+            time.sleep(WORK_PAUSE_SECONDS)
+            continue
+        version, number = target['version_id'], target['number']
+        receipt = {}
+        try:
+            with tempfile.TemporaryDirectory() as out:
+                report = plan(version, out, model, {number})
+                receipt = {'photos': len(report['photos']), 'skipped': report['skipped'][:50], 'kept': report['kept'][:50], 'queued': queue(version, out)}
+        except Exception as error:  # One bad page must not stop the rest; its reason stays on the record.
+            receipt = {'error': str(error)[:500]}
+        with connect() as db:
+            unit = add_unit(db, version, 'topo_repair', f'{WORK_VERSION}:{number}', {'page': number})
+            db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb(receipt), unit))
+        print('page', version, number, receipt, flush=True)
+
+
 if __name__ == '__main__':
-    if sys.argv[1] == 'plan':
+    if sys.argv[1] == 'work':
+        work()
+    elif sys.argv[1] == 'plan':
         result = plan(sys.argv[2], sys.argv[3], os.environ['TOPO_REPAIR_MODEL'], {int(item) for item in sys.argv[4:]})
         print(len(result['photos']), 'photos', len(result['skipped']), 'skipped')
     else:

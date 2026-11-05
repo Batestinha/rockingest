@@ -46,8 +46,8 @@ class FindingInk(unittest.TestCase):
     def test_a_printed_numeral_in_the_same_ink_goes_too(self):
         self.assertTrue(repair.ink_mask(photo(), [LINE])[50:60, 525:540].any())
 
-    def test_a_line_with_no_colour_is_left_rather_than_guessed(self):
-        self.assertIsNone(repair.ink_mask(photo((20, 20, 20)), [LINE]))
+    def test_a_black_line_goes_as_a_stroke_rather_than_by_colour(self):
+        self.assertIsNotNone(repair.ink_mask(photo((10, 10, 10)), [LINE]))
 
 
 class FindingPhotos(unittest.TestCase):
@@ -79,6 +79,61 @@ class FindingPhotos(unittest.TestCase):
         self.assertEqual(len(corners), 2)
         for y, x in ((100, 100), (1100, 1400)):
             self.assertTrue(any(cx <= x < cx + repair.WINDOW and cy <= y < cy + repair.WINDOW for cx, cy in corners))
+
+
+def dashed(colour, offset=0):
+    """An invented rock with a dashed printed line, and a trace that has wandered off it by `offset` pixels."""
+    image = np.full((400, 600, 3), 120, 'uint8')
+    image[:, :, 2] = 110
+    for start in range(50, 340, 30):
+        cv2.line(image, (300, start), (300, start + 20), colour, 5)
+    return image, {'points': [{'x': (300 + offset) / 599, 'y': 50 / 399}, {'x': (300 + offset) / 599, 'y': 200 / 399}, {'x': (300 + offset) / 599, 'y': 340 / 399}]}
+
+
+class FollowingTheInk(unittest.TestCase):
+    def test_a_wandering_trace_comes_back_to_the_printed_line(self):
+        image, line = dashed((240, 220, 40), offset=9)
+        followed = repair.follow_ink(image, line, 14)
+        for point in followed:
+            self.assertLess(abs(point['x'] * 599 - 300), 4)
+        self.assertLess(len(followed), 6, 'a straight printed line is not a staircase')
+        self.assertLess(followed[0]['y'] * 399, 70)
+        self.assertGreater(followed[-1]['y'] * 399, 320)
+
+    def test_with_no_ink_to_follow_the_trace_stands(self):
+        image = np.full((400, 600, 3), 120, 'uint8')
+        line = {'points': [{'x': .5, 'y': .1}, {'x': .5, 'y': .9}]}
+        self.assertEqual(repair.follow_ink(image, line, 14), line['points'])
+
+    def test_it_stays_with_its_own_line_beside_another_of_the_same_colour(self):
+        image, line = dashed((240, 220, 40))
+        cv2.line(image, (340, 50), (340, 340), (240, 220, 40), 5)
+        for point in repair.follow_ink(image, line, 14):
+            self.assertLess(abs(point['x'] * 599 - 300), 4)
+
+
+class PlainInk(unittest.TestCase):
+    def test_a_black_or_white_line_is_told_from_the_rock_as_a_thin_stroke(self):
+        for colour in ((10, 10, 10), (250, 250, 250)):
+            image, line = dashed(colour)
+            mask = repair.ink_mask(image, [line])
+            self.assertIsNotNone(mask, colour)
+            self.assertTrue(mask[60, 300], colour)
+            self.assertFalse(mask[60, 450], colour)
+
+    def test_no_line_to_be_seen_leaves_the_print_alone(self):
+        image = np.full((400, 600, 3), 120, 'uint8')
+        self.assertIsNone(repair.ink_mask(image, [{'points': [{'x': .5, 'y': .1}, {'x': .5, 'y': .9}]}]))
+
+
+class Leftovers(unittest.TestCase):
+    def test_ink_still_showing_after_painting_is_found_and_clean_rock_is_not(self):
+        image, line = dashed((240, 220, 40))
+        painted = np.full((400, 600, 3), 120, 'uint8')
+        painted[:, :, 2] = 110
+        self.assertFalse(repair.leftovers(image, painted, [line]).any())
+        cv2.circle(painted, (305, 120), 5, (240, 220, 40), -1)
+        self.assertTrue(repair.leftovers(image, painted, [line])[120, 305])
 
 
 if __name__ == '__main__':

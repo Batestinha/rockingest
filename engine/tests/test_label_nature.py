@@ -57,15 +57,14 @@ class BecomingALandmark(unittest.TestCase):
             self.fact(db, base, source, 'the-rock', 'boulder', 'name', 'Named Rock')
             version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
             version = {**version, 'sha256': version['sha256'] or 'a' * 64}
-            self.assertEqual(labels.apply(db, version), [], 'answers not yet acted on change nothing')
-            with patch('rockingest_engine.reviewed_contract.validate_envelope'), patch.object(labels, 'ACTED_ON', ('terrain_feature', 'single_rock', 'not_a_place')):
+            with patch('rockingest_engine.reviewed_contract.validate_envelope'):
                 self.assertGreater(len(labels.apply(db, version)), 0)
-            kinds = {row['key']: row['kind'] for row in db.execute("SELECT key,kind FROM entities WHERE key IN ('lone')").fetchall()}
-            self.assertEqual(kinds, {'lone': 'boulder'})
+            self.assertEqual(db.execute("SELECT kind FROM entities WHERE key='lone'").fetchone()['kind'], 'sector', 'one rock can be a whole crag')
             self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='the-rock'").fetchone()['parent_key'], 'an-area')
             live = lambda key: db.execute('SELECT count(*) AS n FROM facts WHERE subject_key=%s AND NOT superseded AND NOT removed', (key,)).fetchone()['n']
             self.assertEqual(live('label'), 0, 'the rock is already there, so the sector was only its label')
             self.assertEqual(live('chapter'), 0)
+            self.assertGreater(live('lone'), 0)
             db.rollback()
 
     def test_a_name_the_guide_uses_for_the_ground_stops_being_a_sector_and_what_was_under_it_moves_up(self):
