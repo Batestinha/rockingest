@@ -1,0 +1,11 @@
+[Unit]
+Description=Rockingest: remove printed lines from guide photos while the machine is quiet
+After=docker.service topomare-rockingest.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/topomare/rockingest/topo-repair-run.sh
+TimeoutStartSec=1800
+Nice=15
+StandardOutput=journal
+StandardError=journal
