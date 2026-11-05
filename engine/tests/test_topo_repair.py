@@ -96,6 +96,7 @@ class FollowingTheInk(unittest.TestCase):
         followed = repair.follow_ink(image, line, 14)
         for point in followed:
             self.assertLess(abs(point['x'] * 599 - 300), 4)
+        self.assertLess(len(followed), 6, 'a straight printed line is not a staircase')
         self.assertLess(followed[0]['y'] * 399, 70)
         self.assertGreater(followed[-1]['y'] * 399, 320)
 

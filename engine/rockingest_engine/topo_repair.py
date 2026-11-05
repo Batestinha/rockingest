@@ -32,7 +32,7 @@ WIDE_REACH, WIDE_CLOSENESS = 3, 0.88
 WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its windows overlap.
 STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands out, and how much of its line must show it.
 OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
-LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 2, 0.8  # Numerals and specks a first pass leaves behind.
+LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 3, 0.6  # Numerals and specks a first pass leaves behind.
 WORK_LOAD_LIMIT, WORK_PAUSE_SECONDS = 6, 60  # Only on a quiet machine: photos are not urgent.
 WORK_VERSION = 'topo-repair-v1'
 MINIMUM_PAPER_SHARE = 0.15  # A page stored as one scan shows at least this much plain paper.
@@ -162,7 +162,7 @@ def leftovers(original, painted, lines):
         colour = ink_colour(before, line['points'], reach)
         if colour is not None:
             mask |= _colour_strokes(after, line, reach, colour, LEFTOVER_CLOSENESS).astype('uint8')
-    return cv2.dilate(mask, np.ones((7, 7), 'uint8'))
+    return cv2.dilate(mask, np.ones((11, 11), 'uint8'))
 
 
 def follow_ink(rgb, line, reach):
@@ -215,7 +215,7 @@ def follow_ink(rgb, line, reach):
     path.reverse()
     if sum(bool(ink[y, x]) for y, x in path) / len(path) < FOLLOWS_INK_SHARE:
         return line['points']
-    curve = cv2.approxPolyDP(np.array([[x, y] for y, x in path], 'int32').reshape(-1, 1, 2), max(1.5, reach * 0.08), False)
+    curve = cv2.approxPolyDP(np.array([[x, y] for y, x in path], 'int32').reshape(-1, 1, 2), max(3.0, reach * 0.3), False)
     return [{'x': round(float(x) / max(1, w - 1), 5), 'y': round(float(y) / max(1, h - 1), 5)} for [[x, y]] in curve] if len(curve) >= 2 else line['points']
 
 

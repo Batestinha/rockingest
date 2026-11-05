@@ -101,3 +101,50 @@ class WiringTests(unittest.TestCase):
 class SketchSpreading(unittest.TestCase):
     def test_boulders_without_a_known_place_do_not_sit_on_one_point(self):
         self.assertEqual(len({positions.spread(-8.13, 40.69, index) for index in range(30)}), 30)
+
+
+class MapsAnchoredByTheirOwnBoulders(unittest.TestCase):
+    # An invented map: north up, 0.5 metres to a pixel, on a 1000 by 1000 page.
+    @staticmethod
+    def anchor(x, y, noise=0.0):
+        return ((x, y), (-9.0 + (x * 1000 * .5 + noise) / (111320 * math.cos(math.radians(38))), 38.0 - y * 1000 * .5 / 110540))
+
+    def test_three_anchors_place_the_rest_of_the_map_and_say_how_good_that_is(self):
+        fitted = positions.fit_from_anchors([self.anchor(.2, .2), self.anchor(.8, .3), self.anchor(.5, .9)], 1000, 1000)
+        lon, lat = fitted['locate'](.5, .5)
+        self.assertAlmostEqual(lon, self.anchor(.5, .5)[1][0], places=6)
+        self.assertAlmostEqual(lat, self.anchor(.5, .5)[1][1], places=6)
+        self.assertLess(fitted['uncertainty'], 15)
+
+    def test_a_turned_map_works_too(self):
+        turned = lambda x, y: ((y, 1 - x), self.anchor(x, y)[1])
+        fitted = positions.fit_from_anchors([turned(.2, .2), turned(.8, .3), turned(.5, .9)], 1000, 1000)
+        lon, lat = fitted['locate'](*turned(.5, .5)[0])
+        self.assertAlmostEqual(lat, self.anchor(.5, .5)[1][1], places=6)
+
+    def test_a_map_a_little_off_scale_is_kept_with_its_error_stated(self):
+        fitted = positions.fit_from_anchors([self.anchor(.2, .2), self.anchor(.8, .3), self.anchor(.5, .9, 30), self.anchor(.1, .8)], 1000, 1000)
+        self.assertGreater(fitted['uncertainty'], 15)
+        self.assertLess(fitted['uncertainty'], positions.ANCHORED_LIMIT_METRES)
+
+    def test_anchors_that_disagree_wildly_are_not_believed(self):
+        self.assertIsNone(positions.fit_from_anchors([self.anchor(.2, .2), self.anchor(.8, .3), self.anchor(.5, .9, 4000)], 1000, 1000))
+
+    def test_one_anchor_cannot_fix_scale_or_direction(self):
+        self.assertIsNone(positions.fit_from_anchors([self.anchor(.2, .2)], 1000, 1000))
+
+
+class ReadingAMapAgain(unittest.TestCase):
+    def test_coordinates_a_little_off_scale_are_kept_rather_than_thrown_away(self):
+        calibration = {'isMap': True, 'notes': '', 'scaleBar': {'x1': .1, 'y1': .95, 'x2': .2, 'y2': .95}, 'scaleBarMetres': 25, 'north': {'x1': .05, 'y1': .2, 'x2': .05, 'y2': .1},
+                       'controls': [{'coordinateText': '38\u00b046\'00.0"N 9\u00b024\'30.0"W', 'x': .2, 'y': .8}, {'coordinateText': '38\u00b046\'08.0"N 9\u00b024\'30.0"W', 'x': .2, 'y': .2}, {'coordinateText': '38\u00b046\'04.0"N 9\u00b024\'18.0"W', 'x': .8, 'y': .5}]}
+        located, reason = positions.fit(calibration, 1000, 1000)
+        self.assertIsNone(reason)
+        self.assertIn('not quite to scale', located['method'])
+
+    def test_coordinates_far_from_agreeing_are_still_refused(self):
+        calibration = {'isMap': True, 'notes': '', 'scaleBar': None, 'scaleBarMetres': None, 'north': None,
+                       'controls': [{'coordinateText': '38\u00b046\'00.0"N 9\u00b024\'30.0"W', 'x': .2, 'y': .2}, {'coordinateText': '38\u00b046\'02.0"N 9\u00b024\'30.0"W', 'x': .2, 'y': .8}, {'coordinateText': '38\u00b056\'01.0"N 9\u00b014\'27.0"W', 'x': .8, 'y': .5}]}
+        located, reason = positions.fit(calibration, 1000, 1000)
+        self.assertIsNone(located)
+        self.assertIn('disagree', reason)

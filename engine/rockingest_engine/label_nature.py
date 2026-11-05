@@ -14,7 +14,7 @@ import jsonschema
 STAGE = 'label_nature'
 UNIT_VERSION = 'label-nature-v2'
 # What is acted on. Other answers are only recorded until they have been checked against real pages.
-ACTED_ON = ('terrain_feature',)
+ACTED_ON = ('terrain_feature', 'single_rock', 'not_a_place')
 REASON = 'the guide prints this name on the ground, not as a place to climb'
 ROCK_REASON = 'the guide names one rock here, not a sector'
 DOCUMENT_REASON = 'this name belongs to the document, not the ground'
@@ -106,6 +106,15 @@ def guide_answers(db, version_id):
     return [answer for row in rows for answer in row['labels'] or []]
 
 
+def guide_reading_open(db, version_id):
+    return bool(db.execute("""SELECT 1 FROM units u JOIN versions v ON v.id=u.version_id AND v.current
+        WHERE u.kind='map_calibration' AND u.input->>'stage'=%s AND u.receipt IS NULL AND v.source_id IN (
+            SELECT s.source_id FROM versions own LEFT JOIN source_guide_parts me ON me.source_id=own.source_id
+            LEFT JOIN source_guide_parts others ON others.guide_id=me.guide_id
+            CROSS JOIN LATERAL (VALUES (coalesce(others.source_id,own.source_id))) AS s(source_id) WHERE own.id=%s) LIMIT 1""",
+        (STAGE, version_id)).fetchone())
+
+
 def _move_children_up(db, version, entity):
     from .source_guides import _subject, _system_fact
     for child in db.execute('SELECT * FROM entities WHERE parent_key=%s', (entity['key'],)).fetchall():
@@ -147,8 +156,16 @@ def _withdraw(db, entity, reason):
     return changed
 
 
+def _has_boulder_named(db, version, entity):
+    return bool(db.execute("""SELECT 1 FROM entities e JOIN facts n ON n.subject_key=e.key AND n.field='name' AND NOT n.superseded AND NOT n.removed
+        WHERE e.version_id=%s AND e.kind='boulder' AND lower(n.value#>>'{}')=%s LIMIT 1""", (version['id'], entity['printed'].strip().lower())).fetchone())
+
+
 def apply(db, version):
     """A sector the guide uses for something else stops being one, and what was filed under it moves up a level."""
+    # A vote is only a vote once every page of the guide has had its say.
+    if guide_reading_open(db, version['id']):
+        return []
     decided = {name: nature for name, nature in decide(guide_answers(db, version['id'])).items() if nature in ACTED_ON}
     if not decided:
         return []
@@ -163,14 +180,15 @@ def apply(db, version):
         if not nature or entity['key'] in seen:
             continue
         seen.add(entity['key'])
+        # One rock can be a whole crag, such as a sea stack holding routes. It stops being a sector only
+        # where the source itself has that rock as a boulder, so the sector was only its label.
+        if nature == 'single_rock' and not _has_boulder_named(db, version, entity):
+            continue
         _move_children_up(db, version, entity)
         if nature == 'terrain_feature':
             changed += _become(db, entity, 'place', REASON)
         elif nature == 'single_rock':
-            # The rock can already be there, named the same: then the sector was only its label.
-            own = db.execute("""SELECT 1 FROM entities e JOIN facts n ON n.subject_key=e.key AND n.field='name' AND NOT n.superseded AND NOT n.removed
-                WHERE e.version_id=%s AND e.kind='boulder' AND lower(n.value#>>'{}')=%s LIMIT 1""", (version['id'], entity['printed'].strip().lower())).fetchone()
-            changed += _withdraw(db, entity, ROCK_REASON) if own else _become(db, entity, 'boulder', ROCK_REASON)
+            changed += _withdraw(db, entity, ROCK_REASON)
         else:
             changed += _withdraw(db, entity, DOCUMENT_REASON)
     # An approved statement is not sent again by itself, so a change of what it describes needs its own delivery.
