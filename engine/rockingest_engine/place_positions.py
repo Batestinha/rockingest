@@ -224,6 +224,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'label_nature':
         from .label_nature import perform as read_labels
         return read_labels(unit, settings)
+    if unit['input'].get('stage') == 'linked_map':
+        from .linked_maps import perform as read_linked_map
+        return read_linked_map(unit, settings)
     from . import provider
     from .db import connect
     with connect() as db:
@@ -241,6 +244,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'label_nature':
         from .label_nature import commit as commit_labels
         return commit_labels(db, unit, result)
+    if unit['input'].get('stage') == 'linked_map':
+        from .linked_maps import commit as commit_linked_map
+        return commit_linked_map(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     located, reason = fit(result['calibration'], page['width'], page['height'], page)
     if unit['input'].get('stage') == REREAD_STAGE and not reread_is_better(db, page, located):
@@ -322,7 +328,7 @@ def anchors_on_page(db, version_id, page_id):
     rows = db.execute("""SELECT DISTINCT ON(m.subject_key) m.value#>'{geometry,points}' AS points,o.value#>'{normalized,geometry,coordinates}' AS coordinates
         FROM facts m JOIN entities e ON e.key=m.subject_key
         JOIN facts o ON o.subject_key=m.subject_key AND o.field='spatial_observation' AND NOT o.superseded AND NOT o.removed
-            AND o.value#>>'{raw,basis}'='printed_coordinates' AND o.value#>>'{normalized,geometry,type}'='Point'
+            AND o.value#>>'{raw,basis}' IN ('printed_coordinates','map_link') AND coalesce((o.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0)<=60 AND o.value#>>'{normalized,geometry,type}'='Point'
         WHERE m.version_id=%s AND m.page_id=%s AND m.field='map_position' AND m.subject_kind='boulder' AND NOT m.superseded AND NOT m.removed
             AND m.value->>'label'=e.source_label ORDER BY m.subject_key,o.created_at DESC""", (version_id, page_id)).fetchall()
     anchors = []
@@ -923,7 +929,15 @@ def schedule(db):
             workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
             enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
-        stored = derive(db, version)
+        from . import linked_maps
+        wanted = None if paused else linked_maps.due(db, version['id'])
+        if wanted:
+            unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+            workflow = f'map-calibration:{unit}:0'
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        linked = linked_maps.apply(db, version)
+        stored = derive(db, version) + linked
         keep_marked_boulders(db, version)
         label_nature.apply(db, version)
         adopt_orphans(db, version)

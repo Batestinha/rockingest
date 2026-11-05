@@ -33,6 +33,11 @@ Context explains target identities, captions and relationships; it is not additi
 For a single target topo, do not extract the surrounding article's catalogue, grades or other images.
 Coverage entries and visual features belong only to target anchors. Keep needed context citations on
 target records and their parent identities. The application rejects a draft that represents no target.
+A sector is a part of the guide about a place: it has its own heading and usually says how to get there or what the rock is like.
+A name printed on a map with coordinates beside it usually locates one boulder or a well-known climb, so it is that boulder's name
+and not a sector, even when other lettered rocks are nearby. A name written on a large shaded shape on a map is part of the ground,
+a place of kind place, even when it contains the word boulder or the page takes its heading from it. A heading joining several names
+covers those sectors, and is not a sector of its own.
 Understand the complete source context and physical hierarchy. A boulder is a physical rock; a numbered
 boulder problem belongs to that rock. Routes belong to the supported sector, pitches to their route.
 Never turn an overview's classic-climb summary into new climbs: link to the detailed climb instead.
