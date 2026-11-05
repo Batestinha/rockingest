@@ -215,6 +215,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'sketch':
         from .sketch_inference import perform as infer
         return infer(unit, settings)
+    if unit['input'].get('stage') == 'label_nature':
+        from .label_nature import perform as read_labels
+        return read_labels(unit, settings)
     from . import provider
     from .db import connect
     with connect() as db:
@@ -229,6 +232,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'book':
         from .book_reading import commit as commit_book
         return commit_book(db, unit, result)
+    if unit['input'].get('stage') == 'label_nature':
+        from .label_nature import commit as commit_labels
+        return commit_labels(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     located, reason = fit(result['calibration'], page['width'], page['height'], page)
     db.execute('''INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail)
@@ -786,6 +792,12 @@ def schedule(db):
             workflow = f'map-calibration:{unit}:0'
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
             enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        from . import label_nature
+        for due in [] if paused else label_nature.pages_due(db, version['id']):
+            unit = add_unit(db, version['id'], 'map_calibration', due['key'], due['input'])
+            workflow = f'map-calibration:{unit}:0'
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+            enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
         refit_from_siblings(db, version)
         # A failed attempt returns here after its delay: the source scheduler has no turn for this work.
         for unit in [] if paused else db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
@@ -795,6 +807,7 @@ def schedule(db):
             enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
         stored = derive(db, version)
         keep_marked_boulders(db, version)
+        label_nature.apply(db, version)
         adopt_orphans(db, version)
         adopt_into_sectors(db, version)
         state_current_parents(db, version)
