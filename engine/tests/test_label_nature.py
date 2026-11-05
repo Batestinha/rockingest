@@ -13,11 +13,13 @@ class LabelNature(unittest.TestCase):
     def test_most_pages_decide_and_a_tie_stays_a_place(self):
         answers = [{'name': 'Rocky Heap', 'nature': 'terrain_feature'}, {'name': 'ROCKY HEAP ', 'nature': 'terrain_feature'}, {'name': 'Rocky Heap', 'nature': 'climbing_place'},
                    {'name': 'Even', 'nature': 'terrain_feature'}, {'name': 'Even', 'nature': 'climbing_place'},
-                   {'name': 'Crag', 'nature': 'climbing_place'}, {'name': 'Elsewhere', 'nature': 'not_shown'}, {'name': 'Pair & Trio', 'nature': 'several_sectors'}]
-        self.assertEqual(labels.terrain_names(answers), {'rocky heap'})
+                   {'name': 'Crag', 'nature': 'climbing_place'}, {'name': 'Elsewhere', 'nature': 'not_shown'}, {'name': 'Pair & Trio', 'nature': 'several_sectors'},
+                   {'name': 'One Rock', 'nature': 'single_rock'}, {'name': 'Chapter', 'nature': 'not_a_place'},
+                   {'name': 'Split', 'nature': 'single_rock'}, {'name': 'Split', 'nature': 'terrain_feature'}]
+        self.assertEqual(labels.decide(answers), {'rocky heap': 'terrain_feature', 'one rock': 'single_rock', 'chapter': 'not_a_place'})
 
     def test_a_page_not_showing_a_name_says_nothing_about_it(self):
-        self.assertEqual(labels.terrain_names([{'name': 'Hill', 'nature': 'not_shown'}, {'name': 'Hill', 'nature': 'terrain_feature'}]), {'hill'})
+        self.assertEqual(labels.decide([{'name': 'Hill', 'nature': 'not_shown'}, {'name': 'Hill', 'nature': 'terrain_feature'}]), {'hill': 'terrain_feature'})
 
     def test_the_answer_shape_is_strict(self):
         good = {'labels': [{'name': 'A', 'nature': 'several_sectors', 'parts': ['B', 'C'], 'evidence': 'title'}]}
@@ -42,6 +44,29 @@ class BecomingALandmark(unittest.TestCase):
         db.execute('''INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,'map_calibration',%s,%s,%s)''',
                    (uid(), version_id, 'test:' + uid(), Jsonb({'stage': labels.STAGE, 'names': [name]}),
                     Jsonb({'labels': [{'name': name, 'nature': nature, 'parts': [], 'evidence': 'test'}]})))
+
+    def test_a_named_rock_stops_being_a_sector_and_only_what_is_acted_on_changes(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'an-area', 'area')
+            for key, name, nature in (('label', 'Named Rock', 'single_rock'), ('lone', 'Lone Rock', 'single_rock'), ('chapter', 'A Chapter', 'not_a_place')):
+                self.entity(db, base, source, key, 'sector', 'an-area')
+                self.fact(db, base, source, key, 'sector', 'name', name)
+                self.answer(db, base['version_id'], name, nature)
+            self.entity(db, base, source, 'the-rock', 'boulder', 'label')
+            self.fact(db, base, source, 'the-rock', 'boulder', 'name', 'Named Rock')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            version = {**version, 'sha256': version['sha256'] or 'a' * 64}
+            self.assertEqual(labels.apply(db, version), [], 'answers not yet acted on change nothing')
+            with patch('rockingest_engine.reviewed_contract.validate_envelope'), patch.object(labels, 'ACTED_ON', ('terrain_feature', 'single_rock', 'not_a_place')):
+                self.assertGreater(len(labels.apply(db, version)), 0)
+            kinds = {row['key']: row['kind'] for row in db.execute("SELECT key,kind FROM entities WHERE key IN ('lone')").fetchall()}
+            self.assertEqual(kinds, {'lone': 'boulder'})
+            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='the-rock'").fetchone()['parent_key'], 'an-area')
+            live = lambda key: db.execute('SELECT count(*) AS n FROM facts WHERE subject_key=%s AND NOT superseded AND NOT removed', (key,)).fetchone()['n']
+            self.assertEqual(live('label'), 0, 'the rock is already there, so the sector was only its label')
+            self.assertEqual(live('chapter'), 0)
+            db.rollback()
 
     def test_a_name_the_guide_uses_for_the_ground_stops_being_a_sector_and_what_was_under_it_moves_up(self):
         source, base = self.ready_fact()
