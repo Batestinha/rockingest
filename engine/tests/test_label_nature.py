@@ -1,8 +1,12 @@
 import unittest
+from unittest.mock import patch
 
 import jsonschema
-
+import test_auto_publish as seeded
+import test_engine as fixtures
+from psycopg.types.json import Jsonb
 from rockingest_engine import label_nature as labels
+from rockingest_engine.db import connect, uid
 
 
 class LabelNature(unittest.TestCase):
@@ -21,12 +25,52 @@ class LabelNature(unittest.TestCase):
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate({'labels': [{'name': 'A', 'nature': 'sector', 'parts': [], 'evidence': ''}]}, labels.SCHEMA)
 
-    def test_it_changes_nothing_until_answers_have_been_checked(self):
-        self.assertFalse(labels.APPLY)
-        self.assertEqual(labels.apply(None, {'id': 'unused'}), [])
-
     def test_the_prompt_names_no_place_from_a_guide(self):
         self.assertNotIn('caos', labels.PROMPT.lower())
+
+
+class BecomingALandmark(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.PersistenceTests.setUp
+    source = fixtures.PersistenceTests.source
+    ready_fact = fixtures.PersistenceTests.ready_fact
+    entity = seeded.Belonging.entity
+    fact = seeded.Belonging.fact
+
+    def answer(self, db, version_id, name, nature):
+        db.execute('''INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,'map_calibration',%s,%s,%s)''',
+                   (uid(), version_id, 'test:' + uid(), Jsonb({'stage': labels.STAGE, 'names': [name]}),
+                    Jsonb({'labels': [{'name': name, 'nature': nature, 'parts': [], 'evidence': 'test'}]})))
+
+    def test_a_name_the_guide_uses_for_the_ground_stops_being_a_sector_and_what_was_under_it_moves_up(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'real-sector', 'sector')
+            self.fact(db, base, source, 'real-sector', 'sector', 'name', 'Real Sector')
+            self.entity(db, base, source, 'heap', 'sector', 'real-sector')
+            self.fact(db, base, source, 'heap', 'sector', 'name', 'Rock Heap')
+            self.entity(db, base, source, 'rock', 'boulder', 'heap')
+            self.fact(db, base, source, 'rock', 'boulder', 'name', 'A Rock')
+            self.entity(db, base, source, 'kept', 'sector', 'real-sector')
+            self.fact(db, base, source, 'kept', 'sector', 'name', 'Kept Sector')
+            self.answer(db, base['version_id'], 'Rock Heap', 'terrain_feature')
+            self.answer(db, base['version_id'], 'Kept Sector', 'climbing_place')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            version = {**version, 'sha256': version['sha256'] or 'a' * 64}
+            # The seeded facts carry an empty note that a real delivery never has; the contract is checked live.
+            with patch('rockingest_engine.reviewed_contract.validate_envelope'):
+                self.assertGreater(len(labels.apply(db, version)), 0)
+            kinds = {row['key']: row['kind'] for row in db.execute("SELECT key,kind FROM entities WHERE key IN ('heap','kept','real-sector')").fetchall()}
+            self.assertEqual(kinds, {'heap': 'place', 'kept': 'sector', 'real-sector': 'sector'})
+            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='rock'").fetchone()['parent_key'], 'real-sector')
+            revision = db.execute("""SELECT r.payload FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id WHERE f.subject_key='heap' AND f.field='name'""").fetchone()['payload']
+            self.assertEqual(revision['subjectKind'], 'place')
+            relation = db.execute("""SELECT value FROM facts WHERE subject_key='rock' AND field='subject_relation' AND NOT superseded AND NOT removed""").fetchone()['value']
+            self.assertEqual(relation['relation'], 'parent')
+            self.assertTrue(db.execute("SELECT 1 FROM deliveries WHERE version_id=%s", (base['version_id'],)).fetchone(), 'the change is delivered')
+            self.assertEqual(labels.apply(db, version), [], 'a second pass changes nothing')
+            db.rollback()
 
 
 if __name__ == '__main__':
