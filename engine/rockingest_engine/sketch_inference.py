@@ -1,4 +1,4 @@
-"""Place guides whose maps print no coordinates, from what they say and draw.
+"""Place sketches from printed coordinates, guide context and mapped landmarks.
 
 An agent reads the sketch and the guide's prose: where it is, and what the sketch
 names or draws. It never states coordinates. Plain code then looks those names up on
@@ -50,7 +50,9 @@ SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['isMap',
                                  'points': {'type': 'array', 'minItems': 1, 'maxItems': 16, 'items': _POINT}}}},
               'notes': {'type': 'string'}}}
 PROMPT = '''This image is one page of a climbing guidebook, and below it is what the guide says about itself.
-The guide prints no usable coordinates. Report what would let someone find this place on a real map.
+Report what would let someone find this place on a real map. Printed coordinates are
+normalized separately and take precedence over name searches; they may locate the
+page without establishing the sketch's scale, direction or exact anchor point.
 places: where this is anywhere in the world, as searches for a map, most specific first and ending with the country,
 for example a village with its municipality and country, then the municipality with its country, then the country.
 Use what the guide states. Where it does not say, give your best judgement from its names, language and publisher:
@@ -188,6 +190,39 @@ def _guide_positions(db, version_id):
         AND f.subject_kind IN ('sector','area','place') AND f.value#>>'{normalized,geometry,type}'='Point'
         AND coalesce((f.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0)<=%(trusted)s""",
         {'version': version_id, 'trusted': TRUSTED_UNCERTAINTY_METRES}).fetchall()
+
+
+def page_coordinate_anchor(db, version_id, page_id):
+    """A printed location still locates its page when its exact role is unknown.
+
+    It is an area reference for a rough sketch, never an exact boulder position.
+    The nominal sketch reach is derivation uncertainty, not printed GPS accuracy.
+    Keep each original observation and role unchanged and cite its exact hash.
+    """
+    rows = db.execute("""SELECT f.id,f.fact_sha256,f.value FROM facts f
+        WHERE f.version_id=%s AND f.page_id=%s AND f.field='spatial_observation'
+          AND NOT f.superseded AND NOT f.removed AND f.ready
+          AND f.value#>>'{raw,basis}'='printed_coordinates'
+          AND f.value#>>'{normalized,geometry,type}'='Point'
+          AND coalesce((SELECT d.decision FROM decisions d WHERE d.fact_id=f.id
+            AND d.fact_sha256=f.fact_sha256 ORDER BY d.created_at DESC,d.id DESC LIMIT 1),'approved')='approved'
+        ORDER BY f.id""",
+        (version_id, page_id)).fetchall()
+    if not rows:
+        return None
+    points = [row['value']['normalized']['geometry']['coordinates'] for row in rows]
+    longitude = math.degrees(math.atan2(sum(math.sin(math.radians(p[0])) for p in points),
+                                       sum(math.cos(math.radians(p[0])) for p in points)))
+    latitude = sum(p[1] for p in points) / len(points)
+    reach = max(math.hypot(((p[0] - longitude + 180) % 360 - 180) * 111320 * math.cos(math.radians(latitude)),
+                           (p[1] - latitude) * 110540) +
+                float((row['value'].get('positionalUncertainty') or {}).get('horizontalMetres') or 0)
+                for p, row in zip(points, rows))
+    return {'name': 'printed coordinates on this page', 'longitude': longitude, 'latitude': latitude,
+            'uncertainty': round(reach + NOMINAL_SKETCH_METRES, 1),
+            'observations': [{'id': str(row['id']), 'sha256': row['fact_sha256'], 'role': row['value']['role'],
+                              'coordinateText': row['value']['raw']['coordinateText'], 'coordinates': point}
+                             for row, point in zip(rows, points)]}
 
 
 def shared_names(rows):
@@ -430,12 +465,16 @@ def agreeing(features):
     return kept
 
 
-def conclude(reading, features, locality, fallback, width, height):
+def conclude(reading, features, locality, fallback, width, height, *, printed_anchor=None):
     """The best placement the evidence allows, or None if the map knows nothing it was told."""
     features = agreeing(features)
     fitted = fit_sketch(features, width, height)
-    if fitted:
+    if fitted and (not printed_anchor or _distance(locator(fitted)(.5, .5),
+            (printed_anchor['longitude'], printed_anchor['latitude'])) <= printed_anchor['uncertainty']):
         return fitted
+    if printed_anchor:
+        return rough_placement(printed_anchor, width, height,
+                               method='printed coordinates on this page; exact map anchor, scale and direction are unknown')
     for feature in features:
         if feature['kind'] in ('point', 'sector') and feature['lines']:
             lon, lat = feature['lines'][0][0][:2]
@@ -488,12 +527,22 @@ def _stored(feature):
 
 
 def refit_from_siblings(db, version):
-    """Another part of the guide has since located a place this sketch names: use it."""
+    """Improve retained rough maps from their printed coordinates or guide anchors."""
     from psycopg.types.json import Jsonb
     rows = db.execute("""SELECT c.*,p.width,p.height FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id WHERE c.version_id=%s
         AND c.calibration#>>'{sketchFit,level}'='rough'""", (version['id'],)).fetchall()
     siblings = sibling_positions(db, version['id']) if rows else {}
     for row in rows:
+        printed = page_coordinate_anchor(db, version['id'], row['page_id'])
+        if printed:
+            if row['calibration'].get('printedCoordinateAnchor') == printed:
+                continue
+            sketch = conclude({}, [], None, None, row['width'] or 1000, row['height'] or 1000, printed_anchor=printed)
+            calibration = {**row['calibration'], 'sketchFit': sketch, 'printedCoordinateAnchor': printed,
+                           'beforePrintedCoordinates': row['calibration'].get('beforePrintedCoordinates') or row['calibration']['sketchFit']}
+            db.execute('UPDATE source_map_calibrations SET calibration=%s,detail=%s WHERE page_id=%s',
+                       (Jsonb(calibration), Jsonb({'method': sketch['method'], 'residualMetres': sketch['residual']}), row['page_id']))
+            continue
         read = row['calibration'].get('landmarksRead') or []
         known = [f for f in read if f['kind'] in ('point', 'sector') and _name(f['name']) in siblings]
         if not known:
@@ -515,6 +564,7 @@ def perform(unit, settings):
         prose = source_prose(db, unit['version_id'], page['id'])
         siblings = sibling_positions(db, unit['version_id'])
         guide_rows = _guide_positions(db, unit['version_id'])
+        printed = page_coordinate_anchor(db, unit['version_id'], page['id'])
         names = db.execute("""SELECT s.display_name,p.area_name FROM versions v JOIN sources s ON s.id=v.source_id
             LEFT JOIN source_guide_parts p ON p.source_id=s.id WHERE v.id=%s""", (unit['version_id'],)).fetchone()
     images = [gridded(page['image_blob'])] if page['image_blob'] else None
@@ -523,7 +573,7 @@ def perform(unit, settings):
     reading = result['output']
     jsonschema.validate(reading, SCHEMA)
     try:
-        locality = guide_anchor(guide_rows, [names['area_name'], *reading['places']]) or first_place(reading['places'])
+        locality = printed or guide_anchor(guide_rows, [names['area_name'], *reading['places']]) or first_place(reading['places'])
         fallback = None if locality else fallback_place(siblings, names['display_name'], names['area_name'])
         features = _features(reading, locality or fallback, siblings)
         anchor = locality or fallback
@@ -545,11 +595,13 @@ def perform(unit, settings):
                     feature['lines'] = road_nearby(feature['name'], together[0][0], together[0][1])
     except OSError as error:
         raise LookupUnavailable(str(error)) from error
-    sketch = conclude(reading, features, locality, fallback, page['width'] or 1000, page['height'] or 1000)
+    sketch = conclude(reading, features, locality, fallback, page['width'] or 1000, page['height'] or 1000, printed_anchor=printed)
     calibration = {'isMap': reading['isMap'], 'controls': [], 'scaleBar': None, 'scaleBarMetres': None, 'north': None,
                    'notes': reading['notes'], 'places': reading['places'], 'readingVersion': READING_VERSION, 'landmarksRead': [_stored(f) for f in features]}
     if sketch:
         calibration.update(sketchFit=sketch, localityPlace=anchor)
+        if printed and sketch['level'] == 'rough':
+            calibration['printedCoordinateAnchor'] = printed
     else:
         calibration['unplacedReason'] = 'the_map_knows_none_of_the_places_given'
     return {'calibration': calibration, 'provider': result['provider']}

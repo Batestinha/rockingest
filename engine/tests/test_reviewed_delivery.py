@@ -72,6 +72,24 @@ class RevisionTests(unittest.TestCase):
             'idempotencyKey':body['requestId'],'approvingUserId':ACTOR,'destination':'rockdb','applicationKey':'climbing-ingest'}
         return prepared,authorization
 
+    def test_printed_page_anchor_obeys_exact_current_review_and_retirement(self):
+        from rockingest_engine.sketch_inference import page_coordinate_anchor
+        f=self.fixture();value=copy.deepcopy(FIXTURES['observation']);value['role']='unknown';value['raw']['basis']='printed_coordinates'
+        fact=self.candidate(f,value)
+        with connect() as db:
+            anchor=page_coordinate_anchor(db,f['version'],f['page'])
+            self.assertEqual(anchor['observations'][0]['role'],'unknown')
+            self.assertEqual(anchor['observations'][0]['sha256'],fact['fact_sha256'])
+            self.assertGreaterEqual(anchor['uncertainty'],1000)
+            db.execute("INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value) VALUES(%s,%s,%s,%s,'rejected',%s,%s,%s)",
+                (uid(),uid(),fact['id'],ACTOR,fact['fact_sha256'],fact['evidence_sha256'],Jsonb(fact['value'])))
+            self.assertIsNone(page_coordinate_anchor(db,f['version'],f['page']))
+            db.execute("INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,created_at) VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,now()+interval '1 second')",
+                (uid(),uid(),fact['id'],ACTOR,fact['fact_sha256'],fact['evidence_sha256'],Jsonb(fact['value'])))
+            self.assertIsNotNone(page_coordinate_anchor(db,f['version'],f['page']))
+            db.execute('UPDATE facts SET removed=true WHERE id=%s',(fact['id'],))
+            self.assertIsNone(page_coordinate_anchor(db,f['version'],f['page']))
+
     def commit(self,fixture,prepared,authorization):
         with patch('rockingest_engine.review.schedule_next'):
             with connect() as db:return review.commit(db,ACTOR,fixture['source'],prepared['id'],authorization)

@@ -126,6 +126,61 @@ class TheGuideBeatsANameSearch(unittest.TestCase):
         self.assertLess(sketch.TRUSTED_UNCERTAINTY_METRES, 1000)
 
 
+class PrintedCoordinatesBeatFallback(unittest.TestCase):
+    def anchor(self):
+        value = {'role': 'unknown', 'raw': {'coordinateText': '41 N 8.5 W'},
+                 'normalized': {'geometry': {'type': 'Point', 'coordinates': list(ORIGIN)}},
+                 'positionalUncertainty': None}
+        class Result:
+            def fetchall(self): return [{'id': 'observation', 'fact_sha256': 'a' * 64, 'value': value}]
+        class Db:
+            def execute(self, *args): return Result()
+        found = sketch.page_coordinate_anchor(Db(), 'version', 'page')
+        self.assertEqual(value['role'], 'unknown')
+        self.assertEqual(found['observations'][0]['role'], 'unknown')
+        self.assertEqual(found['observations'][0]['sha256'], 'a' * 64)
+        return found
+
+    def test_an_unknown_role_still_places_the_page_but_does_not_claim_boulder_precision(self):
+        anchor = self.anchor()
+        wrong = {'name': 'Town in the directions', 'longitude': -7.0, 'latitude': 40.0, 'uncertainty': 15000.0}
+        found = sketch.conclude({}, [], wrong, None, WIDTH, HEIGHT, printed_anchor=anchor)
+        self.assertEqual(found['level'], 'rough')
+        self.assertGreaterEqual(found['uncertainty'], sketch.NOMINAL_SKETCH_METRES)
+        self.assertLess(sketch._distance(sketch.locator(found)(.5, .5), ORIGIN), .001)
+        self.assertIn('exact map anchor, scale and direction are unknown', found['method'])
+
+    def test_even_a_fitted_namesake_cannot_replace_conflicting_printed_coordinates(self):
+        features = [feature('Road', 'road', ROAD), feature('Building', 'point', BUILDING)]
+        for item in features:
+            for line in item['lines']:
+                for point in line:
+                    point[0] += .2
+        found = sketch.conclude({}, features, None, None, WIDTH, HEIGHT, printed_anchor=self.anchor())
+        self.assertEqual(found['level'], 'rough')
+        self.assertLess(sketch._distance(sketch.locator(found)(.5, .5), ORIGIN), .001)
+
+    def test_a_completed_rough_map_recovers_without_repeating_inference_or_revising_twice(self):
+        original = sketch.rough_placement({'name': 'Wrong town', 'longitude': -7.0, 'latitude': 40.0,
+                                           'uncertainty': 15000.0}, WIDTH, HEIGHT)
+        row = {'page_id': 'page', 'width': WIDTH, 'height': HEIGHT, 'calibration': {'sketchFit': original}}
+        writes = []
+        class Result:
+            def fetchall(self): return [row]
+        class Db:
+            def execute(self, sql, params):
+                if sql.startswith('UPDATE'):
+                    writes.append(params)
+                    row['calibration'] = params[0].obj
+                return Result()
+        with patch.object(sketch, 'sibling_positions', return_value={}), patch.object(sketch, 'page_coordinate_anchor', return_value=self.anchor()):
+            sketch.refit_from_siblings(Db(), {'id': 'version'})
+            sketch.refit_from_siblings(Db(), {'id': 'version'})
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(row['calibration']['beforePrintedCoordinates'], original)
+        self.assertLess(sketch._distance(sketch.locator(row['calibration']['sketchFit'])(.5, .5), ORIGIN), .001)
+
+
 class AlwaysSomewhere(unittest.TestCase):
     place = {'name': 'Test Town', 'longitude': ORIGIN[0], 'latitude': ORIGIN[1], 'uncertainty': 2500.0}
     fallback = {'name': 'Fallback', 'longitude': -7.0, 'latitude': 38.0, 'uncertainty': 9000.0}
