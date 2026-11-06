@@ -321,9 +321,12 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
              'Approximate position calculated from the source sketch map.', RECIPE))
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
         fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id), visibility='MEMBERS')
-    elif found['value'] != value or found['removed']:
+    elif found['value'] != value or found['removed'] or found['subject_kind'] != subject['kind']:
         # A better fit becomes a new revision. Rockdev's merge still keeps any local edit.
-        db.execute('UPDATE facts SET value=%s,removed=false WHERE id=%s', (Jsonb(value), identifier))
+        # Entity refinement can also identify a place as a sector or boulder.
+        # The envelope and the embedded observation must describe that same
+        # current kind; prior approved payloads remain immutable predecessors.
+        db.execute('UPDATE facts SET value=%s,subject_kind=%s,removed=false WHERE id=%s', (Jsonb(value), subject['kind'], identifier))
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
         fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id),
                                    visibility='MEMBERS', successor=True)

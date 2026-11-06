@@ -97,6 +97,31 @@ class RevisionTests(unittest.TestCase):
             self.assertEqual(decisions[1]['note'],'Automatic: test')
             self.assertEqual(str(revisions.latest_approved(db,f['observation'])['id']),fact_out['revisionId'])
 
+    def test_refined_spatial_subject_kind_retains_approved_predecessor_and_delivers(self):
+        from rockingest_engine import place_positions
+        f=self.fixture();citation=self.candidate(f)
+        with connect() as db:
+            db.execute("INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation) VALUES(%s,%s,'place','Synthetic place','P','[]','{}')",(f['subject'],f['version']))
+            db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(f['subject'],f['subject']))
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            value=place_positions.observation(f['subject'],'place',None,-9.09,38.44,30,'synthetic sketch')
+            identifier=place_positions._store(db,version,f['subject'],value,f['source'],citation,f['unit'],'synthetic-kind')
+            fact=db.execute('SELECT * FROM facts WHERE id=%s',(identifier,)).fetchone()
+        prepared,auth=self.prepare(f,fact);self.commit(f,prepared,auth)
+        with connect() as db:
+            prior=revisions.exact_revision(db,fact)
+            db.execute("UPDATE entities SET kind='sector' WHERE key=%s",(f['subject'],))
+            place_positions._store(db,version,f['subject'],copy.deepcopy(value),f['source'],citation,f['unit'],'synthetic-kind')
+            current=db.execute('SELECT * FROM facts WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(current['subject_kind'],'sector')
+            self.assertEqual(current['value']['subject']['kind'],'sector')
+            request=place_positions.deliver(db,version,[current],'synthetic refined kind')
+            payload=db.execute('SELECT payload FROM deliveries WHERE id=%s',(request,)).fetchone()['payload']
+            reviewed_contract.validate_envelope(payload)
+            self.assertEqual(payload['facts'][0]['previousRevisionId'],str(prior['id']))
+            self.assertEqual(payload['facts'][0]['revision'],2)
+            self.assertEqual(revisions.exact_revision(db,fact),prior)
+
     def test_exact_single_approval_idempotency_and_v2_seal(self):
         f=self.fixture();fact=self.candidate(f);prepared,auth=self.prepare(f,fact)
         payload=prepared['payload'];self.assertEqual(payload['schemaVersion'],2)
