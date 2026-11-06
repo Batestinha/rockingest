@@ -33,7 +33,7 @@ WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its window
 STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands out, and how much of its line must show it.
 OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
 LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 3, 0.6  # Numerals and specks a first pass leaves behind.
-WORK_LOAD_LIMIT, WORK_SECONDS = 6, 1500  # Only on a quiet machine: photos are not urgent.
+WORK_LOAD_LIMIT, WORK_SECONDS = float(os.environ.get('TOPO_REPAIR_MAX_LOAD', '3.5')), 1500
 WORK_VERSION = 'topo-repair-v1'
 MINIMUM_PAPER_SHARE = 0.15  # A page stored as one scan shows at least this much plain paper.
 GUTTER_SHARE, PAPER_COLUMN_SHARE, MINIMUM_PANEL_SHARE = 0.6, 0.6, 0.12
@@ -239,7 +239,7 @@ def windows(mask, size=WINDOW, overlap=WINDOW_OVERLAP):
     return corners
 
 
-def paint_out(session, rgb, mask):
+def paint_out(session, rgb, mask, checkpoint=None):
     """Paint out the mask window by window, so the rock keeps its detail."""
     import cv2
     import numpy as np
@@ -247,6 +247,8 @@ def paint_out(session, rgb, mask):
     result = rgb.copy()
     h, w = rgb.shape[:2]
     for x, y in windows(mask):
+        if checkpoint:
+            checkpoint()
         crop, hole = result[y:y + WINDOW, x:x + WINDOW], mask[y:y + WINDOW, x:x + WINDOW]
         ch, cw = crop.shape[:2]
         image = cv2.resize(crop, (WINDOW, WINDOW), interpolation=cv2.INTER_CUBIC).astype('float32') / 255
@@ -331,7 +333,7 @@ def _photos(page):
     return photos
 
 
-def plan(version_id, out, model, only=()):
+def plan(version_id, out, model, only=(), checkpoint=None):
     """Repair every photo with traced lines into `out`, for inspection. Nothing is delivered."""
     import numpy as np
     import pypdfium2
@@ -363,6 +365,8 @@ def plan(version_id, out, model, only=()):
             seen.add(subject)
             photo['lines'].append({**line, 'sourceSubjectId': subject, 'label': (row['value'].get('label') or '?')[:100], 'name': row['subject_name']})
         for index, photo in enumerate(photos):
+            if checkpoint:
+                checkpoint()
             if not photo['lines']:
                 continue
             rgb = photo['rgb']
@@ -376,12 +380,12 @@ def plan(version_id, out, model, only=()):
             else:
                 for line in photo['lines']:
                     line['points'] = follow_ink(rgb, line, reach)
-                fixed = paint_out(session, rgb, mask)
+                fixed = paint_out(session, rgb, mask, checkpoint)
                 for _ in range(LEFTOVER_PASSES):
                     remaining = leftovers(rgb, fixed, drawn_lines)
                     if not remaining.any():
                         break
-                    fixed = paint_out(session, fixed, remaining)
+                    fixed = paint_out(session, fixed, remaining, checkpoint)
             buffer = io.BytesIO()
             Image.fromarray(fixed).save(buffer, 'JPEG', quality=92, optimize=True)
             data = display_photo(buffer.getvalue())
@@ -449,6 +453,9 @@ def next_page():
     with connect() as db:
         if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
             return None
+        from .source_lifecycle import initial_processing_waiting
+        if initial_processing_waiting(db):
+            return None
         return db.execute("""SELECT f.version_id,p.number,count(*) OVER (PARTITION BY f.version_id) AS size FROM facts f
             JOIN pages p ON p.id=f.page_id JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
             WHERE f.field='topo_line' AND NOT f.superseded AND NOT f.removed AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
@@ -457,6 +464,21 @@ def next_page():
               AND f.subject_key NOT IN (SELECT b.entity_key FROM source_topos t CROSS JOIN LATERAL jsonb_array_elements(t.payload->'lines') line
                   JOIN source_entity_bindings b ON b.source_subject_id::text=line->>'sourceSubjectId' WHERE t.version_id=f.version_id)
             GROUP BY f.version_id,p.number ORDER BY size,f.version_id,p.number LIMIT 1""", (WORK_VERSION,)).fetchone()
+
+
+class RepairYielded(Exception):
+    """Leave the unfinished page pending for the next quiet period."""
+
+
+def repair_checkpoint():
+    from .source_lifecycle import initial_processing_waiting
+    # Admission checks load before each page. Its own bounded model execution
+    # must not repeatedly abandon a page merely because it raises that load.
+    # A newly added source or an explicit pause still takes precedence between
+    # model windows, before any completion receipt is written.
+    with connect() as db:
+        if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused'] or initial_processing_waiting(db):
+            raise RepairYielded()
 
 
 def work():
@@ -474,8 +496,12 @@ def work():
         receipt = {}
         try:
             with tempfile.TemporaryDirectory() as out:
-                report = plan(version, out, model, {number})
+                report = plan(version, out, model, {number}, checkpoint=repair_checkpoint)
+                repair_checkpoint()
                 receipt = {'photos': len(report['photos']), 'skipped': report['skipped'][:50], 'kept': report['kept'][:50], 'queued': queue(version, out)}
+        except RepairYielded:
+            print('photo cleanup yielded to primary work or pause; page remains pending', flush=True)
+            return
         except Exception as error:  # One bad page must not stop the rest; its reason stays on the record.
             receipt = {'error': str(error)[:500]}
         with connect() as db:
