@@ -15,6 +15,7 @@ import {isSpatial,SpatialFactEditor} from './SpatialFact.js';
 import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpretationMessage} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
+import {startSourcePolling} from './sourcePolling.js';
 import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './SourceProcessing.js';
 import {queuePages,queueSection,reviewedPages,sectionStartsOpen,type QueueSection,processingOrder,queueMoving,waitingItsTurn} from './sourceQueue.js';
 import {SourceRemoval} from './SourceRemoval.js';
@@ -107,8 +108,8 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     try{const next=await ingestApi.sourcesOverview(q,offset);if(attempt===generation.current){setData(next);setError(undefined);}}
     catch(error){if(attempt===generation.current)setError(errorText(error));}
   },[q,offset]);
-  useEffect(()=>{void load();const timer=setInterval(()=>{if(document.visibilityState==='visible')void load();},15000);
-    return()=>{clearInterval(timer);generation.current++;};},[load]);
+  useEffect(()=>{const stop=startSourcePolling(load,()=>document.visibilityState==='visible');
+    return()=>{stop();generation.current++;};},[load]);
   const name=(row:Overview['items'][number])=><div className={row.parentSourceId?'source-child-name':undefined}>
     {row.parentSourceId?<CornerDownRight size={17} className="source-child-branch" aria-hidden="true"/>:null}
     <Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>

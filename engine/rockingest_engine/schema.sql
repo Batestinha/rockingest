@@ -811,3 +811,10 @@ DROP TRIGGER IF EXISTS versions_review_readiness ON versions;
 CREATE TRIGGER versions_review_readiness BEFORE INSERT OR UPDATE ON versions
     FOR EACH ROW EXECUTE FUNCTION retain_review_readiness();
 INSERT INTO engine_schema(version) VALUES(36) ON CONFLICT DO NOTHING;
+
+-- Source overview and review lookups must not scan all review history once per
+-- fact. Inherited decisions still use their immutable primary-key identity.
+CREATE INDEX IF NOT EXISTS decisions_fact_recent ON decisions(fact_id,created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS facts_version ON facts(version_id);
+CREATE INDEX IF NOT EXISTS deliveries_version ON deliveries(version_id);
+INSERT INTO engine_schema(version) VALUES(37) ON CONFLICT DO NOTHING;

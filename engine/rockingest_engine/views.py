@@ -224,7 +224,7 @@ def warm_overview():
     """So the first visit after a restart does not build every row itself."""
     from .db import connect
     with connect() as db:
-        overview(db, review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True)
+        overview(db, review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True)
 
 
 def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False):
