@@ -1,5 +1,5 @@
 {
-  "contract": "topomare.characteristics.registry.v1",
+  "contract": "rockexplorer.characteristics.v1",
   "version": 1,
   "definitions": {
     "LANDING": {
@@ -52,7 +52,8 @@
         "PROBLEM",
         "AREA",
         "SECTOR",
-        "BOULDER"
+        "BOULDER",
+        "LOW_CLIFF"
       ],
       "propagation": "DIRECT_ONLY",
       "valueMode": "AUTHORED",
@@ -67,7 +68,7 @@
         1
       ],
       "appliesTo": [
-        "APPROACH_ROUTE"
+        "APPROACH"
       ],
       "propagation": "DIRECT_ONLY",
       "valueMode": "DERIVED",
@@ -93,7 +94,7 @@
         1
       ],
       "appliesTo": [
-        "APPROACH_ROUTE"
+        "APPROACH"
       ],
       "propagation": "DIRECT_ONLY",
       "valueMode": "AUTHORED",
@@ -119,7 +120,7 @@
         1
       ],
       "appliesTo": [
-        "APPROACH_ROUTE"
+        "APPROACH"
       ],
       "propagation": "DIRECT_ONLY",
       "valueMode": "AUTHORED",
@@ -139,5 +140,11 @@
         "direction": "HIGHER_IS_BETTER"
       }
     }
+  },
+  "sourceKindAliases": {
+    "WALL": "SECTOR",
+    "CRAG": "SECTOR",
+    "ROUTE": "PROBLEM",
+    "PITCH": "PROBLEM"
   }
 }

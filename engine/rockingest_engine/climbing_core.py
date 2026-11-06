@@ -24,15 +24,16 @@ def _validator(field):
 
 @lru_cache(maxsize=1)
 def _characteristics():
-    return json.loads((DIRECTORY / 'rockexplorer.characteristics.json').read_text())['definitions']
+    return json.loads((DIRECTORY / 'rockexplorer.characteristics.json').read_text())
 
 
 def validate_claim(subject_kind, field, value):
     if field not in FIELDS:
         return
-    kind = {'WALL': 'SECTOR', 'CRAG': 'SECTOR', 'ROUTE': 'PROBLEM', 'PITCH': 'PROBLEM'}.get(subject_kind.upper(), subject_kind.upper())
+    registry = _characteristics()
+    kind = registry['sourceKindAliases'].get(subject_kind.upper(), subject_kind.upper())
     _validator(field).validate(value)
     if field in ('served_by_parking', 'approach_route') and kind != 'SECTOR':
         raise ValueError('Access belongs to a sector')
-    if field == 'characteristic' and kind not in _characteristics()[value['key']]['appliesTo']:
+    if field == 'characteristic' and kind not in registry['definitions'][value['key']]['appliesTo']:
         raise ValueError('Characteristic does not apply to this subject')

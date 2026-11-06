@@ -38,6 +38,15 @@ class ClimbingCoreClaims(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_claim('sector', 'characteristic', value)
 
+    def test_low_cliff_uses_the_canonical_characteristic_registry(self):
+        value = {'schemaVersion': 1, 'key': 'TIDE_DEPENDENT', 'valueSchemaVersion': 1, 'value': {}, 'evidence': 'Guide'}
+        validate_claim('low_cliff', 'characteristic', value)
+        for kind in ('problem', 'boulder', 'area', 'sector', 'crag', 'wall'):
+            validate_claim(kind, 'characteristic', value)
+        for kind in ('region', 'parking', 'search_area'):
+            with self.assertRaises(ValueError):
+                validate_claim(kind, 'characteristic', value)
+
     def test_unlocated_approaches_keep_directions_without_inventing_a_line(self):
         value = {'schemaVersion': 1, 'name': None, 'parking': None, 'directions': 'Follow the stream.',
                  'minutes': 10, 'metres': None, 'steepnessStars': None, 'safetyStars': None, 'line': None, 'lineOrigin': None}
