@@ -796,3 +796,18 @@ CREATE TABLE IF NOT EXISTS source_regions (
     read_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO engine_schema(version) VALUES(35) ON CONFLICT DO NOTHING;
+
+-- Initial review readiness is a durable milestone. Refinement/recheck schedulers
+-- may clear complete_at; that cannot take away existing facts and decisions.
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS review_ready_at timestamptz;
+UPDATE versions SET review_ready_at=complete_at WHERE review_ready_at IS NULL AND complete_at IS NOT NULL;
+CREATE OR REPLACE FUNCTION retain_review_readiness() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP='UPDATE' THEN NEW.review_ready_at:=coalesce(OLD.review_ready_at,NEW.review_ready_at,NEW.complete_at);
+    ELSE NEW.review_ready_at:=coalesce(NEW.review_ready_at,NEW.complete_at); END IF;
+    RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS versions_review_readiness ON versions;
+CREATE TRIGGER versions_review_readiness BEFORE INSERT OR UPDATE ON versions
+    FOR EACH ROW EXECUTE FUNCTION retain_review_readiness();
+INSERT INTO engine_schema(version) VALUES(36) ON CONFLICT DO NOTHING;

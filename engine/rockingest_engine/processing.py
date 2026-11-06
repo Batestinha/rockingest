@@ -125,7 +125,7 @@ def details(db, source, version, progress):
             'reviewTiming': measured_time(reviewing, review_spans, now, progress['automatedComplete']),
             'totalTiming': {**measured_time(units+historical, spans, now, progress['automatedComplete']),
                             'startedAt': iso(source['created_at']),
-                            'elapsedSeconds': elapsed(source['created_at'], version['complete_at'] or now)},
+                            'elapsedSeconds': elapsed(source['created_at'], version.get('review_ready_at') or version['complete_at'] or now)},
             'fullyProcessedPages': progress['verification']['completed']}
 
 

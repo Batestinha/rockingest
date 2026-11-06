@@ -1,7 +1,8 @@
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach,expect,it,vi} from 'vitest';
 import type {SourceProgress} from '@topomare/rockingest-core';
-import {ProcessingTimingHistory,SourceProcessing} from './SourceProcessing.js';
+import {ProcessingTimingHistory,SourceProcessing,processingHealth} from './SourceProcessing.js';
+import {queueSection} from './sourceQueue.js';
 import {publishPreferences} from './workspace-preferences.js';
 
 // This assertion covers progress text, not icon rendering. The SSR test runner
@@ -21,6 +22,22 @@ function timingFixture(){
       wallSeconds:13548,activeSeconds:1953}} as unknown as SourceProgress;
 }
 const visibleText=(markup:string)=>markup.replace(/<[^>]+>/g,'');
+
+it('keeps review available and reports delivery and scoped refinements separately',()=>{
+  publishPreferences({language:'en'});const progress=timingFixture();progress.automatedComplete=true;
+  progress.facts.awaitingVerification=0;
+  progress.followUp={delivery:{pending:4,failed:3,errors:[{code:'delivery_service_unavailable',count:3}]},
+    work:[{kind:'access',pending:2,pages:1,failed:0},{kind:'recheck',pending:1,pages:1,failed:0}]};
+  expect(queueSection(progress)).toBe('ready_for_review');
+  expect(processingHealth(progress,Date.now(),true).text).toBe('Review available · delivery retrying');
+  const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="file" onHistory={()=>{}}/>));
+  expect(text).toContain('Your facts and review decisions remain available.');
+  expect(text).toContain('4 approved batches waiting for delivery');
+  expect(text).toContain('Checking access and parking');expect(text).toContain('1 pages in scope');
+  expect(text).not.toContain('All automated work is complete.');
+  progress.facts.ready=0;progress.facts.reviewed=10;
+  expect(queueSection(progress)).toBe('reviewed');
+});
 
 it.each([
   ['en','Current run elapsed: 3 h 45 min','Historical timing and page-count details','32 min 33 sec'],

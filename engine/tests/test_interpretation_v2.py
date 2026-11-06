@@ -1963,6 +1963,18 @@ class InterpretationPersistenceTests(unittest.TestCase):
                 (uid(),row['version_id'],capture,'Unowned page',page['text'],page['blob'],page['sha256']))
             self.assertFalse(engine.completion(db,row['version_id']))
 
+    def test_supplemental_maps_do_not_reopen_a_finished_source(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertTrue(engine.completion(db,row['version_id']))
+            for kind,stage in [('map_calibration',''),('map_calibration','access_reading'),('topo_repair','')]:
+                add_unit(db,row['version_id'],kind,uid(),{'stage':stage,'pageId':packet['anchors'][0]['pageId']})
+            self.assertTrue(engine.completion(db,row['version_id']))
+            add_unit(db,row['version_id'],'verify',uid(),{})
+            self.assertFalse(engine.completion(db,row['version_id']))
+
     def test_same_source_bytes_cannot_reuse_legacy_interpretation_completion(self):
         from rockingest_engine.versions import previous_identical
         identifier,work,_,_=self.fixture()

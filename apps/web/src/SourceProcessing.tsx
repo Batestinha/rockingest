@@ -89,6 +89,8 @@ export function paceText(pace:ReturnType<typeof processingPace>){
 }
 type Health={tone:'success'|'warning'|'danger'|'secondary';text:string};
 export function processingHealth(p:SourceProgress,now=Date.now(),waitingTurn=false):Health{
+  if(p.automatedComplete&&p.followUp?.delivery.failed)return {tone:'warning',text:t('Review available · delivery retrying')};
+  if(p.automatedComplete&&p.followUp?.work.length)return {tone:'success',text:t('Review available · background checks')};
   if(p.automatedComplete)return {tone:'success',text:t('Processing complete')};
   const blocking=p.issues.find(issue=>issue.kind==='defect'||issue.kind==='external');
   if(blocking)return {tone:'danger',text:t('Needs attention: {0}',t(blocking.message))};
@@ -101,9 +103,27 @@ export function processingHealth(p:SourceProgress,now=Date.now(),waitingTurn=fal
   return {tone:'success',text:t('Running')};
 }
 
+const followUpLabels={map:'Refining map positions',access:'Checking access and parking',topo:'Refining topo details',recheck:'Rechecking source evidence'} as const;
+export function SourceFollowUp({progress:p}:{progress:SourceProgress}){
+  const next=p.followUp;if(!next||(!next.delivery.pending&&!next.work.length))return null;
+  return <div role="group" aria-label={t('Background activity')} className="processing-review-summary"><div>
+    <Text strong>{t('Background activity')}</Text>
+    {p.automatedComplete?<Text className="source-progress-line">{t('Your facts and review decisions remain available.')}</Text>:null}
+    {next.delivery.pending?<Text type={next.delivery.failed?'warning':'secondary'} className="source-progress-line">
+      {t('{0} approved batches waiting for delivery',next.delivery.pending)}
+      {next.delivery.failed?` · ${t('{0} retrying automatically',next.delivery.failed)}`:''}
+    </Text>:null}
+    {next.work.map(work=><Text key={work.kind} type={work.failed?'warning':'secondary'} className="source-progress-line">
+      {t(followUpLabels[work.kind])} · {t('{0} tasks remaining',work.pending)}
+      {work.pages?` · ${t('{0} pages in scope',work.pages)}`:''}
+      {work.failed?` · ${t('{0} retrying automatically',work.failed)}`:''}
+    </Text>)}
+  </div></div>;
+}
+
 export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourceProgress;kind:'file'|'web';onHistory:()=>void}){
   const d=p.details;
-  if(!d)return <div className="processing-fallback"><SourceCaptureProgress progress={p} kind={kind}/><SourceReviewProgress progress={p}/><SourceActivityProgress progress={p} nextCheckAt={null}/></div>;
+  if(!d)return <div className="processing-fallback"><SourceCaptureProgress progress={p} kind={kind}/><SourceReviewProgress progress={p}/><SourceActivityProgress progress={p} nextCheckAt={null}/><SourceFollowUp progress={p}/></div>;
   const runElapsed=p.interpretation?.schemaVersion===3?p.interpretation.wallSeconds:p.workflow?.timing?.runRealSeconds;
   const stages=[...d.stages].sort((a,b)=>stageOrder.indexOf(a.key)-stageOrder.indexOf(b.key));
   const pace=processingPace(p,d.fullyProcessedPages),health=processingHealth(p);
@@ -120,6 +140,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       <Text type="secondary" className="source-progress-line">{runElapsed===undefined?t('Current-run timing was not recorded.')
         :<>{t('Current run elapsed: {0}',processingDuration(runElapsed))} · {t('Includes pauses and waiting time.')}</>}</Text>
     </div><Button icon={<History size={17}/>} onClick={onHistory}>{t('Processing history')}</Button></div>
+    <SourceFollowUp progress={p}/>
     <ol className="processing-stages" aria-label={t('Source processing stages')}>
       {stages.map((stage,index)=><Stage value={stage} index={index} kind={kind} key={stage.key}/>)}
       <li className={`processing-stage processing-stage-${p.automatedComplete?'complete':'pending'}`}>
@@ -143,7 +164,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       <div className="processing-status"><Clock3 size={16} aria-hidden="true"/>
         <div>{d.current.length?d.current.map((work,index)=><Text key={index} className="source-progress-line">
           {t(labels[work.stage])}{work.pageNumber!==null?` · ${t('Page {0}',work.pageNumber)}`:''} · {t('attempt {0}',work.attempt)} · {processingDuration(work.elapsedSeconds)}
-        </Text>):<Text>{sentence(t(p.automatedComplete?'All automated work is complete.':p.issues.length?p.activity:'Waiting for the next processing slot.'))}</Text>}
+        </Text>):<Text>{sentence(t(p.automatedComplete?(p.followUp?.delivery.pending||p.followUp?.work.length?'Source processing is complete; background activity is listed separately.':'All automated work is complete.'):p.issues.length?p.activity:'Waiting for the next processing slot.'))}</Text>}
         <Text type="secondary" className="source-progress-line">{t('Last progress: {0}',progressAge(p.lastProgressAt))}</Text></div>
       </div>
       {interpretation?<div className="processing-review-summary" role="group" aria-label={t('Source understanding')}><div>

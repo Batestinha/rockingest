@@ -8,6 +8,7 @@ from .locations import locate, review_citation
 from .interpretation_locations import publication_contexts, focus_citation
 from .semantics import COMPATIBLE_RECIPES
 from .work_issues import current_unit_issue,CURRENT_ISSUE_SQL
+from .source_lifecycle import PRIMARY_WORK_SQL, follow_up
 
 
 def iso(value):
@@ -22,10 +23,10 @@ def column_letter(index):
     return result
 
 
-def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False):
+def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False):
     # Refining a finished source happens in the background: it is not the source being processed, and waiting its turn is no problem.
-    units = db.execute("""SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s
-        AND coalesce(input->>'stage','') NOT IN ('label_nature','reread','linked_map','access_reading') AND kind<>'topo_repair'""", (version['id'],)).fetchall()
+    units = db.execute(f"""SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s
+        AND {PRIMARY_WORK_SQL}""", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
         count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,
         count(*) FILTER(WHERE NOT f.ready) AS unverified,
@@ -53,8 +54,8 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
     pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')", (version['id'],)).fetchone()['n']
     awaiting_source = counts['pending'] if version['sha256'] is None else counts['unverified']
     counts['pending'] -= awaiting_source
-    complete = version['complete_at'] is not None and pending_deliveries == 0
-    activity = ('Automated processing complete' if complete else 'Delivering approved facts to RockDB' if pending_deliveries else
+    complete = (version.get('review_ready_at') or version['complete_at']) is not None
+    activity = ('Automated processing complete' if complete else
                 'Some pages need further interpretation; automatic retry is scheduled' if any(u['error_code'] == 'interpretation_not_verified' for u in errors) else errors[0]['error_code'].replace('_', ' ') if errors else
                 'Sealing captured source' if any(u['kind']=='seal_source' and u['receipt'] is None for u in units) else
                 'Capturing source' if not version['capture_closed'] else 'Checking source meaning and relationships')
@@ -77,6 +78,9 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
                     'stage': unit['kind'], 'code': unit['error_code'], 'message': unit['error_code'].replace('_', ' '),
                     'count': 1, 'retryAt': iso(unit['retry_at'])} for unit in errors[:30]],
     }
+    if lifecycle:
+        progress['reviewReadyAt'] = iso(version.get('review_ready_at') or version['complete_at'])
+        progress['followUp'] = follow_up(db, version)
     if review_page_progress or processing_details:
         # Opt in so already-loaded clients with a strict schema keep working.
         progress['facts']['pagesWithReady'] = counts['ready_pages'] if version['sha256'] is not None else 0
@@ -142,7 +146,7 @@ HOST_WAITS = {'administrative_pause', 'inference_capacity', 'inference_workers_u
 
 def source_fingerprints(db, version_ids):
     """What a source's review state depends on, for all of them in one query."""
-    return {str(row['id']): row['fingerprint'] for row in db.execute('''SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.capture_closed,v.sha256,
+    return {str(row['id']): row['fingerprint'] for row in db.execute('''SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.sha256,
           s.display_name,s.next_check_at,s.fact_visibility,
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at),sum(u.attempt),count(u.workflow_id),count(u.error_code))
              FROM units u WHERE u.version_id=v.id),
@@ -223,13 +227,13 @@ def warm_overview():
         overview(db, review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True)
 
 
-def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False):
+def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False):
     # Searching page text only when there is something to search for.
     matches = '''retired_at IS NULL''' if not q else '''retired_at IS NULL AND (display_name ILIKE %(q)s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %(q)s))'''
     rows = db.execute(f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC LIMIT 30 OFFSET %(offset)s', {'q': f'%{q}%', 'offset': offset}).fetchall()
     items = overview_rows(db, [str(row['id']) for row in rows], review_page_progress=review_page_progress,
-                          processing_details=processing_details, interpretation=interpretation, reviewed_pages=reviewed_pages, human_review=human_review) if rows else []
+                          processing_details=processing_details, interpretation=interpretation, reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle) if rows else []
     total = db.execute(f'SELECT count(*) AS n FROM sources s WHERE {matches}', {'q': f'%{q}%'}).fetchone()['n']
     now = iso(datetime.now(timezone.utc))
     paused = (db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused')

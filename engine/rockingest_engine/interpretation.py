@@ -1632,7 +1632,8 @@ def completion(db,version_id):
     from .interpretation_views import page_status
     pages=page_status(db,version_id)
     if not pages or any(not page['checked'] for page in pages): return False
-    pending=db.execute('SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL',(version_id,)).fetchone()
+    from .source_lifecycle import PRIMARY_WORK_SQL
+    pending=db.execute(f'SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL AND {PRIMARY_WORK_SQL}',(version_id,)).fetchone()
     if pending: return False
     if db.execute("SELECT 1 FROM feedback WHERE version_id=%s AND state='processing'",(version_id,)).fetchone(): return False
     from .interpretation_reconcile import prepare as reconcile

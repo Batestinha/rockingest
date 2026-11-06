@@ -192,10 +192,24 @@ def proof(db, body):
         fail('approval_seal_invalid')
     if db.execute('SELECT 1 FROM sources WHERE id=%s AND retired_at IS NOT NULL', (version['source_id'],)).fetchone():
         fail('approval_source_retired')
+    system = v2 and all(fact['approval']['kind'] == 'system_derivation' for fact in payload['facts'])
+    if system:
+        # A retained machine derivation is its own authority. The compatibility
+        # actor field never turns it into an exact human approval.
+        request = db.execute('SELECT * FROM decision_requests WHERE id=%s', (row['id'],)).fetchone()
+        if not request or request['state'] != 'committed' or not isinstance(request['input'].get('system'), str) or \
+                request['payload'] != payload or request['payload_sha256'] != row['payload_sha256'] or \
+                request['authorization_id'] != row['authorization_id']:
+            fail('approval_seal_invalid')
     for fact in payload['facts']:
         approved = db.execute('SELECT * FROM decisions WHERE id=%s', (fact['approval']['id'],)).fetchone()
+        # Old automatic withdrawal receipts retained the previous candidate's
+        # value. The exact immutable revision below still has to prove the null
+        # retraction, hash and citation, bound to this same machine request.
+        retained_withdrawal = bool(system and approved and fact['operation'] == 'retract' and fact['value'] is None and
+                                   approved['request_id'] == row['id'] and approved['note'].startswith('Automatic:'))
         if not approved or approved['decision'] != 'approved' or str(approved['actor_id']) != payload['submittedByUserId'] or \
-                approved['fact_sha256'] != fact['factSha256'] or approved['value'] != fact['value'] or \
+                approved['fact_sha256'] != fact['factSha256'] or (approved['value'] != fact['value'] and not retained_withdrawal) or \
                 approved['evidence_sha256'] != fact['citation']['evidenceSha256']:
             fail('approval_seal_invalid')
         if v2:

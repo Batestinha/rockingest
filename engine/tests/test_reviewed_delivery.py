@@ -112,6 +112,31 @@ class RevisionTests(unittest.TestCase):
                 Path(os.environ['SYNTHETIC_DELIVERY_FIXTURE_PATH']).write_text(json.dumps({'synthetic':True,'payload':payload,'authorization':auth,'seal':seal,'sourceText':blobs.read(f['sha']).decode(),'receipt':receipt}))
             self.assertEqual(seal['evidenceSha256'],revisions.wire_digest({k:v for k,v in seal.items() if k!='evidenceSha256'}))
 
+    def test_system_withdrawal_proves_the_exact_revision_and_preserves_legacy_receipts(self):
+        from rockingest_engine import place_positions
+        from fastapi import HTTPException
+        f=self.fixture();fact=self.candidate(f);prepared,auth=self.prepare(f,fact);self.commit(f,prepared,auth)
+        with connect() as db:
+            db.execute('UPDATE facts SET removed=true WHERE id=%s',(fact['id'],))
+            current=db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone()
+            revisions.materialize(db,current,subject_id=f['subject'],observation=f['observation'],successor=True)
+            current=db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            request=place_positions.deliver(db,version,[current],'synthetic withdrawal')
+            delivery=db.execute('SELECT * FROM deliveries WHERE id=%s',(request,)).fetchone()
+            wire=delivery['payload']['facts'][0]
+            self.assertEqual(wire['operation'],'retract');self.assertIsNone(wire['value'])
+            body={'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2','authorizationId':str(delivery['authorization_id']),
+                  'payloadSha256':delivery['payload_sha256'],'idempotencyKey':str(request)}
+            decision=db.execute('SELECT * FROM decisions WHERE id=%s',(wire['approval']['id'],)).fetchone()
+            self.assertIsNone(decision['value']);review.proof(db,body)
+            # Reconstruct the old receipt format only in this isolated fixture.
+            db.execute('UPDATE decisions SET value=%s WHERE id=%s',(Jsonb(fact['value']),decision['id']))
+            reviewed_contract.validate_schema('rockingest.approval-seal.v2',review.proof(db,body))
+            self.assertEqual(db.execute('SELECT value FROM decisions WHERE id=%s',(decision['id'],)).fetchone()['value'],fact['value'])
+            db.execute("UPDATE decision_requests SET input='{}'::jsonb WHERE id=%s",(request,))
+            with self.assertRaises(HTTPException):review.proof(db,body)
+
     def test_competing_draft_is_rebased_and_stale_preparation_cannot_approve(self):
         f=self.fixture();first=self.candidate(f);value=copy.deepcopy(FIXTURES['observation']);value['role']='parking'
         second=self.candidate(f,value);p1,a1=self.prepare(f,first);p2,a2=self.prepare(f,second)

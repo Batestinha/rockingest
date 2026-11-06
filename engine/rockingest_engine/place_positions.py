@@ -886,11 +886,11 @@ def deliver(db, version, facts, reason):
     db.execute('INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id,workflow_id) VALUES(%s,%s,%s,%s,%s,%s)',
                (request_id, version['id'], Jsonb(payload), sha, authorization, f'deliver:{request_id}:0'))
     enqueue(db, 'deliver', f'deliver:{request_id}:0', [request_id, 0], queue='delivery')
-    for fact in facts:
+    for fact, item in zip(facts, items, strict=True):
         db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
             VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (stable_id(request_id, str(fact['id'])), request_id, fact['id'], actor, fact['fact_sha256'], fact['evidence_sha256'],
-             Jsonb(fact['value']), 'Automatic: ' + reason))
+             Jsonb(item['value']), 'Automatic: ' + reason))
     audit(db, None, 'facts.system_delivered', version['source_id'], {'requestId': request_id, 'count': len(facts), 'reason': reason,
                                                                      'humanApprovalCreated': False})
     return request_id
