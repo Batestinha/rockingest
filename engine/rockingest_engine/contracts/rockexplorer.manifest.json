@@ -18,6 +18,7 @@
     "source.spatial-observation.v1.schema.json": "a3597a19735d893b4b9e90682528087257da3bb2bb0b63639c50c17694a63eba",
     "source.subject-relation.v1.schema.json": "6c82c04d217dcf0f7d13834123b67176a3b0905b970da9806858d3b94a510a87",
     "rockexplorer.climbing_discipline.schema.json": "b84253c8ad2a2dcb20d478e06b0b902b98ee528402332c80e6ef146085baa49f",
-    "rockexplorer.characteristics.json": "e11ab4393e9c8f3858ad1cf06f53e4f8477de51eed0808a4fdd075c93be04fdb"
+    "rockexplorer.characteristics.json": "e11ab4393e9c8f3858ad1cf06f53e4f8477de51eed0808a4fdd075c93be04fdb",
+    "rockexplorer.hierarchy.json": "d5039d29e035cf533cbf422abacd43e27ac16f033070c7f2283d6cbd5745ef90"
   }
 }

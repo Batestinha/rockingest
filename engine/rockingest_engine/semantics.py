@@ -20,7 +20,7 @@ REVIEW_RECIPE = 'physical-source-meaning-v1'
 # Accepted text interpretations remain valid. Upgrade unfinished work and image
 # pages with little native text; do not discard already checked guide entries.
 COMPATIBLE_RECIPES = ['source-relationships-v3', RECIPE]
-KINDS = ['area', 'sector', 'boulder', 'problem', 'route', 'pitch', 'place']
+KINDS = ['region', 'area', 'sector', 'boulder', 'problem', 'route', 'pitch', 'place']
 FIELDS = ['grade', 'description', 'latitude', 'longitude', 'height', 'elevation',
           'bolts', 'access', 'protection', 'first_ascent', 'hazard', 'history', 'status',
           'opened_by', 'opened_at', 'rock_type', 'quality', 'source_attribute',

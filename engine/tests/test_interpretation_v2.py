@@ -27,6 +27,17 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_containers_use_the_owner_levels_before_publication(self):
+        packet,graph=sample()
+        for kind,parent_kind in [('sector','sector'),('sector','region'),('area','area'),('region','region')]:
+            with self.subTest(kind=kind,parent_kind=parent_kind):
+                graph['entities'][0]['kind']=parent_kind
+                graph['entities'][1]['kind']=kind
+                issues=k.validate(graph,packet)
+                self.assertTrue(any(i['code']=='invalid_containment' for i in issues))
+        graph['entities'][0]['kind']='area';graph['entities'][1]['kind']='sector'
+        self.assertFalse(any(i['code']=='invalid_containment' for i in k.validate(graph,packet)))
+
     def test_implicit_and_explicit_own_keys_project_to_the_same_subjects(self):
         from rockingest_engine.interpretation_publish import projected_identities
         packet,graph=sample();row={'id':uid(),'version_id':uid()};original=copy.deepcopy(graph)

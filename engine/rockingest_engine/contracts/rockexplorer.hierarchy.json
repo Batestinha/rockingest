@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "containerKinds": [
+    "REGION",
+    "AREA",
+    "SECTOR"
+  ],
+  "parentKinds": {
+    "REGION": [],
+    "AREA": [
+      "REGION"
+    ],
+    "SECTOR": [
+      "AREA"
+    ],
+    "SEARCH_AREA": [
+      "REGION",
+      "AREA",
+      "SECTOR",
+      "SEARCH_AREA"
+    ],
+    "PLACE": [
+      "REGION",
+      "AREA",
+      "SECTOR",
+      "PLACE"
+    ],
+    "BOULDER": [
+      "SECTOR"
+    ],
+    "LOW_CLIFF": [
+      "SECTOR"
+    ],
+    "PROBLEM": [
+      "BOULDER",
+      "LOW_CLIFF",
+      "SECTOR",
+      "AREA"
+    ],
+    "PARKING": [
+      "REGION",
+      "AREA",
+      "SECTOR"
+    ],
+    "APPROACH": [
+      "SECTOR"
+    ],
+    "PATH_SEGMENT": [
+      "REGION",
+      "AREA",
+      "SECTOR"
+    ]
+  }
+}

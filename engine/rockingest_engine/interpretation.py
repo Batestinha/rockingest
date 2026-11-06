@@ -40,6 +40,9 @@ a place of kind place, even when it contains the word boulder or the page takes 
 covers those sectors, and is not a sector of its own.
 Understand the complete source context and physical hierarchy. A boulder is a physical rock; a numbered
 boulder problem belongs to that rock. Routes belong to the supported sector, pitches to their route.
+Rockexplorer containers have exactly these levels: region > area > sector. A region has no parent;
+an area's parent can only be a region, and a sector's parent can only be an area. Never nest containers
+of the same kind or skip a level. Leave an unstated parent absent; do not invent source evidence.
 Never turn an overview's classic-climb summary into new climbs: link to the detailed climb instead.
 For every entity, definitionEvidence lists anchors that actually describe that subject, whereas evidence
 may also identify it through a mention. A classic-problems summary, navigation index or list of historical references

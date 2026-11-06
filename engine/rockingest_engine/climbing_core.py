@@ -13,6 +13,15 @@ DIRECTORY = Path(__file__).with_name('contracts')
 # The producer consumes the owner's complete generated claim registry.
 CLAIMS = json.loads((DIRECTORY / 'rockexplorer.manifest.json').read_text())['claims']
 FIELDS = frozenset(CLAIMS)
+HIERARCHY = json.loads((DIRECTORY / 'rockexplorer.hierarchy.json').read_text())
+
+
+def valid_container_parent(kind, parent_kind):
+    """Use the owner's container levels while retaining absent source context."""
+    kind = kind.upper()
+    if kind not in HIERARCHY['containerKinds']:
+        return True
+    return parent_kind is None or parent_kind.upper() in HIERARCHY['parentKinds'][kind]
 
 
 @lru_cache(maxsize=len(CLAIMS))

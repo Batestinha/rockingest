@@ -15,6 +15,7 @@ import jsonschema
 from .db import digest, stable_id
 from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder
 from . import spatial
+from .climbing_core import valid_container_parent
 
 RECIPE = 'source-understanding-v3'
 DEPENDENCY_POLICY = 'direct-feature-support-v1'
@@ -295,10 +296,11 @@ def validate(graph, bundle):
                 issues.append(finding(key,'parentId','containment_cycle','Physical containment must be acyclic.',entity['evidence'])); break
             visited.add(current); current = index['entities'][current]['parentId']
         parent = index['entities'].get(entity['parentId'])
-        if parent and ((entity['kind'] in ('area','sector','boulder','place') and parent['kind'] in ('problem','route','pitch'))
+        if parent and (not valid_container_parent(entity['kind'],parent['kind'])
+                       or (entity['kind'] in ('area','sector','boulder','place') and parent['kind'] in ('problem','route','pitch'))
                        or entity['kind']=='boulder' and parent['kind']=='boulder'
                        or entity['kind']=='pitch' and parent['kind']!='route'):
-            issues.append(finding(key,'parentId','invalid_containment','Use the actual supported physical hierarchy.',entity['evidence']))
+            issues.append(finding(key,'parentId','invalid_containment','Regions are top-level; areas belong only to regions; sectors belong only to areas. Preserve missing source context without inventing a parent.',entity['evidence']))
         if entity['existingKey'] is not None and entity['existingKey'] not in existing:
             issues.append(finding(key,'existingKey','unknown_existing_identity','Reuse only supplied existing source identities.',entity['evidence']))
         if entity.get('existingSourceSubjectId') and entity['existingSourceSubjectId'] not in {
