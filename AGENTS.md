@@ -7,15 +7,16 @@
 - Rockexplorer owns canonical climbing records and the semantic definitions
   used by this producer. Generate structured claims against its pinned schemas;
   retain source evidence and uncertainty rather than overwriting human corrections.
-  Existing RockDB delivery endpoints remain compatible during the checked core
-  migration. Never add canonical tables, direct
-  Catalog SQL, dual writes, or publication fallback. Preserve strict V1
+  Deliver approved claims to Rockexplorer after the completed authority cutover.
+  Never add canonical tables, direct Catalog SQL, dual writes, or publication
+  fallback. Preserve the historical strict V1
   `POST /v1/catalog/proposals`. The separately versioned approved-fact intake
   at `POST /v1/catalog/approved-deliveries` remains compatible with sealed V1
   deliveries. V2 approved facts use `POST /v2/catalog/approved-deliveries`.
-  Rockingest is the single source-review and approval surface. RockDB validates,
-  stores and exposes approved source-scoped facts without another source-curation
-  gate; canonical identity matching must not block their availability.
+  These retained wire contracts and receipts do not re-enable a RockDB writer.
+  Rockingest is the single source-review and approval surface. Rockexplorer stores
+  and resolves approved claims; RockDB reads them without another source-curation
+  gate. Canonical identity matching must not block their availability.
 - Platform alone owns IAM/session/grants. Keep the thin, strict session and
   submission-authorization projections; never copy IAM or accept user identity
   from mutable names/request bodies.
