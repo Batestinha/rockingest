@@ -818,3 +818,10 @@ CREATE INDEX IF NOT EXISTS decisions_fact_recent ON decisions(fact_id,created_at
 CREATE INDEX IF NOT EXISTS facts_version ON facts(version_id);
 CREATE INDEX IF NOT EXISTS deliveries_version ON deliveries(version_id);
 INSERT INTO engine_schema(version) VALUES(37) ON CONFLICT DO NOTHING;
+
+-- Guide context and label checks repeatedly resolve active fields by subject.
+-- Without this index each correlated lookup scans every historical fact and
+-- consumes the CPU headroom needed to admit new file captures.
+CREATE INDEX IF NOT EXISTS facts_active_subject_field ON facts(subject_key,field)
+    WHERE NOT superseded AND NOT removed;
+INSERT INTO engine_schema(version) VALUES(38) ON CONFLICT DO NOTHING;
