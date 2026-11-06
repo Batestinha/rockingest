@@ -467,7 +467,7 @@ def rough_among_exact(members):
             for member in members if member[3] >= ROUGH_METRES}
 
 
-def derive(db, version):
+def derive(db, version, preferred=()):
     """Turn fitted sketches into positions for boulders, then their sector and area."""
     source = str(version['source_id'])
     # One position per subject in a pass: the last one worked out. Storing the others would
@@ -524,7 +524,14 @@ def derive(db, version):
             citation = db.execute('''SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
                 ORDER BY field='name' DESC LIMIT 1''', (version['id'], parent)).fetchone() or first[3]
             chosen[parent] = (value, citation, first[4]['work_id'], level)
-    created = [_store(db, version, key, value, source, citation, unit, origin) for key, (value, citation, unit, origin) in chosen.items()]
+    # Linked-map positions already won this pass. Do not materialize a losing
+    # sketch only to retract it again: that would create an endless stream of
+    # identical withdrawals and new canonical revisions.
+    preferred_subjects = {row['subject_key'] for row in db.execute(
+        'SELECT subject_key FROM facts WHERE version_id=%s AND id=ANY(%s::uuid[])',
+        (version['id'], list(preferred))).fetchall()} if preferred else set()
+    created = [_store(db, version, key, value, source, citation, unit, origin)
+               for key, (value, citation, unit, origin) in chosen.items() if key not in preferred_subjects]
     if not open_placement_work(db, version['id']):
         created += fill_unplaced(db, version, placed)
     return created
@@ -968,7 +975,7 @@ def _schedule_version(db, version, paused):
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
     access_reading.apply(db, version)
     linked = linked_maps.apply(db, version)
-    stored = derive(db, version) + linked
+    stored = derive(db, version, preferred=linked) + linked
     keep_marked_boulders(db, version)
     label_nature.apply(db, version)
     adopt_orphans(db, version)

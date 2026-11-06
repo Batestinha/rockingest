@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -139,6 +140,46 @@ class RevisionTests(unittest.TestCase):
             self.assertEqual(payload['facts'][0]['previousRevisionId'],str(prior['id']))
             self.assertEqual(payload['facts'][0]['revision'],2)
             self.assertEqual(revisions.exact_revision(db,fact),prior)
+
+    def test_linked_position_does_not_revive_and_retract_its_replaced_sketch_each_pass(self):
+        from rockingest_engine import place_positions as positions, linked_maps
+        f=self.fixture();citation=self.candidate(f)
+        with connect() as db:
+            db.execute("INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation) VALUES(%s,%s,'boulder','Synthetic boulder','B','[]','{}')",(f['subject'],f['version']))
+            db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(f['subject'],f['subject']))
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            sketch=positions._store(db,version,f['subject'],positions.observation('','',None,-9.10,38.44,40,'synthetic sketch'),
+                                    f['source'],citation,f['unit'],'boulder:'+f['page'])
+            fact=db.execute('SELECT * FROM facts WHERE id=%s',(sketch,)).fetchone()
+        prepared,auth=self.prepare(f,fact);self.commit(f,prepared,auth)
+        point=[-9.09,38.44]
+        def linked(db,version):
+            return [positions._store(db,version,f['subject'],linked_maps._position(*point,15,'synthetic linked map'),
+                                     f['source'],citation,f['unit'],'linked-map:fixture')]
+        with ExitStack() as patches,connect() as db:
+            for name in ['keep_marked_boulders','adopt_orphans','adopt_into_sectors','state_current_parents','withdraw_empty_sectors']:
+                patches.enter_context(patch.object(positions,name))
+            for name in ['sketch_inference.refit_from_siblings','label_nature.apply','access_reading.apply']:
+                patches.enter_context(patch('rockingest_engine.'+name))
+            patches.enter_context(patch.object(linked_maps,'apply',side_effect=linked))
+            patches.enter_context(patch.object(positions,'located_sectors',return_value=[]))
+            patches.enter_context(patch.object(positions,'located_markers',return_value=[
+                ({**citation,'subject_key':f['subject']},-9.10,38.44,{'uncertainty':40,'method':'synthetic sketch'},
+                 {'page_id':f['page'],'work_id':f['unit']})]))
+            def snapshot():
+                return db.execute('''SELECT (SELECT count(*) FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id WHERE f.version_id=%s) revisions,
+                    (SELECT count(*) FROM deliveries WHERE version_id=%s) deliveries''',(f['version'],f['version'])).fetchone()
+            positions._schedule_version(db,version,True)
+            before=snapshot()
+            retained=db.execute('SELECT delivery_revision_id,removed FROM facts WHERE id=%s',(sketch,)).fetchone()
+            self.assertTrue(retained['removed'])
+            for _ in range(2):positions._schedule_version(db,version,True)
+            self.assertEqual(snapshot(),before)
+            self.assertEqual(db.execute('SELECT delivery_revision_id,removed FROM facts WHERE id=%s',(sketch,)).fetchone(),retained)
+            # An actual change to the winning source still creates and delivers one successor.
+            point[0]= -9.08
+            positions._schedule_version(db,version,True)
+            self.assertEqual(snapshot(),{'revisions':before['revisions']+1,'deliveries':before['deliveries']+1})
 
     def test_exact_single_approval_idempotency_and_v2_seal(self):
         f=self.fixture();fact=self.candidate(f);prepared,auth=self.prepare(f,fact)
