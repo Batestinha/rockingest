@@ -7,6 +7,11 @@ from rockingest_engine.climbing_core import validate_claim
 
 
 class ClimbingCoreClaims(unittest.TestCase):
+    def test_development_stage_uses_the_owner_registry(self):
+        validate_claim('low_cliff', 'development_stage', 'DEVELOPMENT_ADVANCED')
+        with self.assertRaises(Exception):
+            validate_claim('low_cliff', 'development_stage', 'DEVELOPED')
+
     def test_generated_owner_files_match_the_pinned_manifest(self):
         root = Path(__file__).parents[1] / 'rockingest_engine' / 'contracts'
         manifest = json.loads((root / 'rockexplorer.manifest.json').read_text())

@@ -9,13 +9,15 @@ from pathlib import Path
 
 import jsonschema
 
-FIELDS = frozenset(('served_by_parking', 'approach_route', 'characteristic'))
 DIRECTORY = Path(__file__).with_name('contracts')
+# The producer consumes the owner's complete generated claim registry.
+CLAIMS = json.loads((DIRECTORY / 'rockexplorer.manifest.json').read_text())['claims']
+FIELDS = frozenset(CLAIMS)
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=len(CLAIMS))
 def _validator(field):
-    schema = json.loads((DIRECTORY / ('rockexplorer.' + field + '.schema.json')).read_text())
+    schema = json.loads((DIRECTORY / CLAIMS[field]).read_text())
     jsonschema.Draft7Validator.check_schema(schema)
     return jsonschema.Draft7Validator(schema)
 

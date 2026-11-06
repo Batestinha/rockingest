@@ -1,10 +1,23 @@
 {
   "owner": "Batestinha/rockexplorer",
   "generator": "scripts/climbing-schemas.mjs",
+  "claims": {
+    "served_by_parking": "rockexplorer.served_by_parking.schema.json",
+    "approach_route": "rockexplorer.approach_route.schema.json",
+    "characteristic": "rockexplorer.characteristic.schema.json",
+    "development_stage": "rockexplorer.development_stage.schema.json",
+    "spatial_observation": "source.spatial-observation.v1.schema.json",
+    "subject_relation": "source.subject-relation.v1.schema.json",
+    "climbing_discipline": "rockexplorer.climbing_discipline.schema.json"
+  },
   "files": {
     "rockexplorer.served_by_parking.schema.json": "2d662c4969d7ce326dc586643600f20353a15fee1d7cd97ebc420fa3cd31ec91",
     "rockexplorer.approach_route.schema.json": "394246a3f237c499d870cfc8d7630eaf668e3f1a51ea3b6f82d33973916ab675",
     "rockexplorer.characteristic.schema.json": "07e30b9c2d419c5ebef17bbdf3c31d06fec25f5bad4d5c7e535bf03c11c8cef8",
+    "rockexplorer.development_stage.schema.json": "a85071033c2037f721f7ba6551ee3c4866047ab89ad44c83f2f0685433bb6256",
+    "source.spatial-observation.v1.schema.json": "a3597a19735d893b4b9e90682528087257da3bb2bb0b63639c50c17694a63eba",
+    "source.subject-relation.v1.schema.json": "6c82c04d217dcf0f7d13834123b67176a3b0905b970da9806858d3b94a510a87",
+    "rockexplorer.climbing_discipline.schema.json": "b84253c8ad2a2dcb20d478e06b0b902b98ee528402332c80e6ef146085baa49f",
     "rockexplorer.characteristics.json": "0966e332aaf2fb0425ece3d784712104744252f00d8eded4bc0b4b71c950a768"
   }
 }

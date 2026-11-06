@@ -1,0 +1,13 @@
+{
+  "type": "string",
+  "enum": [
+    "POTENTIAL_UNVISITED",
+    "SCOUTED",
+    "DEVELOPMENT_STARTED",
+    "DEVELOPMENT_ADVANCED",
+    "BUSTED",
+    "ARCHIVED"
+  ],
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/development_stage.schema.json"
+}

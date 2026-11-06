@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "properties": {
+    "disciplines": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "bouldering",
+          "sport",
+          "trad",
+          "multipitch",
+          "ice",
+          "mixed"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 6
+    }
+  },
+  "required": [
+    "disciplines"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/climbing_discipline.schema.json"
+}
