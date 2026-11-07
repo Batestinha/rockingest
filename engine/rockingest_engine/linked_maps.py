@@ -16,7 +16,7 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 
 STAGE = 'linked_map'
-UNIT_VERSION = 'linked-map-v2'
+UNIT_VERSION = 'linked-map-v3'  # v3: scheme-less printed addresses and sector-tagged markers
 AGENT = 'Rockingest/1 (reads maps its guides link to)'
 MAP_ID = re.compile(r'[?&]mid=([\w-]{20,})')
 SPOT = re.compile(r'google\.[a-z.]+/maps/@(-?\d+\.\d+),(-?\d+\.\d+)')
