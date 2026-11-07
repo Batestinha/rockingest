@@ -147,11 +147,13 @@ SETTLED_ROW_SECONDS = 600
 INLINE_BUILD_SECONDS = 4
 BUILD_STATEMENT_TIMEOUT_MS = 180000
 MISSING_ROWS_POLL_MS = 2000
+WATCH_SECONDS = 15
 _rows = {}
 _rows_lock = threading.Lock()
 _refreshing = set()
 _pending = []
 _builder_lock = threading.Lock()
+_watcher_started = threading.Event()
 HOST_WAITS = {'administrative_pause', 'inference_capacity', 'inference_workers_unavailable', 'inference_cpu_capacity', 'inference_memory_capacity'}
 log = logging.getLogger(__name__)
 
@@ -179,8 +181,9 @@ def _build_row(db, source_id, options):
     if not source or not version:
         return False
     fingerprint = source_fingerprints(db, [version['id']]).get(str(version['id']))
-    _rows[(source_id, options)] = {'fingerprint': fingerprint, 'at': time.monotonic(),
-                                   'row': source_row(db, source, version, **dict(options))}
+    row = source_row(db, source, version, **dict(options))
+    with _rows_lock:
+        _rows[(source_id, options)] = {'fingerprint': fingerprint, 'at': time.monotonic(), 'row': row}
     return True
 
 
@@ -239,11 +242,10 @@ def _with_current_wait(row, reason):
 
 def overview_rows(db, source_ids, **options):
     """Rows for these sources, in order, leaving out the ones not built yet: the page always
-    answers at once. A source never seen before is built inline while that stays quick;
-    the rest, and every changed source, come from the background builder at a later poll."""
+    answers at once and runs none of the counting itself. A source never seen before is
+    built inline while that stays quick; the rest, and every source the watcher saw change,
+    come from the background builder at a later poll."""
     key = tuple(sorted(options.items()))
-    versions = {str(row['source_id']): row for row in db.execute('SELECT * FROM versions WHERE source_id=ANY(%s::uuid[]) AND current', (source_ids,)).fetchall()}
-    fingerprints = source_fingerprints(db, [row['id'] for row in versions.values()])
     now = time.monotonic()
     items, expired, missing = [], [], []
     from .throughput import current_wait
@@ -251,25 +253,56 @@ def overview_rows(db, source_ids, **options):
     deadline = time.monotonic() + INLINE_BUILD_SECONDS
     for source_id in source_ids:
         source_id = str(source_id)
-        version = versions[source_id]
         cached = _rows.get((source_id, key))
-        fingerprint = fingerprints[str(version['id'])]
         if not cached and time.monotonic() < deadline and (source_id, key) not in _refreshing:
-            source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
             try:
-                cached = {'fingerprint': fingerprint, 'at': now, 'row': source_row(db, source, version, **options)}
-                _rows[(source_id, key)] = cached
+                _build_row(db, source_id, key)
+                cached = _rows.get((source_id, key))
             except Exception as error:
                 db.rollback()
                 log.warning('Overview row for source %s left to the builder: %s', source_id, error)
         if not cached:
             missing.append(source_id)
             continue
-        if cached['fingerprint'] != fingerprint or now - cached['at'] > (PROCESSING_ROW_SECONDS if cached['row']['processing'] else SETTLED_ROW_SECONDS):
+        if now - cached['at'] > (PROCESSING_ROW_SECONDS if cached['row']['processing'] else SETTLED_ROW_SECONDS):
             expired.append(source_id)
         items.append(_with_current_wait(cached['row'], wait))
     _queue_rows(missing + expired, key)
     return items, missing
+
+
+def _watch_once(db):
+    """Which saved rows no longer match their source, queued for the builder."""
+    with _rows_lock:
+        cached = list(_rows.items())
+    if not cached:
+        return []
+    source_ids = sorted({source_id for (source_id, _), _ in cached})
+    versions = {str(row['source_id']): str(row['id']) for row in
+                db.execute('SELECT id,source_id FROM versions WHERE source_id=ANY(%s::uuid[]) AND current', (source_ids,)).fetchall()}
+    fingerprints = source_fingerprints(db, list(versions.values()))
+    changed = {}
+    for (source_id, options), entry in cached:
+        if entry['fingerprint'] != fingerprints.get(versions.get(source_id)):
+            changed.setdefault(options, []).append(source_id)
+    for options, ids in changed.items():
+        _queue_rows(ids, options)
+    return [source_id for ids in changed.values() for source_id in ids]
+
+
+def _watch_rows():
+    """Every so often, on the patient connection, notice sources whose rows went stale.
+    This used to run inside every poll of the page, where it hit the request's own
+    statement timeout whenever the database was busy."""
+    from .db import connect
+    while True:
+        time.sleep(WATCH_SECONDS)
+        try:
+            with connect(BUILD_STATEMENT_TIMEOUT_MS) as db:
+                _watch_once(db)
+                db.rollback()
+        except Exception as error:
+            log.warning('Overview watch skipped: %s', error)
 
 
 def warm_overview():
@@ -286,6 +319,9 @@ def warm_overview():
         return
     options = dict(review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True)
     _queue_rows([str(row['id']) for row in rows], tuple(sorted(options.items())))
+    if not _watcher_started.is_set():
+        _watcher_started.set()
+        threading.Thread(target=_watch_rows, daemon=True).start()
 
 
 def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False):

@@ -103,9 +103,25 @@ class OverviewRowsTests(unittest.TestCase):
         pending = [source_id for source_id, _ in views._pending]
         self.assertEqual(len([s for s in sources if s['id'] in pending]), 2)
 
+    def test_the_watcher_queues_a_changed_source(self):
+        source = self.source()
+        key = tuple(sorted(OPTIONS.items()))
+        self.assertIn(source['id'], [item['sourceId'] for item in self.overview()['items']])
+        with connect() as db:
+            self.assertEqual(views._watch_once(db), [])
+            db.execute("UPDATE sources SET display_name='Renamed overview source' WHERE id=%s", (source['id'],))
+        with patch('rockingest_engine.views._build_pending'):
+            with connect() as db:
+                self.assertEqual(views._watch_once(db), [source['id']])
+        self.assertEqual([s for s, _ in views._pending], [source['id']])
+        views._build_pending()
+        self.assertTrue(wait_for(lambda: not views._refreshing))
+        row = [item for item in self.overview()['items'] if item['sourceId'] == source['id']][0]
+        self.assertEqual(row['displayName'], 'Renamed overview source')
+
     def test_warm_overview_queues_every_current_source(self):
         source = self.source()
-        with patch('rockingest_engine.views._build_pending'):
+        with patch('rockingest_engine.views._build_pending'), patch('rockingest_engine.views._watch_rows'):
             views.warm_overview()
         self.assertIn((source['id'], tuple(sorted(OPTIONS.items()))), views._refreshing)
         views._build_pending()
