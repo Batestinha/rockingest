@@ -205,13 +205,14 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
                 (work_id, attempt, unit['attempt'] if unit else None, task, needs_vision, quality_first,
                  route_offset, Jsonb(health_probe) if health_probe else None, Jsonb(pinned) if pinned else None))
             rows = db.execute("""SELECT r.*,u.id AS unit_id,
-                (u.id IS NULL OR w.status IN ('ENQUEUED','PENDING')) AS live FROM provider_admissions r
+                (u.id IS NULL OR u.workflow_id IS NULL OR w.status IS NULL OR w.status IN ('ENQUEUED','PENDING')) AS live FROM provider_admissions r
                 LEFT JOIN units u ON u.id=r.work_id LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                 WHERE r.state IN ('waiting','running') ORDER BY r.requested_at,r.work_id""").fetchall()
             active = [r for r in rows if r['state'] == 'running']
             # Only work that can still take its turn is planned for: a waiter whose workflow has
-            # died keeps its place in the order but must not hold a slot nobody will use. Two
-            # such rows at the head of the queue admitted nothing for three hours (2026-11-07).
+            # ended (error, cancelled, finished) keeps its place in the order but must not hold a
+            # slot nobody will use. Two such rows at the head of the queue admitted nothing for
+            # three hours (2026-11-07). Work without a workflow yet is still considered live.
             waiting = [r for r in rows if r['state'] == 'waiting' and (r['live'] or str(r['work_id']) == str(work_id)) and not (
                 latest and latest['paused'] and r['unit_id'])]
             limited = limits(db)
