@@ -46,8 +46,11 @@ services:
       retries: 30
     stop_grace_period: 60s
     pids_limit: 256
-    mem_limit: 1g
+    # The engine database is 4.5 GB and every maintenance pass walks whole versions; with
+    # 1 GiB the page cache held a fifth of it and statements waited on disk (2026-11-07).
+    mem_limit: 3g
     cpus: 2.0
+    command: [postgres, -c, shared_buffers=768MB, -c, effective_cache_size=2GB, -c, work_mem=16MB, -c, maintenance_work_mem=128MB]
     security_opt: [no-new-privileges:true]
 
   migration:

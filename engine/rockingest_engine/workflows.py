@@ -1005,9 +1005,24 @@ def deliver_source_topos():
         print(f'source labels retained for the next pass: {type(error).__name__}', flush=True)
 
 
+def _maintenance_step(db, label, step, *args):
+    """One maintenance duty at a time: a statement that times out or fails leaves the
+    other duties of this pass to run, and is tried again on the next pass (2026-11-07)."""
+    try:
+        step(db, *args)
+        db.commit()
+    except Exception as error:
+        db.rollback()
+        logging.getLogger(__name__).warning('maintenance step %s postponed: %s: %s', label, type(error).__name__, str(error).strip()[:200])
+
+
+# Maintenance statements walk whole versions; they get four times the interactive statement budget.
+MAINTENANCE_STATEMENT_TIMEOUT_MS = 120000
+
+
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
-    with connect() as db:
+    with connect(MAINTENANCE_STATEMENT_TIMEOUT_MS) as db:
         from .accounts import backfill_identities, reconcile_connections, route_pending_tasks
         route_pending_tasks(db)
         reconcile_connections(db)
@@ -1027,24 +1042,24 @@ def maintain_once():
         from .interpretation import enabled
         if enabled(db):
             from .parser_visual import expire as expire_visual
-            expire_visual(db)
-            maintain_interpretations(db)
+            _maintenance_step(db, 'expire_visual', expire_visual)
+            _maintenance_step(db, 'maintain_interpretations', maintain_interpretations)
             from .place_positions import schedule as schedule_place_positions
-            schedule_place_positions(db)
+            _maintenance_step(db, 'schedule_place_positions', schedule_place_positions)
             from .auto_publish import maintain as auto_publish
-            auto_publish(db)
+            _maintenance_step(db, 'auto_publish', auto_publish)
             from .source_guides import maintain as arrange_guides
-            arrange_guides(db)
+            _maintenance_step(db, 'arrange_guides', arrange_guides)
             # After areas are arranged, so a source's region goes above them.
             from .book_reading import maintain as read_books
-            read_books(db)
+            _maintenance_step(db, 'read_books', read_books)
             from .source_topos import maintain as scan_source_topos
-            scan_source_topos(db)
+            _maintenance_step(db, 'scan_source_topos', scan_source_topos)
             from .parser_repair import maintain as maintain_parser_repairs
-            maintain_parser_repairs(db)
+            _maintenance_step(db, 'maintain_parser_repairs', maintain_parser_repairs)
             from .parser_component_feedback import maintain as maintain_observations
-            maintain_observations(db)
-            recover_jobs(db)
+            _maintenance_step(db, 'maintain_observations', maintain_observations)
+            _maintenance_step(db, 'recover_jobs', recover_jobs)
             enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=5)
             return
         from .source_context import refresh

@@ -825,3 +825,14 @@ INSERT INTO engine_schema(version) VALUES(37) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS facts_active_subject_field ON facts(subject_key,field)
     WHERE NOT superseded AND NOT removed;
 INSERT INTO engine_schema(version) VALUES(38) ON CONFLICT DO NOTHING;
+
+-- Maintenance walks one version's facts by field and subject kind on every pass
+-- (map positions, spatial observations, parent claims). The version index alone
+-- returns every historical fact of the version; this one answers the active rows.
+CREATE INDEX IF NOT EXISTS facts_version_field_active ON facts(version_id,field,subject_kind)
+    WHERE NOT superseded AND NOT removed;
+-- Three copies of the same audit index were kept by earlier schema passes; every
+-- audit row paid for all of them.
+DROP INDEX IF EXISTS audit_resource_id_action_created_at_idx;
+DROP INDEX IF EXISTS audit_resource_id_action_created_at_idx1;
+INSERT INTO engine_schema(version) VALUES(39) ON CONFLICT DO NOTHING;
