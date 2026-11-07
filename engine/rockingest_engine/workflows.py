@@ -745,12 +745,32 @@ def commit_result(db, unit, source, version, result):
             reconcile(db, latest)
 
 
+# A maintenance pass may hold a source's version lock for a while (its statements get
+# two minutes); a worker handing off a unit waits it out in short steps instead of
+# failing its workflow after one statement budget (2026-11-07).
+VERSION_LOCK_STEP_SECONDS = 5
+VERSION_LOCK_PATIENCE_SECONDS = 600
+
+
 def lock_work_unit(db, unit_id):
     """Use source arbitration's version-before-unit order at every handoff."""
     source = db.execute('SELECT version_id FROM units WHERE id=%s', (unit_id,)).fetchone()
     if not source:
         return None
-    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (source['version_id'],))
+    import psycopg
+    waited = 0
+    while True:
+        try:
+            db.execute(f"SET LOCAL lock_timeout='{VERSION_LOCK_STEP_SECONDS}s'")
+            db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (source['version_id'],))
+            db.execute("SET LOCAL lock_timeout=0")
+            break
+        except psycopg.errors.LockNotAvailable:
+            db.rollback()
+            waited += VERSION_LOCK_STEP_SECONDS
+            if waited >= VERSION_LOCK_PATIENCE_SECONDS:
+                raise
+            time.sleep(min(VERSION_LOCK_STEP_SECONDS, 5))
     return db.execute('SELECT * FROM units WHERE id=%s FOR UPDATE', (unit_id,)).fetchone()
 
 

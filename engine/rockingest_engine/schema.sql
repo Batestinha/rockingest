@@ -842,3 +842,8 @@ INSERT INTO engine_schema(version) VALUES(39) ON CONFLICT DO NOTHING;
 -- per fact, which is what held the version lock for minutes and starved the workers.
 CREATE INDEX IF NOT EXISTS decision_requests_prepared_run ON decision_requests((input->'body'->>'runId')) WHERE state='prepared';
 INSERT INTO engine_schema(version) VALUES(40) ON CONFLICT DO NOTHING;
+
+-- When a waiter last asked for admission: a request not renewed within the retry cadence
+-- is not planned for, so a dead or handed-back waiter cannot hold an admission slot.
+ALTER TABLE provider_admissions ADD COLUMN IF NOT EXISTS renewed_at timestamptz NOT NULL DEFAULT clock_timestamp();
+INSERT INTO engine_schema(version) VALUES(41) ON CONFLICT DO NOTHING;
