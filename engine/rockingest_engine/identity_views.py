@@ -154,21 +154,23 @@ def independent(db, row, packet, current, keys):
     # from the one defining the name. Only actual current verified relations
     # contribute here; this root's own relation can never echo back through
     # the display index. The stored parent key avoids arbitrary UUID aliases.
-    parents=db.execute('''SELECT DISTINCT ON(f.subject_key) f.subject_key,
+    parents=db.execute('''SELECT DISTINCT f.subject_key,
         CASE WHEN f.field='parent' THEN f.value->>'subjectKey'
              ELSE f.citation->'locator'->'subject'->>'parent_key' END AS parent_key
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         JOIN interpretation_units i ON i.id=p.interpretation_id
-        WHERE f.version_id=%s AND f.subject_key=ANY(%s) AND i.id<>%s
+        WHERE f.version_id=%s AND i.id<>%s
         AND i.state<>'excluded' AND f.ready AND NOT f.superseded AND NOT f.removed
         AND p.target LIKE 'entity:%%' AND (f.field='parent' OR (
             f.field='subject_relation' AND f.value->>'relation'='parent'
             AND EXISTS(SELECT 1 FROM source_entity_bindings b
                 WHERE b.entity_key=f.citation->'locator'->'subject'->>'parent_key'
                 AND b.source_subject_id::text=f.value->>'targetSourceSubjectId')))
-        ORDER BY f.subject_key,i.ordinal,i.id,f.created_at DESC,f.id''',
-        (row['version_id'],keys,row['id'])).fetchall()
-    by_key={item['subject_key']:item['parent_key'] for item in parents}
+        ORDER BY f.subject_key,parent_key LIMIT 100001''',
+        (row['version_id'],row['id'])).fetchall()
+    if len(parents)>100000:raise ValueError('source_parent_claim_bound')
+    from .parent_claims import resolve
+    by_key=resolve(parents)
     for key,view in views.items():
         result[key]={**view,'parent_key':by_key.get(key)}
     return result

@@ -458,13 +458,8 @@ def best_marks(marks):
 
 
 def rough_among_exact(members):
-    """Where rough members of a group belong, given (key, longitude, latitude, uncertainty) for each."""
-    exact = [member for member in members if member[3] <= EXACT_METRES]
-    if not exact:
-        return {}
-    middle = sum(member[1] for member in exact) / len(exact), sum(member[2] for member in exact) / len(exact)
-    return {member[0]: spread(*middle, int(hashlib.sha256(str(member[0]).encode()).hexdigest()[:6], 16) % 400)
-            for member in members if member[3] >= ROUGH_METRES}
+    """Retired: a nearby measured rock cannot relocate another rock."""
+    return {}
 
 
 def derive(db, version, preferred=()):
@@ -476,35 +471,13 @@ def derive(db, version, preferred=()):
     placed = {}
     for sector, marker, lon, lat, located, row in best_marks(located_sectors(db, version)):
         placed[sector] = (lon, lat, located, marker, row)
-        children = db.execute("SELECT key FROM entities WHERE parent_key=%s AND kind='boulder' ORDER BY key", (sector,)).fetchall()
-        for index, child in enumerate(children):
-            if not _approved(db, version['id'], child['key']):
-                continue
-            x, y = spread(lon, lat, index)
-            method = located['method'] + '; its place within the sector is not known'
-            placed[child['key']] = (x, y, {**located, 'method': method}, marker, row)
-            chosen[child['key']] = (observation('', '', None, x, y, located['uncertainty'], method), marker, row['work_id'], 'landmark-boulder')
-        if not children and _approved(db, version['id'], sector):
+        if _approved(db, version['id'], sector):
             chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method']), marker, row['work_id'], 'landmark-sector')
     for subject_key, marker, lon, lat, located, row in best_marks(located_markers(db, version)):
         placed[subject_key] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], subject_key):
             value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
             chosen[subject_key] = (value, marker, row['work_id'], 'boulder:' + str(row['page_id']))
-    # A sketch placed only by a rough name says little beside boulders the guide locates exactly.
-    sectors = {}
-    for key, item in placed.items():
-        entity = db.execute('SELECT parent_key,kind FROM entities WHERE key=%s', (key,)).fetchone()
-        if entity and entity.get('parent_key') and entity.get('kind') == 'boulder':
-            sectors.setdefault(entity['parent_key'], []).append((key, item[0], item[1], item[2]['uncertainty']))
-    for members in sectors.values():
-        for key, (x, y) in rough_among_exact(members).items():
-            item = placed[key]
-            method = 'the boulders the guide locates beside it'
-            placed[key] = (x, y, {**item[2], 'uncertainty': BESIDE_EXACT_METRES, 'method': method}, item[3], item[4])
-            if key in chosen:
-                value, citation, unit, origin = chosen[key]
-                chosen[key] = (observation('', '', None, x, y, BESIDE_EXACT_METRES, method), citation, unit, origin)
     # A container sits at the middle of its located children, and a sector covers them.
     for level in ('sector', 'area'):
         groups = {}
@@ -532,8 +505,6 @@ def derive(db, version, preferred=()):
         (version['id'], list(preferred))).fetchall()} if preferred else set()
     created = [_store(db, version, key, value, source, citation, unit, origin)
                for key, (value, citation, unit, origin) in chosen.items() if key not in preferred_subjects]
-    if not open_placement_work(db, version['id']):
-        created += fill_unplaced(db, version, placed)
     return created
 
 
@@ -618,31 +589,8 @@ def settled(db, version, entity, longitude, latitude, uncertainty):
 
 
 def fill_unplaced(db, version, placed):
-    """Nothing stays off the map. A rough position says how rough it is, and a person can correct it in Rockdev."""
-    known = known_positions(db, version['id'])
-    subjects = unplaced_subjects(db, version['id'], known)
-    if not subjects:
-        return []
-    anchor = source_anchor(db, version, known)
-    created = []
-    for row, parent in subjects:
-        if parent:
-            lon, lat, uncertainty = parent
-            method = 'its parent place; ' + FILLED_IN + ' within it is not known'
-        elif anchor:
-            lon, lat, uncertainty, method = anchor
-            method = method + '; ' + FILLED_IN + ' is not known'
-        else:
-            continue
-        citation = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
-            ORDER BY field='name' DESC LIMIT 1""", (version['id'], row['key'])).fetchone()
-        # Fixed per subject, so another subject appearing does not move this one.
-        x, y = spread(lon, lat, int(hashlib.sha256(str(row['key']).encode()).hexdigest()[:6], 16) % 400)
-        if settled(db, version, row['key'], x, y, uncertainty):
-            continue
-        created.append(_store(db, version, row['key'], observation('', '', None, x, y, float(uncertainty), method),
-                              str(version['source_id']), citation, citation['unit_id'], 'inferred'))
-    return created
+    """Retired: unknown positions stay unknown, including after processing completes."""
+    return []
 
 
 def retract_replaced(db, version, stored):
@@ -670,61 +618,13 @@ def retract_replaced(db, version, stored):
 
 
 def adopt_into_sectors(db, version):
-    """A boulder the book ties only to its area joins the nearest sector there, as Rockdev keeps every boulder
-    in a sector and both apps must agree. The guess is the source's to state and a person's to correct in Rockdev."""
-    from .source_guides import _subject, _system_fact
-    known = {}
-    for row in db.execute("""SELECT subject_key,value#>'{normalized,geometry,coordinates}' AS coordinates,
-            coalesce(value#>>'{normalization,operation}','') LIKE %s AS filled FROM facts
-        WHERE version_id=%s AND field='spatial_observation' AND NOT superseded AND NOT removed AND value#>>'{normalized,geometry,type}'='Point'
-        AND value->>'role'='subject_position'""", ('%' + FILLED_IN + '%', version['id'])).fetchall():
-        if row['subject_key'] not in known or known[row['subject_key']]['filled']:
-            known[row['subject_key']] = row
-    entities = db.execute("""SELECT e.*,p.kind AS parent_kind,p.parent_key AS grandparent FROM entities e LEFT JOIN entities p ON p.key=e.parent_key
-        WHERE e.version_id=%s AND e.kind IN ('boulder','sector')""", (version['id'],)).fetchall()
-    marks = [(row['parent_key'], row['grandparent'], known[row['key']]['coordinates']) for row in entities
-             if row['kind'] == 'boulder' and row['parent_kind'] == 'sector' and row['key'] in known and not known[row['key']]['filled']]
-    marks += [(row['key'], row['parent_key'], known[row['key']]['coordinates']) for row in entities if row['kind'] == 'sector' and row['key'] in known]
-    moved = []
-    for boulder in entities:
-        if boulder['kind'] != 'boulder' or boulder['parent_kind'] != 'area' or boulder['key'] not in known:
-            continue
-        here = known[boulder['key']]['coordinates']
-        near = [(_metres(here, point), sector) for sector, area, point in marks if area == boulder['parent_key']]
-        template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
-            ORDER BY field='subject_relation' DESC LIMIT 1""", (version['id'], boulder['key'])).fetchone()
-        bound = db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (boulder['key'],)).fetchone()
-        if not near or not template or not bound:
-            continue
-        sector = min(near, key=lambda item: item[0])[1]
-        db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (sector, boulder['key']))
-        relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': str(_subject(db, sector))}
-        moved.append(_system_fact(db, version, boulder, 'subject_relation', relation, template, 'MEMBERS', 'sector:' + str(sector)))
-    return moved
+    """Retired: distance cannot establish a source parent."""
+    return []
 
 
 def state_current_parents(db, version):
-    """A boulder's latest stated parent is what the catalogue shows, so it must be the sector it is in.
-
-    An earlier reading can have stated the area after the sector, which left the apps disagreeing.
-    """
-    from .source_guides import _subject, _system_fact
-    rows = db.execute("""SELECT DISTINCT ON(e.key) e.*,b.source_subject_id::text AS parent_subject,f.value->>'targetSourceSubjectId' AS stated
-        FROM entities e JOIN entities p ON p.key=e.parent_key AND p.kind='sector' JOIN source_entity_bindings b ON b.entity_key=p.key
-        JOIN source_entity_bindings own ON own.entity_key=e.key
-        JOIN facts f ON f.subject_key=e.key AND f.field='subject_relation' AND NOT f.superseded AND NOT f.removed AND f.value->>'relation'='parent'
-        WHERE e.version_id=%s AND e.kind='boulder' ORDER BY e.key,f.created_at DESC,f.id DESC""", (version['id'],)).fetchall()
-    moved = []
-    for row in rows:
-        if row['stated'] == row['parent_subject']:
-            continue
-        template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
-            ORDER BY field='subject_relation' DESC LIMIT 1""", (version['id'], row['key'])).fetchone()
-        relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': row['parent_subject']}
-        stated = _system_fact(db, version, row, 'subject_relation', relation, template, 'MEMBERS', 'current:' + row['parent_subject'])
-        if stated:
-            moved.append(stated)
-    return moved
+    """Retired: the mutable display index is not new source evidence."""
+    return []
 
 
 def keep_marked_boulders(db, version):
@@ -757,48 +657,8 @@ def keep_marked_boulders(db, version):
 
 
 def adopt_orphans(db, version):
-    """Nothing in a source sits outside its tree: a boulder, climb or landmark no page ties to anything joins
-    the sector it is drawn beside, or otherwise the source's area, for a person to correct in Rockdev."""
-    from .source_guides import _subject, _system_fact
-    entities = db.execute('SELECT e.*,p.kind AS parent_kind,p.parent_key AS grandparent FROM entities e LEFT JOIN entities p ON p.key=e.parent_key WHERE e.version_id=%s',
-                          (version['id'],)).fetchall()
-    orphans = [row for row in entities if row['kind'] in ('boulder', 'place', *FOLLOWS_PARENT) and (not row['parent_key'] or (row['kind'] in ('boulder', 'place') and row['parent_kind'] == row['kind']))]
-    if not orphans:
-        return []
-    rows = db.execute("""SELECT DISTINCT ON(subject_key) subject_key,value#>'{normalized,geometry,coordinates}' AS coordinates,
-            coalesce(value#>>'{normalization,operation}','') LIKE %s AS filled FROM facts
-        WHERE version_id=%s AND field='spatial_observation' AND NOT superseded AND NOT removed AND value#>>'{normalized,geometry,type}'='Point'
-        ORDER BY subject_key,coalesce(value#>>'{normalization,operation}','') LIKE %s""", ('%' + FILLED_IN + '%', version['id'], '%' + FILLED_IN + '%')).fetchall()
-    position = {row['subject_key']: row for row in rows}
-    kinds = {row['key']: row for row in entities}
-    marks = [(row['parent_key'], position[row['key']]['coordinates']) for row in entities
-             if row['kind'] == 'boulder' and row['parent_kind'] == 'sector' and row['key'] in position and not position[row['key']]['filled']]
-    marks += [(row['key'], position[row['key']]['coordinates']) for row in entities if row['kind'] == 'sector' and row['key'] in position and not position[row['key']]['filled']]
-    areas = [row for row in entities if row['kind'] == 'area']
-    moved = []
-    for orphan in orphans:
-        template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed ORDER BY field='name' DESC LIMIT 1""",
-                              (version['id'], orphan['key'])).fetchone()
-        bound = db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (orphan['key'],)).fetchone()
-        if not template or not bound:
-            continue
-        place = position.get(orphan['key'])
-        target = orphan['grandparent'] if orphan['parent_kind'] == orphan['kind'] and orphan['grandparent'] else None
-        nearest = min(((_metres(place['coordinates'], mark), sector) for sector, mark in marks), default=None, key=lambda item: item[0]) if place else None
-        if not target and nearest and not place['filled'] and nearest[0] <= NEAR_A_SECTOR_METRES:
-            target = nearest[1]
-        if not target and nearest:
-            # Too far to say which sector, but the nearest one says which area.
-            sector = kinds[nearest[1]]
-            target = sector['parent_key'] if sector['parent_kind'] == 'area' else None
-        if not target and len(areas) == 1:
-            target = areas[0]['key']
-        if not target or target == orphan['key']:
-            continue
-        db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (target, orphan['key']))
-        relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': str(_subject(db, target))}
-        moved.append(_system_fact(db, version, orphan, 'subject_relation', relation, template, 'MEMBERS', 'tree:' + str(target)))
-    return moved
+    """Retired: organizational context belongs to RockExplorer, not source facts."""
+    return []
 
 
 def _metres(a, b):
@@ -959,7 +819,8 @@ def _schedule_version(db, version, paused):
         workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
         enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
-    from . import linked_maps
+    from . import linked_maps, source_integrity
+    source_integrity.repair(db, version)
     wanted = None if paused else linked_maps.due(db, version['id'])
     if wanted:
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
@@ -978,9 +839,6 @@ def _schedule_version(db, version, paused):
     stored = derive(db, version, preferred=linked) + linked
     keep_marked_boulders(db, version)
     label_nature.apply(db, version)
-    adopt_orphans(db, version)
-    adopt_into_sectors(db, version)
-    state_current_parents(db, version)
     withdraw_empty_sectors(db, version)
     replaced = retract_replaced(db, version, stored)
     facts = pending_system_facts(db, version['id'])

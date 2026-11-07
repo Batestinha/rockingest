@@ -336,8 +336,9 @@ class OnePositionPerSubject(unittest.TestCase):
              patch.object(positions, '_store', side_effect=store):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
-        self.assertEqual(len(stored['child']), 2)
-        self.assertEqual(stored['child'][0], stored['child'][1])
+        self.assertNotIn('child', stored)
+        self.assertEqual(len(stored['sector']), 2)
+        self.assertEqual(stored['sector'][0], stored['sector'][1])
 
 
 class SharedNamesAndRoughPlaces(unittest.TestCase):
@@ -350,10 +351,9 @@ class SharedNamesAndRoughPlaces(unittest.TestCase):
         self.assertIsNone(sketch.guide_anchor(rows, ['Rock Field']))
         self.assertEqual(sketch.guide_anchor(rows, ['Rock Field', 'Only One'])['name'], 'Only One')
 
-    def test_a_rough_boulder_joins_the_exact_ones_beside_it(self):
+    def test_a_rough_boulder_is_not_moved_to_other_boulders(self):
         moved = positions.rough_among_exact([('a', -9.0, 38.0, 10.0), ('b', -9.0002, 38.0, 10.0), ('far', -9.3, 38.0, 3000.0), ('fair', -9.01, 38.0, 500.0)])
-        self.assertEqual(set(moved), {'far'})
-        self.assertLess(abs(moved['far'][0] - -9.0001), 0.01)
+        self.assertEqual(moved, {})
         self.assertEqual(moved, positions.rough_among_exact([('a', -9.0, 38.0, 10.0), ('b', -9.0002, 38.0, 10.0), ('far', -9.3, 38.0, 3000.0)]))
 
     def test_with_nothing_exact_rough_boulders_stay(self):
@@ -400,9 +400,9 @@ class FilledPositionsStayPut(unittest.TestCase):
         existing = {'value': {'normalized': {'geometry': {'coordinates': [-8.5, 40.0]}}}}
         self.assertEqual(self.fill((-8.5001, 40.0001), existing), [])
 
-    def test_a_real_move_of_the_anchor_is_written(self):
+    def test_an_anchor_cannot_establish_an_unknown_subject_position(self):
         existing = {'value': {'normalized': {'geometry': {'coordinates': [-8.5, 40.0]}}}}
-        self.assertEqual(len(self.fill((-8.3, 40.2), existing)), 1)
+        self.assertEqual(self.fill((-8.3, 40.2), existing), [])
 
-    def test_a_first_position_is_written(self):
-        self.assertEqual(len(self.fill((-8.5, 40.0), None)), 1)
+    def test_an_unknown_position_is_not_filled_in(self):
+        self.assertEqual(self.fill((-8.5, 40.0), None), [])

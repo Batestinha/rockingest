@@ -128,6 +128,34 @@ class ReplacedPositions(unittest.TestCase):
             self.assertEqual(place_positions.retract_replaced(db, version, []), pending)
             db.rollback()
 
+    def test_integrity_repair_withdraws_only_automatic_scatter_with_an_immutable_successor(self):
+        from rockingest_engine import source_integrity
+        source, base = self.ready_fact()
+        with connect() as db:
+            subject = str(uid())
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)', (subject, source['id']))
+            value = observation(subject, 'boulder', None, -8, 39, 300,
+                                'the map the guide links to, which places others in this sector')
+            automatic = self.position(db, source, base, 'automatic-rock', subject, value)
+            reviewed = self.position(db, source, base, 'reviewed-rock', subject, value)
+            printed = self.position(db, source, base, 'printed-rock', subject,
+                                    observation(subject, 'boulder', None, -8, 39, 10, 'printed coordinates only'))
+            db.execute("UPDATE decisions SET note='Actual human review' WHERE fact_id=%s", (reviewed,))
+            before = db.execute('SELECT r.* FROM source_fact_revisions r JOIN facts f ON f.delivery_revision_id=r.id WHERE f.id=%s', (automatic,)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            source_integrity.repair(db, version)
+            state = {str(row['id']): row['removed'] for row in db.execute('SELECT id,removed FROM facts WHERE id=ANY(%s::uuid[])', ([automatic, reviewed, printed],)).fetchall()}
+            self.assertEqual(state, {automatic: True, reviewed: False, printed: False})
+            self.assertEqual(db.execute('SELECT * FROM source_fact_revisions WHERE id=%s', (before['id'],)).fetchone(), before)
+            current = db.execute('SELECT r.* FROM source_fact_revisions r JOIN facts f ON f.delivery_revision_id=r.id WHERE f.id=%s', (automatic,)).fetchone()
+            self.assertEqual(str(current['previous_revision_id']), str(before['id']))
+            self.assertEqual(current['payload']['operation'], 'retract')
+            count = db.execute('SELECT count(*) n FROM deliveries WHERE version_id=%s', (version['id'],)).fetchone()['n']
+            source_integrity.repair(db, version)
+            self.assertEqual(db.execute('SELECT count(*) n FROM deliveries WHERE version_id=%s', (version['id'],)).fetchone()['n'], count)
+            self.assertEqual(db.execute('SELECT count(*) n FROM source_fact_revisions WHERE fact_id=%s', (automatic,)).fetchone()['n'], 2)
+            db.rollback()
+
 
 class Belonging(unittest.TestCase):
     setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
@@ -154,7 +182,7 @@ class Belonging(unittest.TestCase):
     def at(self, longitude, latitude):
         return {'role': 'subject_position', 'normalized': {'geometry': {'type': 'Point', 'coordinates': [longitude, latitude]}}}
 
-    def test_a_boulder_tied_only_to_its_area_joins_the_nearest_sector_there(self):
+    def test_a_boulder_tied_only_to_its_area_stays_unassigned_to_a_sector(self):
         source, base = self.ready_fact()
         with connect() as db:
             self.entity(db, base, source, 'an-area', 'area')
@@ -173,15 +201,14 @@ class Belonging(unittest.TestCase):
             for key, longitude in (('inside', -9.0), ('in-far', -9.2), ('in-elsewhere', -9.4), ('beside', -9.0003), ('distant', -9.05), ('alone', -9.0), ('stays', -9.0)):
                 self.fact(db, base, source, key, 'boulder', 'spatial_observation', self.at(longitude, 38.0))
             version = {'id': base['version_id'], 'source_id': source['id']}
-            self.assertEqual(len(place_positions.adopt_into_sectors(db, version)), 3)
+            self.assertEqual(place_positions.adopt_into_sectors(db, version), [])
             self.assertEqual(place_positions.adopt_into_sectors(db, version), [])
             parents = {row['key']: row['parent_key'] for row in db.execute("SELECT key,parent_key FROM entities WHERE key IN ('beside','distant','alone','stays')").fetchall()}
-            self.assertEqual(parents, {'beside': 'a-sector', 'distant': 'a-sector', 'alone': 'elsewhere', 'stays': 'no-sectors'})
-            relation = db.execute("SELECT value FROM facts WHERE subject_key='beside' AND field='subject_relation'").fetchone()['value']
-            self.assertEqual(relation['targetSourceSubjectId'], str(sector))
+            self.assertEqual(parents, {'beside': 'an-area', 'distant': 'an-area', 'alone': 'other-area', 'stays': 'no-sectors'})
+            self.assertIsNone(db.execute("SELECT value FROM facts WHERE subject_key='beside' AND field='subject_relation'").fetchone())
             db.rollback()
 
-    def test_a_boulders_latest_stated_parent_is_its_sector(self):
+    def test_a_mutable_parent_index_cannot_publish_another_source_claim(self):
         source, base = self.ready_fact()
         with connect() as db:
             area = self.entity(db, base, source, 'an-area', 'area')
@@ -190,10 +217,10 @@ class Belonging(unittest.TestCase):
             relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1}
             self.fact(db, base, source, 'rock', 'boulder', 'subject_relation', {**relation, 'targetSourceSubjectId': str(area)})
             version = {'id': base['version_id'], 'source_id': source['id']}
-            self.assertEqual(len(place_positions.state_current_parents(db, version)), 1)
+            self.assertEqual(place_positions.state_current_parents(db, version), [])
             self.assertEqual(place_positions.state_current_parents(db, version), [])
             latest = db.execute("SELECT value FROM facts WHERE subject_key='rock' AND field='subject_relation' ORDER BY created_at DESC,recipe='source-guide-v1' DESC LIMIT 1").fetchone()['value']
-            self.assertEqual(latest['targetSourceSubjectId'], str(sector))
+            self.assertEqual(latest['targetSourceSubjectId'], str(area))
             db.rollback()
 
     def test_what_the_map_marks_as_a_boulder_stays_one(self):
@@ -216,10 +243,10 @@ class Belonging(unittest.TestCase):
             revision = db.execute("SELECT r.payload FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id WHERE f.subject_key='marked' AND f.field='name'").fetchone()['payload']
             self.assertEqual(revision['subjectKind'], 'boulder')
             place_positions.adopt_orphans(db, version)
-            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='rock'").fetchone()['parent_key'], 'a-sector')
+            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='rock'").fetchone()['parent_key'], 'marked')
             db.rollback()
 
-    def test_nothing_stays_outside_the_tree(self):
+    def test_proximity_and_catalogue_constraints_do_not_create_source_relationships(self):
         source, base = self.ready_fact()
         with connect() as db:
             self.entity(db, base, source, 'an-area', 'area')
@@ -238,11 +265,11 @@ class Belonging(unittest.TestCase):
             self.entity(db, base, source, 'gate', 'place', 'road')
             self.fact(db, base, source, 'gate', 'place', 'description', 'Something printed.')
             version = {'id': base['version_id'], 'source_id': source['id']}
-            self.assertEqual(len(place_positions.adopt_orphans(db, version)), 7)
+            self.assertEqual(place_positions.adopt_orphans(db, version), [])
             self.assertEqual(place_positions.adopt_orphans(db, version), [])
             parents = {row['key']: row['parent_key'] for row in db.execute(
                 "SELECT key,parent_key FROM entities WHERE key IN ('near','far','climb','unplaced','on-a-boulder','mill','gate')").fetchall()}
-            self.assertEqual(parents, {'near': 'a-sector', 'far': 'an-area', 'climb': 'a-sector', 'unplaced': 'an-area', 'on-a-boulder': 'a-sector', 'mill': 'a-sector', 'gate': 'a-sector'})
+            self.assertEqual(parents, {'near': None, 'far': None, 'climb': None, 'unplaced': None, 'on-a-boulder': 'lump', 'mill': None, 'gate': 'road'})
             db.rollback()
 
     def test_a_sector_with_no_name_and_nothing_in_it_is_withdrawn(self):

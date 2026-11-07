@@ -240,8 +240,8 @@ def _position(lon, lat, metres, method):
 
 
 def apply(db, version):
-    """Position what the guide's own map locates, and what is in the same sector beside it. Returns the facts it stands behind."""
-    from .place_positions import BESIDE_EXACT_METRES, ROUGH_METRES, _approved, _store, spread
+    """Position only subjects individually identified on the guide's linked map."""
+    from .place_positions import _approved, _store
     rows = db.execute("""SELECT id,receipt FROM units WHERE version_id=%s AND input_key=%s AND receipt IS NOT NULL""", (version['id'], UNIT_VERSION)).fetchall()
     if not rows:
         return []
@@ -272,23 +272,4 @@ def apply(db, version):
         if point and key not in placed:
             placed[key] = point
             put(key, point, SPOT_METRES, 'a map view the guide links beside this climb', 'linked-spot')
-    if not placed:
-        return stored
-    # What the map doesn't name still belongs near what it does in the same sector, rather than where a sketch was guessed.
-    entities = {row['key']: row for row in db.execute("SELECT key,kind,parent_key FROM entities WHERE version_id=%s AND kind IN ('boulder','sector')", (version['id'],)).fetchall()}
-    anchors = {}
-    for key, point in placed.items():
-        entity = entities.get(key)
-        sector = key if entity and entity['kind'] == 'sector' else entity and entity['parent_key']
-        if sector:
-            anchors.setdefault(sector, []).append(point)
-    for row in db.execute("""SELECT e.key,e.parent_key,min(coalesce((f.value#>>'{positionalUncertainty,horizontalMetres}')::float8,CASE WHEN f.value#>>'{raw,basis}'='printed_coordinates' THEN 0 ELSE 1e9 END)) AS metres
-        FROM entities e LEFT JOIN facts f ON f.subject_key=e.key AND f.field='spatial_observation' AND NOT f.superseded AND NOT f.removed AND f.value#>>'{raw,basis}'<>'map_link'
-        WHERE e.version_id=%s AND e.kind='boulder' GROUP BY 1,2""", (version['id'],)).fetchall():
-        points = anchors.get(row['parent_key'])
-        if not points or row['key'] in placed or (row['metres'] is not None and row['metres'] < ROUGH_METRES):
-            continue
-        centre = sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
-        x, y = spread(*centre, int(hashlib.sha256(str(row['key']).encode()).hexdigest()[:6], 16) % 200, spacing=6.0)
-        put(row['key'], (x, y), BESIDE_EXACT_METRES, BESIDE, 'linked-beside')
     return stored

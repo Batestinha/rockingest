@@ -11,7 +11,7 @@ from . import fact_revisions, spatial
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
 AREA_NUMBER_RECIPE = 'source-scoped-area-numbered-climbs-v1'
 PUBLICATION_RECIPE = 'source-block-presentation-v4'
-PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v1'
+PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v2'
 SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v2'
 READINESS_POLICY = 'current-native-dependencies-v3'
 
@@ -128,7 +128,8 @@ def refresh_parent_projections(db,version_id,keys):
     """
     keys=sorted(set(keys))
     if not keys:return
-    rows=db.execute('''SELECT DISTINCT ON(f.subject_key) f.subject_key,parent.key AS parent_key
+    from .parent_claims import resolve
+    rows=db.execute('''SELECT DISTINCT f.subject_key,parent.key AS parent_key
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         JOIN interpretation_units i ON i.id=p.interpretation_id
         JOIN entities parent ON parent.version_id=f.version_id AND (
@@ -136,11 +137,12 @@ def refresh_parent_projections(db,version_id,keys):
                 SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=parent.key
                 AND b.source_subject_id::text=f.value->>'targetSourceSubjectId'))
             OR (f.field='parent' AND parent.key=f.value->>'subjectKey'))
-        WHERE f.version_id=%s AND f.subject_key=ANY(%s) AND f.ready
+        WHERE f.version_id=%s AND f.ready
         AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
         AND f.field IN ('parent','subject_relation') AND p.target LIKE 'entity:%%'
-        ORDER BY f.subject_key,i.ordinal,i.id,f.created_at DESC,f.id''',(version_id,keys)).fetchall()
-    parents={r['subject_key']:r['parent_key'] for r in rows}
+        ORDER BY f.subject_key,parent.key LIMIT 100001''',(version_id,)).fetchall()
+    if len(rows)>100000:raise ValueError('source_parent_claim_bound')
+    parents=resolve(rows)
     changed=[]
     for item in db.execute('SELECT key,parent_key FROM entities WHERE version_id=%s AND key=ANY(%s) ORDER BY key FOR UPDATE',
                            (version_id,keys)).fetchall():
