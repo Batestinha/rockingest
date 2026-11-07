@@ -836,3 +836,9 @@ CREATE INDEX IF NOT EXISTS facts_version_field_active ON facts(version_id,field,
 DROP INDEX IF EXISTS audit_resource_id_action_created_at_idx;
 DROP INDEX IF EXISTS audit_resource_id_action_created_at_idx1;
 INSERT INTO engine_schema(version) VALUES(39) ON CONFLICT DO NOTHING;
+
+-- The protected-fact predicate asks, for every fact of a version, whether a prepared
+-- decision request names its run. Without this index that is a scan of every request
+-- per fact, which is what held the version lock for minutes and starved the workers.
+CREATE INDEX IF NOT EXISTS decision_requests_prepared_run ON decision_requests((input->'body'->>'runId')) WHERE state='prepared';
+INSERT INTO engine_schema(version) VALUES(40) ON CONFLICT DO NOTHING;
