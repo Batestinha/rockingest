@@ -1,6 +1,7 @@
 import inspect
 import math
 import unittest
+from unittest.mock import patch
 
 from rockingest_engine import place_positions as positions, spatial
 
@@ -243,3 +244,97 @@ class RoughFitsSayHowSureTheyAre(unittest.TestCase):
         self.assertAlmostEqual(guess['scale'],.1)
         drawn=sketch._printed_guess({'boulderWidths':[.04,.05,.06]},1000,1000)
         self.assertAlmostEqual(drawn['scale'],5/50)
+
+
+class HumanPlacedAnchors(unittest.TestCase):
+    """Boulders a person placed in the owner anchor the page that draws them; the engine supplies no point of its own."""
+    GROUND = staticmethod(MapsAnchoredByTheirOwnBoulders.anchor)
+
+    class Result:
+        def __init__(self, rows): self.rows = rows
+        def fetchone(self): return self.rows[0] if self.rows else None
+        def fetchall(self): return self.rows
+
+    def db(self, markers, printed=(), calibrations=()):
+        marks = lambda key, x, y: ({'x': x - .02, 'y': y - .02}, {'x': x + .02, 'y': y + .02})
+        bound = [{'subject_key': key, 'subject_id': 'subject-' + key, 'points': list(marks(key, x, y))} for key, x, y in markers]
+        drawn = [{'id': key, 'page_id': 'p1', 'subject_key': key, 'source_label': key, 'value': {'label': key, 'geometry': {'points': list(marks(key, x, y))}}} for key, x, y in markers]
+        found = [{'subject_key': key, 'points': list(marks(key, x, y)), 'coordinates': list(coordinates)} for key, x, y, coordinates in printed]
+        result, calls = self.Result, []
+        class Db:
+            def execute(self, sql, *args):
+                calls.append(sql)
+                if 'FROM versions WHERE id=' in sql: return result([{'source_id': 'source-1'}])
+                if 'source_entity_bindings' in sql: return result(bound)
+                if "'printed_coordinates','map_link'" in sql: return result(found)
+                if 'FROM source_map_calibrations c JOIN pages p' in sql: return result(list(calibrations))
+                if "f.field='map_position'" in sql: return result(drawn)
+                raise AssertionError('unexpected query: ' + sql[:80])
+        db = Db(); db.calls = calls
+        return db
+
+    def setUp(self):
+        from rockingest_engine import human_positions
+        self.human = human_positions
+        human_positions.forget()
+        self.addCleanup(human_positions.forget)
+
+    @staticmethod
+    def placed(point, uncertainty=None):
+        return {'point': point, 'uncertainty': uncertainty, 'correctedAt': '2026-11-07T10:00:00Z'}
+
+    def test_a_boulder_a_person_placed_anchors_its_page_over_what_the_guide_prints(self):
+        db = self.db([('b1', .2, .2), ('b2', .8, .3), ('b3', .5, .9), ('b4', .1, .8)],
+                     printed=[('b1', .2, .2, (-9.5, 38.5)), ('b4', .1, .8, self.GROUND(.1, .8)[1])])
+        owner = {'subject-b1': self.placed(self.GROUND(.2, .2)[1]), 'subject-b2': self.placed(self.GROUND(.8, .3)[1], 60.0),
+                 'subject-b3': self.placed(self.GROUND(.5, .9)[1], 61.0), 'subject-elsewhere': self.placed((-9.0, 38.0))}
+        with patch.object(self.human, 'fetch', return_value=owner) as fetch:
+            anchors = positions.anchors_on_page(db, 'v1', 'p1')
+        fetch.assert_called_once_with('source-1')
+        self.assertEqual(anchors, [((.2, .2), self.GROUND(.2, .2)[1]), ((.8, .3), self.GROUND(.8, .3)[1]), ((.1, .8), self.GROUND(.1, .8)[1])])
+
+    def test_trouble_reaching_the_owner_leaves_the_printed_anchors_and_raises_nothing(self):
+        db = self.db([('b1', .2, .2)], printed=[('b1', .2, .2, (-9.5, 38.5))])
+        with self.assertLogs('rockingest_engine.human_positions', level='WARNING'), patch.object(self.human, 'fetch', side_effect=RuntimeError('owner down')):
+            self.assertEqual(positions.anchors_on_page(db, 'v1', 'p1'), [((.2, .2), (-9.5, 38.5))])
+        self.assertEqual(self.human.corrected(db, 'v1'), {})
+
+    def test_the_owner_is_asked_once_per_source_version_in_a_pass(self):
+        db = self.db([('b1', .2, .2)])
+        with patch.object(self.human, 'fetch', return_value={}) as fetch:
+            positions.anchors_on_page(db, 'v1', 'p1'); positions.anchors_on_page(db, 'v1', 'p2')
+            self.human.forget('v1'); positions.anchors_on_page(db, 'v1', 'p1')
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_the_owners_list_is_checked_before_it_is_believed(self):
+        class Response:
+            is_success, content, status_code = True, b'{}', 200
+            def __init__(self, body): self.body = body
+            def json(self): return self.body
+        good = {'sourceId': 'source-1', 'positions': [{'subjectId': 's', 'point': [-9.4, 38.7], 'uncertaintyMetres': None, 'correctedAt': 'now'}]}
+        for body in [{'sourceId': 'other', 'positions': []}, {**good, 'positions': [{'subjectId': 's', 'point': [-9.4], 'uncertaintyMetres': None}]},
+                     {**good, 'positions': [{'subjectId': 's', 'point': [-9.4, 38.7], 'uncertaintyMetres': -1}]}]:
+            with patch('httpx.Client') as client, patch.dict('os.environ', {'ROCKDB_APPROVED_DELIVERY_ORIGIN': 'http://rockdb', 'ROCKDB_APPROVED_DELIVERY_TOKEN_FILE': '/dev/null'}):
+                client.return_value.__enter__.return_value.get.return_value = Response(body)
+                with self.assertRaises(RuntimeError):
+                    self.human.fetch('source-1')
+        with patch('httpx.Client') as client, patch.dict('os.environ', {'ROCKDB_APPROVED_DELIVERY_ORIGIN': 'http://rockdb', 'ROCKDB_APPROVED_DELIVERY_TOKEN_FILE': '/dev/null'}):
+            client.return_value.__enter__.return_value.get.return_value = Response(good)
+            self.assertEqual(self.human.fetch('source-1'), {'s': {'point': (-9.4, 38.7), 'uncertainty': None, 'correctedAt': 'now'}})
+            self.assertEqual(client.return_value.__enter__.return_value.get.call_args[0][0], 'http://rockdb/v2/catalog/sources/source-1/corrected-positions')
+
+    def test_two_hand_placed_boulders_refit_a_page_its_printed_coordinates_placed_exactly(self):
+        page = {'page_id': 'p1', 'version_id': 'v1', 'width': 1000, 'height': 1000, 'geometry': None, 'number': 1, 'status': 'fitted', 'work_id': 'w', 'calibration': {'isMap': True}}
+        db = self.db([('b1', .2, .2), ('b2', .8, .3), ('b3', .5, .9)], calibrations=[page])
+        exact = {'locate': lambda x, y: (-9.9, 38.9), 'uncertainty': 10.0, 'residual': 1.0, 'method': 'printed', 'controls': 2, 'textAnchors': 0, 'level': 'exact'}
+        owner = {'subject-b1': self.placed(self.GROUND(.2, .2)[1]), 'subject-b2': self.placed(self.GROUND(.8, .3)[1], 10.0)}
+        with patch.object(positions, 'page_fit', return_value=(exact, None)), patch.object(self.human, 'fetch', return_value=owner):
+            found = {marker['subject_key']: (lon, lat, located) for marker, lon, lat, located, _ in positions.located_markers(db, {'id': 'v1'})}
+        self.assertEqual(set(found), {'b1', 'b2', 'b3'})
+        self.assertLess(metres(found['b3'][:2], self.GROUND(.5, .9)[1]), 1)
+        self.assertIn('2 of them placed by hand', found['b3'][2]['method'])
+        # One hand-placed boulder is not enough to overrule a page placed exactly by what it prints.
+        self.human.forget()
+        with patch.object(positions, 'page_fit', return_value=(exact, None)), patch.object(self.human, 'fetch', return_value={'subject-b1': owner['subject-b1']}):
+            found = {marker['subject_key']: (lon, lat) for marker, lon, lat, _, _ in positions.located_markers(db, {'id': 'v1'})}
+        self.assertEqual(found['b3'], (-9.9, 38.9))

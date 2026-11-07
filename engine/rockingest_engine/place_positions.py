@@ -14,7 +14,7 @@ import re
 import jsonschema
 from psycopg.types.json import Jsonb
 
-from . import blobs, fact_revisions, spatial
+from . import blobs, fact_revisions, human_positions, spatial
 from .db import add_unit, audit, enqueue, stable_id
 
 RECIPE = 'source-sketch-georeference-v1'
@@ -537,20 +537,26 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin, n
     return identifier
 
 
-def anchors_on_page(db, version_id, page_id):
-    """Boulders the guide gives coordinates for that the same page marks: a map's own anchors, in page fractions."""
-    rows = db.execute("""SELECT DISTINCT ON(m.subject_key) m.value#>'{geometry,points}' AS points,o.value#>'{normalized,geometry,coordinates}' AS coordinates
+def anchors_on_page(db, version_id, page_id, human=None):
+    """Boulders the guide gives coordinates for that the same page marks: a map's own anchors, in page fractions.
+
+    A boulder a person placed in the owner anchors by that point instead, whatever the guide prints for it.
+    """
+    rows = db.execute("""SELECT DISTINCT ON(m.subject_key) m.subject_key,m.value#>'{geometry,points}' AS points,o.value#>'{normalized,geometry,coordinates}' AS coordinates
         FROM facts m JOIN entities e ON e.key=m.subject_key
         JOIN facts o ON o.subject_key=m.subject_key AND o.field='spatial_observation' AND NOT o.superseded AND NOT o.removed
             AND o.value#>>'{raw,basis}' IN ('printed_coordinates','map_link') AND coalesce((o.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0)<=60 AND o.value#>>'{normalized,geometry,type}'='Point'
         WHERE m.version_id=%s AND m.page_id=%s AND m.field='map_position' AND m.subject_kind='boulder' AND NOT m.superseded AND NOT m.removed
             AND m.value->>'label'=e.source_label ORDER BY m.subject_key,o.created_at DESC""", (version_id, page_id)).fetchall()
-    anchors = []
+    anchors = {}
     for row in rows:
         points = row['points'] or []
         if points and row['coordinates']:
-            anchors.append(((sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)), tuple(row['coordinates'])))
-    return anchors
+            anchors[row['subject_key']] = ((sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)), tuple(row['coordinates']))
+    if human is None:
+        human = human_positions.anchors_on_page(db, version_id, page_id)
+    anchors.update(human)
+    return [anchors[key] for key in sorted(anchors)]
 
 
 def _similarity(anchors, width, height):
@@ -615,9 +621,14 @@ def located_markers(db, version):
     for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry,p.number FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
         WHERE c.version_id=%s ORDER BY p.number''', (version['id'],)).fetchall():
         located = page_fit(db, row)[0]
-        # A map's own anchors beat a fit that only knows which place the map is of.
-        if not located or located['uncertainty'] > ANCHORED_LIMIT_METRES:
-            located = fit_from_anchors(anchors_on_page(db, version['id'], row['page_id']), row['width'], row['height']) or located
+        # A map's own anchors beat a fit that only knows which place the map is of. Two or more boulders
+        # a person placed are controls too: they re-fit even a page its printed coordinates placed exactly.
+        human = human_positions.anchors_on_page(db, version['id'], row['page_id'])
+        if len(human) >= 2 or not located or located['uncertainty'] > ANCHORED_LIMIT_METRES:
+            anchored = fit_from_anchors(anchors_on_page(db, version['id'], row['page_id'], human=human), row['width'], row['height'])
+            if anchored and human:
+                anchored['method'] = f"{anchored['controls']} boulders located on this map, {len(human)} of them placed by hand"
+            located = anchored or located
         if not located:
             continue
         markers = db.execute('''SELECT f.*,e.source_label FROM facts f JOIN entities e ON e.key=f.subject_key

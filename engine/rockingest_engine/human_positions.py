@@ -1,0 +1,101 @@
+"""Positions people gave this source's records, read back from the owner as page anchors.
+
+A boulder the pipeline could only place by a sketch is corrected in Rockdev; the owner
+keeps the corrected point. The next fit of the page that draws it is anchored on that
+point, so the other boulders on the page land right and the pipeline stops contradicting
+the person. The engine supplies no coordinate of its own here: it only consumes what the
+owner reports a person set. The owner is reached the way deliveries are, through RockDB.
+"""
+import logging
+import math
+import os
+import time
+
+import httpx
+
+LOG = logging.getLogger(__name__)
+TIMEOUT_SECONDS = 30
+# One maintenance pass asks the owner once per source; a person's move shows up on the next pass.
+CACHE_SECONDS = 120
+# People place by eye at about ten metres; a point they say is rougher than this anchors nothing.
+ACCEPTED_METRES = 60.0
+RESPONSE_LIMIT = 8 * 1024 * 1024
+_cache = {}
+
+
+def _point(value):
+    if type(value) is not list or len(value) != 2 or not all(type(v) in (int, float) and math.isfinite(v) for v in value):
+        raise RuntimeError('corrected_positions_invalid_point')
+    if not (-180 <= value[0] <= 180 and -90 <= value[1] <= 90):
+        raise RuntimeError('corrected_positions_invalid_point')
+    return (float(value[0]), float(value[1]))
+
+
+def fetch(source_id):
+    """The owner's human-corrected points for one source, by its subject id. Raises when they cannot be had."""
+    from .delivery import token
+    origin = os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']
+    with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False) as client:
+        response = client.get(f'{origin}/v2/catalog/sources/{source_id}/corrected-positions',
+                              headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+    if not response.is_success:
+        raise RuntimeError(f'corrected_positions_unavailable:{response.status_code}')
+    if len(response.content) > RESPONSE_LIMIT:
+        raise RuntimeError('corrected_positions_response_too_large')
+    body = response.json()
+    if body.get('sourceId') != str(source_id) or type(body.get('positions')) is not list:
+        raise RuntimeError('corrected_positions_source_mismatch')
+    found = {}
+    for item in body['positions']:
+        uncertainty = item.get('uncertaintyMetres')
+        if uncertainty is not None and not (type(uncertainty) in (int, float) and math.isfinite(uncertainty) and uncertainty >= 0):
+            raise RuntimeError('corrected_positions_invalid_uncertainty')
+        found[str(item['subjectId'])] = {'point': _point(item['point']), 'uncertainty': None if uncertainty is None else float(uncertainty),
+                                         'correctedAt': item.get('correctedAt')}
+    return found
+
+
+def corrected(db, version_id):
+    """Human-corrected points for the source of this version, cached for a short while.
+
+    Trouble reaching the owner is logged and means no human anchors this pass; it never stops a fit.
+    """
+    key, now = str(version_id), time.monotonic()
+    hit = _cache.get(key)
+    if hit and hit[0] > now:
+        return hit[1]
+    found = {}
+    try:
+        row = db.execute('SELECT source_id FROM versions WHERE id=%s', (version_id,)).fetchone()
+        if row:
+            found = fetch(str(row['source_id']))
+    except Exception:
+        LOG.warning('human-corrected positions unavailable for source version %s; fitting its pages without them', key, exc_info=True)
+    _cache[key] = (now + CACHE_SECONDS, found)
+    return found
+
+
+def forget(version_id=None):
+    """Drop what was read, for the next pass or a test."""
+    if version_id is None:
+        _cache.clear()
+    else:
+        _cache.pop(str(version_id), None)
+
+
+def anchors_on_page(db, version_id, page_id, positions=None):
+    """Boulders this page marks whose owner record a person placed: {entity key: ((x, y), (lon, lat))} in page fractions."""
+    positions = corrected(db, version_id) if positions is None else positions
+    if not positions:
+        return {}
+    rows = db.execute("""SELECT DISTINCT ON(m.subject_key) m.subject_key,m.value#>'{geometry,points}' AS points,b.source_subject_id::text AS subject_id
+        FROM facts m JOIN entities e ON e.key=m.subject_key JOIN source_entity_bindings b ON b.entity_key=m.subject_key
+        WHERE m.version_id=%s AND m.page_id=%s AND m.field='map_position' AND m.subject_kind='boulder' AND NOT m.superseded AND NOT m.removed
+            AND m.value->>'label'=e.source_label ORDER BY m.subject_key,m.id""", (version_id, page_id)).fetchall()
+    anchors = {}
+    for row in rows:
+        human, points = positions.get(row['subject_id']), row['points'] or []
+        if not human or not points or (human['uncertainty'] is not None and human['uncertainty'] > ACCEPTED_METRES):
+            continue
+        anchors[row['subject_key']] = ((sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)), human['point'])
+    return anchors
