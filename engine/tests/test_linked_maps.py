@@ -83,3 +83,31 @@ class MatchingMarkers(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrintedAddresses(unittest.TestCase):
+    def test_an_address_printed_without_its_scheme_is_followed_but_an_email_is_not(self):
+        found = maps.printed_addresses('Mapas em climbyard.eu/croquis. Contacto climbyard@gmail.com, versão 1.2.3, 40.69, -8.12.')
+        self.assertEqual(found, {'https://climbyard.eu/croquis.'})
+        self.assertEqual(maps.printed_addresses('see https://x.example/a and www.other.pt'), {'https://x.example/a', 'https://www.other.pt'})
+
+
+class SectorTags(unittest.TestCase):
+    NAMES = {'barco': {'sector': {'s1': rock('s1', 'sector', 'a', 'area')}}, 'biodiversidade': {'sector': {'s2': rock('s2', 'sector', 'a', 'area')}},
+             'bloco1': {'boulder': {'b1': rock('b1', 'boulder', 's1'), 'b7': rock('b7', 'boulder', 's2')}}, 'bloco9': {'boulder': {'b9': rock('b9', 'boulder', 's1')}}}
+    MARKERS = [{'name': 'Setor Barco [S1]', 'kind': maps.marker_kind('Setor Barco [S1]'), 'point': [-8.27, 41.43]},
+               {'name': 'Setor Biodiversidade [S2]', 'kind': maps.marker_kind('Setor Biodiversidade [S2]'), 'point': [-8.27, 41.43]},
+               {'name': '[S1] Bloco 1 (Barco)', 'kind': 'place', 'point': [-8.27, 41.43]}, {'name': '[S2] Bloco 1', 'kind': 'place', 'point': [-8.27, 41.43]},
+               {'name': 'Bloco 1', 'kind': 'place', 'point': [-8.27, 41.43]}, {'name': '[S1] Bloco 9', 'kind': 'place', 'point': [-8.27, 41.43]}]
+
+    def test_a_sector_marker_names_its_sector_and_its_tag(self):
+        self.assertEqual([m['kind'] for m in self.MARKERS[:2]], ['sector', 'sector'])
+        self.assertEqual(maps.sector_scopes(self.MARKERS, self.NAMES), {'S1': 's1', 'S2': 's2'})
+
+    def test_a_tag_tells_two_blocks_of_one_number_apart_and_an_untagged_one_says_nothing(self):
+        scopes = maps.sector_scopes(self.MARKERS, self.NAMES)
+        self.assertEqual(maps.resolve(self.MARKERS[2], self.NAMES, scopes), 'b1')
+        self.assertEqual(maps.resolve(self.MARKERS[3], self.NAMES, scopes), 'b7')
+        self.assertIsNone(maps.resolve(self.MARKERS[4], self.NAMES, scopes))
+        self.assertEqual(maps.resolve(self.MARKERS[5], self.NAMES, scopes), 'b9')
+        self.assertTrue(maps.believable(self.MARKERS, self.NAMES))

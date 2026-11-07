@@ -405,15 +405,41 @@ def fit_sketch(features, width, height):
             'method': 'the guide sketch matched to ' + ', '.join(sorted({f['name'] or f['kind'] for f in usable}))}
 
 
-def rough_placement(anchor, width, height, point=None, method=''):
-    """Keep the sketch's arrangement around one known place, at a nominal scale, north up."""
+# How far off a rough sketch's scale may be, as a share of the distance from its anchor: unknown, from the
+# drawn boulders, or from a printed bar.
+SCALE_ERROR = {'nominal': 0.5, 'boulders': 0.35, 'bar': 0.05}
+
+
+def rough_placement(anchor, width, height, point=None, method='', *, scale=None, north=None, scale_error=None):
+    """Keep the sketch's arrangement around one known place.
+
+    The scale is the page's printed bar when it has one, else a guess from the size of the drawn boulders or a
+    nominal one; the direction is the page's north arrow when it has one, else north up. The result says how
+    sure it is at the anchor and how much less sure it gets away from it.
+    """
     frame = _Frame(anchor['longitude'], anchor['latitude'])
-    scale = NOMINAL_SKETCH_METRES / max(width, height)
+    metres_per_pixel = scale or NOMINAL_SKETCH_METRES / max(width, height)
+    error = SCALE_ERROR['nominal'] if scale_error is None else scale_error
     x, y = (point['x'] * width, -point['y'] * height) if point else (width / 2, -height / 2)
-    return {'transform': {'a': scale, 'b': 0.0, 'tx': -scale * x, 'ty': -scale * y, 'width': width, 'height': height,
+    # The page's y axis points down; a north arrow (dx, dy) on the page turns the frame so that it points up.
+    a, b = metres_per_pixel, 0.0
+    if north:
+        dx, dy = north['x2'] - north['x1'], -(north['y2'] - north['y1'])
+        length = math.hypot(dx * width, dy * height)
+        if length:
+            nx, ny = dx * width / length, dy * height / length
+            # Ground north of a page step (u, v) is s(u nx + v ny) and east s(u ny - v nx): the frame's a and b.
+            a, b = metres_per_pixel * ny, metres_per_pixel * nx
+    how = method or f'the place named {anchor["name"]}; scale and direction are unknown'
+    if north and scale:
+        how = method or f'the place named {anchor["name"]}, with the page\'s scale bar and north arrow'
+    elif north:
+        how = (method or f'the place named {anchor["name"]}') + '; the page\'s north arrow, scale unknown'
+    return {'transform': {'a': a, 'b': b, 'tx': -(a * x - b * y), 'ty': -(b * x + a * y), 'width': width, 'height': height,
                           'longitude': frame.longitude, 'latitude': frame.latitude},
             'uncertainty': round(float(anchor['uncertainty']), 1), 'residual': 0.0, 'level': 'rough',
-            'matched': [anchor['name']], 'method': method or f'the place named {anchor["name"]}; scale and direction are unknown'}
+            'anchorPage': {'x': x / width, 'y': -y / height}, 'scaleError': error,
+            'matched': [anchor['name']], 'method': how}
 
 
 def locator(sketch_fit):
@@ -465,24 +491,98 @@ def agreeing(features):
     return kept
 
 
-def conclude(reading, features, locality, fallback, width, height, *, printed_anchor=None):
-    """The best placement the evidence allows, or None if the map knows nothing it was told."""
+def conclude(reading, features, locality, fallback, width, height, *, printed_anchor=None, sector_anchor=None, printed=None):
+    """The best placement the evidence allows, or None if the map knows nothing it was told.
+
+    ``printed`` is what the page prints (its scale bar and north arrow), which a rough placement keeps.
+    ``sector_anchor`` is where the guide has put this page's sector, which beats any name search.
+    """
     features = agreeing(features)
     fitted = fit_sketch(features, width, height)
     if fitted and (not printed_anchor or _distance(locator(fitted)(.5, .5),
             (printed_anchor['longitude'], printed_anchor['latitude'])) <= printed_anchor['uncertainty']):
         return fitted
+    rough = dict(_printed_guess(printed or {}, width, height))
     if printed_anchor:
-        return rough_placement(printed_anchor, width, height,
-                               method='printed coordinates on this page; exact map anchor, scale and direction are unknown')
+        return rough_placement(printed_anchor, width, height, printed_anchor.get('point'),
+                               method='printed coordinates on this page; exact map anchor, scale and direction are unknown', **rough)
+    if sector_anchor:
+        return rough_placement(sector_anchor, width, height, sector_anchor.get('point'),
+                               method=f'the sector {sector_anchor["name"]}, which the guide locates', **rough)
     for feature in features:
         if feature['kind'] in ('point', 'sector') and feature['lines']:
             lon, lat = feature['lines'][0][0][:2]
             # One landmark fixes where the sketch is, but not its scale or direction.
             return rough_placement({'name': feature['name'], 'longitude': lon, 'latitude': lat, 'uncertainty': 1000.0},
-                                   width, height, feature['points'][0])
+                                   width, height, feature['points'][0], **rough)
     anchor = locality or fallback
-    return rough_placement(anchor, width, height) if anchor else None
+    return rough_placement(anchor, width, height, **rough) if anchor else None
+
+
+def _printed_guess(printed, width, height):
+    """The scale and direction a page prints, or a scale guessed from its drawn boulders."""
+    out = {}
+    bar, metres = printed.get('scaleBar'), printed.get('scaleBarMetres')
+    if bar and metres:
+        length = math.hypot((bar['x2'] - bar['x1']) * width, (bar['y2'] - bar['y1']) * height)
+        if length:
+            out['scale'], out['scale_error'] = metres / length, SCALE_ERROR['bar']
+    if 'scale' not in out and printed.get('boulderWidths'):
+        widths = sorted(printed['boulderWidths'])
+        median = widths[len(widths) // 2] * width
+        if median > 0:
+            out['scale'], out['scale_error'] = DRAWN_BOULDER_METRES / median, SCALE_ERROR['boulders']
+    if printed.get('north'):
+        out['north'] = printed['north']
+    return out
+
+
+DRAWN_BOULDER_METRES = 5.0
+
+
+def page_prints(db, page_id, calibration=None):
+    """What a page's own reading found printed on it, and how wide its boulders are drawn."""
+    if calibration is None:
+        rows = db.execute('SELECT calibration FROM source_map_calibrations WHERE page_id=%s', (page_id,)).fetchall()
+        calibration = rows[0]['calibration'] if rows else None
+    printed = {key: (calibration or {}).get(key) for key in ('scaleBar', 'scaleBarMetres', 'north')}
+    widths = []
+    for mark in db.execute("""SELECT value#>'{geometry,points}' AS points FROM facts WHERE page_id=%s AND field='map_position'
+        AND subject_kind='boulder' AND NOT superseded AND NOT removed""", (page_id,)).fetchall():
+        points = (mark.get('points') if hasattr(mark, 'get') else None) or []
+        if len(points) >= 2 and all(isinstance(p, dict) and 'x' in p for p in points):
+            widths.append(max(p['x'] for p in points) - min(p['x'] for p in points))
+    if len(widths) >= 3:
+        printed['boulderWidths'] = widths
+    return printed
+
+
+def page_sector_anchor(db, version_id, page_id):
+    """Where the guide has located the sector this page draws, and where that sector is marked on the page.
+
+    A map the guide links to, a printed access coordinate or another page can have placed the sector;
+    that is far closer than the village the sketch's names search for.
+    """
+    rows = db.execute("""SELECT DISTINCT e.key,e.name,o.value#>'{normalized,geometry,coordinates}' AS point,
+            coalesce((o.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0) AS metres
+        FROM facts m JOIN entities b ON b.key=m.subject_key JOIN entities e ON e.key=b.parent_key AND e.kind='sector'
+        JOIN facts o ON o.subject_key=e.key AND o.field='spatial_observation' AND NOT o.superseded AND NOT o.removed AND o.ready
+            AND o.value#>>'{normalized,geometry,type}'='Point' AND o.value->>'role' IN ('subject_position','area_reference','entrance')
+            AND o.value#>>'{raw,basis}' IN ('printed_coordinates','map_link')
+        WHERE m.version_id=%s AND m.page_id=%s AND m.field='map_position' AND m.subject_kind='boulder' AND NOT m.superseded AND NOT m.removed
+        ORDER BY metres LIMIT 1""", (version_id, page_id)).fetchone()
+    if not rows or rows['metres'] > TRUSTED_UNCERTAINTY_METRES:
+        return None
+    mark = db.execute("""SELECT value#>'{geometry,points}' AS points FROM facts WHERE page_id=%s AND subject_key=%s AND field='map_position'
+        AND NOT superseded AND NOT removed LIMIT 1""", (page_id, rows['key'])).fetchone()
+    point = None
+    if mark and mark['points']:
+        point = {'x': sum(p['x'] for p in mark['points']) / len(mark['points']), 'y': sum(p['y'] for p in mark['points']) / len(mark['points'])}
+    return {'name': rows['name'], 'longitude': rows['point'][0], 'latitude': rows['point'][1],
+            'uncertainty': round(max(float(rows['metres']), 15.0) + SECTOR_SKETCH_REACH_METRES, 1), 'point': point}
+
+
+SECTOR_SKETCH_REACH_METRES = 150.0
 
 
 def source_prose(db, version_id, page_id):
@@ -534,11 +634,14 @@ def refit_from_siblings(db, version):
     siblings = sibling_positions(db, version['id']) if rows else {}
     for row in rows:
         printed = page_coordinate_anchor(db, version['id'], row['page_id'])
-        if printed:
-            if row['calibration'].get('printedCoordinateAnchor') == printed:
+        sector = None if printed else page_sector_anchor(db, version['id'], row['page_id'])
+        if printed or sector:
+            anchor = printed or sector
+            if row['calibration'].get('printedCoordinateAnchor') == anchor:
                 continue
-            sketch = conclude({}, [], None, None, row['width'] or 1000, row['height'] or 1000, printed_anchor=printed)
-            calibration = {**row['calibration'], 'sketchFit': sketch, 'printedCoordinateAnchor': printed,
+            sketch = conclude({}, [], None, None, row['width'] or 1000, row['height'] or 1000, printed_anchor=printed,
+                              sector_anchor=sector, printed=page_prints(db, row['page_id'], row['calibration']))
+            calibration = {**row['calibration'], 'sketchFit': sketch, 'printedCoordinateAnchor': anchor,
                            'beforePrintedCoordinates': row['calibration'].get('beforePrintedCoordinates') or row['calibration']['sketchFit']}
             db.execute('UPDATE source_map_calibrations SET calibration=%s,detail=%s WHERE page_id=%s',
                        (Jsonb(calibration), Jsonb({'method': sketch['method'], 'residualMetres': sketch['residual']}), row['page_id']))
@@ -565,6 +668,8 @@ def perform(unit, settings):
         siblings = sibling_positions(db, unit['version_id'])
         guide_rows = _guide_positions(db, unit['version_id'])
         printed = page_coordinate_anchor(db, unit['version_id'], page['id'])
+        sector = page_sector_anchor(db, unit['version_id'], page['id'])
+        prints = page_prints(db, page['id'])
         names = db.execute("""SELECT s.display_name,p.area_name FROM versions v JOIN sources s ON s.id=v.source_id
             LEFT JOIN source_guide_parts p ON p.source_id=s.id WHERE v.id=%s""", (unit['version_id'],)).fetchone()
     images = [gridded(page['image_blob'])] if page['image_blob'] else None
@@ -573,7 +678,7 @@ def perform(unit, settings):
     reading = result['output']
     jsonschema.validate(reading, SCHEMA)
     try:
-        locality = printed or guide_anchor(guide_rows, [names['area_name'], *reading['places']]) or first_place(reading['places'])
+        locality = printed or sector or guide_anchor(guide_rows, [names['area_name'], *reading['places']]) or first_place(reading['places'])
         fallback = None if locality else fallback_place(siblings, names['display_name'], names['area_name'])
         features = _features(reading, locality or fallback, siblings)
         anchor = locality or fallback
@@ -595,7 +700,8 @@ def perform(unit, settings):
                     feature['lines'] = road_nearby(feature['name'], together[0][0], together[0][1])
     except OSError as error:
         raise LookupUnavailable(str(error)) from error
-    sketch = conclude(reading, features, locality, fallback, page['width'] or 1000, page['height'] or 1000, printed_anchor=printed)
+    sketch = conclude(reading, features, locality, fallback, page['width'] or 1000, page['height'] or 1000, printed_anchor=printed,
+                      sector_anchor=sector, printed=prints)
     calibration = {'isMap': reading['isMap'], 'controls': [], 'scaleBar': None, 'scaleBarMetres': None, 'north': None,
                    'notes': reading['notes'], 'places': reading['places'], 'readingVersion': READING_VERSION, 'landmarksRead': [_stored(f) for f in features]}
     if sketch:

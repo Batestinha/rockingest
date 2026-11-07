@@ -25,26 +25,38 @@ _NUMBER = {'type': 'number', 'minimum': 0, 'maximum': 1}
 _SEGMENT = {'type': ['object', 'null'], 'additionalProperties': False, 'required': ['x1', 'y1', 'x2', 'y2'],
             'properties': {key: _NUMBER for key in ('x1', 'y1', 'x2', 'y2')}}
 SCHEMA = {'type': 'object', 'additionalProperties': False,
-          'required': ['isMap', 'controls', 'scaleBar', 'scaleBarMetres', 'north', 'notes'],
+          'required': ['isMap', 'controls', 'scaleBar', 'scaleBarMetres', 'north', 'continuesFacingPage', 'distanceLabels', 'notes'],
           'properties': {
               'isMap': {'type': 'boolean'},
               'controls': {'type': 'array', 'maxItems': 32, 'items': {
-                  'type': 'object', 'additionalProperties': False, 'required': ['coordinateText', 'x', 'y'],
+                  'type': 'object', 'additionalProperties': False, 'required': ['coordinateText', 'x', 'y', 'beside'],
                   'properties': {'coordinateText': {'type': 'string', 'minLength': 3, 'maxLength': 200},
-                                 'x': _NUMBER, 'y': _NUMBER}}},
+                                 'x': _NUMBER, 'y': _NUMBER, 'beside': {'type': ['string', 'null'], 'maxLength': 120}}}},
               'scaleBar': _SEGMENT,
               'scaleBarMetres': {'type': ['number', 'null'], 'exclusiveMinimum': 0},
               'north': _SEGMENT,
+              'continuesFacingPage': {'type': 'boolean'},
+              'distanceLabels': {'type': 'array', 'maxItems': 16, 'items': {
+                  'type': 'object', 'additionalProperties': False, 'required': ['text', 'target', 'metres', 'x', 'y'],
+                  'properties': {'text': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'target': {'type': 'string', 'minLength': 1, 'maxLength': 120},
+                                 'metres': {'type': 'number', 'exclusiveMinimum': 0}, 'x': _NUMBER, 'y': _NUMBER}}},
               'notes': {'type': 'string', 'maxLength': 2000}}}
-CALIBRATION_VERSION = 'v2'
+CALIBRATION_VERSION = 'v3'
 PROMPT = '''This image is one page of a climbing guidebook. Report what it prints for placing it on a real map.
 All positions are fractions of the image size: x from the left edge, y from the top edge.
 Magenta grid lines were added to this copy, labelled with their fraction every 0.1 and drawn every 0.05. They are not
 part of the page. Read each position against the nearest grid lines, to three decimal places.
-controls: every printed geographic coordinate pair, copied exactly, with the position of the coordinate text.
+controls: every printed geographic coordinate pair, copied exactly, with the position of the coordinate text, including
+pairs printed beside a boulder's or a place's name. beside: that name, exactly as printed, or null when none is printed
+with the pair.
 scaleBar: the two ends of the printed scale bar. scaleBarMetres: the length it states, in metres.
 north: the direction of the north arrow, from its tail (x1,y1) to its head (x2,y2).
-Use null for anything not printed. Never estimate a scale or direction that the page does not show.
+continuesFacingPage: true only when this page is one half of a drawing that continues on the facing page, so that the
+drawing runs off the page's inner edge and its scale bar and north arrow are on the other half.
+distanceLabels: each printed label that states how far something is from a point on the drawing, such as "< Éden (350m)"
+or "P1 (550m) >" or "Purgatório 80m": text as printed, target = the place it names, metres = the distance it states,
+and the position of the label.
+Use null or an empty list for anything not printed. Never estimate a scale or direction that the page does not show.
 isMap: true only if the page shows a map or aerial sketch with positions marked on it.
 Return only the required structured result.'''
 
@@ -83,21 +95,101 @@ def spread(longitude, latitude, index, spacing=30.0):
             latitude + radius * math.sin(angle) / 110540)
 
 
-def fit(calibration, width, height, page=None):
-    """Return a page-to-lon/lat function and its measured error, or (None, reason)."""
+def sketch_located(found):
+    """What a stored sketch fit gives: where the page is, and how sure that is at each point of it."""
+    from .sketch_inference import locator
+    located = {'locate': locator(found), 'residual': found['residual'], 'method': found['method'],
+               'controls': len(found['matched']), 'textAnchors': 0, 'uncertainty': found['uncertainty'], 'level': found.get('level', 'fitted')}
+    if found.get('anchorPage') and found.get('scaleError'):
+        anchor = found['anchorPage']
+        located['anchorPage'], located['scaleError'] = anchor, found['scaleError']
+    return located
+
+
+def uncertainty_at(located, x, y):
+    """How far off a point of the page may be: a rough sketch grows less sure away from its anchor."""
+    anchor, error = located.get('anchorPage'), located.get('scaleError') or 0.0
+    if not anchor or not error:
+        return located['uncertainty']
+    here, there = located['locate'](x, y), located['locate'](anchor['x'], anchor['y'])
+    return round(located['uncertainty'] + error * _metres(here, there), 1)
+
+
+def borrowed(calibration, width, height, facing):
+    """A page that is half of a drawing takes the scale bar and north arrow printed on the other half."""
+    if not facing or not calibration.get('continuesFacingPage'):
+        return calibration
+    other, other_width, other_height = facing['calibration'], facing['width'] or width, facing['height'] or height
+    taken = dict(calibration)
+    bar, metres = other.get('scaleBar'), other.get('scaleBarMetres')
+    if not (taken.get('scaleBar') and taken.get('scaleBarMetres')) and bar and metres:
+        # The same bar, as it would be drawn on this page: pages of one scan share their pixel size.
+        ratio = (width / other_width + height / other_height) / 2
+        taken['scaleBar'] = {'x1': 0.0, 'y1': 0.0, 'x2': (bar['x2'] - bar['x1']) * ratio, 'y2': (bar['y2'] - bar['y1']) * ratio}
+        taken['scaleBarMetres'] = metres
+    if not taken.get('north') and other.get('north'):
+        taken['north'] = other['north']
+    if taken is not calibration:
+        taken['borrowedFrom'] = str(facing.get('page_id') or '')
+    return taken
+
+
+def _distance_scale(point, ground, labels, north, width, height):
+    """The scale at which the printed distances from a known point come out right, given the page's north.
+
+    One coordinate and one north arrow leave only the scale unknown; a label such as "Éden (350m)" at a
+    point of the drawing, with Éden's position known, measures it. Returns metres per pixel, or None.
+    """
+    if not labels:
+        return None
+    latitude = ground[1]
+    east = lambda lon: (lon - ground[0]) * 111320 * math.cos(math.radians(latitude))
+    up = lambda lat: (lat - latitude) * 110540
+    nx, ny = north
+    ex, ey = -ny, nx
+    def error(scale):
+        total = 0.0
+        for label in labels:
+            dx, dy = (label['x'] * width - point[0]), (label['y'] * height - point[1])
+            e, n = (dx * ex + dy * ey) * scale, (dx * nx + dy * ny) * scale
+            te, tn = east(label['ground'][0]), up(label['ground'][1])
+            # The label sits at the drawing's edge and the place lies beyond it, not back towards the coordinate,
+            # which rules out the scale at which the label would sit on the coordinate itself.
+            if e * (te - e) + n * (tn - n) <= 0 or math.hypot(e, n) < 10:
+                total += (4 * label['metres']) ** 2
+            total += (math.hypot(te - e, tn - n) - label['metres']) ** 2
+        return math.sqrt(total / len(labels))
+    scales = [0.01 * 1.05 ** step for step in range(130)]  # 1 cm to 5 m per pixel.
+    best = min(scales, key=error)
+    for _ in range(40):
+        finer = [best * 0.99, best, best * 1.01]
+        best = min(finer, key=error)
+    return best if error(best) <= 0.2 * max(label['metres'] for label in labels) else None
+
+
+def fit(calibration, width, height, page=None, *, facing=None, targets=None):
+    """Return a page-to-lon/lat function and its measured error, or (None, reason).
+
+    Printed coordinates with a scale bar and north arrow, this page's own or its facing page's, place
+    the page exactly. A sketch fit stored by inference is the fallback for a page without them.
+    """
+    located, reason = fit_printed(borrowed(calibration, width, height, facing), width, height, page, targets=targets)
+    if located:
+        return located, None
     if calibration.get('sketchFit'):
-        from .sketch_inference import locator
-        found = calibration['sketchFit']
-        return {'locate': locator(found), 'residual': found['residual'], 'method': found['method'],
-                'controls': len(found['matched']), 'textAnchors': 0, 'uncertainty': found['uncertainty']}, None
+        return sketch_located(calibration['sketchFit']), None
     if calibration.get('unplacedReason'):
         return None, calibration['unplacedReason']
+    return None, reason
+
+
+def fit_printed(calibration, width, height, page=None, *, targets=None):
     if not calibration.get('isMap'):
         return None, 'not_a_map'
     from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
     controls = []
     anchors = 0
-    for control in calibration['controls']:
+    for control in calibration.get('controls') or []:
         parsed = parse_printed_coordinates(' '.join(control['coordinateText'].split()), datum='WGS84')
         if parsed['status'] == 'coordinate_candidate':
             position = anchored(control, page) if page else None
@@ -110,23 +202,37 @@ def fit(calibration, width, height, page=None):
     longitude = sum(c[1][0] for c in controls) / len(controls)
     to_metres = lambda lon, lat: ((lon - longitude) * 111320 * math.cos(math.radians(latitude)), (lat - latitude) * 110540)
     to_degrees = lambda east, north: (longitude + east / (111320 * math.cos(math.radians(latitude))), latitude + north / 110540)
-    targets = [to_metres(*c[1]) for c in controls]
+    targets_m = [to_metres(*c[1]) for c in controls]
     points = [c[0] for c in controls]
     bar, arrow, metres = calibration.get('scaleBar'), calibration.get('north'), calibration.get('scaleBarMetres')
     length = lambda s: math.hypot((s['x2'] - s['x1']) * width, (s['y2'] - s['y1']) * height)
     scale = None
-    if bar and arrow and metres and length(bar) > 0 and length(arrow) > 0:
+    if arrow and length(arrow) > 0 and not (bar and metres and length(bar) > 0) and len(controls) == 1:
+        # No bar, but the page says how far the drawing's edges are from places the guide has located.
+        nx, ny = (arrow['x2'] - arrow['x1']) * width / length(arrow), (arrow['y2'] - arrow['y1']) * height / length(arrow)
+        labels = [{**label, 'ground': (targets or {}).get(_plain(label['target']))} for label in calibration.get('distanceLabels') or []]
+        measured = _distance_scale(points[0], controls[0][1], [label for label in labels if label['ground']], (nx, ny), width, height)
+        if measured:
+            scale = measured
+            ex, ey = -ny, nx
+            linear = lambda x, y: ((x * ex + y * ey) * scale, (x * nx + y * ny) * scale)
+            method = 'north arrow and printed distances, placed by a printed coordinate'
+    if scale:
+        pass
+    elif bar and arrow and metres and length(bar) > 0 and length(arrow) > 0:
         scale = metres / length(bar)
         nx, ny = (arrow['x2'] - arrow['x1']) * width / length(arrow), (arrow['y2'] - arrow['y1']) * height / length(arrow)
         ex, ey = -ny, nx  # Clockwise from north on a page whose y axis points down.
         linear = lambda x, y: ((x * ex + y * ey) * scale, (x * nx + y * ny) * scale)
         method = 'scale bar and north arrow, placed by printed coordinates'
+        if calibration.get('borrowedFrom'):
+            method = 'the facing page\'s scale bar and north arrow, placed by printed coordinates'
     elif len(controls) >= 2:
         # Without a bar and arrow, two or more coordinates fix scale and rotation.
         cx, cy = sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
-        tx, ty = sum(t[0] for t in targets) / len(targets), sum(t[1] for t in targets) / len(targets)
+        tx, ty = sum(t[0] for t in targets_m) / len(targets_m), sum(t[1] for t in targets_m) / len(targets_m)
         a = b = d = 0.0
-        for (x, y), (e, n) in zip(points, targets):
+        for (x, y), (e, n) in zip(points, targets_m):
             u, v = x - cx, -(y - cy)
             a += u * (e - tx) + v * (n - ty)
             b += u * (n - ty) - v * (e - tx)
@@ -139,9 +245,9 @@ def fit(calibration, width, height, page=None):
     else:
         return None, 'needs_scale_bar_and_north_arrow_or_two_coordinates'
     mapped = [linear(*p) for p in points]
-    east = sum(t[0] - m[0] for t, m in zip(targets, mapped)) / len(points)
-    north = sum(t[1] - m[1] for t, m in zip(targets, mapped)) / len(points)
-    residual = max(math.hypot(t[0] - m[0] - east, t[1] - m[1] - north) for t, m in zip(targets, mapped))
+    east = sum(t[0] - m[0] for t, m in zip(targets_m, mapped)) / len(points)
+    north = sum(t[1] - m[1] for t, m in zip(targets_m, mapped)) / len(points)
+    residual = max(math.hypot(t[0] - m[0] - east, t[1] - m[1] - north) for t, m in zip(targets_m, mapped))
     if residual > INCONSISTENT_METRES:
         # Guides are rarely perfectly to scale. Their coordinates alone still beat knowing only which place a map is of.
         anchors = [((p[0] / width, p[1] / height), coordinates) for p, (_, coordinates) in zip(points, controls)]
@@ -153,11 +259,58 @@ def fit(calibration, width, height, page=None):
         e, n = linear(x * width, y * height)
         return to_degrees(e + east, n + north)
     return {'locate': locate, 'residual': residual, 'method': method, 'controls': len(controls), 'textAnchors': anchors,
-            'uncertainty': round(max(residual, MINIMUM_UNCERTAINTY_METRES), 1)}, None
+            'uncertainty': round(max(residual, MINIMUM_UNCERTAINTY_METRES), 1), 'level': 'exact'}, None
 
 
-def observation(subject_id, kind, parent_id, longitude, latitude, uncertainty, method, *, extent=None):
+def _plain(text):
+    import unicodedata
+    plain = unicodedata.normalize('NFD', text or '')
+    return ''.join(char for char in plain if char.isalnum()).lower()
+
+
+def facing_page(db, page):
+    """The other half of a drawing: the neighbouring page whose calibration prints a scale bar or north arrow."""
+    for neighbour in db.execute('''SELECT c.calibration,p.id AS page_id,p.width,p.height,p.number FROM pages p JOIN source_map_calibrations c ON c.page_id=p.id
+        WHERE p.version_id=%s AND p.number IN (%s,%s) ORDER BY abs(p.number-%s),p.number''',
+                                (page['version_id'], page['number'] - 1, page['number'] + 1, page['number'])).fetchall():
+        calibration = neighbour['calibration'] or {}
+        if calibration.get('scaleBar') or calibration.get('north'):
+            return neighbour
+    return None
+
+
+def known_targets(db, version_id):
+    """Places the guide has located, by plain name, for reading printed distances to them."""
+    from .sketch_inference import _guide_positions, shared_names
+    rows = _guide_positions(db, version_id)
+    shared = shared_names(rows)
+    found = {}
+    for row in rows:
+        name = _plain(row['subject_name'])
+        if name and _plain(row['subject_name']) not in shared:
+            found.setdefault(name, row['geometry']['coordinates'])
+    for row in db.execute("""SELECT e.source_label,f.value#>'{normalized,geometry,coordinates}' AS point FROM facts f JOIN entities e ON e.key=f.subject_key
+        WHERE f.version_id=%s AND f.field='spatial_observation' AND NOT f.superseded AND NOT f.removed AND e.kind='place' AND e.source_label<>''
+        AND f.value#>>'{normalized,geometry,type}'='Point' AND coalesce((f.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0)<=60""", (version_id,)).fetchall():
+        found.setdefault(_plain(row['source_label']), row['point'])  # Parkings by their printed label, P1.
+    return found
+
+
+def page_fit(db, row):
+    """The fit of a calibrated page row, with its facing page and the guide's known places to hand."""
+    if row['status'] != 'fitted' and not row['calibration'].get('controls'):
+        return None, 'unusable'
+    page = {'version_id': row['version_id'], 'number': row['number'], 'geometry': row.get('geometry')}
+    return fit(row['calibration'], row['width'], row['height'], row, facing=facing_page(db, page), targets=known_targets(db, row['version_id']))
+
+
+SKETCH_ONLY = 'sketch_arrangement_only'
+
+
+def observation(subject_id, kind, parent_id, longitude, latitude, uncertainty, method, *, extent=None, level='fitted'):
     geometry = {'type': 'Point', 'coordinates': [round(longitude, 7), round(latitude, 7)]}
+    warnings = ['approximate_position_from_sketch', 'wgs84_datum_assumed'] + ([SKETCH_ONLY] if level == 'rough' else [])
+    how = ('Sketch arrangement around ' if level == 'rough' else 'Approximate, calculated from ') + method
     return {'schemaVersion': 1, 'contract': 'source.spatial-observation.v1',
             'subject': {'sourceSubjectId': subject_id, 'kind': kind, 'parentSourceSubjectId': parent_id},
             'role': 'subject_position',
@@ -165,11 +318,10 @@ def observation(subject_id, kind, parent_id, longitude, latitude, uncertainty, m
                     'uncertaintyText': None, 'extentText': None, 'relativeLocation': 'Calculated from the source sketch map.',
                     'crs': 'EPSG:4326', 'datum': 'WGS84', 'axisOrder': 'longitude_latitude'},
             'normalized': {'crs': 'EPSG:4326', 'geometry': geometry}, 'sourcePrecision': None,
-            'positionalUncertainty': {'horizontalMetres': uncertainty, 'confidenceLevel': None,
-                                      'method': 'Approximate, calculated from ' + method},
+            'positionalUncertainty': {'horizontalMetres': uncertainty, 'confidenceLevel': None, 'method': how},
             'extent': extent,
             'normalization': {'recipeVersion': RECIPE, 'software': 'rockingest', 'softwareVersion': '1',
-                              'operation': method, 'grids': [], 'warnings': ['approximate_position_from_sketch', 'wgs84_datum_assumed']},
+                              'operation': method, 'grids': [], 'warnings': warnings},
             'unknownReasons': {'crs': None, 'datum': None, 'axisOrder': None,
                                'sourcePrecision': 'A sketch map states no measurement precision.',
                                'positionalUncertainty': None, 'normalization': None,
@@ -255,7 +407,12 @@ def commit(db, unit, result):
         from .access_reading import commit as commit_access
         return commit_access(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
-    located, reason = fit(result['calibration'], page['width'], page['height'], page)
+    current = db.execute('SELECT * FROM source_map_calibrations WHERE page_id=%s', (page['id'],)).fetchone()
+    if result['calibration'].get('sketchFit') is not None or 'landmarksRead' in result['calibration']:
+        # A sketch reading places the page; what the page prints was read before and stays with it.
+        printed = {key: (current['calibration'] or {}).get(key) for key in PRINTED_KEYS} if current else {}
+        result['calibration'] = {**result['calibration'], **{key: value for key, value in printed.items() if value}}
+    located, reason = fit(result['calibration'], page['width'], page['height'], page, facing=facing_page(db, page), targets=known_targets(db, unit['version_id']))
     if unit['input'].get('stage') == REREAD_STAGE and not reread_is_better(db, page, located):
         receipt = {'calibrated': False, 'reason': 'not better than what the page has', 'provider': result['provider']}
         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
@@ -266,9 +423,57 @@ def commit(db, unit, result):
         (page['id'], unit['version_id'], unit['id'], Jsonb(result['calibration']), 'fitted' if located else 'unusable',
          Jsonb({'reason': reason} if reason else {'method': located['method'], 'residualMetres': round(located['residual'], 1),
                                                   'controls': located['controls'], 'textAnchors': located['textAnchors']})))
-    receipt = {'calibrated': bool(located), 'reason': reason, 'provider': result['provider']}
+    version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
+    beside = printed_beside(db, version, page, result['calibration'])
+    receipt = {'calibrated': bool(located), 'reason': reason, 'provider': result['provider'], 'printedBeside': len(beside)}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
     return receipt
+
+
+PRINTED_KEYS = ('controls', 'scaleBar', 'scaleBarMetres', 'north', 'continuesFacingPage', 'distanceLabels')
+BESIDE_NOTE = 'Coordinates the guide prints beside this name.'
+
+
+def printed_beside(db, version, page, calibration):
+    """A coordinate pair printed with a boulder's name is that boulder's own position.
+
+    The text layer misses most of them, so the page reading carries the name. It names the boulder
+    drawn on this page with that name or label, or the one boulder of the source so named.
+    """
+    from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
+    from . import spatial
+    stored = []
+    for control in calibration.get('controls') or []:
+        name = control.get('beside')
+        if not name:
+            continue
+        parsed = parse_printed_coordinates(' '.join(control['coordinateText'].split()), datum='WGS84')
+        if parsed['status'] != 'coordinate_candidate':
+            continue
+        found = db.execute("""SELECT e.key,e.kind FROM entities e WHERE e.version_id=%(version)s AND e.kind='boulder'
+            AND EXISTS(SELECT 1 FROM facts n WHERE n.subject_key=e.key AND NOT n.superseded AND NOT n.removed
+                AND ((n.field='name' AND jsonb_typeof(n.value)='string' AND regexp_replace(lower(n.value#>>'{}'),'[^a-z0-9]','','g')=%(plain)s)
+                  OR (n.field='source_label' AND n.page_id=%(page)s AND lower(n.value#>>'{}')=lower(%(name)s))))
+            ORDER BY EXISTS(SELECT 1 FROM facts m WHERE m.subject_key=e.key AND m.page_id=%(page)s AND m.field='map_position' AND NOT m.superseded AND NOT m.removed) DESC""",
+            {'version': version['id'], 'plain': _plain(name), 'page': page['id'], 'name': name}).fetchall()
+        on_page = [row for row in found if db.execute("SELECT 1 FROM facts WHERE subject_key=%s AND page_id=%s AND field='map_position' AND NOT superseded AND NOT removed LIMIT 1", (row['key'], page['id'])).fetchone()]
+        target = on_page[0]['key'] if len(on_page) == 1 else (found[0]['key'] if len(found) == 1 else None)
+        if not target or not db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (target,)).fetchone():
+            continue
+        if db.execute("""SELECT 1 FROM facts WHERE subject_key=%s AND field='spatial_observation' AND value#>>'{raw,basis}'='printed_coordinates'
+            AND value->>'role'='subject_position' AND NOT superseded AND NOT removed LIMIT 1""", (target,)).fetchone():
+            continue
+        raw = {'basis': 'printed_coordinates', 'role': 'subject_position', 'coordinateText': control['coordinateText'], 'sourceCrs': None, 'sourceDatum': None,
+               'sourceAxisOrder': None, 'geometryText': None, 'precisionText': None, 'uncertaintyText': None, 'extentText': None, 'relativeLocation': None}
+        subject = _subject(db, target)
+        value = spatial.observation(raw, str(subject['source_subject_id']), 'boulder', str(subject['parent_subject_id']) if subject['parent_subject_id'] else None)
+        if not (value.get('normalized') or {}).get('geometry'):
+            continue
+        citation = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed ORDER BY page_id=%s DESC,field='name' DESC LIMIT 1""",
+                              (version['id'], target, page['id'])).fetchone()
+        if citation:
+            stored.append(_store(db, version, target, value, str(version['source_id']), citation, None, 'printed-beside:' + str(page['id']), note=BESIDE_NOTE))
+    return stored
 
 
 def reread_is_better(db, page, located):
@@ -278,7 +483,7 @@ def reread_is_better(db, page, located):
     current = db.execute('SELECT * FROM source_map_calibrations WHERE page_id=%s', (page['id'],)).fetchone()
     if not current or current['status'] != 'fitted':
         return True
-    existing, _ = fit(current['calibration'], page['width'], page['height'], page)
+    existing, _ = fit(current['calibration'], page['width'], page['height'], page, facing=facing_page(db, page), targets=known_targets(db, page['version_id']))
     return not existing or located['uncertainty'] < existing['uncertainty']
 
 
@@ -304,7 +509,7 @@ def _approved(db, version_id, subject_key):
         AND d.decision='approved' LIMIT 1''', (version_id, subject_key)).fetchone())
 
 
-def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
+def _store(db, version, entity, value, source, citation_fact, unit_id, origin, note='Approximate position calculated from the source sketch map.'):
     subject = _subject(db, entity)
     value['subject'].update(sourceSubjectId=str(subject['source_subject_id']), kind=subject['kind'],
                             parentSourceSubjectId=str(subject['parent_subject_id']) if subject['parent_subject_id'] else None)
@@ -316,9 +521,8 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin):
     if not found:
         db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
             fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,'spatial_observation',%s,%s,%s,%s,false,%s,true,%s)''',
-            (identifier, version['id'], citation_fact['page_id'], unit_id, entity, subject['kind'], citation_fact['subject_name'], Jsonb(value),
-             Jsonb(citation_fact['citation']), stable_id(identifier, 'draft').replace('-', '') * 2, citation_fact['evidence_sha256'],
-             'Approximate position calculated from the source sketch map.', RECIPE))
+            (identifier, version['id'], citation_fact['page_id'], unit_id or citation_fact['unit_id'], entity, subject['kind'], citation_fact['subject_name'], Jsonb(value),
+             Jsonb(citation_fact['citation']), stable_id(identifier, 'draft').replace('-', '') * 2, citation_fact['evidence_sha256'], note, RECIPE))
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
         fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id), visibility='MEMBERS')
     elif found['value'] != value or found['removed'] or found['subject_kind'] != subject['kind']:
@@ -408,9 +612,9 @@ def fit_from_anchors(anchors, width, height, metres_per_pixel=None):
 
 def located_markers(db, version):
     """Each boulder marker on a fitted map page, with where the fit puts it."""
-    for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
+    for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry,p.number FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
         WHERE c.version_id=%s ORDER BY p.number''', (version['id'],)).fetchall():
-        located = fit(row['calibration'], row['width'], row['height'], row)[0] if row['status'] == 'fitted' else None
+        located = page_fit(db, row)[0]
         # A map's own anchors beat a fit that only knows which place the map is of.
         if not located or located['uncertainty'] > ANCHORED_LIMIT_METRES:
             located = fit_from_anchors(anchors_on_page(db, version['id'], row['page_id']), row['width'], row['height']) or located
@@ -425,15 +629,16 @@ def located_markers(db, version):
             points = (marker['value'].get('geometry') or {}).get('points') or []
             if not points:
                 continue
-            lon, lat = located['locate'](sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points))
-            yield marker, lon, lat, located, row
+            x, y = sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)
+            lon, lat = located['locate'](x, y)
+            yield marker, lon, lat, {**located, 'uncertainty': uncertainty_at(located, x, y)}, row
 
 
 def located_sectors(db, version):
     """Each sector marked on a sketch placed by inference."""
-    for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
+    for row in db.execute('''SELECT c.*,p.width,p.height,p.geometry,p.number FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
         WHERE c.version_id=%s AND c.status='fitted' AND c.calibration ? 'sketchFit' ''', (version['id'],)).fetchall():
-        located, _ = fit(row['calibration'], row['width'], row['height'], row)
+        located, _ = page_fit(db, row)
         if not located:
             continue
         for marker in db.execute('''SELECT * FROM facts WHERE version_id=%s AND page_id=%s AND field='map_position'
@@ -472,11 +677,11 @@ def derive(db, version, preferred=()):
     for sector, marker, lon, lat, located, row in best_marks(located_sectors(db, version)):
         placed[sector] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], sector):
-            chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method']), marker, row['work_id'], 'landmark-sector')
+            chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted')), marker, row['work_id'], 'landmark-sector')
     for subject_key, marker, lon, lat, located, row in best_marks(located_markers(db, version)):
         placed[subject_key] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], subject_key):
-            value = observation('', '', None, lon, lat, located['uncertainty'], located['method'])
+            value = observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted'))
             chosen[subject_key] = (value, marker, row['work_id'], 'boulder:' + str(row['page_id']))
     # A container sits at the middle of its located children, and a sector covers them.
     for level in ('sector', 'area'):
@@ -492,8 +697,13 @@ def derive(db, version, preferred=()):
             placed[parent] = (lon, lat, first[2], first[3], first[4])
             if not _approved(db, version['id'], parent):
                 continue
-            extent = _hull([(i[0], i[1]) for i in items]) if level == 'sector' else None
-            value = observation('', '', None, lon, lat, first[2]['uncertainty'], first[2]['method'], extent=extent)
+            # A container's place comes from children placed exactly, when any are; rough ones only when nothing else is.
+            exact = [i for i in items if i[2].get('level', 'fitted') != 'rough'] or items
+            lon, lat = sum(i[0] for i in exact) / len(exact), sum(i[1] for i in exact) / len(exact)
+            first = exact[0]
+            placed[parent] = (lon, lat, first[2], first[3], first[4])
+            extent = _hull([(i[0], i[1]) for i in exact]) if level == 'sector' else None
+            value = observation('', '', None, lon, lat, max(i[2]['uncertainty'] for i in exact), first[2]['method'], extent=extent, level=first[2].get('level', 'fitted'))
             citation = db.execute('''SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
                 ORDER BY field='name' DESC LIMIT 1''', (version['id'], parent)).fetchone() or first[3]
             chosen[parent] = (value, citation, first[4]['work_id'], level)
@@ -780,11 +990,20 @@ def schedule(db):
             logging.getLogger(__name__).exception('positions pass failed for source version %s', version['id'])
 
 
+def calibration_pages(db, version_id):
+    """Map pages to read for what they print: every page once, and again with this reading for any page
+    an earlier reading did not place exactly by its printed coordinates."""
+    return db.execute('''SELECT DISTINCT f.page_id FROM facts f LEFT JOIN source_map_calibrations c ON c.page_id=f.page_id
+        WHERE f.version_id=%s AND f.field='map_position' AND f.subject_kind='boulder' AND NOT f.superseded AND NOT f.removed
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration'
+            AND u.input->>'pageId'=f.page_id::text AND u.input_key=%s||':'||f.page_id::text)
+        AND NOT (c.status='fitted' AND NOT c.calibration ? 'sketchFit' AND jsonb_array_length(coalesce(c.calibration->'controls','[]'::jsonb))>=1
+                 AND coalesce((c.detail->>'residualMetres')::float8,0)<=%s)''',
+        (version_id, CALIBRATION_VERSION, INCONSISTENT_METRES)).fetchall()
+
+
 def _schedule_version(db, version, paused):
-    pages = db.execute('''SELECT DISTINCT f.page_id FROM facts f WHERE f.version_id=%s AND f.field='map_position' AND f.subject_kind='boulder'
-        AND NOT f.superseded AND NOT f.removed AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='map_calibration'
-        AND u.input->>'pageId'=f.page_id::text AND u.input_key=%s||':'||f.page_id::text)''',
-        (version['id'], CALIBRATION_VERSION)).fetchall()
+    pages = calibration_pages(db, version['id'])
     for page in [] if paused else pages:
         unit = add_unit(db, version['id'], 'map_calibration', CALIBRATION_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id'])})
         workflow = f'map-calibration:{unit}:0'

@@ -24,7 +24,32 @@ def unsupported(fact):
     return any(text in operation for text in OPERATIONS)
 
 
+SECTOR_REASON = 'A place the guide files boulders under is a sector.'
+
+
+def places_holding_boulders(db, version):
+    """A reading can call a sector a place (a picnic park, a hillside) while filing the guide's boulders under it.
+
+    What has boulders of the guide filed under it is a sector of the guide, whatever the page looks like,
+    unless it is itself a boulder with climbs. Its kind is corrected the way label readings correct kinds.
+    """
+    from .label_nature import _become
+    changed = []
+    for entity in db.execute("""SELECT e.*,o.id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        JOIN source_subject_identities o ON o.id=b.source_subject_id
+        WHERE e.version_id=%s AND e.kind='place'
+        AND EXISTS(SELECT 1 FROM entities child WHERE child.parent_key=e.key AND child.kind='boulder')
+        AND NOT EXISTS(SELECT 1 FROM entities climb WHERE climb.parent_key=e.key AND climb.kind IN ('problem','route','pitch'))""",
+        (version['id'],)).fetchall():
+        changed += _become(db, entity, 'sector', SECTOR_REASON)
+    if changed:
+        from .label_nature import _deliver_changes
+        _deliver_changes(db, version, changed)
+    return changed
+
+
 def repair(db, version):
+    places_holding_boulders(db, version)
     rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,o.origin_key
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         JOIN source_observation_identities o ON o.id=r.observation_id

@@ -21,6 +21,10 @@ AGENT = 'Rockingest/1 (reads maps its guides link to)'
 MAP_ID = re.compile(r'[?&]mid=([\w-]{20,})')
 SPOT = re.compile(r'google\.[a-z.]+/maps/@(-?\d+\.\d+),(-?\d+\.\d+)')
 PRINTED_ADDRESS = re.compile(r'https?://[^\s<>)\]"\']+')
+# A guide prints an address without its scheme ("climbyard.eu/croquis"); an e-mail address is not one.
+BARE_ADDRESS = re.compile(r'(?<![\w@/.])((?:[a-z0-9-]+\.)+(?:eu|com|pt|org|net|es|fr|de|io|info|site|app|me)(?:/[^\s<>)\]"\']*)?)(?![\w@])', re.I)
+# A map tags its markers with the sector they belong to: "Setor Barco [S1]", "[S1] Bloco 3".
+TAG = re.compile(r'\[\s*([A-Za-z]{1,3}\d{1,3})\s*\]')
 MOST_BYTES, MOST_SCRIPTS = 3_000_000, 24
 KML = '{http://www.opengis.net/kml/2.2}'
 MINIMUM_MATCHES, MINIMUM_SHARE = 3, 0.3
@@ -39,13 +43,14 @@ def climb_name(name):
     """A marker's name without the grade and start type a map adds to it."""
     text = re.split(r'\bAKA\b', name or '', flags=re.I)[0]
     text = re.sub(r'\([^)]*\)|\[[^\]]*\]', ' ', text)
+    text = re.sub(r'^\s*(setor|sector)\s+', ' ', text, flags=re.I)
     text = re.sub(r'^\s*\d+\s*[-–.]\s*', ' ', text)
     text = re.sub(r'\b(CS|SS|SD)\b|\bV(\d+\+?|B|\?)(?=\W|$)|\b\d[abc]\+?(?=\W|$)', ' ', text)
     return spelled(text)
 
 
 def marker_kind(name):
-    if re.search(r'\((setor|sector)\)', name or '', re.I):
+    if re.search(r'\((setor|sector)\)|^\s*(?:\[[^\]]*\]\s*)?(setor|sector)\b', name or '', re.I):
         return 'sector'
     if re.search(r'\((parking|estacionamento|parque)\)|^\s*(parking|estacionamento|parque de estacionamento)\b', name or '', re.I):
         return 'parking'
@@ -126,6 +131,14 @@ def document_links(path):
     return links
 
 
+def printed_addresses(text):
+    """Web addresses a page prints, with or without their scheme."""
+    found = set(PRINTED_ADDRESS.findall(text or ''))
+    plain = PRINTED_ADDRESS.sub(' ', text or '')
+    found |= {'https://' + address for address in BARE_ADDRESS.findall(plain)}
+    return found
+
+
 def perform(unit, settings):
     from . import blobs
     from .db import connect
@@ -136,7 +149,7 @@ def perform(unit, settings):
     links = document_links(blobs.path(version['original_blob'])) if version and version['original_blob'] else []
     addresses = {link['url'] for link in links if link['url'].startswith('http')}
     for page in pages:
-        addresses |= set(PRINTED_ADDRESS.findall(page['text'] or ''))
+        addresses |= printed_addresses(page['text'])
     ids = set()
     for address in sorted(addresses):
         ids |= map_ids_behind(address.rstrip('.,;'))
@@ -184,16 +197,36 @@ def _one(found):
     return next(iter(found.values())) if found and len(found) == 1 else None
 
 
-def resolve(marker, names):
-    """The sector or boulder a marker gives a position for. A name two things share says nothing."""
+def sector_scopes(markers, names):
+    """What each tag on the map stands for: the sector its own marker resolves to."""
+    scopes = {}
+    for marker in markers:
+        tag = TAG.search(marker['name'] or '')
+        if tag and marker['kind'] == 'sector':
+            sector = _one(names.get(climb_name(marker['name']), {}).get('sector'))
+            if sector:
+                scopes[tag[1].upper()] = sector['key']
+    return scopes
+
+
+def resolve(marker, names, scopes=None):
+    """The sector or boulder a marker gives a position for. A name two things share says nothing,
+    unless the map tags the marker with a sector and only one of them is in that sector."""
     found = names.get(climb_name(marker['name']), {})
     if marker['kind'] == 'sector':
         sector = _one(found.get('sector'))
         return sector['key'] if sector else None
-    boulder = _one(found.get('boulder'))
+    tag = TAG.search(marker['name'] or '')
+    scope = scopes.get(tag[1].upper()) if tag and scopes else None
+    def within(kind):
+        candidates = found.get(kind) or {}
+        if scope and len(candidates) > 1:
+            candidates = {key: row for key, row in candidates.items() if row['parent_key'] == scope}
+        return _one(candidates)
+    boulder = within('boulder')
     if boulder:
         return boulder['key']
-    climb = _one(found.get('problem') or found.get('route'))
+    climb = within('problem') or within('route')
     if climb and climb['parent_kind'] == 'boulder':
         return climb['parent_key']
     sector = _one(found.get('sector'))
@@ -203,7 +236,8 @@ def resolve(marker, names):
 def believable(markers, names):
     """Whether this map is about this source: a list of maps can include others from the same author."""
     places = [marker for marker in markers if marker['kind'] != 'parking']
-    matched = sum(1 for marker in places if resolve(marker, names))
+    scopes = sector_scopes(markers, names)
+    matched = sum(1 for marker in places if resolve(marker, names, scopes))
     return matched >= MINIMUM_MATCHES and matched / max(1, len(places)) >= MINIMUM_SHARE
 
 
@@ -257,9 +291,9 @@ def apply(db, version):
     for found in receipt.get('maps') or []:
         if not believable(found['markers'], names):
             continue
-        marks = {}
+        marks, scopes = {}, sector_scopes(found['markers'], names)
         for marker in found['markers']:
-            key = marker['kind'] != 'parking' and resolve(marker, names)
+            key = marker['kind'] != 'parking' and resolve(marker, names, scopes)
             if key:
                 marks.setdefault(key, []).append(marker['point'])
         for key, points in marks.items():

@@ -182,3 +182,64 @@ class ReadingAMapAgain(unittest.TestCase):
         located, reason = positions.fit(calibration, 1000, 1000)
         self.assertIsNone(located)
         self.assertIn('disagree', reason)
+
+
+class FacingPagesAndPrintedDistances(unittest.TestCase):
+    """A sketch spread over two pages, and a page that prints how far places are instead of a scale bar."""
+    LEFT={'page_id':'left','width':WIDTH,'height':HEIGHT,'calibration':{**PAGE,'controls':[]}}
+    RIGHT={'isMap':True,'notes':'','controls':[PAGE['controls'][1]],'scaleBar':None,'scaleBarMetres':None,'north':None,
+           'continuesFacingPage':True,'distanceLabels':[]}
+
+    def test_the_right_page_of_a_spread_takes_the_left_pages_bar_and_arrow(self):
+        self.assertEqual(positions.fit(self.RIGHT,WIDTH,HEIGHT)[1],'needs_scale_bar_and_north_arrow_or_two_coordinates')
+        located,reason=positions.fit(self.RIGHT,WIDTH,HEIGHT,facing=self.LEFT)
+        self.assertIsNone(reason)
+        self.assertIn('facing page',located['method'])
+        ten=located['locate'](742/WIDTH,752/HEIGHT),located['locate'](665/WIDTH,752/HEIGHT)
+        self.assertAlmostEqual(metres(*ten),10,delta=.3)
+        self.assertEqual(located['level'],'exact')
+
+    def test_a_page_that_does_not_say_it_continues_borrows_nothing(self):
+        alone={**self.RIGHT,'continuesFacingPage':False}
+        self.assertIsNotNone(positions.fit(alone,WIDTH,HEIGHT,facing=self.LEFT)[1])
+
+    def test_printed_distances_to_known_places_fix_the_scale(self):
+        # One coordinate at the page centre, north up, "< Éden (350m)" printed 200 px west of it, and Éden
+        # 550 m west of the coordinate: the drawing is at 1 m per pixel.
+        lon,lat=-9.39,38.78
+        eden=(lon-550/(111320*math.cos(math.radians(lat))),lat)
+        page={'isMap':True,'notes':'','controls':[{'coordinateText':'38°46\'48.0"N 9°23\'24.0"W','x':.5,'y':.5,'beside':None}],
+              'scaleBar':None,'scaleBarMetres':None,'north':{'x1':.1,'y1':.2,'x2':.1,'y2':.1},'continuesFacingPage':False,
+              'distanceLabels':[{'text':'< Éden (350m)','target':'Éden','metres':350,'x':.5-200/1000,'y':.5}]}
+        located,reason=positions.fit(page,1000,1000,targets={'eden':eden})
+        self.assertIsNone(reason)
+        self.assertIn('printed distances',located['method'])
+        self.assertAlmostEqual(metres(located['locate'](.5,.5),located['locate'](.6,.5)),100,delta=5)
+        self.assertIsNotNone(positions.fit(page,1000,1000,targets={})[1])
+
+
+class RoughFitsSayHowSureTheyAre(unittest.TestCase):
+    def test_a_rough_fit_grows_less_sure_away_from_its_anchor(self):
+        from rockingest_engine import sketch_inference as sketch
+        found=sketch.rough_placement({'name':'Sector','longitude':-9.4,'latitude':38.7,'uncertainty':100.0},1000,1000,{'x':.5,'y':.5},scale=1.0)
+        located=positions.sketch_located(found)
+        self.assertEqual(positions.uncertainty_at(located,.5,.5),100.0)
+        self.assertAlmostEqual(positions.uncertainty_at(located,.9,.5),100+0.5*400,delta=2)
+        value=positions.observation('','',None,-9.4,38.7,100.0,found['method'],level=found['level'])
+        self.assertIn(positions.SKETCH_ONLY,value['normalization']['warnings'])
+        self.assertTrue(value['positionalUncertainty']['method'].startswith('Sketch arrangement'))
+        self.assertNotIn(positions.SKETCH_ONLY,positions.observation('','',None,-9.4,38.7,10.0,'bar')['normalization']['warnings'])
+
+    def test_a_rough_fit_keeps_the_pages_north_arrow_and_scale_bar(self):
+        from rockingest_engine import sketch_inference as sketch
+        anchor={'name':'Sector','longitude':-9.4,'latitude':38.7,'uncertainty':100.0}
+        # The arrow points left: moving right on the page heads south.
+        found=sketch.rough_placement(anchor,1000,1000,{'x':.5,'y':.5},scale=2.0,north={'x1':.2,'y1':.1,'x2':.1,'y2':.1},scale_error=0.05)
+        here,right=sketch.locator(found)(.5,.5),sketch.locator(found)(.6,.5)
+        self.assertLess(right[1],here[1])
+        self.assertAlmostEqual(metres(here,right),200,delta=2)
+        self.assertEqual(found['scaleError'],0.05)
+        guess=sketch._printed_guess({'scaleBar':{'x1':.1,'y1':.9,'x2':.2,'y2':.9},'scaleBarMetres':10,'north':None},1000,1000)
+        self.assertAlmostEqual(guess['scale'],.1)
+        drawn=sketch._printed_guess({'boulderWidths':[.04,.05,.06]},1000,1000)
+        self.assertAlmostEqual(drawn['scale'],5/50)

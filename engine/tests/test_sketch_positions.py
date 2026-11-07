@@ -1,0 +1,148 @@
+"""Sketch positions: what a page prints, its facing page, the guide's own anchors, and headings."""
+import unittest
+from unittest.mock import patch
+
+import test_engine as fixtures
+from psycopg.types.json import Jsonb
+from rockingest_engine import fact_revisions, place_positions, sketch_inference, source_integrity
+from rockingest_engine.db import add_unit, connect, uid
+from rockingest_engine.interpretation_publish import sector_headings
+
+
+class SketchPositionTests(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.PersistenceTests.setUp
+    source = fixtures.PersistenceTests.source
+    ready_fact = fixtures.PersistenceTests.ready_fact
+
+    def entity(self, db, base, source, key, kind, parent=None, name=None):
+        db.execute("INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation) VALUES(%s,%s,%s,%s,%s,%s,'[]',%s)",
+                   (key, base['version_id'], kind, name or key, key, parent, Jsonb(base['citation'])))
+        return fact_revisions.bind_subject(db, source['id'], {'key': key})
+
+    def fact(self, db, base, source, key, kind, field, value, page_id=None):
+        identifier = uid()
+        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,'',true,%s)''',
+            (identifier, base['version_id'], page_id or base['page_id'], base['unit_id'], key, kind, key, field, Jsonb(value), Jsonb(base['citation']),
+             identifier.replace('-', '') * 2, base['evidence_sha256'], base['recipe']))
+        subject = str(fact_revisions.bind_subject(db, source['id'], {'key': key}))
+        fact = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+        fact_revisions.materialize(db, fact, subject_id=subject, observation=str(fact_revisions.observation_id(db, source['id'], subject, identifier)))
+        return identifier
+
+    def page(self, db, base, number, calibration=None, status='fitted'):
+        unit = add_unit(db, base['version_id'], 'page', uid(), {})
+        page_id = uid()
+        db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,width,height) VALUES(%s,%s,%s,%s,%s,'','blob',%s,840,1190)''',
+                   (page_id, base['version_id'], unit, number, f'Page {number}', page_id))
+        if calibration is not None:
+            db.execute('INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail) VALUES(%s,%s,%s,%s,%s,%s)',
+                       (page_id, base['version_id'], unit, Jsonb(calibration), status, Jsonb({})))
+        return page_id
+
+    def box(self, x, y):
+        return {'kind': 'map_marker', 'type': 'topo_feature', 'label': '', 'meaning': '', 'featureId': uid(), 'featureKeys': [],
+                'geometry': {'type': 'box', 'points': [{'x': x - .02, 'y': y - .02}, {'x': x + .02, 'y': y + .02}]}}
+
+    def located(self, lon, lat, metres, basis='map_link', role='subject_position'):
+        return {'role': role, 'raw': {'basis': basis}, 'normalized': {'geometry': {'type': 'Point', 'coordinates': [lon, lat]}},
+                'positionalUncertainty': {'horizontalMetres': metres}}
+
+    def test_a_place_the_guide_files_boulders_under_is_a_sector(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'an-area', 'area')
+            self.entity(db, base, source, 'picnic', 'place', 'an-area', name='Biodiversidade')
+            self.entity(db, base, source, 'viewpoint', 'place', 'an-area')
+            self.entity(db, base, source, 'bloco-1', 'boulder', 'picnic')
+            self.fact(db, base, source, 'picnic', 'place', 'name', 'Biodiversidade')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            delivered = []
+            # Delivery of a kind change is the label readings' path, covered by their tests.
+            with patch('rockingest_engine.label_nature._deliver_changes', side_effect=lambda db, version, changed: delivered.extend(changed)):
+                changed = source_integrity.places_holding_boulders(db, version)
+            self.assertEqual(delivered, changed)
+            kinds = {row['key']: row['kind'] for row in db.execute("SELECT key,kind FROM entities WHERE key IN ('picnic','viewpoint')").fetchall()}
+            self.assertEqual(kinds, {'picnic': 'sector', 'viewpoint': 'place'})
+            self.assertEqual(len(changed), 1)
+            self.assertEqual(db.execute("SELECT subject_kind FROM facts WHERE subject_key='picnic' AND field='name'").fetchone()['subject_kind'], 'sector')
+            self.assertEqual(source_integrity.places_holding_boulders(db, version), [])
+            db.rollback()
+
+    def test_a_chapter_heading_stands_over_the_sectors_it_names(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            for key, name in (('h', 'ÉDEN, CANAL & ARCA'), ('e', 'Éden'), ('c', 'Canal'), ('a', 'Arca'), ('p', 'Países Baixos')):
+                self.entity(db, base, source, key, 'sector', name=name)
+            self.assertEqual(sector_headings(db, base['version_id']), {'h': {'e', 'c', 'a'}})
+            db.rollback()
+
+    def test_a_coordinate_printed_beside_a_boulders_name_is_that_boulders_own(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'a-sector', 'sector')
+            self.entity(db, base, source, 'punho', 'boulder', 'a-sector', name='Boulder C')
+            self.entity(db, base, source, 'other', 'boulder', 'a-sector', name='Boulder B')
+            self.fact(db, base, source, 'punho', 'boulder', 'name', 'Punho de Lucifer')
+            self.fact(db, base, source, 'punho', 'boulder', 'map_position', self.box(.5, .8))
+            self.fact(db, base, source, 'other', 'boulder', 'map_position', self.box(.5, .7))
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (base['page_id'],)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            calibration = {'isMap': True, 'controls': [{'coordinateText': '38°46\'44.1"N 9°23\'27.9"W', 'x': .55, 'y': .9, 'beside': 'Punho de Lúcifer'},
+                                                       {'coordinateText': '38°46\'40.0"N 9°23\'20.0"W', 'x': .1, 'y': .1, 'beside': None}]}
+            stored = place_positions.printed_beside(db, version, page, calibration)
+            self.assertEqual(len(stored), 1)
+            fact = db.execute('SELECT * FROM facts WHERE id=%s', (stored[0],)).fetchone()
+            self.assertEqual((fact['subject_key'], fact['field'], fact['value']['raw']['basis'], fact['value']['role']),
+                             ('punho', 'spatial_observation', 'printed_coordinates', 'subject_position'))
+            self.assertAlmostEqual(fact['value']['normalized']['geometry']['coordinates'][1], 38.778917, places=5)
+            self.assertEqual(fact['verification_note'], place_positions.BESIDE_NOTE)
+            self.assertEqual(place_positions.printed_beside(db, version, page, calibration), [])
+            db.rollback()
+
+    def test_pages_placed_exactly_by_what_they_print_are_not_read_again(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            exact = self.page(db, base, 2, {'isMap': True, 'controls': [{'coordinateText': 'x', 'x': .1, 'y': .1}]})
+            db.execute("UPDATE source_map_calibrations SET detail=%s WHERE page_id=%s", (Jsonb({'residualMetres': 12.0}), exact))
+            rough = self.page(db, base, 3, {'isMap': True, 'controls': [], 'sketchFit': {'level': 'rough'}})
+            unusable = self.page(db, base, 4, {'isMap': True, 'controls': []}, status='unusable')
+            unread = self.page(db, base, 5)
+            self.entity(db, base, source, 'rock', 'boulder')
+            for number, page_id in ((2, exact), (3, rough), (4, unusable), (5, unread)):
+                self.fact(db, base, source, 'rock', 'boulder', 'map_position', self.box(.5, .5), page_id=page_id)
+            due = {str(row['page_id']) for row in place_positions.calibration_pages(db, base['version_id'])}
+            self.assertEqual(due, {rough, unusable, unread})
+            db.rollback()
+
+    def test_a_sector_the_guide_has_located_anchors_its_sketch_pages(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'a-sector', 'sector', name='Kings of Fighter')
+            self.entity(db, base, source, 'rock', 'boulder', 'a-sector')
+            self.fact(db, base, source, 'rock', 'boulder', 'map_position', self.box(.5, .5))
+            self.fact(db, base, source, 'a-sector', 'sector', 'map_position', self.box(.2, .3))
+            self.assertIsNone(sketch_inference.page_sector_anchor(db, base['version_id'], base['page_id']))
+            self.fact(db, base, source, 'a-sector', 'sector', 'spatial_observation', self.located(-8.12, 40.69, 15.0))
+            anchor = sketch_inference.page_sector_anchor(db, base['version_id'], base['page_id'])
+            self.assertEqual((anchor['name'], anchor['longitude'], anchor['latitude']), ('Kings of Fighter', -8.12, 40.69))
+            self.assertAlmostEqual(anchor['point']['x'], .2)
+            self.assertEqual(anchor['uncertainty'], 15.0 + sketch_inference.SECTOR_SKETCH_REACH_METRES)
+            # A sector only roughly placed cannot anchor anything.
+            db.execute("UPDATE facts SET value=%s WHERE subject_key='a-sector' AND field='spatial_observation'", (Jsonb(self.located(-8.12, 40.69, 1000.0)),))
+            self.assertIsNone(sketch_inference.page_sector_anchor(db, base['version_id'], base['page_id']))
+            db.rollback()
+
+    def test_the_facing_page_is_the_neighbour_that_prints_a_bar_or_arrow(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            left = self.page(db, base, 10, {'isMap': True, 'controls': [], 'scaleBar': {'x1': .1, 'y1': .2, 'x2': .2, 'y2': .2}, 'scaleBarMetres': 10,
+                                            'north': {'x1': .1, 'y1': .15, 'x2': .1, 'y2': .1}})
+            right = self.page(db, base, 11, {'isMap': True, 'controls': [], 'continuesFacingPage': True})
+            after = self.page(db, base, 12, {'isMap': True, 'controls': []})
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (right,)).fetchone()
+            self.assertEqual(str(place_positions.facing_page(db, page)['page_id']), left)
+            self.assertIsNone(place_positions.facing_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (after,)).fetchone()))
+            db.rollback()

@@ -170,7 +170,8 @@ def independent(db, row, packet, current, keys):
         (row['version_id'],row['id'])).fetchall()
     if len(parents)>100000:raise ValueError('source_parent_claim_bound')
     from .parent_claims import resolve
-    by_key=resolve(parents)
+    from .interpretation_publish import sector_headings
+    by_key=resolve(parents,sector_headings(db,row['version_id']))
     for key,view in views.items():
         result[key]={**view,'parent_key':by_key.get(key)}
     return result

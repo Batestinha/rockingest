@@ -116,6 +116,14 @@ def owns_identity_projection(db,row,key,local_definition):
     return not owner or str(owner['id'])==str(row['id']) or (row['ordinal'],str(row['id']))<(owner['ordinal'],str(owner['id']))
 
 
+def sector_headings(db,version_id):
+    """Chapter headings that only join other sectors' names, with the sectors they stand over."""
+    from .parent_claims import heading_parts
+    names={row['key']:row['name'] for row in db.execute(
+        "SELECT key,name FROM entities WHERE version_id=%s AND kind='sector' AND name IS NOT NULL",(version_id,)).fetchall()}
+    return heading_parts(names)
+
+
 def refresh_parent_projections(db,version_id,keys):
     """Build hierarchy from asserted, currently verified relationship facts.
 
@@ -142,7 +150,7 @@ def refresh_parent_projections(db,version_id,keys):
         AND f.field IN ('parent','subject_relation') AND p.target LIKE 'entity:%%'
         ORDER BY f.subject_key,parent.key LIMIT 100001''',(version_id,)).fetchall()
     if len(rows)>100000:raise ValueError('source_parent_claim_bound')
-    parents=resolve(rows)
+    parents=resolve(rows,sector_headings(db,version_id))
     changed=[]
     for item in db.execute('SELECT key,parent_key FROM entities WHERE version_id=%s AND key=ANY(%s) ORDER BY key FOR UPDATE',
                            (version_id,keys)).fetchall():
