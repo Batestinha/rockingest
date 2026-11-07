@@ -135,6 +135,37 @@ class SketchPositionTests(unittest.TestCase):
             self.assertIsNone(sketch_inference.page_sector_anchor(db, base['version_id'], base['page_id']))
             db.rollback()
 
+    def test_a_position_the_sketch_cannot_vouch_for_is_withdrawn_and_its_container_follows(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'an-area', 'area')
+            self.entity(db, base, source, 'a-sector', 'sector', 'an-area')
+            self.entity(db, base, source, 'rock', 'boulder', 'a-sector')
+            self.entity(db, base, source, 'other', 'boulder', 'a-sector')
+            calculated = lambda lon, lat, metres: {**self.located(lon, lat, metres, basis='source_geometry'),
+                                                   'normalization': {'recipeVersion': place_positions.RECIPE, 'warnings': []}}
+            rough = self.fact(db, base, source, 'rock', 'boulder', 'spatial_observation', calculated(-8.12, 40.69, 1000.0))
+            fine = self.fact(db, base, source, 'other', 'boulder', 'spatial_observation', calculated(-8.121, 40.691, 60.0))
+            sector = self.fact(db, base, source, 'a-sector', 'sector', 'spatial_observation', calculated(-8.1205, 40.6905, 60.0))
+            area = self.fact(db, base, source, 'an-area', 'area', 'spatial_observation', calculated(-8.1205, 40.6905, 60.0))
+            db.execute('UPDATE facts SET recipe=%s WHERE id=ANY(%s::uuid[])', (place_positions.RECIPE, [rough, fine, sector, area]))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            # The rough boulder goes; the sector and area still stand on the other boulder.
+            self.assertEqual(place_positions.retract_unplaceable(db, version), [rough])
+            gone = db.execute('SELECT removed,verification_note FROM facts WHERE id=%s', (rough,)).fetchone()
+            self.assertEqual((gone['removed'], gone['verification_note']), (True, place_positions.UNPLACEABLE))
+            self.assertEqual([f['removed'] for f in db.execute('SELECT removed FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id', ([fine, sector, area],)).fetchall()], [False, False, False])
+            # Once the last placed boulder is withdrawn, the calculated container positions go with it.
+            db.execute('UPDATE facts SET removed=true WHERE id=%s', (fine,))
+            self.assertEqual(sorted(place_positions.retract_unplaceable(db, version)), sorted([sector, area]))
+            notes = {f['id']: f['verification_note'] for f in db.execute('SELECT id,verification_note FROM facts WHERE id=ANY(%s::uuid[])', ([sector, area],)).fetchall()}
+            self.assertEqual(set(notes.values()), {place_positions.STALE_CONTAINER})
+            # The withdrawals are immutable successor revisions, ready for delivery with the other replacements.
+            self.assertTrue(all(db.execute("SELECT 1 FROM source_fact_revisions WHERE fact_id=%s AND payload->>'operation'='retract'", (f,)).fetchone()
+                                for f in (rough, sector, area)))
+            self.assertEqual(place_positions.retract_unplaceable(db, version), [])
+            db.rollback()
+
     def test_the_facing_page_is_the_neighbour_that_prints_a_bar_or_arrow(self):
         source, base = self.ready_fact()
         with connect() as db:

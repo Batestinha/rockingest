@@ -294,7 +294,7 @@ class UnplacedSubjects(unittest.TestCase):
 
 class OnePositionPerSubject(unittest.TestCase):
     def test_a_subject_drawn_twice_is_stored_once_at_the_middle(self):
-        located = {'uncertainty': 1000.0, 'method': 'test'}
+        located = {'uncertainty': 100.0, 'method': 'test'}
         marks = [({'id': 'b', 'subject_key': 'boulder'}, 1.0, 2.0, located, {'page_id': 'p', 'work_id': 'w'}),
                  ({'id': 'a', 'subject_key': 'boulder'}, 3.0, 4.0, located, {'page_id': 'p', 'work_id': 'w'})]
         stored = []
@@ -308,6 +308,24 @@ class OnePositionPerSubject(unittest.TestCase):
              patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value['normalized']['geometry']['coordinates']))):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
         self.assertEqual(stored, [('boulder', [2.0, 3.0])])
+
+    def test_a_mark_the_sketch_cannot_vouch_for_is_not_stored(self):
+        # A rough fit anchored on a village says which place, not where in it: no point is delivered for it.
+        rough = {'uncertainty': positions.PLACEABLE_METRES + 1, 'method': 'test', 'level': 'rough'}
+        fine = {'uncertainty': positions.PLACEABLE_METRES, 'method': 'test'}
+        marks = [({'id': 'a', 'subject_key': 'far'}, 1.0, 2.0, rough, {'page_id': 'p', 'work_id': 'w'}),
+                 ({'id': 'b', 'subject_key': 'near'}, 3.0, 4.0, fine, {'page_id': 'p', 'work_id': 'w'})]
+        stored = []
+        class Result:
+            def fetchone(self): return None
+            def fetchall(self): return []
+        class Db:
+            def execute(self, *a, **k): return Result()
+        with patch.object(positions, 'located_sectors', return_value=[]), patch.object(positions, 'located_markers', return_value=marks), \
+             patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
+             patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value['normalized']['geometry']['coordinates']))):
+            positions.derive(Db(), {'id': 'v', 'source_id': 's'})
+        self.assertEqual(stored, [('near', [3.0, 4.0])])
 
     def test_a_sector_marked_on_two_pages_uses_the_more_exact_page_and_keeps_it(self):
         rough, exact = {'uncertainty': 1000.0, 'method': 'rough'}, {'uncertainty': 80.0, 'method': 'exact'}

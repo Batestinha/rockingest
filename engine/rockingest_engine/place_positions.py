@@ -20,6 +20,9 @@ from .db import add_unit, audit, enqueue, stable_id
 RECIPE = 'source-sketch-georeference-v1'
 MINIMUM_UNCERTAINTY_METRES = 10.0
 INCONSISTENT_METRES = 50.0
+# A sketch position less sure than this says which place a boulder is in, not where in it: no point is delivered for
+# it, and one delivered earlier is withdrawn. The owner then lists the boulder unplaced instead of drawing it somewhere.
+PLACEABLE_METRES = 500.0
 BATCH = 400
 _NUMBER = {'type': 'number', 'minimum': 0, 'maximum': 1}
 _SEGMENT = {'type': ['object', 'null'], 'additionalProperties': False, 'required': ['x1', 'y1', 'x2', 'y2'],
@@ -326,23 +329,6 @@ def observation(subject_id, kind, parent_id, longitude, latitude, uncertainty, m
                                'sourcePrecision': 'A sketch map states no measurement precision.',
                                'positionalUncertainty': None, 'normalization': None,
                                'extent': None if extent else 'A point does not establish an area.'}}
-
-
-def _hull(points):
-    points = sorted(set(points))
-    if len(points) < 3:
-        return None
-    def half(items):
-        out = []
-        for p in items:
-            while len(out) >= 2 and (out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0]) <= 0:
-                out.pop()
-            out.append(p)
-        return out[:-1]
-    ring = half(points) + half(points[::-1])
-    if len(ring) < 3:
-        return None
-    return {'type': 'Polygon', 'coordinates': [[[round(x, 7), round(y, 7)] for x, y in ring + ring[:1]]]}
 
 
 def gridded(blob):
@@ -686,10 +672,14 @@ def derive(db, version, preferred=()):
     chosen = {}
     placed = {}
     for sector, marker, lon, lat, located, row in best_marks(located_sectors(db, version)):
+        if located['uncertainty'] > PLACEABLE_METRES:
+            continue
         placed[sector] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], sector):
             chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted')), marker, row['work_id'], 'landmark-sector')
     for subject_key, marker, lon, lat, located, row in best_marks(located_markers(db, version)):
+        if located['uncertainty'] > PLACEABLE_METRES:
+            continue
         placed[subject_key] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], subject_key):
             value = observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted'))
@@ -713,8 +703,8 @@ def derive(db, version, preferred=()):
             lon, lat = sum(i[0] for i in exact) / len(exact), sum(i[1] for i in exact) / len(exact)
             first = exact[0]
             placed[parent] = (lon, lat, first[2], first[3], first[4])
-            extent = _hull([(i[0], i[1]) for i in exact]) if level == 'sector' else None
-            value = observation('', '', None, lon, lat, max(i[2]['uncertainty'] for i in exact), first[2]['method'], extent=extent, level=first[2].get('level', 'fitted'))
+            # The owner draws a container's outline from its boulders itself; a hull delivered as evidence would outlive them.
+            value = observation('', '', None, lon, lat, max(i[2]['uncertainty'] for i in exact), first[2]['method'], level=first[2].get('level', 'fitted'))
             citation = db.execute('''SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
                 ORDER BY field='name' DESC LIMIT 1''', (version['id'], parent)).fetchone() or first[3]
             chosen[parent] = (value, citation, first[4]['work_id'], level)
@@ -738,6 +728,8 @@ ANCHOR_SCALE_RANGE, WIDEST_MAP_METRES = (0.5, 2.0), 5000.0
 FOLLOWS_PARENT = ('problem', 'route', 'pitch')
 FILLED_IN = 'its own place'
 REPLACED = 'A better position replaced this one.'
+UNPLACEABLE = 'The sketch is only roughly placed; this position says nothing about where it is.'
+STALE_CONTAINER = 'Nothing in this container is placed any more; its calculated position went with its boulders.'
 EXACT_METRES, ROUGH_METRES, BESIDE_EXACT_METRES = 100.0, 1000.0, 300.0
 LEFTOVER = 'Nothing in this source is in this sector.'
 # A subject nothing ties to a place is taken to be in a sector this close.
@@ -835,7 +827,45 @@ def retract_replaced(db, version, stored):
     return db.execute('''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%s AND f.removed AND f.verification_note=ANY(%s) AND r.previous_revision_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT %s''',
-        (version['id'], [REPLACED, LEFTOVER], BATCH)).fetchall()
+        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, STALE_CONTAINER], BATCH)).fetchall()
+
+
+def placed_boulder_under(db, container_key, within=PLACEABLE_METRES):
+    """Whether any boulder under this container, at any depth, has a current position good to within the limit."""
+    return bool(db.execute('''WITH RECURSIVE under(key) AS (SELECT key FROM entities WHERE parent_key=%s
+            UNION SELECT e.key FROM entities e JOIN under u ON e.parent_key=u.key)
+        SELECT 1 FROM under u JOIN entities e ON e.key=u.key AND e.kind='boulder'
+        JOIN facts o ON o.subject_key=e.key AND o.field='spatial_observation' AND NOT o.removed AND NOT o.superseded
+            AND o.value#>>'{normalized,geometry,type}'='Point'
+            AND coalesce((o.value#>>'{positionalUncertainty,horizontalMetres}')::float8,0)<=%s LIMIT 1''',
+        (container_key, within)).fetchone())
+
+
+def retract_unplaceable(db, version):
+    """Withdraw calculated positions the sketch cannot vouch for.
+
+    A rough fit says which place a boulder is in, not where in it, so a position less sure than
+    PLACEABLE_METRES is withdrawn and the boulder is listed unplaced. A sector or area placed only
+    from its boulders loses that position when none of them is placed any more, so a calculated
+    marker never outlives the boulders it was worked out from.
+    """
+    withdrawn = []
+    for fact in db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,e.kind AS entity_kind FROM facts f
+        JOIN source_fact_revisions r ON r.id=f.delivery_revision_id JOIN entities e ON e.key=f.subject_key
+        WHERE f.version_id=%s AND f.field='spatial_observation' AND f.recipe=%s AND NOT f.removed AND NOT f.superseded
+        ORDER BY f.id''', (version['id'], RECIPE)).fetchall():
+        metres = ((fact['value'].get('positionalUncertainty') or {}).get('horizontalMetres')) or 0.0
+        if metres > PLACEABLE_METRES:
+            note = UNPLACEABLE
+        elif fact['entity_kind'] in ('sector', 'area') and not placed_boulder_under(db, fact['subject_key']):
+            note = STALE_CONTAINER
+        else:
+            continue
+        db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (note, fact['id']))
+        fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': note}, subject_id=fact['source_subject_id'],
+                                   observation=str(fact['observation_id']), visibility='MEMBERS', successor=True)
+        withdrawn.append(str(fact['id']))
+    return withdrawn
 
 
 def adopt_into_sectors(db, version):
@@ -1070,6 +1100,7 @@ def _schedule_version(db, version, paused):
     keep_marked_boulders(db, version)
     label_nature.apply(db, version)
     withdraw_empty_sectors(db, version)
+    retract_unplaceable(db, version)
     replaced = retract_replaced(db, version, stored)
     facts = pending_system_facts(db, version['id'])
     if facts:
