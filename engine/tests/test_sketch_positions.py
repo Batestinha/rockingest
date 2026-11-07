@@ -146,3 +146,54 @@ class SketchPositionTests(unittest.TestCase):
             self.assertEqual(str(place_positions.facing_page(db, page)['page_id']), left)
             self.assertIsNone(place_positions.facing_page(db, db.execute('SELECT * FROM pages WHERE id=%s', (after,)).fetchone()))
             db.rollback()
+
+    def test_a_lettered_boulder_read_from_sketch_and_topo_becomes_one(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'area', 'area')
+            for key, name in (('h', 'ÉDEN, CANAL & ARCA'), ('e', 'Éden'), ('c', 'Canal'), ('a', 'Arca')):
+                self.entity(db, base, source, key, 'sector', 'area', name=name)
+            db.execute("UPDATE entities SET source_label='A' WHERE key IN ('sketch-a','topo-a')")
+            self.entity(db, base, source, 'sketch-a', 'boulder', 'e')
+            self.entity(db, base, source, 'topo-a', 'boulder', 'h')
+            self.entity(db, base, source, 'topo-b', 'boulder', 'h')
+            db.execute("UPDATE entities SET source_label='A' WHERE key IN ('sketch-a','topo-a')")
+            db.execute("UPDATE entities SET source_label='B' WHERE key='topo-b'")
+            self.entity(db, base, source, 'climb-1', 'problem', 'topo-a')
+            self.fact(db, base, source, 'sketch-a', 'boulder', 'map_position', self.box(.5, .5))
+            self.fact(db, base, source, 'sketch-a', 'boulder', 'source_label', 'A')
+            self.fact(db, base, source, 'topo-a', 'boulder', 'name', 'MARÉS-VIVAS')
+            self.fact(db, base, source, 'topo-a', 'boulder', 'source_label', 'A')
+            self.fact(db, base, source, 'topo-a', 'boulder', 'description', 'Tall and steep')
+            self.fact(db, base, source, 'topo-b', 'boulder', 'name', 'Lonely')
+            self.fact(db, base, source, 'climb-1', 'problem', 'name', 'Fome Negra')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            delivered = []
+            with patch('rockingest_engine.label_nature._deliver_changes', side_effect=lambda db, version, changed: delivered.extend(changed)):
+                changed = source_integrity.merge_lettered_duplicates(db, version)
+            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='climb-1'").fetchone()['parent_key'], 'sketch-a')
+            current = [(row['field'], row['value']) for row in db.execute("SELECT field,value FROM facts WHERE subject_key='sketch-a' AND NOT removed AND NOT superseded").fetchall()]
+            self.assertIn(('name', 'MARÉS-VIVAS'), current)
+            self.assertIn(('description', 'Tall and steep'), current)
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM facts WHERE subject_key='topo-a' AND NOT removed").fetchone()['n'], 0)
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM facts WHERE subject_key='topo-b' AND NOT removed").fetchone()['n'], 1)
+            relation = db.execute("SELECT value FROM facts WHERE subject_key='climb-1' AND field='subject_relation' AND NOT removed").fetchone()['value']
+            self.assertEqual(relation['targetSourceSubjectId'], str(fact_revisions.bind_subject(db, source['id'], {'key': 'sketch-a'})))
+            self.assertEqual(sorted(delivered), sorted(changed))
+            self.assertEqual(source_integrity.merge_lettered_duplicates(db, version), [])
+            db.rollback()
+
+    def test_boulders_under_an_area_named_like_its_one_sector_are_in_that_sector(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'area', 'area', name='Altos Picos')
+            self.entity(db, base, source, 'sector', 'sector', 'area', name='ALTOS PICOS')
+            self.entity(db, base, source, 'other', 'sector', 'area', name='Logbook')
+            self.entity(db, base, source, 'rock', 'boulder', 'area')
+            self.fact(db, base, source, 'rock', 'boulder', 'name', 'Boulder L')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                changed = source_integrity.boulders_of_the_named_sector(db, version)
+            self.assertEqual(len(changed), 1)
+            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='rock'").fetchone()['parent_key'], 'sector')
+            db.rollback()

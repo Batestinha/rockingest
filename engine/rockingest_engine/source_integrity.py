@@ -48,8 +48,155 @@ def places_holding_boulders(db, version):
     return changed
 
 
+MERGED_NOTE = 'The same boulder, read from its topo page; its facts now belong to the boulder the sketch marks.'
+MERGED_REASON = 'Merged with the boulder of the same label that the sketch marks.'
+REFERENCE_REASON = 'Drawn on this overview as a reference to the boulder of another part of the guide.'
+NAMED_SECTOR_ORIGIN = 'named-sector:'
+
+
+def _plain(text):
+    import unicodedata
+    plain = unicodedata.normalize('NFD', text or '')
+    return ''.join(char for char in plain if char.isalnum()).lower()
+
+
+def _copy_fact(db, version, fact, entity, origin, note):
+    """The same statement, filed under another subject, as a fact of its own with its own revision."""
+    from psycopg.types.json import Jsonb
+    from .db import stable_id
+    from .source_guides import _subject
+    identifier = stable_id(version['id'], entity['key'], 'copied', str(fact['id']), origin)
+    if db.execute('SELECT 1 FROM facts WHERE id=%s', (identifier,)).fetchone():
+        return identifier
+    value = fact['value']
+    if isinstance(value, dict) and isinstance(value.get('subject'), dict):
+        value = {**value, 'subject': {**value['subject'], 'sourceSubjectId': str(_subject(db, entity['key'])), 'kind': entity['kind']}}
+    db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,fact_sha256,
+        evidence_sha256,uncertain,verification_note,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,%s)''',
+               (identifier, version['id'], fact['page_id'], fact['unit_id'], entity['key'], entity['kind'], entity['name'], fact['field'], Jsonb(value),
+                Jsonb(fact['citation']), stable_id(identifier, 'draft').replace('-', '') * 2, fact['evidence_sha256'], fact['uncertain'], note, fact['recipe']))
+    copied = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+    subject = str(_subject(db, entity['key']))
+    observation = fact_revisions.observation_id(db, str(version['source_id']), subject, 'copied:' + fact['field'] + ':' + origin)
+    fact_revisions.materialize(db, copied, subject_id=subject, observation=str(observation), visibility='MEMBERS')
+    return identifier
+
+
+def _reparent(db, version, child, parent, origin):
+    """A child goes under another parent, stated as a source relation so the catalogue follows."""
+    from .source_guides import _subject, _system_fact
+    db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (parent['key'], child['key']))
+    template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
+        ORDER BY field='subject_relation' DESC LIMIT 1""", (version['id'], child['key'])).fetchone()
+    if template and db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (child['key'],)).fetchone():
+        relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': str(_subject(db, parent['key']))}
+        return _system_fact(db, version, child, 'subject_relation', relation, template, 'MEMBERS', origin)
+    return None
+
+
+def merge_lettered_duplicates(db, version):
+    """One lettered boulder read twice: from the sketch under its sector, and from the topo pages under the chapter heading.
+
+    The sketch's copy has the place; the topo's copy has the name and the climbs. Where a heading stands over
+    the sector and the label is unique there, the topo's statements and climbs move to the sketch's boulder,
+    and the duplicate is withdrawn.
+    """
+    from .interpretation_publish import sector_headings
+    from .label_nature import _withdraw
+    headings = sector_headings(db, version['id'])
+    if not headings:
+        return []
+    changed, moved = [], []
+    for heading, parts in headings.items():
+        for twin in db.execute("""SELECT e.*,o.id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+            JOIN source_subject_identities o ON o.id=b.source_subject_id
+            WHERE e.version_id=%s AND e.kind='boulder' AND e.parent_key=%s AND e.source_label<>''
+            AND NOT EXISTS(SELECT 1 FROM facts m WHERE m.subject_key=e.key AND m.field='map_position' AND NOT m.superseded AND NOT m.removed)""",
+            (version['id'], heading)).fetchall():
+            marked = db.execute("""SELECT e.* FROM entities e WHERE e.version_id=%s AND e.kind='boulder' AND e.parent_key=ANY(%s)
+                AND lower(e.source_label)=lower(%s) AND e.key<>%s
+                AND EXISTS(SELECT 1 FROM facts m WHERE m.subject_key=e.key AND m.field='map_position' AND NOT m.superseded AND NOT m.removed)""",
+                (version['id'], sorted(parts), twin['source_label'], twin['key'])).fetchall()
+            if len(marked) != 1:
+                continue
+            target = marked[0]
+            for child in db.execute("SELECT * FROM entities WHERE parent_key=%s", (twin['key'],)).fetchall():
+                created = _reparent(db, version, child, target, 'merged:' + twin['key'])
+                if created:
+                    changed.append(created)
+                moved.append(child['key'])
+            for fact in db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
+                AND field NOT IN ('subject_relation','source_label') ORDER BY id""", (version['id'], twin['key'])).fetchall():
+                if fact['field'] == 'name' and db.execute("SELECT 1 FROM facts WHERE subject_key=%s AND field='name' AND NOT superseded AND NOT removed LIMIT 1", (target['key'],)).fetchone():
+                    continue
+                changed.append(_copy_fact(db, version, fact, target, 'merged:' + twin['key'], MERGED_NOTE))
+            changed += _withdraw(db, twin, MERGED_REASON)
+    if changed:
+        from .label_nature import _deliver_changes
+        _deliver_changes(db, version, changed)
+    return changed
+
+
+def cross_part_references(db, version):
+    """A boulder another part of the guide describes, drawn on this part's overview, is a reference to it, not a boulder of this part."""
+    from .label_nature import _withdraw
+    from .source_guides import part_of
+    part = part_of(db, version['id'])
+    if not part:
+        return []
+    others = db.execute('''SELECT v.id FROM source_guide_parts p JOIN versions v ON v.source_id=p.source_id AND v.current
+        WHERE p.guide_id=%s AND p.source_id<>%s''', (part['guide_id'], part['source_id'])).fetchall()
+    if not others:
+        return []
+    described = {}
+    for row in db.execute("""SELECT n.value#>>'{}' AS name FROM entities e JOIN facts n ON n.subject_key=e.key AND n.field='name'
+        AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
+        WHERE e.version_id=ANY(%s) AND e.kind='boulder' AND EXISTS(SELECT 1 FROM entities c WHERE c.parent_key=e.key AND c.kind IN ('problem','route'))""",
+        ([other['id'] for other in others],)).fetchall():
+        described[_plain(row['name'])] = row['name']
+    changed = []
+    for entity in db.execute("""SELECT e.*,o.id AS subject_id,n.value#>>'{}' AS printed FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        JOIN source_subject_identities o ON o.id=b.source_subject_id
+        JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
+        WHERE e.version_id=%s AND e.kind='boulder'
+        AND NOT EXISTS(SELECT 1 FROM entities c WHERE c.parent_key=e.key)
+        AND NOT EXISTS(SELECT 1 FROM facts t WHERE t.subject_key=e.key AND t.field IN ('topo_feature','topo_reference','climb_reference') AND NOT t.superseded AND NOT t.removed)
+        -- Drawn on an overview: a page that marks sectors, not a sector's own sketch.
+        AND EXISTS(SELECT 1 FROM facts m JOIN facts s ON s.page_id=m.page_id AND s.field='map_position' AND s.subject_kind='sector' AND NOT s.superseded AND NOT s.removed
+            WHERE m.subject_key=e.key AND m.field='map_position' AND NOT m.superseded AND NOT m.removed)""",
+        (version['id'],)).fetchall():
+        if _plain(entity['printed']) in described:
+            changed += _withdraw(db, entity, REFERENCE_REASON)
+    if changed:
+        from .label_nature import _deliver_changes
+        _deliver_changes(db, version, changed)
+    return changed
+
+
+def boulders_of_the_named_sector(db, version):
+    """An area and its one sector share a name (Altos Picos): boulders filed under the area are in that sector."""
+    changed, moved = [], []
+    for area in db.execute("SELECT * FROM entities WHERE version_id=%s AND kind='area'", (version['id'],)).fetchall():
+        sectors = db.execute("SELECT * FROM entities WHERE version_id=%s AND kind='sector' AND parent_key=%s", (version['id'], area['key'])).fetchall()
+        named = [sector for sector in sectors if _plain(sector['name']) == _plain(area['name'])]
+        if len(named) != 1:
+            continue
+        for boulder in db.execute("SELECT * FROM entities WHERE version_id=%s AND kind='boulder' AND parent_key=%s", (version['id'], area['key'])).fetchall():
+            created = _reparent(db, version, boulder, named[0], NAMED_SECTOR_ORIGIN + named[0]['key'])
+            if created:
+                changed.append(created)
+            moved.append(boulder['key'])
+    if changed:
+        from .label_nature import _deliver_changes
+        _deliver_changes(db, version, changed)
+    return changed
+
+
 def repair(db, version):
     places_holding_boulders(db, version)
+    merge_lettered_duplicates(db, version)
+    cross_part_references(db, version)
+    boulders_of_the_named_sector(db, version)
     rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,o.origin_key
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         JOIN source_observation_identities o ON o.id=r.observation_id

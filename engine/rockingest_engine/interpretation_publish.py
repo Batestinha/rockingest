@@ -11,7 +11,8 @@ from . import fact_revisions, spatial
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
 AREA_NUMBER_RECIPE = 'source-scoped-area-numbered-climbs-v1'
 PUBLICATION_RECIPE = 'source-block-presentation-v4'
-PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v2'
+# v3: a chapter heading that only joins other sectors' names stands over them.
+PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v3'
 SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v2'
 READINESS_POLICY = 'current-native-dependencies-v3'
 
