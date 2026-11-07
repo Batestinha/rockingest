@@ -36,9 +36,9 @@ def database_url() -> str:
     return Path(filename).read_text().strip() if filename else os.environ['ENGINE_DATABASE_URL']
 
 
-def connect():
+def connect(statement_timeout_ms=30000):
     return psycopg.connect(database_url(), row_factory=dict_row,
-                          options='-c statement_timeout=30000 -c idle_in_transaction_session_timeout=60000')
+                          options=f'-c statement_timeout={int(statement_timeout_ms)} -c idle_in_transaction_session_timeout=60000')
 
 
 def migrate():

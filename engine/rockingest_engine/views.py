@@ -1,5 +1,6 @@
 from collections import OrderedDict
 from datetime import datetime, timezone, timedelta
+import logging
 import threading
 import time
 
@@ -136,12 +137,23 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
 # A source's row takes dozens of queries, and the page asks for all of them every 15 s.
 # A finished source reuses its row until something about it changes; one still being
 # processed also refreshes its timings in the background, while the page gets the last row.
+# Rows are built by one background builder at a time: right after a restart the cache is
+# empty while the engine's own maintenance keeps the database busy, and a page that built
+# every row itself never answered (2026-11-07: Cabo's counts alone took 10 s cold, and
+# the whole list ran past every timeout). A page lists the rows it has and polls again
+# soon for the rest; only a few quick rows are built inline so a new source shows at once.
 PROCESSING_ROW_SECONDS = 60
 SETTLED_ROW_SECONDS = 600
+INLINE_BUILD_SECONDS = 4
+BUILD_STATEMENT_TIMEOUT_MS = 180000
+MISSING_ROWS_POLL_MS = 2000
 _rows = {}
 _rows_lock = threading.Lock()
 _refreshing = set()
+_pending = []
+_builder_lock = threading.Lock()
 HOST_WAITS = {'administrative_pause', 'inference_capacity', 'inference_workers_unavailable', 'inference_cpu_capacity', 'inference_memory_capacity'}
+log = logging.getLogger(__name__)
 
 
 def source_fingerprints(db, version_ids):
@@ -160,21 +172,56 @@ def source_fingerprints(db, version_ids):
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[])''', (list(version_ids),)).fetchall()}
 
 
-def _refresh_rows(stale, options):
+def _build_row(db, source_id, options):
+    """This source's row, saved for the page; False when the source is gone."""
+    source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
+    version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (source_id,)).fetchone()
+    if not source or not version:
+        return False
+    fingerprint = source_fingerprints(db, [version['id']]).get(str(version['id']))
+    _rows[(source_id, options)] = {'fingerprint': fingerprint, 'at': time.monotonic(),
+                                   'row': source_row(db, source, version, **dict(options))}
+    return True
+
+
+def _queue_rows(source_ids, options):
+    """Have the background builder build these rows, skipping any already on their way."""
+    with _rows_lock:
+        wanted = [source_id for source_id in source_ids if (source_id, options) not in _refreshing]
+        _refreshing.update((source_id, options) for source_id in wanted)
+        _pending.extend((source_id, options) for source_id in wanted)
+    if wanted:
+        threading.Thread(target=_build_pending, daemon=True).start()
+    return wanted
+
+
+def _build_pending():
+    """One builder at a time, on its own patient connection: building rows must never
+    starve the engine's work, and one slow source must never cost the others their row."""
     from .db import connect
-    try:
-        with connect() as db:
-            for source_id in stale:
-                source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
-                version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (source_id,)).fetchone()
-                if source and version:
-                    fingerprint = source_fingerprints(db, [version['id']]).get(str(version['id']))
-                    _rows[(source_id, options)] = {'fingerprint': fingerprint, 'at': time.monotonic(),
-                                                   'row': source_row(db, source, version, **dict(options))}
-                db.rollback()
-    finally:
-        with _rows_lock:
-            _refreshing.difference_update(stale)
+    while _pending:
+        if not _builder_lock.acquire(blocking=False):
+            return
+        try:
+            while True:
+                with _rows_lock:
+                    if not _pending:
+                        break
+                    source_id, options = _pending.pop(0)
+                try:
+                    with connect(BUILD_STATEMENT_TIMEOUT_MS) as db:
+                        started = time.monotonic()
+                        built = _build_row(db, source_id, options)
+                        db.rollback()
+                        if built and time.monotonic() - started > 10:
+                            log.info('Overview row for source %s took %.0f s', source_id, time.monotonic() - started)
+                except Exception as error:
+                    log.warning('Overview row for source %s not built: %s', source_id, error)
+                finally:
+                    with _rows_lock:
+                        _refreshing.discard((source_id, options))
+        finally:
+            _builder_lock.release()
 
 
 def _with_current_wait(row, reason):
@@ -191,40 +238,54 @@ def _with_current_wait(row, reason):
 
 
 def overview_rows(db, source_ids, **options):
-    """Rows for these sources, in order. Only a source never seen before is built inline:
-    the page always answers at once, and a changed source shows at its next refresh."""
+    """Rows for these sources, in order, leaving out the ones not built yet: the page always
+    answers at once. A source never seen before is built inline while that stays quick;
+    the rest, and every changed source, come from the background builder at a later poll."""
     key = tuple(sorted(options.items()))
     versions = {str(row['source_id']): row for row in db.execute('SELECT * FROM versions WHERE source_id=ANY(%s::uuid[]) AND current', (source_ids,)).fetchall()}
     fingerprints = source_fingerprints(db, [row['id'] for row in versions.values()])
     now = time.monotonic()
-    items, expired = [], []
+    items, expired, missing = [], [], []
     from .throughput import current_wait
     wait = current_wait(db)
+    deadline = now + INLINE_BUILD_SECONDS
     for source_id in source_ids:
         source_id = str(source_id)
         version = versions[source_id]
         cached = _rows.get((source_id, key))
         fingerprint = fingerprints[str(version['id'])]
-        if not cached:
+        if not cached and time.monotonic() < deadline and (source_id, key) not in _refreshing:
             source = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
-            cached = {'fingerprint': fingerprint, 'at': now, 'row': source_row(db, source, version, **options)}
-            _rows[(source_id, key)] = cached
-        elif cached['fingerprint'] != fingerprint or now - cached['at'] > (PROCESSING_ROW_SECONDS if cached['row']['processing'] else SETTLED_ROW_SECONDS):
+            try:
+                cached = {'fingerprint': fingerprint, 'at': now, 'row': source_row(db, source, version, **options)}
+                _rows[(source_id, key)] = cached
+            except Exception as error:
+                db.rollback()
+                log.warning('Overview row for source %s left to the builder: %s', source_id, error)
+        if not cached:
+            missing.append(source_id)
+            continue
+        if cached['fingerprint'] != fingerprint or now - cached['at'] > (PROCESSING_ROW_SECONDS if cached['row']['processing'] else SETTLED_ROW_SECONDS):
             expired.append(source_id)
         items.append(_with_current_wait(cached['row'], wait))
-    with _rows_lock:
-        expired = [source_id for source_id in expired if source_id not in _refreshing]
-        _refreshing.update(expired)
-    if expired:
-        threading.Thread(target=_refresh_rows, args=(expired, key), daemon=True).start()
-    return items
+    _queue_rows(missing + expired, key)
+    return items, missing
 
 
 def warm_overview():
-    """So the first visit after a restart does not build every row itself."""
+    """So the first visit after a restart does not build every row itself: every current
+    source, smallest first so the list fills from the top of the queue while the big
+    guidebooks are still counting."""
     from .db import connect
-    with connect() as db:
-        overview(db, review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True)
+    try:
+        with connect() as db:
+            rows = db.execute('''SELECT s.id FROM sources s JOIN versions v ON v.source_id=s.id AND v.current WHERE s.retired_at IS NULL
+                ORDER BY (SELECT count(*) FROM facts f WHERE f.version_id=v.id), s.created_at DESC''').fetchall()
+    except Exception as error:
+        log.warning('Overview warm-up skipped: %s', error)
+        return
+    options = dict(review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True)
+    _queue_rows([str(row['id']) for row in rows], tuple(sorted(options.items())))
 
 
 def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False):
@@ -232,15 +293,15 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
     matches = '''retired_at IS NULL''' if not q else '''retired_at IS NULL AND (display_name ILIKE %(q)s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %(q)s))'''
     rows = db.execute(f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC LIMIT 30 OFFSET %(offset)s', {'q': f'%{q}%', 'offset': offset}).fetchall()
-    items = overview_rows(db, [str(row['id']) for row in rows], review_page_progress=review_page_progress,
-                          processing_details=processing_details, interpretation=interpretation, reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle) if rows else []
+    items, missing = overview_rows(db, [str(row['id']) for row in rows], review_page_progress=review_page_progress,
+                                   processing_details=processing_details, interpretation=interpretation, reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle) if rows else ([], [])
     total = db.execute(f'SELECT count(*) AS n FROM sources s WHERE {matches}', {'q': f'%{q}%'}).fetchone()['n']
     now = iso(datetime.now(timezone.utc))
     paused = (db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused')
     busy = any(item['progress'].get('details', {}).get('current') for item in items) if processing_details else any(item['processing'] for item in items)
     waiting = processing_details and any(item['processing'] for item in items)
     return {'schemaVersion': 2, 'observedAt': now, 'host': {'state': 'paused' if paused else 'busy' if busy else 'unknown' if waiting else 'idle',
-            'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': 5000}
+            'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': MISSING_ROWS_POLL_MS if missing else 5000}
 
 
 def citation_sql(column, summary=False):
