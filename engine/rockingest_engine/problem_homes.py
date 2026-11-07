@@ -1,0 +1,183 @@
+"""Which boulder a problem is on, read again from the page that lists it.
+
+A guide files a problem under a sector or an area when the reading missed the boulder
+heading, the lettered label or the topo it hangs from. RockExplorer holds such a problem
+back as a private draft; here the page is read once more with one question only: for
+each of these problems, which of the boulders this page shows holds it? The answer is a
+parent relation on the problem, delivered like the engine's other automatic readings,
+and the owner's own rule then puts the problem on its boulder. Nothing is guessed from
+proximity or page order: a problem the model cannot place stays where it was.
+"""
+import hashlib
+import json
+
+import jsonschema
+from psycopg.types.json import Jsonb
+
+from . import fact_revisions
+from .db import stable_id
+
+STAGE = 'problem_homes'
+UNIT_VERSION = 'problem-homes-v1'
+RECIPE = 'problem-homes-v1'
+FIELD = 'subject_relation'
+MOST_PROBLEMS = 60
+MOST_BOULDERS = 80
+PHYSICAL = ('boulder',)
+CONTAINERS = ('sector', 'area', 'region', 'place', 'crag', 'wall')
+
+SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['homes'], 'properties': {
+    'homes': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['problem', 'boulder', 'evidence'], 'properties': {
+        'problem': {'type': 'string'}, 'boulder': {'type': ['string', 'null']}, 'evidence': {'type': 'string'}}}}}}
+
+PROMPT = '''This image is one page of a climbing guidebook. Below it is a list of problems (climbs) this page
+mentions whose boulder we do not know, and a list of the boulders this page shows or names, each with a short
+reference. For each problem, say which boulder it is on, using the boulder's reference, or null when this page
+does not say. Use only what is printed: a heading over the problem list, a lettered or numbered label the problem
+shares with a boulder's topo photo or sketch marker, a caption, or the text. Do not guess from position on the
+page or from nearby names; a problem you cannot place on this page is null. Quote the printed words that place it
+as evidence.
+
+'''
+
+
+def _spelled(text):
+    return ''.join(ch for ch in (text or '').lower() if ch.isalnum())
+
+
+def homeless_problems(db, version_id):
+    """Problems whose current parent is not a boulder, by the page that mentions them."""
+    rows = db.execute("""SELECT e.key,e.name,e.source_label,e.parent_key,p.kind AS parent_kind,
+            (SELECT f.page_id FROM facts f WHERE f.subject_key=e.key AND f.version_id=e.version_id AND NOT f.superseded AND NOT f.removed AND f.page_id IS NOT NULL
+             ORDER BY f.field='name' DESC,f.field='source_label' DESC,f.id LIMIT 1) AS page_id
+        FROM entities e LEFT JOIN entities p ON p.key=e.parent_key AND p.version_id=e.version_id
+        WHERE e.version_id=%s AND e.kind IN ('problem','route') AND (p.kind IS NULL OR p.kind<>ALL(%s))
+        AND EXISTS(SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=e.key)""", (version_id, list(PHYSICAL))).fetchall()
+    by_page = {}
+    for row in rows:
+        if row['page_id']:
+            by_page.setdefault(str(row['page_id']), []).append(row)
+    return by_page
+
+
+def boulders_on_page(db, version_id, page_id):
+    """The boulders this page shows or names: a map marker, a topo, a name or a label on the page."""
+    return db.execute("""SELECT DISTINCT e.key,e.name,e.source_label,e.parent_key FROM entities e JOIN facts f ON f.subject_key=e.key AND f.version_id=e.version_id
+        WHERE e.version_id=%s AND e.kind='boulder' AND f.page_id=%s AND NOT f.superseded AND NOT f.removed
+        AND EXISTS(SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=e.key) ORDER BY e.name,e.key""", (version_id, page_id)).fetchall()
+
+
+def context_for(db, version_id, page_id, problems):
+    boulders = boulders_on_page(db, version_id, page_id)
+    if not boulders:
+        return None
+    return {'pageId': str(page_id),
+            'problems': {f'P{i}': {'key': str(row['key']), 'name': row['name'], 'label': row['source_label'], 'filedUnder': row['parent_kind']}
+                         for i, row in enumerate(sorted(problems, key=lambda r: str(r['key']))[:MOST_PROBLEMS], 1)},
+            'boulders': {f'B{i}': {'key': str(row['key']), 'name': row['name'], 'label': row['source_label']} for i, row in enumerate(boulders[:MOST_BOULDERS], 1)}}
+
+
+def due(db, version_id):
+    """One reading per page that still lists a homeless problem, once per set of problems and boulders."""
+    if db.execute("SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL AND kind IN ('page','interpretation') LIMIT 1", (version_id,)).fetchone():
+        return []
+    wanted = []
+    for page_id, problems in homeless_problems(db, version_id).items():
+        context = context_for(db, version_id, page_id, problems)
+        if not context:
+            continue
+        shown = {'problems': sorted(v['key'] for v in context['problems'].values()), 'boulders': sorted(v['key'] for v in context['boulders'].values())}
+        key = f"{UNIT_VERSION}:{page_id}:{hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()[:16]}"
+        if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, key)).fetchone():
+            continue
+        wanted.append({'key': key, 'input': {'stage': STAGE, 'pageId': str(page_id), 'context': context}})
+    return wanted
+
+
+def _shown(context):
+    return {'problems': {ref: {'name': item['name'], 'label': item['label'], 'filed under': item['filedUnder']} for ref, item in context['problems'].items()},
+            'boulders': {ref: {'name': item['name'], 'label': item['label']} for ref, item in context['boulders'].items()}}
+
+
+def perform(unit, settings):
+    from . import provider
+    from .db import connect
+    from .place_positions import gridded
+    with connect() as db:
+        page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
+    images = [gridded(page['image_blob'])] if page and page['image_blob'] else None
+    prompt = PROMPT + json.dumps(_shown(unit['input']['context']), ensure_ascii=False)
+    result = provider.invoke('topo_extraction', prompt, SCHEMA, str(unit['id']), unit['attempt'], settings, image_blobs=images, quality_first=True)
+    jsonschema.validate(result['output'], SCHEMA)
+    return {'reading': result['output'], 'provider': result['provider']}
+
+
+def commit(db, unit, result):
+    receipt = {'reading': result['reading'], 'provider': result['provider']}
+    db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
+    return receipt
+
+
+def homes(context, reading):
+    """(problem key, boulder key, evidence) for every answer that names a problem and a boulder this page shows."""
+    found = {}
+    for answer in reading.get('homes') or []:
+        problem = context['problems'].get(answer['problem'])
+        boulder = context['boulders'].get(answer['boulder'] or '')
+        if problem and boulder and (answer.get('evidence') or '').strip():
+            found[problem['key']] = (boulder['key'], answer['evidence'][:500])
+    return found
+
+
+NOTE = 'The page that lists this problem names its boulder.'
+GONE = 'the page reading no longer places this problem'
+
+
+def apply(db, version):
+    """State the boulder of every problem a page reading placed, and deliver it for approved problems."""
+    from .place_positions import _approved, _subject, deliver
+    units = db.execute("""SELECT id,input,receipt FROM units WHERE version_id=%s AND input->>'stage'=%s AND receipt IS NOT NULL ORDER BY completed_at""",
+                       (version['id'], STAGE)).fetchall()
+    if not units:
+        return
+    keep, source = set(), str(version['source_id'])
+    for unit in units:
+        for problem_key, (boulder_key, evidence) in homes(unit['input']['context'], unit['receipt']['reading']).items():
+            if not _approved(db, version['id'], problem_key):
+                continue
+            problem, boulder = _subject(db, problem_key), _subject(db, boulder_key)
+            if not problem or not boulder:
+                continue
+            citation = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed AND field<>%s
+                ORDER BY page_id=%s DESC,field='name' DESC LIMIT 1""", (version['id'], problem_key, FIELD, unit['input']['pageId'])).fetchone()
+            if not citation:
+                continue
+            value = {'schemaVersion': 1, 'contract': 'source.subject-relation.v1', 'relation': 'parent', 'targetSourceSubjectId': str(boulder['source_subject_id'])}
+            identifier = stable_id(version['id'], problem_key, RECIPE, FIELD, 'home')
+            keep.add(identifier)
+            observation = fact_revisions.observation_id(db, source, str(problem['source_subject_id']), 'problem-home')
+            found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+            note = NOTE + ' ' + evidence
+            if not found:
+                db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                    fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,%s,true,%s)''',
+                    (identifier, version['id'], unit['input']['pageId'], unit['id'], problem_key, problem['kind'], citation['subject_name'], FIELD, Jsonb(value),
+                     Jsonb(citation['citation']), stable_id(identifier, 'draft').replace('-', '') * 2, citation['evidence_sha256'], note, RECIPE))
+                found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+                fact_revisions.materialize(db, found, subject_id=str(problem['source_subject_id']), observation=str(observation), visibility='MEMBERS')
+            elif found['value'] != value or found['removed']:
+                db.execute('UPDATE facts SET value=%s,removed=false,verification_note=%s WHERE id=%s', (Jsonb(value), note, identifier))
+                found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+                fact_revisions.materialize(db, found, subject_id=str(problem['source_subject_id']), observation=str(observation), visibility='MEMBERS', successor=True)
+            # The producer's own index follows the reading, so later passes see the problem on its boulder.
+            db.execute('UPDATE entities SET parent_key=%s WHERE key=%s AND version_id=%s', (boulder_key, problem_key, version['id']))
+    for fact in db.execute('''SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        WHERE f.version_id=%s AND f.recipe=%s AND NOT f.removed AND NOT f.superseded AND NOT f.id=ANY(%s::uuid[])''', (version['id'], RECIPE, [str(i) for i in keep])).fetchall():
+        subject = _subject(db, fact['subject_key'])
+        db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (GONE, fact['id']))
+        fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': GONE}, subject_id=str(subject['source_subject_id']),
+                                   observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=GONE)
+    pending = db.execute("""SELECT f.* FROM facts f WHERE f.version_id=%s AND f.recipe=%s AND f.ready AND NOT f.superseded AND f.delivery_revision_id IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT 200""", (version['id'], RECIPE)).fetchall()
+    if pending:
+        deliver(db, version, pending, 'the boulder each page says its problems are on')

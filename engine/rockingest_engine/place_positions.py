@@ -369,6 +369,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import perform as read_access
         return read_access(unit, settings)
+    if unit['input'].get('stage') == 'problem_homes':
+        from .problem_homes import perform as read_homes
+        return read_homes(unit, settings)
     from . import provider
     from .db import connect
     with connect() as db:
@@ -392,6 +395,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import commit as commit_access
         return commit_access(db, unit, result)
+    if unit['input'].get('stage') == 'problem_homes':
+        from .problem_homes import commit as commit_homes
+        return commit_homes(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     current = db.execute('SELECT * FROM source_map_calibrations WHERE page_id=%s', (page['id'],)).fetchone()
     if result['calibration'].get('sketchFit') is not None or 'landmarksRead' in result['calibration']:
@@ -1095,6 +1101,14 @@ def _schedule_version(db, version, paused):
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
     access_reading.apply(db, version)
+    # A problem filed under a sector or area is read again from its page, one question: which boulder is it on?
+    from . import problem_homes
+    for wanted in [] if paused else problem_homes.due(db, version['id']):
+        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    problem_homes.apply(db, version)
     linked = linked_maps.apply(db, version)
     stored = derive(db, version, preferred=linked) + linked
     keep_marked_boulders(db, version)
