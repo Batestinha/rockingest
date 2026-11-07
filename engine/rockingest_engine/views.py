@@ -248,7 +248,7 @@ def overview_rows(db, source_ids, **options):
     items, expired, missing = [], [], []
     from .throughput import current_wait
     wait = current_wait(db)
-    deadline = now + INLINE_BUILD_SECONDS
+    deadline = time.monotonic() + INLINE_BUILD_SECONDS
     for source_id in source_ids:
         source_id = str(source_id)
         version = versions[source_id]

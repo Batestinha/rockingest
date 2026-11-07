@@ -44,7 +44,8 @@ class OverviewRowsTests(unittest.TestCase):
 
     def source(self):
         with connect() as db:
-            return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Overview test source', url='https://example.org/' + uid(), scope='website')
+            source = intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Overview test source', url='https://example.org/' + uid(), scope='website')
+        return {**source, 'id': str(source['id'])}
 
     def overview(self):
         with connect() as db:
