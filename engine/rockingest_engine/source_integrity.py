@@ -291,6 +291,13 @@ def sectors_holding_sectors(db, version):
         holder = _subject_of(db, holder['key'])
         region = _region_above(db, holder)
         old_parent = holder['parent_key']
+        if not region and old_parent:
+            # Nothing above to hang it on: it stands as an area of its own rather than inside another area.
+            for fact in db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+                WHERE f.subject_key=%s AND f.field='subject_relation' AND f.value->>'relation'='parent' AND NOT f.superseded AND NOT f.removed""",
+                    (holder['key'],)).fetchall():
+                changed.append(_withdraw_fact(db, fact, holder['subject_id'], AREA_REASON))
+            db.execute('UPDATE entities SET parent_key=NULL WHERE key=%s', (holder['key'],))
         if region and old_parent != region['key']:
             changed += _move_under(db, version, holder, region)
             between = _subject_of(db, old_parent) if old_parent else None

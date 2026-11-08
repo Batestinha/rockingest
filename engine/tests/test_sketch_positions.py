@@ -315,6 +315,22 @@ class SketchPositionTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) AS n FROM facts WHERE subject_key='outer' AND NOT removed").fetchone()['n'], 1)
             db.rollback()
 
+    def test_a_group_with_no_region_above_stands_as_an_area_of_its_own(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'outer', 'area', name='Big Rock')
+            self.entity(db, base, source, 'group', 'sector', 'outer', name='Shark')
+            self.entity(db, base, source, 'part', 'sector', 'group', name='Fin')
+            self.fact(db, base, source, 'group', 'sector', 'name', 'Shark')
+            self.fact(db, base, source, 'group', 'sector', 'subject_relation', self.relation(db, source, 'outer'))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                source_integrity.sectors_holding_sectors(db, version)
+            group = db.execute("SELECT kind,parent_key FROM entities WHERE key='group'").fetchone()
+            self.assertEqual((group['kind'], group['parent_key']), ('area', None))
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM facts WHERE subject_key='group' AND field='subject_relation' AND NOT removed AND NOT superseded").fetchone()['n'], 0)
+            db.rollback()
+
     def test_a_sector_with_boulders_of_its_own_stays_a_sector(self):
         source, base = self.ready_fact()
         with connect() as db:
