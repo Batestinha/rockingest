@@ -119,6 +119,22 @@ class OverviewRowsTests(unittest.TestCase):
         row = [item for item in self.overview()['items'] if item['sourceId'] == source['id']][0]
         self.assertEqual(row['displayName'], 'Renamed overview source')
 
+    def test_retry_bookkeeping_alone_refreshes_a_row_only_when_due(self):
+        source = self.source()
+        self.assertIn(source['id'], [item['sourceId'] for item in self.overview()['items']])
+        with connect() as db:
+            version = db.execute('SELECT id FROM versions WHERE source_id=%s AND current', (source['id'],)).fetchone()['id']
+            # What a provider wait writes: attempt, workflow and error bookkeeping on a unit.
+            db.execute("""UPDATE units SET attempt=attempt+1,workflow_id='retry:test',error_code='inference_account_wait'
+                WHERE id=(SELECT id FROM units WHERE version_id=%s ORDER BY id LIMIT 1)""", (version,))
+        with patch('rockingest_engine.views._build_pending'):
+            with connect() as db:
+                self.assertEqual(views._watch_once(db), [], 'a retry alone waits for the churn interval')
+            later = time.monotonic() + views.CHURN_REBUILD_SECONDS + 1
+            with patch.object(views.time, 'monotonic', return_value=later):
+                with connect() as db:
+                    self.assertEqual(views._watch_once(db), [source['id']], 'and is shown once due')
+
     def test_warm_overview_queues_every_current_source(self):
         source = self.source()
         with patch('rockingest_engine.views._build_pending'), patch('rockingest_engine.views._watch_rows'):

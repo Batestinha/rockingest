@@ -96,7 +96,8 @@ class WiringTests(unittest.TestCase):
     def test_the_live_maintenance_path_schedules_positions(self):
         from rockingest_engine import workflows
         source=inspect.getsource(workflows.maintain_once)
-        self.assertLess(source.index("'schedule_place_positions', schedule_place_positions)"),source.index("enqueue(db, 'maintain'"))
+        self.assertLess(source.index("catalogue_upkeep(db)"),source.index("enqueue(db, 'maintain'"))
+        self.assertIn("'schedule_place_positions', schedule_place_positions)",inspect.getsource(workflows.catalogue_upkeep))
 
 
 class OneSourceNeverStopsThePass(unittest.TestCase):

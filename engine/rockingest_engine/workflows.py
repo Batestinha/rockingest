@@ -1037,9 +1037,66 @@ def _maintenance_step(db, label, step, *args):
     try:
         step(db, *args)
         db.commit()
+        return True
     except Exception as error:
         db.rollback()
         logging.getLogger(__name__).warning('maintenance step %s postponed: %s: %s', label, type(error).__name__, str(error).strip()[:200])
+        return False
+
+
+# Catalogue upkeep (positions, publishing, guide arrangement, book reading) re-derives every
+# finished source on each pass. It runs again only once something it reads has changed, or at
+# the latest after this many seconds. 2026-11-08: the pass took ~20 s every 25 s while every
+# source sat in review, finding nothing: half of the engine's database time.
+CATALOGUE_RECHECK_SECONDS = 300
+# Retry and progress bookkeeping that keeps changing while nothing catalogue upkeep reads does.
+# The upkeep's own view of them is summarised directly in catalogue_token().
+CATALOGUE_CHURN_TABLES = ('units', 'execution_spans', 'inference_workers', 'provider_admissions', 'versions',
+                          'interpretation_runs', 'agent_attempts', 'audit', 'deliveries', 'settings')
+_catalogue_checked = None
+
+
+def catalogue_token(db):
+    """A few milliseconds' summary of what catalogue upkeep reads. Table write counters cover
+    facts, entities, decisions, calibrations and the rest; a write reaches them within seconds,
+    so a change is acted on at worst a pass late, never missed. The churning tables count
+    only for what the upkeep looks at in them."""
+    db.execute('SELECT pg_stat_clear_snapshot()')
+    row = db.execute('''SELECT
+        (SELECT concat_ws('/',count(*),coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)) FROM pg_stat_user_tables
+            WHERE schemaname=current_schema() AND NOT relname=ANY(%s)) AS writes,
+        (SELECT concat_ws('/',count(*),count(receipt),max(completed_at),count(*) FILTER(WHERE kind='map_calibration'
+            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL)) FROM units) AS units,
+        (SELECT md5(coalesce(string_agg(concat_ws(':',v.id,v.sha256,r.state),',' ORDER BY v.id),'')) FROM versions v
+            LEFT JOIN interpretation_runs r ON r.version_id=v.id WHERE v.current) AS versions,
+        (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state NOT IN ('delivered','revoked')),
+            count(*) FILTER(WHERE state='revoked')) FROM deliveries) AS deliveries,
+        (SELECT md5(row_to_json(s)::text) FROM settings s WHERE id=1) AS settings''',
+        (list(CATALOGUE_CHURN_TABLES),)).fetchone()
+    return tuple(row.values())
+
+
+def catalogue_upkeep(db):
+    """Run catalogue upkeep when due; True when it ran."""
+    global _catalogue_checked
+    token = catalogue_token(db)
+    db.commit()
+    checked = _catalogue_checked
+    if checked and checked[1] == token and time.monotonic() - checked[0] < CATALOGUE_RECHECK_SECONDS:
+        return False
+    from .place_positions import schedule as schedule_place_positions
+    from .auto_publish import maintain as auto_publish
+    from .source_guides import maintain as arrange_guides
+    from .book_reading import maintain as read_books
+    done = [_maintenance_step(db, 'schedule_place_positions', schedule_place_positions),
+            _maintenance_step(db, 'auto_publish', auto_publish),
+            _maintenance_step(db, 'arrange_guides', arrange_guides),
+            # After areas are arranged, so a source's region goes above them.
+            _maintenance_step(db, 'read_books', read_books)]
+    # The token from before this pass: the pass's own writes bring one more pass, which then
+    # finds nothing to write, and upkeep rests until something else changes.
+    _catalogue_checked = (time.monotonic(), token) if all(done) else None
+    return True
 
 
 # Maintenance statements walk whole versions; they get four times the interactive statement budget.
@@ -1071,15 +1128,7 @@ def maintain_once():
             from .parser_visual import expire as expire_visual
             _maintenance_step(db, 'expire_visual', expire_visual)
             _maintenance_step(db, 'maintain_interpretations', maintain_interpretations)
-            from .place_positions import schedule as schedule_place_positions
-            _maintenance_step(db, 'schedule_place_positions', schedule_place_positions)
-            from .auto_publish import maintain as auto_publish
-            _maintenance_step(db, 'auto_publish', auto_publish)
-            from .source_guides import maintain as arrange_guides
-            _maintenance_step(db, 'arrange_guides', arrange_guides)
-            # After areas are arranged, so a source's region goes above them.
-            from .book_reading import maintain as read_books
-            _maintenance_step(db, 'read_books', read_books)
+            catalogue_upkeep(db)
             from .source_topos import maintain as scan_source_topos
             _maintenance_step(db, 'scan_source_topos', scan_source_topos)
             from .parser_repair import maintain as maintain_parser_repairs

@@ -148,6 +148,7 @@ INLINE_BUILD_SECONDS = 4
 BUILD_STATEMENT_TIMEOUT_MS = 180000
 MISSING_ROWS_POLL_MS = 2000
 WATCH_SECONDS = 45
+CHURN_REBUILD_SECONDS = 180
 _rows = {}
 _rows_lock = threading.Lock()
 _refreshing = set()
@@ -160,9 +161,15 @@ log = logging.getLogger(__name__)
 
 def source_fingerprints(db, version_ids):
     """What a source's review state depends on, for all of them in one query."""
-    return {str(row['id']): row['fingerprint'] for row in db.execute('''SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.sha256,
+    return {key: stable + '|' + churn for key, (stable, churn) in source_fingerprint_parts(db, version_ids).items()}
+
+
+def source_fingerprint_parts(db, version_ids):
+    """(stable, churn) per version. Churn is retry bookkeeping: it flips on every provider
+    wait while the counts a reader sees stay the same."""
+    return {str(row['id']): (row['fingerprint'], row['churn']) for row in db.execute('''SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.sha256,
           s.display_name,s.next_check_at,s.fact_visibility,
-          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at),sum(u.attempt),count(u.workflow_id),count(u.error_code))
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at))
              FROM units u WHERE u.version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE f.ready),count(*) FILTER(WHERE f.superseded),count(*) FILTER(WHERE f.removed),
                 sum(hashtext(f.fact_sha256)::bigint),count(f.inherited_decision_id)) FROM facts f WHERE f.version_id=v.id),
@@ -170,7 +177,8 @@ def source_fingerprints(db, version_ids):
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state NOT IN ('delivered','revoked')),count(*) FILTER(WHERE state='revoked'))
              FROM deliveries WHERE version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at))
-             FROM interpretation_units i WHERE i.version_id=v.id)) AS fingerprint
+             FROM interpretation_units i WHERE i.version_id=v.id)) AS fingerprint,
+          (SELECT concat_ws('/',sum(u.attempt),count(u.workflow_id),count(u.error_code)) FROM units u WHERE u.version_id=v.id) AS churn
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[])''', (list(version_ids),)).fetchall()}
 
 
@@ -180,10 +188,10 @@ def _build_row(db, source_id, options):
     version = db.execute('SELECT * FROM versions WHERE source_id=%s AND current', (source_id,)).fetchone()
     if not source or not version:
         return False
-    fingerprint = source_fingerprints(db, [version['id']]).get(str(version['id']))
+    stable, churn = source_fingerprint_parts(db, [version['id']]).get(str(version['id']), (None, None))
     row = source_row(db, source, version, **dict(options))
     with _rows_lock:
-        _rows[(source_id, options)] = {'fingerprint': fingerprint, 'at': time.monotonic(), 'row': row}
+        _rows[(source_id, options)] = {'fingerprint': (stable, churn), 'at': time.monotonic(), 'row': row}
     return True
 
 
@@ -280,10 +288,15 @@ def _watch_once(db):
     source_ids = sorted({source_id for (source_id, _), _ in cached})
     versions = {str(row['source_id']): str(row['id']) for row in
                 db.execute('SELECT id,source_id FROM versions WHERE source_id=ANY(%s::uuid[]) AND current', (source_ids,)).fetchall()}
-    fingerprints = source_fingerprints(db, list(versions.values()))
+    fingerprints = source_fingerprint_parts(db, list(versions.values()))
+    now = time.monotonic()
     changed = {}
     for (source_id, options), entry in cached:
-        if entry['fingerprint'] != fingerprints.get(versions.get(source_id)):
+        current = fingerprints.get(versions.get(source_id))
+        # Retry bookkeeping alone refreshes a row at most every CHURN_REBUILD_SECONDS: a
+        # rebuild recounts every fact, and provider waits flip it on every retry (2026-11-08).
+        if current is None or entry['fingerprint'][0] != current[0] or \
+                (entry['fingerprint'] != current and now - entry['at'] >= CHURN_REBUILD_SECONDS):
             changed.setdefault(options, []).append(source_id)
     for options, ids in changed.items():
         _queue_rows(ids, options)
