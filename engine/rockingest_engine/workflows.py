@@ -827,6 +827,12 @@ def attempt_unit(unit_id, attempt):
             logging.getLogger(__name__).warning('Unit %s (%s) attempt %s failed: %s',
                                                 unit_id, unit['kind'], attempt, type(error).__name__)
         delay = max(1, min(3600, int(getattr(error, 'retry_after', min(3600, 30 * 2 ** min(attempt, 7))))))
+        from .recovery import execution_wait as _waiting
+        if _waiting(code):
+            # A unit still waiting for a provider slot asks again at 5, 10, 20, then
+            # every 30 s (it was every 5 s, at attempt 486 for one calibration): a
+            # slot frees every few minutes, so this costs at most half a minute.
+            delay = max(delay, min(WAIT_RETRY_MAX_SECONDS, 5 * 2 ** min(attempt, 3)))
         with connect() as db:
             locked = lock_work_unit(db, unit_id)
             if locked['receipt'] is not None or locked['attempt'] != attempt:
@@ -1038,6 +1044,7 @@ def _maintenance_step(db, label, step, *args):
 
 # Maintenance statements walk whole versions; they get four times the interactive statement budget.
 MAINTENANCE_STATEMENT_TIMEOUT_MS = 120000
+WAIT_RETRY_MAX_SECONDS = 30
 
 
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)

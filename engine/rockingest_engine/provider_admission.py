@@ -144,9 +144,15 @@ def reconcile(db):
         obsolete = bool(row['unit_id'] and (row['receipt'] is not None or row['retired_at'] or not row['current']))
         obsolete |= row['account_state'] is not None and row['account_state'] not in ('queued', 'running')
         obsolete |= row['unit_id'] is None and row['account_state'] is None
+        # Rewritten only when it changes: every waiting row used to be rewritten on
+        # every reconcile, about 35 identical updates a second (2026-11-08).
+        state = 'cancelled' if obsolete else 'waiting'
+        if row['state'] == state and row['connection_id'] is None and row['exclusive_key'] is None and \
+                (row['finished_at'] is not None) == bool(obsolete):
+            continue
         db.execute("""UPDATE provider_admissions SET state=%s,connection_id=NULL,exclusive_key=NULL,
             finished_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END WHERE work_id=%s""",
-            ('cancelled' if obsolete else 'waiting', bool(obsolete), row['work_id']))
+            (state, bool(obsolete), row['work_id']))
 
 
 def waiting_reason(configuration, request, limited):

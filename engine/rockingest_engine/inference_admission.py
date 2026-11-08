@@ -38,8 +38,18 @@ def reason():
         return decision(json.loads(SUMMARY.read_text()))
     except (OSError,ValueError,TypeError):return 'host_state_unavailable'
 
+# A saturated host does not recover faster for being asked every few seconds:
+# every waiting unit polling at 5 s added load exactly when there was none to
+# spare (2026-11-08, 18 calibrations at the CPU limit). Host-wide limits are
+# checked again after HOST_CAPACITY_RETRY_SECONDS; other deferrals stay short.
+HOST_CAPACITY_CODES=('inference_cpu_capacity','inference_memory_capacity','host_io_emergency','host_storage_emergency')
+HOST_CAPACITY_RETRY_SECONDS=30
+
 class Deferred(RuntimeError):
     retry_after=5
+    def __init__(self,code):
+        super().__init__(code)
+        if code in HOST_CAPACITY_CODES:self.retry_after=HOST_CAPACITY_RETRY_SECONDS
 
 @contextmanager
 def admission():

@@ -421,3 +421,10 @@ class SessionPoolTests(unittest.TestCase):
         with db as entered:
             self.assertEqual(entered.execute('SHOW application_name').fetchone()['application_name'],'direct-use')
         self.assertTrue(entered.closed,'a directly used session is closed, never pooled')
+
+
+class WaitCadenceTests(unittest.TestCase):
+    def test_host_capacity_waits_are_not_polled_every_few_seconds(self):
+        self.assertEqual(admission.Deferred('inference_cpu_capacity').retry_after,admission.HOST_CAPACITY_RETRY_SECONDS)
+        self.assertEqual(admission.Deferred('host_io_emergency').retry_after,admission.HOST_CAPACITY_RETRY_SECONDS)
+        self.assertEqual(admission.Deferred('host_maintenance').retry_after,5,'other deferrals stay short')
