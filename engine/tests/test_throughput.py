@@ -310,7 +310,7 @@ class PersistenceTests(unittest.TestCase):
             version=db.execute('SELECT version_id FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['version_id']
             engine_db._prepared.pop(str(version),None)
             # completion() runs on every full preparation (prepare() only once the document is complete).
-            with patch.object(engine,'completion',return_value=False) as prepare:
+            with patch.object(engine,'enabled',return_value=True),patch.object(engine,'completion',return_value=False) as prepare:
                 engine_db.schedule_next(db,version);db.commit()
                 self.assertEqual(prepare.call_count,1)
                 # What a provider-capacity wait writes: retry bookkeeping only.
@@ -394,3 +394,30 @@ class PersistenceTests(unittest.TestCase):
             deps,status=engine.check_status(db,row,graph,after)
             self.assertEqual(status,old_status)
             self.assertNotEqual(old_deps['entity:c'],deps['entity:c'])
+
+
+class SessionPoolTests(unittest.TestCase):
+    def test_a_returned_session_is_reset_before_reuse(self):
+        from rockingest_engine import db as engine_db
+        with connect() as first:
+            first.autocommit=True
+            pid=first.execute('SELECT pg_backend_pid() AS pid').fetchone()['pid']
+            first.execute("SELECT pg_advisory_lock(hashtextextended('pool-reset-test',0))")
+        with connect() as second:
+            self.assertEqual(second.execute('SELECT pg_backend_pid() AS pid').fetchone()['pid'],pid,'the session is reused')
+            self.assertFalse(second.autocommit,'autocommit is restored')
+            self.assertFalse(second.execute("""SELECT count(*)>0 AS held FROM pg_locks
+                WHERE locktype='advisory' AND pid=pg_backend_pid()""").fetchone()['held'],'session locks are released')
+        with self.assertRaises(RuntimeError):
+            with connect() as failing:
+                failing.execute("UPDATE settings SET paused=paused WHERE id=1")
+                raise RuntimeError('rolled back')
+        with connect() as third:
+            self.assertEqual(third.info.transaction_status,engine_db.psycopg.pq.TransactionStatus.IDLE)
+
+    def test_direct_use_is_an_ordinary_session(self):
+        db=connect()
+        db.execute("SELECT set_config('application_name','direct-use',false)")
+        with db as entered:
+            self.assertEqual(entered.execute('SHOW application_name').fetchone()['application_name'],'direct-use')
+        self.assertTrue(entered.closed,'a directly used session is closed, never pooled')

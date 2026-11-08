@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5
@@ -37,9 +38,118 @@ def database_url() -> str:
     return Path(filename).read_text().strip() if filename else os.environ['ENGINE_DATABASE_URL']
 
 
+def _open(statement_timeout_ms):
+    conn = psycopg.connect(database_url(), row_factory=dict_row,
+                           options=f'-c statement_timeout={int(statement_timeout_ms)} -c idle_in_transaction_session_timeout=60000')
+    # Short-lived sessions almost never reached psycopg's automatic server-side
+    # preparation; a reused one would, and `SELECT *` plans then break when a
+    # deploy changes a table. Keep statements unprepared, as before.
+    conn.prepare_threshold = None
+    return conn
+
+
+# Every unit of engine work used to open its own PostgreSQL session (several a
+# second): a backend fork, SCRAM authentication on both ends and a cold catalog
+# cache each time, most of the database's CPU on 2026-11-08. Sessions are now
+# reused within a process. A returned session is reset to what a new one would
+# be for this code: no open transaction, autocommit off and no session locks.
+POOL_IDLE_PER_TIMEOUT = 6
+POOL_MAX_AGE_SECONDS = 300
+_pool = {}
+_pool_lock = threading.Lock()
+
+
+class _Session:
+    def __init__(self, statement_timeout_ms):
+        self.key = int(statement_timeout_ms)
+        self.conn = None
+        self.direct = False
+
+    def __enter__(self):
+        if self.conn is not None:
+            # Already used directly (it may carry session settings): never pooled.
+            self.direct = True
+            return self.conn
+        now = time.monotonic()
+        with _pool_lock:
+            idle = _pool.setdefault(self.key, [])
+            while idle and self.conn is None:
+                conn, opened = idle.pop()
+                if conn.closed or conn.broken or now - opened > POOL_MAX_AGE_SECONDS:
+                    try: conn.close()
+                    except Exception: pass
+                    continue
+                self.conn, self.opened = conn, opened
+        if self.conn is None:
+            self.conn, self.opened = _open(self.key), now
+        return self.conn
+
+    def __exit__(self, kind, value, traceback):
+        conn = self.conn
+        self.conn = None
+        self.returned = True
+        if self.direct:
+            with conn:
+                if kind is not None:
+                    conn.rollback()
+            return False
+        try:
+            if not conn.closed:
+                if kind is None and not conn.autocommit:
+                    conn.commit()
+                elif not conn.autocommit:
+                    conn.rollback()
+        except Exception:
+            conn.close()
+            if kind is None:
+                raise
+            return False
+        self._release(conn)
+        return False
+
+    def __getattr__(self, name):
+        # Used directly rather than as `with connect() as db`: an ordinary,
+        # unpooled session that the caller closes itself.
+        if name.startswith('__') or name in ('key', 'conn', 'opened', 'direct', 'returned'):
+            raise AttributeError(name)
+        if self.conn is None and getattr(self, 'returned', False):
+            # Already given back: closed as far as its user is concerned.
+            if name == 'closed':
+                return True
+            raise psycopg.InterfaceError('the session has been returned')
+        if self.conn is None:
+            self.conn, self.opened = _open(self.key), time.monotonic()
+        return getattr(self.conn, name)
+
+    def _release(self, conn):
+        try:
+            if conn.closed or conn.broken:
+                return
+            if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                conn.rollback()
+            conn.autocommit = True
+            conn.execute('SELECT pg_advisory_unlock_all()')
+            conn.autocommit = False
+            if time.monotonic() - self.opened > POOL_MAX_AGE_SECONDS:
+                conn.close()
+                return
+            with _pool_lock:
+                idle = _pool.setdefault(self.key, [])
+                if len(idle) < POOL_IDLE_PER_TIMEOUT:
+                    idle.append((conn, self.opened))
+                    return
+            conn.close()
+        except Exception:
+            try: conn.close()
+            except Exception: pass
+
+
 def connect(statement_timeout_ms=30000):
-    return psycopg.connect(database_url(), row_factory=dict_row,
-                          options=f'-c statement_timeout={int(statement_timeout_ms)} -c idle_in_transaction_session_timeout=60000')
+    """A session for one unit of work: `with connect() as db:` commits on success,
+    rolls back on error, and returns the session to this process's pool."""
+    if os.environ.get('ENGINE_DATABASE_POOL') == 'off':
+        return _open(statement_timeout_ms)
+    return _Session(statement_timeout_ms)
 
 
 def migrate():
