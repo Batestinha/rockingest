@@ -1216,6 +1216,30 @@ def recover_jobs(db):
 # Finished sources get their safety-net check less often: events still schedule them directly.
 SETTLED_RECHECK_SECONDS=600
 _settled_checked={}
+# Active sources are prepared again on a pass only when something they depend on
+# changed since their last preparation, or at the latest after this many seconds.
+# Unit completions and review decisions schedule their source directly, so this
+# loop is the safety net, not the trigger (2026-11-08: ~25 refresh modules for
+# every active source every 5 s kept a database core busy finding nothing).
+ACTIVE_RECHECK_SECONDS=60
+_active_checked={}
+
+
+def _version_tokens(db,version_ids):
+    """A cheap summary of what one source's preparation reads, per version."""
+    if not version_ids:
+        return {}
+    rows=db.execute("""SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.web_recipe,
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at),sum(u.attempt),
+                count(u.workflow_id),count(u.error_code),count(*) FILTER(WHERE u.receipt IS NULL AND u.retry_at<=now()))
+             FROM units u WHERE u.version_id=v.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at),
+                count(i.revision_id),count(i.settled_reason),count(i.technical_blocker))
+             FROM interpretation_units i WHERE i.version_id=v.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE q.state='prepared'),max(q.created_at))
+             FROM decision_requests q WHERE q.source_id=v.source_id)) AS token
+        FROM versions v WHERE v.id=ANY(%s::uuid[])""",(list(version_ids),)).fetchall()
+    return {row['id']:row['token'] for row in rows}
 
 
 def maintain_interpretations(db):
@@ -1226,10 +1250,15 @@ def maintain_interpretations(db):
           AND NOT EXISTS(SELECT 1 FROM interpretation_units i WHERE i.version_id=v.id AND i.state NOT IN ('complete','excluded')) AS settled
         FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL ORDER BY v.captured_at""").fetchall()
+    tokens=_version_tokens(db,[version['id'] for version in versions if not version['settled']])
     db.commit()
     for version in versions:
         if version['settled'] and time.monotonic()-_settled_checked.get(version['id'],-SETTLED_RECHECK_SECONDS)<SETTLED_RECHECK_SECONDS:
             continue
+        if not version['settled']:
+            checked=_active_checked.get(version['id'])
+            if checked and checked[1]==tokens.get(version['id']) and time.monotonic()-checked[0]<ACTIVE_RECHECK_SECONDS:
+                continue
         schedule_next(db,version['id'])
         # Identity/contract changes may reopen another root's pages. Reconcile
         # every selected page after preparation, writing only actual changes.
@@ -1238,3 +1267,8 @@ def maintain_interpretations(db):
         # One source at a time: a review must not wait on the whole pass.
         db.commit()
         if version['settled']:_settled_checked[version['id']]=time.monotonic()
+        else:
+            # Taken after this preparation's own writes: the next pass skips it
+            # unless something else changed. Concurrent changes schedule themselves.
+            _active_checked[version['id']]=(time.monotonic(),_version_tokens(db,[version['id']]).get(version['id']))
+            db.commit()
