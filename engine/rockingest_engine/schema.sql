@@ -356,6 +356,12 @@ CREATE INDEX IF NOT EXISTS review_page_events_version_time ON review_page_events
 CREATE INDEX IF NOT EXISTS units_native_pending ON units(version_id,ordinal) WHERE receipt IS NULL;
 CREATE INDEX IF NOT EXISTS units_version ON units(version_id);
 CREATE INDEX IF NOT EXISTS units_interpretation ON units((input->>'interpretationId'));
+-- Pending-work probes compare every interpretation of a source with the pending
+-- units' JSON keys; without these the planner re-read large TOASTed inputs per
+-- row (4.7 s per probe on the largest source, 2026-11-08). Created live with
+-- CREATE INDEX CONCURRENTLY first; schema version unchanged (no live effect).
+CREATE INDEX IF NOT EXISTS units_root_pending ON units((input->>'rootId')) WHERE receipt IS NULL;
+CREATE INDEX IF NOT EXISTS units_interpretation_pending ON units((input->>'interpretationId')) WHERE receipt IS NULL;
 CREATE INDEX IF NOT EXISTS interpretation_units_page_ids ON interpretation_units USING gin(page_ids);
 INSERT INTO engine_schema(version) VALUES(14) ON CONFLICT DO NOTHING;
 -- Per-root call budget window and budget settlement (interpretation_budget.py).
