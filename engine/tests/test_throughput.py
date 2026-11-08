@@ -283,6 +283,26 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT extract(year FROM updated_at) y FROM review_page_progress WHERE version_id=%s',(row['version_id'],)).fetchone()['y'],2000)
             self.assertEqual(db.execute('SELECT count(*) n FROM review_page_events WHERE version_id=%s',(row['version_id'],)).fetchone()['n'],count)
 
+    def test_unchanged_active_source_is_prepared_again_only_on_change_or_when_due(self):
+        identifier,work,_,_=self.fixture()
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['version_id']
+            prepared=[]
+            def prepare(db,version_id):
+                if version_id==version:prepared.append(version_id)
+            workflows._active_checked.pop(version,None)
+            with patch.object(workflows,'schedule_next',side_effect=prepare):
+                workflows.maintain_interpretations(db)
+                workflows.maintain_interpretations(db)
+                self.assertEqual(len(prepared),1,'an unchanged active source waits for its next due check')
+                db.execute('UPDATE units SET attempt=attempt+1 WHERE id=%s',(work,));db.commit()
+                workflows.maintain_interpretations(db)
+                self.assertEqual(len(prepared),2,'a changed unit prepares its source on the next pass')
+                due=workflows.time.monotonic()+workflows.ACTIVE_RECHECK_SECONDS+1
+                with patch.object(workflows.time,'monotonic',return_value=due):
+                    workflows.maintain_interpretations(db)
+                self.assertEqual(len(prepared),3,'the safety-net check still runs once due')
+
     def test_source_preparation_records_reopenings_outside_the_committed_root(self):
         identifier,work,_,graph=self.fixture();self.execute(work,graph)
         review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
