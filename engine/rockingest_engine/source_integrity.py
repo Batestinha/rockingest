@@ -196,7 +196,7 @@ AREA_REASON = 'A sector the guide divides into sectors is an area.'
 EMPTY_AREA_REASON = 'Only stood over an area of the guide; the region holds that area now.'
 SHARED_APPROACH_REASON = "The guide's approach reaches several of the area's sectors; a full approach belongs to one sector."
 OWNER_LEVELS_ORIGIN = 'owner-levels:'
-SAME_PLACE_REASON = 'The area and the sector under it have one name: they are one place, and the area holds its sectors.'
+SAME_PLACE_REASON = 'The only thing in its area, holding sectors: the area is that level and holds its sectors.'
 
 
 def _subject_of(db, key):
@@ -245,34 +245,38 @@ def sectors_holding_sectors(db, version):
     sector inside a sector: what holds sectors is an area, and an area sits directly under its region.
     So the holding sector becomes an area under the nearest region above it. Statements an area cannot
     hold go to its sectors: parking serves each of them; an approach goes to its one sector, or is
-    withdrawn when several share it, since a full approach belongs to one sector. A container left
-    between the region and the new area that no longer holds anything, and that the guide does not name
-    apart from its region, is withdrawn. Where the area above already has the sector's name, they are one
-    place: the area takes its sectors and what it does not yet say, and the sector is withdrawn. A guide with
-    four levels (an area, a group in it, the group's sectors) keeps the group as an area beside the outer
-    one. A sector that also holds boulders of its own stays a sector.
+    withdrawn when several share it, since a full approach belongs to one sector. Where the holding sector
+    is the only thing in its area, the two are one level: the area takes its sectors and what it does not
+    yet say (its name too, if it has none), and the sector is withdrawn. A guide with four levels (an area
+    holding other things and a group of sectors) keeps the group as an area beside the outer one. A
+    container left between that holds nothing and says nothing of its own is withdrawn. A sector that also
+    holds boulders of its own stays a sector. Names never decide anything: places of every level may share one.
     """
     from .climbing_core import validate_claim
     from .label_nature import _become, _deliver_changes, _withdraw
     changed = []
     for holder in db.execute("""SELECT e.*,b.source_subject_id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
-        WHERE e.version_id=%s AND e.kind='sector'
-        AND EXISTS(SELECT 1 FROM entities s WHERE s.parent_key=e.key AND s.kind='sector')
-        AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('boulder','low_cliff'))
+        WHERE e.version_id=%s AND ((e.kind='sector'
+            AND EXISTS(SELECT 1 FROM entities s WHERE s.parent_key=e.key AND s.kind='sector')
+            AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('boulder','low_cliff')))
+          -- An area filed inside an area is the same question, whatever made it so.
+          OR (e.kind='area' AND EXISTS(SELECT 1 FROM entities p WHERE p.key=e.parent_key AND p.kind='area')))
         ORDER BY e.key""", (version['id'],)).fetchall():
         sectors = [_subject_of(db, row['key']) for row in db.execute(
             "SELECT key FROM entities WHERE parent_key=%s AND kind='sector' ORDER BY key", (holder['key'],)).fetchall()]
         sectors = [sector for sector in sectors if sector]
         parent = _subject_of(db, holder['parent_key']) if holder['parent_key'] else None
-        # An area and the sector under it printed with one name are one place: the area takes the sectors.
-        same_place = parent and parent['kind'] == 'area' and _plain(parent['name']) == _plain(holder['name'])
+        # The only thing in its area is that area's level: the area takes the sectors. Names decide nothing;
+        # a boulder, sector, area and region may all share one.
+        same_place = bool(parent and parent['kind'] == 'area' and not db.execute(
+            'SELECT 1 FROM entities WHERE parent_key=%s AND key<>%s LIMIT 1', (parent['key'], holder['key'])).fetchone())
         area_fields = {row['field'] for row in db.execute(
             'SELECT DISTINCT field FROM facts WHERE subject_key=%s AND NOT superseded AND NOT removed', (parent['key'],)).fetchall()} if same_place else set()
         for fact in db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
             WHERE f.subject_key=%s AND NOT f.superseded AND NOT f.removed ORDER BY f.id""", (holder['key'],)).fetchall():
             try:
                 validate_claim('area', fact['field'], fact['value'])
-                if same_place and fact['field'] not in area_fields and fact['field'] not in ('name', 'subject_relation', 'spatial_observation', 'map_position'):
+                if same_place and fact['field'] not in area_fields and fact['field'] not in ('subject_relation', 'spatial_observation', 'map_position'):
                     changed.append(_copy_fact(db, version, fact, parent, OWNER_LEVELS_ORIGIN + holder['key'], SAME_PLACE_REASON))
                 continue
             except Exception:
@@ -287,7 +291,8 @@ def sectors_holding_sectors(db, version):
                 changed += _move_under(db, version, _subject_of(db, child['key']), parent)
             changed += _withdraw(db, holder, SAME_PLACE_REASON)
             continue
-        changed += _become(db, holder, 'area', AREA_REASON)
+        if holder['kind'] != 'area':
+            changed += _become(db, holder, 'area', AREA_REASON)
         holder = _subject_of(db, holder['key'])
         region = _region_above(db, holder)
         old_parent = holder['parent_key']
@@ -301,12 +306,13 @@ def sectors_holding_sectors(db, version):
         if region and old_parent != region['key']:
             changed += _move_under(db, version, holder, region)
             between = _subject_of(db, old_parent) if old_parent else None
+            # A container left holding nothing, that says nothing of its own, only stood over this one.
             if between and between['kind'] in ('area', 'sector') and not db.execute(
-                    'SELECT 1 FROM entities WHERE parent_key=%s LIMIT 1', (between['key'],)).fetchone():
-                named = db.execute("""SELECT value#>>'{}' AS name FROM facts WHERE subject_key=%s AND field='name'
-                    AND NOT superseded AND NOT removed LIMIT 1""", (between['key'],)).fetchone()
-                if not named or _plain(named['name']) in ('', _plain(region['name'])):
-                    changed += _withdraw(db, between, EMPTY_AREA_REASON)
+                    'SELECT 1 FROM entities WHERE parent_key=%s LIMIT 1', (between['key'],)).fetchone() and not db.execute(
+                    """SELECT 1 FROM facts WHERE subject_key=%s AND NOT superseded AND NOT removed
+                    AND field NOT IN ('name','source_label','subject_relation','spatial_observation','map_position') LIMIT 1""",
+                    (between['key'],)).fetchone():
+                changed += _withdraw(db, between, EMPTY_AREA_REASON)
     if changed:
         _deliver_changes(db, version, [item for item in changed if item])
     return [item for item in changed if item]
