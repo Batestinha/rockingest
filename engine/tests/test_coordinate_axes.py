@@ -45,6 +45,15 @@ class SourceAxisOrderTests(unittest.TestCase):
         swapped = coordinate_axes.upgraded(observation('(-8.401000, 40.215000)'), 'longitude_latitude')
         self.assertEqual(swapped['normalized']['geometry']['coordinates'], [-8.401, 40.215])
 
+    def test_an_order_already_recorded_for_the_text_stands(self):
+        # Earlier readings kept the stated order in raw.axisOrder but could not read it without a stated CRS.
+        value = observation('(40.215000, -8.401000)')
+        value['raw']['axisOrder'] = 'latitude_longitude'
+        for order in (None, 'longitude_latitude'):
+            result = coordinate_axes.upgraded(value, order)
+            self.assertEqual(result['normalized']['geometry']['coordinates'], [-8.401, 40.215])
+            self.assertNotIn(coordinate_axes.WARNING, result['normalization']['warnings'])
+
     def test_typeset_and_run_together_forms_are_read(self):
         for text in ('40°12’36.0”N 8°24’18.0”W', '40°12\'36.0"N8°24\'18.0"W'):
             value = observation(text)

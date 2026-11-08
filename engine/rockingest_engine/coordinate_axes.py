@@ -62,7 +62,9 @@ def upgraded(value, order):
     """The same observation read under the current rules, bare decimal pairs in the established order (if any), or None."""
     from .place_migration import raw_input
     raw = raw_input(value)
-    by_pair = order is not None and not spatial.first_printed_coordinates(raw.get('coordinateText')) and bool(spatial.decimal_pair_text(raw.get('coordinateText')))
+    # An order the reading already recorded for this text stands; the source's pairs only fill a missing one.
+    by_pair = (order is not None and not raw.get('sourceAxisOrder') and not spatial.first_printed_coordinates(raw.get('coordinateText'))
+               and bool(spatial.decimal_pair_text(raw.get('coordinateText'))))
     raw = {**raw, 'sourceAxisOrder': order if by_pair else raw.get('sourceAxisOrder')}
     subject = value['subject']
     result = spatial.observation(raw, subject['sourceSubjectId'], subject['kind'], subject['parentSourceSubjectId'])
@@ -79,7 +81,7 @@ def apply(db, version):
         EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.decision='approved' AND d.fact_sha256=f.fact_sha256) AS approved
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         WHERE f.version_id=%s AND f.field='spatial_observation' AND NOT f.superseded AND NOT f.removed AND f.inherited_decision_id IS NULL
-        AND f.value->'normalized'='null'::jsonb AND f.value#>>'{raw,basis}'='printed_coordinates' AND f.value#>>'{raw,axisOrder}' IS NULL''',
+        AND f.value->'normalized'='null'::jsonb AND f.value#>>'{raw,basis}'='printed_coordinates\'''',
         (version['id'],)).fetchall()
     if not rows:
         return 0
