@@ -453,6 +453,43 @@ class CatalogueUpkeepTests(unittest.TestCase):
                     self.assertTrue(workflows.catalogue_upkeep(db),'the safety-net pass still runs once due')
                 self.assertEqual(len(ran),runs+2)
 
+    def test_a_finished_source_is_positioned_again_only_on_its_own_change_or_when_due(self):
+        from rockingest_engine import place_positions as positions
+        identifier,work,_,_=self.fixture()
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['version_id']
+            db.execute("UPDATE interpretation_runs SET state='complete' WHERE version_id=%s",(version,));db.commit()
+            ran=[]
+            def one(db,row,paused):
+                if row['id']==version:ran.append(paused)
+            positions._positions_checked.pop(str(version),None)
+            with patch.object(positions,'_schedule_version',side_effect=one):
+                positions.schedule(db);positions.schedule(db)
+                self.assertEqual(len(ran),1,'an unchanged finished source rests')
+                # Retry bookkeeping on its units is not a change.
+                db.execute("UPDATE units SET attempt=attempt+1,error_code='inference_account_wait' WHERE id=%s",(work,))
+                positions.schedule(db)
+                self.assertEqual(len(ran),1)
+                # Something of its own changing is.
+                db.execute("INSERT INTO source_subject_identities(id,source_id) SELECT %s,source_id FROM versions WHERE id=%s",(uid(),version))
+                positions.schedule(db)
+                self.assertEqual(len(ran),2,'its own change wakes it')
+                db.execute("UPDATE settings SET paused=true WHERE id=1")
+                positions.schedule(db)
+                self.assertEqual(ran[-1],True,'a pause is a change')
+                db.execute("UPDATE settings SET paused=false WHERE id=1")
+                positions.schedule(db);count=len(ran)
+                due=positions.time.monotonic()+positions.POSITIONS_RECHECK_SECONDS+1
+                with patch.object(positions.time,'monotonic',return_value=due):
+                    positions.schedule(db)
+                self.assertEqual(len(ran),count+1,'the safety-net pass still runs once due')
+            def fail(db,row,paused):
+                if row['id']==version:raise RuntimeError('this source only')
+            with patch.object(positions,'_schedule_version',side_effect=fail):
+                positions.schedule(db)
+            self.assertNotIn(str(version),positions._positions_checked,'a failed source is tried on the next pass')
+            db.rollback()
+
     def test_a_failed_upkeep_step_is_tried_on_the_next_pass(self):
         with connect() as db:
             workflows._catalogue_checked=None
