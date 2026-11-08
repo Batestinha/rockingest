@@ -205,7 +205,7 @@ def preparation_token(db, version_id):
     execution failures are recorded in last_execution_error and count."""
     return db.execute("""SELECT concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.web_recipe,v.current,
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at),
-                count(u.last_execution_error),count(*) FILTER(WHERE u.receipt IS NULL AND u.workflow_id IS NULL))
+                count(u.last_execution_error))
              FROM units u WHERE u.version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at),
                 count(i.revision_id),count(i.settled_reason),count(i.technical_blocker),count(i.settled_revision_id),max(i.budget_from))
