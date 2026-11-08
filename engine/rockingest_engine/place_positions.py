@@ -23,6 +23,10 @@ INCONSISTENT_METRES = 50.0
 # A sketch position less sure than this says which place a boulder is in, not where in it: no point is delivered for
 # it, and one delivered earlier is withdrawn. The owner then lists the boulder unplaced instead of drawing it somewhere.
 PLACEABLE_METRES = 500.0
+# Rougher than that but within this, the sketch still says which place a sector is in: that is delivered as the
+# sector's whereabouts (an area reference the owner draws as a search area), never as a position.
+WHEREABOUTS_METRES = 5000.0
+WHEREABOUTS = 'whereabouts_only'
 BATCH = 400
 _NUMBER = {'type': 'number', 'minimum': 0, 'maximum': 1}
 _SEGMENT = {'type': ['object', 'null'], 'additionalProperties': False, 'required': ['x1', 'y1', 'x2', 'y2'],
@@ -310,13 +314,16 @@ def page_fit(db, row):
 SKETCH_ONLY = 'sketch_arrangement_only'
 
 
-def observation(subject_id, kind, parent_id, longitude, latitude, uncertainty, method, *, extent=None, level='fitted'):
+def observation(subject_id, kind, parent_id, longitude, latitude, uncertainty, method, *, extent=None, level='fitted', role='subject_position'):
     geometry = {'type': 'Point', 'coordinates': [round(longitude, 7), round(latitude, 7)]}
     warnings = ['approximate_position_from_sketch', 'wgs84_datum_assumed'] + ([SKETCH_ONLY] if level == 'rough' else [])
     how = ('Sketch arrangement around ' if level == 'rough' else 'Approximate, calculated from ') + method
+    if role == 'area_reference':
+        warnings.append(WHEREABOUTS)
+        how = 'Whereabouts only: ' + method
     return {'schemaVersion': 1, 'contract': 'source.spatial-observation.v1',
             'subject': {'sourceSubjectId': subject_id, 'kind': kind, 'parentSourceSubjectId': parent_id},
-            'role': 'subject_position',
+            'role': role,
             'raw': {'basis': 'source_geometry', 'coordinateText': None, 'geometryText': None, 'precisionText': None,
                     'uncertaintyText': None, 'extentText': None, 'relativeLocation': 'Calculated from the source sketch map.',
                     'crs': 'EPSG:4326', 'datum': 'WGS84', 'axisOrder': 'longitude_latitude'},
@@ -677,14 +684,26 @@ def derive(db, version, preferred=()):
     # revive what retract_replaced withdraws, over and over.
     chosen = {}
     placed = {}
+    rough = {}
+
+    def whereabouts(sector, lon, lat, located, marker, row):
+        """The tightest rough anchor for a sector: where its page's sketch is anchored, and how sure that is."""
+        if not sector or located['uncertainty'] > WHEREABOUTS_METRES:
+            return
+        anchor = located.get('anchorPage')
+        where = located['locate'](anchor['x'], anchor['y']) if anchor else (lon, lat)
+        if sector not in rough or located['uncertainty'] < rough[sector][2]['uncertainty']:
+            rough[sector] = (where[0], where[1], located, marker, row)
     for sector, marker, lon, lat, located, row in best_marks(located_sectors(db, version)):
         if located['uncertainty'] > PLACEABLE_METRES:
+            whereabouts(sector, lon, lat, located, marker, row)
             continue
         placed[sector] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], sector):
             chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted')), marker, row['work_id'], 'landmark-sector')
     for subject_key, marker, lon, lat, located, row in best_marks(located_markers(db, version)):
         if located['uncertainty'] > PLACEABLE_METRES:
+            whereabouts(_sector_of(db, subject_key), lon, lat, located, marker, row)
             continue
         placed[subject_key] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], subject_key):
@@ -714,6 +733,13 @@ def derive(db, version, preferred=()):
             citation = db.execute('''SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
                 ORDER BY field='name' DESC LIMIT 1''', (version['id'], parent)).fetchone() or first[3]
             chosen[parent] = (value, citation, first[4]['work_id'], level)
+    # A sector whose boulders the sketch cannot place still gets its whereabouts: the anchor the
+    # sketch hangs from and how far that may be off, for the owner to draw as a search area.
+    for sector, (lon, lat, located, marker, row) in sorted(rough.items()):
+        if sector in placed or not _approved(db, version['id'], sector) or _placed_descendant(db, sector):
+            continue
+        chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method'], level='rough', role='area_reference'),
+                          marker, row['work_id'], 'whereabouts')
     # Linked-map positions already won this pass. Do not materialize a losing
     # sketch only to retract it again: that would create an endless stream of
     # identical withdrawals and new canonical revisions.
@@ -723,6 +749,24 @@ def derive(db, version, preferred=()):
     created = [_store(db, version, key, value, source, citation, unit, origin)
                for key, (value, citation, unit, origin) in chosen.items() if key not in preferred_subjects]
     return created
+
+
+def _sector_of(db, key):
+    """The sector a marked subject belongs to, up the producer's own index."""
+    for _ in range(6):
+        row = db.execute('SELECT kind,parent_key FROM entities WHERE key=%s', (key,)).fetchone()
+        if not row:
+            return None
+        if row['kind'] == 'sector':
+            return key
+        key = row['parent_key']
+        if not key:
+            return None
+    return None
+
+
+def _placed_descendant(db, sector):
+    return placed_boulder_under(db, sector)
 
 
 REREAD_STAGE, REREAD_VERSION = 'reread', 'reread-v1'
@@ -736,6 +780,7 @@ FILLED_IN = 'its own place'
 REPLACED = 'A better position replaced this one.'
 UNPLACEABLE = 'The sketch is only roughly placed; this position says nothing about where it is.'
 STALE_CONTAINER = 'Nothing in this container is placed any more; its calculated position went with its boulders.'
+STALE_WHEREABOUTS = 'A boulder of this sector is placed now; its rough whereabouts are no longer needed.'
 EXACT_METRES, ROUGH_METRES, BESIDE_EXACT_METRES = 100.0, 1000.0, 300.0
 LEFTOVER = 'Nothing in this source is in this sector.'
 # A subject nothing ties to a place is taken to be in a sector this close.
@@ -833,7 +878,7 @@ def retract_replaced(db, version, stored):
     return db.execute('''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%s AND f.removed AND f.verification_note=ANY(%s) AND r.previous_revision_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT %s''',
-        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, STALE_CONTAINER], BATCH)).fetchall()
+        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, STALE_CONTAINER, STALE_WHEREABOUTS], BATCH)).fetchall()
 
 
 def placed_boulder_under(db, container_key, within=PLACEABLE_METRES):
@@ -861,7 +906,11 @@ def retract_unplaceable(db, version):
         WHERE f.version_id=%s AND f.field='spatial_observation' AND f.recipe=%s AND NOT f.removed AND NOT f.superseded
         ORDER BY f.id''', (version['id'], RECIPE)).fetchall():
         metres = ((fact['value'].get('positionalUncertainty') or {}).get('horizontalMetres')) or 0.0
-        if metres > PLACEABLE_METRES:
+        if WHEREABOUTS in ((fact['value'].get('normalization') or {}).get('warnings') or []):
+            if not placed_boulder_under(db, fact['subject_key']):
+                continue
+            note = STALE_WHEREABOUTS
+        elif metres > PLACEABLE_METRES:
             note = UNPLACEABLE
         elif fact['entity_kind'] in ('sector', 'area') and not placed_boulder_under(db, fact['subject_key']):
             note = STALE_CONTAINER

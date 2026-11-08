@@ -612,6 +612,16 @@ def first_place(places):
     return None
 
 
+def tightest_place(places, area_name, version_name):
+    """Of the places the page names and the guide's own area name, the one the map knows most narrowly.
+
+    A page naming the nearest town places a sketch within the town's whole extent (25 km for Covilhã), while
+    the guide's area name ("Pedra do Urso") is often a named spot the map knows to a kilometre.
+    """
+    candidates = [found for found in (first_place(places), first_place([area_name, re.sub(r'\.[a-z0-9]+$', '', version_name or '').replace('_', ' ')])) if found]
+    return min(candidates, key=lambda found: found['uncertainty']) if candidates else None
+
+
 def fallback_place(siblings, version_name, area_name):
     """Somewhere for a source whose stated places the map does not know."""
     if siblings:
@@ -678,7 +688,7 @@ def perform(unit, settings):
     reading = result['output']
     jsonschema.validate(reading, SCHEMA)
     try:
-        locality = printed or sector or guide_anchor(guide_rows, [names['area_name'], *reading['places']]) or first_place(reading['places'])
+        locality = printed or sector or guide_anchor(guide_rows, [names['area_name'], *reading['places']]) or tightest_place(reading['places'], names['area_name'], names['display_name'])
         fallback = None if locality else fallback_place(siblings, names['display_name'], names['area_name'])
         features = _features(reading, locality or fallback, siblings)
         anchor = locality or fallback

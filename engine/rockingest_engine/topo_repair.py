@@ -324,7 +324,10 @@ def _photos(page):
         left, bottom, right, top = item.get_bounds()
         data = _image_bytes(item)
         box = (left / width, 1 - top / height, right / width, 1 - bottom / height)
-        rgb = np.array(Image.open(io.BytesIO(data)).convert('RGB'))
+        try:
+            rgb = np.array(Image.open(io.BytesIO(data)).convert('RGB'))
+        except Exception:  # A photo stored in a form PIL cannot read is left as printed; the page's other photos are still repaired.
+            continue
         h, w = rgb.shape[:2]
         for x0, y0, x1, y1 in panels(rgb):
             span_x, span_y = box[2] - box[0], box[3] - box[1]

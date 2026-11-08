@@ -327,6 +327,54 @@ class OnePositionPerSubject(unittest.TestCase):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
         self.assertEqual(stored, [('near', [3.0, 4.0])])
 
+    def test_a_sector_the_sketch_cannot_place_gets_its_whereabouts_instead(self):
+        # Anchored on a village: too rough for a boulder point, but it says which place the sector is in.
+        rough = {'uncertainty': 1800.0, 'method': 'the place named Vila', 'level': 'rough', 'anchorPage': {'x': .5, 'y': .5},
+                 'locate': lambda x, y: (-8.0 + (x - .5) * .01, 40.0 + (.5 - y) * .01)}
+        marks = [({'id': 'a', 'subject_key': 'rock-1'}, -8.004, 40.003, rough, {'page_id': 'p', 'work_id': 'w'}),
+                 ({'id': 'b', 'subject_key': 'rock-2'}, -7.996, 40.001, rough, {'page_id': 'p', 'work_id': 'w'})]
+        stored = []
+        class Result:
+            def fetchone(self): return None
+            def fetchall(self): return []
+        class Db:
+            def execute(self, *a, **k): return Result()
+        with patch.object(positions, 'located_sectors', return_value=[]), patch.object(positions, 'located_markers', return_value=marks), \
+             patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
+             patch.object(positions, '_sector_of', return_value='the-sector'), patch.object(positions, '_placed_descendant', return_value=False), \
+             patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value))):
+            positions.derive(Db(), {'id': 'v', 'source_id': 's'})
+        self.assertEqual([key for key, _ in stored], ['the-sector'])
+        value = stored[0][1]
+        self.assertEqual(value['role'], 'area_reference')
+        self.assertIn(positions.WHEREABOUTS, value['normalization']['warnings'])
+        self.assertEqual(value['normalized']['geometry']['coordinates'], [-8.0, 40.0])  # the sketch's anchor, not a boulder
+        self.assertEqual(value['positionalUncertainty']['horizontalMetres'], 1800.0)
+        # Once a boulder of the sector is placed, no whereabouts are made.
+        stored.clear()
+        with patch.object(positions, 'located_sectors', return_value=[]), patch.object(positions, 'located_markers', return_value=marks), \
+             patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
+             patch.object(positions, '_sector_of', return_value='the-sector'), patch.object(positions, '_placed_descendant', return_value=True), \
+             patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value))):
+            positions.derive(Db(), {'id': 'v', 'source_id': 's'})
+        self.assertEqual(stored, [])
+        # And an anchor rougher than the whereabouts bound says nothing worth drawing.
+        town = {**rough, 'uncertainty': 24819.0}
+        far = [({'id': 'a', 'subject_key': 'rock-1'}, -8.0, 40.0, town, {'page_id': 'p', 'work_id': 'w'})]
+        with patch.object(positions, 'located_sectors', return_value=[]), patch.object(positions, 'located_markers', return_value=far), \
+             patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
+             patch.object(positions, '_sector_of', return_value='the-sector'), patch.object(positions, '_placed_descendant', return_value=False), \
+             patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value))):
+            positions.derive(Db(), {'id': 'v', 'source_id': 's'})
+        self.assertEqual(stored, [])
+
+    def test_the_guides_own_area_name_anchors_tighter_than_the_town_a_page_names(self):
+        covilha = {'name': 'Covilhã', 'longitude': -7.5, 'latitude': 40.28, 'uncertainty': 24819.0}
+        urso = {'name': 'Pedra do Urso', 'longitude': -7.58, 'latitude': 40.31, 'uncertainty': 1000.0}
+        with patch.object(sketch, 'first_place', side_effect=lambda texts: urso if 'Pedra do Urso' in texts else covilha):
+            self.assertEqual(sketch.tightest_place(['Covilhã'], 'Pedra do Urso', 'pdurso-sng-tiled.pdf'), urso)
+            self.assertEqual(sketch.tightest_place(['Covilhã'], None, 'x.pdf'), covilha)
+
     def test_a_sector_marked_on_two_pages_uses_the_more_exact_page_and_keeps_it(self):
         rough, exact = {'uncertainty': 1000.0, 'method': 'rough'}, {'uncertainty': 80.0, 'method': 'exact'}
         marks = [({'id': 'a', 'subject_key': 'sector'}, 1.0, 1.0, rough, {'page_id': 'p1', 'work_id': 'w'}),
