@@ -409,6 +409,60 @@ class PersistenceTests(unittest.TestCase):
             self.assertNotEqual(old_deps['entity:c'],deps['entity:c'])
 
 
+class CatalogueUpkeepTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):database_fixtures.PersistenceTests.setUpClass.__func__(cls)
+    @classmethod
+    def tearDownClass(cls):database_fixtures.PersistenceTests.tearDownClass.__func__(cls)
+    fixture=fixtures.InterpretationPersistenceTests.fixture
+    setUp=fixtures.InterpretationPersistenceTests.setUp
+    tearDown=fixtures.InterpretationPersistenceTests.tearDown
+
+    def flushed(self,db):
+        # Write counters reach pg_stat_user_tables when a session goes idle; force it for the test.
+        db.commit();db.execute('SELECT pg_stat_force_next_flush()');db.commit()
+
+    def test_catalogue_upkeep_runs_again_only_on_change_or_when_due(self):
+        identifier,work,_,_=self.fixture()
+        ran=[]
+        def step(db):ran.append(1)
+        with patch('rockingest_engine.place_positions.schedule',side_effect=step),\
+                patch('rockingest_engine.auto_publish.maintain'),patch('rockingest_engine.source_guides.maintain'),\
+                patch('rockingest_engine.book_reading.maintain'):
+            with connect() as db:
+                workflows._catalogue_checked=None
+                self.assertTrue(workflows.catalogue_upkeep(db))
+                self.flushed(db)
+                workflows.catalogue_upkeep(db)
+                self.flushed(db)
+                runs=len(ran)
+                self.assertFalse(workflows.catalogue_upkeep(db),'nothing changed: upkeep rests')
+                # Retry bookkeeping is not a change upkeep reads.
+                db.execute("""UPDATE units SET attempt=attempt+1,workflow_id='retry:test',error_code='inference_account_wait',
+                    retry_at=now()+interval '30 seconds' WHERE id=%s""",(work,))
+                self.flushed(db)
+                self.assertFalse(workflows.catalogue_upkeep(db),'a provider wait does not wake upkeep')
+                # A new fact row (any write to a table upkeep reads) does.
+                db.execute("UPDATE interpretation_units SET state=state WHERE id=%s",(identifier,))
+                self.flushed(db)
+                self.assertTrue(workflows.catalogue_upkeep(db),'a change wakes upkeep')
+                self.flushed(db)
+                self.assertFalse(workflows.catalogue_upkeep(db))
+                due=workflows.time.monotonic()+workflows.CATALOGUE_RECHECK_SECONDS+1
+                with patch.object(workflows.time,'monotonic',return_value=due):
+                    self.assertTrue(workflows.catalogue_upkeep(db),'the safety-net pass still runs once due')
+                self.assertEqual(len(ran),runs+2)
+
+    def test_a_failed_upkeep_step_is_tried_on_the_next_pass(self):
+        with connect() as db:
+            workflows._catalogue_checked=None
+            with patch('rockingest_engine.place_positions.schedule',side_effect=RuntimeError('statement timeout')),\
+                    patch('rockingest_engine.auto_publish.maintain'),patch('rockingest_engine.source_guides.maintain'),\
+                    patch('rockingest_engine.book_reading.maintain'):
+                self.assertTrue(workflows.catalogue_upkeep(db))
+                self.assertTrue(workflows.catalogue_upkeep(db))
+
+
 class SessionPoolTests(unittest.TestCase):
     def test_a_returned_session_is_reset_before_reuse(self):
         from rockingest_engine import db as engine_db
