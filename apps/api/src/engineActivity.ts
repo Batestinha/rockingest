@@ -19,5 +19,8 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
       -- Succeeded units older than the window are dropped by the shared filter anyway ($2 = one task, $6 = since);
       -- skipping them here avoids building JSON for every unit ever run on each Hub poll.
       AND ($2::text IS NOT NULL OR u.receipt IS NULL
-        OR coalesce(u.completed_at,to_timestamp(w.updated_at/1000.0),v.updated_at)>=$6::timestamptz)`,query);
+        OR coalesce(u.completed_at,to_timestamp(w.updated_at/1000.0),v.updated_at)>=$6::timestamptz)
+      -- Same rule on units alone (completed_at decides when present), so it runs before the joins
+      -- and the plan stays a small nested loop instead of a parallel hash over every unit.
+      AND ($2::text IS NOT NULL OR u.receipt IS NULL OR u.completed_at IS NULL OR u.completed_at>=$6::timestamptz)`,query);
 }
