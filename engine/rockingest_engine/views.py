@@ -147,7 +147,7 @@ SETTLED_ROW_SECONDS = 600
 INLINE_BUILD_SECONDS = 4
 BUILD_STATEMENT_TIMEOUT_MS = 180000
 MISSING_ROWS_POLL_MS = 2000
-WATCH_SECONDS = 15
+WATCH_SECONDS = 45
 _rows = {}
 _rows_lock = threading.Lock()
 _refreshing = set()
@@ -166,7 +166,7 @@ def source_fingerprints(db, version_ids):
              FROM units u WHERE u.version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE f.ready),count(*) FILTER(WHERE f.superseded),count(*) FILTER(WHERE f.removed),
                 sum(hashtext(f.fact_sha256)::bigint),count(f.inherited_decision_id)) FROM facts f WHERE f.version_id=v.id),
-          (SELECT concat_ws('/',count(*),max(d.created_at)) FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=v.id),
+          (SELECT concat_ws('/',count(*),max(d.created_at)) FROM decisions d JOIN decision_requests q ON q.id=d.request_id WHERE q.source_id=v.source_id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state NOT IN ('delivered','revoked')),count(*) FILTER(WHERE state='revoked'))
              FROM deliveries WHERE version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at))
