@@ -1049,6 +1049,9 @@ def _maintenance_step(db, label, step, *args):
 # the latest after this many seconds. 2026-11-08: the pass took ~20 s every 25 s while every
 # source sat in review, finding nothing: half of the engine's database time.
 CATALOGUE_RECHECK_SECONDS = 300
+# While sources are being read something changes on almost every pass; upkeep then runs at
+# most this often, so positions, publishing and guides still follow within about a minute.
+CATALOGUE_MIN_INTERVAL_SECONDS = 60
 # Retry and progress bookkeeping that keeps changing while nothing catalogue upkeep reads does.
 # The upkeep's own view of them is summarised directly in catalogue_token().
 CATALOGUE_CHURN_TABLES = ('units', 'execution_spans', 'inference_workers', 'provider_admissions', 'versions',
@@ -1076,6 +1079,16 @@ def catalogue_token(db):
     return tuple(row.values())
 
 
+def _dispatch_ready_calibrations(db):
+    from .place_positions import dispatch_ready_calibrations
+    paused = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']
+    if paused:
+        return
+    for row in db.execute('''SELECT DISTINCT version_id FROM units WHERE kind='map_calibration'
+            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''').fetchall():
+        dispatch_ready_calibrations(db, row['version_id'], paused)
+
+
 def catalogue_upkeep(db):
     """Run catalogue upkeep when due; True when it ran."""
     global _catalogue_checked
@@ -1083,6 +1096,10 @@ def catalogue_upkeep(db):
     db.commit()
     checked = _catalogue_checked
     if checked and checked[1] == token and time.monotonic() - checked[0] < CATALOGUE_RECHECK_SECONDS:
+        return False
+    if checked and time.monotonic() - checked[0] < CATALOGUE_MIN_INTERVAL_SECONDS:
+        # Ready calibration retries are not held back by the interval.
+        _maintenance_step(db, 'dispatch_ready_calibrations', _dispatch_ready_calibrations)
         return False
     from .place_positions import schedule as schedule_place_positions
     from .auto_publish import maintain as auto_publish
@@ -1095,7 +1112,8 @@ def catalogue_upkeep(db):
             _maintenance_step(db, 'read_books', read_books)]
     # The token from before this pass: the pass's own writes bring one more pass, which then
     # finds nothing to write, and upkeep rests until something else changes.
-    _catalogue_checked = (time.monotonic(), token) if all(done) else None
+    # A failed step clears the token, so the next due pass runs again whatever changed.
+    _catalogue_checked = (time.monotonic(), token if all(done) else None)
     return True
 
 

@@ -424,34 +424,40 @@ class CatalogueUpkeepTests(unittest.TestCase):
 
     def test_catalogue_upkeep_runs_again_only_on_change_or_when_due(self):
         identifier,work,_,_=self.fixture()
-        ran=[]
+        ran=[];clock=[1000.0]
         def step(db):ran.append(1)
+        def later(seconds):clock[0]+=seconds
         with patch('rockingest_engine.place_positions.schedule',side_effect=step),\
                 patch('rockingest_engine.auto_publish.maintain'),patch('rockingest_engine.source_guides.maintain'),\
-                patch('rockingest_engine.book_reading.maintain'):
+                patch('rockingest_engine.book_reading.maintain'),\
+                patch.object(workflows.time,'monotonic',side_effect=lambda:clock[0]):
             with connect() as db:
                 workflows._catalogue_checked=None
                 self.assertTrue(workflows.catalogue_upkeep(db))
-                self.flushed(db)
+                self.flushed(db);later(61)
                 workflows.catalogue_upkeep(db)
-                self.flushed(db)
+                self.flushed(db);later(61)
                 runs=len(ran)
                 self.assertFalse(workflows.catalogue_upkeep(db),'nothing changed: upkeep rests')
                 # Retry bookkeeping is not a change upkeep reads.
                 db.execute("""UPDATE units SET attempt=attempt+1,workflow_id='retry:test',error_code='inference_account_wait',
                     retry_at=now()+interval '30 seconds' WHERE id=%s""",(work,))
-                self.flushed(db)
+                self.flushed(db);later(61)
                 self.assertFalse(workflows.catalogue_upkeep(db),'a provider wait does not wake upkeep')
-                # A new fact row (any write to a table upkeep reads) does.
+                # A write to a table upkeep reads does, though not twice within the minimum interval.
                 db.execute("UPDATE interpretation_units SET state=state WHERE id=%s",(identifier,))
-                self.flushed(db)
+                self.flushed(db);later(61)
                 self.assertTrue(workflows.catalogue_upkeep(db),'a change wakes upkeep')
-                self.flushed(db)
+                db.execute("UPDATE interpretation_units SET state=state WHERE id=%s",(identifier,))
+                self.flushed(db);later(10)
+                self.assertFalse(workflows.catalogue_upkeep(db),'at most once per minimum interval')
+                later(workflows.CATALOGUE_MIN_INTERVAL_SECONDS)
+                self.assertTrue(workflows.catalogue_upkeep(db),'and then it follows the change')
+                self.flushed(db);later(61)
                 self.assertFalse(workflows.catalogue_upkeep(db))
-                due=workflows.time.monotonic()+workflows.CATALOGUE_RECHECK_SECONDS+1
-                with patch.object(workflows.time,'monotonic',return_value=due):
-                    self.assertTrue(workflows.catalogue_upkeep(db),'the safety-net pass still runs once due')
-                self.assertEqual(len(ran),runs+2)
+                later(workflows.CATALOGUE_RECHECK_SECONDS+1)
+                self.assertTrue(workflows.catalogue_upkeep(db),'the safety-net pass still runs once due')
+                self.assertEqual(len(ran),runs+3)
 
     def test_a_finished_source_is_positioned_again_only_on_its_own_change_or_when_due(self):
         from rockingest_engine import place_positions as positions
@@ -466,10 +472,12 @@ class CatalogueUpkeepTests(unittest.TestCase):
             with patch.object(positions,'_schedule_version',side_effect=one):
                 positions.schedule(db);positions.schedule(db)
                 self.assertEqual(len(ran),1,'an unchanged finished source rests')
-                # Retry bookkeeping on its units is not a change.
+                # Retry bookkeeping on its units is not a change, but a ready calibration retry is still sent.
                 db.execute("UPDATE units SET attempt=attempt+1,error_code='inference_account_wait' WHERE id=%s",(work,))
-                positions.schedule(db)
+                with patch.object(positions,'dispatch_ready_calibrations') as dispatch:
+                    positions.schedule(db)
                 self.assertEqual(len(ran),1)
+                self.assertIn(version,[call.args[1] for call in dispatch.call_args_list])
                 # Something of its own changing is.
                 db.execute("INSERT INTO source_subject_identities(id,source_id) SELECT %s,source_id FROM versions WHERE id=%s",(uid(),version))
                 positions.schedule(db)
@@ -494,11 +502,14 @@ class CatalogueUpkeepTests(unittest.TestCase):
     def test_a_failed_upkeep_step_is_tried_on_the_next_pass(self):
         with connect() as db:
             workflows._catalogue_checked=None
+            clock=[1000.0]
             with patch('rockingest_engine.place_positions.schedule',side_effect=RuntimeError('statement timeout')),\
                     patch('rockingest_engine.auto_publish.maintain'),patch('rockingest_engine.source_guides.maintain'),\
-                    patch('rockingest_engine.book_reading.maintain'):
+                    patch('rockingest_engine.book_reading.maintain'),\
+                    patch.object(workflows.time,'monotonic',side_effect=lambda:clock[0]):
                 self.assertTrue(workflows.catalogue_upkeep(db))
-                self.assertTrue(workflows.catalogue_upkeep(db))
+                clock[0]+=workflows.CATALOGUE_MIN_INTERVAL_SECONDS
+                self.assertTrue(workflows.catalogue_upkeep(db),'a failed pass runs again once the interval passed')
 
 
 class SessionPoolTests(unittest.TestCase):
