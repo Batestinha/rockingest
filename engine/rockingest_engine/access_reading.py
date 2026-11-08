@@ -276,6 +276,54 @@ def wanted_facts(context, reading, maps):
     return wanted
 
 
+SECTOR_FIELDS = ('served_by_parking', 'approach_route')
+
+
+def _sector_of(db, key):
+    seen = set()
+    while key and key not in seen:
+        seen.add(key)
+        row = db.execute('SELECT key,kind,parent_key FROM entities WHERE key=%s', (key,)).fetchone()
+        if not row:
+            return None
+        if row['kind'] == 'sector':
+            return row['key']
+        if row['kind'] in ('area', 'region'):
+            return None
+        key = row['parent_key']
+    return None
+
+
+def _onto_sectors(db, wanted):
+    """Parking and approaches belong to a sector. A reading made while a subject was a sector can outlive that:
+    the subject may since have become a place or boulder in a sector, or an area holding sectors. What it said
+    then goes to the sector it is in, or to each sector of the area. An approach goes only where it has one
+    owner and that sector has none of its own, since a full approach belongs to one sector."""
+    kinds = {row['key']: row['kind'] for row in db.execute('SELECT key,kind FROM entities WHERE key=ANY(%s)',
+                                                           (list({item[0] for item in wanted}),)).fetchall()}
+    own = {item[0] for item in wanted if item[1] == 'approach_route' and kinds.get(item[0]) == 'sector'}
+    placed, seen = [], set()
+    for subject, field, identity, value in wanted:
+        if field in SECTOR_FIELDS and kinds.get(subject) != 'sector':
+            if kinds.get(subject) == 'area':
+                targets = [row['key'] for row in db.execute("SELECT key FROM entities WHERE parent_key=%s AND kind='sector' ORDER BY key",
+                                                            (subject,)).fetchall()]
+            else:
+                targets = [key for key in [_sector_of(db, subject)] if key]
+            if field == 'approach_route':
+                targets = targets if len(targets) == 1 and targets[0] not in own else []
+                own.update(targets)
+            for sector in targets:
+                if (sector, field, identity) not in seen:
+                    seen.add((sector, field, identity))
+                    placed.append((sector, field, identity, value))
+            continue
+        if (subject, field, identity) not in seen:
+            seen.add((subject, field, identity))
+            placed.append((subject, field, identity, value))
+    return placed
+
+
 NOTE = "Read from the guide's own words and linked maps."
 GONE = 'the guide reading no longer says this'
 
@@ -287,6 +335,7 @@ def apply(db, version):
     if not unit:
         return
     wanted = wanted_facts(unit['input']['context'], unit['receipt']['reading'], _believed_maps(db, version['id']))
+    wanted = _onto_sectors(db, wanted)
     keep = set()
     source = str(version['source_id'])
     for subject_key, field, identity, value in wanted:

@@ -84,3 +84,44 @@ class MapLines(unittest.TestCase):
 
     def test_a_section_code_is_not_part_of_a_name(self):
         self.assertEqual(maps.climb_name('[S1] Bloco 1 (Barco)'), 'bloco1')
+
+
+class FakeEntities:
+    """Just enough of the entities table for filing access onto sectors."""
+    def __init__(self, rows):
+        self.rows = {key: {'key': key, 'kind': kind, 'parent_key': parent} for key, kind, parent in rows}
+
+    def execute(self, sql, params):
+        rows = self.rows
+        class Result:
+            def __init__(self, found):
+                self.found = found
+            def fetchall(self):
+                return self.found
+            def fetchone(self):
+                return self.found[0] if self.found else None
+        if 'key=ANY' in sql:
+            return Result([rows[key] for key in params[0] if key in rows])
+        if 'parent_key=%s' in sql:
+            return Result(sorted((row for row in rows.values() if row['parent_key'] == params[0] and row['kind'] == 'sector'), key=lambda row: row['key']))
+        return Result([rows[params[0]]] if params[0] in rows else [])
+
+
+class AccessFollowsTheOwnersLevels(unittest.TestCase):
+    PARKING = {'parking': {'name': 'Gate'}}
+
+    def test_what_was_said_of_a_sector_now_holding_sectors_goes_to_its_sectors(self):
+        db = FakeEntities([('valley', 'area', 'region'), ('a', 'sector', 'valley'), ('b', 'sector', 'valley')])
+        wanted = [('valley', access.SERVED_BY, 'P1', self.PARKING), ('valley', access.APPROACH, 'walk', {'directions': 'Follow the stream.'})]
+        placed = access._onto_sectors(db, wanted)
+        self.assertEqual(sorted(item[0] for item in by_field(placed, access.SERVED_BY)), ['a', 'b'])
+        # One walk to two sectors has no single owner.
+        self.assertEqual(by_field(placed, access.APPROACH), [])
+
+    def test_what_was_said_of_a_place_in_a_sector_goes_to_that_sector_unless_it_has_its_own_approach(self):
+        db = FakeEntities([('crag', 'sector', 'area'), ('rock', 'place', 'crag'), ('other', 'sector', 'area'), ('stone', 'place', 'other')])
+        wanted = [('crag', access.APPROACH, 'own', {}), ('rock', access.APPROACH, 'rock', {}), ('stone', access.APPROACH, 'stone', {}),
+                  ('rock', access.SERVED_BY, 'P1', self.PARKING)]
+        placed = access._onto_sectors(db, wanted)
+        self.assertEqual(sorted((item[0], item[2]) for item in by_field(placed, access.APPROACH)), [('crag', 'own'), ('other', 'stone')])
+        self.assertEqual([item[0] for item in by_field(placed, access.SERVED_BY)], ['crag'])
