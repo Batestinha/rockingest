@@ -65,12 +65,15 @@ x-inference-worker: &inference-worker
   depends_on:
     database: {condition: service_healthy}
     engine: {condition: service_healthy}
+  # A check imports the engine and opens a database session (~0.3 s of CPU): every 10 s on
+  # two workers it cost more than the workers' idle work (2026-11-08). Same ~60 s to unhealthy.
   healthcheck:
     test: [CMD, python, -m, rockingest_engine.worker_health]
-    interval: 10s
+    interval: 30s
     timeout: 5s
-    retries: 6
+    retries: 2
     start_period: 30s
+    start_interval: 5s
 
 services:
   inference-a:
@@ -216,10 +219,11 @@ services:
     pids_limit: 128
     healthcheck:
       test: [CMD, python, -c, "import os,urllib.request,pathlib; r=urllib.request.Request('http://127.0.0.1:4105/health',headers={'x-engine-token':pathlib.Path(os.environ['ENGINE_TOKEN_FILE']).read_text().strip()}); urllib.request.urlopen(r,timeout=3)"]
-      interval: 10s
+      interval: 30s
       timeout: 5s
-      retries: 6
+      retries: 2
       start_period: 30s
+      start_interval: 5s
 
 
 secrets:
