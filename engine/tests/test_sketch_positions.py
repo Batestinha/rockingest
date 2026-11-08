@@ -214,6 +214,121 @@ class SketchPositionTests(unittest.TestCase):
             self.assertEqual(source_integrity.merge_lettered_duplicates(db, version), [])
             db.rollback()
 
+    def test_a_sector_holding_sectors_becomes_an_area_under_its_region(self):
+        source, base = self.ready_fact()
+        parking = {'parking': {'name': 'Field gate', 'point': None, 'where': 'At the second house'}, 'evidence': 'Park at the second house.', 'schemaVersion': 1}
+        approach = {'line': None, 'name': None, 'metres': None, 'minutes': None, 'parking': parking['parking'], 'directions': 'Follow the stream.',
+                    'lineOrigin': None, 'safetyStars': None, 'schemaVersion': 1, 'steepnessStars': None}
+        with connect() as db:
+            region = self.entity(db, base, source, 'region', 'region', name='Uplands')
+            between = self.entity(db, base, source, 'between', 'area', 'region', name='Uplands')
+            self.entity(db, base, source, 'holder', 'sector', 'between', name='Big Valley')
+            for key in ('part-a', 'part-b'):
+                self.entity(db, base, source, key, 'sector', 'holder')
+                self.fact(db, base, source, key, 'sector', 'subject_relation', {'contract': 'source.subject-relation.v1', 'relation': 'parent',
+                          'schemaVersion': 1, 'targetSourceSubjectId': str(fact_revisions.bind_subject(db, source['id'], {'key': 'holder'}))})
+            self.entity(db, base, source, 'rock', 'boulder', 'part-a')
+            self.fact(db, base, source, 'between', 'area', 'subject_relation', {'contract': 'source.subject-relation.v1', 'relation': 'parent',
+                      'schemaVersion': 1, 'targetSourceSubjectId': str(region)})
+            self.fact(db, base, source, 'holder', 'sector', 'name', 'Big Valley')
+            self.fact(db, base, source, 'holder', 'sector', 'subject_relation', {'contract': 'source.subject-relation.v1', 'relation': 'parent',
+                      'schemaVersion': 1, 'targetSourceSubjectId': str(between)})
+            self.fact(db, base, source, 'holder', 'sector', 'access', 'Follow the stream to the bridge.')
+            self.fact(db, base, source, 'holder', 'sector', 'served_by_parking', parking)
+            self.fact(db, base, source, 'holder', 'sector', 'approach_route', approach)
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            delivered = []
+            with patch('rockingest_engine.label_nature._deliver_changes', side_effect=lambda db, version, changed: delivered.extend(changed)):
+                changed = source_integrity.sectors_holding_sectors(db, version)
+            self.assertEqual(sorted(delivered), sorted(changed))
+            holder = db.execute("SELECT kind,parent_key FROM entities WHERE key='holder'").fetchone()
+            self.assertEqual((holder['kind'], holder['parent_key']), ('area', 'region'))
+            live = lambda key, field: [row['value'] for row in db.execute(
+                'SELECT value FROM facts WHERE subject_key=%s AND field=%s AND NOT removed AND NOT superseded', (key, field)).fetchall()]
+            kinds = {row['subject_kind'] for row in db.execute("SELECT subject_kind FROM facts WHERE subject_key='holder' AND NOT removed AND NOT superseded").fetchall()}
+            self.assertEqual(kinds, {'area'})
+            relations = live('holder', 'subject_relation')
+            self.assertEqual([relation['targetSourceSubjectId'] for relation in relations], [str(region)])
+            self.assertEqual(live('holder', 'access'), ['Follow the stream to the bridge.'])
+            self.assertEqual(live('holder', 'served_by_parking') + live('holder', 'approach_route'), [])
+            self.assertEqual((live('part-a', 'served_by_parking'), live('part-b', 'served_by_parking')), ([parking], [parking]))
+            # One approach reaching two sectors has no single owner: withdrawn, its directions stay in the access text.
+            self.assertEqual(live('part-a', 'approach_route') + live('part-b', 'approach_route'), [])
+            self.assertEqual(live('between', 'subject_relation'), [])
+            self.assertEqual(db.execute("SELECT kind FROM entities WHERE key='part-a'").fetchone()['kind'], 'sector')
+            self.assertEqual(source_integrity.sectors_holding_sectors(db, version), [])
+            db.rollback()
+
+    def relation(self, db, source, key):
+        return {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1,
+                'targetSourceSubjectId': str(fact_revisions.bind_subject(db, source['id'], {'key': key}))}
+
+    def test_an_area_and_its_sector_of_one_name_are_one_place(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'region', 'region', name='Coast')
+            self.entity(db, base, source, 'area', 'area', 'region', name='Monte Alto')
+            self.entity(db, base, source, 'holder', 'sector', 'area', name='MONTE ALTO')
+            self.entity(db, base, source, 'north', 'sector', 'holder')
+            self.entity(db, base, source, 'south', 'sector', 'holder')
+            self.fact(db, base, source, 'area', 'area', 'name', 'Monte Alto')
+            self.fact(db, base, source, 'holder', 'sector', 'name', 'MONTE ALTO')
+            self.fact(db, base, source, 'holder', 'sector', 'subject_relation', self.relation(db, source, 'area'))
+            self.fact(db, base, source, 'holder', 'sector', 'access', 'From the village, walk north.')
+            for key in ('north', 'south'):
+                self.fact(db, base, source, key, 'sector', 'subject_relation', self.relation(db, source, 'holder'))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                changed = source_integrity.sectors_holding_sectors(db, version)
+            self.assertTrue(changed)
+            live = lambda key, field: [row['value'] for row in db.execute(
+                'SELECT value FROM facts WHERE subject_key=%s AND field=%s AND NOT removed AND NOT superseded', (key, field)).fetchall()]
+            area = str(fact_revisions.bind_subject(db, source['id'], {'key': 'area'}))
+            for key in ('north', 'south'):
+                self.assertEqual([relation['targetSourceSubjectId'] for relation in live(key, 'subject_relation')], [area])
+                self.assertEqual(db.execute('SELECT parent_key FROM entities WHERE key=%s', (key,)).fetchone()['parent_key'], 'area')
+            self.assertEqual(live('area', 'access'), ['From the village, walk north.'])
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM facts WHERE subject_key='holder' AND NOT removed AND NOT superseded").fetchone()['n'], 0)
+            self.assertEqual(source_integrity.sectors_holding_sectors(db, version), [])
+            db.rollback()
+
+    def test_a_group_inside_a_named_area_becomes_an_area_beside_it(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            region = self.entity(db, base, source, 'region', 'region', name='Coast')
+            self.entity(db, base, source, 'outer', 'area', 'region', name='Lighthouse')
+            self.entity(db, base, source, 'other', 'sector', 'outer', name='Cliff')
+            self.entity(db, base, source, 'group', 'sector', 'outer', name='Shipwreck Bay')
+            self.entity(db, base, source, 'part', 'sector', 'group', name='Wreck')
+            self.fact(db, base, source, 'outer', 'area', 'name', 'Lighthouse')
+            self.fact(db, base, source, 'group', 'sector', 'name', 'Shipwreck Bay')
+            self.fact(db, base, source, 'group', 'sector', 'subject_relation', self.relation(db, source, 'outer'))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                source_integrity.sectors_holding_sectors(db, version)
+            group = db.execute("SELECT kind,parent_key FROM entities WHERE key='group'").fetchone()
+            self.assertEqual((group['kind'], group['parent_key']), ('area', 'region'))
+            relations = [row['value']['targetSourceSubjectId'] for row in db.execute(
+                "SELECT value FROM facts WHERE subject_key='group' AND field='subject_relation' AND NOT removed AND NOT superseded").fetchall()]
+            self.assertEqual(relations, [str(region)])
+            # The outer area keeps its own sectors and its name.
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM facts WHERE subject_key='outer' AND NOT removed").fetchone()['n'], 1)
+            db.rollback()
+
+    def test_a_sector_with_boulders_of_its_own_stays_a_sector(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'region', 'region')
+            self.entity(db, base, source, 'holder', 'sector', 'region')
+            self.entity(db, base, source, 'part', 'sector', 'holder')
+            self.entity(db, base, source, 'rock', 'boulder', 'holder')
+            self.fact(db, base, source, 'holder', 'sector', 'name', 'Holder')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                self.assertEqual(source_integrity.sectors_holding_sectors(db, version), [])
+            self.assertEqual(db.execute("SELECT kind FROM entities WHERE key='holder'").fetchone()['kind'], 'sector')
+            db.rollback()
+
     def test_boulders_under_an_area_named_like_its_one_sector_are_in_that_sector(self):
         source, base = self.ready_fact()
         with connect() as db:

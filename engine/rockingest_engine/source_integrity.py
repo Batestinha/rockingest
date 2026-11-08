@@ -192,8 +192,122 @@ def boulders_of_the_named_sector(db, version):
     return changed
 
 
+AREA_REASON = 'A sector the guide divides into sectors is an area.'
+EMPTY_AREA_REASON = 'Only stood over an area of the guide; the region holds that area now.'
+SHARED_APPROACH_REASON = "The guide's approach reaches several of the area's sectors; a full approach belongs to one sector."
+OWNER_LEVELS_ORIGIN = 'owner-levels:'
+SAME_PLACE_REASON = 'The area and the sector under it have one name: they are one place, and the area holds its sectors.'
+
+
+def _subject_of(db, key):
+    return db.execute("""SELECT e.*,b.source_subject_id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        WHERE e.key=%s""", (key,)).fetchone()
+
+
+def _region_above(db, entity):
+    seen, at = set(), entity['parent_key']
+    while at and at not in seen:
+        seen.add(at)
+        row = db.execute('SELECT key,kind,name,parent_key FROM entities WHERE key=%s', (at,)).fetchone()
+        if not row:
+            return None
+        if row['kind'] == 'region':
+            return _subject_of(db, row['key'])
+        at = row['parent_key']
+    return None
+
+
+def _withdraw_fact(db, fact, subject_id, reason):
+    db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (reason, fact['id']))
+    fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': reason}, subject_id=str(subject_id),
+                               observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=reason)
+    return str(fact['id'])
+
+
+def _move_under(db, version, child, parent):
+    """A new parent relation for the child, replacing the one it had rather than standing beside it."""
+    if not child:
+        return []
+    created = _reparent(db, version, child, parent, OWNER_LEVELS_ORIGIN + parent['key'])
+    changed = [created] if created else []
+    for fact in db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        WHERE f.subject_key=%s AND f.field='subject_relation' AND f.value->>'relation'='parent'
+        AND f.value->>'targetSourceSubjectId' IS DISTINCT FROM %s AND NOT f.superseded AND NOT f.removed""",
+            (child['key'], str(parent['subject_id']))).fetchall():
+        changed.append(_withdraw_fact(db, fact, child['subject_id'], AREA_REASON))
+    return changed
+
+
+def sectors_holding_sectors(db, version):
+    """Translate a guide's nesting into the owner's levels: region, area, sector, boulder.
+
+    A guide may file sectors under a sector ("sectors A, B and C of Mito Alentejano"). The owner has no
+    sector inside a sector: what holds sectors is an area, and an area sits directly under its region.
+    So the holding sector becomes an area under the nearest region above it. Statements an area cannot
+    hold go to its sectors: parking serves each of them; an approach goes to its one sector, or is
+    withdrawn when several share it, since a full approach belongs to one sector. A container left
+    between the region and the new area that no longer holds anything, and that the guide does not name
+    apart from its region, is withdrawn. Where the area above already has the sector's name, they are one
+    place: the area takes its sectors and what it does not yet say, and the sector is withdrawn. A guide with
+    four levels (an area, a group in it, the group's sectors) keeps the group as an area beside the outer
+    one. A sector that also holds boulders of its own stays a sector.
+    """
+    from .climbing_core import validate_claim
+    from .label_nature import _become, _deliver_changes, _withdraw
+    changed = []
+    for holder in db.execute("""SELECT e.*,b.source_subject_id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        WHERE e.version_id=%s AND e.kind='sector'
+        AND EXISTS(SELECT 1 FROM entities s WHERE s.parent_key=e.key AND s.kind='sector')
+        AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('boulder','low_cliff'))
+        ORDER BY e.key""", (version['id'],)).fetchall():
+        sectors = [_subject_of(db, row['key']) for row in db.execute(
+            "SELECT key FROM entities WHERE parent_key=%s AND kind='sector' ORDER BY key", (holder['key'],)).fetchall()]
+        sectors = [sector for sector in sectors if sector]
+        parent = _subject_of(db, holder['parent_key']) if holder['parent_key'] else None
+        # An area and the sector under it printed with one name are one place: the area takes the sectors.
+        same_place = parent and parent['kind'] == 'area' and _plain(parent['name']) == _plain(holder['name'])
+        area_fields = {row['field'] for row in db.execute(
+            'SELECT DISTINCT field FROM facts WHERE subject_key=%s AND NOT superseded AND NOT removed', (parent['key'],)).fetchall()} if same_place else set()
+        for fact in db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+            WHERE f.subject_key=%s AND NOT f.superseded AND NOT f.removed ORDER BY f.id""", (holder['key'],)).fetchall():
+            try:
+                validate_claim('area', fact['field'], fact['value'])
+                if same_place and fact['field'] not in area_fields and fact['field'] not in ('name', 'subject_relation', 'spatial_observation', 'map_position'):
+                    changed.append(_copy_fact(db, version, fact, parent, OWNER_LEVELS_ORIGIN + holder['key'], SAME_PLACE_REASON))
+                continue
+            except Exception:
+                pass
+            # A full approach has one owning sector; a parking or characteristic may serve each of them.
+            targets = sectors if fact['field'] != 'approach_route' or len(sectors) == 1 else []
+            for sector in targets:
+                changed.append(_copy_fact(db, version, fact, sector, OWNER_LEVELS_ORIGIN + holder['key'], AREA_REASON))
+            changed.append(_withdraw_fact(db, fact, holder['subject_id'], AREA_REASON if targets else SHARED_APPROACH_REASON))
+        if same_place:
+            for child in db.execute('SELECT key FROM entities WHERE parent_key=%s ORDER BY key', (holder['key'],)).fetchall():
+                changed += _move_under(db, version, _subject_of(db, child['key']), parent)
+            changed += _withdraw(db, holder, SAME_PLACE_REASON)
+            continue
+        changed += _become(db, holder, 'area', AREA_REASON)
+        holder = _subject_of(db, holder['key'])
+        region = _region_above(db, holder)
+        old_parent = holder['parent_key']
+        if region and old_parent != region['key']:
+            changed += _move_under(db, version, holder, region)
+            between = _subject_of(db, old_parent) if old_parent else None
+            if between and between['kind'] in ('area', 'sector') and not db.execute(
+                    'SELECT 1 FROM entities WHERE parent_key=%s LIMIT 1', (between['key'],)).fetchone():
+                named = db.execute("""SELECT value#>>'{}' AS name FROM facts WHERE subject_key=%s AND field='name'
+                    AND NOT superseded AND NOT removed LIMIT 1""", (between['key'],)).fetchone()
+                if not named or _plain(named['name']) in ('', _plain(region['name'])):
+                    changed += _withdraw(db, between, EMPTY_AREA_REASON)
+    if changed:
+        _deliver_changes(db, version, [item for item in changed if item])
+    return [item for item in changed if item]
+
+
 def repair(db, version):
     places_holding_boulders(db, version)
+    sectors_holding_sectors(db, version)
     merge_lettered_duplicates(db, version)
     cross_part_references(db, version)
     boulders_of_the_named_sector(db, version)
