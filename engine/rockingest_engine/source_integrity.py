@@ -257,19 +257,19 @@ def sectors_holding_sectors(db, version):
     changed = []
     for holder in db.execute("""SELECT e.*,b.source_subject_id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
         WHERE e.version_id=%s AND ((e.kind='sector'
-            AND EXISTS(SELECT 1 FROM entities s WHERE s.parent_key=e.key AND s.kind='sector')
+            AND EXISTS(SELECT 1 FROM entities s WHERE s.parent_key=e.key AND s.kind='sector' AND EXISTS(SELECT 1 FROM facts lf WHERE lf.subject_key=s.key AND NOT lf.superseded AND NOT lf.removed))
             AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('boulder','low_cliff')))
           -- An area filed inside an area is the same question, whatever made it so.
           OR (e.kind='area' AND EXISTS(SELECT 1 FROM entities p WHERE p.key=e.parent_key AND p.kind='area')))
         ORDER BY e.key""", (version['id'],)).fetchall():
         sectors = [_subject_of(db, row['key']) for row in db.execute(
-            "SELECT key FROM entities WHERE parent_key=%s AND kind='sector' ORDER BY key", (holder['key'],)).fetchall()]
+            "SELECT key FROM entities s WHERE parent_key=%s AND kind='sector' AND EXISTS(SELECT 1 FROM facts lf WHERE lf.subject_key=s.key AND NOT lf.superseded AND NOT lf.removed) ORDER BY key", (holder['key'],)).fetchall()]
         sectors = [sector for sector in sectors if sector]
         parent = _subject_of(db, holder['parent_key']) if holder['parent_key'] else None
         # The only thing in its area is that area's level: the area takes the sectors. Names decide nothing;
         # a boulder, sector, area and region may all share one.
         same_place = bool(parent and parent['kind'] == 'area' and not db.execute(
-            'SELECT 1 FROM entities WHERE parent_key=%s AND key<>%s LIMIT 1', (parent['key'], holder['key'])).fetchone())
+            'SELECT 1 FROM entities o WHERE parent_key=%s AND key<>%s AND EXISTS(SELECT 1 FROM facts lf WHERE lf.subject_key=o.key AND NOT lf.superseded AND NOT lf.removed) LIMIT 1', (parent['key'], holder['key'])).fetchone())
         area_fields = {row['field'] for row in db.execute(
             'SELECT DISTINCT field FROM facts WHERE subject_key=%s AND NOT superseded AND NOT removed', (parent['key'],)).fetchall()} if same_place else set()
         for fact in db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
@@ -318,8 +318,31 @@ def sectors_holding_sectors(db, version):
     return [item for item in changed if item]
 
 
+def withdrawn_names_hold_nothing(db, version):
+    """A name the guide uses for a rock, the ground or the document stopped being a sector, but what was under it
+    was pulled back by its old parent statement. It moves up now, and what the name still says goes with it."""
+    from .label_nature import DOCUMENT_REASON, NO_SECTION_REASON, REASON, ROCK_REASON, _deliver_changes, _move_children_up, _withdraw
+    reasons = (ROCK_REASON, NO_SECTION_REASON, DOCUMENT_REASON, REASON)
+    changed = []
+    for entity in db.execute("""SELECT e.*,b.source_subject_id AS subject_id,
+            (SELECT f.verification_note FROM facts f WHERE f.subject_key=e.key AND f.field='name' AND f.removed AND f.verification_note=ANY(%s)
+             ORDER BY f.id LIMIT 1) AS reason
+        FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        WHERE e.version_id=%s AND e.kind='sector'
+        AND EXISTS(SELECT 1 FROM entities c WHERE c.parent_key=e.key)
+        AND NOT EXISTS(SELECT 1 FROM facts n WHERE n.subject_key=e.key AND n.field='name' AND NOT n.superseded AND NOT n.removed)
+        AND EXISTS(SELECT 1 FROM facts n WHERE n.subject_key=e.key AND n.field='name' AND n.removed AND n.verification_note=ANY(%s))
+        ORDER BY e.key""", (list(reasons), version['id'], list(reasons))).fetchall():
+        changed += _move_children_up(db, version, entity, entity['reason'])
+        changed += _withdraw(db, entity, entity['reason'])
+    if changed:
+        _deliver_changes(db, version, changed)
+    return changed
+
+
 def repair(db, version):
     places_holding_boulders(db, version)
+    withdrawn_names_hold_nothing(db, version)
     sectors_holding_sectors(db, version)
     merge_lettered_duplicates(db, version)
     cross_part_references(db, version)

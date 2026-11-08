@@ -224,6 +224,7 @@ class SketchPositionTests(unittest.TestCase):
             between = self.entity(db, base, source, 'between', 'area', 'region', name='Uplands')
             self.entity(db, base, source, 'holder', 'sector', 'between', name='Big Valley')
             self.entity(db, base, source, 'other-crag', 'sector', 'between', name='Other Crag')
+            self.fact(db, base, source, 'other-crag', 'sector', 'name', 'Other Crag')
             for key in ('part-a', 'part-b'):
                 self.entity(db, base, source, key, 'sector', 'holder')
                 self.fact(db, base, source, key, 'sector', 'subject_relation', {'contract': 'source.subject-relation.v1', 'relation': 'parent',
@@ -323,6 +324,8 @@ class SketchPositionTests(unittest.TestCase):
             self.entity(db, base, source, 'crag', 'sector', 'area', name='Crag')
             self.entity(db, base, source, 'holder', 'sector', 'area', name='RODEL')
             self.entity(db, base, source, 'part', 'sector', 'holder', name='Rodel')
+            self.fact(db, base, source, 'part', 'sector', 'name', 'Rodel')
+            self.fact(db, base, source, 'crag', 'sector', 'name', 'Crag')
             self.fact(db, base, source, 'area', 'area', 'name', 'Rodel')
             self.fact(db, base, source, 'holder', 'sector', 'name', 'RODEL')
             self.fact(db, base, source, 'holder', 'sector', 'subject_relation', self.relation(db, source, 'area'))
@@ -344,6 +347,8 @@ class SketchPositionTests(unittest.TestCase):
             self.entity(db, base, source, 'other', 'sector', 'outer', name='Cliff')
             self.entity(db, base, source, 'group', 'sector', 'outer', name='Shipwreck Bay')
             self.entity(db, base, source, 'part', 'sector', 'group', name='Wreck')
+            self.fact(db, base, source, 'part', 'sector', 'name', 'Wreck')
+            self.fact(db, base, source, 'other', 'sector', 'name', 'Cliff')
             self.fact(db, base, source, 'outer', 'area', 'name', 'Lighthouse')
             self.fact(db, base, source, 'group', 'sector', 'name', 'Shipwreck Bay')
             self.fact(db, base, source, 'group', 'sector', 'subject_relation', self.relation(db, source, 'outer'))
@@ -366,6 +371,8 @@ class SketchPositionTests(unittest.TestCase):
             self.entity(db, base, source, 'deserts', 'sector', 'outer', name='Deserts')
             self.entity(db, base, source, 'group', 'sector', 'outer', name='Shark')
             self.entity(db, base, source, 'part', 'sector', 'group', name='Fin')
+            self.fact(db, base, source, 'part', 'sector', 'name', 'Fin')
+            self.fact(db, base, source, 'deserts', 'sector', 'name', 'Deserts')
             self.fact(db, base, source, 'group', 'sector', 'name', 'Shark')
             self.fact(db, base, source, 'group', 'sector', 'subject_relation', self.relation(db, source, 'outer'))
             version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
@@ -392,6 +399,34 @@ class SketchPositionTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='fin'").fetchone()['parent_key'], 'outer')
             self.assertEqual(db.execute("SELECT count(*) AS n FROM facts WHERE subject_key='inner' AND NOT removed AND NOT superseded").fetchone()['n'], 0)
             self.assertEqual(source_integrity.sectors_holding_sectors(db, version), [])
+            db.rollback()
+
+    def test_boulders_under_a_name_that_stopped_being_a_sector_move_up_for_good(self):
+        from rockingest_engine import label_nature
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'area', 'area')
+            self.entity(db, base, source, 'crag', 'sector', 'area', name='High Peaks')
+            label = self.entity(db, base, source, 'label', 'sector', 'crag', name='Submarine')
+            self.entity(db, base, source, 'rock-c', 'boulder', 'label')
+            self.fact(db, base, source, 'crag', 'sector', 'name', 'High Peaks')
+            self.fact(db, base, source, 'label', 'sector', 'name', 'Submarine')
+            self.fact(db, base, source, 'rock-c', 'boulder', 'subject_relation', self.relation(db, source, 'label'))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            # The rock reading withdrew the name as a sector, but left the boulder's statement pointing at it.
+            db.execute("UPDATE facts SET removed=true,verification_note=%s WHERE subject_key='label'", (label_nature.ROCK_REASON,))
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                changed = source_integrity.withdrawn_names_hold_nothing(db, version)
+            self.assertTrue(changed)
+            self.assertEqual(db.execute("SELECT parent_key FROM entities WHERE key='rock-c'").fetchone()['parent_key'], 'crag')
+            targets = [row['value']['targetSourceSubjectId'] for row in db.execute(
+                "SELECT value FROM facts WHERE subject_key='rock-c' AND field='subject_relation' AND NOT removed AND NOT superseded").fetchall()]
+            self.assertEqual(targets, [str(fact_revisions.bind_subject(db, source['id'], {'key': 'crag'}))])
+            self.assertEqual(source_integrity.withdrawn_names_hold_nothing(db, version), [])
+            # A withdrawn name with nothing left under it does not make its sector a holder of sectors.
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                self.assertEqual(source_integrity.sectors_holding_sectors(db, version), [])
+            self.assertEqual(db.execute("SELECT kind FROM entities WHERE key='crag'").fetchone()['kind'], 'sector')
             db.rollback()
 
     def test_a_sector_with_boulders_of_its_own_stays_a_sector(self):

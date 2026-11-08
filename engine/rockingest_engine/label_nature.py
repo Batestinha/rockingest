@@ -123,16 +123,37 @@ def guide_reading_open(db, version_id):
         (STAGE, version_id)).fetchone())
 
 
-def _move_children_up(db, version, entity):
+def _move_children_up(db, version, entity, reason=None):
+    """What was filed under a name that stops being a sector moves up a level. The child's statement that the
+    name is its parent is withdrawn, not left beside the new one: the most specific parent wins, so a stale
+    statement would pull the child back under the withdrawn name."""
+    from . import fact_revisions
     from .source_guides import _subject, _system_fact
+    changed = []
+    subject = str(entity['subject_id']) if entity.get('subject_id') else (
+        str(_subject(db, entity['key'])) if db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (entity['key'],)).fetchone() else None)
     for child in db.execute('SELECT * FROM entities WHERE parent_key=%s', (entity['key'],)).fetchall():
         db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (entity['parent_key'], child['key']))
         template = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
             ORDER BY field='subject_relation' DESC LIMIT 1""", (version['id'], child['key'])).fetchone()
-        bound = db.execute('SELECT 1 FROM source_entity_bindings WHERE entity_key=%s', (child['key'],)).fetchone()
+        bound = db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (child['key'],)).fetchone()
         if template and bound and entity['parent_key']:
             relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': str(_subject(db, entity['parent_key']))}
-            _system_fact(db, version, child, 'subject_relation', relation, template, 'MEMBERS', 'reread:' + str(entity['parent_key']))
+            created = _system_fact(db, version, child, 'subject_relation', relation, template, 'MEMBERS', 'reread:' + str(entity['parent_key']))
+            if created:
+                changed.append(str(created))
+        if not subject or not bound:
+            continue
+        for fact in db.execute("""SELECT f.*,r.observation_id FROM facts f LEFT JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+            WHERE f.subject_key=%s AND f.field='subject_relation' AND f.value->>'targetSourceSubjectId'=%s AND NOT f.superseded AND NOT f.removed""",
+                (child['key'], subject)).fetchall():
+            note = reason or 'Its parent stopped being a sector; it belongs to the place above.'
+            db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (note, fact['id']))
+            if fact['observation_id']:
+                fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': note}, subject_id=str(bound['source_subject_id']),
+                                           observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=note)
+                changed.append(str(fact['id']))
+    return changed
 
 
 def _become(db, entity, kind, reason):
@@ -257,7 +278,7 @@ def apply(db, version):
     changed = []
     for label in located_labels(db, version['id']):
         _hand_over_coordinates(db, version, label)
-        _move_children_up(db, version, label)
+        changed += _move_children_up(db, version, label, ROCK_REASON)
         changed += _withdraw(db, label, ROCK_REASON)
     missing = guide_without_section(db, version['id'])
     if missing:
@@ -268,7 +289,7 @@ def apply(db, version):
               AND NOT EXISTS(SELECT 1 FROM entities split WHERE split.version_id=e.version_id AND split.name LIKE '%% (split)')""", (version['id'],)).fetchall():
             if spelled(entity['printed']) not in missing:
                 continue
-            _move_children_up(db, version, entity)
+            changed += _move_children_up(db, version, entity, NO_SECTION_REASON)
             if _named_boulder(db, version['id'], entity['printed']):
                 _hand_over_coordinates(db, version, entity)
                 changed += _withdraw(db, entity, NO_SECTION_REASON)
@@ -301,7 +322,7 @@ def apply(db, version):
         # A wall or stack with routes on it is a place to climb, however it looks on the page.
         if db.execute("SELECT 1 FROM entities WHERE parent_key=%s AND kind IN ('route','pitch') LIMIT 1", (entity['key'],)).fetchone():
             continue
-        _move_children_up(db, version, entity)
+        changed += _move_children_up(db, version, entity, REASON if nature == 'terrain_feature' else ROCK_REASON if nature == 'single_rock' else DOCUMENT_REASON)
         if nature == 'terrain_feature':
             changed += _become(db, entity, 'place', REASON)
         elif nature == 'single_rock':
