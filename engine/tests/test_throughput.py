@@ -295,13 +295,36 @@ class PersistenceTests(unittest.TestCase):
                 workflows.maintain_interpretations(db)
                 workflows.maintain_interpretations(db)
                 self.assertEqual(len(prepared),1,'an unchanged active source waits for its next due check')
-                db.execute('UPDATE units SET attempt=attempt+1 WHERE id=%s',(work,));db.commit()
+                db.execute("UPDATE units SET last_execution_error='processing_error' WHERE id=%s",(work,));db.commit()
                 workflows.maintain_interpretations(db)
-                self.assertEqual(len(prepared),2,'a changed unit prepares its source on the next pass')
+                self.assertEqual(len(prepared),2,'a failed unit prepares its source on the next pass')
                 due=workflows.time.monotonic()+workflows.ACTIVE_RECHECK_SECONDS+1
                 with patch.object(workflows.time,'monotonic',return_value=due):
                     workflows.maintain_interpretations(db)
                 self.assertEqual(len(prepared),3,'the safety-net check still runs once due')
+
+    def test_capacity_wait_retry_does_not_prepare_an_unchanged_source_again(self):
+        from rockingest_engine import db as engine_db
+        identifier,work,_,_=self.fixture()
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['version_id']
+            engine_db._prepared.pop(str(version),None)
+            # completion() runs on every full preparation (prepare() only once the document is complete).
+            with patch.object(engine,'completion',return_value=False) as prepare:
+                engine_db.schedule_next(db,version);db.commit()
+                self.assertEqual(prepare.call_count,1)
+                # What a provider-capacity wait writes: retry bookkeeping only.
+                db.execute("""UPDATE units SET attempt=attempt+1,workflow_id='retry:test',error_code='inference_account_wait',
+                    retry_at=now()+interval '30 seconds' WHERE id=%s""",(work,));db.commit()
+                engine_db.schedule_next(db,version);db.commit()
+                self.assertEqual(prepare.call_count,1,'waiting for a provider changes no work')
+                db.execute("UPDATE units SET last_execution_error='processing_error' WHERE id=%s",(work,));db.commit()
+                engine_db.schedule_next(db,version);db.commit()
+                self.assertEqual(prepare.call_count,2,'a real failure is prepared for at once')
+                due=engine_db.time.monotonic()+engine_db.PREPARE_RECHECK_SECONDS+1
+                with patch.object(engine_db.time,'monotonic',return_value=due):
+                    engine_db.schedule_next(db,version);db.commit()
+                self.assertEqual(prepare.call_count,3,'the safety-net preparation still runs once due')
 
     def test_source_preparation_records_reopenings_outside_the_committed_root(self):
         identifier,work,_,graph=self.fixture();self.execute(work,graph)

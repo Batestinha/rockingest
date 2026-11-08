@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5
 
@@ -82,6 +83,29 @@ def fresh_extraction_due(db, version_id):
         ORDER BY completed_at DESC,ordinal DESC LIMIT 2) recent''', (version_id,)).fetchone()['due']
 
 
+PREPARE_RECHECK_SECONDS = 60
+_prepared = {}
+
+
+def preparation_token(db, version_id):
+    """What a source's interpretation preparation reads, summarised cheaply.
+
+    Retry bookkeeping (attempt, workflow_id, retry_at, a capacity wait's
+    error_code) is left out: waiting for a provider changes no work. Real
+    execution failures are recorded in last_execution_error and count."""
+    return db.execute("""SELECT concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.web_recipe,v.current,
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at),
+                count(u.last_execution_error),count(*) FILTER(WHERE u.receipt IS NULL AND u.workflow_id IS NULL))
+             FROM units u WHERE u.version_id=v.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at),
+                count(i.revision_id),count(i.settled_reason),count(i.technical_blocker),count(i.settled_revision_id),max(i.budget_from))
+             FROM interpretation_units i WHERE i.version_id=v.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE q.state='prepared'),max(q.created_at))
+             FROM decision_requests q WHERE q.source_id=v.source_id),
+          (SELECT max(updated_at) FROM settings)) AS token
+        FROM versions v WHERE v.id=%s""", (version_id,)).fetchone()['token']
+
+
 def schedule_next(db, version_id):
     # A source contributes at most one eligible unit to each resource queue.
     # The next unit joins its tail after the previous receipt has committed.
@@ -143,11 +167,25 @@ def schedule_next(db, version_id):
     if v2:
         capture_remaining=db.execute('''SELECT count(*) n FROM units WHERE version_id=%s AND kind=ANY(%s)
             AND receipt IS NULL''',(version_id,[*capture_kinds,'seal_source'])).fetchone()['n']
+        # Written only when it changes: an unchanged rewrite still makes a new row version.
         db.execute('''UPDATE versions SET capture_closed=%s,updated_at=greatest(captured_at,
-            coalesce((SELECT max(completed_at) FROM units WHERE version_id=versions.id),captured_at)) WHERE id=%s''',
-                   (capture_remaining==0,version_id))
+            coalesce((SELECT max(completed_at) FROM units WHERE version_id=versions.id),captured_at)) WHERE id=%s
+            AND (capture_closed IS DISTINCT FROM %s OR updated_at IS DISTINCT FROM greatest(captured_at,
+            coalesce((SELECT max(completed_at) FROM units WHERE version_id=versions.id),captured_at)))''',
+                   (capture_remaining==0,version_id,capture_remaining==0))
         from .interpretation import prepare as prepare_interpretations,completion
         version=db.execute('SELECT * FROM versions WHERE id=%s',(version_id,)).fetchone()
+        # Preparation and completion re-derive this source's interpretation
+        # state (~25 refresh modules). Every capacity-wait retry and every
+        # maintenance pass used to repeat them with nothing changed: a database
+        # core spent finding nothing (2026-11-08). Repeat them only when what
+        # they read changed, or at the latest after PREPARE_RECHECK_SECONDS.
+        token=preparation_token(db,version_id)
+        checked=_prepared.get(str(version_id))
+        if checked and checked[1]==token and time.monotonic()-checked[0]<PREPARE_RECHECK_SECONDS:
+            from .interpretation_schedule import schedule
+            schedule(db)
+            return
         if not ordering and document_complete is not False:
             prepare_interpretations(db,version)
         from .interpretation_schedule import schedule
@@ -156,6 +194,8 @@ def schedule_next(db, version_id):
             db.execute('UPDATE versions SET complete_at=coalesce(complete_at,now()) WHERE id=%s',(version_id,))
         else:
             db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+        # Taken after this preparation's own writes; concurrent changes alter it.
+        _prepared[str(version_id)]=(time.monotonic(),preparation_token(db,version_id))
         return
     from .source_context import pending_refresh
     remaining += pending_refresh(db, version_id)

@@ -1226,20 +1226,9 @@ _active_checked={}
 
 
 def _version_tokens(db,version_ids):
-    """A cheap summary of what one source's preparation reads, per version."""
-    if not version_ids:
-        return {}
-    rows=db.execute("""SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.web_recipe,
-          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at),sum(u.attempt),
-                count(u.workflow_id),count(u.error_code),count(*) FILTER(WHERE u.receipt IS NULL AND u.retry_at<=now()))
-             FROM units u WHERE u.version_id=v.id),
-          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at),
-                count(i.revision_id),count(i.settled_reason),count(i.technical_blocker))
-             FROM interpretation_units i WHERE i.version_id=v.id),
-          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE q.state='prepared'),max(q.created_at))
-             FROM decision_requests q WHERE q.source_id=v.source_id)) AS token
-        FROM versions v WHERE v.id=ANY(%s::uuid[])""",(list(version_ids),)).fetchall()
-    return {row['id']:row['token'] for row in rows}
+    """The same retry-agnostic summary schedule_next uses, per version."""
+    from .db import preparation_token
+    return {version_id:preparation_token(db,version_id) for version_id in version_ids}
 
 
 def maintain_interpretations(db):
