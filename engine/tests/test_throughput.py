@@ -485,6 +485,7 @@ class CatalogueUpkeepTests(unittest.TestCase):
                 self.assertEqual(len(ran),count+1,'the safety-net pass still runs once due')
             def fail(db,row,paused):
                 if row['id']==version:raise RuntimeError('this source only')
+            positions._positions_checked.pop(str(version),None)
             with patch.object(positions,'_schedule_version',side_effect=fail):
                 positions.schedule(db)
             self.assertNotIn(str(version),positions._positions_checked,'a failed source is tried on the next pass')
