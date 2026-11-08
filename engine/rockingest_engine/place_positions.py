@@ -1164,6 +1164,9 @@ def _schedule_version(db, version, paused):
         workflow = f'map-calibration:{unit}:0'
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    # Bare decimal pairs the source's own paired forms let us read, before access is read from the parking points.
+    from . import coordinate_axes
+    coordinate_axes.apply(db, version)
     from . import access_reading
     wanted = None if paused else access_reading.due(db, version)
     if wanted:

@@ -151,14 +151,30 @@ def earth_view(text):
     return {'status': 'coordinate_candidate', 'semantics': 'earth_view_center', 'coordinates': [longitude, latitude], 'issues': []}
 
 
+TYPESET_MARKS = str.maketrans({'’': "'", '‘': "'", '”': '"', '“': '"'})
+
+
 def first_printed_coordinates(text):
     """The first alternative stating both hemispheres; a source may print a pair of forms."""
     from climbing_ingest_worker.source_coordinates import parse_printed_coordinates
     for part in re.split(r'[|]', text or ''):
-        part = ' '.join(part.split())
-        if re.search(r'\d\s*\S*\s*[NS]\b', part, re.I) and re.search(r'\d\s*\S*\s*[EWO]\b', part, re.I):
+        # Typeset guides print ’ and ” for minutes and seconds, and may run "N9°" together;
+        # the pinned parser (source_coordinates.py is part of the parser hash) reads only ' and ".
+        part = ' '.join(part.translate(TYPESET_MARKS).split())
+        if re.search(r'\d\s*\S*\s*[NS](?![A-Za-z])', part, re.I) and re.search(r'\d\s*\S*\s*[EWO](?![A-Za-z])', part, re.I):
             if parse_printed_coordinates(part, datum='WGS84')['status'] == 'coordinate_candidate':
                 return part
+    return None
+
+
+def decimal_pair_text(text):
+    """A bare decimal pair such as '(38.758312, -9.433285)', without its brackets, or None.
+    Its axis order is never guessed: the caller must establish it (see coordinate_axes)."""
+    from climbing_ingest_worker.source_coordinates import DECIMAL_PAIR
+    for part in re.split(r'[|]', text or ''):
+        part = ' '.join(part.split()).strip().strip('()[]').strip()
+        if DECIMAL_PAIR.fullmatch(part):
+            return part
     return None
 
 
@@ -177,8 +193,15 @@ def normalize(raw):
         text = first_printed_coordinates(raw.get('coordinateText'))
         # A guidebook's explicit latitude and longitude mean WGS84 in practice. The
         # result says this was assumed, and the original text is kept beside it.
+        decimal = None if text else decimal_pair_text(raw.get('coordinateText'))
         if text:
             raw = {**raw, 'coordinateText': text}
+            identifier = 'EPSG:4326'
+            result['raw'] = dict(raw)
+            result['assumptions'] = ['wgs84_datum_assumed']
+        elif decimal and raw.get('sourceAxisOrder') in ('latitude_longitude', 'longitude_latitude'):
+            # Bare decimal degrees are read only in an axis order the source has established.
+            raw = {**raw, 'coordinateText': decimal}
             identifier = 'EPSG:4326'
             result['raw'] = dict(raw)
             result['assumptions'] = ['wgs84_datum_assumed']
