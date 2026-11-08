@@ -1096,6 +1096,16 @@ POSITIONS_RECHECK_SECONDS = 300
 _positions_checked = {}
 
 
+def dispatch_ready_calibrations(db, version_id, paused):
+    """A failed attempt returns here after its delay: the source scheduler has no turn for this work.
+    Checked on every pass, also for a source whose positions are otherwise at rest."""
+    for unit in [] if paused else db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
+        AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''', (version_id,)).fetchall():
+        workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
+        enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
+
+
 def version_tokens(db, version_ids):
     """What one source's positions pass reads of its own, summarised (~15 ms per source)."""
     if not version_ids:
@@ -1110,8 +1120,7 @@ def version_tokens(db, version_ids):
             JOIN entities e ON e.key=b.entity_key WHERE e.version_id=v.id),
         (SELECT count(*) FROM source_subject_identities i WHERE i.source_id=v.source_id),
         (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE d.state NOT IN ('delivered','revoked'))) FROM deliveries d WHERE d.version_id=v.id),
-        (SELECT concat_ws('/',count(*),count(receipt),max(completed_at),count(*) FILTER(WHERE kind='map_calibration'
-            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL)) FROM units u WHERE u.version_id=v.id)) AS token
+        (SELECT concat_ws('/',count(*),count(receipt),max(completed_at)) FROM units u WHERE u.version_id=v.id)) AS token
         FROM versions v WHERE v.id=ANY(%s::uuid[])''', ([str(version_id) for version_id in version_ids],)).fetchall()}
 
 
@@ -1125,6 +1134,12 @@ def schedule(db):
         key = str(version['id'])
         checked = _positions_checked.get(key)
         if checked and checked[1:] == (tokens.get(key), paused) and time.monotonic() - checked[0] < POSITIONS_RECHECK_SECONDS:
+            # Calibration retries waiting on a provider come back ready on their own schedule.
+            try:
+                with db.transaction():
+                    dispatch_ready_calibrations(db, version['id'], paused)
+            except Exception:
+                logging.getLogger(__name__).exception('calibration dispatch failed for source version %s', version['id'])
             continue
         # One source's trouble is that source's: the other sources carry on and this one is tried again next pass.
         try:
@@ -1186,12 +1201,7 @@ def _schedule_version(db, version, paused):
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
     refit_from_siblings(db, version)
-    # A failed attempt returns here after its delay: the source scheduler has no turn for this work.
-    for unit in [] if paused else db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
-        AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''', (version['id'],)).fetchall():
-        workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
-        enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
+    dispatch_ready_calibrations(db, version['id'], paused)
     from . import linked_maps, source_integrity
     source_integrity.repair(db, version)
     wanted = None if paused else linked_maps.due(db, version['id'])
