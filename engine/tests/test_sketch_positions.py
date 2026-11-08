@@ -144,13 +144,13 @@ class SketchPositionTests(unittest.TestCase):
             self.entity(db, base, source, 'other', 'boulder', 'a-sector')
             calculated = lambda lon, lat, metres: {**self.located(lon, lat, metres, basis='source_geometry'),
                                                    'normalization': {'recipeVersion': place_positions.RECIPE, 'warnings': []}}
-            rough = self.fact(db, base, source, 'rock', 'boulder', 'spatial_observation', calculated(-8.12, 40.69, 1000.0))
+            rough = self.fact(db, base, source, 'rock', 'boulder', 'spatial_observation', calculated(-8.12, 40.69, place_positions.WHEREABOUTS_METRES + 1))
             fine = self.fact(db, base, source, 'other', 'boulder', 'spatial_observation', calculated(-8.121, 40.691, 60.0))
             sector = self.fact(db, base, source, 'a-sector', 'sector', 'spatial_observation', calculated(-8.1205, 40.6905, 60.0))
             area = self.fact(db, base, source, 'an-area', 'area', 'spatial_observation', calculated(-8.1205, 40.6905, 60.0))
             db.execute('UPDATE facts SET recipe=%s WHERE id=ANY(%s::uuid[])', (place_positions.RECIPE, [rough, fine, sector, area]))
             version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
-            # The rough boulder goes; the sector and area still stand on the other boulder.
+            # The boulder hanging on nothing closer than a town goes; the sector and area still stand on the other boulder.
             self.assertEqual(place_positions.retract_unplaceable(db, version), [rough])
             gone = db.execute('SELECT removed,verification_note FROM facts WHERE id=%s', (rough,)).fetchone()
             self.assertEqual((gone['removed'], gone['verification_note']), (True, place_positions.UNPLACEABLE))

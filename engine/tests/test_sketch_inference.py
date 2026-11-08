@@ -310,10 +310,13 @@ class OnePositionPerSubject(unittest.TestCase):
         self.assertEqual(stored, [('boulder', [2.0, 3.0])])
 
     def test_a_mark_the_sketch_cannot_vouch_for_is_not_stored(self):
-        # A rough fit anchored on a village says which place, not where in it: no point is delivered for it.
-        rough = {'uncertainty': positions.PLACEABLE_METRES + 1, 'method': 'test', 'level': 'rough'}
+        # A sketch hanging on nothing closer than a town says nothing about where a boulder is: no point is delivered
+        # for it. One hanging on a village is still drawn there, as a sketch position as wide as the doubt.
+        town = {'uncertainty': positions.WHEREABOUTS_METRES + 1, 'method': 'test', 'level': 'rough'}
+        village = {'uncertainty': positions.PLACEABLE_METRES + 1, 'method': 'test', 'level': 'rough'}
         fine = {'uncertainty': positions.PLACEABLE_METRES, 'method': 'test'}
-        marks = [({'id': 'a', 'subject_key': 'far'}, 1.0, 2.0, rough, {'page_id': 'p', 'work_id': 'w'}),
+        marks = [({'id': 'a', 'subject_key': 'far'}, 1.0, 2.0, town, {'page_id': 'p', 'work_id': 'w'}),
+                 ({'id': 'c', 'subject_key': 'rough'}, 5.0, 6.0, village, {'page_id': 'p', 'work_id': 'w'}),
                  ({'id': 'b', 'subject_key': 'near'}, 3.0, 4.0, fine, {'page_id': 'p', 'work_id': 'w'})]
         stored = []
         class Result:
@@ -323,9 +326,10 @@ class OnePositionPerSubject(unittest.TestCase):
             def execute(self, *a, **k): return Result()
         with patch.object(positions, 'located_sectors', return_value=[]), patch.object(positions, 'located_markers', return_value=marks), \
              patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
-             patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value['normalized']['geometry']['coordinates']))):
+             patch.object(positions, '_sector_of', return_value=None), \
+             patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value['normalized']['geometry']['coordinates'], value['positionalUncertainty']['horizontalMetres']))):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
-        self.assertEqual(stored, [('near', [3.0, 4.0])])
+        self.assertEqual(sorted(stored), [('near', [3.0, 4.0], positions.PLACEABLE_METRES), ('rough', [5.0, 6.0], positions.PLACEABLE_METRES + 1)])
 
     def test_a_sector_the_sketch_cannot_place_gets_its_whereabouts_instead(self):
         # Anchored on a village: too rough for a boulder point, but it says which place the sector is in.
@@ -344,20 +348,25 @@ class OnePositionPerSubject(unittest.TestCase):
              patch.object(positions, '_sector_of', return_value='the-sector'), patch.object(positions, '_placed_descendant', return_value=False), \
              patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value))):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
-        self.assertEqual([key for key, _ in stored], ['the-sector'])
-        value = stored[0][1]
+        # The boulders are drawn in their arrangement around the anchor, as sketch positions as wide as the doubt,
+        # and the sector gets its whereabouts: the anchor, and how far off it may be.
+        self.assertEqual([key for key, _ in stored], ['rock-1', 'rock-2', 'the-sector'])
+        self.assertEqual([(v['normalized']['geometry']['coordinates'], v['positionalUncertainty']['horizontalMetres']) for k, v in stored if k != 'the-sector'],
+                         [([-8.004, 40.003], 1800.0), ([-7.996, 40.001], 1800.0)])
+        value = dict(stored)['the-sector']
         self.assertEqual(value['role'], 'area_reference')
         self.assertIn(positions.WHEREABOUTS, value['normalization']['warnings'])
         self.assertEqual(value['normalized']['geometry']['coordinates'], [-8.0, 40.0])  # the sketch's anchor, not a boulder
         self.assertEqual(value['positionalUncertainty']['horizontalMetres'], 1800.0)
-        # Once a boulder of the sector is placed, no whereabouts are made.
+        # Once a boulder of the sector is placed properly, no whereabouts are made; the arrangement is still drawn.
         stored.clear()
         with patch.object(positions, 'located_sectors', return_value=[]), patch.object(positions, 'located_markers', return_value=marks), \
              patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
              patch.object(positions, '_sector_of', return_value='the-sector'), patch.object(positions, '_placed_descendant', return_value=True), \
              patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value))):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
-        self.assertEqual(stored, [])
+        self.assertEqual([key for key, _ in stored], ['rock-1', 'rock-2'])
+        stored.clear()
         # And an anchor rougher than the whereabouts bound says nothing worth drawing.
         town = {**rough, 'uncertainty': 24819.0}
         far = [({'id': 'a', 'subject_key': 'rock-1'}, -8.0, 40.0, town, {'page_id': 'p', 'work_id': 'w'})]

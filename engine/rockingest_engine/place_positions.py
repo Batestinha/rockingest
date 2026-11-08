@@ -707,10 +707,18 @@ def derive(db, version, preferred=()):
         placed[sector] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], sector):
             chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted')), marker, row['work_id'], 'landmark-sector')
+    roughly = set()
     for subject_key, marker, lon, lat, located, row in best_marks(located_markers(db, version)):
-        if located['uncertainty'] > PLACEABLE_METRES:
-            whereabouts(_sector_of(db, subject_key), lon, lat, located, marker, row)
+        if located['uncertainty'] > WHEREABOUTS_METRES:
             continue
+        if located['uncertainty'] > PLACEABLE_METRES:
+            # The sketch hangs on a place, not on the ground: the boulders are still drawn in their
+            # arrangement there, as sketch positions as wide as the doubt, and the sector gets its
+            # whereabouts so the owner draws it the size of that doubt. Nothing here is a real position.
+            sector = _sector_of(db, subject_key)
+            whereabouts(sector, lon, lat, located, marker, row)
+            if sector:
+                roughly.add(sector)
         placed[subject_key] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], subject_key):
             value = observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted'))
@@ -742,7 +750,7 @@ def derive(db, version, preferred=()):
     # A sector whose boulders the sketch cannot place still gets its whereabouts: the anchor the
     # sketch hangs from and how far that may be off, for the owner to draw as a search area.
     for sector, (lon, lat, located, marker, row) in sorted(rough.items()):
-        if sector in placed or not _approved(db, version['id'], sector) or _placed_descendant(db, sector):
+        if (sector in placed and sector not in roughly) or not _approved(db, version['id'], sector) or _placed_descendant(db, sector):
             continue
         chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method'], level='rough', role='area_reference'),
                           marker, row['work_id'], 'whereabouts')
@@ -784,7 +792,7 @@ ANCHOR_SCALE_RANGE, WIDEST_MAP_METRES = (0.5, 2.0), 5000.0
 FOLLOWS_PARENT = ('problem', 'route', 'pitch')
 FILLED_IN = 'its own place'
 REPLACED = 'A better position replaced this one.'
-UNPLACEABLE = 'The sketch is only roughly placed; this position says nothing about where it is.'
+UNPLACEABLE = 'The sketch hangs on nothing closer than a town; this position says nothing about where it is.'
 STALE_CONTAINER = 'Nothing in this container is placed any more; its calculated position went with its boulders.'
 STALE_WHEREABOUTS = 'A boulder of this sector is placed now; its rough whereabouts are no longer needed.'
 EXACT_METRES, ROUGH_METRES, BESIDE_EXACT_METRES = 100.0, 1000.0, 300.0
@@ -901,10 +909,11 @@ def placed_boulder_under(db, container_key, within=PLACEABLE_METRES):
 def retract_unplaceable(db, version):
     """Withdraw calculated positions the sketch cannot vouch for.
 
-    A rough fit says which place a boulder is in, not where in it, so a position less sure than
-    PLACEABLE_METRES is withdrawn and the boulder is listed unplaced. A sector or area placed only
-    from its boulders loses that position when none of them is placed any more, so a calculated
-    marker never outlives the boulders it was worked out from.
+    A sketch anchored no closer than WHEREABOUTS_METRES says nothing about where a boulder is, so
+    such a position is withdrawn and the boulder is listed unplaced. Rougher-than-PLACEABLE_METRES
+    positions stay as sketch positions the size of their doubt: drawn, never trusted. A sector or
+    area placed only from its boulders loses that position when none of them is placed any more,
+    so a calculated marker never outlives the boulders it was worked out from.
     """
     withdrawn = []
     for fact in db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,e.kind AS entity_kind FROM facts f
@@ -916,9 +925,9 @@ def retract_unplaceable(db, version):
             if not placed_boulder_under(db, fact['subject_key']):
                 continue
             note = STALE_WHEREABOUTS
-        elif metres > PLACEABLE_METRES:
+        elif metres > WHEREABOUTS_METRES:
             note = UNPLACEABLE
-        elif fact['entity_kind'] in ('sector', 'area') and not placed_boulder_under(db, fact['subject_key']):
+        elif fact['entity_kind'] in ('sector', 'area') and not placed_boulder_under(db, fact['subject_key'], WHEREABOUTS_METRES):
             note = STALE_CONTAINER
         else:
             continue
