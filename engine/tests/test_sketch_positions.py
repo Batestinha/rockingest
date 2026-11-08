@@ -166,6 +166,47 @@ class SketchPositionTests(unittest.TestCase):
             self.assertEqual(place_positions.retract_unplaceable(db, version), [])
             db.rollback()
 
+    def test_a_container_position_that_cannot_stand_is_not_stored_and_withdrawn_every_pass(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'a-sector', 'sector')
+            self.entity(db, base, source, 'rock', 'boulder', 'a-sector')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            citation = db.execute('SELECT * FROM facts WHERE id=%s', (self.fact(db, base, source, 'a-sector', 'sector', 'name', 'A sector'),)).fetchone()
+            from rockingest_engine.linked_maps import _position
+            def store(lon):
+                return place_positions._store(db, version, 'a-sector', _position(lon, 40.69, 60.0, 'test'), str(version['source_id']),
+                                              citation, None, 'test-origin')
+            def revisions(identifier):
+                return db.execute("""SELECT revision,payload->>'operation' operation FROM source_fact_revisions WHERE fact_id=%s
+                    ORDER BY revision""", (identifier,)).fetchall()
+            # Nothing in the sector is placed: its calculated position would be withdrawn at once.
+            sector = store(-8.12)
+            fact = db.execute('SELECT removed,verification_note FROM facts WHERE id=%s', (sector,)).fetchone()
+            self.assertEqual((fact['removed'], fact['verification_note']), (True, place_positions.STALE_CONTAINER))
+            self.assertEqual(revisions(sector), [], 'never stated, so nothing to retract')
+            for lon in (-8.121, -8.122):
+                store(lon)
+                place_positions.retract_unplaceable(db, version)
+            self.assertEqual(revisions(sector), [], 'a later pass does not state and withdraw it again')
+            # Once a boulder in it is placed the sector's position stands, as one revision.
+            boulder = self.fact(db, base, source, 'rock', 'boulder', 'spatial_observation', self.located(-8.12, 40.69, 20.0, basis='source_geometry'))
+            store(-8.123)
+            self.assertEqual([row['operation'] for row in revisions(sector)], ['upsert'])
+            # Its automatic delivery approves that revision, as place_positions.deliver does.
+            stated = db.execute('SELECT * FROM facts WHERE id=%s', (sector,)).fetchone()
+            db.execute("""INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,'Automatic: test')""",
+                (uid(), uid(), sector, uid(), stated['fact_sha256'], stated['evidence_sha256'], Jsonb(stated['value'])))
+            # Its boulder withdrawn, the stated position is retracted once: no two revisions share a number.
+            db.execute('UPDATE facts SET removed=true WHERE id=%s', (boulder,))
+            store(-8.124)
+            place_positions.retract_unplaceable(db, version)
+            rows = revisions(sector)
+            self.assertEqual([row['operation'] for row in rows], ['upsert', 'retract'])
+            self.assertEqual(len({row['revision'] for row in rows}), len(rows))
+            db.rollback()
+
     def test_the_facing_page_is_the_neighbour_that_prints_a_bar_or_arrow(self):
         source, base = self.ready_fact()
         with connect() as db:
