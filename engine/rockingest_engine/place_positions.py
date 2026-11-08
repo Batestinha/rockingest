@@ -10,6 +10,7 @@ import hashlib
 import logging
 import math
 import re
+import time
 
 import jsonschema
 from psycopg.types.json import Jsonb
@@ -1087,17 +1088,52 @@ def deliver(db, version, facts, reason):
     return request_id
 
 
+# A finished source's positions are derived again once something of its own changed, or at
+# the latest after this many seconds; that safety net also covers sibling sources, guides and
+# time-based dues. 2026-11-08: every pass re-derived every finished source (~20 s of database
+# work every 25 s) because any fact written by a source still being read woke the whole pass.
+POSITIONS_RECHECK_SECONDS = 300
+_positions_checked = {}
+
+
+def version_tokens(db, version_ids):
+    """What one source's positions pass reads of its own, summarised (~15 ms per source)."""
+    if not version_ids:
+        return {}
+    return {str(row['id']): row.get('token') for row in db.execute('''SELECT v.id, concat_ws('|',
+        (SELECT concat_ws('/',count(*),sum(hashtext(concat_ws(':',f.fact_sha256,f.subject_kind,f.ready,f.superseded,f.removed,
+            f.inherited_decision_id,f.value::text,f.verification_note))::bigint)) FROM facts f WHERE f.version_id=v.id),
+        (SELECT concat_ws('/',count(*),sum(hashtext(e::text)::bigint)) FROM entities e WHERE e.version_id=v.id),
+        (SELECT concat_ws('/',count(*),sum(hashtext(c::text)::bigint)) FROM source_map_calibrations c WHERE c.version_id=v.id),
+        (SELECT concat_ws('/',count(*),max(d.created_at)) FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=v.id),
+        (SELECT concat_ws('/',count(*),sum(hashtext(b::text)::bigint)) FROM source_entity_bindings b
+            JOIN entities e ON e.key=b.entity_key WHERE e.version_id=v.id),
+        (SELECT count(*) FROM source_subject_identities i WHERE i.source_id=v.source_id),
+        (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE d.state NOT IN ('delivered','revoked'))) FROM deliveries d WHERE d.version_id=v.id),
+        (SELECT concat_ws('/',count(*),count(receipt),max(completed_at),count(*) FILTER(WHERE kind='map_calibration'
+            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL)) FROM units u WHERE u.version_id=v.id)) AS token
+        FROM versions v WHERE v.id=ANY(%s::uuid[])''', ([str(version_id) for version_id in version_ids],)).fetchall()}
+
+
 def schedule(db):
     """One calibration per map page in finished sources; then keep positions delivered."""
     paused = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']
     versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
         WHERE v.current AND s.retired_at IS NULL AND r.state='complete' ''').fetchall()
+    tokens = version_tokens(db, [version['id'] for version in versions])
     for version in versions:
+        key = str(version['id'])
+        checked = _positions_checked.get(key)
+        if checked and checked[1:] == (tokens.get(key), paused) and time.monotonic() - checked[0] < POSITIONS_RECHECK_SECONDS:
+            continue
         # One source's trouble is that source's: the other sources carry on and this one is tried again next pass.
         try:
             with db.transaction():
                 _schedule_version(db, version, paused)
+            # The token from before this pass: its own writes bring one more pass, which then writes nothing.
+            _positions_checked[key] = (time.monotonic(), tokens.get(key), paused)
         except Exception:
+            _positions_checked.pop(key, None)
             logging.getLogger(__name__).exception('positions pass failed for source version %s', version['id'])
 
 
