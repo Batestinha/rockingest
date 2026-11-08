@@ -15,5 +15,9 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
         'executor',CASE WHEN u.kind IN ('extract','correct') THEN 'rockingest-runtime-review' ELSE 'rockingest-capture' END,
         'path','/?view=source&source='||s.id) AS j
     FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
-    LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id WHERE s.retired_at IS NULL`,query);
+    LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id WHERE s.retired_at IS NULL
+      -- Succeeded units older than the window are dropped by the shared filter anyway ($2 = one task, $6 = since);
+      -- skipping them here avoids building JSON for every unit ever run on each Hub poll.
+      AND ($2::text IS NOT NULL OR u.receipt IS NULL
+        OR coalesce(u.completed_at,to_timestamp(w.updated_at/1000.0),v.updated_at)>=$6::timestamptz)`,query);
 }
