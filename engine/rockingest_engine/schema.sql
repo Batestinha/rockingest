@@ -847,3 +847,12 @@ INSERT INTO engine_schema(version) VALUES(40) ON CONFLICT DO NOTHING;
 -- is not planned for, so a dead or handed-back waiter cannot hold an admission slot.
 ALTER TABLE provider_admissions ADD COLUMN IF NOT EXISTS renewed_at timestamptz NOT NULL DEFAULT clock_timestamp();
 INSERT INTO engine_schema(version) VALUES(41) ON CONFLICT DO NOTHING;
+
+-- Two maintenance reads ran for every version on every pass without an index to probe
+-- (2026-11-08): the source-support adoptions of one reconciliation scanned the whole audit
+-- table (1.4 million rows, about 12 s) while holding the version lock, and the identity
+-- candidates joined publications to facts by fact_id, whose only index has it last.
+CREATE INDEX IF NOT EXISTS audit_support_adopted ON audit((details->>'reconciliation'))
+  WHERE action='interpretation.source_support_adopted';
+CREATE INDEX IF NOT EXISTS interpretation_publications_fact ON interpretation_publications(fact_id);
+INSERT INTO engine_schema(version) VALUES(42) ON CONFLICT DO NOTHING;
