@@ -7,6 +7,7 @@ line, with the editable one on top. Each editable line then follows the printed 
 
 Usage: python -m rockingest_engine.topo_repair plan <version> <out> [page ...]
        python -m rockingest_engine.topo_repair queue <version> <out>
+       python -m rockingest_engine.topo_repair replace <version> <out>   (photos replace earlier ones of the same page)
        python -m rockingest_engine.topo_repair work   (run by a timer, stops when there is nothing to do)
 """
 import collections
@@ -475,8 +476,12 @@ def plan(version_id, out, model, only=(), checkpoint=None):
     return report
 
 
-def queue(version_id, out):
-    """Send a planned repair down the normal delivery chain, which brings it to RockDB and Rockdev."""
+def queue(version_id, out, replace=False):
+    """Send a planned repair down the normal delivery chain, which brings it to RockDB and Rockdev.
+
+    With `replace`, a photo goes out with every line it holds, also those an earlier repair of the
+    same page already delivered: Rockdev swaps its earlier photo for this one where nobody has
+    touched the lines (a photo cut wrongly, a line it missed). Without it, delivered lines stay."""
     with connect() as db:
         version = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
         title = db.execute('SELECT display_name FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['display_name']
@@ -489,7 +494,7 @@ def queue(version_id, out):
             with open(path) as handle:
                 topo = json.load(handle)
             # A problem can't take a second import, so a line already delivered stays as it is.
-            lines = [line for line in topo['lines'] if line['sourceSubjectId'] not in taken]
+            lines = topo['lines'] if replace else [line for line in topo['lines'] if line['sourceSubjectId'] not in taken]
             if not lines:
                 continue
             with open(os.path.join(out, name, 'repaired.jpg'), 'rb') as handle:
@@ -573,5 +578,7 @@ if __name__ == '__main__':
     elif sys.argv[1] == 'plan':
         result = plan(sys.argv[2], sys.argv[3], os.environ['TOPO_REPAIR_MODEL'], {int(item) for item in sys.argv[4:]})
         print(len(result['photos']), 'photos', len(result['skipped']), 'skipped')
+    elif sys.argv[1] == 'replace':
+        print(queue(sys.argv[2], sys.argv[3], replace=True), 'queued to replace earlier photos')
     else:
         print(queue(sys.argv[2], sys.argv[3]), 'queued')
