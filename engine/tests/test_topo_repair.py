@@ -67,6 +67,21 @@ class FindingPhotos(unittest.TestCase):
         self.assertLess(abs(found[0][2] - 400), 12)
         self.assertEqual(found[1][1], 500)
 
+    def test_dark_photos_are_not_taken_for_paper(self):
+        """Forest shadow outnumbers the paper, and the text box is tinted: photos stay whole."""
+        rng = np.random.default_rng(3)
+        image = np.full((1000, 800, 3), 245, 'uint8')
+        image[470:530] = 245
+        for top, bottom in ((20, 470), (530, 980)):
+            image[top:bottom, 20:520] = 8
+            image[top:bottom, 220:320] = rng.integers(90, 200, (bottom - top, 100, 3))
+            image[top:bottom, 540:780] = (216, 140, 120)
+        found = repair.panels(image)
+        self.assertEqual(len(found), 2)
+        for left, top, right, bottom in found:
+            self.assertLess(abs(left - 20), 12)
+            self.assertLess(abs(right - 520), 12)
+
     def test_a_plain_photo_stays_whole(self):
         image = np.random.default_rng(2).integers(0, 255, (400, 600, 3)).astype('uint8')
         self.assertEqual(repair.panels(image), [(0, 0, 600, 400)])

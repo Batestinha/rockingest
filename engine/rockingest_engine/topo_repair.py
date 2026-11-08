@@ -262,22 +262,35 @@ def paint_out(session, rgb, mask, checkpoint=None):
     return result
 
 
+PAPER_LIGHTNESS = 110  # Paper is lit; shadow in a photo can be the most common colour on a page.
+
+
+def _paper(rgb, lit):
+    """The most common lit colour, and where it shows (within a scanner's noise)."""
+    import numpy as np
+    quantised = (rgb // 16).astype('int32')
+    codes = quantised[..., 0] * 256 + quantised[..., 1] * 16 + quantised[..., 2]
+    if not lit.any():
+        return np.zeros(rgb.shape[:2], bool)
+    common = np.bincount(codes[lit].ravel(), minlength=4096).argmax()
+    paper = np.array([common // 256, (common // 16) % 16, common % 16]) * 16 + 8
+    return np.abs(rgb.astype('int16') - paper).max(axis=2) < 28
+
+
 def panels(rgb):
     """The photos on a page stored as one scan, as (left, top, right, bottom) in pixels.
 
     Pale gutters separate the rows; within a row the flat paper holding the text is not photo.
+    Paper is read row by row from lit pixels only: dark forest in a photo is often the commonest
+    colour on a page, and a text box can be tinted differently from the page around it.
     An image with no such layout is one photo.
     """
     import cv2
     import numpy as np
     h, w = rgb.shape[:2]
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
-    quantised = (rgb // 16).astype('int32')
-    codes = quantised[..., 0] * 256 + quantised[..., 1] * 16 + quantised[..., 2]
-    common = np.bincount(codes.ravel()).argmax()
-    paper = np.array([common // 256, (common // 16) % 16, common % 16]) * 16 + 8
-    is_paper = np.abs(rgb.astype('int16') - paper).max(axis=2) < 28
-    if is_paper.mean() < MINIMUM_PAPER_SHARE:
+    lit = hsv[..., 2] >= PAPER_LIGHTNESS
+    if _paper(rgb, lit).mean() < MINIMUM_PAPER_SHARE:
         return [(0, 0, w, h)]
     pale = (hsv[..., 2] > 170) & (hsv[..., 1] < 40)
     gutter_rows = pale.mean(axis=1) > GUTTER_SHARE
@@ -293,7 +306,8 @@ def panels(rgb):
     for top, bottom in runs(~gutter_rows):
         if bottom - top < h * MINIMUM_PANEL_SHARE:
             continue
-        columns = is_paper[top:bottom].mean(axis=0) < PAPER_COLUMN_SHARE
+        is_paper = _paper(rgb[top:bottom], lit[top:bottom])
+        columns = is_paper.mean(axis=0) < PAPER_COLUMN_SHARE
         columns &= pale[top:bottom].mean(axis=0) < GUTTER_SHARE
         for left, right in runs(columns):
             if right - left >= w * MINIMUM_PANEL_SHARE:
