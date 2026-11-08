@@ -17,10 +17,20 @@ COPY_TURN_SECONDS = 60
 MOST_RETRY_SECONDS = 300
 
 
+# A missing predecessor is usually an earlier batch about to land: retried soon, then less
+# often. Waiting behind a stuck predecessor, 89 deliveries were each sent every 2 minutes
+# for hours, every one refused (2026-11-08: most of the owner's CPU).
+PREDECESSOR_RETRY_MAX_SECONDS = 900
+# The owner holds a different revision of these facts: sending the same revision again gets
+# the same answer, so it is only checked hourly until the revision is rebased.
+CONFLICT_RETRY_SECONDS = 3600
+
+
 def retry_delay(code, attempt):
-    # A missing predecessor is usually an earlier batch about to land, not a fault.
     if code == 'fact_predecessor_missing':
-        return min(120, 10 * (attempt + 1))
+        return min(PREDECESSOR_RETRY_MAX_SECONDS, 10 * 2 ** min(attempt, 7))
+    if code == 'fact_revision_conflict':
+        return CONFLICT_RETRY_SECONDS
     # Waiting holds up the source's later facts, so a long failure is still tried often.
     return min(MOST_RETRY_SECONDS, 30 * 2 ** min(attempt, 7))
 
@@ -30,8 +40,8 @@ def token(name):
 
 
 def checked_json(response):
-    if response.status_code==409 and len(response.content)<65536 and response.headers.get('content-type','').startswith('application/json') and response.json().get('error')=='fact_predecessor_missing':
-        raise RuntimeError('fact_predecessor_missing')
+    if response.status_code==409 and len(response.content)<65536 and response.headers.get('content-type','').startswith('application/json') and response.json().get('error') in ('fact_predecessor_missing','fact_revision_conflict'):
+        raise RuntimeError(response.json()['error'])
     if response.status_code == 403:
         if len(response.content) < 65536 and response.headers.get('content-type', '').startswith('application/json') and response.json().get('error') == 'delivery_authorization_revoked':
             raise RuntimeError('delivery_authorization_revoked')
@@ -125,7 +135,7 @@ def deliver_once(delivery_id, attempt):
                 db.execute("UPDATE deliveries SET state='revoked',error_code=%s WHERE id=%s AND state<>'delivered'", (str(error), delivery_id))
             return
         code = str(error) if str(error) in ('delivery_authorization_denied', 'delivery_seal_invalid', 'delivery_receipt_mismatch',
-                                           'source_copy_receipt_mismatch','fact_predecessor_missing') else 'delivery_service_unavailable'
+                                           'source_copy_receipt_mismatch','fact_predecessor_missing','fact_revision_conflict') else 'delivery_service_unavailable'
         delay = retry_delay(code, attempt)
     with connect() as db:
         db.execute("UPDATE deliveries SET state='waiting',error_code=%s,workflow_id=%s,attempt=%s WHERE id=%s AND state NOT IN ('delivered','revoked')",
