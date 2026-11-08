@@ -93,7 +93,20 @@ class SourceCopy(unittest.TestCase):
 class Retries(unittest.TestCase):
     def test_an_out_of_order_batch_retries_in_seconds_not_an_hour(self):
         self.assertEqual(delivery.retry_delay('fact_predecessor_missing', 0), 10)
-        self.assertEqual(delivery.retry_delay('fact_predecessor_missing', 50), 120)
+        self.assertEqual([delivery.retry_delay('fact_predecessor_missing', a) for a in (1, 2)], [20, 40])
+        # Waiting behind a stuck predecessor is not polled every two minutes forever.
+        self.assertEqual(delivery.retry_delay('fact_predecessor_missing', 50), delivery.PREDECESSOR_RETRY_MAX_SECONDS)
+        self.assertLess(delivery.PREDECESSOR_RETRY_MAX_SECONDS, 3600)
+
+    def test_a_revision_conflict_is_named_and_not_polled(self):
+        class Response:
+            status_code = 409
+            content = b'{"error":"fact_revision_conflict"}'
+            headers = {'content-type': 'application/json'}
+            def json(self): return {'error': 'fact_revision_conflict'}
+        with self.assertRaisesRegex(RuntimeError, '^fact_revision_conflict$'):
+            delivery.checked_json(Response())
+        self.assertEqual(delivery.retry_delay('fact_revision_conflict', 3), delivery.CONFLICT_RETRY_SECONDS)
 
     def test_a_real_outage_still_backs_off(self):
         self.assertEqual(delivery.retry_delay('delivery_service_unavailable', 9), 300)
