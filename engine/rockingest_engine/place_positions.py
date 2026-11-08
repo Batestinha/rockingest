@@ -524,6 +524,25 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin, n
     identifier = stable_id(version['id'], entity, RECIPE, origin)
     observation_id = fact_revisions.observation_id(db, source, str(subject['source_subject_id']), 'sketch-position:' + origin)
     found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+    kind = (db.execute('SELECT kind FROM entities WHERE key=%s', (entity,)).fetchone() or {}).get('kind')
+    withdrawn = withdrawal_note(db, entity, kind, value)
+    if withdrawn and (not found or found['removed']):
+        # Withdrawn before it was ever stated, or still withdrawn: nothing new to say.
+        if not found:
+            db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe,removed) VALUES(%s,%s,%s,%s,%s,%s,%s,'spatial_observation',%s,%s,%s,%s,false,%s,true,%s,true)''',
+                (identifier, version['id'], citation_fact['page_id'], unit_id or citation_fact['unit_id'], entity, subject['kind'], citation_fact['subject_name'], Jsonb(value),
+                 Jsonb(citation_fact['citation']), stable_id(identifier, 'draft').replace('-', '') * 2, citation_fact['evidence_sha256'], withdrawn, RECIPE))
+        return identifier
+    if withdrawn:
+        # Stated before, and this reading withdraws it: one retraction, not an update and a retraction.
+        db.execute('UPDATE facts SET value=%s,subject_kind=%s,removed=true,verification_note=%s WHERE id=%s',
+                   (Jsonb(value), subject['kind'], withdrawn, identifier))
+        found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+        fact_revisions.materialize(db, {**found, 'removed': True, 'verification_note': withdrawn},
+                                   subject_id=str(subject['source_subject_id']), observation=str(observation_id),
+                                   visibility='MEMBERS', successor=True)
+        return identifier
     if not found:
         db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
             fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,'spatial_observation',%s,%s,%s,%s,false,%s,true,%s)''',
@@ -907,6 +926,20 @@ def placed_boulder_under(db, container_key, within=PLACEABLE_METRES):
         (container_key, within)).fetchone())
 
 
+def withdrawal_note(db, subject_key, entity_kind, value):
+    """Why a calculated position cannot stand, or None. One rule for storing and withdrawing:
+    a position stored only to be withdrawn in the same pass forked its revision history every
+    pass (two revisions of one number) and stuck the source's deliveries (2026-11-08)."""
+    metres = ((value.get('positionalUncertainty') or {}).get('horizontalMetres')) or 0.0
+    if WHEREABOUTS in ((value.get('normalization') or {}).get('warnings') or []):
+        return STALE_WHEREABOUTS if placed_boulder_under(db, subject_key) else None
+    if metres > WHEREABOUTS_METRES:
+        return UNPLACEABLE
+    if entity_kind in ('sector', 'area') and not placed_boulder_under(db, subject_key, WHEREABOUTS_METRES):
+        return STALE_CONTAINER
+    return None
+
+
 def retract_unplaceable(db, version):
     """Withdraw calculated positions the sketch cannot vouch for.
 
@@ -921,16 +954,8 @@ def retract_unplaceable(db, version):
         JOIN source_fact_revisions r ON r.id=f.delivery_revision_id JOIN entities e ON e.key=f.subject_key
         WHERE f.version_id=%s AND f.field='spatial_observation' AND f.recipe=%s AND NOT f.removed AND NOT f.superseded
         ORDER BY f.id''', (version['id'], RECIPE)).fetchall():
-        metres = ((fact['value'].get('positionalUncertainty') or {}).get('horizontalMetres')) or 0.0
-        if WHEREABOUTS in ((fact['value'].get('normalization') or {}).get('warnings') or []):
-            if not placed_boulder_under(db, fact['subject_key']):
-                continue
-            note = STALE_WHEREABOUTS
-        elif metres > WHEREABOUTS_METRES:
-            note = UNPLACEABLE
-        elif fact['entity_kind'] in ('sector', 'area') and not placed_boulder_under(db, fact['subject_key'], WHEREABOUTS_METRES):
-            note = STALE_CONTAINER
-        else:
+        note = withdrawal_note(db, fact['subject_key'], fact['entity_kind'], fact['value'])
+        if note is None:
             continue
         db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (note, fact['id']))
         fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': note}, subject_id=fact['source_subject_id'],
