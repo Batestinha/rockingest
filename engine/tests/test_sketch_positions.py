@@ -193,6 +193,11 @@ class SketchPositionTests(unittest.TestCase):
             boulder = self.fact(db, base, source, 'rock', 'boulder', 'spatial_observation', self.located(-8.12, 40.69, 20.0, basis='source_geometry'))
             store(-8.123)
             self.assertEqual([row['operation'] for row in revisions(sector)], ['upsert'])
+            # Its automatic delivery approves that revision, as place_positions.deliver does.
+            stated = db.execute('SELECT * FROM facts WHERE id=%s', (sector,)).fetchone()
+            db.execute("""INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,'Automatic: test')""",
+                (uid(), uid(), sector, uid(), stated['fact_sha256'], stated['evidence_sha256'], Jsonb(stated['value'])))
             # Its boulder withdrawn, the stated position is retracted once: no two revisions share a number.
             db.execute('UPDATE facts SET removed=true WHERE id=%s', (boulder,))
             store(-8.124)
