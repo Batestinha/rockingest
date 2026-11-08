@@ -20,6 +20,19 @@ class AdmissionTests(unittest.TestCase):
         summary=self.summary();summary['state']='paused';self.assertEqual(admission.decision(summary),'host_capacity_paused')
         summary=self.summary();summary['resources']['ioPressure']['fullAvg10']=70
         self.assertEqual(admission.decision(summary),'host_io_emergency')
+    def test_busy_host_admits_when_the_engines_own_tasks_get_cpu(self):
+        summary=self.summary();summary['resources']['cpuPercent']=99
+        self.assertIsNone(admission.decision(summary,own_pressure=4.0),'low-priority batch work does not stall ingestion')
+        self.assertEqual(admission.decision(summary,own_pressure=55.0),'inference_cpu_capacity')
+        self.assertEqual(admission.decision(summary,own_pressure=None),'inference_cpu_capacity','host CPU is the fallback')
+        summary['resources']['cpuPercent']=60
+        self.assertIsNone(admission.decision(summary,own_pressure=None))
+    def test_own_cpu_pressure_reads_the_cgroup_some_average(self):
+        import tempfile,pathlib
+        with tempfile.TemporaryDirectory() as d:
+            f=pathlib.Path(d)/'cpu.pressure';f.write_text('some avg10=12.50 avg60=3.00 avg300=1.00 total=9\nfull avg10=1.00 avg60=0.00 avg300=0.00 total=1\n')
+            with patch.object(admission,'OWN_CPU_PRESSURE',f):self.assertEqual(admission.own_cpu_pressure(),12.5)
+            with patch.object(admission,'OWN_CPU_PRESSURE',pathlib.Path(d)/'missing'):self.assertIsNone(admission.own_cpu_pressure())
     def test_stale_or_missing_host_state_fails_closed(self):
         summary=self.summary();summary['observedAt']=(datetime.now(timezone.utc)-timedelta(seconds=121)).isoformat()
         self.assertEqual(admission.decision(summary),'host_state_stale')

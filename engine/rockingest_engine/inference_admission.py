@@ -12,7 +12,31 @@ MAINTENANCE=Path('/run/topomare/work-state/.maintenance.json')
 AI_KINDS=('map_calibration','understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation','parser_repair','parser_observe','parser_verify_observation',
           'extract','correct','verify','transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline')
 
-def decision(summary,now=None):
+# Network inference needs little local CPU. What matters is whether this
+# container's own tasks are kept waiting, not how busy the host is: low-priority
+# batch work (topo repair, redraws, scans) can fill every core while the engine
+# still gets CPU at once, and gating on host CPU stalled ingestion behind it
+# (2026-11-08). The container's own cgroup pressure answers that directly; the
+# host figure remains the fallback when it cannot be read.
+OWN_CPU_PRESSURE=Path('/sys/fs/cgroup/cpu.pressure')
+OWN_CPU_PRESSURE_LIMIT=40.0
+HOST_CPU_LIMIT=95
+_READ=object()
+
+def own_cpu_pressure():
+    """Share of the last 10 s in which this container's tasks waited for CPU, or None."""
+    try:text=OWN_CPU_PRESSURE.read_text()
+    except OSError:return None
+    for line in text.splitlines():
+        if line.startswith('some '):
+            for field in line.split()[1:]:
+                key,_,value=field.partition('=')
+                if key=='avg10':
+                    try:return float(value)
+                    except ValueError:return None
+    return None
+
+def decision(summary,now=None,own_pressure=_READ):
     now=now or datetime.now(timezone.utc)
     if summary.get('schemaVersion')!='topomare.workload-summary.v1':return 'host_state_unavailable'
     try:age=(now-datetime.fromisoformat(summary['observedAt'].replace('Z','+00:00'))).total_seconds()
@@ -25,7 +49,10 @@ def decision(summary,now=None):
     if not isinstance(memory.get('totalMiB'),(int,float)) or not isinstance(memory.get('usedMiB'),(int,float)):
         return 'host_state_unavailable'
     if memory['totalMiB']-memory['usedMiB']<2560:return 'inference_memory_capacity'
-    if resources.get('cpuPercent',100)>=95:return 'inference_cpu_capacity'
+    own=own_cpu_pressure() if own_pressure is _READ else own_pressure
+    if own is not None:
+        if own>=OWN_CPU_PRESSURE_LIMIT:return 'inference_cpu_capacity'
+    elif resources.get('cpuPercent',100)>=HOST_CPU_LIMIT:return 'inference_cpu_capacity'
     if resources.get('ioPressure',{}).get('fullAvg10',100)>=50:return 'host_io_emergency'
     if any(item.get('status') in ('critical','failed') for item in resources.get('storage',[])):
         return 'host_storage_emergency'
