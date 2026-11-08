@@ -429,6 +429,22 @@ class SketchPositionTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT kind FROM entities WHERE key='crag'").fetchone()['kind'], 'sector')
             db.rollback()
 
+    def test_a_heading_joining_its_sectors_names_never_becomes_an_area(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'region', 'region', name='Hills')
+            self.entity(db, base, source, 'area', 'area', 'region', name='Park')
+            self.entity(db, base, source, 'heading', 'sector', 'area', name='PRISON, FORTRESS & TERRACE')
+            for key, name in (('prison', 'Prison'), ('fortress', 'Fortress'), ('terrace', 'Terrace')):
+                self.entity(db, base, source, key, 'sector', 'heading', name=name)
+                self.fact(db, base, source, key, 'sector', 'name', name)
+            self.fact(db, base, source, 'heading', 'sector', 'name', 'PRISON, FORTRESS & TERRACE')
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                self.assertEqual(source_integrity.sectors_holding_sectors(db, version), [])
+            self.assertEqual(db.execute("SELECT kind FROM entities WHERE key='heading'").fetchone()['kind'], 'sector')
+            db.rollback()
+
     def test_a_sector_with_boulders_of_its_own_stays_a_sector(self):
         source, base = self.ready_fact()
         with connect() as db:

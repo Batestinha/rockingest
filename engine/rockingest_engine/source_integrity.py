@@ -253,8 +253,12 @@ def sectors_holding_sectors(db, version):
     holds boulders of its own stays a sector. Names never decide anything: places of every level may share one.
     """
     from .climbing_core import validate_claim
+    from .interpretation_publish import sector_headings
     from .label_nature import _become, _deliver_changes, _withdraw
     changed = []
+    # A chapter heading that only joins its sectors' names ("PRISON, FORTALEZA & TERRAÇO") is how the page is
+    # set out, not a place: it never becomes an area.
+    headings = set(sector_headings(db, version['id']))
     for holder in db.execute("""SELECT e.*,b.source_subject_id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
         WHERE e.version_id=%s AND ((e.kind='sector'
             AND EXISTS(SELECT 1 FROM entities s WHERE s.parent_key=e.key AND s.kind='sector' AND EXISTS(SELECT 1 FROM facts lf WHERE lf.subject_key=s.key AND NOT lf.superseded AND NOT lf.removed))
@@ -262,6 +266,8 @@ def sectors_holding_sectors(db, version):
           -- An area filed inside an area is the same question, whatever made it so.
           OR (e.kind='area' AND EXISTS(SELECT 1 FROM entities p WHERE p.key=e.parent_key AND p.kind='area')))
         ORDER BY e.key""", (version['id'],)).fetchall():
+        if holder['key'] in headings:
+            continue
         sectors = [_subject_of(db, row['key']) for row in db.execute(
             "SELECT key FROM entities s WHERE parent_key=%s AND kind='sector' AND EXISTS(SELECT 1 FROM facts lf WHERE lf.subject_key=s.key AND NOT lf.superseded AND NOT lf.removed) ORDER BY key", (holder['key'],)).fetchall()]
         sectors = [sector for sector in sectors if sector]
