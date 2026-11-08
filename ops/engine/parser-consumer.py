@@ -123,12 +123,14 @@ class Consumer:
         return run(['git','-c','core.hooksPath=/dev/null','-C',str(cwd or self.repo),*args],umask=umask).decode().strip()
 
     def container(self,image,command, *, data=None, mounts=(), network='none', environment=(), timeout=180, trusted=False, visual=False):
+        # Self-check containers are background work: a quarter core each, inside the
+        # ingestion slice, so parser checks never compete with the applications (2026-11-07).
         name='rockingest-parser-'+uuid4().hex
         self.record('containers',{'name':name,'id':None,'removed':False})
         entry=self.resources['containers'][-1]
         args=['docker','create','-i','--name',name,'--label','owner=engine-parser-consumer','--network',network,
               '--read-only','--init','--user','0:62005' if trusted else '62005:62005','--cap-drop','ALL','--security-opt','no-new-privileges:true',
-              '--memory','1536m' if visual else '1g','--cpus','2' if visual else '1','--pids-limit','128','--ulimit','fsize=33554432:33554432',
+              '--memory','1536m' if visual else '1g','--cpus','0.25','--cgroup-parent','topomare-rockingest.slice','--pids-limit','128','--ulimit','fsize=33554432:33554432',
               '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size='+('512m' if visual else '128m')+',mode=1777','-e','PYTHONDONTWRITEBYTECODE=1']
         if visual:args+=['-e','XDG_CACHE_HOME=/tmp/visual/cache','-e','HF_HOME=/tmp/visual/hf',
                          '-e','MPLCONFIGDIR=/tmp/visual/mpl','-e','OMP_NUM_THREADS=1','-e','OPENBLAS_NUM_THREADS=1',
