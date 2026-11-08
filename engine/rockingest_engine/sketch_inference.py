@@ -668,6 +668,57 @@ def refit_from_siblings(db, version):
                        (Jsonb(calibration), Jsonb({'method': sketch['method'], 'residualMetres': sketch['residual']}), row['page_id']))
 
 
+REANCHOR_STAGE, REANCHOR_VERSION = 'reanchor', 'reanchor-v1'
+
+
+def reanchor_due(db, version):
+    """Rough pages anchored on a town (wider than the whereabouts bound) whose guide names a narrower place."""
+    from .place_positions import WHEREABOUTS_METRES
+    if db.execute("SELECT 1 FROM units WHERE version_id=%s AND input->>'stage'=%s", (version['id'], REANCHOR_STAGE)).fetchone():
+        return None
+    names = db.execute("""SELECT s.display_name,p.area_name FROM versions v JOIN sources s ON s.id=v.source_id
+        LEFT JOIN source_guide_parts p ON p.source_id=s.id WHERE v.id=%s""", (version['id'],)).fetchone()
+    pages = db.execute("""SELECT page_id FROM source_map_calibrations WHERE version_id=%s AND calibration#>>'{sketchFit,level}'='rough'
+        AND coalesce((calibration#>>'{sketchFit,uncertainty}')::float8,0)>%s AND NOT calibration ? 'printedCoordinateAnchor'""",
+        (version['id'], WHEREABOUTS_METRES)).fetchall()
+    if not pages or not names or not (names['area_name'] or names['display_name']):
+        return None
+    return {'key': f"{REANCHOR_VERSION}:{version['id']}", 'input': {'stage': REANCHOR_STAGE, 'areaName': names['area_name'], 'displayName': names['display_name'],
+                                                                   'pageIds': [str(row['page_id']) for row in pages]}}
+
+
+def reanchor_perform(unit, settings):
+    """Look the guide's own area name up; no page is read again."""
+    try:
+        found = tightest_place([], unit['input']['areaName'], unit['input']['displayName'])
+    except OSError as error:
+        raise LookupUnavailable(str(error)) from error
+    return {'anchor': found}
+
+
+def reanchor_commit(db, unit, result):
+    """Hang each rough page on the narrower anchor, keeping what the page prints (scale, north, drawn boulders)."""
+    from psycopg.types.json import Jsonb
+    from .place_positions import WHEREABOUTS_METRES
+    anchor, moved = result['anchor'], 0
+    if anchor and anchor['uncertainty'] <= WHEREABOUTS_METRES:
+        for page_id in unit['input']['pageIds']:
+            row = db.execute('SELECT c.calibration,p.width,p.height FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id WHERE c.page_id=%s', (page_id,)).fetchone()
+            if not row or (row['calibration'].get('sketchFit') or {}).get('level') != 'rough':
+                continue
+            if row['calibration']['sketchFit']['uncertainty'] <= anchor['uncertainty']:
+                continue
+            sketch = rough_placement(anchor, row['width'] or 1000, row['height'] or 1000, method=f"the guide's own area, {anchor['name']}; scale and direction are unknown",
+                                     **_printed_guess(page_prints(db, page_id, row['calibration']), row['width'] or 1000, row['height'] or 1000))
+            calibration = {**row['calibration'], 'sketchFit': sketch, 'localityPlace': anchor, 'beforeReanchor': row['calibration']['sketchFit']}
+            db.execute('UPDATE source_map_calibrations SET calibration=%s,detail=%s WHERE page_id=%s',
+                       (Jsonb(calibration), Jsonb({'method': sketch['method'], 'residualMetres': sketch['residual']}), page_id))
+            moved += 1
+    receipt = {'anchor': anchor, 'pagesMoved': moved}
+    db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
+    return receipt
+
+
 def perform(unit, settings):
     from . import provider
     from .db import connect

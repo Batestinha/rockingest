@@ -375,6 +375,35 @@ class OnePositionPerSubject(unittest.TestCase):
             self.assertEqual(sketch.tightest_place(['Covilhã'], 'Pedra do Urso', 'pdurso-sng-tiled.pdf'), urso)
             self.assertEqual(sketch.tightest_place(['Covilhã'], None, 'x.pdf'), covilha)
 
+    def test_reanchoring_hangs_a_town_anchored_page_on_the_guides_narrower_area(self):
+        from psycopg.types.json import Jsonb
+        from rockingest_engine import place_positions as positions
+        old = {'uncertainty': 24819.0, 'level': 'rough', 'method': 'Covilhã', 'transform': {}, 'anchorPage': {'x': .5, 'y': .5}, 'scaleError': .5, 'residual': 0, 'matched': []}
+        writes = []
+        class Result:
+            def __init__(self, row): self.row = row
+            def fetchone(self): return self.row
+            def fetchall(self): return []
+        class Db:
+            def execute(self, query, params=None):
+                if 'FROM source_map_calibrations c JOIN pages p' in query: return Result({'calibration': {'isMap': True, 'controls': [], 'sketchFit': old, 'north': None}, 'width': 800, 'height': 1200})
+                if query.startswith('UPDATE source_map_calibrations'): writes.append(params); return Result(None)
+                return Result(None)
+        anchor = {'name': 'Pedra do Urso', 'longitude': -7.58, 'latitude': 40.31, 'uncertainty': 1000.0}
+        with patch.object(sketch, 'page_prints', return_value={'scaleBar': None, 'scaleBarMetres': None, 'north': None}):
+            receipt = sketch.reanchor_commit(Db(), {'id': 'u', 'input': {'pageIds': ['p1'], 'areaName': 'Pedra do Urso', 'displayName': 'pdurso.pdf'}}, {'anchor': anchor})
+        self.assertEqual(receipt['pagesMoved'], 1)
+        calibration = writes[0][0].obj
+        self.assertEqual(calibration['sketchFit']['level'], 'rough')
+        self.assertEqual(calibration['sketchFit']['uncertainty'], 1000.0)
+        self.assertEqual(calibration['localityPlace'], anchor)
+        self.assertEqual(calibration['beforeReanchor'], old)
+        self.assertLessEqual(calibration['sketchFit']['uncertainty'], positions.WHEREABOUTS_METRES)
+        # An anchor no narrower than the whereabouts bound moves nothing.
+        writes.clear()
+        receipt = sketch.reanchor_commit(Db(), {'id': 'u', 'input': {'pageIds': ['p1'], 'areaName': 'x', 'displayName': 'y'}}, {'anchor': {**anchor, 'uncertainty': 9000.0}})
+        self.assertEqual((receipt['pagesMoved'], writes), (0, []))
+
     def test_a_sector_marked_on_two_pages_uses_the_more_exact_page_and_keeps_it(self):
         rough, exact = {'uncertainty': 1000.0, 'method': 'rough'}, {'uncertainty': 80.0, 'method': 'exact'}
         marks = [({'id': 'a', 'subject_key': 'sector'}, 1.0, 1.0, rough, {'page_id': 'p1', 'work_id': 'w'}),

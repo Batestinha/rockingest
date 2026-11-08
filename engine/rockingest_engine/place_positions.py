@@ -379,6 +379,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'problem_homes':
         from .problem_homes import perform as read_homes
         return read_homes(unit, settings)
+    if unit['input'].get('stage') == 'reanchor':
+        from .sketch_inference import reanchor_perform
+        return reanchor_perform(unit, settings)
     from . import provider
     from .db import connect
     with connect() as db:
@@ -405,6 +408,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'problem_homes':
         from .problem_homes import commit as commit_homes
         return commit_homes(db, unit, result)
+    if unit['input'].get('stage') == 'reanchor':
+        from .sketch_inference import reanchor_commit
+        return reanchor_commit(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     current = db.execute('SELECT * FROM source_map_calibrations WHERE page_id=%s', (page['id'],)).fetchone()
     if result['calibration'].get('sketchFit') is not None or 'landmarksRead' in result['calibration']:
@@ -1105,7 +1111,14 @@ def _schedule_version(db, version, paused):
         workflow = f'map-calibration:{unit}:0'
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
-    from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings
+    from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings, reanchor_due
+    # A guide whose sketches hang on a town (too wide for whereabouts) is looked up by its own area name once.
+    wanted = None if paused else reanchor_due(db, version)
+    if wanted:
+        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
     extra = [] if paused else sketch_pages(db, version['id'])
     if not paused and not extra:
         single = locality_page(db, version)
