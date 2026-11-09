@@ -862,3 +862,11 @@ CREATE INDEX IF NOT EXISTS audit_support_adopted ON audit((details->>'reconcilia
   WHERE action='interpretation.source_support_adopted';
 CREATE INDEX IF NOT EXISTS interpretation_publications_fact ON interpretation_publications(fact_id);
 INSERT INTO engine_schema(version) VALUES(42) ON CONFLICT DO NOTHING;
+
+-- A photo may be delivered again when the reader has since found lines on it (2026-11-09: a stand
+-- start drawn on its sit start's line). Each delivery is kept; a later revision repeats every
+-- earlier line unchanged and adds the new ones, which RockDB and Rockdev accept as an update.
+ALTER TABLE source_topos ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
+ALTER TABLE source_topos DROP CONSTRAINT IF EXISTS source_topos_version_id_image_sha256_key;
+CREATE UNIQUE INDEX IF NOT EXISTS source_topos_revision ON source_topos(version_id,image_sha256,revision);
+INSERT INTO engine_schema(version) VALUES(43) ON CONFLICT DO NOTHING;
