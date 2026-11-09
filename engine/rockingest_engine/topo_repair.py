@@ -38,7 +38,7 @@ LEFTOVER_PASSES = 3  # Numerals and specks a first pass leaves behind.
 # ink: on 2026-11-09 it repainted up to 5x the original ink area, smearing rock, never converged, and
 # every photo paid for four full passes, three quarters of repair CPU. Specks are painted in windows
 # centred on them rather than across the whole photo.
-LEFTOVER_REACH, LEFTOVER_SPECK, LEFTOVER_MINIMUM = 9, 6, 12
+LEFTOVER_REACH, LEFTOVER_SPECK, LEFTOVER_MINIMUM, LEFTOVER_HOLE = 9, 6, 12, 15  # HOLE: paint a speck's soft edges too
 WORK_LOAD_LIMIT, WORK_SECONDS = float(os.environ.get('TOPO_REPAIR_MAX_LOAD', '3.5')), 1500
 # Background work runs, at a lower priority than people using the apps (user rule 2026-11-09):
 # the host gives this container a low CPU weight, so it need not also wait for new sources.
@@ -217,7 +217,7 @@ def clear_leftovers(session, original, fixed, mask, lines, checkpoint=None):
         if count < LEFTOVER_MINIMUM or (previous is not None and count >= previous):
             break
         previous = count
-        hole = cv2.dilate(specks, np.ones((5, 5), 'uint8'))
+        hole = cv2.dilate(specks, np.ones((LEFTOVER_HOLE, LEFTOVER_HOLE), 'uint8'))
         fixed = paint_out(session, fixed, hole, checkpoint, corners=speck_windows(specks))
     return fixed
 
