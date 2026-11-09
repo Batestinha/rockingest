@@ -34,6 +34,14 @@ STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands o
 OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
 LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 3, 0.6  # Numerals and specks a first pass leaves behind.
 WORK_LOAD_LIMIT, WORK_SECONDS = float(os.environ.get('TOPO_REPAIR_MAX_LOAD', '3.5')), 1500
+# Background work runs, at a lower priority than people using the apps (user rule 2026-11-09):
+# the host gives this container a low CPU weight, so it need not also wait for new sources.
+YIELD_TO_NEW_SOURCES = os.environ.get('TOPO_REPAIR_YIELD_TO_NEW_SOURCES', '1') != '0'
+
+
+def _new_source_waiting(db):
+    from .source_lifecycle import initial_processing_waiting
+    return YIELD_TO_NEW_SOURCES and initial_processing_waiting(db)
 WORK_VERSION = 'topo-repair-v1'
 MINIMUM_PAPER_SHARE = 0.15  # A page stored as one scan shows at least this much plain paper.
 GUTTER_SHARE, PAPER_COLUMN_SHARE, MINIMUM_PANEL_SHARE = 0.6, 0.6, 0.12
@@ -470,8 +478,7 @@ def next_page():
     with connect() as db:
         if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
             return None
-        from .source_lifecycle import initial_processing_waiting
-        if initial_processing_waiting(db):
+        if _new_source_waiting(db):
             return None
         return db.execute("""SELECT f.version_id,p.number,count(*) OVER (PARTITION BY f.version_id) AS size FROM facts f
             JOIN pages p ON p.id=f.page_id JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
@@ -490,13 +497,12 @@ class RepairYielded(Exception):
 
 
 def repair_checkpoint():
-    from .source_lifecycle import initial_processing_waiting
     # Admission checks load before each page. Its own bounded model execution
     # must not repeatedly abandon a page merely because it raises that load.
     # A newly added source or an explicit pause still takes precedence between
     # model windows, before any completion receipt is written.
     with connect() as db:
-        if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused'] or initial_processing_waiting(db):
+        if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused'] or _new_source_waiting(db):
             raise RepairYielded()
 
 
