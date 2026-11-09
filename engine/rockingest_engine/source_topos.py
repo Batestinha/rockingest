@@ -186,7 +186,7 @@ def scan(db, version):
                    'sourceDocumentId': str(version['id']), 'imageSha256': sha, 'mimeType': 'image/jpeg', 'width': width, 'height': height,
                    'page': entry['page'], 'citation': f"{title}, p. {entry['page']}"[:2000], 'lines': list(entry['lines'].values())}
         db.execute('''INSERT INTO source_topos(id,version_id,image_sha256,image_blob,payload) VALUES(%s,%s,%s,%s,%s)
-            ON CONFLICT (version_id,image_sha256) DO NOTHING''',
+            ON CONFLICT (version_id,image_sha256,revision) DO NOTHING''',
             (stable_id(version['id'], 'source-topo', sha), version['id'], sha, blobs.put(data), Jsonb(payload)))
     detail = {'topos': len(photos), 'lines': sum(len(entry['lines']) for entry in photos.values()), 'unmatchedLines': unmatched}
     db.execute('INSERT INTO source_topo_scans(version_id,detail) VALUES(%s,%s) ON CONFLICT DO NOTHING', (version['id'], Jsonb(detail)))

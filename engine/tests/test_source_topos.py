@@ -50,10 +50,41 @@ class Delivering(unittest.TestCase):
             os.environ.pop('ROCKDB_APPROVED_DELIVERY_ORIGIN', None)
             self.assertEqual(topos.deliver_pending(), 0)
 
-    def test_schema_tracks_each_photo_once_per_document(self):
+    def test_schema_tracks_each_photo_once_per_revision(self):
         with connect() as db:
-            rows = db.execute("""SELECT 1 FROM pg_constraint WHERE conrelid='source_topos'::regclass AND contype='u'""").fetchall()
-        self.assertEqual(len(rows), 1)
+            rows = db.execute("""SELECT indexdef FROM pg_indexes WHERE tablename='source_topos' AND indexdef LIKE 'CREATE UNIQUE%%'
+                AND indexname<>'source_topos_pkey'""").fetchall()
+        self.assertEqual([row['indexdef'].split('(')[-1] for row in rows], ['version_id, image_sha256, revision)'])
+
+    def test_a_photo_sent_before_goes_again_with_the_lines_found_since(self):
+        import json, os, tempfile, uuid
+        from rockingest_engine import topo_repair
+        source, version = str(uuid.uuid4()), str(uuid.uuid4())
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Synthetic guide')", (source, source))
+            db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)', (version, source))
+        sit = {'sourceSubjectId': 'sit', 'label': '2', 'points': [{'x': .1, 'y': .9}, {'x': .2, 'y': .1}]}
+        stand = {'sourceSubjectId': 'stand', 'label': '2', 'points': [{'x': .1, 'y': .9}, {'x': .2, 'y': .1}]}
+
+        def plan(lines, out):
+            folder = os.path.join(out, 'p012-2')
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, 'repaired.jpg'), 'wb') as handle:
+                handle.write(b'same repaired photo')
+            with open(os.path.join(folder, 'topo.json'), 'w') as handle:
+                json.dump({'imageSha256': 'a' * 64, 'width': 100, 'height': 80, 'page': 12, 'lines': lines}, handle)
+            return out
+
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            self.assertEqual(topo_repair.queue(version, plan([sit], first)), 1)
+            # The sit start's line moved a little in the later reading: what went out stays as it went out.
+            moved = {**sit, 'points': [{'x': .11, 'y': .9}, {'x': .2, 'y': .1}]}
+            self.assertEqual(topo_repair.queue(version, plan([moved, stand], second)), 1)
+            self.assertEqual(topo_repair.queue(version, second), 0, 'nothing new, nothing sent')
+        with connect() as db:
+            rows = db.execute('SELECT revision,payload FROM source_topos WHERE version_id=%s ORDER BY revision', (version,)).fetchall()
+        self.assertEqual([(row['revision'], row['payload']['lines']) for row in rows], [(1, [sit]), (2, [sit, stand])])
+        self.assertEqual(rows[1]['payload']['citation'], rows[0]['payload']['citation'])
 
 
 class DisplayPhotoTests(unittest.TestCase):

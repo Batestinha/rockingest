@@ -506,18 +506,31 @@ def queue(version_id, out):
                 continue
             with open(path) as handle:
                 topo = json.load(handle)
+            sha = topo['imageSha256']
             # A problem can't take a second import, so a line already delivered stays as it is.
-            lines = [line for line in topo['lines'] if line['sourceSubjectId'] not in taken]
-            if not lines:
+            fresh = [line for line in topo['lines'] if line['sourceSubjectId'] not in taken]
+            earlier = db.execute('SELECT revision,payload FROM source_topos WHERE version_id=%s AND image_sha256=%s ORDER BY revision DESC LIMIT 1',
+                                 (version_id, sha)).fetchone()
+            if earlier:
+                # The same photo went out before (a repair is deterministic): a later revision repeats
+                # its lines exactly as delivered and adds the ones found since, which RockDB takes as
+                # an update and Rockdev draws on the photo it already has.
+                lines = earlier['payload']['lines'] + fresh
+                revision, citation = earlier['revision'] + 1, earlier['payload']['citation']
+            else:
+                lines, revision = fresh, 1
+                citation = f"{title}, p. {topo['page']} (printed lines removed from the photo)"[:2000]
+            if not fresh:
                 continue
             with open(os.path.join(out, name, 'repaired.jpg'), 'rb') as handle:
                 data = handle.read()
-            sha = topo['imageSha256']
             payload = {'schemaVersion': 1, 'contract': 'rockingest.source-topo.v1', 'sourceId': str(version['source_id']), 'sourceDocumentId': str(version_id),
                        'imageSha256': sha, 'mimeType': 'image/jpeg', 'width': topo['width'], 'height': topo['height'], 'page': topo['page'],
-                       'citation': f"{title}, p. {topo['page']} (printed lines removed from the photo)"[:2000], 'lines': lines}
-            inserted = db.execute("""INSERT INTO source_topos(id,version_id,image_sha256,image_blob,payload) VALUES(%s,%s,%s,%s,%s)
-                ON CONFLICT (version_id,image_sha256) DO NOTHING RETURNING id""", (stable_id(version_id, 'source-topo', sha), version_id, sha, blobs.put(data), Jsonb(payload))).fetchone()
+                       'citation': citation, 'lines': lines}
+            key = sha if revision == 1 else f'{sha}:{revision}'
+            inserted = db.execute("""INSERT INTO source_topos(id,version_id,image_sha256,revision,image_blob,payload) VALUES(%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (version_id,image_sha256,revision) DO NOTHING RETURNING id""",
+                (stable_id(version_id, 'source-topo', key), version_id, sha, revision, blobs.put(data), Jsonb(payload))).fetchone()
             queued += bool(inserted)
         audit(db, None, 'source.printed_topos_queued', version['source_id'], {'count': queued})
     return queued
