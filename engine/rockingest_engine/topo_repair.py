@@ -32,7 +32,13 @@ WIDE_REACH, WIDE_CLOSENESS = 3, 0.88
 WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its windows overlap.
 STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands out, and how much of its line must show it.
 OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
-LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 3, 0.6  # Numerals and specks a first pass leaves behind.
+LEFTOVER_PASSES = 3  # Numerals and specks a first pass leaves behind.
+# A leftover is a speck of the ink's own colour right beside ink the first pass removed. The old
+# looser test (60% of the ink's colour, anywhere near the line) took rock and the model's own fill for
+# ink: on 2026-11-09 it repainted up to 5x the original ink area, smearing rock, never converged, and
+# every photo paid for four full passes, three quarters of repair CPU. Specks are painted in windows
+# centred on them rather than across the whole photo.
+LEFTOVER_REACH, LEFTOVER_SPECK, LEFTOVER_MINIMUM, LEFTOVER_HOLE = 9, 6, 12, 15  # HOLE: paint a speck's soft edges too
 WORK_LOAD_LIMIT, WORK_SECONDS = float(os.environ.get('TOPO_REPAIR_MAX_LOAD', '3.5')), 1500
 # Background work runs, at a lower priority than people using the apps (user rule 2026-11-09):
 # the host gives this container a low CPU weight, so it need not also wait for new sources.
@@ -158,19 +164,62 @@ def ink_mask(rgb, lines):
     return cv2.dilate(mask, np.ones((5, 5), 'uint8'))
 
 
-def leftovers(original, painted, lines):
-    """Ink of the lines' own colours still showing after painting, such as part of a numeral."""
+def leftover_specks(original, painted, mask, lines):
+    """Specks of the lines' own ink still showing right beside what the first pass removed (raw pixels)."""
     import cv2
     import numpy as np
     h, w = original.shape[:2]
     before, after = cv2.cvtColor(original, cv2.COLOR_RGB2HSV), cv2.cvtColor(painted, cv2.COLOR_RGB2HSV)
     reach = max(CORRIDOR_SMALLEST, round(max(h, w) * CORRIDOR_SHARE))
-    mask = np.zeros((h, w), 'uint8')
+    near = cv2.dilate((mask > 0).astype('uint8'), np.ones((2 * LEFTOVER_REACH + 1,) * 2, 'uint8'))
+    found = np.zeros((h, w), 'uint8')
     for line in lines:
         colour = ink_colour(before, line['points'], reach)
         if colour is not None:
-            mask |= _colour_strokes(after, line, reach, colour, LEFTOVER_CLOSENESS).astype('uint8')
-    return cv2.dilate(mask, np.ones((11, 11), 'uint8'))
+            found |= _colour_strokes(after, line, reach, colour).astype('uint8')
+    found &= near
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(found, 8)
+    keep = np.zeros(count, bool)
+    keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= LEFTOVER_SPECK
+    return keep[labels].astype('uint8')
+
+
+def speck_windows(specks, size=WINDOW):
+    """Top-left corners of model windows centred on the specks, one window for each cluster that fits in it."""
+    import cv2
+    h, w = specks.shape[:2]
+    count, _, stats, centres = cv2.connectedComponentsWithStats(specks, 8)
+    corners, covered = [], set()
+    for index in range(1, count):
+        if index in covered:
+            continue
+        cx, cy = centres[index]
+        x = int(min(max(0, round(cx - size / 2)), max(0, w - size)))
+        y = int(min(max(0, round(cy - size / 2)), max(0, h - size)))
+        corners.append((x, y))
+        margin = WINDOW_OVERLAP // 2
+        for other in range(index, count):
+            left, top, width, height = (int(v) for v in stats[other, :4])
+            if left >= x + margin and top >= y + margin and left + width <= x + size - margin and top + height <= y + size - margin:
+                covered.add(other)
+        covered.add(index)
+    return corners
+
+
+def clear_leftovers(session, original, fixed, mask, lines, checkpoint=None):
+    """Paint out specks of ink the first pass left beside what it removed, while they keep shrinking."""
+    import cv2
+    import numpy as np
+    previous = None
+    for _ in range(LEFTOVER_PASSES):
+        specks = leftover_specks(original, fixed, mask, lines)
+        count = int(np.count_nonzero(specks))
+        if count < LEFTOVER_MINIMUM or (previous is not None and count >= previous):
+            break
+        previous = count
+        hole = cv2.dilate(specks, np.ones((LEFTOVER_HOLE, LEFTOVER_HOLE), 'uint8'))
+        fixed = paint_out(session, fixed, hole, checkpoint, corners=speck_windows(specks))
+    return fixed
 
 
 def follow_ink(rgb, line, reach):
@@ -262,14 +311,14 @@ def windows(mask, size=WINDOW, overlap=WINDOW_OVERLAP):
     return corners
 
 
-def paint_out(session, rgb, mask, checkpoint=None):
+def paint_out(session, rgb, mask, checkpoint=None, corners=None):
     """Paint out the mask window by window, so the rock keeps its detail."""
     import cv2
     import numpy as np
     names = [item.name for item in session.get_inputs()]
     result = rgb.copy()
     h, w = rgb.shape[:2]
-    for x, y in windows(mask):
+    for x, y in (windows(mask) if corners is None else corners):
         if checkpoint:
             checkpoint()
         crop, hole = result[y:y + WINDOW, x:x + WINDOW], mask[y:y + WINDOW, x:x + WINDOW]
@@ -456,11 +505,7 @@ def plan(version_id, out, model, only=(), checkpoint=None):
                 for line in photo['lines']:
                     line['points'] = follow_ink(rgb, line, reach)
                 fixed = paint_out(session, rgb, mask, checkpoint)
-                for _ in range(LEFTOVER_PASSES):
-                    remaining = leftovers(rgb, fixed, drawn_lines)
-                    if not remaining.any():
-                        break
-                    fixed = paint_out(session, fixed, remaining, checkpoint)
+                fixed = clear_leftovers(session, rgb, fixed, mask, drawn_lines, checkpoint)
             buffer = io.BytesIO()
             Image.fromarray(fixed).save(buffer, 'JPEG', quality=92, optimize=True)
             data = display_photo(buffer.getvalue())

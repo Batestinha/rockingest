@@ -142,13 +142,75 @@ class PlainInk(unittest.TestCase):
 
 
 class Leftovers(unittest.TestCase):
-    def test_ink_still_showing_after_painting_is_found_and_clean_rock_is_not(self):
+    def test_ink_still_showing_beside_removed_ink_is_found_and_clean_rock_is_not(self):
         image, line = dashed((240, 220, 40))
+        mask = repair.ink_mask(image, [line])
         painted = np.full((400, 600, 3), 120, 'uint8')
         painted[:, :, 2] = 110
-        self.assertFalse(repair.leftovers(image, painted, [line]).any())
-        cv2.circle(painted, (305, 120), 5, (240, 220, 40), -1)
-        self.assertTrue(repair.leftovers(image, painted, [line])[120, 305])
+        self.assertFalse(repair.leftover_specks(image, painted, mask, [line]).any())
+        cv2.circle(painted, (303, 120), 4, (240, 220, 40), -1)
+        self.assertTrue(repair.leftover_specks(image, painted, mask, [line])[120, 303])
+
+    def test_one_window_per_cluster_of_specks(self):
+        specks = np.zeros((900, 1400), 'uint8')
+        cv2.circle(specks, (100, 100), 3, 1, -1)
+        cv2.circle(specks, (140, 120), 3, 1, -1)
+        cv2.circle(specks, (1200, 800), 3, 1, -1)
+        corners = repair.speck_windows(specks)
+        self.assertEqual(len(corners), 2)
+        for cx, cy in ((100, 100), (140, 120), (1200, 800)):
+            self.assertTrue(any(x <= cx < x + repair.WINDOW and y <= cy < y + repair.WINDOW for x, y in corners))
+
+
+class ClearingLeftovers(unittest.TestCase):
+    """Only ink left right beside what the first pass removed is painted again, and only while it shrinks."""
+    def setUp(self):
+        self.calls = []
+        self.real = repair.paint_out
+
+        def paint(session, rgb, mask, checkpoint=None, corners=None):
+            self.calls.append(int(np.count_nonzero(mask)))
+            out = rgb.copy()
+            out[mask > 0] = (120, 120, 110)
+            return out
+        repair.paint_out = paint
+
+    def tearDown(self):
+        repair.paint_out = self.real
+
+    def scene(self):
+        image, line = dashed((240, 220, 40))
+        mask = repair.ink_mask(image, [line])
+        painted = image.copy()
+        painted[mask > 0] = (120, 120, 110)
+        return image, line, mask, painted
+
+    def test_a_speck_beside_removed_ink_is_painted(self):
+        image, line, mask, painted = self.scene()
+        ys, xs = np.nonzero(mask)
+        cv2.circle(painted, (int(xs[0]) + 6, int(ys[0])), 4, (240, 220, 40), -1)
+        repair.clear_leftovers(None, image, painted, mask, [line])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_ink_coloured_rock_away_from_the_line_is_left_alone(self):
+        image, line, mask, painted = self.scene()
+        cv2.circle(painted, (335, 100), 4, (240, 220, 40), -1)  # the old passes repainted this
+        self.assertFalse(repair.leftover_specks(image, painted, mask, [line]).any())
+        clean = repair.clear_leftovers(None, image, painted, mask, [line])
+        self.assertEqual(self.calls, [])
+        self.assertTrue((clean == painted).all())
+
+    def test_a_leftover_that_does_not_shrink_stops(self):
+        image, line, mask, painted = self.scene()
+        ys, xs = np.nonzero(mask)
+        cv2.circle(painted, (int(xs[0]) + 6, int(ys[0])), 4, (240, 220, 40), -1)
+
+        def stubborn(session, rgb, hole, checkpoint=None, corners=None):
+            self.calls.append(int(np.count_nonzero(hole)))
+            return rgb
+        repair.paint_out = stubborn
+        repair.clear_leftovers(None, image, painted, mask, [line])
+        self.assertEqual(len(self.calls), 1)
 
 
 if __name__ == '__main__':
