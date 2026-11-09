@@ -75,6 +75,30 @@ class Delivering(unittest.TestCase):
             progress.close()
         self.assertIsNone(row())
 
+    def test_a_provisional_original_never_holds_back_the_cleaned_photo(self):
+        import json, os, tempfile, uuid
+        from psycopg.types.json import Jsonb
+        from rockingest_engine import topo_repair
+        source, version = str(uuid.uuid4()), str(uuid.uuid4())
+        sit = {'sourceSubjectId': 'sit', 'label': '2', 'points': [{'x': .1, 'y': .9}, {'x': .2, 'y': .1}]}
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Synthetic guide')", (source, source))
+            db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)', (version, source))
+            db.execute("""INSERT INTO source_topos(id,version_id,image_sha256,revision,image_blob,payload) VALUES(%s,%s,%s,1,%s,%s)""",
+                       (str(uuid.uuid4()), version, 'b' * 64, 'b' * 64, Jsonb({'page': 12, 'lines': [sit], 'provisional': True})))
+        with tempfile.TemporaryDirectory() as out:
+            folder = os.path.join(out, 'p012-2')
+            os.makedirs(folder)
+            with open(os.path.join(folder, 'repaired.jpg'), 'wb') as handle:
+                handle.write(b'cleaned photo')
+            with open(os.path.join(folder, 'topo.json'), 'w') as handle:
+                json.dump({'imageSha256': 'a' * 64, 'width': 100, 'height': 80, 'page': 12, 'lines': [sit]}, handle)
+            self.assertEqual(topo_repair.queue(version, out), 1, 'the cleaned photo goes out with the line the original showed')
+        with connect() as db:
+            payload = db.execute("SELECT payload FROM source_topos WHERE version_id=%s AND image_sha256=%s", (version, 'a' * 64)).fetchone()['payload']
+        self.assertEqual(payload['lines'], [sit])
+        self.assertNotIn('provisional', payload)
+
     def test_a_photo_sent_before_goes_again_with_the_lines_found_since(self):
         import json, os, tempfile, uuid
         from rockingest_engine import topo_repair
