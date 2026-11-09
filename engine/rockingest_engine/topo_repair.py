@@ -538,12 +538,66 @@ def plan(version_id, out, model, only=(), checkpoint=None):
     return report
 
 
+def deliver_provisional(version_id):
+    """The guide's own photos, printed lines and all, for traced pages none of whose lines has gone out
+    yet (user, 2026-11-09): Rockdev shows them read-only until each page's cleaned photo replaces them.
+    Only cropping and line placement, no model: cheap enough to send for every page at once."""
+    import numpy as np
+    import pypdfium2
+    from PIL import Image
+    with connect() as db:
+        version = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
+        title = db.execute('SELECT display_name FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['display_name']
+        pages = _traced(db, version_id)
+        sent = {line['sourceSubjectId'] for row in db.execute('SELECT payload FROM source_topos WHERE version_id=%s', (version_id,)).fetchall()
+                for line in row['payload']['lines']}
+    waiting = {number: [row for row in rows if str(row['source_subject_id']) not in sent] for number, rows in pages.items()}
+    waiting = {number: rows for number, rows in waiting.items() if rows}
+    if not waiting:
+        return 0
+    document = pypdfium2.PdfDocument(blobs.path(version['original_blob']))
+    queued = 0
+    for number in sorted(waiting):
+        page = document[number - 1]
+        photos, seen = _photos(page), set()
+        for row in waiting[number]:
+            points = (row['value'].get('geometry') or {}).get('points') or []
+            subject = str(row['source_subject_id'])
+            photo = best_photo(points, photos) if len(points) >= 2 and subject not in seen else None
+            if photo:
+                seen.add(subject)
+                photo['lines'].append({'sourceSubjectId': subject, 'label': (row['value'].get('label') or '?')[:100],
+                                       'points': photo_points(points, photo['box'])})
+        with connect() as db:
+            for photo in photos:
+                if not photo['lines']:
+                    continue
+                buffer = io.BytesIO()
+                Image.fromarray(np.ascontiguousarray(photo['rgb'])).save(buffer, 'JPEG', quality=92, optimize=True)
+                data = display_photo(buffer.getvalue())
+                sha = hashlib.sha256(data).hexdigest()
+                with Image.open(io.BytesIO(data)) as shown:
+                    width, height = shown.size
+                payload = {'schemaVersion': 1, 'contract': 'rockingest.source-topo.v1', 'sourceId': str(version['source_id']),
+                           'sourceDocumentId': str(version_id), 'imageSha256': sha, 'mimeType': 'image/jpeg', 'width': width, 'height': height,
+                           'page': number, 'citation': f"{title}, p. {number} (as printed, until its cleaned photo is ready)"[:2000],
+                           'lines': photo['lines'], 'provisional': True}
+                inserted = db.execute("""INSERT INTO source_topos(id,version_id,image_sha256,revision,image_blob,payload) VALUES(%s,%s,%s,1,%s,%s)
+                    ON CONFLICT (version_id,image_sha256,revision) DO NOTHING RETURNING id""",
+                    (stable_id(version_id, 'source-topo-provisional', sha), version_id, sha, blobs.put(data), Jsonb(payload))).fetchone()
+                queued += bool(inserted)
+        page.close()
+    return queued
+
+
 def queue(version_id, out):
     """Send a planned repair down the normal delivery chain, which brings it to RockDB and Rockdev."""
     with connect() as db:
         version = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
         title = db.execute('SELECT display_name FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['display_name']
-        taken = {line['sourceSubjectId'] for row in db.execute('SELECT payload FROM source_topos WHERE version_id=%s', (version_id,)).fetchall() for line in row['payload']['lines']}
+        # A provisional original photo stands in only until its cleaned photo goes out.
+        taken = {line['sourceSubjectId'] for row in db.execute("""SELECT payload FROM source_topos WHERE version_id=%s
+            AND NOT coalesce((payload->>'provisional')::boolean,false)""", (version_id,)).fetchall() for line in row['payload']['lines']}
         queued = 0
         for name in sorted(os.listdir(out)):
             path = os.path.join(out, name, 'topo.json')
@@ -596,7 +650,8 @@ def next_page():
                   AND (NOT u.receipt ? 'error' OR u.completed_at > now() - interval '1 day'))
               -- A problem can't take a second import, so a page whose lines are all delivered has nothing to do.
               AND f.subject_key NOT IN (SELECT b.entity_key FROM source_topos t CROSS JOIN LATERAL jsonb_array_elements(t.payload->'lines') line
-                  JOIN source_entity_bindings b ON b.source_subject_id::text=line->>'sourceSubjectId' WHERE t.version_id=f.version_id)
+                  JOIN source_entity_bindings b ON b.source_subject_id::text=line->>'sourceSubjectId' WHERE t.version_id=f.version_id
+                  AND NOT coalesce((t.payload->>'provisional')::boolean,false))
             GROUP BY f.version_id,p.number ORDER BY size,f.version_id,p.number LIMIT 1""", (WORK_VERSION,)).fetchone()
 
 
@@ -647,6 +702,18 @@ def work():
     from .db import add_unit
     model = os.environ['TOPO_REPAIR_MODEL']
     deadline = time.monotonic() + WORK_SECONDS
+    # Every traced page shows its original photo, read-only, while it waits for its turn here.
+    with connect() as db:
+        versions = [row['id'] for row in db.execute("""SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
+            WHERE v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
+            AND EXISTS(SELECT 1 FROM facts f WHERE f.version_id=v.id AND f.field='topo_line' AND NOT f.superseded AND NOT f.removed)""").fetchall()]
+    for version_id in versions:
+        try:
+            sent = deliver_provisional(version_id)
+            if sent:
+                print('provisional', version_id, sent, flush=True)
+        except Exception as error:  # A source whose pages cannot be read still gets its cleanup below.
+            print('provisional skipped', version_id, str(error)[:200], flush=True)
     while time.monotonic() < deadline and os.getloadavg()[0] < WORK_LOAD_LIMIT:
         target = next_page()
         if not target:
