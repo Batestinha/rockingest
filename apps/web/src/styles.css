@@ -216,3 +216,15 @@ button, input, textarea, select { font: inherit; }
   .source-batch .ant-list-item-action { margin: 0 !important; }
   .source-fact-field { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* Background work in the header: the same chip as the other applications (Rockexplorer BackgroundWorkChip). */
+.background-chip{display:inline-flex;align-items:center;flex:none;min-height:20px;padding:0 8px;border-radius:999px;border:1px solid var(--ant-color-border,#d9d9d9);font-size:12px;line-height:18px;white-space:nowrap}
+.background-chip-dot{width:8px;height:8px;border-radius:50%;margin-inline-end:6px;background:currentColor;flex:none}
+.background-chip[data-tone="running"]{border-color:#69b1ff;color:#1677ff}
+.background-chip[data-tone="attention"]{border-color:#d4380d;color:#d4380d}
+.background-chip[data-tone="waiting"],.background-chip[data-tone="idle"],.background-chip[data-tone="done"]{color:var(--ant-color-text-secondary,#8c8c8c)}
+.background-work-button{padding-inline:4px}
+.background-work{display:grid;gap:10px;max-width:min(420px,calc(100vw - 32px));max-height:60vh;overflow:auto}
+.background-work-group{display:grid;gap:6px}
+.background-work-task{display:grid;gap:2px;padding:6px 0;border-top:1px solid var(--ant-color-split,#f0f0f0)}
+.background-work-task-title{display:flex;align-items:center;justify-content:space-between;gap:8px}

@@ -9,6 +9,10 @@ import {EvidenceReviewError} from './evidenceReviewStore.js';
 import {pool,closeDb} from './db.js';
 import {startActivityProvider} from './activity-provider-runtime.js';
 import {readEngineActivity} from './engineActivity.js';
+import {ActivityQuerySchema} from './activity-contract.js';
+import {authorizeWorkspaceRequest} from './workspaceAuthorization.js';
+import {TopomareBrowserError} from './topomareBrowser.js';
+import {readFile} from 'node:fs/promises';
 
 const app=Fastify({logger:true,logController:new LogController({disableRequestLogging:true}),bodyLimit:10*1024*1024});
 const platform=new TopomareBrowserUpstream({provider:'platform',origin:config.PLATFORM_API_ORIGIN,
@@ -17,6 +21,30 @@ const rockdb=new TopomareBrowserUpstream({provider:'rockdb',origin:config.ROCKDB
   browserOrigins:[ROCKINGEST_CANONICAL_ORIGIN],timeoutMs:config.PROVIDER_TIMEOUT_MS});
 const engine=engineTransport(process.env.ENGINE_ORIGIN??'http://engine:4105',await readRuntimeToken(process.env.ENGINE_TOKEN_FILE!));
 await registerTopomareBrowserRoutes(app,{platform,rockdb},async()=>null);
+// The application's background work for its header, for anyone who may read the workspace: what the engine is
+// doing (the Hub provider's own tasks) and whether the host is slowing background work while people use the apps.
+// One reading serves every open tab for BACKGROUND_WORK_REUSE_MS; pages poll it only while visible.
+const BACKGROUND_WORK_REUSE_MS=10_000;
+let backgroundWork:{at:number;body:unknown}|undefined;
+app.get('/api/workspace/v1/background-work',async(request,reply)=>{
+  try{await authorizeWorkspaceRequest(platform,request.headers,{permission:'read',mutation:false});}
+  catch(error){
+    if(error instanceof TopomareBrowserError)return reply.code(error.statusCode).send({error:error.code});
+    throw error;
+  }
+  reply.header('cache-control','no-store');
+  if(backgroundWork&&Date.now()-backgroundWork.at<BACKGROUND_WORK_REUSE_MS)return backgroundWork.body;
+  const page=await readEngineActivity(pool,ActivityQuerySchema.parse({view:'active',limit:50}));
+  let interactive:{state:string;since:string|null;backgroundCpuQuotaPercent:number|null}={state:'unknown',since:null,backgroundCpuQuotaPercent:null};
+  try{
+    const host=JSON.parse(await readFile('/run/topomare/interactive-priority.json','utf8')) as Record<string,unknown>;
+    interactive={state:host.state==='interactive'||host.state==='idle'?host.state:'unknown',since:typeof host.since==='string'?host.since:null,
+      backgroundCpuQuotaPercent:typeof host.backgroundCpuQuotaPercent==='number'?host.backgroundCpuQuotaPercent:null};
+  }catch{/* Not mounted: the throttle state is simply unknown. */}
+  const body={schemaVersion:'topomare.background-work.v1',observedAt:new Date().toISOString(),interactive,tasks:page.tasks,counts:page.counts};
+  backgroundWork={at:Date.now(),body};
+  return body;
+});
 await registerEngineFacade(app,platform,engine,process.env.ARCHIVE_ORIGIN??'http://archive:4100');
 app.get('/health',async(_,reply)=>{
   try {const response=await engine.request('/health','GET','');return reply.code(response.status).send(await response.json());}

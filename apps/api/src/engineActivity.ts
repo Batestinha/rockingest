@@ -59,5 +59,20 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
         'state',CASE WHEN p.updated_at<now()-interval '1 hour' THEN 'interrupted' ELSE 'running' END,
         'stage','Cleaning topo photos · page '||p.page||CASE WHEN p.steps>0 THEN ' · '||p.steps||' steps' ELSE '' END,
         'executor','rockingest-guide-processing','path','/?view=source&source='||s.id) AS j
-    FROM topo_repair_progress p JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id`,query);
+    FROM topo_repair_progress p JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id
+    UNION ALL
+    -- Facts on their way to RockDB: only the ones not delivered yet.
+    SELECT 'delivery','guide-processing',jsonb_build_object('id',d.id,'title',s.display_name,
+        'state',CASE WHEN d.error_code IS NOT NULL THEN 'retrying' WHEN d.workflow_id IS NOT NULL THEN 'running' ELSE 'queued' END,
+        'stage','Delivering reviewed facts to RockDB','attempts',d.attempt,'error_code',d.error_code,
+        'executor','rockingest-delivery','path','/?view=source&source='||s.id) AS j
+    FROM deliveries d JOIN versions v ON v.id=d.version_id JOIN sources s ON s.id=v.source_id
+    WHERE d.state NOT IN ('delivered','revoked')
+    UNION ALL
+    -- Parser self-checks repairing a parser component (the many waiting for their turn are not listed one by one).
+    SELECT 'parser','automation',jsonb_build_object('id',j.id,'title','Parser self-check · '||coalesce(j.component,'component'),
+        'created_at',j.created_at,'updated_at',j.updated_at,'started_at',j.updated_at,
+        'state',CASE WHEN j.lease_until IS NOT NULL AND j.lease_until<now() THEN 'interrupted' ELSE 'running' END,
+        'stage','Repairing the parser','attempts',j.attempts,'error_code',j.error_code,'executor','rockingest-automation','path','/') AS j
+    FROM parser_improvement_jobs j WHERE j.state='repairing'`,query);
 }
