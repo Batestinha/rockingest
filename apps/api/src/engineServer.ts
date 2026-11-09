@@ -37,7 +37,7 @@ app.get('/api/workspace/v1/background-work',async(request,reply)=>{
   const page=await readEngineActivity(pool,ActivityQuerySchema.parse({view:'active',limit:50}));
   let interactive:{state:string;since:string|null;backgroundCpuQuotaPercent:number|null}={state:'unknown',since:null,backgroundCpuQuotaPercent:null};
   try{
-    const host=JSON.parse(await readFile('/run/topomare/interactive-priority.json','utf8')) as Record<string,unknown>;
+    const host=JSON.parse(await readFile('/run/topomare/workload-summary/interactive-priority.json','utf8')) as Record<string,unknown>;
     interactive={state:host.state==='interactive'||host.state==='idle'?host.state:'unknown',since:typeof host.since==='string'?host.since:null,
       backgroundCpuQuotaPercent:typeof host.backgroundCpuQuotaPercent==='number'?host.backgroundCpuQuotaPercent:null};
   }catch{/* Not mounted: the throttle state is simply unknown. */}

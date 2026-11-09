@@ -108,6 +108,13 @@ services:
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
         read_only: true
+      # Whether the host holds background work back while people use the apps (the header chip says so).
+      # The directory, not the file: the file is replaced atomically.
+      - type: bind
+        source: /run/topomare/workload-summary
+        target: /run/topomare/workload-summary
+        read_only: true
+        bind: {create_host_path: false}
 
   archive:
     image: "${ROCKINGEST_ARCHIVE_API_IMAGE:?set archived API image}"
