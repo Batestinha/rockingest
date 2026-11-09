@@ -1036,9 +1036,22 @@ class InterpretationPersistenceTests(unittest.TestCase):
         identifier,_,_=self.unparented_fixture()
         with connect() as db:
             before=db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall()
+            # Other tests share this database and may already hold repeated projections,
+            # which only the current schema allows. Park them while the old schema's
+            # constraint is reinstated, and put them back afterwards.
+            db.execute('''CREATE TABLE IF NOT EXISTS parked_topo_features AS SELECT * FROM topo_features WITH NO DATA''')
+            db.execute('''INSERT INTO parked_topo_features SELECT * FROM topo_features t WHERE t.interpretation_id<>%s
+                AND EXISTS(SELECT 1 FROM topo_features o WHERE o.id<>t.id AND o.interpretation_id=t.interpretation_id
+                    AND o.revision_id=t.revision_id AND o.feature_key=t.feature_key)''',(identifier,))
+            db.execute('DELETE FROM topo_features WHERE id IN (SELECT id FROM parked_topo_features)')
             db.execute('ALTER TABLE topo_features ADD CONSTRAINT topo_features_interpretation_id_revision_id_feature_key_key UNIQUE(interpretation_id,revision_id,feature_key)')
             db.execute('DELETE FROM engine_schema WHERE version>=12')
-        migrate()
+        try:
+            migrate()
+        finally:
+            with connect() as db:
+                db.execute('INSERT INTO topo_features SELECT * FROM parked_topo_features ON CONFLICT (id) DO NOTHING')
+                db.execute('DROP TABLE parked_topo_features')
         with connect() as db:
             self.assertEqual(before,db.execute('SELECT * FROM topo_features WHERE interpretation_id=%s ORDER BY id',(identifier,)).fetchall())
             self.assertEqual(db.execute('SELECT max(version) v FROM engine_schema').fetchone()['v'],SCHEMA_VERSION)
@@ -1313,13 +1326,26 @@ class InterpretationPersistenceTests(unittest.TestCase):
             boxes=first['sourceLocations'][0]['boxes']
             self.assertEqual(len(boxes),1)
             self.assertLess(boxes[0]['y']+boxes[0]['height'],.21)
-            self.assertEqual(first['citation'],before['citation'])
+            # The workspace sends only the locator keys the review UI reads (47e7c9a);
+            # approval hashes come from the stored fact, which must stay unchanged.
+            self.assertEqual(first['citation'],views.review_citation_display(before['citation']))
             self.assertEqual(first['factSha256'],before['fact_sha256'])
             subject=next(s for s in views.workspace(db,source)['subjects'] if s['key']==grade['subject_key'])
             identity_locations={f['key']:f['sourceLocations'] for f in subject['facts']
                 if f['field'] in ('name','source_label','parent','subject_relation')}
             self.assertEqual(len(identity_locations),3)
-            self.assertTrue(all(value==first['sourceLocations'] for value in identity_locations.values()))
+            # The grade is outlined by its own printed words inside the published entry
+            # (1b925cb). Identity facts, whose words are not printed there, keep that
+            # entry's region, labelled approximate (0ff1d12): not the page, not the candidate.
+            for value in identity_locations.values():
+                self.assertEqual(len(value),1)
+                self.assertEqual(value[0]['pageId'],first['sourceLocations'][0]['pageId'])
+                self.assertTrue(value[0].get('approximate'))
+                (box,)=value[0]['boxes']
+                self.assertLessEqual(box['x'],boxes[0]['x']);self.assertLessEqual(box['y'],boxes[0]['y'])
+                self.assertGreaterEqual(box['x']+box['width'],boxes[0]['x']+boxes[0]['width'])
+                self.assertGreaterEqual(box['y']+box['height'],boxes[0]['y']+boxes[0]['height'])
+                self.assertLess(box['y']+box['height'],.21)
             # A newer, unverified candidate must not move this exact fact's
             # highlighting, even when it reuses the annotation identifier.
             moved=copy.deepcopy(graph)

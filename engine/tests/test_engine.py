@@ -437,6 +437,11 @@ class PersistenceTests(unittest.TestCase):
         source, fact = self.ready_fact()
         with connect() as db:
             old = db.execute('SELECT * FROM units WHERE id=%s', (fact['unit_id'],)).fetchone()
+            # The replacement verification below supersedes the page's earlier unreviewed
+            # interpretation in the same commit, as source_context.refresh does. Left ready,
+            # that interpretation is an established identity, and the re-parented climb is a
+            # source_identity_conflict (identity consistency covers text since 4b20b61).
+            source_context.retire_unreviewed(db, old['id'])
             context_id, context_unit = uid(), add_unit(db, fact['version_id'], 'capture', 'context-page', {})
             context_html = blobs.put(b'<p>Test area</p>')
             rendered = construct({'blob': context_html}, context_html, [])
@@ -540,6 +545,10 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(bind_cited_context(db, unit), unit)
             with self.assertRaisesRegex(ValueError, 'extraction_context_page_missing'):
                 semantics.compile_graph(raw, page, unit['id'])
+            # Captured pages are never renumbered. Committing it would leave the other
+            # source's accepted interpretation citing a page it no longer has, and every
+            # later maintenance pass in this shared database would stop on it.
+            db.rollback()
 
     def test_technical_recovery_feeds_the_current_evidence_error_to_the_agent(self):
         source, fact = self.ready_fact()
@@ -1412,8 +1421,19 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(fields['spatial_observation']['value']['extent']['type'], 'Polygon')
             relation = db.execute("SELECT * FROM facts WHERE subject_key=%s AND field='subject_relation'", (area,)).fetchone()
             self.assertEqual(relation['value']['targetSourceSubjectId'], str(db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (region['key'],)).fetchone()['source_subject_id']))
+            live = lambda: db.execute("""SELECT DISTINCT e.* FROM entities e JOIN facts f ON f.subject_key=e.key
+                WHERE e.version_id=%s AND e.kind='region' AND f.field='name' AND NOT f.removed""", (version['id'],)).fetchall()
+            book_reading.arrange_region(db, version, {'name': 'some range', 'kind': 'mountain_range'})
+            self.assertEqual([row['key'] for row in live()], [region['key']], 'the same region read again stays')
+            # A later reading naming another region states it and withdraws the old one (#97).
             book_reading.arrange_region(db, version, {'name': 'Another Range', 'kind': 'coast'})
-            self.assertEqual(db.execute("SELECT count(*) AS n FROM entities WHERE version_id=%s AND kind='region'", (version['id'],)).fetchone()['n'], 1, 'a stated region stays')
+            current = live()
+            self.assertEqual([row['name'] for row in current], ['Another Range'])
+            region = current[0]
+            self.assertEqual(db.execute('SELECT parent_key FROM entities WHERE key=%s', (area,)).fetchone()['parent_key'], region['key'])
+            fields = {row['field']: row for row in db.execute('SELECT * FROM facts WHERE subject_key=%s AND NOT removed', (region['key'],)).fetchall()}
+            relation = db.execute("SELECT * FROM facts WHERE subject_key=%s AND field='subject_relation' AND NOT removed", (area,)).fetchone()
+            self.assertEqual(relation['value']['targetSourceSubjectId'], str(db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (region['key'],)).fetchone()['source_subject_id']))
             from rockingest_engine.place_positions import deliver
             rows = db.execute('''SELECT * FROM facts WHERE id=ANY(%s::uuid[])''', ([fields['name']['id'], fields['spatial_observation']['id'], relation['id']],)).fetchall()
             self.assertTrue(deliver(db, version, rows, 'fixture'), 'the delivery contract accepts a region')
@@ -1494,7 +1514,10 @@ class PersistenceTests(unittest.TestCase):
             'box': {'x': .2, 'y': .4, 'width': .3, 'height': .02}, 'rotation': 0, 'textHeight': 14}]}
         geometry = locations.geometry([layer], 'a'*64)
         with connect() as db:
-            db.execute('UPDATE pages SET image_blob=%s,width=1000,height=1000,geometry=NULL WHERE id=%s', ('a'*64, fact['page_id']))
+            # A page captured before text geometry existed. Constructed web evidence
+            # (web_evidence) is written together with its geometry and never lacks it,
+            # so the fixture's rendered page is turned back into such a legacy capture.
+            db.execute('UPDATE pages SET image_blob=%s,width=1000,height=1000,geometry=NULL,web_evidence=NULL WHERE id=%s', ('a'*64, fact['page_id']))
         workflows.maintain_once()
         workflows.maintain_once()
         with connect() as db:
@@ -1608,12 +1631,27 @@ class ExtendedPersistenceTests(PersistenceTests):
             rows = db.execute('SELECT number,current FROM versions WHERE source_id=%s ORDER BY number', (source['id'],)).fetchall()
             self.assertEqual([row['number'] for row in rows], [1, 2, 3]); self.assertTrue(rows[0]['current'])
 
+    def saved_settings(self, settings):
+        # Admission only admits an account in the saved configuration (5710821), so
+        # a removed or disabled account cannot run from a captured one. Restore after.
+        with connect() as db:
+            previous = db.execute('SELECT configuration,revision,paused FROM settings WHERE id=1').fetchone()
+            db.execute('UPDATE settings SET configuration=%s,revision=%s,paused=false WHERE id=1',
+                       (Jsonb(settings['configuration']), settings['revision']))
+        def restore():
+            with connect() as db:
+                db.execute('UPDATE settings SET configuration=%s,revision=%s,paused=%s WHERE id=1',
+                           (Jsonb(previous['configuration']), previous['revision'], previous['paused']))
+        self.addCleanup(restore)
+        return settings
+
     def test_provider_output_survives_recovery_without_another_call(self):
         from rockingest_engine import provider
         source, fact = self.ready_fact()
         connection = {'id': uid(), 'enabled': True, 'provider': 'openai', 'access_type': 'api', 'credential_file': '/private/test', 'endpoint': None}
         choice = {'provider': 'openai', 'accessType': 'api', 'model': 'configured-model', 'reasoningSettings': {}}
         settings = {'revision': 20, 'configuration': {'connections': [connection], 'routing': {'preferredAccountId': None, 'tasks': {'topo_extraction': {'primary': choice, 'fallbacks': []}}}}}
+        self.saved_settings(settings)
         with patch('rockingest_engine.provider.native_api', return_value=('{"facts":[]}', {'input_tokens': 42})) as call:
             identifier = uid()
             result = provider.invoke('topo_extraction', 'prompt', semantics.SCHEMA, identifier, 0, settings)
@@ -1630,6 +1668,7 @@ class ExtendedPersistenceTests(PersistenceTests):
         choice = {'provider': 'openai', 'accessType': 'api', 'model': 'configured-model', 'reasoningSettings': {}}
         settings = {'revision': 20, 'configuration': {'connections': [connection], 'routing': {
             'preferredAccountId': None, 'tasks': {'topo_extraction': {'primary': choice, 'fallbacks': []}}}}}
+        self.saved_settings(settings)
         images=[]
         for format,color in [('JPEG','red'),('PNG','blue')]:
             out=io.BytesIO();Image.new('RGB',(30,50),color).save(out,format=format);images.append(blobs.put(out.getvalue()))
