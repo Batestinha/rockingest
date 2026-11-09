@@ -303,12 +303,28 @@ def _withdraw_regions(db, version, keys):
                                    observation=str(fact['observation_id']), visibility=fact['visibility'], successor=True)
 
 
+# A finished source's region work is redone only when its facts, decisions, deliveries or region changed,
+# or after this long: every catalogue pass re-read each source's region facts (2026-11-09, 1.6 s a source).
+PUBLISH_RECHECK_SECONDS = 1800
+_published = {}
+
+
 def publish(db):
     """Regions of finished sources, delivered once a person or automation has approved something inside them."""
-    from .place_positions import deliver
-    for version in db.execute("""SELECT v.*,r.name AS region_name,r.kind AS region_kind FROM versions v JOIN sources s ON s.id=v.source_id
+    import time
+    from .place_positions import deliver, version_tokens
+    versions = db.execute("""SELECT v.*,r.name AS region_name,r.kind AS region_kind FROM versions v JOIN sources s ON s.id=v.source_id
             JOIN source_regions r ON r.source_id=s.id JOIN interpretation_runs i ON i.version_id=v.id AND i.state='complete'
-            WHERE v.current AND s.retired_at IS NULL""").fetchall():
+            WHERE v.current AND s.retired_at IS NULL""").fetchall()
+    # Read moments ago by the positions step of this same catalogue pass.
+    tokens = version_tokens(db, [version['id'] for version in versions], reuse=True)
+    for version in versions:
+        key = str(version['id'])
+        token = (tokens.get(key), version['region_name'], version['region_kind'])
+        checked = _published.get(key)
+        if checked and checked[1] == token and time.monotonic() - checked[0] < PUBLISH_RECHECK_SECONDS:
+            continue
+        _published[key] = (time.monotonic(), token)
         arrange_region(db, version, {'name': version['region_name'], 'kind': version['region_kind']})
         rows = db.execute("""SELECT f.* FROM facts f JOIN entities e ON e.key=f.subject_key WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed
             AND f.delivery_revision_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)
@@ -318,9 +334,11 @@ def publish(db):
             ORDER BY e.kind<>'region',f.field<>'name',f.id LIMIT 200""", (version['id'],)).fetchall()
         if rows:
             deliver(db, version, rows, REASON)
+            _published.pop(key, None)  # Its own delivery is a change: the next batch goes on the next pass.
         withdrawn = db.execute("""SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
             WHERE f.version_id=%s AND f.removed AND f.verification_note=%s AND r.previous_revision_id IS NOT NULL
             AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT 200""",
             (version['id'], REGION_REPLACED)).fetchall()
         if withdrawn:
             deliver(db, version, withdrawn, REGION_REPLACED)
+            _published.pop(key, None)
