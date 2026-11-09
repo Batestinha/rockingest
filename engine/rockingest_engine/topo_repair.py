@@ -227,11 +227,26 @@ def follow_ink(rgb, line, reach):
     return [{'x': round(float(x) / max(1, w - 1), 5), 'y': round(float(y) / max(1, h - 1), 5)} for [[x, y]] in curve] if len(curve) >= 2 else line['points']
 
 
-def _session(model):
-    import onnxruntime as ort
+_SESSIONS = {}
+
+
+def session_options(ort):
     options = ort.SessionOptions()
     options.intra_op_num_threads = int(os.environ.get('TOPO_REPAIR_THREADS', '2'))
-    return ort.InferenceSession(model, providers=['CPUExecutionProvider'], sess_options=options)
+    # Idle worker threads would otherwise busy-wait between operators. Measured on the
+    # LaMa model (2026-11-09): 11.9 s of CPU per window with spinning, 8.4 s without,
+    # with identical output. Repair is background work; spun cycles are pure waste.
+    options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+    options.add_session_config_entry('session.inter_op.allow_spinning', '0')
+    return options
+
+
+def _session(model):
+    """One model session per process: building it costs seconds and ~200 MB for every page otherwise."""
+    if model not in _SESSIONS:
+        import onnxruntime as ort
+        _SESSIONS[model] = ort.InferenceSession(model, providers=['CPUExecutionProvider'], sess_options=session_options(ort))
+    return _SESSIONS[model]
 
 
 def windows(mask, size=WINDOW, overlap=WINDOW_OVERLAP):
