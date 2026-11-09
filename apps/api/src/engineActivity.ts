@@ -2,25 +2,62 @@ import type {Pool} from 'pg';
 import type {ActivityQuery} from './activity-contract.js';
 import {readSqlActivity} from './activity-sql.js';
 
+/** What each kind of engine unit is doing, in the Hub's activities and in words people use. */
+const KINDS:[string,string,string,string][]=[
+  // kind, activity, stage shown, executor
+  ['understand','content-review','Reading the guide','rockingest-runtime-review'],
+  ['review_interpretation','content-review','Checking a reading','rockingest-runtime-review'],
+  ['repair_interpretation','content-review','Correcting a reading','rockingest-runtime-review'],
+  ['format_interpretation','content-review','Reformatting a reading','rockingest-runtime-review'],
+  ['diagnose_interpretation','content-review','Diagnosing a reading','rockingest-runtime-review'],
+  ['transcribe','content-review','Transcribing a page','rockingest-runtime-review'],
+  ['plan_web','content-review','Planning a website reading','rockingest-runtime-review'],
+  ['verify_web_plan','content-review','Checking a website plan','rockingest-runtime-review'],
+  ['outline_web','content-review','Outlining a website','rockingest-runtime-review'],
+  ['map_calibration','guide-processing','Placing a map page','rockingest-guide-processing'],
+  ['topo_repair','guide-processing','Cleaning topo photos','rockingest-guide-processing'],
+  ['render_document','guide-processing','Preparing the document','rockingest-guide-processing'],
+  ['document_page','guide-processing','Preparing a page','rockingest-guide-processing'],
+  ['locate','guide-processing','Finding page regions','rockingest-guide-processing'],
+  ['image_regions','guide-processing','Finding photos on a page','rockingest-guide-processing'],
+  ['parser_observe','automation','Parser self-check','rockingest-automation'],
+  ['parser_verify_observation','automation','Parser self-check','rockingest-automation'],
+  ['parser_components','automation','Parser self-check','rockingest-automation'],
+];
+const kinds=`(VALUES ${KINDS.map(([kind,activity,stage,executor])=>`('${kind}','${activity}','${stage}','${executor}')`).join(',')}) AS k(kind,activity,stage,executor)`;
+
 export function readEngineActivity(pool:Pool,query:ActivityQuery){
   return readSqlActivity(pool,'climbing-ingest',`
-    SELECT 'engine' AS kind,
-      CASE WHEN u.kind IN ('extract','correct') THEN 'content-review' ELSE 'web-captures' END AS activity,
+    SELECT 'engine' AS kind,coalesce(k.activity,'web-captures') AS activity,
       jsonb_build_object('id',u.id,'title',s.display_name,'created_at',v.captured_at,
-        'updated_at',coalesce(u.completed_at,to_timestamp(w.updated_at/1000.0),v.updated_at),
-        'started_at',to_timestamp(w.started_at_epoch_ms/1000.0),'completed_at',u.completed_at,
-        'state',CASE WHEN u.receipt IS NOT NULL THEN 'succeeded' WHEN w.status='PENDING' THEN 'running'
+        'updated_at',coalesce(u.completed_at,running.created_at,to_timestamp(w.updated_at/1000.0),v.updated_at),
+        'started_at',coalesce(running.created_at,to_timestamp(w.started_at_epoch_ms/1000.0)),'completed_at',u.completed_at,
+        -- Running is a model call under way or an executing workflow: most interpretation units run
+        -- without a DBOS workflow of their own, so the workflow alone showed them as queued.
+        'state',CASE WHEN u.receipt IS NOT NULL THEN 'succeeded' WHEN running.id IS NOT NULL OR w.status='PENDING' THEN 'running'
           WHEN w.status='DELAYED' THEN 'rate_limited' WHEN w.status='ERROR' THEN 'failed' ELSE 'queued' END,
-        'stage',u.kind,'attempts',u.attempt,'error_code',u.error_code,'available_at',u.retry_at,
-        'executor',CASE WHEN u.kind IN ('extract','correct') THEN 'rockingest-runtime-review' ELSE 'rockingest-capture' END,
+        'stage',coalesce(k.stage,'Capturing the source'),'attempts',u.attempt,'error_code',u.error_code,'available_at',u.retry_at,
+        'executor',coalesce(k.executor,'rockingest-capture'),
         'path','/?view=source&source='||s.id) AS j
     FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
-    LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id WHERE s.retired_at IS NULL
+    LEFT JOIN ${kinds} ON k.kind=u.kind
+    LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+    LEFT JOIN LATERAL (SELECT a.id,a.created_at FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running'
+      ORDER BY a.created_at DESC LIMIT 1) running ON u.receipt IS NULL
+    WHERE s.retired_at IS NULL
       -- Succeeded units older than the window are dropped by the shared filter anyway ($2 = one task, $6 = since);
       -- skipping them here avoids building JSON for every unit ever run on each Hub poll.
       AND ($2::text IS NOT NULL OR u.receipt IS NULL
         OR coalesce(u.completed_at,to_timestamp(w.updated_at/1000.0),v.updated_at)>=$6::timestamptz)
       -- Same rule on units alone (completed_at decides when present), so it runs before the joins
       -- and the plan stays a small nested loop instead of a parallel hash over every unit.
-      AND ($2::text IS NOT NULL OR u.receipt IS NULL OR u.completed_at IS NULL OR u.completed_at>=$6::timestamptz)`,query);
+      AND ($2::text IS NOT NULL OR u.receipt IS NULL OR u.completed_at IS NULL OR u.completed_at>=$6::timestamptz)
+    UNION ALL
+    -- Photo cleanup writes its unit only when a page is done; while it runs, its progress row shows it.
+    SELECT 'topo-repair','guide-processing',jsonb_build_object('id','topo-repair:'||p.version_id||':'||p.page,
+        'title',s.display_name,'created_at',p.started_at,'updated_at',p.updated_at,'started_at',p.started_at,
+        'state',CASE WHEN p.updated_at<now()-interval '1 hour' THEN 'interrupted' ELSE 'running' END,
+        'stage','Cleaning topo photos · page '||p.page||CASE WHEN p.steps>0 THEN ' · '||p.steps||' steps' ELSE '' END,
+        'executor','rockingest-guide-processing','path','/?view=source&source='||s.id) AS j
+    FROM topo_repair_progress p JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id`,query);
 }

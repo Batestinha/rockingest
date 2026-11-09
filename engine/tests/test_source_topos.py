@@ -56,6 +56,25 @@ class Delivering(unittest.TestCase):
                 AND indexname<>'source_topos_pkey'""").fetchall()
         self.assertEqual([row['indexdef'].split('(')[-1] for row in rows], ['version_id, image_sha256, revision)'])
 
+    def test_a_page_being_cleaned_is_shown_until_it_ends(self):
+        import uuid
+        from rockingest_engine import topo_repair
+        source, version = str(uuid.uuid4()), str(uuid.uuid4())
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Synthetic guide')", (source, source))
+            db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)', (version, source))
+        def row():
+            with connect() as db:
+                return db.execute('SELECT steps FROM topo_repair_progress WHERE version_id=%s AND page=26', (version,)).fetchone()
+        with patch.object(topo_repair, 'repair_checkpoint') as checkpoint, patch.object(topo_repair._Progress, 'PROGRESS_SECONDS', 0):
+            progress = topo_repair._Progress(version, 26)
+            self.assertEqual(row()['steps'], 0)
+            progress.step(); progress.step()
+            self.assertEqual(row()['steps'], 2)
+            self.assertEqual(checkpoint.call_count, 2, 'every step still yields to primary work')
+            progress.close()
+        self.assertIsNone(row())
+
     def test_a_photo_sent_before_goes_again_with_the_lines_found_since(self):
         import json, os, tempfile, uuid
         from rockingest_engine import topo_repair

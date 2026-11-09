@@ -614,6 +614,32 @@ def repair_checkpoint():
             raise RepairYielded()
 
 
+class _Progress:
+    """The page being cleaned, shown in the apps while it runs: a row from start to finish, its step
+    count refreshed at most every PROGRESS_SECONDS, removed however the page ends."""
+    PROGRESS_SECONDS = 10
+
+    def __init__(self, version, number):
+        import time
+        self.version, self.number, self.steps, self.written, self.clock = version, number, 0, 0.0, time.monotonic
+        with connect() as db:
+            db.execute("""INSERT INTO topo_repair_progress(version_id,page) VALUES(%s,%s) ON CONFLICT (version_id,page)
+                DO UPDATE SET started_at=now(),updated_at=now(),steps=0""", (version, number))
+
+    def step(self):
+        self.steps += 1
+        if self.clock() - self.written >= self.PROGRESS_SECONDS:
+            self.written = self.clock()
+            with connect() as db:
+                db.execute('UPDATE topo_repair_progress SET steps=%s,updated_at=now() WHERE version_id=%s AND page=%s',
+                           (self.steps, self.version, self.number))
+        repair_checkpoint()
+
+    def close(self):
+        with connect() as db:
+            db.execute('DELETE FROM topo_repair_progress WHERE version_id=%s AND page=%s', (self.version, self.number))
+
+
 def work():
     """Repair one page at a time while the machine stays quiet, up to a time limit. A timer starts this again."""
     import tempfile
@@ -627,9 +653,10 @@ def work():
             return
         version, number = target['version_id'], target['number']
         receipt = {}
+        progress = _Progress(version, number)
         try:
             with tempfile.TemporaryDirectory() as out:
-                report = plan(version, out, model, {number}, checkpoint=repair_checkpoint)
+                report = plan(version, out, model, {number}, checkpoint=progress.step)
                 repair_checkpoint()
                 receipt = {'photos': len(report['photos']), 'skipped': report['skipped'][:50], 'kept': report['kept'][:50], 'queued': queue(version, out)}
         except RepairYielded:
@@ -637,6 +664,8 @@ def work():
             return
         except Exception as error:  # One bad page must not stop the rest; its reason stays on the record.
             receipt = {'error': str(error)[:500]}
+        finally:
+            progress.close()
         with connect() as db:
             unit = add_unit(db, version, 'topo_repair', f'{WORK_VERSION}:{number}', {'page': number})
             db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb(receipt), unit))

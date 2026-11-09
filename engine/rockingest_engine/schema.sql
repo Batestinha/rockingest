@@ -870,3 +870,16 @@ ALTER TABLE source_topos ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFA
 ALTER TABLE source_topos DROP CONSTRAINT IF EXISTS source_topos_version_id_image_sha256_key;
 CREATE UNIQUE INDEX IF NOT EXISTS source_topos_revision ON source_topos(version_id,image_sha256,revision);
 INSERT INTO engine_schema(version) VALUES(43) ON CONFLICT DO NOTHING;
+
+-- Photo cleanup in progress, so the apps can show it while it runs (2026-11-09). A row lives while one
+-- page is being repaired; its unit is still written only when the page is done, so a running repair
+-- never makes its source look unfinished.
+CREATE TABLE IF NOT EXISTS topo_repair_progress (
+    version_id uuid NOT NULL REFERENCES versions(id),
+    page integer NOT NULL,
+    started_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    steps integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (version_id, page)
+);
+INSERT INTO engine_schema(version) VALUES(44) ON CONFLICT DO NOTHING;
