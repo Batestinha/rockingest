@@ -454,6 +454,12 @@ def commit(db, unit, result):
         receipt = {'calibrated': False, 'reason': 'not better than what the page has', 'provider': result['provider']}
         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
         return receipt
+    if not located and current and current['status'] == 'fitted':
+        # A reading that cannot place the page never replaces one that did: a later printed-only reading
+        # (no scale bar, one coordinate) once wiped working sketch fits, and every boulder on them lost its place.
+        receipt = {'calibrated': False, 'reason': reason, 'kept': 'the earlier fit of this page', 'provider': result['provider']}
+        db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
+        return receipt
     db.execute('''INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail)
         VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(page_id) DO UPDATE SET work_id=excluded.work_id,calibration=excluded.calibration,
         status=excluded.status,detail=excluded.detail,created_at=now()''',
@@ -1080,6 +1086,23 @@ def sketch_pages(db, version_id):
         {'version': version_id, 'version_key': UNIT_VERSION, 'reading': READING_VERSION, 'ambiguous': ambiguous}).fetchall()
 
 
+RESTORE_VERSION = 'sketch-restore-v1'
+
+
+def lost_sketch_pages(db, version_id):
+    """Pages a sketch reading had placed, whose fit a later printed-only reading replaced with nothing.
+
+    The fit itself was not kept, so the page is read as a sketch once more, anchored on what it prints."""
+    return db.execute("""SELECT c.page_id FROM source_map_calibrations c WHERE c.version_id=%(version)s AND c.status='unusable'
+        AND NOT c.calibration ? 'sketchFit'
+        AND EXISTS(SELECT 1 FROM units u WHERE u.version_id=c.version_id AND u.kind='map_calibration' AND u.input->>'pageId'=c.page_id::text
+            AND u.input->>'stage'='sketch' AND (u.receipt->>'calibrated')::boolean)
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=c.version_id AND u.kind='map_calibration' AND u.receipt IS NULL
+            AND u.input->>'pageId'=c.page_id::text)
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=c.version_id AND u.input_key=%(key)s||':'||c.page_id::text)
+        ORDER BY c.page_id""", {'version': version_id, 'key': RESTORE_VERSION}).fetchall()
+
+
 def locality_page(db, version):
     """A page for working out where a source is, when subjects need it and nothing says yet."""
     known = known_positions(db, version['id'])
@@ -1258,6 +1281,12 @@ def _schedule_version(db, version, paused):
         extra = [single] if single else []
     for page in extra:
         unit = add_unit(db, version['id'], 'map_calibration', UNIT_VERSION + ':' + str(page['page_id']),
+                        {'pageId': str(page['page_id']), 'stage': STAGE})
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    for page in [] if paused else lost_sketch_pages(db, version['id']):
+        unit = add_unit(db, version['id'], 'map_calibration', RESTORE_VERSION + ':' + str(page['page_id']),
                         {'pageId': str(page['page_id']), 'stage': STAGE})
         workflow = f'map-calibration:{unit}:0'
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))

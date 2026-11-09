@@ -148,7 +148,11 @@ def find(db, version_id, moved=None):
             rough = [b['point'] for b in siblings]
             if not rough:
                 continue
-            anchor, spread = _middle(rough), 0.0
+            # Only a sketch places this sector, at a scale the sketch guessed: its arrangement cannot contradict
+            # itself by being wide. A boulder stands out only far beyond the arrangement's usual reach.
+            anchor = _middle(rough)
+            reach = sorted(_metres(anchor, p) for p in rough)
+            spread = 3 * reach[len(reach) // 2]
         allowed = spread + PROVISIONAL_REACH_METRES
         distance = _metres(boulder['point'], anchor)
         if distance > allowed + ROUGH_POSITION_METRES:
