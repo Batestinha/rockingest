@@ -112,7 +112,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         if processing_details:progress['website']={**book,'document':None}
     if interpretation:
         from .interpretation_views import progress as interpretation_progress
-        current=interpretation_progress(db,version['id'],schema_version=3 if interpretation=='v3' else 2)
+        current=interpretation_progress(db,version['id'],schema_version=3 if interpretation=='v3' else 2,reuse=True)
         if current is not None: progress['interpretation']=current
     blockers=db.execute('''SELECT technical_blocker code,count(*) n FROM interpretation_units
         WHERE version_id=%s AND state='blocked' AND technical_blocker IS NOT NULL GROUP BY technical_blocker''',(version['id'],)).fetchall()
@@ -789,7 +789,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
             if group is None or book:continue
             group['pageIds'] = list(dict.fromkeys([*group['pageIds'], *[fact['citation']['pageId'] for fact in locations]]))
     from .interpretation_views import workspace as interpretation_workspace
-    understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2) if interpretation and not summary else None
+    understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2,reuse=True) if interpretation and not summary else None
     return {**({'interpretation':understanding} if understanding else {}),**({'scope':'summary'} if summary else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
             'runId': str(version['id']), 'factVisibility':source['fact_visibility'], 'autoPublish':source['kind']=='file' if source['auto_publish'] is None else source['auto_publish'], **({'guidebook':book} if guidebook and book else {}),
             'reviewRevision': review_revision,
