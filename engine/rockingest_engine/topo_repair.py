@@ -31,6 +31,8 @@ HUE_REACH, INK_CLOSENESS = 8, 0.72
 WIDE_REACH, WIDE_CLOSENESS = 3, 0.88
 WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its windows overlap.
 STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands out, and how much of its line must show it.
+PLAIN_DARKEST, PLAIN_DARK_LIMIT, PLAIN_LIGHTEST, PLAIN_LIGHT_LIMIT, PLAIN_STEP = 20, 70, 245, 200, 5  # Brightness bars tried for black and white ink.
+PATH_NARROWING = 4  # How much narrower than the corridor a line's own colour is measured, when the corridor's is not on the line.
 OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
 LEFTOVER_PASSES = 3  # Numerals and specks a first pass leaves behind.
 # A leftover is a speck of the ink's own colour right beside ink the first pass removed. The old
@@ -119,29 +121,71 @@ def _colour_strokes(hsv, line, reach, colour, closeness=1.0):
 
 
 def plain_strokes(rgb, line, reach):
-    """A black or white line, told from rock by standing out as a thin stroke along its own trace. None when it doesn't."""
+    """A black or white line, told from rock by standing out as a thin stroke along its own trace. None when it doesn't.
+
+    Printed black or white ink is the darkest or lightest thing in its corridor: the least extreme brightness that
+    still follows the trace is the ink's, and only pixels at least that extreme go. Rock as dark as the ink, away
+    from the line, is not reached by that bar. Where no brightness follows the trace, a thin stroke standing out
+    from its surroundings is the ink."""
     import cv2
     import numpy as np
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(9, reach // 2 | 1), max(9, reach // 2 | 1)))
     band, pixels = _trace(gray.shape, line['points'], reach)
+    path, _ = _trace(gray.shape, line['points'], 1)
+    if not (path > 0).any():
+        return None
+    grow = np.ones((reach // 2 | 1, reach // 2 | 1), 'uint8')
+
+    def share(strokes):
+        return cv2.dilate(strokes.astype('uint8'), grow)[path > 0].mean()
+
+    for bars in (range(PLAIN_DARKEST, PLAIN_DARK_LIMIT + 1, PLAIN_STEP), range(PLAIN_LIGHTEST, PLAIN_LIGHT_LIMIT - 1, -PLAIN_STEP)):
+        dark = bars.step > 0
+        for bar in bars:
+            strokes = ((gray <= bar) if dark else (gray >= bar)) & (band > 0)
+            if share(strokes) >= STROKE_SHARE:
+                return strokes
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(9, reach // 2 | 1), max(9, reach // 2 | 1)))
     best = None
     for strength in (cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel), cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)):
         strokes = (strength >= STROKE_CONTRAST) & (band > 0)
-        found = cv2.dilate(strokes.astype('uint8'), np.ones((reach // 2 | 1, reach // 2 | 1), 'uint8'))
-        path, _ = _trace(gray.shape, line['points'], 1)
-        share = found[path > 0].mean() if (path > 0).any() else 0
-        if share >= STROKE_SHARE and (best is None or share > best[0]):
-            best = (share, strokes)
+        found = share(strokes)
+        if found >= STROKE_SHARE and (best is None or found > best[0]):
+            best = (found, strokes)
     return best[1] if best else None
 
 
+def _path_share(strokes, shape, line, reach):
+    """How much of the traced line itself the strokes run along."""
+    import cv2
+    import numpy as np
+    found = cv2.dilate(strokes.astype('uint8'), np.ones((reach // 2 | 1, reach // 2 | 1), 'uint8'))
+    path, _ = _trace(shape, line['points'], 1)
+    return found[path > 0].mean() if (path > 0).any() else 0
+
+
 def line_strokes(rgb, hsv, line, reach):
-    """What this line's printed ink is, whichever way it can be told, with the colour when it has one."""
+    """What this line's printed ink is, whichever way it can be told, with the colour when it has one.
+
+    The most saturated pixels along a black or white line are moss, lichen or sky beside it, so a colour counts as the
+    ink only when it runs along the line itself. Otherwise a thin black or white stroke is the ink; the colour is the
+    last resort."""
     colour = ink_colour(hsv, line['points'], reach)
-    if colour is not None:
-        return _colour_strokes(hsv, line, reach, colour), colour
-    return plain_strokes(rgb, line, reach), None
+    if colour is None:
+        return plain_strokes(rgb, line, reach), None
+    strokes = _colour_strokes(hsv, line, reach, colour)
+    if _path_share(strokes, hsv.shape, line, reach) >= STROKE_SHARE:
+        return strokes, colour
+    # The band's most saturated colour can be foliage or moss beside the line; measured on the trace itself it is the ink.
+    narrow = ink_colour(hsv, line['points'], max(3, reach // PATH_NARROWING))
+    if narrow is not None and narrow != colour:
+        own = _colour_strokes(hsv, line, reach, narrow)
+        if _path_share(own, hsv.shape, line, reach) >= STROKE_SHARE:
+            return own, narrow
+    plain = plain_strokes(rgb, line, reach)
+    if plain is not None:
+        return plain, None
+    return strokes, colour
 
 
 def ink_mask(rgb, lines):
@@ -174,7 +218,8 @@ def leftover_specks(original, painted, mask, lines):
     near = cv2.dilate((mask > 0).astype('uint8'), np.ones((2 * LEFTOVER_REACH + 1,) * 2, 'uint8'))
     found = np.zeros((h, w), 'uint8')
     for line in lines:
-        colour = ink_colour(before, line['points'], reach)
+        # The same reading of the line's ink as the first pass: a black line has no colour to look for.
+        _, colour = line_strokes(original, before, line, reach)
         if colour is not None:
             found |= _colour_strokes(after, line, reach, colour).astype('uint8')
     found &= near
