@@ -339,8 +339,27 @@ def observation(subject_id, kind, parent_id, longitude, latitude, uncertainty, m
                                'extent': None if extent else 'A point does not establish an area.'}}
 
 
+_GRIDDED = {}
+
+
 def gridded(blob):
-    """A copy of a page with a labelled grid, so positions are read rather than estimated."""
+    """A copy of a page with a labelled grid, so positions are read rather than estimated.
+
+    The copy is deterministic and content-addressed, and calibration, sketch and problem-home
+    readings (with their retries) ask for the same page again and again: render it once per process.
+    """
+    import os
+    known = _GRIDDED.get(blob)
+    if known and os.path.exists(blobs.path(known)):
+        return known
+    result = _render_gridded(blob)
+    if len(_GRIDDED) >= 512:
+        _GRIDDED.pop(next(iter(_GRIDDED)))
+    _GRIDDED[blob] = result
+    return result
+
+
+def _render_gridded(blob):
     import io
     from PIL import Image, ImageDraw
     with Image.open(blobs.path(blob)) as source:

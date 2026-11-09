@@ -151,6 +151,57 @@ class Leftovers(unittest.TestCase):
         self.assertTrue(repair.leftovers(image, painted, [line])[120, 305])
 
 
+class ClearingLeftovers(unittest.TestCase):
+    """Only ink left right beside what the first pass removed is painted again, and only while it shrinks."""
+    def setUp(self):
+        self.calls = []
+        self.real = repair.paint_out
+
+        def paint(session, rgb, mask, checkpoint=None):
+            self.calls.append(int(np.count_nonzero(mask)))
+            out = rgb.copy()
+            out[mask > 0] = (120, 120, 110)
+            return out
+        repair.paint_out = paint
+
+    def tearDown(self):
+        repair.paint_out = self.real
+
+    def scene(self):
+        image, line = dashed((240, 220, 40))
+        mask = repair.ink_mask(image, [line])
+        painted = image.copy()
+        painted[mask > 0] = (120, 120, 110)
+        return image, line, mask, painted
+
+    def test_a_speck_beside_removed_ink_is_painted(self):
+        image, line, mask, painted = self.scene()
+        ys, xs = np.nonzero(mask)
+        cv2.circle(painted, (int(xs[0]) + 6, int(ys[0])), 4, (240, 220, 40), -1)
+        repair.clear_leftovers(None, image, painted, mask, [line])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_ink_coloured_rock_away_from_the_line_is_left_alone(self):
+        image, line, mask, painted = self.scene()
+        cv2.circle(painted, (335, 100), 4, (240, 220, 40), -1)
+        self.assertTrue(repair.leftovers(image, painted, [line])[100, 335])  # what the old passes repainted
+        clean = repair.clear_leftovers(None, image, painted, mask, [line])
+        self.assertEqual(self.calls, [])
+        self.assertTrue((clean == painted).all())
+
+    def test_a_leftover_that_does_not_shrink_stops(self):
+        image, line, mask, painted = self.scene()
+        ys, xs = np.nonzero(mask)
+        cv2.circle(painted, (int(xs[0]) + 6, int(ys[0])), 4, (240, 220, 40), -1)
+
+        def stubborn(session, rgb, hole, checkpoint=None):
+            self.calls.append(int(np.count_nonzero(hole)))
+            return rgb
+        repair.paint_out = stubborn
+        repair.clear_leftovers(None, image, painted, mask, [line])
+        self.assertEqual(len(self.calls), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
 

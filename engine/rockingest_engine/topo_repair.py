@@ -32,7 +32,11 @@ WIDE_REACH, WIDE_CLOSENESS = 3, 0.88
 WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its windows overlap.
 STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands out, and how much of its line must show it.
 OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
-LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 3, 0.6  # Numerals and specks a first pass leaves behind.
+LEFTOVER_PASSES, LEFTOVER_CLOSENESS = 3, 0.85  # Numerals and specks a first pass leaves behind.
+# A leftover sits right beside ink the first pass removed. Looser colours further away were rock:
+# on 2026-11-09 the passes repainted 5x the original ink area of plain rock (smearing it) and never
+# converged, so every photo ran all passes, three quarters of repair CPU.
+LEFTOVER_REACH, LEFTOVER_MINIMUM = 9, 40
 WORK_LOAD_LIMIT, WORK_SECONDS = float(os.environ.get('TOPO_REPAIR_MAX_LOAD', '3.5')), 1500
 # Background work runs, at a lower priority than people using the apps (user rule 2026-11-09):
 # the host gives this container a low CPU weight, so it need not also wait for new sources.
@@ -171,6 +175,22 @@ def leftovers(original, painted, lines):
         if colour is not None:
             mask |= _colour_strokes(after, line, reach, colour, LEFTOVER_CLOSENESS).astype('uint8')
     return cv2.dilate(mask, np.ones((11, 11), 'uint8'))
+
+
+def clear_leftovers(session, original, fixed, mask, lines, checkpoint=None):
+    """Paint out ink the first pass left right beside what it removed, while that keeps shrinking."""
+    import cv2
+    import numpy as np
+    near = cv2.dilate((mask > 0).astype('uint8'), np.ones((2 * LEFTOVER_REACH + 1,) * 2, 'uint8'))
+    previous = None
+    for _ in range(LEFTOVER_PASSES):
+        remaining = leftovers(original, fixed, lines) & near
+        count = int(np.count_nonzero(remaining))
+        if count < LEFTOVER_MINIMUM or (previous is not None and count >= previous):
+            break
+        previous = count
+        fixed = paint_out(session, fixed, remaining, checkpoint)
+    return fixed
 
 
 def follow_ink(rgb, line, reach):
@@ -456,11 +476,7 @@ def plan(version_id, out, model, only=(), checkpoint=None):
                 for line in photo['lines']:
                     line['points'] = follow_ink(rgb, line, reach)
                 fixed = paint_out(session, rgb, mask, checkpoint)
-                for _ in range(LEFTOVER_PASSES):
-                    remaining = leftovers(rgb, fixed, drawn_lines)
-                    if not remaining.any():
-                        break
-                    fixed = paint_out(session, fixed, remaining, checkpoint)
+                fixed = clear_leftovers(session, rgb, fixed, mask, drawn_lines, checkpoint)
             buffer = io.BytesIO()
             Image.fromarray(fixed).save(buffer, 'JPEG', quality=92, optimize=True)
             data = display_photo(buffer.getvalue())
