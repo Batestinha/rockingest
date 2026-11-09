@@ -49,6 +49,40 @@ class FindingInk(unittest.TestCase):
     def test_a_black_line_goes_as_a_stroke_rather_than_by_colour(self):
         self.assertIsNotNone(repair.ink_mask(photo((10, 10, 10)), [LINE]))
 
+    def test_moss_beside_a_black_line_is_not_taken_for_its_ink(self):
+        # Penha: green moss and blue sky are the most saturated things along a black line.
+        image = photo((10, 10, 10))
+        for x, y in ((160, 290), (240, 250), (330, 165), (420, 130), (300, 220)):
+            cv2.circle(image, (x, y), 9, (60, 170, 50), -1)
+        h, w = image.shape[:2]
+        reach = max(repair.CORRIDOR_SMALLEST, round(max(h, w) * repair.CORRIDOR_SHARE))
+        strokes, colour = repair.line_strokes(image, cv2.cvtColor(image, cv2.COLOR_RGB2HSV), LINE, reach)
+        self.assertIsNone(colour, 'the black stroke is the ink, not the moss')
+        mask = repair.ink_mask(image, [LINE])
+        self.assertTrue(mask[200, 300], 'the black line goes')
+        self.assertFalse(mask[290, 160], 'moss off the line stays')
+
+    def test_a_green_line_beside_brighter_foliage_is_taken_by_its_own_green(self):
+        # Penha p10: bright leaves beside a green line set the corridor's colour; the line's own green is on the trace.
+        image = photo((40, 150, 90))
+        for x, y in ((150, 300), (250, 245), (350, 170), (440, 115), (300, 220), (200, 285)):
+            cv2.circle(image, (x, y), 10, (120, 255, 0), -1)
+        h, w = image.shape[:2]
+        reach = max(repair.CORRIDOR_SMALLEST, round(max(h, w) * repair.CORRIDOR_SHARE))
+        hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)
+        strokes, colour = repair.line_strokes(image, hsv, LINE, reach)
+        self.assertIsNotNone(colour)
+        self.assertTrue(strokes[200, 300], 'the green line goes')
+        self.assertFalse(strokes[300, 150], 'the leaves stay')
+
+    def test_a_coloured_line_through_moss_is_still_taken_by_its_colour(self):
+        image = photo((240, 220, 40))
+        cv2.circle(image, (330, 165), 9, (60, 170, 50), -1)
+        h, w = image.shape[:2]
+        reach = max(repair.CORRIDOR_SMALLEST, round(max(h, w) * repair.CORRIDOR_SHARE))
+        _, colour = repair.line_strokes(image, cv2.cvtColor(image, cv2.COLOR_RGB2HSV), LINE, reach)
+        self.assertIsNotNone(colour)
+
 
 class FindingPhotos(unittest.TestCase):
     def page(self):
