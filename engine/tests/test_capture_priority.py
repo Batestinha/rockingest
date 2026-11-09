@@ -55,3 +55,15 @@ class CapturePriority(unittest.TestCase):
             db.execute.return_value.fetchone.return_value = {'paused': False}
             with self.assertRaises(topo_repair.RepairYielded):
                 topo_repair.repair_checkpoint()
+
+    def test_low_priority_repair_does_not_wait_for_new_sources(self):
+        # The host runs repair at a low CPU weight instead (user rule 2026-11-09); a pause still stops it.
+        with patch.object(topo_repair, 'YIELD_TO_NEW_SOURCES', False), \
+             patch('rockingest_engine.source_lifecycle.initial_processing_waiting', return_value=True), \
+             patch.object(topo_repair, 'connect') as connect_mock:
+            db = connect_mock.return_value.__enter__.return_value
+            db.execute.return_value.fetchone.return_value = {'paused': False}
+            topo_repair.repair_checkpoint()
+            db.execute.return_value.fetchone.return_value = {'paused': True}
+            with self.assertRaises(topo_repair.RepairYielded):
+                topo_repair.repair_checkpoint()
