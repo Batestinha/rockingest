@@ -107,6 +107,11 @@ class Retries(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '^fact_revision_conflict$'):
             delivery.checked_json(Response())
         self.assertEqual(delivery.retry_delay('fact_revision_conflict', 3), delivery.CONFLICT_RETRY_SECONDS)
+        Response.content = b'{"error":"DELIVERY_CONFLICT"}'
+        Response.json = lambda self: {'error': 'DELIVERY_CONFLICT'}
+        with self.assertRaisesRegex(RuntimeError, '^delivery_conflict$'):
+            delivery.checked_json(Response())
+        self.assertEqual(delivery.retry_delay('delivery_conflict', 0), delivery.CONFLICT_RETRY_SECONDS)
 
     def test_a_real_outage_still_backs_off(self):
         self.assertEqual(delivery.retry_delay('delivery_service_unavailable', 9), 300)
