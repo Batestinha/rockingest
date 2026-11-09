@@ -46,7 +46,30 @@ def page_status(db,version_id,page_ids=None):
         'checked':bool(grouped[str(p['id'])]) and all(u['state']=='complete' for u in grouped[str(p['id'])])} for p in pages]
 
 
-def progress(db,version_id,*,schema_version=2):
+# A source's progress is read by every open source page (polled every 5 s), the exception
+# workspace and the Sources overview's rebuilds: ten queries over the source's units, spans
+# and parser statistics each time (2026-11-09). One reading serves them all while the
+# source's preparation token is unchanged, and at most this long.
+PROGRESS_REUSE_SECONDS=60
+_progress_cache={}
+
+
+def progress(db,version_id,*,schema_version=2,reuse=False):
+    """With reuse, a reading at most PROGRESS_REUSE_SECONDS old is returned: for the page polls and overview rows."""
+    import copy,time
+    if not reuse:return _progress(db,version_id,schema_version=schema_version)
+    from .db import preparation_token
+    token=preparation_token(db,version_id)
+    key=(str(version_id),schema_version);now=time.monotonic()
+    cached=_progress_cache.get(key)
+    if cached and cached[1]==token and now-cached[0]<PROGRESS_REUSE_SECONDS:return copy.deepcopy(cached[2])
+    result=_progress(db,version_id,schema_version=schema_version)
+    if len(_progress_cache)>500:_progress_cache.clear()
+    _progress_cache[key]=(now,token,result)
+    return copy.deepcopy(result)
+
+
+def _progress(db,version_id,*,schema_version=2):
     if not db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s',(version_id,)).fetchone(): return None
     units=db.execute('''SELECT count(*) AS total,count(*) FILTER(WHERE activated_at IS NOT NULL) AS started,
         count(*) FILTER(WHERE state='complete') AS complete FROM interpretation_units WHERE version_id=%s AND state<>'excluded' ''',(version_id,)).fetchone()
@@ -80,8 +103,8 @@ def progress(db,version_id,*,schema_version=2):
     return result
 
 
-def workspace(db,version_id,*,schema_version=2):
-    status=progress(db,version_id,schema_version=schema_version)
+def workspace(db,version_id,*,schema_version=2,reuse=False):
+    status=progress(db,version_id,schema_version=schema_version,reuse=reuse)
     if status is None: return None
     features=db.execute('''SELECT f.* FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
         WHERE i.version_id=%s AND i.state<>'excluded' AND f.ready AND NOT f.superseded ORDER BY f.id''',(version_id,)).fetchall()
