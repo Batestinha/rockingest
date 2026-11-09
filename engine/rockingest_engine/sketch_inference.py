@@ -719,8 +719,9 @@ def reanchor_commit(db, unit, result):
     return receipt
 
 
-def perform(unit, settings):
+def perform(unit, settings, *, hint=None):
     from . import provider
+    from .position_contradictions import hinted
     from .db import connect
     from .place_positions import gridded
     with connect() as db:
@@ -734,7 +735,7 @@ def perform(unit, settings):
         names = db.execute("""SELECT s.display_name,p.area_name FROM versions v JOIN sources s ON s.id=v.source_id
             LEFT JOIN source_guide_parts p ON p.source_id=s.id WHERE v.id=%s""", (unit['version_id'],)).fetchone()
     images = [gridded(page['image_blob'])] if page['image_blob'] else None
-    result = provider.invoke('topo_extraction', PROMPT + prose, SCHEMA, str(unit['id']), unit['attempt'], settings,
+    result = provider.invoke('topo_extraction', hinted(PROMPT, hint) + prose, SCHEMA, str(unit['id']), unit['attempt'], settings,
                              image_blobs=images, quality_first=True)
     reading = result['output']
     jsonschema.validate(reading, SCHEMA)

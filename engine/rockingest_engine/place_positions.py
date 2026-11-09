@@ -383,11 +383,20 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'reanchor':
         from .sketch_inference import reanchor_perform
         return reanchor_perform(unit, settings)
+    from . import position_contradictions
+    if unit['input'].get('stage') == position_contradictions.STAGE:
+        return position_contradictions.perform(unit, settings)
+    return read_page(unit, settings)
+
+
+def read_page(unit, settings, *, hint=None):
+    """What the page prints for placing it, read by a model; a hint says what an earlier reading got wrong."""
     from . import provider
     from .db import connect
+    from .position_contradictions import hinted
     with connect() as db:
         page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
-    result = provider.invoke('topo_extraction', PROMPT, SCHEMA, str(unit['id']), unit['attempt'], settings,
+    result = provider.invoke('topo_extraction', hinted(PROMPT, hint), SCHEMA, str(unit['id']), unit['attempt'], settings,
                              image_blobs=[gridded(page['image_blob'])], quality_first=True)
     jsonschema.validate(result['output'], SCHEMA)
     return {'calibration': result['output'], 'provider': result['provider']}
@@ -412,6 +421,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'reanchor':
         from .sketch_inference import reanchor_commit
         return reanchor_commit(db, unit, result)
+    from . import position_contradictions
+    if unit['input'].get('stage') == position_contradictions.STAGE:
+        return position_contradictions.commit(db, unit, result)
     page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     current = db.execute('SELECT * FROM source_map_calibrations WHERE page_id=%s', (page['id'],)).fetchone()
     if result['calibration'].get('sketchFit') is not None or 'landmarksRead' in result['calibration']:
@@ -815,6 +827,7 @@ REPLACED = 'A better position replaced this one.'
 UNPLACEABLE = 'The sketch hangs on nothing closer than a town; this position says nothing about where it is.'
 STALE_CONTAINER = 'Nothing in this container is placed any more; its calculated position went with its boulders.'
 STALE_WHEREABOUTS = 'A boulder of this sector is placed now; its rough whereabouts are no longer needed.'
+from .position_contradictions import CORRECTED  # noqa: E402  A re-read printed coordinate replaced it.
 EXACT_METRES, ROUGH_METRES, BESIDE_EXACT_METRES = 100.0, 1000.0, 300.0
 LEFTOVER = 'Nothing in this source is in this sector.'
 # A subject nothing ties to a place is taken to be in a sector this close.
@@ -912,7 +925,7 @@ def retract_replaced(db, version, stored):
     return db.execute('''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%s AND f.removed AND f.verification_note=ANY(%s) AND r.previous_revision_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT %s''',
-        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, STALE_CONTAINER, STALE_WHEREABOUTS], BATCH)).fetchall()
+        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, STALE_CONTAINER, STALE_WHEREABOUTS, CORRECTED], BATCH)).fetchall()
 
 
 def placed_boulder_under(db, container_key, within=PLACEABLE_METRES):
@@ -1260,6 +1273,11 @@ def _schedule_version(db, version, paused):
     label_nature.apply(db, version)
     withdraw_empty_sectors(db, version)
     retract_unplaceable(db, version)
+    # A position its own sector cannot hold is a bad reading: its page is read again, told why, once.
+    from . import position_contradictions
+    if not open_placement_work(db, version['id']):
+        position_contradictions.schedule(db, version, paused)
+    position_contradictions.apply(db, version)
     replaced = retract_replaced(db, version, stored)
     facts = pending_system_facts(db, version['id'])
     if facts:
