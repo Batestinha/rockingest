@@ -415,6 +415,35 @@ def choose_parent(claims, labels=(), photo_parents=None):
     return fullest[0] if len(fullest) == 1 else None
 
 
+TWIN_NOTE = 'The same boulder, read twice; what this reading said of it now belongs to the copy that holds its climbs.'
+TWIN_REASON = 'A second copy of a boulder another reading of the guide also made; its climbs are on that copy.'
+
+
+def _retire_emptied_twins(db, version, twins):
+    """A boulder copy left with no climbs and nothing standing on it is the same rock as the copy its climbs moved
+    to: what only it says goes to that copy, then it is withdrawn, so the owner keeps one boulder (and the apps put
+    its photos there)."""
+    from .label_nature import _withdraw
+    changed = []
+    for twin_key, survivor_key in sorted(twins.items()):
+        twin, survivor = _subject_of(db, twin_key), _subject_of(db, survivor_key)
+        if not twin or not survivor or twin['kind'] != 'boulder':
+            continue
+        if db.execute("SELECT 1 FROM entities WHERE parent_key=%s LIMIT 1", (twin_key,)).fetchone() or db.execute(
+                """SELECT 1 FROM facts WHERE field='subject_relation' AND value->>'relation'='parent' AND value->>'targetSourceSubjectId'=%s
+                AND NOT superseded AND NOT removed LIMIT 1""", (str(twin['subject_id']),)).fetchone():
+            continue
+        held = {row['field'] for row in db.execute(
+            'SELECT DISTINCT field FROM facts WHERE subject_key=%s AND NOT superseded AND NOT removed', (survivor_key,)).fetchall()}
+        for fact in db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
+                AND field NOT IN ('subject_relation','source_label','name') ORDER BY id""", (version['id'], twin_key)).fetchall():
+            if fact['field'] not in held:
+                changed.append(_copy_fact(db, version, fact, survivor, 'twin:' + twin_key, TWIN_NOTE))
+                held.add(fact['field'])
+        changed += _withdraw(db, twin, TWIN_REASON)
+    return changed
+
+
 def one_parent_each(db, version):
     """A climb two readings file under different boulders gets the one its topo shows; the other claim is withdrawn.
 
@@ -438,7 +467,7 @@ def one_parent_each(db, version):
     climbs = {}
     for row in rows:
         climbs.setdefault(row['subject_key'], []).append(row)
-    changed, moved = [], []
+    changed, moved, twins = [], [], {}
     for climb, claims in climbs.items():
         if any(claim['target_kind'] != 'boulder' for claim in claims):
             continue
@@ -459,13 +488,17 @@ def one_parent_each(db, version):
         if not winner:
             continue
         same = len({_boulder_identity(claim) for claim in claims}) == 1
+        survivor = next(claim for claim in claims if claim['target_key'] == winner)
         for claim in claims:
             if claim['target_key'] != winner:
                 changed.append(_withdraw_fact(db, claim, claim['climb_subject'], SAME_BOULDER_REASON if same else ONE_PARENT_REASON))
+                if _boulder_identity(claim) == _boulder_identity(survivor):
+                    twins[claim['target_key']] = winner
         moved.append(climb)
     if moved:
         from .interpretation_publish import refresh_parent_projections
         refresh_parent_projections(db, version['id'], moved)
+    changed += _retire_emptied_twins(db, version, twins)
     if changed:
         from .label_nature import _deliver_changes
         _deliver_changes(db, version, changed)
