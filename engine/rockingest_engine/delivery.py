@@ -12,6 +12,10 @@ from .db import connect, digest, enqueue
 from .fact_revisions import wire_digest
 
 COPY_TURN_SECONDS = 60
+# The owner re-plans every current fact of every source on each delivery (18-30 s on
+# 2026-11-09, growing with the catalogue). Delivery is idempotent, so a long wait is safe;
+# at 30 s a committed delivery was recorded as failed and sent again.
+DELIVERY_TIMEOUT_SECONDS = 120
 
 
 MOST_RETRY_SECONDS = 300
@@ -118,7 +122,7 @@ def deliver_once(delivery_id, attempt):
                     db.execute('INSERT INTO source_copy_receipts(version_id,receipt) VALUES(%s,%s) ON CONFLICT DO NOTHING',
                                (missing['id'], Jsonb(receipt)))
         else:
-            with httpx.Client(timeout=30, follow_redirects=False) as client:
+            with httpx.Client(timeout=DELIVERY_TIMEOUT_SECONDS, follow_redirects=False) as client:
                 automatic = v2 and all(fact['approval']['kind'] == 'system_derivation' for fact in row['payload']['facts'])
                 receipt = checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + ('/v2/catalog/system-deliveries' if automatic else '/v2/catalog/approved-deliveries' if v2 else '/v1/catalog/approved-deliveries'),
                     headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},
