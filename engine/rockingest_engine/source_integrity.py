@@ -505,6 +505,29 @@ def one_parent_each(db, version):
     return changed
 
 
+MENTION_REASON = 'Only a photo caption names this climb; the guide catalogues it elsewhere, so it is not a climb of its own here.'
+
+
+def caption_mentions(db, version):
+    """Climbs an earlier reading made from a photo caption alone are withdrawn; the caption stays in the source."""
+    from .interpretation_publish import caption_mention
+    from .label_nature import _deliver_changes, _withdraw
+    changed = []
+    for entity in db.execute("""SELECT e.*,b.source_subject_id AS subject_id,array_agg(DISTINCT f.field) AS fields
+            FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+            JOIN facts f ON f.subject_key=e.key AND NOT f.superseded AND NOT f.removed
+            WHERE e.version_id=%s AND e.kind IN ('problem','route') AND e.parent_key IS NULL
+            AND NOT EXISTS(SELECT 1 FROM entities c WHERE c.parent_key=e.key)
+            AND NOT EXISTS(SELECT 1 FROM facts h JOIN decisions d ON d.fact_id=h.id WHERE h.subject_key=e.key
+                AND coalesce(d.note,'') NOT LIKE 'Automatic:%%')
+            GROUP BY e.key,b.source_subject_id ORDER BY e.key""", (version['id'],)).fetchall():
+        if caption_mention(entity['kind'], entity['fields'], labelled=bool((entity['source_label'] or '').strip())):
+            changed += _withdraw(db, entity, MENTION_REASON)
+    if changed:
+        _deliver_changes(db, version, changed)
+    return changed
+
+
 def repair(db, version):
     places_holding_boulders(db, version)
     withdrawn_names_hold_nothing(db, version)
@@ -513,6 +536,7 @@ def repair(db, version):
     cross_part_references(db, version)
     boulders_of_the_named_sector(db, version)
     one_parent_each(db, version)
+    caption_mentions(db, version)
     rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,o.origin_key
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         JOIN source_observation_identities o ON o.id=r.observation_id

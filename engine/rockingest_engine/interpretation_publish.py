@@ -17,6 +17,23 @@ SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v2'
 READINESS_POLICY = 'current-native-dependencies-v3'
 
 
+def caption_field(field):
+    """A statement a photo caption makes about who is climbing what, not about the climb itself."""
+    return field.startswith('source_') and ('caption' in field or 'photograph' in field)
+
+
+MENTION_FIELDS=('name','grade','climbing_discipline')
+
+
+def caption_mention(kind,fields,*,parented=False,labelled=False,drawn=False,holds=False):
+    """A climb a guide only names in a photo caption ("Ana on Mr. Bombazine, 7A") is a mention of a climb catalogued
+    elsewhere, not an entry of its own: nothing places, describes, labels or draws it. ``fields`` are the statements
+    the reading makes about it."""
+    fields=set(fields)
+    return (kind in ('problem','route') and not parented and not labelled and not drawn and not holds
+            and any(caption_field(f) for f in fields) and all(f in MENTION_FIELDS or caption_field(f) for f in fields))
+
+
 def unparented_climb(item):
     return not item['parentId'] and item['kind'] in ('problem', 'route', 'pitch')
 
@@ -352,7 +369,13 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     def accepted(target): return (checks.get(target)=='accepted' or target in disputed) and target not in blocked and 'graph' not in blocked
 
     verified=verification_closure(graph,packet,accepted)
-    def entity_accepted(ref):return 'entity:'+ref in verified
+    claimed={}
+    for claim in index['claims'].values():claimed.setdefault(claim['subjectId'],set()).add(claim['field'])
+    drawn={subject for feature in index['features'].values() for subject in (feature.get('subjectIds') or [])}
+    holding={item['parentId'] for item in index['entities'].values() if item.get('parentId')}
+    mentions={ref for ref,item in index['entities'].items() if caption_mention(item['kind'],claimed.get(ref,set()),
+        parented=bool(item['parentId']),labelled=bool((item.get('label') or '').strip()),drawn=ref in drawn,holds=ref in holding)}
+    def entity_accepted(ref):return 'entity:'+ref in verified and ref not in mentions
     def feature_accepted(ref):return 'feature:'+ref in verified
 
     def feature_subjects(item):

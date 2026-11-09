@@ -110,3 +110,23 @@ class OneParentEach(unittest.TestCase):
     def test_placeholder_names_are_not_one_boulder(self):
         claims = [self.claim('u1', 'Unnamed boulder', children=3, current=True), self.claim('u2', 'Unnamed boulder')]
         self.assertIsNone(source_integrity.choose_parent(claims))
+
+
+class CaptionMentions(unittest.TestCase):
+    def test_a_climb_named_only_in_a_photo_caption_is_a_mention(self):
+        from rockingest_engine.interpretation_publish import caption_mention
+        for fields in [{'name', 'grade', 'climbing_discipline', 'source_photo_caption_climber_pictured'},
+                       {'name', 'grade', 'source_caption'}, {'name', 'grade', 'climbing_discipline', 'source_photographed_climber'}]:
+            self.assertTrue(caption_mention('problem', fields), fields)
+
+    def test_anything_that_places_describes_labels_or_draws_it_makes_it_a_climb(self):
+        from rockingest_engine.interpretation_publish import caption_mention
+        caption = {'name', 'grade', 'source_photo_caption_climber_pictured'}
+        self.assertFalse(caption_mention('problem', caption | {'description'}))
+        self.assertFalse(caption_mention('problem', caption | {'topo_line'}))
+        self.assertFalse(caption_mention('problem', caption, parented=True))
+        self.assertFalse(caption_mention('problem', caption, labelled=True))
+        self.assertFalse(caption_mention('problem', caption, drawn=True))
+        self.assertFalse(caption_mention('problem', caption, holds=True))
+        self.assertFalse(caption_mention('problem', {'name', 'grade'}), 'no caption, not a caption mention')
+        self.assertFalse(caption_mention('boulder', caption))
