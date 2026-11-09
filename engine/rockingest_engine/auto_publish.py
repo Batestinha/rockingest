@@ -7,11 +7,18 @@ belongs always goes through, so nothing below it is left without a parent. A boo
 that something is unknown is a clear reading, not a doubt. Decisions say "Automatic:" and
 create no human approval. A guidebook PDF is reliable by default; a website needs turning on.
 """
+import time
+
 from .db import audit
-from .place_positions import BATCH, deliver
+from .place_positions import BATCH, deliver, version_tokens
 
 REASON = 'clean fact from a reliable source'
 SAMPLE_ONE_IN = 20
+# A source whose facts, decisions, deliveries and units are unchanged since its last check has
+# nothing new to publish; it is looked at again only when one of them changes, or after this
+# long (2026-11-09: every finished source was re-read every minute whenever any source wrote).
+RECHECK_SECONDS = 1800
+_checked = {}
 # A sample must never withhold the structure everything else hangs from.
 SAMPLED_KINDS = ('boulder', 'problem', 'route', 'pitch')
 # What everything else hangs from. A flag on another field of a place never holds these back.
@@ -51,9 +58,18 @@ def maintain(db):
         WHERE v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file') AND v.sha256 IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked'))
           AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')''').fetchall()
+    tokens = version_tokens(db, [version['id'] for version in versions])
     for version in versions:
+        key = str(version['id'])
+        checked = _checked.get(key)
+        if checked and checked[1] == tokens.get(key) and time.monotonic() - checked[0] < RECHECK_SECONDS:
+            continue
         facts = clean_facts(db, version['id'])
         if facts:
             request = deliver(db, version, facts, REASON)
             audit(db, None, 'facts.auto_published', version['source_id'], {'requestId': request, 'count': len(facts)})
+            # Its own delivery changes the token: the next pass publishes the next batch.
+            _checked.pop(key, None)
+        else:
+            _checked[key] = (time.monotonic(), tokens.get(key))
         db.commit()

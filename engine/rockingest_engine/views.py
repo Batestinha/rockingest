@@ -142,7 +142,6 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
 # every row itself never answered (2026-11-07: Cabo's counts alone took 10 s cold, and
 # the whole list ran past every timeout). A page lists the rows it has and polls again
 # soon for the rest; only a few quick rows are built inline so a new source shows at once.
-PROCESSING_ROW_SECONDS = 60
 SETTLED_ROW_SECONDS = 600
 INLINE_BUILD_SECONDS = 4
 BUILD_STATEMENT_TIMEOUT_MS = 180000
@@ -272,7 +271,10 @@ def overview_rows(db, source_ids, **options):
         if not cached:
             missing.append(source_id)
             continue
-        if now - cached['at'] > (PROCESSING_ROW_SECONDS if cached['row']['processing'] else SETTLED_ROW_SECONDS):
+        # The watcher queues a row as soon as its source's fingerprint changes; age alone only
+        # rebuilds after SETTLED_ROW_SECONDS. A processing row used to be recounted every minute
+        # while the page was open, whether or not anything had changed (2026-11-09).
+        if now - cached['at'] > SETTLED_ROW_SECONDS:
             expired.append(source_id)
         items.append(_with_current_wait(cached['row'], wait))
     _queue_rows(missing + expired, key)

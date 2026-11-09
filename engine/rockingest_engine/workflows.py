@@ -1288,8 +1288,13 @@ def recover_jobs(db):
 
 
 # Finished sources get their safety-net check less often: events still schedule them directly.
+# Even then the check is only a cheap token comparison: a settled source is prepared again
+# when something it depends on changed, or at the latest after SETTLED_FULL_RECHECK_SECONDS
+# (2026-11-09: 16 settled sources each re-prepared every 10 min kept ~0.2 of a core busy).
 SETTLED_RECHECK_SECONDS=600
+SETTLED_FULL_RECHECK_SECONDS=6*3600
 _settled_checked={}
+_settled_tokens={}
 # Active sources are prepared again on a pass only when something they depend on
 # changed since their last preparation, or at the latest after this many seconds.
 # Unit completions and review decisions schedule their source directly, so this
@@ -1318,6 +1323,13 @@ def maintain_interpretations(db):
     for version in versions:
         if version['settled'] and time.monotonic()-_settled_checked.get(version['id'],-SETTLED_RECHECK_SECONDS)<SETTLED_RECHECK_SECONDS:
             continue
+        if version['settled']:
+            token=_version_tokens(db,[version['id']]).get(version['id'])
+            db.commit()
+            before=_settled_tokens.get(version['id'])
+            if before and before[1]==token and time.monotonic()-before[0]<SETTLED_FULL_RECHECK_SECONDS:
+                _settled_checked[version['id']]=time.monotonic()
+                continue
         if not version['settled']:
             checked=_active_checked.get(version['id'])
             if checked and checked[1]==tokens.get(version['id']) and time.monotonic()-checked[0]<ACTIVE_RECHECK_SECONDS:
@@ -1329,7 +1341,11 @@ def maintain_interpretations(db):
         record_pages(db,version['id'])
         # One source at a time: a review must not wait on the whole pass.
         db.commit()
-        if version['settled']:_settled_checked[version['id']]=time.monotonic()
+        if version['settled']:
+            _settled_checked[version['id']]=time.monotonic()
+            # Taken after this preparation's own writes, as for active sources.
+            _settled_tokens[version['id']]=(time.monotonic(),_version_tokens(db,[version['id']]).get(version['id']))
+            db.commit()
         else:
             # Taken after this preparation's own writes: the next pass skips it
             # unless something else changed. Concurrent changes schedule themselves.
