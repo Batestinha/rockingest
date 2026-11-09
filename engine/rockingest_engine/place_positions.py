@@ -1194,13 +1194,32 @@ _token_cache = {}
 
 def version_tokens(db, version_ids, reuse=False):
     """What one source's positions pass reads of its own, summarised (~15 ms per source).
-    With reuse, a token the positions pass read moments ago in the same pass is taken as is."""
+    With reuse, a token the positions pass read moments ago in the same pass is taken as is.
+    A token read before is also kept while none of its tables took a write since."""
     now = time.monotonic()
     wanted = [str(version_id) for version_id in version_ids]
     stale = [key for key in wanted if not reuse or key not in _token_cache or now - _token_cache[key][0] >= TOKEN_REUSE_SECONDS]
+    writes = _token_writes(db) if stale else None
+    if writes is not None:
+        stale = [key for key in stale if key not in _token_cache or _token_cache[key][2] != writes]
     for key, token in _read_version_tokens(db, stale).items():
-        _token_cache[key] = (now, token)
+        _token_cache[key] = (now, token, writes)
     return {key: _token_cache[key][1] for key in wanted if key in _token_cache}
+
+
+# Every table a token reads: while none of them took a write, no token can have changed.
+TOKEN_TABLES = ('facts', 'entities', 'source_map_calibrations', 'decisions', 'source_entity_bindings',
+                'source_subject_identities', 'deliveries', 'units')
+
+
+def _token_writes(db):
+    """Rows written to the token's tables, as Postgres counts them: one catalog read instead of hashing
+    every source (~390 ms a minute while nothing happens). Postgres publishes these counts within about a
+    minute of a commit, so a change is seen on that pass or a following one. None when unknown."""
+    row = db.execute("""SELECT sum(t.n_tup_ins+t.n_tup_upd+t.n_tup_del)::bigint AS writes, count(*) AS tables,
+            (SELECT stats_reset::text FROM pg_stat_database WHERE datname=current_database()) AS reset
+        FROM pg_stat_user_tables t WHERE t.relname=ANY(%s) AND t.schemaname=current_schema()""", (list(TOKEN_TABLES),)).fetchone()
+    return (row['writes'], row['reset']) if row and row['tables'] == len(TOKEN_TABLES) else None
 
 
 def _read_version_tokens(db, version_ids):

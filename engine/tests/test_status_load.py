@@ -82,5 +82,50 @@ class SettledSourceTests(unittest.TestCase):
             self.assertEqual(len(prepared), 3, 'the full safety-net preparation still runs once due')
 
 
+class TokenWriteGuardTests(unittest.TestCase):
+    def setUp(self):
+        from rockingest_engine import place_positions
+        self.positions = place_positions
+        place_positions._token_cache.clear()
+
+    def test_a_token_is_read_again_only_after_its_tables_took_a_write(self):
+        positions, writes, reads = self.positions, [(1, 'r')], []
+        def read(_db, ids):
+            reads.append(list(ids))
+            return {key: 'token-' + key for key in ids}
+        with patch.object(positions, '_token_writes', side_effect=lambda _db: writes[0]), \
+                patch.object(positions, '_read_version_tokens', side_effect=read):
+            self.assertEqual(positions.version_tokens(None, ['v1']), {'v1': 'token-v1'})
+            self.assertEqual(positions.version_tokens(None, ['v1']), {'v1': 'token-v1'})
+            self.assertEqual(reads, [['v1'], []], 'no write since: the token stands')
+            writes[0] = (2, 'r')
+            positions.version_tokens(None, ['v1', 'v2'])
+            self.assertEqual(reads[-1], ['v1', 'v2'], 'a write anywhere in its tables reads every token again')
+            writes[0] = None
+            positions.version_tokens(None, ['v1'])
+            self.assertEqual(reads[-1], ['v1'], 'unknown counts read as before')
+
+    def test_the_write_counts_cover_every_table_a_token_reads_and_move_on_a_write(self):
+        import time
+        import uuid
+        from rockingest_engine.db import add_unit, connect, migrate
+        migrate()
+        with connect() as db:
+            before = self.positions._token_writes(db)
+        self.assertIsNotNone(before, 'every token table is found in the statistics')
+        source, version = str(uuid.uuid4()), str(uuid.uuid4())
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Synthetic guide')", (source, source))
+            db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)', (version, source))
+            add_unit(db, version, 'locate', 'k', {})
+        for _ in range(80):  # Postgres publishes a backend's counts within a second or so of it going idle.
+            with connect() as db:
+                if self.positions._token_writes(db) != before:
+                    break
+            time.sleep(.25)
+        else:
+            self.fail('the write never showed in the counts')
+
+
 if __name__ == '__main__':
     unittest.main()
