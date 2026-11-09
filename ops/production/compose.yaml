@@ -175,10 +175,13 @@ services:
       - "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=62005,gid=62005,mode=0700"
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      interval: 15s
+      # Each check starts Node (~100 ms of CPU); the image has no curl/wget. Check often
+      # only while starting, then once a minute (unhealthy after ~2 min).
+      interval: 60s
       timeout: 5s
-      retries: 5
+      retries: 2
       start_period: 20s
+      start_interval: 5s
     pids_limit: 128
     mem_limit: 512m
     cpus: 1.0
