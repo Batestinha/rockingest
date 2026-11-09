@@ -571,6 +571,43 @@ def problem_markers(db, version):
     return changed
 
 
+DOT_NOTE = 'Where the guide\'s map places this climb.'
+DOT_REASON = 'A map dot of a climb the guide catalogues under the same name; the dot now belongs to that climb.'
+PLACEHOLDER_NAME = __import__('re').compile(r'^(problem|route|unnamed)\b', __import__('re').I)
+
+
+def named_map_dots(db, version):
+    """A reading can make a climb of its own from a named dot on a map, beside the climb it catalogues under that name.
+    Where exactly one placed climb of the guide has that name, the dot is its position and the empty copy is
+    withdrawn. Placeholder names ("Problem 3") never match."""
+    from .label_nature import _deliver_changes, _withdraw
+    changed = []
+    for dot in db.execute("""SELECT e.*,b.source_subject_id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        WHERE e.version_id=%s AND e.kind IN ('problem','route') AND e.parent_key IS NULL
+        AND NOT EXISTS(SELECT 1 FROM entities c WHERE c.parent_key=e.key)
+        AND EXISTS(SELECT 1 FROM facts x WHERE x.subject_key=e.key AND x.field='map_position' AND NOT x.superseded AND NOT x.removed)
+        AND NOT EXISTS(SELECT 1 FROM facts x WHERE x.subject_key=e.key AND x.field NOT IN ('map_position','name','source_label') AND NOT x.superseded AND NOT x.removed)
+        AND NOT EXISTS(SELECT 1 FROM facts h JOIN decisions d ON d.fact_id=h.id WHERE h.subject_key=e.key AND coalesce(d.note,'') NOT LIKE 'Automatic:%%')
+        ORDER BY e.key""", (version['id'],)).fetchall():
+        if not (dot['name'] or '').strip() or PLACEHOLDER_NAME.match(dot['name'].strip()):
+            continue
+        namesakes = db.execute("""SELECT key FROM entities WHERE version_id=%s AND kind=%s AND key<>%s AND parent_key IS NOT NULL
+            AND lower(trim(name))=lower(trim(%s))""", (version['id'], dot['kind'], dot['key'], dot['name'])).fetchall()
+        if len(namesakes) != 1:
+            continue
+        climb = _subject_of(db, namesakes[0]['key'])
+        if not climb:
+            continue
+        if not db.execute("SELECT 1 FROM facts WHERE subject_key=%s AND field='map_position' AND NOT superseded AND NOT removed LIMIT 1", (climb['key'],)).fetchone():
+            for fact in db.execute("SELECT * FROM facts WHERE subject_key=%s AND field='map_position' AND NOT superseded AND NOT removed ORDER BY id",
+                                   (dot['key'],)).fetchall():
+                changed.append(_copy_fact(db, version, fact, climb, 'dot:' + dot['key'], DOT_NOTE))
+        changed += _withdraw(db, dot, DOT_REASON)
+    if changed:
+        _deliver_changes(db, version, changed)
+    return changed
+
+
 def repair(db, version):
     places_holding_boulders(db, version)
     withdrawn_names_hold_nothing(db, version)
@@ -581,6 +618,7 @@ def repair(db, version):
     one_parent_each(db, version)
     caption_mentions(db, version)
     problem_markers(db, version)
+    named_map_dots(db, version)
     rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,o.origin_key
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         JOIN source_observation_identities o ON o.id=r.observation_id

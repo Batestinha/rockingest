@@ -130,3 +130,11 @@ class CaptionMentions(unittest.TestCase):
         self.assertFalse(caption_mention('problem', caption, holds=True))
         self.assertFalse(caption_mention('problem', {'name', 'grade'}), 'no caption, not a caption mention')
         self.assertFalse(caption_mention('boulder', caption))
+
+
+class NamedMapDots(unittest.TestCase):
+    def test_placeholder_names_never_match_a_namesake(self):
+        for name in ['Problem 3', 'problem 17', 'Unnamed problem', 'Route 2']:
+            self.assertTrue(source_integrity.PLACEHOLDER_NAME.match(name), name)
+        for name in ['Izigo', 'Baixa Tensão', 'Problemático', 'Lastra Mobil']:
+            self.assertFalse(source_integrity.PLACEHOLDER_NAME.match(name), name)
