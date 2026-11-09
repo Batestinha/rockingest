@@ -183,3 +183,47 @@ class SharedNumberTests(unittest.TestCase):
 
         shared = repair._shared_numbers(Db(), 'version', rows)
         self.assertEqual([(row['subject_name'], row['source_subject_id'], row['value']) for row in shared], [('Mito', 'S-stand', line)])
+
+
+class ModelSession(unittest.TestCase):
+    """The model runs as background work: no spun CPU, and one session per process."""
+    def setUp(self):
+        import sys
+        import types
+        self.created = []
+        created = self.created
+
+        class Options:
+            def __init__(self):
+                self.entries = {}
+                self.intra_op_num_threads = None
+
+            def add_session_config_entry(self, key, value):
+                self.entries[key] = value
+
+        class Session:
+            def __init__(self, model, providers, sess_options):
+                created.append((model, sess_options))
+
+        self.fake = types.SimpleNamespace(SessionOptions=Options, InferenceSession=Session)
+        self.saved = sys.modules.get('onnxruntime')
+        sys.modules['onnxruntime'] = self.fake
+        repair._SESSIONS.clear()
+
+    def tearDown(self):
+        import sys
+        if self.saved is None:
+            sys.modules.pop('onnxruntime', None)
+        else:
+            sys.modules['onnxruntime'] = self.saved
+        repair._SESSIONS.clear()
+
+    def test_idle_threads_do_not_spin(self):
+        options = repair.session_options(self.fake)
+        self.assertEqual(options.entries['session.intra_op.allow_spinning'], '0')
+        self.assertEqual(options.entries['session.inter_op.allow_spinning'], '0')
+
+    def test_pages_share_one_session(self):
+        first, second = repair._session('/model.onnx'), repair._session('/model.onnx')
+        self.assertIs(first, second)
+        self.assertEqual(len(self.created), 1)
