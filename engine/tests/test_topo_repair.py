@@ -153,3 +153,31 @@ class Leftovers(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SharedNumberTests(unittest.TestCase):
+    """A sit start and its stand start printed under one number share the drawn line."""
+
+    def test_problem_takes_the_line_of_its_own_boulder_number(self):
+        line = {'kind': 'route_line', 'label': '2', 'geometry': {'points': [{'x': .1, 'y': .9}, {'x': .2, 'y': .1}]}}
+        other = {'kind': 'route_line', 'label': '2', 'geometry': {'points': [{'x': .6, 'y': .9}, {'x': .7, 'y': .1}]}}
+        rows = [{'number': 12, 'subject_key': 'sit', 'subject_name': 'Mito sit', 'value': line, 'source_subject_id': 'S-sit'},
+                {'number': 12, 'subject_key': 'twilight', 'subject_name': 'Twilight', 'value': other, 'source_subject_id': 'S-tw'}]
+        labelled = [
+            {'number': 12, 'subject_key': 'sit', 'subject_name': 'Mito sit', 'label': '2', 'parent': 'mito', 'source_subject_id': 'S-sit'},
+            {'number': 12, 'subject_key': 'stand', 'subject_name': 'Mito', 'label': '2', 'parent': 'mito', 'source_subject_id': 'S-stand'},
+            {'number': 12, 'subject_key': 'twilight', 'subject_name': 'Twilight', 'label': '2', 'parent': 'other', 'source_subject_id': 'S-tw'},
+            # Same number on another boulder, or the same boulder on another page: no line of theirs here.
+            {'number': 12, 'subject_key': 'lone', 'subject_name': 'Lone', 'label': '3', 'parent': 'mito', 'source_subject_id': 'S-lone'},
+            {'number': 13, 'subject_key': 'later', 'subject_name': 'Later', 'label': '2', 'parent': 'mito', 'source_subject_id': 'S-later'},
+        ]
+
+        class Db:
+            def execute(self, *_):
+                return self
+
+            def fetchall(self):
+                return labelled
+
+        shared = repair._shared_numbers(Db(), 'version', rows)
+        self.assertEqual([(row['subject_name'], row['source_subject_id'], row['value']) for row in shared], [('Mito', 'S-stand', line)])

@@ -324,13 +324,45 @@ def panels(rgb):
 
 
 def _traced(db, version_id):
-    rows = db.execute("""SELECT p.number,f.subject_name,f.value,b.source_subject_id FROM facts f JOIN pages p ON p.id=f.page_id
+    rows = db.execute("""SELECT p.number,f.subject_key,f.subject_name,f.value,b.source_subject_id FROM facts f JOIN pages p ON p.id=f.page_id
         JOIN source_entity_bindings b ON b.entity_key=f.subject_key WHERE f.version_id=%s AND f.field='topo_line' AND f.subject_kind='problem'
         AND NOT f.superseded AND NOT f.removed AND f.delivery_revision_id IS NOT NULL ORDER BY p.number,f.created_at DESC""", (version_id,)).fetchall()
     pages = collections.defaultdict(list)
     for row in rows:
         pages[row['number']].append(row)
+    for row in _shared_numbers(db, version_id, rows):
+        pages[row['number']].append(row)
     return pages
+
+
+def _shared_numbers(db, version_id, rows):
+    """Problems printed under the number of a line drawn for another problem of the same boulder.
+
+    A guide draws one line for a sit start and its stand start ("2. Mito sit", "2. Mito"): both are that
+    line. Numbers restart on every boulder, so only a problem of the same boulder, on the same page,
+    with the same printed number and no line of its own, takes a copy of the line."""
+    labelled = db.execute("""SELECT p.number,l.subject_key,l.subject_name,btrim(l.value #>> '{}') AS label,
+            r.value->>'targetSourceSubjectId' AS parent,b.source_subject_id FROM facts l JOIN pages p ON p.id=l.page_id
+        JOIN facts r ON r.version_id=l.version_id AND r.page_id=l.page_id AND r.subject_key=l.subject_key AND r.field='subject_relation'
+            AND r.value->>'relation'='parent' AND NOT r.superseded AND NOT r.removed
+        JOIN source_entity_bindings b ON b.entity_key=l.subject_key
+        WHERE l.version_id=%s AND l.field='source_label' AND l.subject_kind='problem' AND NOT l.superseded AND NOT l.removed
+            AND l.delivery_revision_id IS NOT NULL""", (version_id,)).fetchall()
+    place = {(item['number'], item['subject_key']): (item['label'], item['parent']) for item in labelled}
+    drawn = {row['subject_key'] for row in rows}
+    lines = {}
+    for row in rows:
+        key = place.get((row['number'], row['subject_key']))
+        if key and key[0] and key[1]:
+            lines.setdefault((row['number'],) + key, row)
+    shared, given = [], set()
+    for item in labelled:
+        line = lines.get((item['number'], item['label'], item['parent']))
+        if not line or item['subject_key'] in drawn or item['subject_key'] in given:
+            continue
+        given.add(item['subject_key'])
+        shared.append({**line, 'subject_key': item['subject_key'], 'subject_name': item['subject_name'], 'source_subject_id': item['source_subject_id']})
+    return shared
 
 
 def _photos(page):
