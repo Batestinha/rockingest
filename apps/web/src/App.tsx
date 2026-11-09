@@ -1,5 +1,6 @@
 import { WorkspacePreferences } from "./WorkspacePreferences.js";
 import { t } from "./i18n.js";
+import { BackgroundWork } from "./BackgroundWork.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import { theme as antTheme } from "antd";
@@ -67,7 +68,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
         <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>{t("Sources")}</Button>
         {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>{t("Settings")}</Button>:null}
       </nav>;
-  const sessionActions=<Space wrap className="session-actions"><WorkspacePreferences /><Text className="signed-in-user">{session.user.displayName}</Text>
+  const sessionActions=<Space wrap className="session-actions">{archiveWorkspace?null:<BackgroundWork endpoint="/api/workspace/v1/background-work"/>}<WorkspacePreferences /><Text className="signed-in-user">{session.user.displayName}</Text>
         <Button icon={<Home size={16}/>} href="/api/v1/auth/hub">{authCopy().hub}</Button>
         <Button icon={<LogOut size={16}/>} onClick={()=>void logout()}>{authCopy().logout}</Button></Space>;
   const reviewing=(visibleView==='source'||visibleView==='document')&&Boolean(location.sourceId||location.documentId);

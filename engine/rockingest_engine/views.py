@@ -147,6 +147,11 @@ INLINE_BUILD_SECONDS = 4
 BUILD_STATEMENT_TIMEOUT_MS = 180000
 MISSING_ROWS_POLL_MS = 2000
 WATCH_SECONDS = 45
+# The watcher keeps saved rows current only while someone looks at the Sources page: with nobody on it,
+# its fingerprint of every source and the row rebuilds it queued were most of a quiet engine's database
+# time (2026-11-09). The first page visit after a quiet spell runs a watch pass at once.
+VIEW_IDLE_SECONDS = 300
+_last_viewed = 0.0
 CHURN_REBUILD_SECONDS = 180
 _rows = {}
 _rows_lock = threading.Lock()
@@ -252,8 +257,12 @@ def overview_rows(db, source_ids, **options):
     answers at once and runs none of the counting itself. A source never seen before is
     built inline while that stays quick; the rest, and every source the watcher saw change,
     come from the background builder at a later poll."""
+    global _last_viewed
     key = tuple(sorted(options.items()))
     now = time.monotonic()
+    if now - _last_viewed > VIEW_IDLE_SECONDS and _watcher_started.is_set():
+        threading.Thread(target=_watch_now, daemon=True).start()
+    _last_viewed = now
     items, expired, missing = [], [], []
     from .throughput import current_wait
     wait = current_wait(db)
@@ -312,12 +321,19 @@ def _watch_rows():
     from .db import connect
     while True:
         time.sleep(WATCH_SECONDS)
-        try:
-            with connect(BUILD_STATEMENT_TIMEOUT_MS) as db:
-                _watch_once(db)
-                db.rollback()
-        except Exception as error:
-            log.warning('Overview watch skipped: %s', error)
+        if time.monotonic() - _last_viewed > VIEW_IDLE_SECONDS:
+            continue
+        _watch_now()
+
+
+def _watch_now():
+    from .db import connect
+    try:
+        with connect(BUILD_STATEMENT_TIMEOUT_MS) as db:
+            _watch_once(db)
+            db.rollback()
+    except Exception as error:
+        log.warning('Overview watch skipped: %s', error)
 
 
 def warm_overview():

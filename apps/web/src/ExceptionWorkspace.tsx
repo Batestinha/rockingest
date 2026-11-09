@@ -65,7 +65,7 @@ function AddSources({onReceived}:{onReceived:()=>void}) {
 export function CaptureBatches() {
   const [data,setData]=useState<Row>({batches:[]});const [error,setError]=useState<string>();
   const [detail,setDetail]=useState<Row>();
-  useEffect(()=>{let live=true;const load=()=>get('/ingest-batches').then(value=>{if(live)setData(value);}).catch(reason=>{if(live)setError(reason.message);});void load();const timer=setInterval(()=>void load(),5000);return()=>{live=false;clearInterval(timer);};},[]);
+  useEffect(()=>{let live=true;const load=()=>get('/ingest-batches').then(value=>{if(live)setData(value);}).catch(reason=>{if(live)setError(reason.message);});void load();const timer=setInterval(()=>{if(document.visibilityState==='visible')void load();},5000);return()=>{live=false;clearInterval(timer);};},[]);
   return <Space direction="vertical" className="full-width">{error?<Alert type="error" message={error}/>:null}<Collapse items={data.batches.map((batch:Row)=>({
     key:batch.id,label:<Space wrap><Text strong>{batch.label}</Text><Text>{batch.prepared}/{batch.total} prepared</Text>{batch.failed?<Tag color="red">{batch.failed} failed</Tag>:null}</Space>,
     children:<Space direction="vertical" className="full-width"><Progress percent={batch.total?Math.round(batch.prepared/batch.total*100):0}/>
@@ -86,7 +86,7 @@ export function Inbox({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:string)
   const [data,setData]=useState<Row>({items:[],counts:{}}),[error,setError]=useState<string>();
   const [capture,setCapture]=useState<Row>();const [adding,setAdding]=useState(false);
   const load=useCallback(async()=>{try{setData(await get(`/inbox?${new URLSearchParams({bucket,q:query,offset:String(offset)})}`));setError(undefined);}catch(reason){setError((reason as Error).message);}},[bucket,query,offset]);
-  useEffect(()=>{void load();const timer=setInterval(()=>void load(),5000);return()=>clearInterval(timer);},[load]);
+  useEffect(()=>{void load();const timer=setInterval(()=>{if(document.visibilityState==='visible')void load();},5000);return()=>clearInterval(timer);},[load]);
   const received=useCallback(()=>{setAdding(true);void load();},[load]);
   const empty=!data.items.length&&!Object.values(data.counts).some(Number);
   return <Space direction="vertical" size="large" className="full-width"><div className="page-heading"><Title level={2}>Inbox</Title><Button icon={<RefreshCw size={16}/>} onClick={()=>void load()}>Refresh</Button></div>
@@ -218,7 +218,7 @@ export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}
   const [matchingFields,setMatchingFields]=useState<Row[]>([]);const [expanded,setExpanded]=useState<string[]>([]);
   const [selected,setSelected]=useState<Row>(),[zoom,setZoom]=useState(1),[rotation,setRotation]=useState(0),[timeline,setTimeline]=useState<Row[]>([]);
   const load=useCallback(async()=>{try{const result=await get(`/documents/${id}/review-workspace`);setView(result);setPageId(current=>result.pages.some((p:Row)=>p.id===current)?current:result.issues.find((i:Row)=>!i.resolution)?.pageId??result.pages[0]?.id);setError(undefined);}catch(reason){setError((reason as Error).message);}},[id]);
-  useEffect(()=>{void load();const timer=setInterval(()=>void load(),10000);return()=>clearInterval(timer);},[load]);
+  useEffect(()=>{void load();const timer=setInterval(()=>{if(document.visibilityState==='visible')void load();},10000);return()=>clearInterval(timer);},[load]);
   if(!view)return error?<Alert type="error" message={error}/>:<Spin/>;
   const page=view.pages.find((p:Row)=>p.id===pageId);
   const focus=(item:Row)=>{if(!item)return;setSelected(item);const cited=citations(item.raw_payload??item.evidence)[0];const target=cited?.sourcePageId??item.pageId??item.source_page_id;if(view.pages.some((p:Row)=>p.id===target))setPageId(target);};
