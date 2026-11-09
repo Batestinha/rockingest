@@ -1219,7 +1219,7 @@ def _token_writes(db):
     row = db.execute("""SELECT sum(t.n_tup_ins+t.n_tup_upd+t.n_tup_del)::bigint AS writes, count(*) AS tables,
             (SELECT stats_reset::text FROM pg_stat_database WHERE datname=current_database()) AS reset
         FROM pg_stat_user_tables t WHERE t.relname=ANY(%s) AND t.schemaname=current_schema()""", (list(TOKEN_TABLES),)).fetchone()
-    return (row['writes'], row['reset']) if row and row['tables'] == len(TOKEN_TABLES) else None
+    return (row['writes'], row['reset']) if row and row.get('tables') == len(TOKEN_TABLES) else None
 
 
 def _read_version_tokens(db, version_ids):
