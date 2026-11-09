@@ -170,6 +170,8 @@ class SharedNumberTests(unittest.TestCase):
             # Same number on another boulder, or the same boulder on another page: no line of theirs here.
             {'number': 12, 'subject_key': 'lone', 'subject_name': 'Lone', 'label': '3', 'parent': 'mito', 'source_subject_id': 'S-lone'},
             {'number': 13, 'subject_key': 'later', 'subject_name': 'Later', 'label': '2', 'parent': 'mito', 'source_subject_id': 'S-later'},
+            # The same problem read twice is not a stand start of itself.
+            {'number': 12, 'subject_key': 'twice', 'subject_name': 'mito sit ', 'label': '2', 'parent': 'mito', 'source_subject_id': 'S-twice'},
         ]
 
         class Db:
