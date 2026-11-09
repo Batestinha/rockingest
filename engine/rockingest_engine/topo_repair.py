@@ -360,6 +360,9 @@ def _shared_numbers(db, version_id, rows):
         line = lines.get((item['number'], item['label'], item['parent']))
         if not line or item['subject_key'] in drawn or item['subject_key'] in given:
             continue
+        # The same name under the same number is one problem read twice: it needs merging, not a second line.
+        if (item['subject_name'] or '').strip().casefold() == (line['subject_name'] or '').strip().casefold():
+            continue
         given.add(item['subject_key'])
         shared.append({**line, 'subject_key': item['subject_key'], 'subject_name': item['subject_name'], 'source_subject_id': item['source_subject_id']})
     return shared
