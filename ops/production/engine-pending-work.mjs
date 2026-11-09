@@ -10,14 +10,19 @@ export async function pendingHeavyWork(database) {
     'rockingest-automation','rockingest-connection-check'];
   const jobs=Object.fromEntries(names.map(name=>[name,{foreground:empty(),background:empty(),lastCompletedAt:null}]));
   const paused=(await database.query('SELECT paused FROM settings WHERE id=1')).rows[0]?.paused;
-  const rows=(await database.query(`SELECT queue_name,
-    count(*) FILTER(WHERE status IN ('ENQUEUED','PENDING'))::int AS queued,
-    count(*) FILTER(WHERE status='DELAYED')::int AS blocked,
-    min(to_timestamp(created_at/1000.0)) FILTER(WHERE status IN ('ENQUEUED','PENDING')) AS oldest,
-    min(to_timestamp(delay_until_epoch_ms/1000.0)) FILTER(WHERE status='DELAYED') AS retry,
-    max(to_timestamp(updated_at/1000.0)) FILTER(WHERE status='SUCCESS') AS completed
-    FROM dbos.workflow_status WHERE application_name='rockingest-engine' AND queue_name IN ('capture','extract')
-    GROUP BY queue_name`)).rows;
+  // Each part reads its own partial index; one aggregate over every status scanned all
+  // workflow history (375k rows, ~120 ms) on every scheduler poll.
+  const rows=(await database.query(`WITH queues(queue_name) AS (VALUES ('capture'),('extract')),
+    flight AS (SELECT queue_name,count(*)::int AS queued,min(to_timestamp(created_at/1000.0)) AS oldest FROM dbos.workflow_status
+      WHERE status IN ('ENQUEUED','PENDING') AND application_name='rockingest-engine' AND queue_name IN ('capture','extract') GROUP BY queue_name),
+    delayed AS (SELECT queue_name,count(*)::int AS blocked,min(to_timestamp(delay_until_epoch_ms/1000.0)) AS retry FROM dbos.workflow_status
+      WHERE status='DELAYED' AND application_name='rockingest-engine' AND queue_name IN ('capture','extract') GROUP BY queue_name),
+    -- Only recent completions matter: they feed the host's short list of recent work.
+    done AS (SELECT queue_name,max(to_timestamp(completed_at/1000.0)) AS completed FROM dbos.workflow_status
+      WHERE completed_at>(extract(epoch FROM now())*1000-6*3600000)::bigint AND status='SUCCESS'
+        AND application_name='rockingest-engine' AND queue_name IN ('capture','extract') GROUP BY queue_name)
+    SELECT q.queue_name,coalesce(f.queued,0) AS queued,coalesce(d.blocked,0) AS blocked,f.oldest,d.retry,c.completed
+    FROM queues q LEFT JOIN flight f USING(queue_name) LEFT JOIN delayed d USING(queue_name) LEFT JOIN done c USING(queue_name)`)).rows;
   for(const row of rows){
     const job=jobs[row.queue_name==='capture'?'rockingest-capture':'rockingest-runtime-review'];
     // PENDING includes a worker interrupted by host admission. The native host
