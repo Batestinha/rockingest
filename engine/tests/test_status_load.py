@@ -31,7 +31,7 @@ class AutoPublishTests(unittest.TestCase):
     def test_an_unchanged_source_is_not_read_again_until_it_changes_or_is_due(self):
         db = Db([{'id': 'v1', 'source_id': 's1'}])
         tokens = {'v1': 'a'}
-        with patch.object(auto_publish, 'version_tokens', side_effect=lambda _db, ids: {i: tokens[i] for i in ids}), \
+        with patch.object(auto_publish, 'version_tokens', side_effect=lambda _db, ids, reuse=False: {i: tokens[i] for i in ids}), \
                 patch.object(auto_publish, 'clean_facts', return_value=[]) as clean:
             auto_publish.maintain(db)
             auto_publish.maintain(db)

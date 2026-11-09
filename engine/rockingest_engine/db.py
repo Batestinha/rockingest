@@ -193,7 +193,7 @@ def fresh_extraction_due(db, version_id):
         ORDER BY completed_at DESC,ordinal DESC LIMIT 2) recent''', (version_id,)).fetchone()['due']
 
 
-PREPARE_RECHECK_SECONDS = 60
+PREPARE_RECHECK_SECONDS = 600  # As workflows.ACTIVE_RECHECK_SECONDS: changes are caught by the token.
 _prepared = {}
 
 
