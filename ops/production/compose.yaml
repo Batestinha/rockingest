@@ -41,9 +41,12 @@ services:
     networks: [database]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U climbing -d climbing_guide_ingest"]
-      interval: 10s
+      # Every 30 s once up (about 5 min to declare it unhealthy), every 2 s while it starts.
+      interval: 30s
       timeout: 5s
-      retries: 30
+      retries: 10
+      start_period: 120s
+      start_interval: 2s
     stop_grace_period: 60s
     pids_limit: 256
     # The engine database is 4.5 GB and every maintenance pass walks whole versions; with
