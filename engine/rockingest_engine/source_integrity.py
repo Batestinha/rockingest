@@ -528,6 +528,49 @@ def caption_mentions(db, version):
     return changed
 
 
+MARKER_NOTE = 'The numbered marker the guide prints for this climb on its boulder.'
+MARKER_REASON = 'A numbered marker of a climb the guide catalogues on the same boulder; the marker now belongs to that climb.'
+
+
+def problem_markers(db, version):
+    """A reading can make a climb of its own from a numbered marker ("2" on boulder G of a sketch) with nothing but the
+    marker. The marker names its boulder; where exactly one climb of that boulder carries the same number, the marker
+    is that climb's and the empty copy is withdrawn. A marker naming no boulder, or a number no climb there carries,
+    stays as it is."""
+    from .label_nature import _deliver_changes, _withdraw
+    changed = []
+    for fragment in db.execute("""SELECT e.*,b.source_subject_id AS subject_id,
+            (SELECT array_agg(DISTINCT boulder.key) FROM facts x CROSS JOIN LATERAL jsonb_array_elements_text(x.value->'subjectKeys') k
+             JOIN entities boulder ON boulder.key=k AND boulder.kind IN ('boulder','low_cliff')
+             WHERE x.subject_key=e.key AND x.field='topo_feature' AND NOT x.superseded AND NOT x.removed) AS boulders
+        FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        WHERE e.version_id=%s AND e.kind IN ('problem','route') AND e.parent_key IS NULL AND trim(coalesce(e.source_label,''))<>''
+        AND NOT EXISTS(SELECT 1 FROM entities c WHERE c.parent_key=e.key)
+        AND EXISTS(SELECT 1 FROM facts x WHERE x.subject_key=e.key AND x.field='topo_feature' AND NOT x.superseded AND NOT x.removed)
+        AND NOT EXISTS(SELECT 1 FROM facts x WHERE x.subject_key=e.key AND x.field<>'topo_feature' AND NOT x.superseded AND NOT x.removed)
+        AND NOT EXISTS(SELECT 1 FROM facts h JOIN decisions d ON d.fact_id=h.id WHERE h.subject_key=e.key
+            AND coalesce(d.note,'') NOT LIKE 'Automatic:%%')
+        ORDER BY e.key""", (version['id'],)).fetchall():
+        if not fragment['boulders'] or len(fragment['boulders']) != 1:
+            continue
+        climbs = db.execute("""SELECT key FROM entities WHERE parent_key=%s AND kind=%s AND key<>%s
+            AND lower(trim(source_label))=lower(trim(%s))""", (fragment['boulders'][0], fragment['kind'], fragment['key'], fragment['source_label'])).fetchall()
+        if len(climbs) != 1:
+            continue
+        climb = _subject_of(db, climbs[0]['key'])
+        if not climb:
+            continue
+        for fact in db.execute("""SELECT * FROM facts WHERE subject_key=%s AND field='topo_feature' AND NOT superseded AND NOT removed
+                ORDER BY id""", (fragment['key'],)).fetchall():
+            value = dict(fact['value'])
+            value['subjectKeys'] = [climb['key'] if key == fragment['key'] else key for key in value.get('subjectKeys') or []]
+            changed.append(_copy_fact(db, version, {**fact, 'value': value}, climb, 'marker:' + fragment['key'], MARKER_NOTE))
+        changed += _withdraw(db, fragment, MARKER_REASON)
+    if changed:
+        _deliver_changes(db, version, changed)
+    return changed
+
+
 def repair(db, version):
     places_holding_boulders(db, version)
     withdrawn_names_hold_nothing(db, version)
@@ -537,6 +580,7 @@ def repair(db, version):
     boulders_of_the_named_sector(db, version)
     one_parent_each(db, version)
     caption_mentions(db, version)
+    problem_markers(db, version)
     rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,o.origin_key
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         JOIN source_observation_identities o ON o.id=r.observation_id
