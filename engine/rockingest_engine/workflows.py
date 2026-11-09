@@ -1300,7 +1300,11 @@ _settled_tokens={}
 # Unit completions and review decisions schedule their source directly, so this
 # loop is the safety net, not the trigger (2026-11-08: ~25 refresh modules for
 # every active source every 5 s kept a database core busy finding nothing).
-ACTIVE_RECHECK_SECONDS=60
+# The safety net itself re-prepared every unsettled source each minute, changed or not
+# (2026-11-09: 9 waiting sources, most of the refresh chain's remaining 0.24 core). The
+# only time-driven rule in the chain is block_orphaned's 10-minute grace, so the net
+# runs at that pace; real changes still prepare a source on the next pass.
+ACTIVE_RECHECK_SECONDS=600
 _active_checked={}
 
 

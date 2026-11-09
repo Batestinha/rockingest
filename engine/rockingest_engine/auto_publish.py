@@ -58,7 +58,8 @@ def maintain(db):
         WHERE v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file') AND v.sha256 IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked'))
           AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')''').fetchall()
-    tokens = version_tokens(db, [version['id'] for version in versions])
+    # Read moments ago by the positions step of this same catalogue pass.
+    tokens = version_tokens(db, [version['id'] for version in versions], reuse=True)
     for version in versions:
         key = str(version['id'])
         checked = _checked.get(key)

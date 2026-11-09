@@ -1144,8 +1144,24 @@ def dispatch_ready_calibrations(db, version_id, paused):
         enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
 
 
-def version_tokens(db, version_ids):
-    """What one source's positions pass reads of its own, summarised (~15 ms per source)."""
+# One catalogue pass asks for the same sources' tokens more than once (positions, then
+# auto-publish); a token this fresh is reused rather than read again.
+TOKEN_REUSE_SECONDS = 10
+_token_cache = {}
+
+
+def version_tokens(db, version_ids, reuse=False):
+    """What one source's positions pass reads of its own, summarised (~15 ms per source).
+    With reuse, a token the positions pass read moments ago in the same pass is taken as is."""
+    now = time.monotonic()
+    wanted = [str(version_id) for version_id in version_ids]
+    stale = [key for key in wanted if not reuse or key not in _token_cache or now - _token_cache[key][0] >= TOKEN_REUSE_SECONDS]
+    for key, token in _read_version_tokens(db, stale).items():
+        _token_cache[key] = (now, token)
+    return {key: _token_cache[key][1] for key in wanted if key in _token_cache}
+
+
+def _read_version_tokens(db, version_ids):
     if not version_ids:
         return {}
     return {str(row['id']): row.get('token') for row in db.execute('''SELECT v.id, concat_ws('|',
