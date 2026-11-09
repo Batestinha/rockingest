@@ -346,6 +346,132 @@ def withdrawn_names_hold_nothing(db, version):
     return changed
 
 
+ONE_PARENT_REASON = 'Readings filed this climb under different boulders; the topo it is drawn on says which one.'
+SAME_BOULDER_REASON = 'Two readings of the same boulder: the climb keeps one parent relation.'
+_LABEL_LETTERS = __import__('re').compile(r'^\s*([A-Za-z]{1,3})\s*[-.]?\s*\d')
+_LAST_WORD = __import__('re').compile(r'(?:^|[^A-Za-z])([A-Za-z]{1,3})\s*$')
+
+
+def _letters(label):
+    match = _LABEL_LETTERS.match(label or '')
+    return match.group(1).lower() if match else None
+
+
+def _boulder_letter(claim):
+    if _plain(claim['target_label']):
+        return _plain(claim['target_label'])
+    match = _LAST_WORD.search(claim['target_name'] or '')
+    return match.group(1).lower() if match else None
+
+
+def _boulder_identity(claim):
+    """Which boulder of the guide a claim names: its printed letter (Boulder J and the boulder a reading named
+    "Piano" are one rock when both carry the label J), else its name. A placeholder name says nothing."""
+    letter = _boulder_letter(claim)
+    if letter:
+        return 'label:' + letter
+    name = _plain(claim['target_name'])
+    if not name or name.startswith('unnamed') or name in ('boulder', 'bloco', 'rock'):
+        return 'target:' + str(claim['target_key'])
+    return 'name:' + name
+
+
+def choose_parent(claims, labels=(), photo_parents=None):
+    """The one boulder a climb with several parent claims is on, or None when the source does not say.
+
+    ``claims`` are the climb's parent statements, each with the boulder it names (``target_key``, ``target_name``,
+    ``target_label``, ``target_children``) and whether it is the parent the engine currently holds (``current``).
+    Readings that name the same boulder twice (two readings each minted their own "Boulder F", or one called
+    boulder J "Piano") are one boulder:
+    the one the engine already uses, else the one holding most climbs. Readings that name different boulders are
+    decided by the topo: a line labelled "J2" is problem 2 of boulder J, wherever the photo shows it; otherwise
+    the boulder the other climbs drawn on the same photos are filed under (``photo_parents``: plain boulder name
+    to count). Nothing is decided from order, recency or which reading came first.
+    """
+    groups = {}
+    for claim in claims:
+        groups.setdefault(_boulder_identity(claim), []).append(claim)
+    if len(groups) > 1:
+        wanted = {letters for letters in (_letters(label) for label in labels) if letters}
+        chosen = [key for key, group in groups.items() if any(_boulder_letter(c) == w for c in group for w in wanted)] if wanted else []
+        if len(chosen) != 1:
+            counts = {key: sum((photo_parents or {}).get(_plain(c['target_name']), 0) for c in {c['target_key']: c for c in group}.values())
+                      for key, group in groups.items()}
+            best = max(counts.values(), default=0)
+            chosen = [key for key, count in counts.items() if count == best] if best else []
+        if len(chosen) != 1:
+            return None
+        group = groups[chosen[0]]
+    else:
+        group = next(iter(groups.values()))
+    targets = {claim['target_key']: claim for claim in group}
+    if len(targets) == 1:
+        return next(iter(targets))
+    current = [key for key, claim in targets.items() if claim.get('current')]
+    if len(current) == 1:
+        return current[0]
+    most = max(claim['target_children'] for claim in targets.values())
+    fullest = [key for key, claim in targets.items() if claim['target_children'] == most]
+    return fullest[0] if len(fullest) == 1 else None
+
+
+def one_parent_each(db, version):
+    """A climb two readings file under different boulders gets the one its topo shows; the other claim is withdrawn.
+
+    The owner gives a climb no parent while its source states two, which leaves the climb off its boulder and the
+    boulder's topo numbering stuck. Claims a person decided are left for review.
+    """
+    rows = db.execute("""SELECT f.*,r.observation_id,b.source_subject_id AS climb_subject,
+            t.key AS target_key,t.name AS target_name,coalesce(t.source_label,'') AS target_label,t.kind AS target_kind,
+            t.key IS NOT DISTINCT FROM e.parent_key AS current,
+            (SELECT count(*) FROM entities c WHERE c.parent_key=t.key) AS target_children
+        FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        JOIN entities e ON e.key=f.subject_key JOIN source_entity_bindings b ON b.entity_key=e.key
+        LEFT JOIN source_entity_bindings tb ON tb.source_subject_id::text=f.value->>'targetSourceSubjectId'
+        LEFT JOIN entities t ON t.key=tb.entity_key
+        WHERE f.version_id=%s AND f.field='subject_relation' AND f.value->>'relation'='parent'
+        AND f.subject_kind IN ('problem','route') AND NOT f.superseded AND NOT f.removed
+        AND f.subject_key IN (SELECT g.subject_key FROM facts g WHERE g.version_id=%s AND g.field='subject_relation'
+            AND g.value->>'relation'='parent' AND NOT g.superseded AND NOT g.removed
+            GROUP BY g.subject_key HAVING count(DISTINCT g.value->>'targetSourceSubjectId')>1)
+        ORDER BY f.subject_key,f.id""", (version['id'], version['id'])).fetchall()
+    climbs = {}
+    for row in rows:
+        climbs.setdefault(row['subject_key'], []).append(row)
+    changed, moved = [], []
+    for climb, claims in climbs.items():
+        if any(claim['target_kind'] != 'boulder' for claim in claims):
+            continue
+        if db.execute("""SELECT 1 FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.subject_key=%s AND f.field='subject_relation'
+                AND coalesce(d.note,'') NOT LIKE 'Automatic:%%' LIMIT 1""", (climb,)).fetchone():
+            continue
+        lines = db.execute("""SELECT value->>'label' AS label,value->>'imageSha256' AS image FROM facts
+            WHERE subject_key=%s AND field='topo_line' AND NOT superseded AND NOT removed""", (climb,)).fetchall()
+        images = sorted({line['image'] for line in lines if line['image']})
+        photo_parents = {}
+        if images:
+            for other in db.execute("""SELECT p.name,count(DISTINCT o.key) AS n FROM facts l JOIN entities o ON o.key=l.subject_key
+                    JOIN entities p ON p.key=o.parent_key AND p.kind='boulder'
+                    WHERE l.version_id=%s AND l.field='topo_line' AND NOT l.superseded AND NOT l.removed
+                    AND l.value->>'imageSha256'=ANY(%s) AND o.key<>%s GROUP BY p.name""", (version['id'], images, climb)).fetchall():
+                photo_parents[_plain(other['name'])] = photo_parents.get(_plain(other['name']), 0) + other['n']
+        winner = choose_parent(claims, [line['label'] for line in lines], photo_parents)
+        if not winner:
+            continue
+        same = len({_boulder_identity(claim) for claim in claims}) == 1
+        for claim in claims:
+            if claim['target_key'] != winner:
+                changed.append(_withdraw_fact(db, claim, claim['climb_subject'], SAME_BOULDER_REASON if same else ONE_PARENT_REASON))
+        moved.append(climb)
+    if moved:
+        from .interpretation_publish import refresh_parent_projections
+        refresh_parent_projections(db, version['id'], moved)
+    if changed:
+        from .label_nature import _deliver_changes
+        _deliver_changes(db, version, changed)
+    return changed
+
+
 def repair(db, version):
     places_holding_boulders(db, version)
     withdrawn_names_hold_nothing(db, version)
@@ -353,6 +479,7 @@ def repair(db, version):
     merge_lettered_duplicates(db, version)
     cross_part_references(db, version)
     boulders_of_the_named_sector(db, version)
+    one_parent_each(db, version)
     rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,o.origin_key
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
         JOIN source_observation_identities o ON o.id=r.observation_id

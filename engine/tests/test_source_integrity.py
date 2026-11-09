@@ -77,3 +77,36 @@ class RetiredGuesses(unittest.TestCase):
              patch.object(place_positions, '_store', side_effect=lambda db, version, key, *rest: stored.append(key) or key):
             linked_maps.apply(Db(), {'id': 'version', 'source_id': 'source'})
         self.assertEqual(stored, ['sector'])
+
+
+class OneParentEach(unittest.TestCase):
+    def claim(self, key, name, label='', children=0, current=False):
+        return {'target_key': key, 'target_name': name, 'target_label': label, 'target_children': children, 'current': current}
+
+    def test_the_same_boulder_read_twice_keeps_the_one_the_engine_uses(self):
+        claims = [self.claim('f1', 'Boulder F', 'F'), self.claim('f2', 'Boulder F', 'F', children=2, current=True)]
+        self.assertEqual(source_integrity.choose_parent(claims), 'f2')
+        claims = [self.claim('f1', 'Boulder F'), self.claim('f2', 'Boulder  f', children=3)]
+        self.assertEqual(source_integrity.choose_parent(claims), 'f2', 'else the copy holding the climbs')
+        self.assertIsNone(source_integrity.choose_parent([self.claim('f1', 'Boulder F'), self.claim('f2', 'Boulder F')]))
+
+    def test_the_topo_label_names_the_boulder_wherever_the_photo_shows_it(self):
+        claims = [self.claim('j', 'Boulder J', 'J'), self.claim('piano', 'Piano')]
+        # Matador: "J2" printed on the Boulder I photograph is problem 2 of boulder J.
+        self.assertEqual(source_integrity.choose_parent(claims, ['J2'], {'piano': 5}), 'j')
+        self.assertEqual(source_integrity.choose_parent([self.claim('j', 'Boulder J'), self.claim('piano', 'Piano')], ['J 2']), 'j')
+
+    def test_otherwise_the_boulder_of_the_other_climbs_on_the_same_photo(self):
+        claims = [self.claim('a', 'Boulder A'), self.claim('piano', 'Piano')]
+        self.assertEqual(source_integrity.choose_parent(claims, ['5'], {'piano': 3, 'bouldera': 1}), 'piano')
+        self.assertIsNone(source_integrity.choose_parent(claims, ['5'], {'piano': 2, 'bouldera': 2}), 'a tie says nothing')
+        self.assertIsNone(source_integrity.choose_parent(claims, [], {}), 'no topo, no decision')
+        self.assertIsNone(source_integrity.choose_parent(claims, ['K3'], {}), 'a label naming neither boulder decides nothing')
+
+    def test_one_letter_is_one_boulder_whatever_a_reading_called_it(self):
+        claims = [self.claim('j', 'Boulder J', 'J', children=4, current=True), self.claim('piano', 'Piano', 'J')]
+        self.assertEqual(source_integrity.choose_parent(claims, ['1'], {'piano': 9}), 'j')
+
+    def test_placeholder_names_are_not_one_boulder(self):
+        claims = [self.claim('u1', 'Unnamed boulder', children=3, current=True), self.claim('u2', 'Unnamed boulder')]
+        self.assertIsNone(source_integrity.choose_parent(claims))
