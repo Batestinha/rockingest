@@ -177,3 +177,14 @@ class MapPageHomes(unittest.TestCase):
             self.assertEqual(bool(found), ok, evidence)
             if not ok:
                 self.assertEqual(rejected[0]['reason'], 'label_not_cited')
+
+
+class ZoomAgreement(unittest.TestCase):
+    """A map-page answer is applied only when the page reading and the zoomed reading name the same boulder."""
+
+    def test_the_crop_covers_the_boulders_and_maps_boxes_into_it(self):
+        context = {'boulders': {'B1': {'region': [.6, .5, .05, .05]}, 'B2': {'region': [.8, .7, .05, .05]}}}
+        crop = problem_homes.zoom_crop(context)
+        self.assertEqual(crop, [0.56, 0.46, 0.33, 0.33])
+        x, y, w, h = problem_homes.in_crop([.6, .5, .05, .05], crop)
+        self.assertAlmostEqual(x, .04 / .33, places=3); self.assertAlmostEqual(w, .05 / .33, places=3)

@@ -121,6 +121,42 @@ def context_for(db, version_id, page_id, problems):
 MAP_UNIT_VERSION = 'problem-homes-map-v1'
 # Map-page readings are recorded but not applied until their answers are reviewed (dry evaluation, 2026-11-10).
 MAP_HOMES_APPLY = False
+# A second, independent reading of each map page from different input: a zoomed crop around the sector's boulders.
+# A map-page answer is applied only when both readings name the same boulder (sidecar-1e's gate, 2026-11-10).
+MAP_ZOOM_UNIT_VERSION = 'problem-homes-mapzoom-v1'
+ZOOM_MARGIN = 0.04
+ZOOM_LONG_SIDE = 2400
+
+
+def zoom_crop(context):
+    """[x, y, w, h] around the boulders a map reading asks about, in page fractions."""
+    boxes = [b['region'] for b in context['boulders'].values() if b.get('region')]
+    if not boxes:
+        return None
+    x0, y0 = max(0.0, min(b[0] for b in boxes) - ZOOM_MARGIN), max(0.0, min(b[1] for b in boxes) - ZOOM_MARGIN)
+    x1, y1 = min(1.0, max(b[0] + b[2] for b in boxes) + ZOOM_MARGIN), min(1.0, max(b[1] + b[3] for b in boxes) + ZOOM_MARGIN)
+    return [round(x0, 4), round(y0, 4), round(x1 - x0, 4), round(y1 - y0, 4)]
+
+
+def in_crop(box, crop):
+    """A page-fraction box as fractions of the crop."""
+    x, y, w, h = crop
+    return [round((box[0] - x) / w, 4), round((box[1] - y) / h, 4), round(box[2] / w, 4), round(box[3] / h, 4)]
+
+
+def _zoomed_blob(image_blob, crop):
+    import io
+    from PIL import Image
+    from . import blobs
+    with Image.open(blobs.path(image_blob)) as page:
+        x, y, w, h = crop
+        part = page.convert('RGB').crop((round(x * page.width), round(y * page.height), round((x + w) * page.width), round((y + h) * page.height)))
+        scale = ZOOM_LONG_SIDE / max(part.size)
+        if scale > 1:
+            part = part.resize((round(part.width * scale), round(part.height * scale)), Image.LANCZOS)
+        buffer = io.BytesIO()
+        part.save(buffer, 'PNG')
+    return blobs.put(buffer.getvalue())
 MAP_MINIMUM_MARKERS = 2
 
 
@@ -190,9 +226,13 @@ def due(db, version_id):
                 continue
             shown = {'problems': sorted(v['key'] for v in context['problems'].values()), 'boulders': sorted(v['key'] for v in context['boulders'].values())}
             key = f"{MAP_UNIT_VERSION}:{page['page_id']}:{hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()[:16]}"
-            if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, key)).fetchone():
-                continue
-            wanted.append({'key': key, 'input': {'stage': STAGE, 'pageId': str(page['page_id']), 'context': context}})
+            if not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, key)).fetchone():
+                wanted.append({'key': key, 'input': {'stage': STAGE, 'pageId': str(page['page_id']), 'context': context}})
+            crop = zoom_crop(context)
+            zoom_key = key.replace(MAP_UNIT_VERSION, MAP_ZOOM_UNIT_VERSION, 1)
+            if crop and not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, zoom_key)).fetchone():
+                wanted.append({'key': zoom_key, 'input': {'stage': STAGE, 'pageId': str(page['page_id']),
+                                                         'context': {**context, 'zoom': True, 'crop': crop}}})
     return wanted
 
 
@@ -231,9 +271,18 @@ def perform(unit, settings):
     with connect() as db:
         page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
     context = unit['input']['context']
-    refs = {ref: item['region'] for group in ('problems', 'boulders') for ref, item in context[group].items() if 'region' in item}
-    images = [labelled(page['image_blob'], refs, UNIT_VERSION)] if page and page['image_blob'] else None
-    prompt = (MAP_PROMPT if context.get('mode') == 'map' else PROMPT) + json.dumps(_shown(unit['input']['context']), ensure_ascii=False)
+    shown = context
+    if context.get('zoom') and page and page['image_blob']:
+        # The zoomed reading sees only the sector's part of the map, larger; its boxes are given in the crop's fractions.
+        crop = context['crop']
+        shown = {**context, 'boulders': {ref: ({**item, 'region': in_crop(item['region'], crop)} if item.get('region') else item)
+                                         for ref, item in context['boulders'].items()}}
+        refs = {ref: item['region'] for ref, item in shown['boulders'].items() if 'region' in item}
+        images = [labelled(_zoomed_blob(page['image_blob'], crop), refs, MAP_ZOOM_UNIT_VERSION)]
+    else:
+        refs = {ref: item['region'] for group in ('problems', 'boulders') for ref, item in context[group].items() if 'region' in item}
+        images = [labelled(page['image_blob'], refs, UNIT_VERSION)] if page and page['image_blob'] else None
+    prompt = (MAP_PROMPT if context.get('mode') == 'map' else PROMPT) + json.dumps(_shown(shown), ensure_ascii=False)
     result = provider.invoke('topo_extraction', prompt, SCHEMA, str(unit['id']), unit['attempt'], settings, image_blobs=images, quality_first=True)
     jsonschema.validate(result['output'], SCHEMA)
     return {'reading': result['output'], 'provider': result['provider']}
@@ -322,11 +371,16 @@ def apply(db, version):
     keep, source = set(), str(version['source_id'])
     units = [unit for unit in units if unit['input']['context'].get('mode') != 'map' or MAP_HOMES_APPLY]
     # Two readings that put one problem on different boulders place it on neither, and the conflict is audited.
-    placements = {}
+    placements, map_answers = {}, {}
     for unit in units:
-        for problem_key, (boulder_key, _) in checked_homes(unit['input']['context'], unit['receipt']['reading'])[0].items():
+        context = unit['input']['context']
+        for problem_key, (boulder_key, _) in checked_homes(context, unit['receipt']['reading'])[0].items():
             placements.setdefault(problem_key, set()).add(boulder_key)
+            if context.get('mode') == 'map':
+                map_answers.setdefault((unit['input']['pageId'], problem_key), {})['zoom' if context.get('zoom') else 'page'] = boulder_key
     conflicts = {key for key, boulders in placements.items() if len(boulders) > 1}
+    # A map-page answer stands only when the page reading and the zoomed reading both name the same boulder.
+    conflicts |= {problem for (_, problem), seen in map_answers.items() if len(seen) < 2 or len(set(seen.values())) > 1}
     for key in sorted(conflicts):
         if not db.execute("SELECT 1 FROM audit WHERE action=%s AND resource_id=%s AND details->>'reason'='conflict'", (REJECTED, key)).fetchone():
             db.execute('INSERT INTO audit(actor_id,action,resource_id,details) VALUES(NULL,%s,%s,%s)',
