@@ -14,8 +14,11 @@ NOTES = (
     (r'sit|sentad[oa]', 'SIT_START', 'sit start', False),
     (r'trav\.?|travessia|traverse', 'TRAVERSE', 'traverse', False),
     (r'trav\.', 'TRAVERSE', 'traverse', True),
-    (r'desc\.', None, 'descent', True),
-    (r'desc\.?|descida', None, 'descent', False),
+    # "Desc." is "desconhecido" (unknown): Portuguese tables print it in empty name and grade cells ("5 Desc. Desc.",
+    # Penoita p25), so it is a placeholder, not a characteristic (sidecar-da, 2026-11-10). "descida" is a descent.
+    (r'desc\.', None, 'unknown (desconhecido)', True),
+    (r'desc\.?', None, 'unknown (desconhecido)', False),
+    (r'descida', None, 'descent', False),
 )
 _BARE = '|'.join(f'(?:{pattern})' for pattern, _, _, bare in NOTES if bare)
 _ANY = '|'.join(f'(?:{pattern})' for pattern, _, _, _ in NOTES)
