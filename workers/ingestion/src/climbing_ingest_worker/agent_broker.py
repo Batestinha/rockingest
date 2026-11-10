@@ -235,7 +235,7 @@ def _refresh_model_catalog(connection_id: str) -> dict[str,Any]:
         try:identity=subscription_identity(row)
         except Exception:identity={'email':None,'source':'provider','plan':None}
     try:
-        from .agent_catalog import catalog_entries,openai_subscription_catalog
+        from .agent_catalog import catalog_entries,openai_agent_catalog,openai_subscription_catalog
         if row['access_type']=='subscription':
             if row['provider']=='openai':
                 if not CLIENT_LOCK.acquire(timeout=1):raise AgentError('agent_catalog_busy')
@@ -265,6 +265,7 @@ def _refresh_model_catalog(connection_id: str) -> dict[str,Any]:
                 if not isinstance(token,str) or len(token)>2048 or token in seen or time.monotonic()>=deadline:raise AgentError('agent_catalog_invalid')
                 seen.add(token);parameter='pageToken' if row['provider']=='google' else 'page_token' if row['provider']=='cohere' else 'after_id'
                 url=base+'?'+urllib.parse.urlencode({parameter:token})
+            if row['provider']=='openai':items=openai_agent_catalog(items)
             entries=catalog_entries(items,google=row['provider']=='google')
         models=[item['model'] for item in entries]
         if not models:raise AgentError('agent_catalog_empty')

@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {responsivenessCheck,responseState,RESPONSE_PATIENCE_SECONDS,availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities,loginInProgress,loginProgressMessage,addAccount} from './processingSettingsState.js';
+import {agentModel,responsivenessCheck,responseState,RESPONSE_PATIENCE_SECONDS,availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities,loginInProgress,loginProgressMessage,addAccount} from './processingSettingsState.js';
 
 import {defaultRouting} from '@topomare/rockingest-core';
 const assignment={provider:'openai' as const,model:'retained-model',accessType:'subscription' as const,endpoint:null,reasoningSettings:{},
@@ -25,7 +25,7 @@ describe('processing settings state',()=>{
     expect(choices.map(item=>[item.model,item.displayName,item.listed])).toEqual([['gpt-6.1-sol','GPT-6.1 Sol',true],['retained-model','retained-model',false]]);
   });
   it('keeps API and subscription variants distinct',()=>{
-    const account=connection(['shared']);const choices=availableModels([account,{...account,accessType:'api'}]);
+    const account=connection(['gpt-shared']);const choices=availableModels([account,{...account,accessType:'api'}]);
     expect(choices).toHaveLength(2);expect(new Set(choices.map(item=>item.key)).size).toBe(2);
   });
   it('removes disconnected preferences from every draft configuration',()=>{
@@ -73,6 +73,21 @@ describe('account responsiveness check',()=>{
       .toEqual({model:'new',reasoningSettings:{effort:'high'}});
     expect(responsivenessCheck(capabilities({modelCatalog:{models:['listed']}}))).toEqual({model:'listed',reasoningSettings:{}});
     expect(responsivenessCheck(capabilities({}))).toBeUndefined();
+  });
+  it('never tests an OpenAI API account with a moderation, embedding or other non-text model',()=>{
+    const openai=(models:string[])=>({provider:'openai',accessType:'api',capabilities:{modelCatalog:{models}}}) as never;
+    expect(responsivenessCheck(openai(['omni-moderation-2024-09-26','text-embedding-3-large','gpt-image-2','gpt-6.1-sol','gpt-5.5'])))
+      .toEqual({model:'gpt-6.1-sol',reasoningSettings:{}});
+    expect(responsivenessCheck(openai(['omni-moderation-latest','whisper-1','tts-1']))).toBeUndefined();
+    // Other providers and subscriptions keep their listing as it is.
+    expect(responsivenessCheck({provider:'openai',accessType:'subscription',capabilities:{modelCatalog:{models:['codex-thing']}}} as never))
+      .toEqual({model:'codex-thing',reasoningSettings:{}});
+  });
+  it('the routing picker offers no OpenAI API non-text models',()=>{
+    const connection={enabled:true,authenticationState:'connected',provider:'openai',accessType:'api',endpoint:null,
+      capabilities:{modelCatalog:{models:['gpt-5.5','omni-moderation-latest','gpt-realtime-2','text-embedding-3-small','gpt-live-1','chat-latest']}}} as never;
+    expect(availableModels([connection]).map(item=>item.model)).toEqual(['chat-latest','gpt-5.5']);
+    expect(agentModel({provider:'anthropic',accessType:'api'} as never,'omni-moderation-latest')).toBe(true);
   });
   it('reports a response, a failure, and an account that never answers',()=>{
     expect(responseState('m',{state:'succeeded',errorCode:null},3.4)).toEqual({state:'responded',model:'m',seconds:3});
