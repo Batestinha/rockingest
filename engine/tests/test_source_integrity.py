@@ -138,3 +138,42 @@ class NamedMapDots(unittest.TestCase):
             self.assertTrue(source_integrity.PLACEHOLDER_NAME.match(name), name)
         for name in ['Izigo', 'Baixa Tensão', 'Problemático', 'Lastra Mobil']:
             self.assertFalse(source_integrity.PLACEHOLDER_NAME.match(name), name)
+
+
+def _climb(key, sector, label, *, on_boulder=None, pages=('p25',), decided=False, name=None, kind='problem'):
+    return {'key': key, 'kind': kind, 'name': name or key, 'source_label': label, 'decided': decided, 'pages': list(pages),
+            'parent_key': on_boulder or sector, 'parent_kind': 'boulder' if on_boulder else 'sector', 'grandparent_key': sector if on_boulder else 'area'}
+
+
+class TableMapTwins(unittest.TestCase):
+    """Bosque Encantado, 2026-11-10: the problem table (p25) and the sketch map (p24) each made the same 44 climbs."""
+    def test_a_table_climb_and_the_placed_climb_with_its_label_are_one(self):
+        pairs = source_integrity.table_twin_pairs([
+            _climb('t12', 'bosque', '12', name='Rojões à Penoita'),
+            _climb('m12', 'bosque', '12 ', on_boulder='b7', pages=['p24'], name='Rojões a Penoita')])
+        self.assertEqual([(p['table'], p['placed'], p['boulder']) for p in pairs], [('t12', 'm12', 'b7')])
+
+    def test_labels_printed_twice_in_a_sector_match_nothing(self):
+        # Parque de Merendas prints 1-9 twice on one page: neither copy can be told apart.
+        self.assertEqual(source_integrity.table_twin_pairs([
+            _climb('t1', 'parque', '1'), _climb('t1b', 'parque', '1'), _climb('m1', 'parque', '1', on_boulder='b1', pages=['p6'])]), [])
+        self.assertEqual(source_integrity.table_twin_pairs([
+            _climb('t1', 'parque', '1'), _climb('m1', 'parque', '1', on_boulder='b1', pages=['p6']),
+            _climb('m1b', 'parque', '1', on_boulder='b2', pages=['p6'])]), [])
+
+    def test_only_within_one_sector_from_different_pages_and_never_over_a_decision(self):
+        self.assertEqual(source_integrity.table_twin_pairs([
+            _climb('t3', 'bosque', '3'), _climb('m3', 'other', '3', on_boulder='b3', pages=['p24'])]), [])
+        self.assertEqual(source_integrity.table_twin_pairs([
+            _climb('t3', 'bosque', '3', pages=['p24']), _climb('m3', 'bosque', '3', on_boulder='b3', pages=['p24'])]), [])
+        self.assertEqual(source_integrity.table_twin_pairs([
+            _climb('t3', 'bosque', '3', decided=True), _climb('m3', 'bosque', '3', on_boulder='b3', pages=['p24'])]), [])
+        self.assertEqual(source_integrity.table_twin_pairs([
+            _climb('t3', 'bosque', '3'), _climb('m3', 'bosque', '3', on_boulder='b3', pages=['p24'])], {'t3'}), [])
+        self.assertEqual(source_integrity.table_twin_pairs([
+            _climb('t3', 'bosque', '3', kind='route'), _climb('m3', 'bosque', '3', on_boulder='b3', pages=['p24'])]), [])
+
+    def test_a_placeholder_name_never_replaces_a_printed_one(self):
+        self.assertTrue(source_integrity.placeholder_name('Problem 11'))
+        self.assertTrue(source_integrity.placeholder_name({'value': 'Unnamed boulder'}))
+        self.assertFalse(source_integrity.placeholder_name('Abre as portas meu amor'))
