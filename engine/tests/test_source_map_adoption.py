@@ -468,6 +468,47 @@ class SourceMapAdoptionTests(unittest.TestCase):
             adoption.deliver(plan, digest(plan), self.proof(), send=send)
         send.assert_not_called()
 
+    def test_successor_review_checks_every_adoption_for_the_same_subject(self):
+        first, _ = self.adopt()
+        adoption.deliver(first, digest(first), self.proof(), send=Mock(return_value={'sequence': 22, 'replayed': False}))
+        with connect() as db:
+            current = adoption._current_set(db, self.version, self.key)
+            old = next(item for item in current['payload']['maps'] if item['page'] == 5)
+            chosen = source_maps.select(source_maps._markers(db, self.version), {self.key: 'sector'})
+            candidate = next(item for item in chosen[self.key] if item['page'] == 5)
+            context = spreads.contexts(db, self.version, chosen)[
+                (str(candidate['page_id']), tuple(candidate['crop']))]['input']
+            job = copy.deepcopy(self.job); job['id'] = uid()
+            job['input'].update(targetPageId=str(candidate['page_id']), targetCrop=candidate['crop'], mapId=old['mapId'])
+            job['scope']['pages'] = [{key: page[value] for key, value in (
+                ('id', 'id'), ('number', 'number'), ('sha256', 'sha256'), ('imageBlob', 'image_blob'),
+                ('width', 'width'), ('height', 'height'))} for page in context['pages']]
+            reading = {**self.reading, 'classification': 'WHOLE', 'targetPrintedPage': 29,
+                'facingPage': None, 'facingPrintedPage': None, 'facingMapBox': None,
+                'continuesDrawing': False, 'gutterContact': False, 'facingHasMapContent': False}
+            batch, manifest = uid(), {'jobs': [job]}
+            audit(db, None, 'source.evidence_review.prepared', batch,
+                  {'manifestBlob': blobs.put(canonical(manifest)), 'manifestSha256': digest(manifest)})
+            audit(db, None, 'source.evidence_review.completed', job['id'], {**self.completed,
+                'batchId': batch, 'jobSha256': digest(job), 'outputBlob': blobs.put(canonical(reading)),
+                'assessment': spreads.decision(context, reading)})
+        request = {**self.request, 'adoptionId': uid(), 'evidenceJobId': job['id'], 'coveredMapIds': [old['mapId']]}
+        second, _ = self.adopt(self.preview(request=request))
+        with connect() as db:
+            reviewed = adoption.preview_delivery(db, first, digest(first), self.proof())
+        self.assertEqual({item['adoptionId'] for item in reviewed['lineage']},
+                         {first['request']['adoptionId'], second['request']['adoptionId']})
+        # Anchoring to the first receipt cannot hide corruption of the second figure.
+        for mutate in (lambda p: p['maps'].pop(-1),
+                       lambda p: p['maps'][-1].update(crop=[0, 0, 1, 1])):
+            identifier, _ = self.successor(mutate)
+            try:
+                with connect() as db:
+                    with self.assertRaisesRegex(RuntimeError, 'map_adoption_adopted_figure_changed'):
+                        adoption.preview_delivery(db, first, digest(first), self.proof())
+            finally:
+                with connect() as db: db.execute('DELETE FROM source_maps WHERE id=%s', (identifier,))
+
     def test_marker_context_change_holds_existing_artifacts_in_future_planner(self):
         self.adopt()
         before = self.snapshots(media=True)['source_maps']
