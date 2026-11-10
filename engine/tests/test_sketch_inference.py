@@ -311,8 +311,7 @@ class OnePositionPerSubject(unittest.TestCase):
 
     def test_a_mark_the_sketch_cannot_vouch_for_is_not_stored(self):
         # A sketch hanging on nothing closer than a town says nothing about where a boulder is: no point is delivered
-        # for it. Nor for one hanging on a village: a pin more than PLACEABLE_METRES off reads as a position
-        # (user 2026-11-10, Boulder S at ±3 km), so only the sector gets its whereabouts.
+        # for it. One hanging on a village is still drawn there, as a sketch position as wide as the doubt.
         town = {'uncertainty': positions.WHEREABOUTS_METRES + 1, 'method': 'test', 'level': 'rough'}
         village = {'uncertainty': positions.PLACEABLE_METRES + 1, 'method': 'test', 'level': 'rough'}
         fine = {'uncertainty': positions.PLACEABLE_METRES, 'method': 'test'}
@@ -330,7 +329,7 @@ class OnePositionPerSubject(unittest.TestCase):
              patch.object(positions, '_sector_of', return_value=None), \
              patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value['normalized']['geometry']['coordinates'], value['positionalUncertainty']['horizontalMetres']))):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
-        self.assertEqual(sorted(stored), [('near', [3.0, 4.0], positions.PLACEABLE_METRES)])
+        self.assertEqual(sorted(stored), [('near', [3.0, 4.0], positions.PLACEABLE_METRES), ('rough', [5.0, 6.0], positions.PLACEABLE_METRES + 1)])
 
     def test_a_sector_the_sketch_cannot_place_gets_its_whereabouts_instead(self):
         # Anchored on a village: too rough for a boulder point, but it says which place the sector is in.
@@ -349,21 +348,24 @@ class OnePositionPerSubject(unittest.TestCase):
              patch.object(positions, '_sector_of', return_value='the-sector'), patch.object(positions, '_placed_descendant', return_value=False), \
              patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value))):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
-        # The boulders get no point, and the sector gets its whereabouts: the anchor, and how far off it may be.
-        self.assertEqual([key for key, _ in stored], ['the-sector'])
+        # The boulders are drawn in their arrangement around the anchor, as sketch positions as wide as the doubt,
+        # and the sector gets its whereabouts: the anchor, and how far off it may be.
+        self.assertEqual([key for key, _ in stored], ['rock-1', 'rock-2', 'the-sector'])
+        self.assertEqual([(v['normalized']['geometry']['coordinates'], v['positionalUncertainty']['horizontalMetres']) for k, v in stored if k != 'the-sector'],
+                         [([-8.004, 40.003], 1800.0), ([-7.996, 40.001], 1800.0)])
         value = dict(stored)['the-sector']
         self.assertEqual(value['role'], 'area_reference')
         self.assertIn(positions.WHEREABOUTS, value['normalization']['warnings'])
         self.assertEqual(value['normalized']['geometry']['coordinates'], [-8.0, 40.0])  # the sketch's anchor, not a boulder
         self.assertEqual(value['positionalUncertainty']['horizontalMetres'], 1800.0)
-        # Once a boulder of the sector is placed properly, no whereabouts are made, and the rough ones still get no point.
+        # Once a boulder of the sector is placed properly, no whereabouts are made; the arrangement is still drawn.
         stored.clear()
         with patch.object(positions, 'located_sectors', return_value=[]), patch.object(positions, 'located_markers', return_value=marks), \
              patch.object(positions, '_approved', return_value=True), patch.object(positions, 'open_placement_work', return_value=True), \
              patch.object(positions, '_sector_of', return_value='the-sector'), patch.object(positions, '_placed_descendant', return_value=True), \
              patch.object(positions, '_store', side_effect=lambda db, version, key, value, *rest: stored.append((key, value))):
             positions.derive(Db(), {'id': 'v', 'source_id': 's'})
-        self.assertEqual([key for key, _ in stored], [])
+        self.assertEqual([key for key, _ in stored], ['rock-1', 'rock-2'])
         stored.clear()
         # And an anchor rougher than the whereabouts bound says nothing worth drawing.
         town = {**rough, 'uncertainty': 24819.0}
@@ -508,21 +510,3 @@ class FilledPositionsStayPut(unittest.TestCase):
 
     def test_an_unknown_position_is_not_filled_in(self):
         self.assertEqual(self.fill((-8.5, 40.0), None), [])
-
-
-class TooRoughToPin(unittest.TestCase):
-    """A position stated before the rule changed is withdrawn as unplaced, with the way to place it (2026-11-10)."""
-
-    def test_a_point_rougher_than_placeable_is_withdrawn_and_a_whereabouts_hint_is_kept(self):
-        class Db:
-            def execute(self, *a, **k):
-                class R:
-                    def fetchone(self): return None
-                return R()
-        rough = {'positionalUncertainty': {'horizontalMetres': 3001.8}, 'normalization': {'warnings': ['approximate_position_from_sketch']}}
-        self.assertEqual(positions.withdrawal_note(Db(), 'boulder-s', 'boulder', rough), positions.TOO_ROUGH)
-        self.assertIn('placed in Rockdev with a stated precision', positions.TOO_ROUGH)
-        fine = {'positionalUncertainty': {'horizontalMetres': positions.PLACEABLE_METRES}, 'normalization': {'warnings': []}}
-        self.assertIsNone(positions.withdrawal_note(Db(), 'b', 'boulder', fine))
-        hint = {'positionalUncertainty': {'horizontalMetres': 3001.8}, 'normalization': {'warnings': [positions.WHEREABOUTS]}}
-        self.assertIsNone(positions.withdrawal_note(Db(), 'sector', 'sector', hint))
