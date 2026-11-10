@@ -262,18 +262,35 @@ def build(db, version, planned):
     return made
 
 
+def lock_version(db, version_id):
+    """Shared with exact reviewed adoption; never locks unrelated source versions."""
+    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('source-maps:' + str(version_id),))
+
+
+def input_digest(db, version_id):
+    return db.execute("""SELECT CASE WHEN markers.sha IS NULL THEN NULL ELSE md5(concat_ws('/', markers.sha,
+            (SELECT string_agg(u.input_key||u.receipt::text,',' ORDER BY u.input_key) FROM units u
+             WHERE u.version_id=%s AND u.input->>'stage'='source_map_spread' AND u.receipt IS NOT NULL),
+            (SELECT string_agg(a.details->>'planSha256',',' ORDER BY a.id) FROM audit a
+             WHERE a.resource_id=%s AND a.action='source.map_spread_adopted'))) END AS sha
+             FROM (SELECT string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id) AS sha
+             FROM facts m JOIN entities e ON e.key=m.subject_key WHERE m.version_id=%s AND m.field='map_position' AND NOT m.superseded AND NOT m.removed) markers""",
+                      (version_id, version_id, version_id)).fetchone()['sha']
+
+
 def maintain(db):
     """Plan one finished version per pass whose map readings changed since its last plan."""
     for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
             WHERE v.current AND s.retired_at IS NULL AND s.kind='file' ORDER BY v.id""").fetchall():
-        inputs = db.execute("""SELECT CASE WHEN markers.sha IS NULL THEN NULL ELSE md5(concat_ws('/', markers.sha,
-            (SELECT string_agg(u.input_key||u.receipt::text,',' ORDER BY u.input_key) FROM units u
-             WHERE u.version_id=%s AND u.input->>'stage'='source_map_spread' AND u.receipt IS NOT NULL))) END AS sha
-             FROM (SELECT string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id) AS sha
-             FROM facts m JOIN entities e ON e.key=m.subject_key WHERE m.version_id=%s AND m.field='map_position' AND NOT m.superseded AND NOT m.removed) markers""",
-                            (version['id'], version['id'])).fetchone()['sha']
+        inputs = input_digest(db, version['id'])
         if not inputs:
             continue
+        seen = db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s', (version['id'],)).fetchone()
+        if seen and seen['inputs_sha'] == inputs:
+            continue
+        lock_version(db, version['id'])
+        # A reviewed adoption may have finished while this pass waited for its lock.
+        inputs = input_digest(db, version['id'])
         seen = db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s', (version['id'],)).fetchone()
         if seen and seen['inputs_sha'] == inputs:
             continue
@@ -293,37 +310,62 @@ def maintain(db):
     return None
 
 
+class SourceMapRejected(RuntimeError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f'rockdb_{status}')
+
+
+def send_set(row, send=None, *, before_send=None):
+    """The existing source-map contract for one exact row, outside a DB transaction."""
+    body = dict(row['payload'], maps=[])
+    for meta, image in zip(row['payload']['maps'], row['images'], strict=True):
+        item = {**meta, 'full': {**meta['full'], 'imageBase64': base64.b64encode(blobs.read(image['full'])).decode()}}
+        if meta['cropped']:
+            item['cropped'] = {**meta['cropped'], 'imageBase64': base64.b64encode(blobs.read(image['cropped'])).decode()}
+        body['maps'].append(item)
+    if before_send:
+        before_send()
+    if send:
+        return send(body)
+    origin, token_file = os.environ.get('ROCKDB_APPROVED_DELIVERY_ORIGIN'), os.environ.get('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')
+    if not (DELIVERY_ENABLED and origin and token_file):
+        raise RuntimeError('source_map_delivery_disabled')
+    with open(token_file) as handle:
+        token = handle.read().strip()
+    response = httpx.post(origin + '/v2/catalog/source-maps', headers={'authorization': 'Bearer ' + token}, json=body,
+                          timeout=120, follow_redirects=False)
+    if response.status_code in (400, 409, 413):
+        raise SourceMapRejected(response.status_code)
+    response.raise_for_status()
+    return response.json()
+
+
 def deliver_pending(send=None):
-    """Send each place's newest waiting set, oldest first, with no transaction held over the network."""
+    """Send ordinary waiting sets, with no transaction held over the network.
+
+    Adoption lineage stays held even when ordinary maintenance creates a later
+    revision. source_map_adoption.preview_delivery reviews that exact successor
+    before its scoped sender can deliver it with a fresh external owner proof.
+    """
     origin, token_file = os.environ.get('ROCKDB_APPROVED_DELIVERY_ORIGIN'), os.environ.get('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')
     if send is None and not (DELIVERY_ENABLED and origin and token_file):
         return 0
     with connect() as db:
         rows = db.execute("""SELECT s.* FROM source_maps s WHERE s.state='pending' AND (s.retry_at IS NULL OR s.retry_at<=now())
             AND NOT EXISTS(SELECT 1 FROM source_maps n WHERE n.version_id=s.version_id AND n.subject_key=s.subject_key AND n.revision>s.revision)
+            AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=s.version_id AND a.action='source.map_spread_adopted'
+                AND a.details#>>'{binding,subjectKey}'=s.subject_key)
             ORDER BY s.created_at LIMIT %s""", (BATCH,)).fetchall()
     sent = 0
     for row in rows:
-        body = dict(row['payload'], maps=[])
-        for meta, image in zip(row['payload']['maps'], row['images'], strict=True):
-            item = {**meta, 'full': {**meta['full'], 'imageBase64': base64.b64encode(blobs.path(image['full']).read_bytes()).decode()}}
-            if meta['cropped']:
-                item['cropped'] = {**meta['cropped'], 'imageBase64': base64.b64encode(blobs.path(image['cropped']).read_bytes()).decode()}
-            body['maps'].append(item)
         try:
-            if send:
-                send(body)
-            else:
-                with open(token_file) as handle:
-                    token = handle.read().strip()
-                response = httpx.post(origin + '/v2/catalog/source-maps', headers={'authorization': 'Bearer ' + token}, json=body,
-                                      timeout=120, follow_redirects=False)
-                if response.status_code in (400, 409, 413):
-                    with connect() as db:
-                        db.execute("UPDATE source_maps SET state='failed',error_code=%s,attempts=attempts+1 WHERE id=%s",
-                                   (f'rockdb_{response.status_code}', row['id']))
-                    continue
-                response.raise_for_status()
+            send_set(row, send)
+        except SourceMapRejected as error:
+            with connect() as db:
+                db.execute("UPDATE source_maps SET state='failed',error_code=%s,attempts=attempts+1 WHERE id=%s",
+                           (f'rockdb_{error.status}', row['id']))
+            continue
         except Exception as error:
             with connect() as db:
                 db.execute("""UPDATE source_maps SET attempts=attempts+1,error_code=%s,
