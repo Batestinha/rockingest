@@ -117,6 +117,13 @@ def _set_binding(row):
             'payloadSha256': digest(row['payload']), 'imagesSha256': digest(row['images'])}
 
 
+def _owner_lineage(db, version_id, subject_key, owner):
+    rows = db.execute("""SELECT details->'owner' AS owner FROM audit WHERE resource_id=%s AND action=%s
+        AND details#>>'{binding,subjectKey}'=%s""", (version_id, ACTION, subject_key)).fetchall()
+    _require(all(row['owner']['id'] == owner['id'] and row['owner']['kind'] == owner['kind'] for row in rows),
+             'owner_binding_changed')
+
+
 def _contains(outer, inner):
     return bool(inner and outer[0] <= inner[0] + 1e-5 and outer[1] <= inner[1] + 1e-5 and
                 outer[0] + outer[2] + 1e-5 >= inner[0] + inner[2] and
@@ -135,6 +142,7 @@ def _prepare(db, request, proof):
     entity = bindings[0]
     owner = owner_binding(proof, source['id'], target['sourceSubjectId'])
     _require(owner['kind'] == source_maps.KINDS[entity['kind']], 'owner_kind_changed')
+    _owner_lineage(db, source['versionId'], entity['key'], owner)
     row = _current_set(db, source['versionId'], entity['key'])
     _require(row and row['state'] == 'delivered' and row['payload']['sourceSubjectId'] == target['sourceSubjectId'] and
              row['payload']['sourceId'] == source['id'] and row['payload']['sourceDocumentId'] == source['versionId'],
@@ -275,6 +283,7 @@ def _plan(plan, expected_sha256):
 def _live_context(db, plan):
     binding, source = plan['binding'], plan['binding']['source']
     _require(_source(db, source['id'], source['versionId']) == source, 'source_changed')
+    _owner_lineage(db, source['versionId'], binding['subjectKey'], plan['owner'])
     selected = source_maps.select(source_maps._markers(db, source['versionId']), {binding['subjectKey']: binding['subjectKind']})
     contexts = spreads.contexts(db, source['versionId'], selected)
     overrides = load_overrides(db, source['versionId'], selected, contexts, check_all=False)
@@ -322,6 +331,8 @@ def _successor_state(db, adopted, proof, expected_owner=None):
         receipt = event['details']
         constituent = json.loads(blobs.read(receipt['planBlob']))
         _require(digest(constituent) == receipt['planSha256'], 'adoption_receipt_changed')
+        _require(constituent['owner']['id'] == owner['id'] and constituent['owner']['kind'] == owner['kind'],
+                 'owner_binding_changed')
         _live_context(db, constituent)
         meta = constituent['imageMeta']['cropped'] or constituent['imageMeta']['full']
         figure_id = stable_id(source['versionId'], 'source-map',

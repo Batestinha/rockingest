@@ -493,6 +493,10 @@ class SourceMapAdoptionTests(unittest.TestCase):
                 'batchId': batch, 'jobSha256': digest(job), 'outputBlob': blobs.put(canonical(reading)),
                 'assessment': spreads.decision(context, reading)})
         request = {**self.request, 'adoptionId': uid(), 'evidenceJobId': job['id'], 'coveredMapIds': [old['mapId']]}
+        retargeted = self.proof(); retargeted['records'][0]['id'] = uid()
+        for alias in retargeted['aliases']: alias['recordId'] = retargeted['records'][0]['id']
+        with self.assertRaisesRegex(RuntimeError, 'map_adoption_owner_binding_changed'):
+            self.preview(request=request, proof=retargeted)
         second, _ = self.adopt(self.preview(request=request))
         with connect() as db:
             reviewed = adoption.preview_delivery(db, first, digest(first), self.proof())
