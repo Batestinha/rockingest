@@ -31,9 +31,9 @@ CONTAINERS = ('sector', 'area', 'region', 'place', 'crag', 'wall')
 GAP = 0.02
 KINDS = {'map_position': 'marker', 'topo_feature': 'topo'}
 # Evidence that only claims nearness is not a printed link; one naming a printed link is.
-NEAR_ONLY = re.compile(r'\b(near|nearest|closest|close to|next to|beside|adjacent|proximity|nearby)\b', re.I)
+NEAR_ONLY = re.compile(r'\b(near|nearest|closest|close to|next to|beside|adjacent|proximity|nearby)\b|\bwithin\b[^.,;]{0,30}\bof\b', re.I)
 # Only contact counts as a printed spatial link: printed/drawn ON, INSIDE or TOUCHING the boulder, not beside it.
-CONTACT = re.compile(r'\b(?:printed|written|drawn|marked|placed|sits?|lies?)\s+(?:on|onto|inside|within|over)\b|\btouch\w*\b|\binside\b|\bwithin\b'
+CONTACT = re.compile(r'\b(?:printed|written|drawn|marked|placed|sits?|lies?)\s+(?:on|onto|inside|over|within(?![^.,;]{0,30}\bof\b))\b|\btouch\w*\b|\binside\b|\bwithin\b(?![^.,;]{0,30}\bof\b)'
                      r'|\bon\s+(?:the|its|this)\s+(?:outline|marker|boulder|topo|photo)\b', re.I)
 
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['homes'], 'properties': {

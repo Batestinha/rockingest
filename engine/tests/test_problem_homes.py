@@ -101,6 +101,14 @@ class PrintedLinkTests(unittest.TestCase):
         contact = {'homes': [{'problem': 'P1', 'boulder': 'B1', 'evidence': '4 is printed on the outline of the boulder in B1'}]}
         self.assertEqual(problem_homes.homes(context, contact), {'climb-x': ('rock-1', '4 is printed on the outline of the boulder in B1')})
 
+    def test_within_a_distance_of_a_boulder_is_proximity_not_contact(self):
+        context = {'pageId': 'p', 'problems': {'P1': {'key': 'climb-x', 'name': 'Problem 4', 'label': '4', 'filedUnder': 'sector'}},
+                   'boulders': {'B1': {'key': 'rock-1', 'name': 'Unnamed boulder', 'label': None, 'region': [0.3, 0.3, 0.05, 0.03], 'kind': 'marker'}}}
+        near = {'homes': [{'problem': 'P1', 'boulder': 'B1', 'evidence': '4 is printed within 2 mm of the boulder in B1'}]}
+        self.assertEqual([r['reason'] for r in problem_homes.checked_homes(context, near)[1]], ['near_only'])
+        inside = {'homes': [{'problem': 'P1', 'boulder': 'B1', 'evidence': '4 is printed within the outline in B1'}]}
+        self.assertEqual(problem_homes.homes(context, inside), {'climb-x': ('rock-1', '4 is printed within the outline in B1')})
+
     def test_a_boulder_shown_twice_on_the_page_is_checked_against_every_box(self):
         context = {'pageId': 'p', 'problems': {'P1': {'key': 'climb-y', 'name': 'Problem 2', 'label': '2', 'filedUnder': 'sector', 'region': [0.70, 0.70, 0.02, 0.01], 'kind': 'text'}},
                    'boulders': {'B1': {'key': 'rock-1', 'name': 'Unnamed boulder', 'label': None, 'region': [0.10, 0.10, 0.05, 0.03], 'kind': 'marker',
