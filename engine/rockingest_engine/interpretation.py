@@ -89,6 +89,15 @@ Include that target image in the climb's definitionEvidence and evidence, even w
 comes from a detailed catalogue in read-only context; cite that catalogue as well for the supported name.
 The original photo's printed grade is a grade claim on that climb, bound to its own annotation. It is not
 an area climb_reference merely because the climb is already known from another source region.
+For the same climb and edition, its detailed entry takes precedence over an overview or a photo caption
+that prints another grade. A caption is not a detailed entry merely because it mentions the name.
+Inspect both originals and confirm the same line/start before applying that precedence. Keep the
+nonpreferred literal reading and its caption/overview origin as source_attribute or a finding, rather
+than a second competing main grade. If the detailed entry is read-only context, do not copy its grade
+into a new target claim; preserve the target caption and the reason it is not the main grade.
+An actual alternative grade stated for the same line remains an alternative, and a different edition
+or an unresolved identity/start difference remains explicit uncertainty. Do not select by page order,
+claim count, grade difficulty, or proximity to the name.
 A missing definitionEvidence declaration is a candidate binding defect, not proof that the source is an
 overview. Inspect the source and repair that declaration when appropriate. In retained drafts, correct
 any grade-to-reference conversion caused by that missing declaration; retain genuine summary references.
@@ -134,6 +143,15 @@ Never store a comma/semicolon list of grade readings as one unqualified grade on
 complete literal reading as source_attribute under its original grade heading while interpreting its
 meaning. Individual pitches, alternatives and starting-position conditions require their own source
 support; do not infer them from punctuation or select an arbitrary first or hardest grade.
+When the source explicitly prints a main grade followed by "CS <grade>" (or a separate CS grade column),
+CS identifies the sit-start variant. Read the main grade and the CS grade separately from the original
+page image; the variant belongs to the same physical boulder and is linked to the main climb. Retain
+the exact qualifier and its grade together in that grade claim's note, including the literal CS clause.
+Do not collapse both readings into one main grade, a grade range, or unqualified alternative grades.
+The application's variant projection uses these separately supported readings to create the linked
+"(sit start)" climb. A stand, crouch, low, or lower-slab start likewise needs its own printed qualifier
+and an independently readable grade. Never infer that extra grade from another start. OCR strings such
+as VO, VS, VI or VE cannot settle V-scale digits; inspect the image and retain uncertainty if unreadable.
 An entity's label is its printed local identifier alone, not a compound display title. For a table row
 "#: 2.1 | Name: Example | Grade: 6A", use label "2.1" and name "Example". Do not concatenate
 the number with the name or table headings. Keep fractional identifiers exact; use an empty label
