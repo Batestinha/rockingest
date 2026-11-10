@@ -7,6 +7,7 @@ decision, on the user's instruction (2026-11-03), once their subject has an
 approved fact.
 """
 import hashlib
+import json
 import logging
 import math
 import re
@@ -375,6 +376,54 @@ def _render_gridded(blob):
         if major:
             draw.text((fraction * width + 2, 2), f'{fraction:.1f}', fill=colour)
             draw.text((2, fraction * height + 2), f'{fraction:.1f}', fill=colour)
+    output = io.BytesIO()
+    image.save(output, 'PNG')
+    return blobs.put(output.getvalue())
+
+
+_LABELLED = {}
+REFERENCE_COLOUR = (0, 190, 255)
+
+
+def labelled(blob, refs, version):
+    """The gridded page with each reading reference drawn as a dashed cyan box and its name (P1, B7).
+
+    Guides print solid marks and the grid is solid magenta, so a dashed cyan box is recognisably ours; the
+    prompt says so. Content-addressed, cached per reading version, page and references."""
+    import os
+    key = hashlib.sha256(json.dumps([version, blob, sorted(refs.items())], sort_keys=True).encode()).hexdigest()
+    known = _LABELLED.get(key)
+    if known and os.path.exists(blobs.path(known)):
+        return known
+    result = _render_labelled(gridded(blob), refs) if refs else gridded(blob)
+    if len(_LABELLED) >= 512:
+        _LABELLED.pop(next(iter(_LABELLED)))
+    _LABELLED[key] = result
+    return result
+
+
+def _dashed(draw, start, end, dash=7, gap=5, width=2):
+    (x0, y0), (x1, y1) = start, end
+    length = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** .5 or 1
+    step, position = dash + gap, 0.0
+    while position < length:
+        a, b = position / length, min(position + dash, length) / length
+        draw.line([(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a), (x0 + (x1 - x0) * b, y0 + (y1 - y0) * b)], fill=REFERENCE_COLOUR, width=width)
+        position += step
+
+
+def _render_labelled(blob, refs):
+    import io
+    from PIL import Image, ImageDraw
+    with Image.open(blobs.path(blob)) as source:
+        image = source.convert('RGB')
+    draw = ImageDraw.Draw(image)
+    width, height = image.size
+    for ref, (x, y, w, h) in sorted(refs.items()):
+        left, top, right, bottom = x * width - 2, y * height - 2, (x + w) * width + 2, (y + h) * height + 2
+        for edge in (((left, top), (right, top)), ((right, top), (right, bottom)), ((right, bottom), (left, bottom)), ((left, bottom), (left, top))):
+            _dashed(draw, *edge)
+        draw.text((left, max(0, top - 11)), ref, fill=REFERENCE_COLOUR)
     output = io.BytesIO()
     image.save(output, 'PNG')
     return blobs.put(output.getvalue())

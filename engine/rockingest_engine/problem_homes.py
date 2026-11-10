@@ -10,6 +10,7 @@ proximity or page order: a problem the model cannot place stays where it was.
 """
 import hashlib
 import json
+import re
 
 import jsonschema
 from psycopg.types.json import Jsonb
@@ -18,13 +19,20 @@ from . import fact_revisions
 from .db import stable_id
 
 STAGE = 'problem_homes'
-UNIT_VERSION = 'problem-homes-v1'
+UNIT_VERSION = 'problem-homes-v2'
 RECIPE = 'problem-homes-v1'
 FIELD = 'subject_relation'
 MOST_PROBLEMS = 60
 MOST_BOULDERS = 80
 PHYSICAL = ('boulder',)
 CONTAINERS = ('sector', 'area', 'region', 'place', 'crag', 'wall')
+# A printed number or line counts as on a boulder when its box touches the boulder's marker, outline or topo box,
+# or lies within this fraction of the page of it (the printed mark, not the reading's box, may sit just outside).
+GAP = 0.02
+KINDS = {'map_position': 'marker', 'topo_feature': 'topo'}
+# Evidence that only claims nearness is not a printed link; one naming a printed link is.
+NEAR_ONLY = re.compile(r'\b(near|nearest|closest|close to|next to|beside|adjacent|proximity|nearby)\b', re.I)
+PRINTED_LINK = re.compile(r'\b(on|onto|touch|touches|touching|inside|within|drawn|printed|line|lines|heading|labelled|labeled|caption|under)\b', re.I)
 
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['homes'], 'properties': {
     'homes': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['problem', 'boulder', 'evidence'], 'properties': {
@@ -34,9 +42,14 @@ PROMPT = '''This image is one page of a climbing guidebook. Below it is a list o
 mentions whose boulder we do not know, and a list of the boulders this page shows or names, each with a short
 reference. For each problem, say which boulder it is on, using the boulder's reference, or null when this page
 does not say. Use only what is printed: a heading over the problem list, a lettered or numbered label the problem
-shares with a boulder's topo photo or sketch marker, a caption, or the text. Do not guess from position on the
-page or from nearby names; a problem you cannot place on this page is null. Quote the printed words that place it
-as evidence.
+shares with a boulder's topo photo or sketch marker, a problem number printed ON or TOUCHING a boulder's marker or
+outline on a sketch map, a line drawn on a boulder's topo photo, a caption, or the text.
+The DASHED CYAN boxes with a reference (P1, B7) are ours, not printed: they only show where each listed problem
+and boulder is on this page, and are never themselves evidence. Several topos on one page may each number their
+problems from 1, so a number alone does not place a problem: the printed mark must sit on or touch that boulder.
+Do not guess from nearness, position on the page or nearby names; a problem you cannot place from a printed link
+on this page is null. Quote the printed words, or describe the printed mark (for example "13 printed on the
+outline of the boulder in box B7"), as evidence.
 
 '''
 
@@ -67,14 +80,34 @@ def boulders_on_page(db, version_id, page_id):
         AND EXISTS(SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=e.key) ORDER BY e.name,e.key""", (version_id, page_id)).fetchall()
 
 
+def regions_on_page(db, version_id, page_id, keys):
+    """Where each subject is on this page, and what it is there: a sketch marker, a topo, or printed text."""
+    found = {}
+    for row in db.execute("""SELECT subject_key,field,citation->'locator'->'region' AS region FROM facts
+            WHERE version_id=%s AND page_id=%s AND subject_key=ANY(%s::text[]) AND NOT superseded AND NOT removed
+            AND jsonb_typeof(citation->'locator'->'region')='object'
+            ORDER BY field='topo_feature' DESC,field='map_position' DESC,id""", (version_id, page_id, [str(k) for k in keys])).fetchall():
+        key = str(row['subject_key'])
+        region = row['region'] or {}
+        box = [region.get(name) for name in ('x', 'y', 'width', 'height')]
+        if key in found or not all(isinstance(v, (int, float)) for v in box):
+            continue
+        found[key] = {'region': [round(float(v), 4) for v in box], 'kind': KINDS.get(row['field'], 'text')}
+    return found
+
+
 def context_for(db, version_id, page_id, problems):
     boulders = boulders_on_page(db, version_id, page_id)
     if not boulders:
         return None
+    problems = sorted(problems, key=lambda r: str(r['key']))[:MOST_PROBLEMS]
+    boulders = boulders[:MOST_BOULDERS]
+    placed = regions_on_page(db, version_id, page_id, [r['key'] for r in problems] + [r['key'] for r in boulders])
     return {'pageId': str(page_id),
-            'problems': {f'P{i}': {'key': str(row['key']), 'name': row['name'], 'label': row['source_label'], 'filedUnder': row['parent_kind']}
-                         for i, row in enumerate(sorted(problems, key=lambda r: str(r['key']))[:MOST_PROBLEMS], 1)},
-            'boulders': {f'B{i}': {'key': str(row['key']), 'name': row['name'], 'label': row['source_label']} for i, row in enumerate(boulders[:MOST_BOULDERS], 1)}}
+            'problems': {f'P{i}': {'key': str(row['key']), 'name': row['name'], 'label': row['source_label'], 'filedUnder': row['parent_kind'],
+                                   **placed.get(str(row['key']), {})} for i, row in enumerate(problems, 1)},
+            'boulders': {f'B{i}': {'key': str(row['key']), 'name': row['name'], 'label': row['source_label'],
+                                   **placed.get(str(row['key']), {})} for i, row in enumerate(boulders, 1)}}
 
 
 def due(db, version_id):
@@ -94,18 +127,29 @@ def due(db, version_id):
     return wanted
 
 
+def _where(item):
+    """Kind and box of a reference, as the model reads them on the gridded page."""
+    if 'region' not in item:
+        return {}
+    x, y, w, h = item['region']
+    return {'shown as': item['kind'], 'box': f'x {x:.2f}-{x + w:.2f}, y {y:.2f}-{y + h:.2f}'}
+
+
 def _shown(context):
-    return {'problems': {ref: {'name': item['name'], 'label': item['label'], 'filed under': item['filedUnder']} for ref, item in context['problems'].items()},
-            'boulders': {ref: {'name': item['name'], 'label': item['label']} for ref, item in context['boulders'].items()}}
+    return {'problems': {ref: {'name': item['name'], 'label': item['label'], 'filed under': item['filedUnder'], **_where(item)}
+                         for ref, item in context['problems'].items()},
+            'boulders': {ref: {'name': item['name'], 'label': item['label'], **_where(item)} for ref, item in context['boulders'].items()}}
 
 
 def perform(unit, settings):
     from . import provider
     from .db import connect
-    from .place_positions import gridded
+    from .place_positions import labelled
     with connect() as db:
         page = db.execute('SELECT * FROM pages WHERE id=%s', (unit['input']['pageId'],)).fetchone()
-    images = [gridded(page['image_blob'])] if page and page['image_blob'] else None
+    context = unit['input']['context']
+    refs = {ref: item['region'] for group in ('problems', 'boulders') for ref, item in context[group].items() if 'region' in item}
+    images = [labelled(page['image_blob'], refs, UNIT_VERSION)] if page and page['image_blob'] else None
     prompt = PROMPT + json.dumps(_shown(unit['input']['context']), ensure_ascii=False)
     result = provider.invoke('topo_extraction', prompt, SCHEMA, str(unit['id']), unit['attempt'], settings, image_blobs=images, quality_first=True)
     jsonschema.validate(result['output'], SCHEMA)
@@ -118,18 +162,46 @@ def commit(db, unit, result):
     return receipt
 
 
-def homes(context, reading):
-    """(problem key, boulder key, evidence) for every answer that names a problem and a boulder this page shows."""
-    found = {}
+def _gap(a, b):
+    """Distance between two boxes on the page (0 when they touch or overlap), in page fractions."""
+    dx = max(0.0, a[0] - (b[0] + b[2]), b[0] - (a[0] + a[2]))
+    dy = max(0.0, a[1] - (b[1] + b[3]), b[1] - (a[1] + a[3]))
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def checked_homes(context, reading):
+    """Answers this page supports, and the ones it does not with why.
+
+    An answer counts only when it names a listed problem and a shown boulder with printed evidence. Evidence that
+    claims only nearness is not a printed link. When the page shows both boxes, the printed mark must be on or
+    touching the boulder: a problem box away from the boulder's box contradicts the answer, whatever it says."""
+    found, rejected = {}, []
     for answer in reading.get('homes') or []:
         problem = context['problems'].get(answer['problem'])
         boulder = context['boulders'].get(answer['boulder'] or '')
-        if problem and boulder and (answer.get('evidence') or '').strip():
-            found[problem['key']] = (boulder['key'], answer['evidence'][:500])
-    return found
+        evidence = (answer.get('evidence') or '').strip()
+        if not (problem and boulder and evidence):
+            continue
+        reason = None
+        if NEAR_ONLY.search(evidence) and not PRINTED_LINK.search(evidence):
+            reason = 'near_only'
+        elif 'region' in problem and 'region' in boulder and _gap(problem['region'], boulder['region']) > GAP:
+            reason = 'contradiction'
+        if reason:
+            rejected.append({'problem': problem['key'], 'boulder': boulder['key'], 'reason': reason, 'evidence': evidence[:500],
+                             'problemRegion': problem.get('region'), 'boulderRegion': boulder.get('region')})
+            continue
+        found[problem['key']] = (boulder['key'], evidence[:500])
+    return found, rejected
+
+
+def homes(context, reading):
+    """(problem key, boulder key, evidence) for every answer that names a problem and a boulder this page shows."""
+    return checked_homes(context, reading)[0]
 
 
 NOTE = 'The page that lists this problem names its boulder.'
+REJECTED = 'problem_home.rejected'
 GONE = 'the page reading no longer places this problem'
 
 
@@ -142,14 +214,23 @@ def apply(db, version):
         return
     keep, source = set(), str(version['source_id'])
     for unit in units:
-        for problem_key, (boulder_key, evidence) in homes(unit['input']['context'], unit['receipt']['reading']).items():
+        found, rejected = checked_homes(unit['input']['context'], unit['receipt']['reading'])
+        for answer in rejected:
+            # Visible to review, once per reading, problem and reason: the page answered but did not support it.
+            if not db.execute("""SELECT 1 FROM audit WHERE action=%s AND resource_id=%s AND details->>'unitId'=%s AND details->>'reason'=%s""",
+                              (REJECTED, answer['problem'], str(unit['id']), answer['reason'])).fetchone():
+                db.execute('INSERT INTO audit(actor_id,action,resource_id,details) VALUES(NULL,%s,%s,%s)',
+                           (REJECTED, answer['problem'], Jsonb({**answer, 'unitId': str(unit['id']), 'pageId': unit['input']['pageId'], 'recipe': RECIPE})))
+        for problem_key, (boulder_key, evidence) in found.items():
             if not _approved(db, version['id'], problem_key):
                 continue
             problem, boulder = _subject(db, problem_key), _subject(db, boulder_key)
             if not problem or not boulder:
                 continue
+            # The page and printed box the answer rests on travel with the delivered parent, so owner and audit can trace it.
             citation = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed AND field<>%s
-                ORDER BY page_id=%s DESC,field='name' DESC LIMIT 1""", (version['id'], problem_key, FIELD, unit['input']['pageId'])).fetchone()
+                ORDER BY page_id=%s DESC,jsonb_typeof(citation->'locator'->'region')='object' DESC NULLS LAST,
+                field='name' DESC LIMIT 1""", (version['id'], problem_key, FIELD, unit['input']['pageId'])).fetchone()
             if not citation:
                 continue
             value = {'schemaVersion': 1, 'contract': 'source.subject-relation.v1', 'relation': 'parent', 'targetSourceSubjectId': str(boulder['source_subject_id'])}
