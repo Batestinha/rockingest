@@ -217,7 +217,16 @@ class PersistenceTests(unittest.TestCase):
                 native.assert_called_once()
                 self.assertEqual(native.call_args.args[1]['id'],fact['page_id'])
             db.execute("UPDATE pages SET interpretation_recipe='obsolete-test-recipe' WHERE id=%s",(fact['page_id'],))
-            self.assertIn(fact['page_id'],[p['id'] for p in workflows.legacy_interpretation_pages(db)])
+            # The backfill takes 20 pages at a time; other tests' sources must not crowd this one out.
+            class Undo(Exception):
+                pass
+            try:
+                with db.transaction():
+                    db.execute("UPDATE sources SET retired_at=now() WHERE retired_at IS NULL AND id<>(SELECT source_id FROM versions WHERE id=%s)",(fact['version_id'],))
+                    self.assertIn(fact['page_id'],[p['id'] for p in workflows.legacy_interpretation_pages(db)])
+                    raise Undo
+            except Undo:
+                pass
 
     def test_metadata_heading_is_checked_by_native_agents_before_review_and_retrofitted(self):
         import copy
