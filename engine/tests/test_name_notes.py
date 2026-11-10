@@ -18,6 +18,13 @@ class NameNotes(unittest.TestCase):
         self.check('Atrasado eu Desc. CS', 'Atrasado eu', [('Desc.', None), ('CS', 'SIT_START')])
         self.check('Sai da Toca (trav)', 'Sai da Toca', [('trav', 'TRAVERSE')])
 
+    def test_desc_is_an_unknown_placeholder_not_a_descent(self):
+        _, found = split_name_notes('Atrasado eu Desc. CS')
+        self.assertEqual(found[0]['meaning'], 'unknown (desconhecido)')
+        self.assertIsNone(found[0]['characteristic'])
+        _, found = split_name_notes('Passagem (descida)')
+        self.assertEqual(found[0]['meaning'], 'descent')
+
     def test_a_trailing_full_stop_is_punctuation(self):
         self.check('Liga dos Últimos.', 'Liga dos Últimos', [])
         self.check('N.A.T.O.', 'N.A.T.O.', [])                       # an acronym keeps its dots
