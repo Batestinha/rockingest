@@ -571,6 +571,144 @@ def problem_markers(db, version):
     return changed
 
 
+DELIVERY_BATCH = 100  # rockingest.approved-facts.v2 carries at most 100 facts per delivery
+
+
+def _deliver_batches(db, version, changed):
+    """Deliver many changed facts as several deliveries of at most DELIVERY_BATCH (the envelope's limit)."""
+    from .label_nature import _deliver_changes
+    ordered = list(dict.fromkeys(str(item) for item in changed if item))
+    for start in range(0, len(ordered), DELIVERY_BATCH):
+        _deliver_changes(db, version, ordered[start:start + DELIVERY_BATCH])
+
+
+NAME_NOTE_KEPT = "The guide's name for this climb, without the note printed after it."
+NAME_NOTE_FIELD = 'source_name_note'
+NAME_NOTE_REASON = "A printed note after the name (sit start, traverse, ...) is not part of the climb's name; it is kept as its own statement."
+
+
+def name_notes(db, version):
+    """A problem's printed name loses the notes the guide prints after it ("Tou a ver CS"): the clean name replaces it,
+    each note is kept as a statement of its own with the printed text as evidence, and nothing a person decided is
+    touched. User decision 2026-11-10, for every guide."""
+    from psycopg.types.json import Jsonb
+    from .label_nature import _deliver_changes
+    from .name_notes import split_name_notes
+    changed = []
+    for fact in db.execute("""SELECT f.*,r.observation_id,b.source_subject_id AS subject_id FROM facts f
+            JOIN source_fact_revisions r ON r.id=f.delivery_revision_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+            WHERE f.version_id=%s AND f.field='name' AND f.subject_kind IN ('problem','route') AND jsonb_typeof(f.value)='string'
+            AND NOT f.superseded AND NOT f.removed
+            AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND coalesce(d.note,'') NOT LIKE 'Automatic:%%')
+            ORDER BY f.id""", (version['id'],)).fetchall():
+        clean, notes = split_name_notes(fact['value'])
+        if clean == fact['value'] or not clean:
+            continue
+        entity = _subject_of(db, fact['subject_key'])
+        if not entity:
+            continue
+        origin = 'name-notes:' + str(fact['id'])
+        changed.append(_copy_fact(db, version, {**fact, 'value': clean}, {**entity, 'name': clean}, origin, NAME_NOTE_KEPT))
+        for index, note in enumerate(notes):
+            value = {'schemaVersion': 1, 'printed': note['printed'], 'meaning': note['meaning'],
+                     'characteristic': note['characteristic'], 'printedName': fact['value']}
+            changed.append(_copy_fact(db, version, {**fact, 'field': NAME_NOTE_FIELD, 'value': value}, {**entity, 'name': clean},
+                                      f'{origin}:{index}', NAME_NOTE_REASON))
+        changed.append(_withdraw_fact(db, fact, entity['subject_id'], NAME_NOTE_REASON))
+        db.execute('UPDATE entities SET name=%s WHERE key=%s AND name=%s', (clean, entity['key'], fact['value']))
+    if changed:
+        _deliver_batches(db, version, changed)
+    return changed
+
+
+TABLE_TWIN_NOTE = "Read from the guide's problem table; the table names this climb, the map or topo page places it on its boulder."
+TABLE_TWIN_REASON = ("The same climb read twice: from the guide's numbered problem table and from the facing map or topo page "
+                     "under the same sector and label; it is now one climb on the boulder the page places it on.")
+TABLE_TWIN_KEPT = ("The guide's problem table names this climb; this reading's name, from a page that prints only its number, "
+                   "gives way to the table's.")
+
+
+def _label(text):
+    return ' '.join((text or '').split()).lower()
+
+
+def table_twin_pairs(climbs, with_children=frozenset()):
+    """The pairing rule of plan_table_map_twins, on climbs already read (pure)."""
+    sides = {}
+    for climb in climbs:
+        sector = climb['parent_key'] if climb['parent_kind'] == 'sector' else climb['grandparent_key']
+        side = 'table' if climb['parent_kind'] == 'sector' else 'placed'
+        sides.setdefault((sector, climb['kind'], _label(climb['source_label'])), {'table': [], 'placed': []})[side].append(climb)
+    pairs = []
+    for (sector, kind, label), side in sorted(sides.items(), key=lambda item: tuple(str(v) for v in item[0])):
+        if len(side['table']) != 1 or len(side['placed']) != 1:
+            continue
+        table, placed = side['table'][0], side['placed'][0]
+        if table['decided'] or placed['decided'] or not table['pages'] or not placed['pages']:
+            continue
+        if set(table['pages']) & set(placed['pages']) or table['key'] in with_children:
+            continue
+        pairs.append({'sector': sector, 'kind': kind, 'label': label, 'table': table['key'], 'tableName': table['name'],
+                      'placed': placed['key'], 'placedName': placed['name'], 'boulder': placed['parent_key']})
+    return pairs
+
+
+def placeholder_name(value):
+    return bool(PLACEHOLDER_NAME.match(str(value.get('value', '') if isinstance(value, dict) else value or '').strip(' "')))
+
+
+def plan_table_map_twins(db, version):
+    """Pairs (table copy, placed copy) that are one climb: a homeless climb filed under a sector by the guide's
+    numbered table, and the climb the facing map or topo page placed on one of that sector's boulders, with the same
+    printed label. A label must be unique on each side within the sector (pages that print 1-9 twice match nothing),
+    the copies must come from different pages, and nothing a person decided is touched. Read-only."""
+    climbs = db.execute("""SELECT e.key,e.kind,e.name,e.parent_key,e.source_label,parent.kind AS parent_kind,parent.parent_key AS grandparent_key,
+            b.source_subject_id AS subject_id,
+            ARRAY(SELECT DISTINCT f.page_id::text FROM facts f WHERE f.subject_key=e.key AND f.page_id IS NOT NULL AND NOT f.superseded AND NOT f.removed) AS pages,
+            EXISTS(SELECT 1 FROM facts h JOIN decisions d ON d.fact_id=h.id WHERE h.subject_key=e.key AND coalesce(d.note,'') NOT LIKE 'Automatic:%%') AS decided
+        FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key JOIN entities parent ON parent.key=e.parent_key
+        WHERE e.version_id=%s AND e.kind IN ('problem','route') AND trim(coalesce(e.source_label,''))<>''
+          AND (parent.kind='sector' OR parent.kind IN ('boulder','low_cliff') AND EXISTS(
+                SELECT 1 FROM entities s WHERE s.key=parent.parent_key AND s.kind='sector'))
+          AND EXISTS(SELECT 1 FROM facts x WHERE x.subject_key=e.key AND NOT x.superseded AND NOT x.removed)
+        ORDER BY e.key""", (version['id'],)).fetchall()
+    with_children = {row['parent_key'] for row in db.execute("""SELECT DISTINCT parent_key FROM entities
+        WHERE version_id=%s AND parent_key=ANY(%s)""", (version['id'], [c['key'] for c in climbs])).fetchall()}
+    pairs = table_twin_pairs(climbs, with_children)
+    return pairs
+
+
+def table_map_twins(db, version):
+    """One climb read from the guide's problem table and again from its map or topo page becomes one climb: the
+    table's statements (its name above all) move to the placed copy, which keeps its boulder and position, and the
+    table's copy is withdrawn. See plan_table_map_twins for which pairs qualify."""
+    from .label_nature import _deliver_changes, _withdraw
+    changed = []
+    for pair in plan_table_map_twins(db, version):
+        table, placed = _subject_of(db, pair['table']), _subject_of(db, pair['placed'])
+        if not table or not placed:
+            continue
+        facts = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed
+            AND field NOT IN ('subject_relation','source_label') ORDER BY id""", (version['id'], table['key'])).fetchall()
+        # A placeholder ("Problem 11") never replaces a printed name.
+        facts = [fact for fact in facts if not (fact['field'] == 'name' and placeholder_name(fact['value']))]
+        # Notes are off both names by now (name_notes runs first): the same name needs no replacing.
+        placed_name = db.execute("""SELECT value#>>'{}' AS name FROM facts WHERE subject_key=%s AND field='name' AND NOT superseded AND NOT removed
+            ORDER BY id LIMIT 1""", (placed['key'],)).fetchone()
+        facts = [fact for fact in facts if not (fact['field'] == 'name' and placed_name and _label(str(fact['value'])) == _label(placed_name['name'] or ''))]
+        if any(fact['field'] == 'name' for fact in facts):
+            # The table prints the name; the page that placed this copy printed only its number.
+            for name in db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+                    WHERE f.subject_key=%s AND f.field='name' AND NOT f.superseded AND NOT f.removed""", (placed['key'],)).fetchall():
+                changed.append(_withdraw_fact(db, name, placed['subject_id'], TABLE_TWIN_KEPT))
+        for fact in facts:
+            changed.append(_copy_fact(db, version, fact, placed, 'table:' + table['key'], TABLE_TWIN_NOTE))
+        changed += _withdraw(db, table, TABLE_TWIN_REASON)
+    if changed:
+        _deliver_batches(db, version, changed)
+    return changed
+
+
 DOT_NOTE = 'Where the guide\'s map places this climb.'
 DOT_REASON = 'A map dot of a climb the guide catalogues under the same name; the dot now belongs to that climb.'
 PLACEHOLDER_NAME = __import__('re').compile(r'^(problem|route|unnamed)\b', __import__('re').I)
@@ -618,6 +756,8 @@ def repair(db, version):
     one_parent_each(db, version)
     caption_mentions(db, version)
     problem_markers(db, version)
+    name_notes(db, version)
+    table_map_twins(db, version)
     named_map_dots(db, version)
     rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,o.origin_key
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
