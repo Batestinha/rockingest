@@ -36,6 +36,11 @@ MOST_NOTES = 400
 TRAIL_WORDS = re.compile(r'\b(trilho|trilha|trail|percurso|caminho|acesso|path|approach|opção|opcao|variante|alternativa)\b', re.I)
 TRAIL_FILLER = re.compile(r'\b(trilho|trilha|trail|percurso|caminho|acesso|path|approach|opção|opcao|variante|alternativa|para|ao|até|ate|to|setor|sector|de|do|da|o|a)\b|\[[^\]]*\]', re.I)
 PARKING_REACH_METRES = 400
+PARKING_SAME_METRES = 30
+GENERIC_PARKING = 'Parking'
+CONTAINER_KINDS = ('area', 'sector', 'region', 'crag', 'wall', 'place_group')
+# Off until Rockexplorer's parking claim accepts a sourceSubjectId (owner contract change, sidecar-da).
+PARKING_REFERENCES = False
 STARS = {'type': ['integer', 'null'], 'enum': [1, 2, 3, None]}
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['parkings', 'approaches', 'tide_sectors', 'climbs'], 'properties': {
     'parkings': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['parking', 'sectors', 'evidence'], 'properties': {
@@ -94,11 +99,19 @@ def gather(db, version):
         WHERE e.version_id=%s AND e.kind='sector' ORDER BY e.key""", (version_id,)).fetchall()
     guide = _guide_versions(db, version_id) or [version_id]
     parkings = []
-    for row in db.execute("""SELECT f.subject_key,f.subject_name,f.value,v.source_id FROM facts f JOIN versions v ON v.id=f.version_id
+    for row in db.execute("""SELECT f.subject_key,f.subject_name,f.subject_kind,f.value,v.source_id,b.source_subject_id,e.parent_key,
+            coalesce(nullif(trim(e.source_label),''),(SELECT m.value->>'label' FROM facts m WHERE m.subject_key=f.subject_key AND m.field='map_position'
+                AND NOT m.superseded AND NOT m.removed ORDER BY m.id LIMIT 1)) AS label
+        FROM facts f JOIN versions v ON v.id=f.version_id
+        LEFT JOIN source_entity_bindings b ON b.entity_key=f.subject_key LEFT JOIN entities e ON e.key=f.subject_key
         WHERE f.version_id=ANY(%s) AND f.field='spatial_observation' AND f.value->>'role'='parking' AND NOT f.superseded AND NOT f.removed
         ORDER BY f.id""", (guide,)).fetchall():
         raw = row['value'].get('raw') or {}
-        parkings.append({'name': row['subject_name'], 'where': raw.get('relativeLocation') or raw.get('coordinateText'), 'point': _point(row['value'])})
+        # A parking printed in an area's or sector's box is that place's parking, not a parking named after it.
+        container = row['subject_kind'] in CONTAINER_KINDS
+        parkings.append({'name': None if container else row['subject_name'], 'where': raw.get('relativeLocation') or raw.get('coordinateText'),
+                         'point': _point(row['value']), 'subject': None if container else (str(row['source_subject_id']) if row['source_subject_id'] else None),
+                         'area': None if container else row['parent_key'], 'label': None if container else (row['label'] or '').strip() or None})
     maps = _believed_maps(db, version_id)
     for found in maps:
         for marker in found['markers']:
@@ -131,15 +144,74 @@ def _metres(a, b):
 
 
 def _distinct_parkings(parkings):
-    """One entry for each parking: two pages printing one place, or a map marking what a page prints."""
+    """One entry for each parking: two pages printing one place, or a map marking what a page prints.
+
+    A parking takes its name only from a printed parking (a parking place of the guide, a marker of a linked map),
+    never from the area or sector whose box printed it (2026-11-10: Baía do Mexilhoeiro's own name became a parking
+    13 m from the guide's "Roulote Hot Dogs" P). Unnamed after merging, it is just a parking."""
     kept = []
     for parking in parkings:
-        same = next((other for other in kept if parking['point'] and other['point'] and _metres(parking['point'], other['point']) < 30
-                     or not parking['point'] and not other['point'] and (parking['name'], parking['where']) == (other['name'], other['where'])), None)
+        same = next((other for other in kept if parking['point'] and other['point'] and _metres(parking['point'], other['point']) < PARKING_SAME_METRES
+                     or not parking['point'] and not other['point'] and parking['name'] and (parking['name'], parking['where']) == (other['name'], other['where'])), None)
         if not same:
             kept.append(dict(parking))
-        elif not same['where'] and parking['where']:
+            continue
+        if not same['where'] and parking['where']:
             same['where'] = parking['where']
+        if not same.get('name') and parking.get('name'):
+            same['name'], same['subject'] = parking['name'], parking.get('subject')
+        for field in ('area', 'label'):
+            if not same.get(field) and parking.get(field):
+                same[field] = parking[field]
+        # Every merged description names the parking's road, for _same_printed_mark.
+        same['roadWhere'] = ' | '.join(filter(None, [same.get('roadWhere') or same.get('where'), parking.get('where')]))
+        if not same.get('point') and parking.get('point'):
+            same['point'] = parking['point']
+    kept = _same_printed_mark(kept)
+    for parking in kept:
+        parking['name'] = parking.get('name') or GENERIC_PARKING
+    return kept
+
+
+ROAD = re.compile(r"\b(?:av(?:enida)?\.?|rua|r\.|estrada|e\.?n\.?|largo|travessa|tv\.?|caminho|alameda|praça|praca)\s+[^,.;>()]{2,60}", re.I)
+
+
+def _roads(text):
+    import unicodedata
+    plain = unicodedata.normalize('NFD', text or '')
+    plain = ''.join(char for char in plain if unicodedata.category(char) != 'Mn').lower()
+    return {' '.join(match.group(0).replace('avenida', 'av').replace('av.', 'av').split()) for match in ROAD.finditer(plain)}
+
+
+def _same_road(a, b):
+    """One named road in both descriptions: one name starts the other ("av rei humberto ii de italia" and
+    "av rei humberto ii de italia by a crosswalk"), and the shorter has at least three words."""
+    for x in a:
+        for y in b:
+            short, long_ = sorted((x, y), key=len)
+            if len(short.split()) >= 3 and (long_ == short or long_.startswith(short + ' ')):
+                return True
+    return False
+
+
+def _same_printed_mark(parkings):
+    """A parking printed without coordinates is the located parking that carries the same printed mark (the same "P"),
+    in the same area, on the same named road, when exactly one does: one blue P drawn on two maps of a guide
+    (2026-11-10: Baía do Mexilhoeiro's "Place P" on p13 and the "Roulote Hot Dogs" P on p2). Anything less stays apart."""
+    kept = list(parkings)
+    for unplaced in [p for p in kept if not p.get('point') and p.get('label') and p.get('area')]:
+        roads = _roads(unplaced.get('where'))
+        if not roads:
+            continue
+        matches = [p for p in kept if p is not unplaced and p.get('point') and p.get('area') == unplaced['area']
+                   and (p.get('label') or '').lower() == unplaced['label'].lower() and _same_road(roads, _roads(p.get('roadWhere') or p.get('where')))]
+        if len(matches) != 1:
+            continue
+        located = matches[0]
+        if not located.get('name') and unplaced.get('name'):
+            located['name'], located['subject'] = unplaced['name'], unplaced.get('subject')
+        located.setdefault('alsoSubjects', []).append(unplaced.get('subject'))
+        kept.remove(unplaced)
     return kept
 
 
@@ -205,7 +277,11 @@ def from_parking(line, parkings):
 
 
 def _parking_value(parking):
-    return {'name': parking['name'], 'point': parking.get('point'), 'where': parking.get('where')}
+    value = {'name': parking['name'], 'point': parking.get('point'), 'where': parking.get('where')}
+    # The parking place this is, once Rockexplorer accepts the reference (its parking claim is strict until then).
+    if PARKING_REFERENCES and parking.get('subject'):
+        value['sourceSubjectId'] = parking['subject']
+    return value
 
 
 def wanted_facts(context, reading, maps):

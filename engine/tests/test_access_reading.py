@@ -125,3 +125,45 @@ class AccessFollowsTheOwnersLevels(unittest.TestCase):
         placed = access._onto_sectors(db, wanted)
         self.assertEqual(sorted((item[0], item[2]) for item in by_field(placed, access.APPROACH)), [('crag', 'own'), ('other', 'stone')])
         self.assertEqual([item[0] for item in by_field(placed, access.SERVED_BY)], ['crag'])
+
+
+def _parking(name, point=None, where=None, *, subject=None, area=None, label=None):
+    return {'name': name, 'point': point, 'where': where, 'subject': subject, 'area': area, 'label': label}
+
+
+class ParkingIdentity(unittest.TestCase):
+    """Baía do Mexilhoeiro, 2026-11-10: one blue P became three parkings, one of them named after the area."""
+    AREA_POINT, P_POINT = [-9.435589, 38.694108], [-9.435722, 38.694056]
+
+    def test_a_parking_printed_in_an_area_box_is_named_by_the_printed_parking_beside_it(self):
+        kept = access._distinct_parkings([
+            _parking(None, self.AREA_POINT, 'park the car nearby the hot dog stand'),
+            _parking('Roulote Hot Dogs', self.P_POINT, 'Blue P on Av. Rei Humberto II de Itália by a crosswalk', subject='s-roulote', area='a', label='P')])
+        self.assertEqual([(p['name'], p['subject']) for p in kept], [('Roulote Hot Dogs', 's-roulote')])
+
+    def test_a_container_parking_with_no_printed_parking_is_just_a_parking(self):
+        kept = access._distinct_parkings([_parking(None, [-9.0, 38.0], 'parque de estacionamento')])
+        self.assertEqual([p['name'] for p in kept], [access.GENERIC_PARKING])
+
+    def test_the_same_printed_p_without_coordinates_on_the_same_road_and_area_is_that_parking(self):
+        kept = access._distinct_parkings([
+            _parking(None, self.AREA_POINT, 'park nearby the hot dog stand'),
+            _parking('Roulote Hot Dogs', self.P_POINT, 'Blue P on Av. Rei Humberto II de Itália by a crosswalk', subject='s-roulote', area='a', label='P'),
+            _parking('Place P', None, 'Av. Rei Humberto II de Itália, Cascais >', subject='s-p13', area='a', label='P')])
+        self.assertEqual([(p['name'], p.get('alsoSubjects')) for p in kept], [('Roulote Hot Dogs', ['s-p13'])])
+
+    def test_anything_less_than_label_area_and_road_keeps_them_apart(self):
+        located = _parking('Roulote Hot Dogs', self.P_POINT, 'Blue P on Av. Rei Humberto II de Itália', subject='s1', area='a', label='P')
+        for unplaced in (_parking('Place P', None, 'Av. Rei Humberto II de Itália', subject='s2', area='other', label='P'),
+                         _parking('Place P2', None, 'Av. Rei Humberto II de Itália', subject='s2', area='a', label='P2'),
+                         _parking('Place P', None, 'Rua do Alto da Maceira', subject='s2', area='a', label='P'),
+                         _parking('Place P', None, 'by the beach', subject='s2', area='a', label='P')):
+            with self.subTest(unplaced=unplaced):
+                self.assertEqual(len(access._distinct_parkings([dict(located), unplaced])), 2)
+        # Two located parkings with the same mark on the same road: no way to tell which, so nothing merges.
+        twin = _parking('Other P', [-9.40, 38.70], 'Av. Rei Humberto II de Itália, north end', subject='s3', area='a', label='P')
+        self.assertEqual(len(access._distinct_parkings([dict(located), twin, _parking('Place P', None, 'Av. Rei Humberto II de Itália', subject='s2', area='a', label='P')])), 3)
+
+    def test_the_parking_reference_waits_for_rockexplorer(self):
+        self.assertFalse(access.PARKING_REFERENCES)
+        self.assertNotIn('sourceSubjectId', access._parking_value(_parking('Roulote Hot Dogs', self.P_POINT, subject='s1')))
