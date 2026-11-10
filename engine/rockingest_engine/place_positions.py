@@ -1168,12 +1168,31 @@ def deliver(db, version, facts, reason):
     return request_id
 
 
-# A finished source's positions are derived again once something of its own changed, or at
-# the latest after this many seconds; that safety net also covers sibling sources, guides and
-# time-based dues. 2026-11-08: every pass re-derived every finished source (~20 s of database
+# A finished source's positions are derived again once something of its own changed or a person's
+# corrected point in the owner did, or at the latest after this many seconds; that safety net covers
+# sibling sources, guides and time-based dues (calibration retries are dispatched on every pass). 2026-11-08: every pass re-derived every finished source (~20 s of database
 # work every 25 s) because any fact written by a source still being read woke the whole pass.
-POSITIONS_RECHECK_SECONDS = 300
+POSITIONS_RECHECK_SECONDS = 1800
+# People's corrected points live in the owner, outside the token: they are read again at most this often
+# (one request per source, as the old five-minute re-derive made), and a change derives the source at once.
+HUMAN_RECHECK_SECONDS = 300
 _positions_checked = {}
+_human_seen = {}
+
+
+def _human_digest(db, version_id):
+    """A digest of the corrected points the owner holds for this source, refreshed at most every HUMAN_RECHECK_SECONDS."""
+    import hashlib
+    import json
+    from . import human_positions
+    key, now = str(version_id), time.monotonic()
+    seen = _human_seen.get(key)
+    if seen and now - seen[0] < HUMAN_RECHECK_SECONDS:
+        return seen[1]
+    found = human_positions.corrected(db, version_id)
+    digest = hashlib.sha256(json.dumps(found, sort_keys=True, default=str).encode()).hexdigest()
+    _human_seen[key] = (now, digest)
+    return digest
 
 
 def dispatch_ready_calibrations(db, version_id, paused):
@@ -1248,7 +1267,8 @@ def schedule(db):
     for version in versions:
         key = str(version['id'])
         checked = _positions_checked.get(key)
-        if checked and checked[1:] == (tokens.get(key), paused) and time.monotonic() - checked[0] < POSITIONS_RECHECK_SECONDS:
+        human = _human_digest(db, version['id'])
+        if checked and checked[1:] == (tokens.get(key), paused, human) and time.monotonic() - checked[0] < POSITIONS_RECHECK_SECONDS:
             # Calibration retries waiting on a provider come back ready on their own schedule.
             try:
                 with db.transaction():
@@ -1261,7 +1281,7 @@ def schedule(db):
             with db.transaction():
                 _schedule_version(db, version, paused)
             # The token from before this pass: its own writes bring one more pass, which then writes nothing.
-            _positions_checked[key] = (time.monotonic(), tokens.get(key), paused)
+            _positions_checked[key] = (time.monotonic(), tokens.get(key), paused, human)
         except Exception:
             _positions_checked.pop(key, None)
             logging.getLogger(__name__).exception('positions pass failed for source version %s', version['id'])

@@ -479,7 +479,16 @@ class CatalogueUpkeepTests(unittest.TestCase):
                 self.assertEqual(len(ran),1)
                 self.assertIn(version,[call.args[1] for call in dispatch.call_args_list])
                 # Something of its own changing is.
+                db.rollback();before=positions._token_writes(db)
                 db.execute("INSERT INTO source_subject_identities(id,source_id) SELECT %s,source_id FROM versions WHERE id=%s",(uid(),version))
+                db.commit()
+                # The token is read again once Postgres has published the write (within a second or so of the commit).
+                for _ in range(80):
+                    db.rollback()  # Statistics are a snapshot per transaction: each look starts a fresh one.
+                    if positions._token_writes(db)!=before:
+                        break
+                    positions.time.sleep(.25)
+                db.rollback()
                 positions.schedule(db)
                 self.assertEqual(len(ran),2,'its own change wakes it')
                 db.execute("UPDATE settings SET paused=true WHERE id=1")
@@ -491,6 +500,18 @@ class CatalogueUpkeepTests(unittest.TestCase):
                 with patch.object(positions.time,'monotonic',return_value=due):
                     positions.schedule(db)
                 self.assertEqual(len(ran),count+1,'the safety-net pass still runs once due')
+                # A person's corrected point in the owner is outside the token: it is read again within
+                # HUMAN_RECHECK_SECONDS and a change derives the source long before the safety net.
+                from rockingest_engine import human_positions
+                soon=due+positions.HUMAN_RECHECK_SECONDS+1
+                with patch.object(positions.time,'monotonic',return_value=soon),\
+                        patch.object(human_positions,'corrected',return_value={'subject':{'point':(-9.4,38.8)}}):
+                    positions.schedule(db)
+                self.assertEqual(len(ran),count+2,'a person moving a boulder wakes it')
+                with patch.object(positions.time,'monotonic',return_value=soon+1),\
+                        patch.object(human_positions,'corrected',return_value={'subject':{'point':(-9.4,38.8)}}):
+                    positions.schedule(db)
+                self.assertEqual(len(ran),count+2,'and an unchanged correction does not')
             def fail(db,row,paused):
                 if row['id']==version:raise RuntimeError('this source only')
             positions._positions_checked.pop(str(version),None)
