@@ -13,11 +13,18 @@ export const loginProgressMessage=(state:string|undefined)=>{
 };
 export const modelChoiceKey=(value:Pick<ExactConfiguration,'provider'|'model'|'accessType'|'endpoint'>)=>
   JSON.stringify([value.provider,value.model,value.accessType,effectiveEndpoint(value.provider,value.accessType,value.endpoint)]);
+// OpenAI's model list has no capability fields and includes moderation, embedding, speech, transcription, image,
+// realtime, audio and search models; only text models answer agent requests (mirrors the engine's catalog filter,
+// and covers catalogs stored before it).
+const OPENAI_TEXT_FAMILY=/^(?:ft:)?(?:gpt-|chatgpt-|chat-latest|codex-|o[0-9])/i;
+const OPENAI_NOT_AGENT=/moderation|embedding|(?:^|[-_.])tts(?:[-_.]|$)|whisper|transcribe|speech|dall-e|(?:^|[-_.])image|realtime|audio|(?:^|[-_.])live(?:[-_.]|$)|search|sora|computer-use|instruct|(?:^|[-_.])(?:davinci|babbage)(?:[-_.]|$)/i;
+export const agentModel=(connection:Pick<Connection,'provider'|'accessType'>,model:string)=>
+  connection.provider!=='openai'||connection.accessType!=='api'||(OPENAI_TEXT_FAMILY.test(model)&&!OPENAI_NOT_AGENT.test(model));
 export function availableModels(connections:Connection[],selected?:ExactConfiguration){
   const result=new Map<string,{key:string;provider:Connection['provider'];model:string;accessType:Connection['accessType'];endpoint:string|null;displayName:string;listed:boolean}>();
   for(const connection of connections.filter(item=>item.enabled&&item.authenticationState==='connected')){
     const catalog=connection.capabilities.modelCatalog;
-    for(const model of [...(catalog?.models??connection.capabilities.models??[]),...(connection.capabilities.testedModels??[]),
+    for(const model of [...(catalog?.models??connection.capabilities.models??[]).filter(model=>agentModel(connection,model)),...(connection.capabilities.testedModels??[]),
       ...(connection.capabilities.verifiedConfigurations??[]).map(item=>item.model)]){
       const value={provider:connection.provider,accessType:connection.accessType,endpoint:effectiveEndpoint(connection.provider,connection.accessType,connection.endpoint),model};
       const key=modelChoiceKey(value),prior=result.get(key);
@@ -82,10 +89,12 @@ export async function addAccount<Status>(flow:{existingId:string|undefined;signI
 
 /** The configuration a responsiveness check uses: the last one proven to work, else the first model listed. */
 type Verified=NonNullable<Connection['capabilities']['verifiedConfigurations']>[number];
-export function responsivenessCheck(connection:Pick<Connection,'capabilities'>):{model:string;reasoningSettings:NonNullable<Verified['reasoningSettings']>}|undefined{
+export function responsivenessCheck(connection:Pick<Connection,'capabilities'>&Partial<Pick<Connection,'provider'|'accessType'>>):{model:string;reasoningSettings:NonNullable<Verified['reasoningSettings']>}|undefined{
   const verified=connection.capabilities.verifiedConfigurations?.at(-1);
   if(verified)return {model:verified.model,reasoningSettings:verified.reasoningSettings??{}};
-  const model=connection.capabilities.modelCatalog?.models[0];
+  // Otherwise the account's newest listed model that can answer an agent request (the engine lists them newest first).
+  const kind={provider:connection.provider??'',accessType:connection.accessType??''} as Pick<Connection,'provider'|'accessType'>;
+  const model=connection.capabilities.modelCatalog?.models.find(model=>agentModel(kind,model));
   return model?{model,reasoningSettings:{}}:undefined;
 }
 export const RESPONSE_PATIENCE_SECONDS=180;

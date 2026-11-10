@@ -58,6 +58,17 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
                 'model':'gpt-6.1-sol','displayName':'GPT-6.1 Sol','reasoningEfforts':['low','medium','unsupported'],
                 'defaultReasoningEffort':'medium','inputModalities':['text','image']}])
 
+    def test_openai_api_catalog_keeps_only_text_models_newest_first(self) -> None:
+        from climbing_ingest_worker.agent_catalog import openai_agent_catalog, openai_agent_model
+        listing = [{'id': 'omni-moderation-2024-09-26', 'created': 9}, {'id': 'gpt-5.5', 'created': 5},
+                   {'id': 'text-embedding-3-large', 'created': 8}, {'id': 'gpt-6.1-sol', 'created': 7},
+                   {'id': 'gpt-image-2', 'created': 10}, {'id': 'gpt-realtime-2', 'created': 6}, {'id': 'whisper-1'},
+                   {'id': 'tts-1-hd'}, {'id': 'gpt-4o-mini-transcribe'}, {'id': 'gpt-5-search-api'}, {'id': 'gpt-live-1'},
+                   {'id': 'o3', 'created': 4}, {'id': 'chat-latest', 'created': 3}, {'id': 'ft:gpt-4o:org::abc', 'created': 2}]
+        self.assertEqual([v['id'] for v in openai_agent_catalog(listing)], ['gpt-6.1-sol', 'gpt-5.5', 'o3', 'chat-latest', 'ft:gpt-4o:org::abc'])
+        self.assertFalse(openai_agent_model(None))
+        self.assertEqual([e['model'] for e in catalog_entries(openai_agent_catalog(listing))][0], 'gpt-6.1-sol')
+
     def test_catalog_parser_is_bounded_and_retains_only_model_identifiers(self) -> None:
         payload = {"data": [{"id": f"model-{index}", "secret": "must-not-survive"} for index in range(700)]}
         models = agent_broker.bounded_catalog_models("openai", payload)

@@ -21,6 +21,25 @@ def native_effort(value:Any)->bool:
     return isinstance(value,str) and bool(re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',value))
 
 
+# OpenAI's /v1/models lists every model the key can reach, with no capability fields: moderation, embeddings,
+# speech, transcription, images, realtime, audio and search models next to the text models (96 on 2026-11-10,
+# where a response test picked omni-moderation and failed). Only text models answer agent requests.
+OPENAI_TEXT_FAMILY = re.compile(r'(?:ft:)?(?:gpt-|chatgpt-|chat-latest|codex-|o[0-9])', re.I)
+OPENAI_NOT_AGENT = re.compile(r'moderation|embedding|(?:^|[-_.])tts(?:[-_.]|$)|whisper|transcribe|speech|dall-e|(?:^|[-_.])image'
+                              r'|realtime|audio|(?:^|[-_.])live(?:[-_.]|$)|search|sora|computer-use|instruct|(?:^|[-_.])(?:davinci|babbage)(?:[-_.]|$)', re.I)
+
+
+def openai_agent_model(model: Any) -> bool:
+    """A model OpenAI lists that can answer agent requests (text generation through responses or chat)."""
+    return isinstance(model, str) and bool(OPENAI_TEXT_FAMILY.match(model)) and not OPENAI_NOT_AGENT.search(model)
+
+
+def openai_agent_catalog(items: list[Any]) -> list[Any]:
+    """The text models of an OpenAI /v1/models listing, newest first (the listing's own order is not by age)."""
+    kept = [item for item in items if isinstance(item, dict) and openai_agent_model(item.get('id'))]
+    return sorted(kept, key=lambda item: -(item.get('created') if type(item.get('created')) is int else 0))
+
+
 def catalog_entries(items: list[Any], *, codex: bool = False, google: bool = False) -> list[dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
     for item in items[:2000]:

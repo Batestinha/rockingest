@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 from .db import APP, connect, uid, enqueue, audit, canonical, digest
 from .intake import fail
 from . import provider
-from climbing_ingest_worker.agent_catalog import catalog_entries, openai_session_identity, openai_subscription_catalog, openai_subscription_rate_limits, public_identity
+from climbing_ingest_worker.agent_catalog import catalog_entries, openai_agent_catalog, openai_session_identity, openai_subscription_catalog, openai_subscription_rate_limits, public_identity
 from climbing_ingest_worker.agent_runtime import load_credential
 from climbing_ingest_worker.codex_environment import codex_child_process_config, codex_popen_kwargs, disposable_codex_directory, require_child_uid_reaped, validate_codex_auth_file
 
@@ -525,7 +525,10 @@ def catalog(account):
                     chunks.extend(chunk)
                     if len(chunks) > 1024 * 1024: raise RuntimeError('catalog_too_large')
                 value = json.loads(chunks)
-        entries = catalog_entries(value.get('data') or value.get('models') or [], google=account['provider'] == 'google')
+        items = value.get('data') or value.get('models') or []
+        if account['provider'] == 'openai':
+            items = openai_agent_catalog(items)
+        entries = catalog_entries(items, google=account['provider'] == 'google')
         source = 'compatible_api' if account['provider'] == 'compatible' else 'provider_api'
     if not entries:
         raise RuntimeError('catalog_unavailable')
