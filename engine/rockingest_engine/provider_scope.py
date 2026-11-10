@@ -10,9 +10,20 @@ from uuid import UUID
 from .db import digest
 
 PROTOCOL = 'bounded-provider-call-v1'
+# Match the existing quality-first bounds in provider._invoke. The fresh saved
+# setting below can only narrow this ceiling; it never expands a reviewed scope.
+MAX_CALL_SECONDS = 1800
 FIELDS = {'protocol', 'scopeId', 'settingsRevision', 'connectionId', 'choice',
           'credentialGenerationSha256', 'task', 'inputSha256', 'source', 'pages',
           'facts', 'expiresAt', 'maximumAttempts', 'callSeconds', 'outputTokens'}
+
+
+def configured_limits(value):
+    if (not isinstance(value, dict) or set(value) != {'callSeconds', 'outputTokens'} or
+            type(value['callSeconds']) is not int or not 30 <= value['callSeconds'] <= MAX_CALL_SECONDS or
+            type(value['outputTokens']) is not int or not 1024 <= value['outputTokens'] <= 65536):
+        raise RuntimeError('provider_scope_limits_invalid')
+    return value
 
 
 def invocation_digest(task, prompt, schema, image_blob=None, image_region=None, *, image_blobs=None,
@@ -48,7 +59,7 @@ def validate(scope, task, attempt):
     if (scope['task'] != task or task not in ('topo_extraction', 'topo_verification') or
             type(attempt) is not int or attempt != 0 or type(scope['maximumAttempts']) is not int or scope['maximumAttempts'] != 1 or
             type(scope['settingsRevision']) is not int or scope['settingsRevision'] < 1 or
-            type(scope['callSeconds']) is not int or not 30 <= scope['callSeconds'] <= 300 or
+            type(scope['callSeconds']) is not int or not 30 <= scope['callSeconds'] <= MAX_CALL_SECONDS or
             type(scope['outputTokens']) is not int or not 1024 <= scope['outputTokens'] <= 8192 or
             not isinstance(scope['choice'], dict) or
             not isinstance(scope['source'], dict) or
@@ -90,7 +101,7 @@ def current(db, scope, task, attempt, settings, *, needs_vision, read_only=False
     from . import connection_health, provider
     from climbing_ingest_worker.task_routing import access_checked
     validate(scope, task, attempt)
-    saved = db.execute('SELECT revision,configuration,paused FROM settings WHERE id=1' +
+    saved = db.execute('SELECT revision,configuration,paused,interpretation_limits FROM settings WHERE id=1' +
                        ('' if read_only else ' FOR SHARE')).fetchone()
     if not saved or saved['paused']:
         raise RuntimeError('administrative_pause')
@@ -99,6 +110,11 @@ def current(db, scope, task, attempt, settings, *, needs_vision, read_only=False
     # The caller cannot narrow or replace global settings and keep their revision.
     if saved['configuration'] != settings['configuration']:
         raise RuntimeError('provider_scope_settings_changed')
+    if 'interpretation_limits' in settings:
+        configured_limits(settings['interpretation_limits'])
+    limits = configured_limits(saved['interpretation_limits'])
+    if any(scope[key] > limits[key] for key in ('callSeconds', 'outputTokens')):
+        raise RuntimeError('provider_scope_limit_exceeded')
     policy = saved['configuration']['routing']['tasks'].get(task, {})
     if scope['choice'] not in [policy.get('primary'), *policy.get('fallbacks', [])]:
         raise RuntimeError('provider_scope_route_unavailable')

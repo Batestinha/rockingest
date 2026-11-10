@@ -228,6 +228,9 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
 
 def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None, admission_session=None, admission=None, execution_scope=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
+    if execution_scope is not None and 'interpretation_limits' in settings:
+        from . import provider_scope
+        provider_scope.configured_limits(settings['interpretation_limits'])
     limits=settings.get('interpretation_limits') or {'callSeconds':1200,'outputTokens':32768}
     limits={'callSeconds':max(30,min(1800,int(limits['callSeconds']))),
             'outputTokens':max(1024,min(65536,int(limits['outputTokens'])))} if quality_first or task=='parser_repair' else {'callSeconds':240,'outputTokens':12000}

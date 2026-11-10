@@ -51,6 +51,17 @@ class ProviderScopeOwnerTests(unittest.TestCase):
                 name: {'primary': primary_choice, 'fallbacks': [self.choice]}
                 for name in ('topo_extraction', 'topo_verification')}}}}
         save_settings(self, self.settings)
+        # save_settings restores routing only; budget mutations must not leak
+        # into the next test module sharing this isolated database.
+        with connect() as db:
+            previous_limits = db.execute('SELECT interpretation_limits FROM settings WHERE id=1').fetchone()['interpretation_limits']
+            db.execute('UPDATE settings SET interpretation_limits=%s WHERE id=1',
+                       (Jsonb({'callSeconds': 1200, 'outputTokens': 32768}),))
+        def restore_limits():
+            with connect() as db:
+                db.execute('UPDATE settings SET interpretation_limits=%s WHERE id=1', (Jsonb(previous_limits),))
+        self.addCleanup(restore_limits)
+        self.settings['interpretation_limits'] = {'callSeconds': 1200, 'outputTokens': 32768}
         self.source, self.version, self.fact, self.decision = uid(), uid(), uid(), uid()
         self.pages = []
         with connect() as db:
@@ -179,7 +190,7 @@ class ProviderScopeOwnerTests(unittest.TestCase):
         invalid = []
         for key, value in [('maximumAttempts', True), ('maximumAttempts', 2),
                 ('settingsRevision', True), ('scopeId', 'not-a-uuid'), ('inputSha256', 'bad'),
-                ('callSeconds', 301), ('outputTokens', 0), ('expiresAt', '2000-01-01T00:00:00Z')]:
+                ('callSeconds', 1801), ('outputTokens', 0), ('expiresAt', '2000-01-01T00:00:00Z')]:
             scope = copy.deepcopy(self.scope); scope[key] = value; invalid.append(scope)
         for key in ('pages', 'facts'):
             scope = copy.deepcopy(self.scope); scope[key].append(copy.deepcopy(scope[key][0])); invalid.append(scope)
@@ -188,6 +199,114 @@ class ProviderScopeOwnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'provider_scope_(invalid|expired)'):
                     self.invoke(execution_scope=scope)
         self.assert_no_attempt()
+
+    def test_configured_twelve_hundred_second_scope_reaches_native_unchanged(self):
+        self.scope['callSeconds'] = 1200
+        self.invoke()
+        request = self.native.call_args.args[2]
+        self.assertEqual(request.timeout_seconds, 1200)
+        self.assertEqual(request.max_output_tokens, self.scope['outputTokens'])
+        self.assertEqual(self.saved_attempt()['selection']['executionScope']['callSeconds'], 1200)
+        self.assertEqual(self.native.call_count, 1)
+        self.api.assert_not_called()
+
+    def test_live_budget_reduction_blocks_new_and_cached_evidence(self):
+        for completed in (False, True):
+            if completed:
+                self.invoke()
+            for limits in ({'callSeconds': 119, 'outputTokens': 32768},
+                           {'callSeconds': 1200, 'outputTokens': 1024}):
+                with self.subTest(completed=completed, limits=limits):
+                    with connect() as db:
+                        db.execute('UPDATE settings SET interpretation_limits=%s WHERE id=1', (Jsonb(limits),))
+                    try:
+                        with self.assertRaisesRegex(RuntimeError, 'provider_scope_'):
+                            self.invoke()
+                    finally:
+                        with connect() as db:
+                            db.execute('UPDATE settings SET interpretation_limits=%s WHERE id=1',
+                                       (Jsonb(self.settings['interpretation_limits']),))
+                    self.assertEqual(self.native.call_count, int(completed))
+                    if not completed:
+                        self.assertIsNone(self.saved_attempt())
+
+    def test_live_budget_reduction_blocks_raw_response_recovery(self):
+        with patch.object(provider, 'parsed_response', side_effect=SystemExit('saved raw output only')):
+            with self.assertRaises(SystemExit): self.invoke()
+        self.assertIsNotNone(self.saved_attempt()['raw_output_blob'])
+        with connect() as db:
+            db.execute('UPDATE settings SET interpretation_limits=%s WHERE id=1',
+                       (Jsonb({'callSeconds': 119, 'outputTokens': 32768}),))
+        with patch.object(provider.inference_capture, 'recover_response',
+                side_effect=AssertionError('raw recovery bypassed current budget')):
+            with self.assertRaisesRegex(RuntimeError, 'provider_scope_'):
+                self.invoke()
+        self.assertEqual(self.native.call_count, 1)
+
+    def test_larger_live_budget_never_expands_immutable_scope(self):
+        self.scope['callSeconds'] = 1200
+        with connect() as db:
+            db.execute('UPDATE settings SET interpretation_limits=%s WHERE id=1',
+                       (Jsonb({'callSeconds': 1800, 'outputTokens': 65536}),))
+        result = self.invoke()
+        self.assertEqual(self.native.call_args.args[2].timeout_seconds, 1200)
+        self.assertEqual(self.native.call_args.args[2].max_output_tokens, 2048)
+        self.assertEqual(self.invoke(), result)
+        self.assertEqual(self.native.call_count, 1)
+
+    def test_malformed_live_budgets_fail_before_attempt_or_native_launch(self):
+        malformed = [None, [], {}, {'callSeconds': 1200},
+            {'callSeconds': True, 'outputTokens': 32768},
+            {'callSeconds': '1200', 'outputTokens': 32768},
+            {'callSeconds': 1200.0, 'outputTokens': 32768},
+            {'callSeconds': 29, 'outputTokens': 32768},
+            {'callSeconds': 1801, 'outputTokens': 32768},
+            {'callSeconds': 1200, 'outputTokens': False},
+            {'callSeconds': 1200, 'outputTokens': '32768'},
+            {'callSeconds': 1200, 'outputTokens': 65537}]
+        for limits in malformed:
+            with self.subTest(limits=limits):
+                with connect() as db:
+                    db.execute('UPDATE settings SET interpretation_limits=%s WHERE id=1', (Jsonb(limits),))
+                with self.assertRaisesRegex(RuntimeError, 'provider_scope_'):
+                    self.invoke()
+                self.assert_no_attempt()
+
+    def test_inflated_or_malformed_caller_limits_cannot_bypass_saved_budget(self):
+        self.scope['callSeconds'] = 1201
+        for limits in ({'callSeconds': 1800, 'outputTokens': 65536},
+                       {'callSeconds': 'not-a-number', 'outputTokens': 32768},
+                       {'callSeconds': True, 'outputTokens': 32768}, {}, None):
+            with self.subTest(limits=limits):
+                settings = copy.deepcopy(self.settings)
+                settings['interpretation_limits'] = limits
+                with self.assertRaises((RuntimeError, ValueError, TypeError, KeyError)):
+                    self.invoke(settings=settings)
+                self.assert_no_attempt()
+
+    def test_direct_admission_rechecks_fresh_configured_budget(self):
+        constrained = {'connection': self.account, 'choice': self.choice, 'executionScope': self.scope}
+        with connect() as db:
+            db.execute('UPDATE settings SET interpretation_limits=%s WHERE id=1',
+                       (Jsonb({'callSeconds': 119, 'outputTokens': 32768}),))
+        with connect() as session:
+            session.autocommit = True
+            with self.assertRaisesRegex(RuntimeError, 'provider_scope_'):
+                with provider_admission.reserve(session, 'topo_extraction', self.job, 0, self.settings,
+                        quality_first=True, needs_vision=True, pinned=constrained, execution_scope=self.scope):
+                    self.fail('saved budget reduction was bypassed at admission')
+        self.assert_no_attempt()
+
+    def test_malformed_caller_budget_is_rejected_even_with_valid_scope(self):
+        for limits in (None, {}, [], {'callSeconds': '1200', 'outputTokens': 32768},
+                       {'callSeconds': True, 'outputTokens': 32768},
+                       {'callSeconds': 1200, 'outputTokens': 32768, 'extra': 1}):
+            with self.subTest(limits=limits):
+                settings = copy.deepcopy(self.settings)
+                settings['interpretation_limits'] = limits
+                with self.assertRaisesRegex(RuntimeError, 'provider_scope_limits_invalid'):
+                    self.invoke(settings=settings)
+                self.assert_no_attempt()
 
     def test_every_semantic_argument_is_bound_before_an_attempt(self):
         for changes in [
