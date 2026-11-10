@@ -97,11 +97,26 @@ def source_copy(version):
     return receipt
 
 
+# An operator hold on deliveries to the owner (settings.configuration.ownerDeliveriesPaused), for an owner release
+# whose new record fields the apps must be able to read first (2026-11-10, owner 1.13.43). A held delivery keeps its
+# state and attempt and is looked at again later; nothing is sent and nothing is lost.
+PAUSE_RECHECK_SECONDS = 300
+
+
+def owner_deliveries_paused(db):
+    row = db.execute("SELECT coalesce((configuration->>'ownerDeliveriesPaused')::boolean,false) AS paused FROM settings WHERE id=1").fetchone()
+    return bool(row and row['paused'])
+
+
 @DBOS.step()
 def deliver_once(delivery_id, attempt):
     with connect() as db:
         row = db.execute('SELECT * FROM deliveries WHERE id=%s', (delivery_id,)).fetchone()
         if not row or row['state'] in ('delivered', 'revoked'):
+            return
+        if owner_deliveries_paused(db):
+            enqueue(db, 'deliver', f'deliver:{delivery_id}:{attempt}:held:{int(time.time()) // PAUSE_RECHECK_SECONDS}', [delivery_id, attempt],
+                    queue='delivery', delay=PAUSE_RECHECK_SECONDS)
             return
         version = db.execute('SELECT * FROM versions WHERE id=%s', (row['version_id'],)).fetchone()
         ids = {str(row['version_id']), *[fact['citation']['sourceDocumentId'] for fact in row['payload']['facts']]}
