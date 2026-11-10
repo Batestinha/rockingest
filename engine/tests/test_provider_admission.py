@@ -1,5 +1,6 @@
 """Real database/credential leases: waiting must never become a paid failure."""
 import copy
+import os
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,7 +17,16 @@ import test_engine as fixtures
 
 
 class AdmissionTests(unittest.TestCase):
-    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    @classmethod
+    def setUpClass(cls):
+        # These tests take the real cross-container credential leases, which only
+        # accept root-owned 0400 lock files (agent_runtime.credential_lock), as the
+        # production engine runs as 0:0. Under the image's default 62005 user every
+        # test would fail with agent_credential_permissions; say why instead.
+        if os.geteuid() != 0:
+            raise AssertionError('test_provider_admission needs the production engine user: run the test container with --user 0:0')
+        fixtures.PersistenceTests.setUpClass.__func__(cls)
+
     tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
 
     def setUp(self):
@@ -29,8 +39,8 @@ class AdmissionTests(unittest.TestCase):
             task:{'primary':self.choice, 'fallbacks':[]} for task in ('topo_extraction','topo_verification','parser_repair')}}}}
         with connect() as db:
             db.execute('TRUNCATE provider_admissions')
-            db.execute('INSERT INTO settings(id,configuration) VALUES(1,%s) ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration,revision=1,paused=false',
-                       (Jsonb(self.settings['configuration']),))
+        # Saved for admission, and put back afterwards: later modules share the row.
+        fixtures.save_settings(self, self.settings)
         self.addCleanup(self.clear_requests)
 
     def clear_requests(self):
