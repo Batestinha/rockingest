@@ -1032,6 +1032,11 @@ def deliver_source_topos():
         deliver_pending()
     except Exception as error:
         print(f'source topo delivery retained for the next pass: {type(error).__name__}', flush=True)
+    from .source_maps import deliver_pending as deliver_source_maps
+    try:
+        deliver_source_maps()
+    except Exception as error:
+        print(f'source map delivery retained for the next pass: {type(error).__name__}', flush=True)
     from .source_labels import send_labels
     try:
         send_labels()
@@ -1157,6 +1162,8 @@ def maintain_once():
             catalogue_upkeep(db)
             from .source_topos import maintain as scan_source_topos
             _maintenance_step(db, 'scan_source_topos', scan_source_topos)
+            from .source_maps import maintain as plan_source_maps
+            _maintenance_step(db, 'plan_source_maps', plan_source_maps)
             from .parser_repair import maintain as maintain_parser_repairs
             _maintenance_step(db, 'maintain_parser_repairs', maintain_parser_repairs)
             from .parser_component_feedback import maintain as maintain_observations

@@ -883,3 +883,28 @@ CREATE TABLE IF NOT EXISTS topo_repair_progress (
     PRIMARY KEY (version_id, page)
 );
 INSERT INTO engine_schema(version) VALUES(44) ON CONFLICT DO NOTHING;
+
+-- Each place's own guide maps (cropped figure and full page), on their way to RockDB (rockingest.source-map.v1).
+CREATE TABLE IF NOT EXISTS source_maps (
+    id uuid PRIMARY KEY,
+    version_id uuid NOT NULL REFERENCES versions(id),
+    subject_key text NOT NULL,
+    revision integer NOT NULL CHECK (revision >= 1),
+    content_sha256 text NOT NULL,
+    payload jsonb NOT NULL,
+    images jsonb NOT NULL,
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','delivered','failed','superseded')),
+    error_code text,
+    attempts integer NOT NULL DEFAULT 0,
+    retry_at timestamptz,
+    delivered_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (version_id, subject_key, revision)
+);
+CREATE INDEX IF NOT EXISTS source_maps_pending ON source_maps(created_at) WHERE state='pending';
+CREATE TABLE IF NOT EXISTS source_map_plans (
+    version_id uuid PRIMARY KEY REFERENCES versions(id),
+    inputs_sha text NOT NULL,
+    planned_at timestamptz NOT NULL
+);
+INSERT INTO engine_schema(version) VALUES(45) ON CONFLICT DO NOTHING;
