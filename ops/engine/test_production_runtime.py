@@ -51,12 +51,15 @@ class ProductionRuntimeTests(unittest.TestCase):
 
     def test_production_rpc_mounts_database_secret_without_reading_it_or_putting_it_in_argv(self):
         c=consumer.Consumer({**self.config,'controllerImage':'image','databaseNetwork':'production','evidenceDir':'/evidence'})
-        with patch.object(c,'container',return_value=b'{}') as execute:
+        # Both the resident controller and the one-shot fallback get the same confinement.
+        with patch.object(c,'controller_exec',return_value=b'{}') as resident:
             c.rpc('status')
-        options=execute.call_args.kwargs
-        self.assertIn((self.config['databaseUrlFile'],'/run/secrets/engine-database-url','ro'),options['mounts'])
-        self.assertIn('ENGINE_DATABASE_URL_FILE=/run/secrets/engine-database-url',options['environment'])
-        self.assertFalse(any(value.startswith('ENGINE_DATABASE_URL=') for value in options['environment']))
+        with patch.object(c,'controller_exec_enabled',return_value=False),patch.object(c,'container',return_value=b'{}') as execute:
+            c.rpc('status')
+        for options in (resident.call_args.args[2],execute.call_args.kwargs):
+            self.assertIn((self.config['databaseUrlFile'],'/run/secrets/engine-database-url','ro'),options['mounts'])
+            self.assertIn('ENGINE_DATABASE_URL_FILE=/run/secrets/engine-database-url',options['environment'])
+            self.assertFalse(any(value.startswith('ENGINE_DATABASE_URL=') for value in options['environment']))
 
     def test_consumer_requires_private_authorization_and_runtime_binding(self):
         path=self.root/'authorization.json';runtime.save(path,self.authorization)
