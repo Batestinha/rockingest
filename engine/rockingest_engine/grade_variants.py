@@ -37,7 +37,7 @@ _SENTENCES = re.compile(r'(?<=[.!?])\s+|\n+')
 _IS = re.compile(rf'^(?P<q>.+?)\s+(?:is|é|=)\s+(?:a\s+)?(?P<g>{GRADE})\s*[.!]*$', re.I)
 _PAREN = re.compile(rf'(?P<q>[^.,;()]+?)\s*\((?P<g>{GRADE})\)', re.I)
 _LEAD = re.compile(rf'^(?P<g>{GRADE})\s+(?P<q>(?:without|with|using|sem|com|se)\b.+?)\s*[.!]*$', re.I)
-_CS_TEXT = re.compile(rf'\b(?:CS|SS)\s+(?P<g>{GRADE})', re.I)
+_CS_TEXT = re.compile(rf'\b(?:CS|SS|C\.S\.)\s+(?P<g>{GRADE})(?![\w+?])', re.I)
 START_LABELS = ((r'\b(stand|standing|em p[ée]|de p[ée])\b', 'stand start'), (r'\b(sit|sentad[oa]|cs)\b', 'sit start'),
                 (r'\b(crouch|agachad[oa])\b', 'crouch start'), (r'\b(low|lower|baix[oa]s?|bottom)\b', 'low start'),
                 (r'\bstatic\b', 'static start'))
@@ -104,33 +104,33 @@ def _plain_index(text):
     return ''.join(chars), index
 
 
-def ocr_read(window):
-    """OCR text with grades read tolerantly: "8at" is 8a+, "VS" is V5, "VO" is V0."""
-    text = re.sub(r'(?<=\d[abcABC])t\b', '+', window or '')
-    text = re.sub(r'\bV[Ss]\b', 'V5', text)
-    return re.sub(r'\bV[Oo]\b', 'V0', text)
-
-
-def _ocr_grades(window):
-    text = ocr_read(window)
-    return {match.group(0).casefold() for match in re.finditer(rf'(?<![\w+]){GRADE}(?![\w])', text)}
-
-
 def printed_after_name(text, name):
-    """The grades the cited text prints right after the climb's name, or None where the name is not found."""
+    """Exact grade tokens in this entry; OCR character substitutions need an image reading."""
+    entry = _entry_text(text, name)
+    if entry is None:
+        return None
+    return {match.group(0).casefold() for match in re.finditer(rf'(?<![\w+]){GRADE}(?![\w])', entry)}
+
+
+def _entry_text(text, name):
+    """Only this named entry can assign a start qualifier, never the next climb's CS grade.
+
+    The printed text can contain a whole catalogue paragraph. Image-reading notes
+    already belong to one claim and are handled separately, without OCR repair.
+    """
     plain, index = _plain_index(text)
     wanted, _ = _plain_index(name)
     at = plain.find(wanted) if len(wanted) >= 4 else -1
     if at < 0:
         return None
     end = index[at + len(wanted) - 1] + 1
-    return _ocr_grades(text[end:end + 80])
+    return re.split(r'(?:^|[\s.])\d{1,3}\.\s*(?=\S)', text[end:], maxsplit=1)[0][:300]
 
 
 def plan(claims, description='', alternatives=(), name=''):
     """claims: [{id, value, page, target, text}] of one problem's current string grades; alternatives: its
     source_alternatives grade facts [{id, explanation, values, page}]. Returns what each fact becomes."""
-    out = {'format': [], 'misread': [], 'overview': [], 'variants': [], 'moved': [], 'unclear': [], 'redundant': [], 'main': None}
+    out = {'format': [], 'misread': [], 'overview': [], 'variants': [], 'moved': [], 'unclear': [], 'redundant': [], 'deferred': [], 'main': None}
     claims = [{**claim, 'bare': bare(claim['value'])[0], 'noted': bare(claim['value'])[1]} for claim in claims]
     for claim in claims:
         if claim['noted']:
@@ -140,16 +140,37 @@ def plan(claims, description='', alternatives=(), name=''):
     for claim in claims:
         printed = printed_after_name(claim.get('text') or '', name or '')
         described = any(_same(grade, claim['bare']) for grade, _, _ in printed_variants(description))
-        if printed and not described and claim['bare'].casefold() not in printed and claim['value'].casefold() not in printed:
+        mismatch = printed and not described and claim['bare'].casefold() not in printed and claim['value'].casefold() not in printed
+        locator = (claim.get('citation') or {}).get('locator') or {}
+        visual = locator.get('evidenceKind') == 'visual' or locator.get('imageSha256')
+        garbled_v = re.fullmatch(r'V\d{1,2}\+?', claim['bare'], re.I) and re.search(
+            r'\bV[OISE]\b', _entry_text(claim.get('text') or '', name) or '', re.I)
+        if garbled_v or mismatch and (visual or claim.get('verification_note')):
+            # An OCR paragraph cannot disprove a separate native image reading.
+            # Missing/garbled evidence is a reread task, not permission to erase
+            # a claim or to select another printed number as its replacement.
+            out['deferred'].append(claim)
+        elif mismatch:
             out['misread'].append(claim)
         else:
             kept.append(claim)
+    if out['deferred']:
+        out.update(format=[], misread=[], deferred=claims)
+        return out
     if not kept:
         return out
     pages = {}
     for claim in kept:
         pages.setdefault(claim['page'], []).append(claim)
-    entry_page = max(pages, key=lambda page: (len(pages[page]), len({c['bare'].casefold() for c in pages[page]}), -(page or 0)))
+    values = {c['bare'].casefold() for c in kept}
+    complete = [page for page, members in pages.items() if {c['bare'].casefold() for c in members} == values]
+    if not complete:
+        # Retained facts do not declare reliable caption/detail provenance. No
+        # number of duplicate caption claims or page order establishes priority.
+        # A future image interpretation can resolve it under the source policy.
+        out.update(format=[], deferred=kept)
+        return out
+    entry_page = complete[0]
     entry = pages[entry_page]
     variants = {}  # bare grade (casefold) -> (label, sentence)
     for grade, qualifier, sentence in printed_variants(description):
@@ -163,10 +184,21 @@ def plan(claims, description='', alternatives=(), name=''):
                     variants.setdefault(claim['bare'].casefold(), (label, None))
                     break
     if not variants:
+        for claim in entry:
+            if claim['noted']:
+                variants.setdefault(claim['bare'].casefold(), ('sit start', claim['value']))
+            # A scoped native image reading can retain the literal CS clause in
+            # its note even when sourceText is only the printed problem number.
+            # Move only an existing grade claim equal to that clause; never
+            # manufacture the grade from a note or turn VS/VO/VE into digits.
+            for match in _CS_TEXT.finditer('' if claim.get('uncertain') else claim.get('verification_note') or ''):
+                if _same(claim['bare'], match.group('g')):
+                    variants.setdefault(claim['bare'].casefold(), ('sit start', match.group(0)))
+    if not variants:
         for claim in kept:
-            for match in _CS_TEXT.finditer(ocr_read(claim.get('text'))):
+            for match in _CS_TEXT.finditer(_entry_text(claim.get('text') or '', name) or ''):
                 if any(_same(c['bare'], match.group('g')) for c in entry):
-                    variants.setdefault(match.group('g').casefold(), ('sit start', None))
+                    variants.setdefault(match.group('g').casefold(), ('sit start', match.group(0)))
     values = {c['bare'].casefold() for c in entry}
     if len(values) == 1:
         variants = {}
@@ -191,6 +223,10 @@ def plan(claims, description='', alternatives=(), name=''):
         members = [c for c in entry if c['bare'].casefold() == grade]
         out['variants'].append({'grade': members[0]['bare'], 'label': label, 'sentence': sentence, 'claims': members})
         out['moved'].extend(members)
+    # A noted grade moved to its variant must not also be copied back to the
+    # main line by the grade-cell formatting pass.
+    moved = {claim['id'] for claim in out['moved']}
+    out['format'] = [claim for claim in out['format'] if claim['id'] not in moved]
     for page, page_claims in pages.items():
         if page == entry_page:
             continue
@@ -266,6 +302,8 @@ def apply(db, version):
     from .source_integrity import _copy_fact, _deliver_batches, _subject_of, _withdraw_fact, NAME_NOTE_FIELD
     changed = []
     for key, claims, result in list(candidates(db, version)):
+        if result['deferred']:
+            continue
         main = _subject_of(db, key)
         if not main:
             continue
