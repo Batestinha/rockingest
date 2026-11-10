@@ -17,8 +17,10 @@ LOG = logging.getLogger(__name__)
 TIMEOUT_SECONDS = 30
 # One maintenance pass asks the owner once per source; a person's move shows up on the next pass.
 CACHE_SECONDS = 120
-# People place by eye at about ten metres; a point they say is rougher than this anchors nothing.
-ACCEPTED_METRES = 60.0
+# Only a point whose precision is known anchors a map: PRECISE (≤ 10 m) or APPROXIMATE with a stated uncertainty up
+# to this. A point placed with no stated precision (UNKNOWN: "added at home from memory") never bends a map, and a
+# rougher one would loosen the fit more than it steadies it (user decision 2026-11-10).
+ACCEPTED_METRES = 25.0
 RESPONSE_LIMIT = 8 * 1024 * 1024
 _cache = {}
 
@@ -83,8 +85,14 @@ def forget(version_id=None):
         _cache.pop(str(version_id), None)
 
 
-def anchors_on_page(db, version_id, page_id, positions=None):
-    """Boulders this page marks whose owner record a person placed: {entity key: ((x, y), (lon, lat))} in page fractions."""
+def usable(human):
+    """A person's point anchors only with a stated uncertainty within ACCEPTED_METRES."""
+    return bool(human) and human['uncertainty'] is not None and human['uncertainty'] <= ACCEPTED_METRES
+
+
+def anchors_on_page(db, version_id, page_id, positions=None, metres=False):
+    """Boulders this page marks whose owner record a person placed: {entity key: ((x, y), (lon, lat))} in page fractions,
+    with the point's stated uncertainty as a third item when `metres`."""
     positions = corrected(db, version_id) if positions is None else positions
     if not positions:
         return {}
@@ -95,7 +103,8 @@ def anchors_on_page(db, version_id, page_id, positions=None):
     anchors = {}
     for row in rows:
         human, points = positions.get(row['subject_id']), row['points'] or []
-        if not human or not points or (human['uncertainty'] is not None and human['uncertainty'] > ACCEPTED_METRES):
+        if not usable(human) or not points:
             continue
-        anchors[row['subject_key']] = ((sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points)), human['point'])
+        page = (sum(p['x'] for p in points) / len(points), sum(p['y'] for p in points) / len(points))
+        anchors[row['subject_key']] = (page, human['point'], human['uncertainty']) if metres else (page, human['point'])
     return anchors

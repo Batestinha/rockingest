@@ -104,6 +104,30 @@ def spread(longitude, latitude, index, spacing=30.0):
             latitude + radius * math.sin(angle) / 110540)
 
 
+# How far off a page hung on one boulder a person placed may be, as a share of the distance from that boulder.
+# Measured 2026-11-10 by re-hanging the rough sketch pages that print coordinates on each printed boulder in turn
+# (30 pages, 68 trials): 1.0 covered 94% of the true errors (0.35: 59%, 0.5: 68%, 0.75: 74%); the median error fell
+# from 50 to 16 m and the median stated doubt from 1,039 to 49 m.
+REHUNG_SCALE_ERROR = 1.0
+
+
+def reanchored(located, page, ground, metres):
+    """The page's fit moved so that one boulder a person placed lands on that point.
+
+    A rough sketch is mostly off by where it hangs, not by its arrangement: hung on the person's point, the other
+    boulders are as sure as that point plus the fit's scale doubt over their distance from it, and never less sure
+    than before. They stay sketch positions.
+    """
+    base = located['locate']
+    here = base(*page)
+    shift = (ground[0] - here[0], ground[1] - here[1])
+    moved = {**located, 'locate': lambda x, y: (base(x, y)[0] + shift[0], base(x, y)[1] + shift[1]),
+             'anchorPage': {'x': page[0], 'y': page[1]}, 'scaleError': max(located.get('scaleError') or 0.0, REHUNG_SCALE_ERROR),
+             'uncertainty': round(max(metres, MINIMUM_UNCERTAINTY_METRES), 1), 'before': located,
+             'method': located['method'] + '; hung on a boulder placed by hand'}
+    return moved
+
+
 def sketch_located(found):
     """What a stored sketch fit gives: where the page is, and how sure that is at each point of it."""
     from .sketch_inference import locator
@@ -117,6 +141,8 @@ def sketch_located(found):
 
 def uncertainty_at(located, x, y):
     """How far off a point of the page may be: a rough sketch grows less sure away from its anchor."""
+    if located.get('before'):
+        return min(uncertainty_at({**located, 'before': None}, x, y), uncertainty_at(located['before'], x, y))
     anchor, error = located.get('anchorPage'), located.get('scaleError') or 0.0
     if not anchor or not error:
         return located['uncertainty']
@@ -734,11 +760,16 @@ def located_markers(db, version):
         located = page_fit(db, row)[0]
         # A map's own anchors beat a fit that only knows which place the map is of. Two or more boulders
         # a person placed are controls too: they re-fit even a page its printed coordinates placed exactly.
-        human = human_positions.anchors_on_page(db, version['id'], row['page_id'])
+        placed_by_hand = human_positions.anchors_on_page(db, version['id'], row['page_id'], metres=True)
+        human = {key: anchor[:2] for key, anchor in placed_by_hand.items()}
         if len(human) >= 2 or not located or located['uncertainty'] > ANCHORED_LIMIT_METRES:
-            anchored = fit_from_anchors(anchors_on_page(db, version['id'], row['page_id'], human=human), row['width'], row['height'])
+            anchors = anchors_on_page(db, version['id'], row['page_id'], human=human)
+            anchored = fit_from_anchors(anchors, row['width'], row['height'])
             if anchored and human:
                 anchored['method'] = f"{anchored['controls']} boulders located on this map, {len(human)} of them placed by hand"
+            if not anchored and located and len(human) == 1 and len(anchors) == 1:
+                (page, ground, metres), = placed_by_hand.values()
+                anchored = reanchored(located, page, ground, metres)
             located = anchored or located
         if not located:
             continue
@@ -748,6 +779,8 @@ def located_markers(db, version):
         for marker in markers:
             if marker['value'].get('label') != marker['source_label']:
                 continue  # Numbered dots mark problems on the boulder, not the boulder itself.
+            if marker['subject_key'] in human:
+                continue  # A boulder a person placed is an anchor here; the fit never moves it.
             points = (marker['value'].get('geometry') or {}).get('points') or []
             if not points:
                 continue

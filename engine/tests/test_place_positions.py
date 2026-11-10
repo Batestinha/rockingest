@@ -287,8 +287,11 @@ class HumanPlacedAnchors(unittest.TestCase):
     def test_a_boulder_a_person_placed_anchors_its_page_over_what_the_guide_prints(self):
         db = self.db([('b1', .2, .2), ('b2', .8, .3), ('b3', .5, .9), ('b4', .1, .8)],
                      printed=[('b1', .2, .2, (-9.5, 38.5)), ('b4', .1, .8, self.GROUND(.1, .8)[1])])
-        owner = {'subject-b1': self.placed(self.GROUND(.2, .2)[1]), 'subject-b2': self.placed(self.GROUND(.8, .3)[1], 60.0),
-                 'subject-b3': self.placed(self.GROUND(.5, .9)[1], 61.0), 'subject-elsewhere': self.placed((-9.0, 38.0))}
+        # Only a point with a known precision anchors: PRECISE (8 m) and APPROXIMATE within 25 m do; 26 m does not,
+        # and a point placed with no stated precision (UNKNOWN, b4) never bends the map (user decision 2026-11-10).
+        owner = {'subject-b1': self.placed(self.GROUND(.2, .2)[1], 8.0), 'subject-b2': self.placed(self.GROUND(.8, .3)[1], 25.0),
+                 'subject-b3': self.placed(self.GROUND(.5, .9)[1], 26.0), 'subject-b4': self.placed((-9.0, 38.0)),
+                 'subject-elsewhere': self.placed((-9.0, 38.0), 5.0)}
         with patch.object(self.human, 'fetch', return_value=owner) as fetch:
             anchors = positions.anchors_on_page(db, 'v1', 'p1')
         fetch.assert_called_once_with('source-1')
@@ -328,10 +331,10 @@ class HumanPlacedAnchors(unittest.TestCase):
         page = {'page_id': 'p1', 'version_id': 'v1', 'width': 1000, 'height': 1000, 'geometry': None, 'number': 1, 'status': 'fitted', 'work_id': 'w', 'calibration': {'isMap': True}}
         db = self.db([('b1', .2, .2), ('b2', .8, .3), ('b3', .5, .9)], calibrations=[page])
         exact = {'locate': lambda x, y: (-9.9, 38.9), 'uncertainty': 10.0, 'residual': 1.0, 'method': 'printed', 'controls': 2, 'textAnchors': 0, 'level': 'exact'}
-        owner = {'subject-b1': self.placed(self.GROUND(.2, .2)[1]), 'subject-b2': self.placed(self.GROUND(.8, .3)[1], 10.0)}
+        owner = {'subject-b1': self.placed(self.GROUND(.2, .2)[1], 8.0), 'subject-b2': self.placed(self.GROUND(.8, .3)[1], 10.0)}
         with patch.object(positions, 'page_fit', return_value=(exact, None)), patch.object(self.human, 'fetch', return_value=owner):
             found = {marker['subject_key']: (lon, lat, located) for marker, lon, lat, located, _ in positions.located_markers(db, {'id': 'v1'})}
-        self.assertEqual(set(found), {'b1', 'b2', 'b3'})
+        self.assertEqual(set(found), {'b3'})  # the boulders people placed anchor the fit and are never moved by it
         self.assertLess(metres(found['b3'][:2], self.GROUND(.5, .9)[1]), 1)
         self.assertIn('2 of them placed by hand', found['b3'][2]['method'])
         # One hand-placed boulder is not enough to overrule a page placed exactly by what it prints.
@@ -339,3 +342,34 @@ class HumanPlacedAnchors(unittest.TestCase):
         with patch.object(positions, 'page_fit', return_value=(exact, None)), patch.object(self.human, 'fetch', return_value={'subject-b1': owner['subject-b1']}):
             found = {marker['subject_key']: (lon, lat) for marker, lon, lat, _, _ in positions.located_markers(db, {'id': 'v1'})}
         self.assertEqual(found['b3'], (-9.9, 38.9))
+
+
+class OneHandPlacedBoulderHangsARoughSketch(HumanPlacedAnchors):
+    """A rough sketch hangs on its sector and is mostly off by where it hangs (Boulder S, ±3 km): one boulder a person
+    placed with a known precision moves the page onto that point. The others stay sketch positions, surer near it."""
+
+    def located(self, owner):
+        page = {'page_id': 'p1', 'version_id': 'v1', 'width': 1000, 'height': 1000, 'geometry': None, 'number': 1, 'status': 'fitted', 'work_id': 'w', 'calibration': {'isMap': True}}
+        db = self.db([('b1', .2, .2), ('b2', .8, .3), ('b3', .5, .9)], calibrations=[page])
+        off = lambda x, y: (self.GROUND(x, y)[1][0] + .01, self.GROUND(x, y)[1][1])  # hung ~870 m east of the truth
+        rough = {'locate': off, 'uncertainty': 3000.0, 'residual': 0.0, 'method': 'the place named Vivendas', 'controls': 1,
+                 'textAnchors': 0, 'level': 'rough', 'anchorPage': {'x': .5, 'y': .5}, 'scaleError': 0.35}
+        self.human.forget()
+        with patch.object(positions, 'page_fit', return_value=(rough, None)), patch.object(self.human, 'fetch', return_value=owner):
+            return {marker['subject_key']: (lon, lat, located) for marker, lon, lat, located, _ in positions.located_markers(db, {'id': 'v1'})}
+
+    def test_one_precise_boulder_moves_the_rest_and_narrows_their_doubt(self):
+        found = self.located({'subject-b1': self.placed(self.GROUND(.2, .2)[1], 8.0)})
+        self.assertEqual(set(found), {'b2', 'b3'})  # b1 is the anchor and is never re-stated
+        self.assertLess(metres(found['b3'][:2], self.GROUND(.5, .9)[1]), 1)
+        doubt = found['b3'][2]['uncertainty']
+        self.assertEqual(found['b3'][2]['level'], 'rough')  # still a sketch position
+        self.assertLess(doubt, 3000.0)
+        self.assertAlmostEqual(doubt, 10.0 + positions.REHUNG_SCALE_ERROR * metres(self.GROUND(.2, .2)[1], self.GROUND(.5, .9)[1]), delta=2)
+        self.assertIn('placed by hand', found['b3'][2]['method'])
+
+    def test_a_boulder_placed_with_no_stated_precision_moves_nothing(self):
+        found = self.located({'subject-b1': self.placed(self.GROUND(.2, .2)[1])})
+        self.assertEqual(set(found), {'b1', 'b2', 'b3'})
+        self.assertGreater(metres(found['b3'][:2], self.GROUND(.5, .9)[1]), 800)
+        self.assertGreaterEqual(found['b3'][2]['uncertainty'], 3000.0)
