@@ -39,8 +39,9 @@ PARKING_REACH_METRES = 400
 PARKING_SAME_METRES = 30
 GENERIC_PARKING = 'Parking'
 CONTAINER_KINDS = ('area', 'sector', 'region', 'crag', 'wall', 'place_group')
-# Off until Rockexplorer's parking claim accepts a sourceSubjectId (owner contract change, sidecar-da).
-PARKING_REFERENCES = False
+# Rockexplorer's parking claim accepts the parking's own sourceSubjectId since owner 1.13.39 (schema 14, sidecar-da):
+# a parking the source already delivered is referenced, so the sector joins its sectorIds instead of a new PARKING.
+PARKING_REFERENCES = True
 STARS = {'type': ['integer', 'null'], 'enum': [1, 2, 3, None]}
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['parkings', 'approaches', 'tide_sectors', 'climbs'], 'properties': {
     'parkings': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['parking', 'sectors', 'evidence'], 'properties': {
