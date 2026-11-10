@@ -5,7 +5,7 @@ from unittest.mock import patch
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import fact_revisions as revisions, problem_homes
-from rockingest_engine.db import connect, uid
+from rockingest_engine.db import add_unit, connect, uid
 import test_engine
 
 
@@ -89,3 +89,93 @@ class ProblemHomesDatabaseTests(unittest.TestCase):
             rejected = db.execute('SELECT details FROM audit WHERE action=%s AND resource_id=%s', (problem_homes.REJECTED, far)).fetchall()
             self.assertEqual([r['details']['reason'] for r in rejected], ['contradiction'], 'once, though apply ran twice')
             self.assertEqual(rejected[0]['details']['unitId'], unit)
+
+    def table_and_map(self):
+        """A numbered problem table on one page and the sector's sketch map on another (Penoita pp.24-25)."""
+        source, fact = self.ready_fact()
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
+            pages = {}
+            for number in (24, 25):
+                pages[number] = uid()
+                captured = add_unit(db, version['id'], 'page', f'page-{number}', {})
+                db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (captured,))
+                db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,image_blob)
+                    SELECT %s,version_id,%s,%s,'page','',blob,sha256,coalesce(image_blob,%s) FROM pages WHERE id=%s''',
+                           (pages[number], captured, number, 'b' * 64, fact['page_id']))
+
+            def entity(kind, name, label, parent):
+                key = uid()
+                db.execute("""INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (key, version['id'], kind, name, label, parent, Jsonb([kind + ':' + key]), Jsonb(fact['citation'])))
+                revisions.bind_subject(db, str(source['id']), {'key': key})
+                return key
+
+            def stated(key, kind, name, field, page, region=None):
+                locator = {k: v for k, v in (fact['citation'].get('locator') or {}).items() if k != 'region'}
+                if region:
+                    locator['region'] = dict(zip(('x', 'y', 'width', 'height'), region))
+                identifier = uid()
+                db.execute("""INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,fact_sha256,evidence_sha256,uncertain,ready,recipe)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,true,'fixture')""",
+                           (identifier, version['id'], page, fact['unit_id'], key, kind, name, field, Jsonb({'value': name}),
+                            Jsonb({**fact['citation'], 'pageId': str(page), 'locator': locator}), identifier.replace('-', '')[:32] * 2, fact['evidence_sha256']))
+                db.execute("""INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                    SELECT %s,%s,id,%s,'approved',fact_sha256,evidence_sha256,value FROM facts WHERE id=%s""", (uid(), uid(), test_engine.ACTOR, identifier))
+
+            sector = entity('sector', 'Bosque Encantado', '', None)
+            long_rock = entity('boulder', 'Unnamed boulder', '', sector)
+            stated(long_rock, 'boulder', 'Unnamed boulder', 'map_position', pages[24], [0.19, 0.61, 0.10, 0.04])
+            tall_rock = entity('boulder', 'Unnamed boulder', '', sector)
+            stated(tall_rock, 'boulder', 'Unnamed boulder', 'map_position', pages[24], [0.25, 0.36, 0.04, 0.08])
+            listed = entity('problem', 'Abre as portas meu amor', '24', sector)
+            stated(listed, 'problem', 'Abre as portas meu amor', 'name', pages[25])
+            twice = [entity('problem', name, '5', sector) for name in ('Desc.', 'Outro 5')]
+            for key in twice:
+                stated(key, 'problem', 'Desc.', 'name', pages[25])
+        return version, pages, sector, long_rock, tall_rock, listed, twice
+
+    def test_a_table_page_is_read_on_its_sectors_map_page_by_unshared_labels(self):
+        version, pages, sector, long_rock, tall_rock, listed, twice = self.table_and_map()
+        with connect() as db:
+            wanted = problem_homes.due(db, version['id'])
+        cross = [w for w in wanted if w['key'].startswith(problem_homes.CROSS_VERSION)]
+        self.assertEqual(len(cross), 1, 'no same-page reading: the table page shows no boulder')
+        self.assertEqual(len(wanted), 1)
+        context = cross[0]['input']['context']
+        self.assertEqual((cross[0]['input']['pageId'], cross[0]['input']['mapPageId']), (str(pages[25]), str(pages[24])))
+        self.assertEqual([p['key'] for p in context['problems'].values()], [listed], 'both "5"s share a label: neither is asked')
+        self.assertEqual({b['key'] for b in context['boulders'].values()}, {long_rock, tall_rock})
+        self.assertTrue(all(b['kind'] == 'marker' for b in context['boulders'].values()))
+
+    def test_readings_that_disagree_place_the_problem_on_neither(self):
+        version, pages, sector, long_rock, tall_rock, listed, twice = self.table_and_map()
+        with connect() as db:
+            context = problem_homes.due(db, version['id'])[0]['input']['context']
+            refs = {item['key']: ref for ref, item in context['boulders'].items()}
+            for boulder in (long_rock, tall_rock):
+                reading = {'homes': [{'problem': 'P1', 'boulder': refs[boulder], 'evidence': f'the arrow labelled 24 points at the boulder in box {refs[boulder]}'}]}
+                db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,receipt,completed_at) VALUES(%s,%s,'map_calibration',%s,%s,%s,now())""",
+                           (uid(), version['id'], problem_homes.CROSS_VERSION + ':test:' + boulder,
+                            Jsonb({'stage': problem_homes.STAGE, 'pageId': str(pages[25]), 'mapPageId': str(pages[24]), 'context': context}),
+                            Jsonb({'reading': reading, 'provider': 'fixture'})))
+            with patch('rockingest_engine.place_positions.deliver'):
+                problem_homes.apply(db, version)
+            self.assertEqual(str(db.execute('SELECT parent_key FROM entities WHERE key=%s', (listed,)).fetchone()['parent_key']), sector)
+            reasons = [r['details']['reason'] for r in db.execute('SELECT details FROM audit WHERE action=%s AND resource_id=%s', (problem_homes.REJECTED, listed))]
+            self.assertEqual(reasons, ['conflict', 'conflict'])
+
+    def test_one_map_page_reading_homes_the_problem_by_its_label(self):
+        version, pages, sector, long_rock, tall_rock, listed, twice = self.table_and_map()
+        with connect() as db:
+            wanted = problem_homes.due(db, version['id'])[0]
+            refs = {item['key']: ref for ref, item in wanted['input']['context']['boulders'].items()}
+            reading = {'homes': [{'problem': 'P1', 'boulder': refs[long_rock], 'evidence': f'the arrow labelled 24 points at the boulder in box {refs[long_rock]}'}]}
+            db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,receipt,completed_at) VALUES(%s,%s,'map_calibration',%s,%s,%s,now())""",
+                       (uid(), version['id'], wanted['key'], Jsonb(wanted['input']), Jsonb({'reading': reading, 'provider': 'fixture'})))
+            with patch('rockingest_engine.place_positions.deliver'):
+                problem_homes.apply(db, version)
+            self.assertEqual(str(db.execute('SELECT parent_key FROM entities WHERE key=%s', (listed,)).fetchone()['parent_key']), long_rock)
+            home = db.execute('SELECT * FROM facts WHERE subject_key=%s AND recipe=%s', (listed, problem_homes.RECIPE)).fetchone()
+            self.assertTrue(home['verification_note'].startswith(problem_homes.CROSS_NOTE))
+            self.assertEqual(problem_homes.due(db, version['id']), [], 'placed: nothing more to ask')

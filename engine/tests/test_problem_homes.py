@@ -142,3 +142,49 @@ class LabelledPageTests(unittest.TestCase):
             self.assertEqual(place_positions.labelled(blob, refs, 'problem-homes-v2'), drawn)
             self.assertNotEqual(place_positions.labelled(blob, {'B1': [0.1, 0.1, 0.2, 0.2]}, 'problem-homes-v2'), drawn)
             self.assertEqual(place_positions.labelled(blob, {}, 'problem-homes-v2'), place_positions.gridded(blob))
+
+
+class CrossPageTests(unittest.TestCase):
+    """A numbered table facing a sketch map (Penoita pp.24-25): the problem's own label on the map page places it."""
+    context = {'pageId': 'list', 'mapPageId': 'map', 'container': 'sector-bosque', 'problems': {
+        'P1': {'key': 'climb-24', 'name': 'Abre as portas meu amor', 'label': '24', 'filedUnder': 'sector'},
+        'P2': {'key': 'climb-2', 'name': 'Tá a chamar', 'label': '2', 'filedUnder': 'sector'}},
+        'boulders': {'B1': {'key': 'rock-long', 'name': 'Unnamed boulder', 'label': '', 'region': [0.19, 0.61, 0.10, 0.04], 'kind': 'marker',
+                            'regions': [[0.19, 0.61, 0.10, 0.04]]},
+                     'B2': {'key': 'rock-tall', 'name': 'Unnamed boulder', 'label': '', 'region': [0.25, 0.36, 0.04, 0.08], 'kind': 'marker',
+                            'regions': [[0.25, 0.36, 0.04, 0.08]]}}}
+
+    def check(self, *answers):
+        return problem_homes.checked_homes(self.context, {'homes': [dict(zip(('problem', 'boulder', 'evidence'), a)) for a in answers]})
+
+    def test_the_labels_own_arrow_pointing_at_a_boulder_places_it(self):
+        found, rejected = self.check(('P1', 'B1', '24: the arrow labelled 24 points at the boulder in box B1'))
+        self.assertEqual(found, {'climb-24': ('rock-long', '24: the arrow labelled 24 points at the boulder in box B1')})
+        self.assertEqual(rejected, [])
+
+    def test_a_label_printed_on_the_outline_places_it(self):
+        found, _ = self.check(('P2', 'B2', '2 printed on the outline of the boulder in box B2'))
+        self.assertEqual(set(found), {'climb-2'})
+
+    def test_an_answer_that_does_not_quote_the_problems_own_label_is_rejected(self):
+        # "12" contains "2" but is another problem's number; "1-4" is a range, not the label.
+        found, rejected = self.check(('P2', 'B1', 'the arrow labelled 12 points at the boulder in box B1'),
+                                     ('P1', 'B2', 'numbers 1-4 printed on the outline of B2'))
+        self.assertEqual(found, {})
+        self.assertEqual([r['reason'] for r in rejected], ['label_not_cited', 'label_not_cited'])
+
+    def test_a_label_found_near_a_boulder_is_only_nearness(self):
+        found, rejected = self.check(('P1', 'B1', '24 is printed next to the boulder in box B1'))
+        self.assertEqual(found, {})
+        self.assertEqual(rejected[0]['reason'], 'near_only')
+
+    def test_a_cited_label_without_a_printed_link_is_unlocated(self):
+        found, rejected = self.check(('P1', 'B1', '24 appears on the map above B1'))
+        self.assertEqual([r['reason'] for r in rejected], ['unlocated'])
+
+    def test_points_only_links_on_a_map_page_reading(self):
+        # On the problem's own page, a pointing arrow with no box check is not enough: contact is still required there.
+        same = {k: v for k, v in self.context.items() if k != 'mapPageId'}
+        found, rejected = problem_homes.checked_homes(same, {'homes': [{'problem': 'P1', 'boulder': 'B1', 'evidence': 'the arrow labelled 24 points at B1'}]})
+        self.assertEqual(found, {})
+        self.assertEqual(rejected[0]['reason'], 'unlocated')
