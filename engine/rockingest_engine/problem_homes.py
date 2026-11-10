@@ -40,8 +40,10 @@ NEAR_ONLY = re.compile(r'\b(near|nearest|closest|close to|next to|beside|adjacen
 CONTACT = re.compile(r'\b(?:printed|written|drawn|marked|placed|sits?|lies?)\s+(?:on|onto|inside|over|within(?![^.,;]{0,30}\bof\b))\b|\btouch\w*\b|\binside\b|\bwithin\b(?![^.,;]{0,30}\bof\b)'
                      r'|\bon\s+(?:the|its|this)\s+(?:outline|marker|boulder|topo|photo)\b', re.I)
 # A printed number whose own arrow or line points at a boulder is a printed link too (sketch maps draw them so).
-POINTS = re.compile(r'\b(?:arrow|line|leader)\b[^.;]{0,60}?\b(?:points?|pointing|leads?|leading|runs?|running|drawn)\s+(?:at|to|onto|into)\b'
-                    r'|\bpoint(?:s|ing)?\s+(?:at|to)\b', re.I)
+# A direction word may sit between the verb and its target ("points down-left at", "runs over").
+_WAY = r'(?:(?:up|down|left|right|upwards|downwards|diagonally|straight)(?:[- ](?:left|right|up|down))?\s+)?'
+POINTS = re.compile(r'\b(?:arrow|line|leader)\b[^.;]{0,60}?\b(?:points?|pointing|leads?|leading|runs?|running|drawn)\s+' + _WAY + r'(?:at|to|onto|into|over)\b'
+                    r'|\bpoint(?:s|ing)?\s+' + _WAY + r'(?:at|to|onto)\b', re.I)
 
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['homes'], 'properties': {
     'homes': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['problem', 'boulder', 'evidence'], 'properties': {
