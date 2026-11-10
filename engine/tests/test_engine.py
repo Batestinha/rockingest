@@ -29,6 +29,48 @@ def finish_review(version_id):
         workflows.attempt_unit(str(unit['id']), 0)
 
 
+def save_settings(case, settings):
+    """Save settings for one test and put the shared row back exactly as it was.
+
+    Admission only admits an account in the saved configuration (5710821), so a
+    removed or disabled account cannot run from a captured one. The row may not
+    exist yet in a fresh database, and every module shares it, so it is upserted
+    here and restored (or removed again) when the test ends.
+    """
+    with connect() as db:
+        previous = db.execute('SELECT configuration,revision,paused FROM settings WHERE id=1').fetchone()
+        db.execute("""INSERT INTO settings(id,configuration,revision,paused) VALUES(1,%s,%s,false)
+            ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration,revision=excluded.revision,paused=false""",
+                   (Jsonb(settings['configuration']), settings['revision']))
+    def restore():
+        with connect() as db:
+            if previous is None:
+                db.execute('DELETE FROM settings WHERE id=1')
+            else:
+                db.execute('UPDATE settings SET configuration=%s,revision=%s,paused=%s WHERE id=1',
+                           (Jsonb(previous['configuration']), previous['revision'], previous['paused']))
+    case.addCleanup(restore)
+    return settings
+
+
+class only_source:
+    """Run maintenance as if this were the only source: the legacy backfill takes a bounded batch of pages, and other
+    tests' sources in the shared database must not crowd this one out. The sources it retires are restored exactly."""
+    def __init__(self, source_id):
+        self.source_id = source_id
+
+    def __enter__(self):
+        with connect() as db:
+            self.retired = [row['id'] for row in db.execute(
+                'UPDATE sources SET retired_at=now() WHERE retired_at IS NULL AND id<>%s RETURNING id', (self.source_id,)).fetchall()]
+        return self
+
+    def __exit__(self, *_):
+        with connect() as db:
+            db.execute('UPDATE sources SET retired_at=NULL WHERE id=ANY(%s::uuid[])', ([str(i) for i in self.retired],))
+        return False
+
+
 class NoBody(httpx.SyncByteStream):
     def __iter__(self):
         raise AssertionError('PDF body was downloaded before consent')
@@ -986,7 +1028,8 @@ class PersistenceTests(unittest.TestCase):
             map_id=workflows.register_page(db,unit,{'text':'MAP TITLE','blob':'b'*64,'image_blob':'b'*64})
             db.execute("UPDATE pages SET interpretation_recipe='source-relationships-v3' WHERE id=%s",(map_id,))
             db.execute("UPDATE units SET id=gen_random_uuid(),input=jsonb_set(input,'{recipe}','\"source-relationships-v3\"'), input_key='old:'||input_key WHERE input->>'pageId'=%s",(map_id,))
-        workflows.maintain_once()
+        with only_source(source['id']):
+            workflows.maintain_once()
         with connect() as db:
             self.assertEqual(db.execute('SELECT interpretation_recipe FROM pages WHERE id=%s',(fact['page_id'],)).fetchone()['interpretation_recipe'],'source-relationships-v3')
             self.assertFalse(db.execute('SELECT superseded FROM facts WHERE id=%s',(fact['id'],)).fetchone()['superseded'])
@@ -1000,7 +1043,8 @@ class PersistenceTests(unittest.TestCase):
             db.execute("UPDATE pages SET interpretation_recipe='source-relationships-v3' WHERE id=%s",(fact['page_id'],))
             db.execute("UPDATE facts SET recipe='source-relationships-v3' WHERE page_id=%s",(fact['page_id'],))
             add_unit(db,fact['version_id'],'correct',uid(),{'pageId':str(fact['page_id']),'recipe':'source-relationships-v3'})
-        workflows.maintain_once()
+        with only_source(source['id']):
+            workflows.maintain_once()
         with connect() as db:
             actual=db.execute('SELECT ready,superseded FROM facts WHERE id=%s',(fact['id'],)).fetchone()
             self.assertEqual(actual,{'ready':True,'superseded':False})
@@ -1661,18 +1705,7 @@ class ExtendedPersistenceTests(PersistenceTests):
             self.assertEqual([row['number'] for row in rows], [1, 2, 3]); self.assertTrue(rows[0]['current'])
 
     def saved_settings(self, settings):
-        # Admission only admits an account in the saved configuration (5710821), so
-        # a removed or disabled account cannot run from a captured one. Restore after.
-        with connect() as db:
-            previous = db.execute('SELECT configuration,revision,paused FROM settings WHERE id=1').fetchone()
-            db.execute('UPDATE settings SET configuration=%s,revision=%s,paused=false WHERE id=1',
-                       (Jsonb(settings['configuration']), settings['revision']))
-        def restore():
-            with connect() as db:
-                db.execute('UPDATE settings SET configuration=%s,revision=%s,paused=%s WHERE id=1',
-                           (Jsonb(previous['configuration']), previous['revision'], previous['paused']))
-        self.addCleanup(restore)
-        return settings
+        return save_settings(self, settings)
 
     def test_provider_output_survives_recovery_without_another_call(self):
         from rockingest_engine import provider
