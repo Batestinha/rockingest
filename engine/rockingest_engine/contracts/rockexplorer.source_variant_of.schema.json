@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "mainSourceSubjectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "qualifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "printed": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "mainSourceSubjectId",
+    "qualifier",
+    "printed"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/source_variant_of.schema.json"
+}

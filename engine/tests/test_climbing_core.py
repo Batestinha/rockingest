@@ -3,6 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
+from rockingest_engine import climbing_core
 from rockingest_engine.climbing_core import validate_claim
 
 
@@ -54,3 +55,25 @@ class ClimbingCoreClaims(unittest.TestCase):
         value['lineOrigin'] = 'linked-map'
         with self.assertRaises(Exception):
             validate_claim('sector', 'approach_route', value)
+
+
+class VendoredCoreSchemas(unittest.TestCase):
+    """The claim schemas travel from Rockexplorer as generated files; they must be the owner's current ones."""
+
+    def test_the_vendored_files_are_the_ones_the_manifest_names(self):
+        import hashlib, json
+        manifest = json.loads((climbing_core.DIRECTORY / 'rockexplorer.manifest.json').read_text())
+        for name, digest in manifest['files'].items():
+            self.assertEqual(hashlib.sha256((climbing_core.DIRECTORY / name).read_bytes()).hexdigest(), digest, name)
+
+    def test_schema_14_claims_validate(self):
+        parking = {'name': 'P', 'point': [-9.4, 38.7], 'where': None, 'sourceSubjectId': 'subject-1'}
+        climbing_core.validate_claim('sector', 'served_by_parking', {'schemaVersion': 1, 'parking': parking, 'evidence': 'printed'})
+        climbing_core.validate_claim('problem', 'source_variant_of', {'schemaVersion': 1, 'mainSourceSubjectId': 'm', 'qualifier': 'stand start', 'printed': None})
+        registry = climbing_core._characteristics()
+        self.assertIn('SIT_START', registry['definitions']); self.assertIn('TRAVERSE', registry['definitions'])
+
+    def test_the_vendored_core_is_at_least_the_owner_that_reads_schema_14(self):
+        import json
+        vendored = json.loads((climbing_core.DIRECTORY / 'rockexplorer.vendored.json').read_text())
+        self.assertGreaterEqual(tuple(int(part) for part in vendored['version'].split('.')), (1, 13, 44))

@@ -139,6 +139,36 @@
         "unit": "STAR",
         "direction": "HIGHER_IS_BETTER"
       }
+    },
+    "SIT_START": {
+      "key": "SIT_START",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Sit start",
+        "description": "The problem starts sitting (a guide's \"CS\", começa sentado)."
+      }
+    },
+    "TRAVERSE": {
+      "key": "TRAVERSE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Traverse",
+        "description": "The problem traverses the boulder (a guide's \"trav\")."
+      }
     }
   },
   "sourceKindAliases": {
