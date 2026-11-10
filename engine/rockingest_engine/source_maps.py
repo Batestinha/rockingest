@@ -98,7 +98,8 @@ def plan(db, version):
     """Each sector's and area's chosen map pages in this version, with the place's source subject."""
     places = {row['key']: row['kind'] for row in db.execute(
         "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('sector','area')", (version['id'],)).fetchall()}
-    chosen = select(_markers(db, version['id']), places)
+    from .source_map_spreads import classify
+    chosen = classify(db, version['id'], select(_markers(db, version['id']), places))
     subjects = {row['entity_key']: str(row['source_subject_id']) for row in db.execute(
         'SELECT entity_key,source_subject_id FROM source_entity_bindings WHERE entity_key=ANY(%s)', (list(places),)).fetchall()}
     return {key: {'kind': places[key], 'subject': subjects.get(key), 'maps': maps} for key, maps in chosen.items()}
@@ -117,7 +118,10 @@ def _render(document, number):
     try:
         width, height = page.get_size()
         bitmap = page.render(scale=RENDER_LONG_SIDE / max(width, height))
-        return bitmap.to_pil().convert('RGB')
+        try:
+            return bitmap.to_pil().convert('RGB')
+        finally:
+            bitmap.close()
     finally:
         page.close()
 
@@ -129,6 +133,82 @@ def _jpeg(image):
     return {'imageSha256': hashlib.sha256(data).hexdigest(), 'mimeType': 'image/jpeg', 'width': image.width, 'height': image.height}, data
 
 
+def spread_crop(pages, sizes, crops):
+    """Page-fraction figure boxes in the coordinates of a same-scale, left-to-right spread."""
+    width, height = sum(sizes[page][0] for page in pages), max(sizes[page][1] for page in pages)
+    boxes, offset = [], 0
+    for page in pages:
+        page_width, page_height = sizes[page]
+        crop = crops.get(str(page))
+        if crop is None:
+            # Never lose an unlocated half by cropping to markers from the other page.
+            crop = [0, 0, 1, 1]
+        x, y, w, h = crop
+        boxes.append(((offset + x * page_width) / width, y * page_height / height,
+                      (offset + (x + w) * page_width) / width, (y + h) * page_height / height))
+        offset += page_width
+    return crop_of(boxes, margin=0)
+
+
+def render_map(document, chosen, cache=None):
+    """One page or an evidence-backed spread, with identical scale on both halves."""
+    from PIL import Image
+    spread = chosen.get('spread') or {'pages': [chosen['page']], 'crops': {str(chosen['page']): chosen['crop']}}
+    pages = spread['pages']
+    if cache and cache.get('key') == tuple(pages):
+        crop = (spread['crops'].get(str(pages[0])) if len(pages) == 1 else
+                spread_crop(pages, cache['sizes'], spread['crops']))
+        return cache['full'], crop
+    if cache and cache.get('full') is not None:
+        cache.pop('full').close()
+    if len(pages) == 1:
+        full = _render(document, pages[0])
+        if cache is not None:
+            cache.update(key=tuple(pages), full=full, sizes={pages[0]: full.size})
+        return full, spread['crops'].get(str(pages[0]))
+    sizes = {}
+    for number in pages:
+        page = document[number - 1]
+        try:
+            sizes[number] = page.get_size()
+        finally:
+            page.close()
+    scale = RENDER_LONG_SIDE / max(max(size) for size in sizes.values())
+    rendered = []
+    try:
+        for number in pages:
+            page = document[number - 1]
+            try:
+                bitmap = page.render(scale=scale)
+                try:
+                    rendered.append(bitmap.to_pil().convert('RGB'))
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        pixels = {number: image.size for number, image in zip(pages, rendered, strict=True)}
+        full = Image.new('RGB', (sum(image.width for image in rendered), max(image.height for image in rendered)), 'white')
+        offset = 0
+        for image in rendered:
+            full.paste(image, (offset, 0))
+            offset += image.width
+        if cache is not None:
+            cache.update(key=tuple(pages), full=full, sizes=pixels)
+        return full, spread_crop(pages, pixels, spread['crops'])
+    finally:
+        for image in rendered:
+            image.close()
+
+
+def citation(title, chosen):
+    spread = chosen.get('spread') or {}
+    pages = spread.get('printedPages') or spread.get('pages') or [chosen['page']]
+    # Existing single-page fallbacks keep their citation. A spread without readable printed labels explicitly uses PDF pages.
+    pdf = 'PDF ' if len(pages) > 1 and not spread.get('printedPages') else ''
+    label = f'p. {pages[0]}' if len(pages) == 1 else f'pp. {pages[0]}–{pages[-1]}'
+    return f'{title}, {pdf}{label} (original guide map)'[:2000]
+
+
 def build(db, version, planned):
     """Render and store each held place's set; returns how many sets got a new revision."""
     import pypdfium2
@@ -136,34 +216,37 @@ def build(db, version, planned):
     current = {row['subject_key']: row for row in db.execute("""SELECT DISTINCT ON (subject_key) * FROM source_maps WHERE version_id=%s
         ORDER BY subject_key,revision DESC""", (version['id'],)).fetchall()}
     document = pypdfium2.PdfDocument(blobs.path(version['original_blob']))
-    renders, made = {}, 0
+    made, render_cache = 0, {}
     try:
         for key in sorted(set(planned) | set(current)):
             place = planned.get(key) or {'kind': None, 'subject': current[key]['payload']['sourceSubjectId'], 'maps': []}
             if not place['subject'] or not held(db, version['id'], key):
                 continue
-            maps, images = [], []
+            maps, image_data = [], []
             for chosen in place['maps']:
-                if chosen['page'] not in renders:
-                    renders.clear()  # one page in memory at a time: a 2400 px render is ~17 MB
-                    renders[chosen['page']] = _render(document, chosen['page'])
-                full = renders[chosen['page']]
+                full, crop = render_map(document, chosen, render_cache)
                 meta_full, data_full = _jpeg(full)
                 meta_crop, data_crop = None, None
-                if chosen['crop']:
-                    x, y, w, h = chosen['crop']
+                if crop:
+                    x, y, w, h = crop
                     cropped = full.crop((round(x * full.width), round(y * full.height), round((x + w) * full.width), round((y + h) * full.height)))
-                    meta_crop, data_crop = _jpeg(cropped)
-                map_id = stable_id(version['id'], 'source-map', str(chosen['page']), meta_crop['imageSha256'] if meta_crop else meta_full['imageSha256'])
-                maps.append({'mapId': map_id, 'page': chosen['page'], 'citation': f"{title}, p. {chosen['page']} (original guide map)"[:2000],
-                             'crop': chosen['crop'], 'markers': chosen['markers'], 'full': meta_full, 'cropped': meta_crop})
-                images.append({'full': blobs.put(data_full), 'cropped': blobs.put(data_crop) if data_crop else None})
+                    try:
+                        meta_crop, data_crop = _jpeg(cropped)
+                    finally:
+                        cropped.close()
+                page_key = '-'.join(str(n) for n in chosen.get('spread', {}).get('pages', [chosen['page']]))
+                map_id = stable_id(version['id'], 'source-map', page_key, meta_crop['imageSha256'] if meta_crop else meta_full['imageSha256'])
+                maps.append({'mapId': map_id, 'page': chosen['page'], 'citation': citation(title, chosen),
+                             'crop': crop, 'markers': chosen['markers'], 'full': meta_full, 'cropped': meta_crop})
+                image_data.append((data_full, data_crop))
             content = hashlib.sha256(repr([(m['mapId'], m['crop'], m['full']['imageSha256']) for m in maps]).encode()).hexdigest()
             previous = current.get(key)
-            if previous and previous['content_sha256'] == content:
+            if previous and previous['content_sha256'] == content and (
+                    [m['citation'] for m in previous['payload']['maps']] == [m['citation'] for m in maps]):
                 continue
             if not previous and not maps:
                 continue
+            images = [{'full': blobs.put(full), 'cropped': blobs.put(cropped) if cropped else None} for full, cropped in image_data]
             revision = (previous['revision'] + 1) if previous else 1
             kind = KINDS.get(place['kind']) or (previous['payload']['subjectKind'] if previous else 'SECTOR')
             payload = {'schemaVersion': 1, 'contract': CONTRACT, 'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']),
@@ -173,6 +256,8 @@ def build(db, version, planned):
                        (stable_id(version['id'], 'source-maps', key, str(revision)), version['id'], key, revision, content, Jsonb(payload), Jsonb(images)))
             made += 1
     finally:
+        if render_cache.get('full') is not None:
+            render_cache['full'].close()
         document.close()
     return made
 
@@ -181,9 +266,12 @@ def maintain(db):
     """Plan one finished version per pass whose map readings changed since its last plan."""
     for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
             WHERE v.current AND s.retired_at IS NULL AND s.kind='file' ORDER BY v.id""").fetchall():
-        inputs = db.execute("""SELECT md5(string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id)) AS sha
-            FROM facts m JOIN entities e ON e.key=m.subject_key WHERE m.version_id=%s AND m.field='map_position' AND NOT m.superseded AND NOT m.removed""",
-                            (version['id'],)).fetchone()['sha']
+        inputs = db.execute("""SELECT CASE WHEN markers.sha IS NULL THEN NULL ELSE md5(concat_ws('/', markers.sha,
+            (SELECT string_agg(u.input_key||u.receipt::text,',' ORDER BY u.input_key) FROM units u
+             WHERE u.version_id=%s AND u.input->>'stage'='source_map_spread' AND u.receipt IS NOT NULL))) END AS sha
+             FROM (SELECT string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id) AS sha
+             FROM facts m JOIN entities e ON e.key=m.subject_key WHERE m.version_id=%s AND m.field='map_position' AND NOT m.superseded AND NOT m.removed) markers""",
+                            (version['id'], version['id'])).fetchone()['sha']
         if not inputs:
             continue
         seen = db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s', (version['id'],)).fetchone()
@@ -191,8 +279,10 @@ def maintain(db):
             continue
         try:
             with db.transaction():
-                made = build(db, version, plan(db, version))
-                detail = {'sets': made}
+                planned = plan(db, version)
+                made = build(db, version, planned)
+                detail = {'sets': made, 'classifications': [dict(place=key, **chosen['spread'])
+                          for key, place in planned.items() for chosen in place['maps']]}
         except Exception as error:
             # Recorded against these inputs, so a page that cannot be rendered is not retried every pass.
             made, detail = 0, {'failed': type(error).__name__}

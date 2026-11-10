@@ -456,6 +456,9 @@ def _render_labelled(blob, refs):
 
 
 def perform(unit, settings):
+    if unit['input'].get('stage') == 'source_map_spread':
+        from .source_map_spreads import perform as read_spread
+        return read_spread(unit, settings)
     if unit['input'].get('stage') == 'book':
         from .book_reading import perform as read_book
         return read_book(unit, settings)
@@ -497,6 +500,9 @@ def read_page(unit, settings, *, hint=None):
 
 
 def commit(db, unit, result):
+    if unit['input'].get('stage') == 'source_map_spread':
+        from .source_map_spreads import commit as commit_spread
+        return commit_spread(db, unit, result)
     if unit['input'].get('stage') == 'book':
         from .book_reading import commit as commit_book
         return commit_book(db, unit, result)
@@ -1452,6 +1458,12 @@ def _schedule_version(db, version, paused):
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
     problem_homes.apply(db, version)
+    from . import source_map_spreads
+    for wanted in [] if paused else source_map_spreads.due(db, version):
+        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
     linked = linked_maps.apply(db, version)
     stored = derive(db, version, preferred=linked) + linked
     keep_marked_boulders(db, version)
