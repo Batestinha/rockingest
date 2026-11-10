@@ -43,14 +43,21 @@ def selected_facts(db, source_id, body):
         if not fact:
             fail('review_evidence_changed')
         chosen.append((fact, decision))
-    priors = {row['fact_id']: row for row in db.execute('''SELECT f.id AS fact_id,latest.* FROM facts f CROSS JOIN LATERAL(
+    priors = {row['fact_id']: row for row in db.execute('''SELECT f.id AS fact_id,latest.*,
+        EXISTS(SELECT 1 FROM decisions approved LEFT JOIN deliveries sent ON sent.id=approved.request_id
+            WHERE (approved.fact_id=f.id OR approved.id=f.inherited_decision_id)
+            AND approved.decision='approved' AND sent.state IS DISTINCT FROM 'revoked') AS active_approval
+        FROM facts f CROSS JOIN LATERAL(
         SELECT d.id,d.decision,delivery.state AS delivery_state FROM decisions d LEFT JOIN deliveries delivery ON delivery.id=d.request_id
         WHERE d.fact_id=f.id OR d.id=f.inherited_decision_id ORDER BY d.created_at DESC,d.id DESC LIMIT 1) latest
         WHERE f.id=ANY(%s::uuid[])''', ([fact['id'] for fact, _ in chosen],)).fetchall()}
     selected = []
     for fact, decision in chosen:
         prior = priors.get(fact['id'])
-        if prior and prior['decision'] == 'approved' and prior['delivery_state'] != 'revoked':
+        # A correction records feedback for a new reading; it neither rewrites
+        # the approved fact nor authorizes a replacement delivery. Keep the old
+        # approval sealed while allowing the reviewer to amend their request.
+        if prior and prior['active_approval'] and decision['decision'] != 'corrected':
             fail('fact_already_approved')
         selected.append((fact, decision, str(prior['id']) if prior else None))
     if len({str(item[0]['id']) for item in selected}) != len(selected):
