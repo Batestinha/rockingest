@@ -142,6 +142,16 @@ def map_context_for(db, version_id, page_id, problems, sector_key):
         AND EXISTS(SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=e.key) ORDER BY e.key,m.id""", (version_id, sector_key, page_id)).fetchall()
     if len(boulders) < MAP_MINIMUM_MARKERS:
         return None
+    # Only a label printed once in the sector names one climb: Parque de Merendas prints 1-9 twice (da's cross-page rules).
+    counts = {}
+    for row in db.execute("""SELECT e.source_label FROM entities e LEFT JOIN entities parent ON parent.key=e.parent_key
+            WHERE e.version_id=%s AND e.kind IN ('problem','route') AND e.source_label<>''
+            AND (e.parent_key=%s OR parent.parent_key=%s)""", (version_id, sector_key, sector_key)).fetchall():
+        label = row['source_label'].strip().casefold()
+        counts[label] = counts.get(label, 0) + 1
+    problems = [row for row in problems if counts.get((row['source_label'] or '').strip().casefold(), 0) == 1]
+    if not problems:
+        return None
     problems = sorted(problems, key=lambda r: str(r['key']))[:MOST_PROBLEMS]
     boulders = boulders[:MOST_BOULDERS]
     placed = regions_on_page(db, version_id, page_id, [r['key'] for r in boulders])
@@ -242,6 +252,22 @@ def _gap(a, b):
     return (dx * dx + dy * dy) ** 0.5
 
 
+_RANGE = r'\s*(?:-|–|—|a|to|até)\s*\d'
+
+
+def cites_label(evidence, label):
+    """Whether the evidence quotes this problem's own label as a token, not as part of another number or a range."""
+    label = (label or '').strip()
+    if not label:
+        return False
+    for match in re.finditer(rf'(?<![\w]){re.escape(label)}(?![\w])', evidence, re.I):
+        before, after = evidence[:match.start()], evidence[match.end():]
+        if re.match(_RANGE, after, re.I) or re.search(r'\d\s*(?:-|–|—|a|to|até)\s*$', before, re.I):
+            continue
+        return True
+    return False
+
+
 def checked_homes(context, reading):
     """Answers this page supports, and the ones it does not with why.
 
@@ -260,6 +286,8 @@ def checked_homes(context, reading):
         boxes = boulder.get('regions') or ([boulder['region']] if 'region' in boulder else [])
         if NEAR_ONLY.search(evidence) and not CONTACT.search(evidence):
             reason = 'near_only'
+        elif context.get('mode') == 'map' and not cites_label(evidence, problem.get('label')):
+            reason = 'label_not_cited'
         elif 'region' in problem and boxes:
             if min(_gap(problem['region'], box) for box in boxes) > GAP:
                 reason = 'contradiction'
@@ -292,10 +320,20 @@ def apply(db, version):
     if not units:
         return
     keep, source = set(), str(version['source_id'])
+    units = [unit for unit in units if unit['input']['context'].get('mode') != 'map' or MAP_HOMES_APPLY]
+    # Two readings that put one problem on different boulders place it on neither, and the conflict is audited.
+    placements = {}
     for unit in units:
-        if unit['input']['context'].get('mode') == 'map' and not MAP_HOMES_APPLY:
-            continue
+        for problem_key, (boulder_key, _) in checked_homes(unit['input']['context'], unit['receipt']['reading'])[0].items():
+            placements.setdefault(problem_key, set()).add(boulder_key)
+    conflicts = {key for key, boulders in placements.items() if len(boulders) > 1}
+    for key in sorted(conflicts):
+        if not db.execute("SELECT 1 FROM audit WHERE action=%s AND resource_id=%s AND details->>'reason'='conflict'", (REJECTED, key)).fetchone():
+            db.execute('INSERT INTO audit(actor_id,action,resource_id,details) VALUES(NULL,%s,%s,%s)',
+                       (REJECTED, key, Jsonb({'problem': key, 'reason': 'conflict', 'boulders': sorted(placements[key]), 'recipe': RECIPE})))
+    for unit in units:
         found, rejected = checked_homes(unit['input']['context'], unit['receipt']['reading'])
+        found = {key: value for key, value in found.items() if key not in conflicts}
         for answer in rejected:
             # Visible to review, once per reading, problem and reason: the page answered but did not support it.
             if not db.execute("""SELECT 1 FROM audit WHERE action=%s AND resource_id=%s AND details->>'unitId'=%s AND details->>'reason'=%s""",
