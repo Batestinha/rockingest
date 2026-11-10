@@ -205,7 +205,7 @@ def prepare_call_directory(directory, connection, prompt, *, image_blob=None, im
     return images, prompt
 
 
-def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None):
+def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None, execution_scope=None):
     # Session lock only; no transaction/source lock is held across inference.
     # Duplicate DBOS deliveries and different jobs with identical inputs share
     # the first durable response instead of paying for simultaneous calls.
@@ -220,20 +220,30 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
             with ExitStack() as admission:
                 return _invoke(task,prompt,schema,job_id,attempt,settings,image_blob,image_region,
                     route_offset=route_offset,image_blobs=image_blobs,image_detail=image_detail,quality_first=quality_first,
-                    structured_input=structured_input,health_probe=health_probe,admission_session=lock,admission=admission)
+                    structured_input=structured_input,health_probe=health_probe,admission_session=lock,admission=admission,
+                    execution_scope=execution_scope)
         finally:
             lock.execute('SELECT pg_advisory_unlock(hashtextextended(%s,0))',(key,))
 
 
-def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None, admission_session=None, admission=None):
+def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None, admission_session=None, admission=None, execution_scope=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
     limits=settings.get('interpretation_limits') or {'callSeconds':1200,'outputTokens':32768}
     limits={'callSeconds':max(30,min(1800,int(limits['callSeconds']))),
             'outputTokens':max(1024,min(65536,int(limits['outputTokens'])))} if quality_first or task=='parser_repair' else {'callSeconds':240,'outputTokens':12000}
+    if execution_scope is not None:
+        from . import provider_scope
+        provider_scope.validate(execution_scope, task, attempt)
+        provider_scope.bind_invocation(execution_scope, task, prompt, schema, job_id, image_blob, image_region,
+            image_blobs=image_blobs, image_detail=image_detail, structured_input=structured_input)
+        if health_probe is not None or route_offset or not quality_first:
+            raise RuntimeError('provider_scope_invalid')
+        limits={key:execution_scope[key] for key in ('callSeconds','outputTokens')}
     request_data = {'prompt': prompt, 'schema': schema, 'image': image_blob,
                          **({'healthProbe':health_probe} if health_probe else {}),
                          **({'structuredInputBlob':blobs.put(canonical(structured_input))} if structured_input is not None else {}),
                          **({'execution':limits} if quality_first else {}),
+                         **({'executionScope':execution_scope} if execution_scope is not None else {}),
                          **({'responseTransport':ARTIFACT_PROTOCOL} if artifact_transport(task,schema,quality_first) else {}),
                          **({'imageInspectionPolicy':IMAGE_INSPECTION_POLICY} if artifact_transport(task,schema,quality_first) and (image_blob or image_blobs) else {}),
                          **({'images': image_blobs} if image_blobs else {}),
@@ -243,6 +253,11 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
     restored = None
     with connect() as db:
         prior = db.execute('SELECT * FROM agent_attempts WHERE id=%s', (attempt_id,)).fetchone()
+        constrained = None
+        if execution_scope is not None:
+            constrained = provider_scope.current(db, execution_scope, task, attempt, settings,
+                                                  needs_vision=bool(image_blob or image_blobs))
+            provider_scope.prior_matches(prior, constrained, execution_scope)
         if prior and task=='parser_repair' and not quality_first:
             # Learning uses the configured bounded budget. Pin it per attempt,
             # separately from semantic input identity, so a budget change never
@@ -273,12 +288,17 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 ('provider:' + str(prior['connection_id']),)).fetchone()
             error.retry_after = max(1, cooldown['seconds']) if cooldown else 60
             raise error
+        if execution_scope is not None and prior and restored is None:
+            # An interrupted one-shot call may have spent its allowance. Only a
+            # retained response can complete it; never issue a second native call.
+            raise RuntimeError('provider_scope_interrupted')
         if restored is None:
             from .provider_admission import reserve
             connection, choice, revision = admission.enter_context(reserve(admission_session,
                 task, job_id, attempt, settings, needs_vision=bool(image_blob or image_blobs),
                 quality_first=quality_first, route_offset=route_offset, health_probe=health_probe,
-                pinned=prior['selection'] if prior and prior['selection'] else None))
+                pinned=prior['selection'] if prior and prior['selection'] else constrained,
+                execution_scope=execution_scope))
             if prior and prior['selection']:
                 revision = prior['settings_revision']
         else:
@@ -295,9 +315,18 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                       reasoning_settings,prompt_sha256,state,selection,credential_generation) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,%s) ON CONFLICT DO NOTHING''',
                    (attempt_id, job_id, attempt, task, connection['id'], connection['provider'], choice['model'], revision,
                     Jsonb(choice.get('reasoningSettings', {})), prompt_sha, Jsonb({'connection': connection, 'choice': choice,
+                        **({'executionScope':execution_scope} if execution_scope is not None else {}),
                         **({'execution':limits} if task=='parser_repair' and not quality_first else {})}),
                     connection_health.generation(connection)))
-        fingerprint = digest({'task': task, 'request': request_data, 'route': {
+        # An immutable attempt binds its complete authorization scope above.
+        # Renewed operator expiry/batch IDs do not change the source question:
+        # reuse paid evidence only for the same semantic input and exact route.
+        reusable_request = ({k:v for k,v in request_data.items() if k != 'executionScope'}
+                            if execution_scope is not None else request_data)
+        fingerprint = digest({'task': task, 'request': reusable_request,
+            **({'scopedRoute': {'settingsRevision': execution_scope['settingsRevision'],
+                               'credentialGenerationSha256': execution_scope['credentialGenerationSha256']}}
+               if execution_scope is not None else {}), 'route': {
             key: choice.get(key) for key in ('provider','model','accessType','endpoint','reasoningSettings')},
             'account': str(connection['id'])})
         db.execute('''UPDATE agent_attempts SET request_blob=coalesce(request_blob,%s),
@@ -320,6 +349,11 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 inference_capture.store_response(db, attempt_id, text, saved['usage'], reused_from=saved['id'])
                 if saved['state']=='partial': db.execute("UPDATE agent_attempts SET state='partial' WHERE id=%s",(attempt_id,))
                 restored = (text, saved['usage'], connection, choice, revision, saved['id'])
+            elif execution_scope is not None and db.execute('''SELECT 1 FROM agent_attempts
+                WHERE request_fingerprint=%s AND id<>%s LIMIT 1''', (fingerprint, attempt_id)).fetchone():
+                # Renewing an authorization cannot turn an uncertain paid call
+                # into another launch. Reconcile the original attempt first.
+                raise RuntimeError('provider_scope_interrupted')
     if restored is not None:
         text, usage, connection, choice, revision, reused_from = restored
         return parsed_response(attempt_id, text, usage, connection, choice, revision, reused_from=reused_from)
@@ -331,7 +365,9 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             request = AgentRequest(task=task, prompt=prompt, job_id=job_id, cwd=directory,
                                    timeout_seconds=limits['callSeconds'], images=images, output_schema=schema,
                                    reasoning_settings=choice.get('reasoningSettings', {}), max_output_tokens=limits['outputTokens'],
-                                   response_observer=inference_capture.api_response)
+                                   response_observer=inference_capture.api_response,
+                                   client_metadata_observer=(lambda value: inference_capture.event(canonical({
+                                       'type':'subscription.metadata','metadata':value})+b'\n')) if execution_scope is not None else None)
             with inference_capture.capture(str(attempt_id)):
                 if connection['access_type'] == 'api':
                     text, usage = native_api(connection, choice['model'], request)
