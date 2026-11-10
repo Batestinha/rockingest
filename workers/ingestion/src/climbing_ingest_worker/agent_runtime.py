@@ -181,6 +181,7 @@ class AgentRequest:
     max_output_tokens: int = 16384
     expect_json: bool = True
     response_observer: Callable[[dict[str, Any]], None] | None = dataclasses.field(default=None,repr=False,compare=False)
+    client_metadata_observer: Callable[[dict[str, Any]], None] | None = dataclasses.field(default=None,repr=False,compare=False)
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,33 @@ def last_attempt_metadata() -> dict[str, Any]:
 
 def canonical(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def client_usage_metadata(result: dict[str, Any]) -> dict[str, Any]:
+    """Nonsecret numeric client counters only; never stdout, stderr or task text."""
+    def counters(value):
+        if not isinstance(value, dict): return {}
+        return {key: number for key, number in list(value.items())[:64]
+                if isinstance(key, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,79}', key)
+                and type(number) in (int, float) and 0 <= number < 1e15}
+    usage = result.get('modelUsage')
+    return {'usage': counters(result.get('usage')),
+        'modelUsage': {name: counters(value) for name, value in list(usage.items())[:32]
+                      if isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}', name)} if isinstance(usage, dict) else {},
+        'numTurns': result.get('num_turns', result.get('numTurns'))
+            if type(result.get('num_turns', result.get('numTurns'))) is int and
+                0 <= result.get('num_turns', result.get('numTurns')) <= MAX_TURNS else None}
+
+
+def observe_client_metadata(request: AgentRequest, result: dict[str, Any]) -> None:
+    if request.client_metadata_observer is None:
+        return
+    try:
+        request.client_metadata_observer(client_usage_metadata(result))
+    except Exception:
+        # Accounting must never discard a paid completion. The normal response
+        # is still returned for durable storage; expose only this fixed code.
+        print('client_usage_metadata_capture_unavailable', file=sys.stderr, flush=True)
 
 
 def strict_json(text: str) -> Any:
@@ -801,6 +829,8 @@ def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                     failure=unclassified_failure(provider,stdout,stderr,process.returncode,elapsed)
                 raise failure
             result = strict_json(stdout)
+            if isinstance(result, dict):
+                observe_client_metadata(request, result)
             if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
                 raise unclassified_failure(provider,stdout,stderr,process.returncode,elapsed)
             # A turn or output cap is the page's size, not the account: let recovery split the work.

@@ -182,7 +182,7 @@ def waiting_reason(configuration, request, limited):
 
 @contextmanager
 def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
-            quality_first=False, route_offset=0, health_probe=None, pinned=None):
+            quality_first=False, route_offset=0, health_probe=None, pinned=None, execution_scope=None):
     """Keep only session/file locks across native execution, never a transaction."""
     key = lock_key(work_id)
     admitted = False
@@ -195,6 +195,12 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
                 JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
                 WHERE u.id=%s''', (work_id,)).fetchone()
             latest = db.execute('SELECT revision,paused FROM settings WHERE id=1 FOR SHARE').fetchone()
+            if execution_scope is not None:
+                from . import provider_scope
+                constrained = provider_scope.current(db, execution_scope, task, attempt, settings,
+                                                      needs_vision=needs_vision)
+                if pinned != constrained:
+                    raise RuntimeError('provider_scope_prior_mismatch')
             if unit:
                 if unit['retired_at'] or not unit['current']:
                     raise Waiting('inference_source_unavailable')
