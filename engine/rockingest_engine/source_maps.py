@@ -1,0 +1,248 @@
+"""The guide's own maps of each place, for its Overview: the cropped figure, with the full printed page beside it.
+
+User request and decisions 2026-11-10 (plan: ~/plans/source-maps-on-overview.md): a sector shows the original sketch
+maps of that sector, an area those of that area; each place only its own maps; their visibility follows the place.
+
+A page is a place's map when the guide draws the place's own things on it:
+- a sector: map markers of at least two of its own boulders;
+- an area: locator markers of its sectors, or else of at least two of its own boulders.
+Only pages read as maps count (a calibration with isMap true). At most three per place, most markers first. The
+crop is the union of those markers plus a margin, cut from the full-page render, which is kept for "full page".
+
+Each place's set goes to RockDB (rockingest.source-map.v1, agreed with sidecar-94) as one delivery that replaces
+the previous one. A new revision is made only when the set's content changes; a place that loses its maps sends an
+empty set. Nothing is delivered for a place the owner does not hold.
+"""
+import base64
+import hashlib
+import io
+import os
+
+import httpx
+from psycopg.types.json import Jsonb
+
+from . import blobs
+from .db import audit, connect, stable_id
+
+CONTRACT = 'rockingest.source-map.v1'
+MAPS_PER_PLACE = 3
+SECTOR_MINIMUM_MARKERS = 2
+MARGIN = 0.08  # of the page, around the place's markers
+RENDER_LONG_SIDE = 2400  # pixels of the full-page render
+JPEG_QUALITY = 88
+BATCH = 2
+# RockDB's intake (sidecar-94, migration 051) ships separately; until it is live the sets are planned and kept here.
+DELIVERY_ENABLED = False
+KINDS = {'sector': 'SECTOR', 'area': 'AREA'}
+
+
+def _box(points):
+    xs, ys = [p['x'] for p in points], [p['y'] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def crop_of(boxes, margin=MARGIN):
+    """[x, y, w, h] in page fractions around the given marker boxes, or None without any."""
+    boxes = [box for box in boxes if box]
+    if not boxes:
+        return None
+    left, top = max(0.0, min(b[0] for b in boxes) - margin), max(0.0, min(b[1] for b in boxes) - margin)
+    right, bottom = min(1.0, max(b[2] for b in boxes) + margin), min(1.0, max(b[3] for b in boxes) + margin)
+    if right - left <= 0 or bottom - top <= 0:
+        return None
+    return [round(left, 4), round(top, 4), round(right - left, 4), round(bottom - top, 4)]
+
+
+def _markers(db, version_id):
+    """Each map marker on a page read as a map: (page id, page number, the marked entity, its kind, its parent, box)."""
+    return db.execute("""SELECT m.page_id,p.number,e.key,e.kind,e.parent_key,m.value#>'{geometry,points}' AS points
+        FROM facts m JOIN entities e ON e.key=m.subject_key JOIN pages p ON p.id=m.page_id
+        JOIN source_map_calibrations c ON c.page_id=m.page_id AND coalesce((c.calibration->>'isMap')::boolean,false)
+        WHERE m.version_id=%s AND m.field='map_position' AND m.subject_kind IN ('boulder','sector') AND NOT m.superseded AND NOT m.removed
+        AND e.kind IN ('boulder','sector') AND (e.kind<>'boulder' OR m.value->>'label'=e.source_label)""", (version_id,)).fetchall()
+
+
+def select(markers, places):
+    """{place key: [{page_id, page, markers, crop}]} for each sector and area in `places` ({key: kind})."""
+    by_place = {}
+    for row in markers:
+        parent = row['parent_key']
+        if parent not in places:
+            continue
+        points = row['points'] or []
+        entry = by_place.setdefault(parent, {}).setdefault(row['page_id'], {'page_id': row['page_id'], 'page': row['number'],
+                                                                             'own': {}, 'sectors': {}})
+        (entry['sectors'] if row['kind'] == 'sector' else entry['own'])[row['key']] = _box(points) if points else None
+    chosen = {}
+    for place, pages in by_place.items():
+        kind = places[place]
+        candidates = []
+        for entry in pages.values():
+            if kind == 'area' and entry['sectors']:
+                marks, rank = entry['sectors'], (1, len(entry['sectors']))
+            elif len(entry['own']) >= SECTOR_MINIMUM_MARKERS:
+                marks, rank = entry['own'], (0, len(entry['own']))
+            else:
+                continue
+            candidates.append((rank, -entry['page'], {'page_id': entry['page_id'], 'page': entry['page'], 'markers': len(marks),
+                                                       'crop': crop_of(list(marks.values()))}))
+        if kind == 'area' and any(rank[0] for rank, _, _ in candidates):
+            candidates = [item for item in candidates if item[0][0]]  # its sectors' locator map before its own boulders
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        if candidates:
+            chosen[place] = [item[2] for item in candidates[:MAPS_PER_PLACE]]
+    return chosen
+
+
+def plan(db, version):
+    """Each sector's and area's chosen map pages in this version, with the place's source subject."""
+    places = {row['key']: row['kind'] for row in db.execute(
+        "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('sector','area')", (version['id'],)).fetchall()}
+    chosen = select(_markers(db, version['id']), places)
+    subjects = {row['entity_key']: str(row['source_subject_id']) for row in db.execute(
+        'SELECT entity_key,source_subject_id FROM source_entity_bindings WHERE entity_key=ANY(%s)', (list(places),)).fetchall()}
+    return {key: {'kind': places[key], 'subject': subjects.get(key), 'maps': maps} for key, maps in chosen.items()}
+
+
+def held(db, version_id, key):
+    """Whether Rockexplorer holds the place: one of its current statements was delivered."""
+    return bool(db.execute("""SELECT 1 FROM facts f WHERE f.version_id=%s AND f.subject_key=%s AND NOT f.removed AND NOT f.superseded
+        AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved') LIMIT 1""",
+                           (version_id, key)).fetchone())
+
+
+def _render(document, number):
+    from PIL import Image
+    page = document[number - 1]
+    try:
+        width, height = page.get_size()
+        bitmap = page.render(scale=RENDER_LONG_SIDE / max(width, height))
+        return bitmap.to_pil().convert('RGB')
+    finally:
+        page.close()
+
+
+def _jpeg(image):
+    buffer = io.BytesIO()
+    image.save(buffer, 'JPEG', quality=JPEG_QUALITY, optimize=True)
+    data = buffer.getvalue()
+    return {'imageSha256': hashlib.sha256(data).hexdigest(), 'mimeType': 'image/jpeg', 'width': image.width, 'height': image.height}, data
+
+
+def build(db, version, planned):
+    """Render and store each held place's set; returns how many sets got a new revision."""
+    import pypdfium2
+    title = db.execute('SELECT display_name FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['display_name']
+    current = {row['subject_key']: row for row in db.execute("""SELECT DISTINCT ON (subject_key) * FROM source_maps WHERE version_id=%s
+        ORDER BY subject_key,revision DESC""", (version['id'],)).fetchall()}
+    document = pypdfium2.PdfDocument(blobs.path(version['original_blob']))
+    renders, made = {}, 0
+    try:
+        for key in sorted(set(planned) | set(current)):
+            place = planned.get(key) or {'kind': None, 'subject': current[key]['payload']['sourceSubjectId'], 'maps': []}
+            if not place['subject'] or not held(db, version['id'], key):
+                continue
+            maps, images = [], []
+            for chosen in place['maps']:
+                if chosen['page'] not in renders:
+                    renders.clear()  # one page in memory at a time: a 2400 px render is ~17 MB
+                    renders[chosen['page']] = _render(document, chosen['page'])
+                full = renders[chosen['page']]
+                meta_full, data_full = _jpeg(full)
+                meta_crop, data_crop = None, None
+                if chosen['crop']:
+                    x, y, w, h = chosen['crop']
+                    cropped = full.crop((round(x * full.width), round(y * full.height), round((x + w) * full.width), round((y + h) * full.height)))
+                    meta_crop, data_crop = _jpeg(cropped)
+                map_id = stable_id(version['id'], 'source-map', str(chosen['page']), meta_crop['imageSha256'] if meta_crop else meta_full['imageSha256'])
+                maps.append({'mapId': map_id, 'page': chosen['page'], 'citation': f"{title}, p. {chosen['page']} (original guide map)"[:2000],
+                             'crop': chosen['crop'], 'markers': chosen['markers'], 'full': meta_full, 'cropped': meta_crop})
+                images.append({'full': blobs.put(data_full), 'cropped': blobs.put(data_crop) if data_crop else None})
+            content = hashlib.sha256(repr([(m['mapId'], m['crop'], m['full']['imageSha256']) for m in maps]).encode()).hexdigest()
+            previous = current.get(key)
+            if previous and previous['content_sha256'] == content:
+                continue
+            if not previous and not maps:
+                continue
+            revision = (previous['revision'] + 1) if previous else 1
+            kind = KINDS.get(place['kind']) or (previous['payload']['subjectKind'] if previous else 'SECTOR')
+            payload = {'schemaVersion': 1, 'contract': CONTRACT, 'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']),
+                       'sourceSubjectId': place['subject'], 'subjectKind': kind, 'revision': revision, 'maps': maps}
+            db.execute("""INSERT INTO source_maps(id,version_id,subject_key,revision,content_sha256,payload,images)
+                VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                       (stable_id(version['id'], 'source-maps', key, str(revision)), version['id'], key, revision, content, Jsonb(payload), Jsonb(images)))
+            made += 1
+    finally:
+        document.close()
+    return made
+
+
+def maintain(db):
+    """Plan one finished version per pass whose map readings changed since its last plan."""
+    for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
+            WHERE v.current AND s.retired_at IS NULL AND s.kind='file' ORDER BY v.id""").fetchall():
+        inputs = db.execute("""SELECT md5(string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id)) AS sha
+            FROM facts m JOIN entities e ON e.key=m.subject_key WHERE m.version_id=%s AND m.field='map_position' AND NOT m.superseded AND NOT m.removed""",
+                            (version['id'],)).fetchone()['sha']
+        if not inputs:
+            continue
+        seen = db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s', (version['id'],)).fetchone()
+        if seen and seen['inputs_sha'] == inputs:
+            continue
+        try:
+            with db.transaction():
+                made = build(db, version, plan(db, version))
+                detail = {'sets': made}
+        except Exception as error:
+            # Recorded against these inputs, so a page that cannot be rendered is not retried every pass.
+            made, detail = 0, {'failed': type(error).__name__}
+        db.execute("""INSERT INTO source_map_plans(version_id,inputs_sha,planned_at) VALUES(%s,%s,now())
+            ON CONFLICT (version_id) DO UPDATE SET inputs_sha=excluded.inputs_sha,planned_at=now()""", (version['id'], inputs))
+        audit(db, None, 'source.maps_planned', version['source_id'], detail)
+        return made
+    return None
+
+
+def deliver_pending(send=None):
+    """Send each place's newest waiting set, oldest first, with no transaction held over the network."""
+    origin, token_file = os.environ.get('ROCKDB_APPROVED_DELIVERY_ORIGIN'), os.environ.get('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')
+    if send is None and not (DELIVERY_ENABLED and origin and token_file):
+        return 0
+    with connect() as db:
+        rows = db.execute("""SELECT s.* FROM source_maps s WHERE s.state='pending' AND (s.retry_at IS NULL OR s.retry_at<=now())
+            AND NOT EXISTS(SELECT 1 FROM source_maps n WHERE n.version_id=s.version_id AND n.subject_key=s.subject_key AND n.revision>s.revision)
+            ORDER BY s.created_at LIMIT %s""", (BATCH,)).fetchall()
+    sent = 0
+    for row in rows:
+        body = dict(row['payload'], maps=[])
+        for meta, image in zip(row['payload']['maps'], row['images'], strict=True):
+            item = {**meta, 'full': {**meta['full'], 'imageBase64': base64.b64encode(blobs.path(image['full']).read_bytes()).decode()}}
+            if meta['cropped']:
+                item['cropped'] = {**meta['cropped'], 'imageBase64': base64.b64encode(blobs.path(image['cropped']).read_bytes()).decode()}
+            body['maps'].append(item)
+        try:
+            if send:
+                send(body)
+            else:
+                with open(token_file) as handle:
+                    token = handle.read().strip()
+                response = httpx.post(origin + '/v2/catalog/source-maps', headers={'authorization': 'Bearer ' + token}, json=body,
+                                      timeout=120, follow_redirects=False)
+                if response.status_code in (400, 409, 413):
+                    with connect() as db:
+                        db.execute("UPDATE source_maps SET state='failed',error_code=%s,attempts=attempts+1 WHERE id=%s",
+                                   (f'rockdb_{response.status_code}', row['id']))
+                    continue
+                response.raise_for_status()
+        except Exception as error:
+            with connect() as db:
+                db.execute("""UPDATE source_maps SET attempts=attempts+1,error_code=%s,
+                    retry_at=now()+least(interval '6 hours',interval '5 minutes'*power(2,attempts)) WHERE id=%s""", (type(error).__name__[:100], row['id']))
+            continue
+        with connect() as db:
+            db.execute("""UPDATE source_maps SET state=CASE WHEN id=%s THEN 'delivered' ELSE 'superseded' END,
+                delivered_at=CASE WHEN id=%s THEN now() ELSE delivered_at END,error_code=NULL
+                WHERE version_id=%s AND subject_key=%s AND state='pending' AND revision<=%s""",
+                       (row['id'], row['id'], row['version_id'], row['subject_key'], row['revision']))
+        sent += 1
+    return sent
