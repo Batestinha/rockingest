@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 
 from rockingest_engine import blobs, inference_capture, provider
 from rockingest_engine.db import canonical, connect, digest, stable_id, uid
-from test_engine import PersistenceTests
+from test_engine import PersistenceTests, save_settings
 
 
 class InferenceCaptureTests(unittest.TestCase):
@@ -26,17 +26,16 @@ class InferenceCaptureTests(unittest.TestCase):
     def tearDownClass(cls):
         PersistenceTests.tearDownClass.__func__(cls)
 
-    def configuration(self):
-        connection = {'id': uid(), 'enabled': True, 'provider': 'openai', 'access_type': 'api',
-                      'credential_file': '/private/fixture', 'endpoint': None}
-        choice = {'provider': 'openai', 'accessType': 'api', 'model': 'fixture-primary', 'reasoningSettings': {}}
+    def configuration(self, access_type='api'):
+        connection = {'id': uid(), 'enabled': True, 'provider': 'openai', 'access_type': access_type,
+                      'credential_file': '/private/fixture', 'endpoint': None, 'capabilities': {}}
+        choice = {'provider': 'openai', 'accessType': access_type, 'model': 'fixture-primary', 'reasoningSettings': {}}
         settings = {'revision': 1, 'configuration': {'connections': [connection], 'routing': {
             'preferredAccountId': None, 'tasks': {'topo_extraction': {'primary': choice, 'fallbacks': []}}}}}
         # Admission validates the current saved account, including accounts
-        # that have never needed authentication recovery.
-        with connect() as db:
-            db.execute('UPDATE settings SET configuration=%s,revision=1,paused=false WHERE id=1', (Jsonb(settings['configuration']),))
-        return settings
+        # that have never needed authentication recovery. The shared row may not
+        # exist yet and is restored after the test.
+        return save_settings(self, settings)
 
     def invoke(self, settings, job=None, **kwargs):
         return provider.invoke('topo_extraction', 'same source and instructions', {'type': 'object'},
@@ -207,9 +206,8 @@ class InferenceCaptureTests(unittest.TestCase):
     def test_native_geometry_input_is_exact_read_only_durable_and_bounds_reuse(self):
         import io
         from PIL import Image
-        settings=self.configuration()
-        settings['configuration']['connections'][0]['access_type']='subscription'
-        settings['configuration']['routing']['tasks']['topo_extraction']['primary']['accessType']='subscription'
+        # The saved account is the subscription account the call runs on.
+        settings=self.configuration('subscription')
         encoded=io.BytesIO();Image.new('RGB',(20,20),'white').save(encoded,format='PNG')
         image_sha=blobs.put(encoded.getvalue())
         payload={'candidate':{'features':[{'id':'line','geometry':{'points':[{'x':.2,'y':.4},{'x':.6,'y':.8}]}}]}}

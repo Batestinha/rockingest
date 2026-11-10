@@ -29,6 +29,30 @@ def finish_review(version_id):
         workflows.attempt_unit(str(unit['id']), 0)
 
 
+def save_settings(case, settings):
+    """Save settings for one test and put the shared row back exactly as it was.
+
+    Admission only admits an account in the saved configuration (5710821), so a
+    removed or disabled account cannot run from a captured one. The row may not
+    exist yet in a fresh database, and every module shares it, so it is upserted
+    here and restored (or removed again) when the test ends.
+    """
+    with connect() as db:
+        previous = db.execute('SELECT configuration,revision,paused FROM settings WHERE id=1').fetchone()
+        db.execute("""INSERT INTO settings(id,configuration,revision,paused) VALUES(1,%s,%s,false)
+            ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration,revision=excluded.revision,paused=false""",
+                   (Jsonb(settings['configuration']), settings['revision']))
+    def restore():
+        with connect() as db:
+            if previous is None:
+                db.execute('DELETE FROM settings WHERE id=1')
+            else:
+                db.execute('UPDATE settings SET configuration=%s,revision=%s,paused=%s WHERE id=1',
+                           (Jsonb(previous['configuration']), previous['revision'], previous['paused']))
+    case.addCleanup(restore)
+    return settings
+
+
 class NoBody(httpx.SyncByteStream):
     def __iter__(self):
         raise AssertionError('PDF body was downloaded before consent')
@@ -1661,18 +1685,7 @@ class ExtendedPersistenceTests(PersistenceTests):
             self.assertEqual([row['number'] for row in rows], [1, 2, 3]); self.assertTrue(rows[0]['current'])
 
     def saved_settings(self, settings):
-        # Admission only admits an account in the saved configuration (5710821), so
-        # a removed or disabled account cannot run from a captured one. Restore after.
-        with connect() as db:
-            previous = db.execute('SELECT configuration,revision,paused FROM settings WHERE id=1').fetchone()
-            db.execute('UPDATE settings SET configuration=%s,revision=%s,paused=false WHERE id=1',
-                       (Jsonb(settings['configuration']), settings['revision']))
-        def restore():
-            with connect() as db:
-                db.execute('UPDATE settings SET configuration=%s,revision=%s,paused=%s WHERE id=1',
-                           (Jsonb(previous['configuration']), previous['revision'], previous['paused']))
-        self.addCleanup(restore)
-        return settings
+        return save_settings(self, settings)
 
     def test_provider_output_survives_recovery_without_another_call(self):
         from rockingest_engine import provider
