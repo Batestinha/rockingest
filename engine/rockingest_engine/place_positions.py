@@ -1431,6 +1431,9 @@ def _schedule_version(db, version, paused):
         position_contradictions.schedule(db, version, paused)
     position_contradictions.apply(db, version)
     replaced = retract_replaced(db, version, stored)
+    # A boulder with no problem and no printed name is kept back from the owner until it has one (user decision 2026-11-10).
+    from . import empty_boulders
+    empty_boulders.apply(db, version)
     facts = pending_system_facts(db, version['id'])
     if facts:
         deliver(db, version, facts, 'calculated map positions')
