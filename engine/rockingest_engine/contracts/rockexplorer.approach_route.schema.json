@@ -61,6 +61,11 @@
                   "type": "null"
                 }
               ]
+            },
+            "sourceSubjectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
             }
           },
           "required": [

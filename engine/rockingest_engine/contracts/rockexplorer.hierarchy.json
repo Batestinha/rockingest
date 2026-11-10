@@ -39,11 +39,11 @@
     ],
     "PARKING": [
       "REGION",
-      "AREA",
-      "SECTOR"
+      "AREA"
     ],
     "APPROACH": [
-      "SECTOR"
+      "REGION",
+      "AREA"
     ],
     "PATH_SEGMENT": [
       "REGION",
