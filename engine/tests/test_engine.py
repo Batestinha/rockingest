@@ -148,6 +148,26 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(unit['last_execution_error'],'evidence_access_denied')
         self.assertEqual(unit['attempt'],1);self.assertIsNotNone(unit['retry_at'])
 
+    def test_an_unparsable_answer_is_retried_at_once_but_the_same_failure_again_waits(self):
+        source=self.source()
+        with connect() as db:
+            version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()['id']
+            data={'url':'https://example.org/unparsable.png','componentOnly':True}
+            identifier=add_unit(db,version,'asset',data['url'],data)
+        def unparsable(*args,**kwargs):
+            failure=RuntimeError('provider_output_invalid_json');failure.retry_after=1;raise failure
+        def wait(attempt):
+            with connect() as db:
+                return db.execute('SELECT extract(epoch FROM retry_at-now()) AS s,attempt FROM units WHERE id=%s',(identifier,)).fetchone()
+        with patch('rockingest_engine.capture.fetch',side_effect=unparsable):
+            workflows.attempt_unit(identifier,0)
+            first=wait(0)
+            self.assertEqual(first['attempt'],1);self.assertLess(first['s'],5,'a first unparsable answer is tried again at once')
+            workflows.attempt_unit(identifier,1)
+            second=wait(1)
+        self.assertEqual(second['attempt'],2)
+        self.assertGreater(second['s'],50,'the same failure again waits like any repeated failure')
+
     def source(self):
         with connect() as db:
             return intake.accept(db, ACTOR, 'web:' + uid(), 'web', 'Test source', url='https://example.org/', scope='website')

@@ -826,7 +826,15 @@ def attempt_unit(unit_id, attempt):
         if code in ('processing_error', 'evidence_access_denied'):
             logging.getLogger(__name__).warning('Unit %s (%s) attempt %s failed: %s',
                                                 unit_id, unit['kind'], attempt, type(error).__name__)
-        delay = max(1, min(3600, int(getattr(error, 'retry_after', min(3600, 30 * 2 ** min(attempt, 7))))))
+        backoff = min(3600, 30 * 2 ** min(attempt, 7))
+        delay = max(1, min(3600, int(getattr(error, 'retry_after', backoff))))
+        # A short retry hint (an unparsable answer is tried again at once) is for one more try. The same failure
+        # again is not chance: it waits like any repeated failure. One access reading made 3,056 Grok calls,
+        # one every ~36 s, on 2026-11-09.
+        # Waits for a provider slot or host capacity repeat their code by design and stay short.
+        from .recovery import TECHNICAL_ERRORS
+        if code in TECHNICAL_ERRORS and unit.get('error_code') == code:
+            delay = max(delay, backoff)
         from .recovery import execution_wait as _waiting
         if _waiting(code):
             # A unit still waiting for a provider slot asks again at 5, 10, 20, then
