@@ -109,14 +109,18 @@ def plan(requests, configuration, limited, occupied=(), slots=CAPACITY):
     for request in requests:
         if len(result) >= slots:
             break
-        subscription_busy = False
+        busy = set()  # providers whose preferred subscription is usable but busy
         for account, choice in options(configuration, request, limited):
             key = exclusive_key(account)
             if key and key in occupied:
-                subscription_busy = True
+                busy.add(account['provider'])
                 continue
-            if subscription_busy and account['access_type'] != 'subscription':
-                break  # A busy subscription frees up soon; only an unusable one justifies paying for API.
+            # A busy preferred route is waited for: a lower one of another provider (Grok, the paid API) runs only
+            # when no account of the preferred route is usable, never because it is merely busy (user rules
+            # 2026-10-24/11-03: Grok is a last-resort fallback; a busy subscription is waited for). Another account
+            # of the same provider may take the turn.
+            if busy and account['provider'] not in busy:
+                break
             result[str(request['work_id'])] = account, choice
             if key:
                 occupied.add(key)
