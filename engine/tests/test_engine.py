@@ -53,6 +53,24 @@ def save_settings(case, settings):
     return settings
 
 
+class only_source:
+    """Run maintenance as if this were the only source: the legacy backfill takes a bounded batch of pages, and other
+    tests' sources in the shared database must not crowd this one out. The sources it retires are restored exactly."""
+    def __init__(self, source_id):
+        self.source_id = source_id
+
+    def __enter__(self):
+        with connect() as db:
+            self.retired = [row['id'] for row in db.execute(
+                'UPDATE sources SET retired_at=now() WHERE retired_at IS NULL AND id<>%s RETURNING id', (self.source_id,)).fetchall()]
+        return self
+
+    def __exit__(self, *_):
+        with connect() as db:
+            db.execute('UPDATE sources SET retired_at=NULL WHERE id=ANY(%s::uuid[])', ([str(i) for i in self.retired],))
+        return False
+
+
 class NoBody(httpx.SyncByteStream):
     def __iter__(self):
         raise AssertionError('PDF body was downloaded before consent')
@@ -1010,7 +1028,8 @@ class PersistenceTests(unittest.TestCase):
             map_id=workflows.register_page(db,unit,{'text':'MAP TITLE','blob':'b'*64,'image_blob':'b'*64})
             db.execute("UPDATE pages SET interpretation_recipe='source-relationships-v3' WHERE id=%s",(map_id,))
             db.execute("UPDATE units SET id=gen_random_uuid(),input=jsonb_set(input,'{recipe}','\"source-relationships-v3\"'), input_key='old:'||input_key WHERE input->>'pageId'=%s",(map_id,))
-        workflows.maintain_once()
+        with only_source(source['id']):
+            workflows.maintain_once()
         with connect() as db:
             self.assertEqual(db.execute('SELECT interpretation_recipe FROM pages WHERE id=%s',(fact['page_id'],)).fetchone()['interpretation_recipe'],'source-relationships-v3')
             self.assertFalse(db.execute('SELECT superseded FROM facts WHERE id=%s',(fact['id'],)).fetchone()['superseded'])
@@ -1024,7 +1043,8 @@ class PersistenceTests(unittest.TestCase):
             db.execute("UPDATE pages SET interpretation_recipe='source-relationships-v3' WHERE id=%s",(fact['page_id'],))
             db.execute("UPDATE facts SET recipe='source-relationships-v3' WHERE page_id=%s",(fact['page_id'],))
             add_unit(db,fact['version_id'],'correct',uid(),{'pageId':str(fact['page_id']),'recipe':'source-relationships-v3'})
-        workflows.maintain_once()
+        with only_source(source['id']):
+            workflows.maintain_once()
         with connect() as db:
             actual=db.execute('SELECT ready,superseded FROM facts WHERE id=%s',(fact['id'],)).fetchone()
             self.assertEqual(actual,{'ready':True,'superseded':False})
