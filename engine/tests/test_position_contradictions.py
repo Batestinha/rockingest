@@ -226,6 +226,132 @@ class PositionContradictionTests(unittest.TestCase):
         self.assertIn('THE HINT', seen['prompt'])
         self.assertEqual(result['reading'], 'printed')
 
+    def rough_sectors(self, db, source, version, page):
+        self.entity(db, source, version, 'area', 'area')
+        pages = [page, uid()]
+        unit = add_unit(db, version['id'], 'page', uid(), {})
+        db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,width,height)
+            VALUES(%s,%s,%s,2,'Page 2','','blob',%s,840,1190)""", (pages[1], version['id'], unit, pages[1]))
+        for index, sector in enumerate(('A', 'B')):
+            self.entity(db, source, version, sector, 'sector', 'area')
+            calibration = rough_calibration()
+            work = add_unit(db, version['id'], 'map_calibration', uid(), {})
+            db.execute('INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail) VALUES(%s,%s,%s,%s,%s,%s)',
+                       (pages[index], version['id'], work, Jsonb(calibration), 'fitted', Jsonb({})))
+            for number, point in enumerate((((-7.5, 40.3), (-7.4996, 40.3002)),
+                                             ((-7.4999, 40.30005), (-7.4997, 40.30015)))[index]):
+                key = sector + str(number)
+                self.entity(db, source, version, key, 'boulder', sector)
+                self.position(db, source, version, pages[index], key,
+                    place_positions.observation('', '', None, *point, 1000, calibration['sketchFit']['method'], level='rough'))
+        return pages
+
+    def test_independent_rough_sketches_raise_ambiguity_without_moving_or_hiding_anything(self):
+        source, version, page = self.guide()
+        with connect() as db:
+            pages = self.rough_sectors(db, source, version, page)
+            before = contradictions.positions(db, version['id'])
+            found = contradictions.find(db, version['id'])
+            self.assertEqual(len(found), 4)
+            self.assertEqual({item['reading'] for item in found}, {'rough_anchor'})
+            self.assertEqual(contradictions.due(db, version), [])  # Provider rollout gate.
+            with patch.object(contradictions, 'ROUGH_ANCHOR_REREADS_ENABLED', True):
+                contradictions.schedule(db, version, paused=False)
+                self.assertEqual(contradictions.due(db, version), [])
+            rows = db.execute("SELECT input FROM units WHERE version_id=%s AND input_key LIKE %s",
+                              (version['id'], contradictions.ROUGH_ANCHOR_KEY + ':%')).fetchall()
+            self.assertEqual({row['input']['pageId'] for row in rows}, set(pages))
+            self.assertTrue(all('do not infer a region from language alone' in row['input']['hint'] for row in rows))
+            self.assertEqual(contradictions.positions(db, version['id']), before)
+
+    def test_an_old_page_reread_does_not_authorize_a_new_rough_ambiguity_mark(self):
+        source, version, page = self.guide()
+        with connect() as db:
+            pages = self.rough_sectors(db, source, version, page)
+            for page_id in pages:
+                unit = add_unit(db, version['id'], 'map_calibration', contradictions.KEY + ':' + page_id, {'pageId': page_id})
+                db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (unit,))
+            before = contradictions.positions(db, version['id'])
+            self.assertEqual(contradictions.apply(db, version), [])
+            with patch.object(contradictions, 'ROUGH_ANCHOR_REREADS_ENABLED', True):
+                self.assertEqual(contradictions.apply(db, version), [])
+                contradictions.schedule(db, version, paused=False)
+                db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE version_id=%s AND input_key LIKE %s",
+                           (version['id'], contradictions.ROUGH_ANCHOR_KEY + ':%'))
+                self.assertEqual(len(contradictions.apply(db, version)), 4)
+                self.assertEqual(contradictions.apply(db, version), [])
+            after = contradictions.positions(db, version['id'])
+            self.assertEqual({key: value['value'] for key, value in before.items()}, {key: value['value'] for key, value in after.items()})
+
+    def test_disabled_rough_detection_does_not_keep_a_resolved_legacy_mark(self):
+        source, version, page = self.guide()
+        with connect() as db:
+            self.rough_sectors(db, source, version, page)
+            key = self.k('A0')
+            row = contradictions.positions(db, version['id'])[key]
+            db.execute('UPDATE facts SET verification_note=%s WHERE id=%s',
+                       ('Original evidence.' + contradictions.MARK + 'Old legacy distance contradiction.', row['id']))
+            self.assertEqual(contradictions.apply(db, version), [str(row['id'])])
+            current = contradictions.positions(db, version['id'])[key]
+            self.assertEqual(current['verification_note'], 'Original evidence.')
+            self.assertEqual(current['value'], row['value'])
+
+
+def rough_calibration():
+    return {'isMap': True, 'controls': [], 'sketchFit': {'level': 'rough', 'method': 'the named locality; scale and direction are unknown',
+            'transform': {'longitude': -7.5, 'latitude': 40.3}},
+            'localityPlace': {'longitude': -7.5, 'latitude': 40.3, 'uncertainty': 1000}}
+
+
+class RoughPageAmbiguities(unittest.TestCase):
+    def test_disabled_rough_readings_do_not_suppress_a_legacy_alarm_on_the_same_page(self):
+        from unittest.mock import Mock
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = None
+        legacy = {'subjectKey': 'a', 'name': 'A', 'sectorName': 'S', 'pageId': 'page', 'basis': 'printed_coordinates',
+                  'reading': 'stated', 'ownMetres': 600, 'otherMetres': 1, 'otherSectorName': 'Other'}
+        rough = {**legacy, 'subjectKey': 'b', 'reading': 'rough_anchor'}
+        with patch.object(contradictions, 'find', return_value=[legacy, rough]), patch.object(contradictions, 'audit'):
+            wanted = contradictions.due(db, {'id': 'version', 'source_id': 'source'})
+        self.assertEqual([row['key'] for row in wanted], ['contradiction-v1:page'])
+        self.assertEqual(wanted[0]['input']['contradictions'], [legacy])
+
+    def inputs(self):
+        calibrations = {'p1': rough_calibration(), 'p2': rough_calibration()}
+        points = [('a', 'A', 'p1', (-7.5, 40.3)), ('b', 'A', 'p1', (-7.4996, 40.3002)),
+                  ('c', 'B', 'p2', (-7.4999, 40.30005)), ('d', 'B', 'p2', (-7.4997, 40.30015))]
+        boulders = {key: {'key': key, 'sector': sector, 'point': point, 'rough': True,
+            'fact': {'page_id': page, 'value': {'normalization': {'operation': calibrations[page]['sketchFit']['method']}}}}
+            for key, sector, page, point in points}
+        return boulders, calibrations
+
+    def test_two_independent_local_frames_are_flagged_even_when_each_sector_is_internally_tight(self):
+        boulders, calibrations = self.inputs()
+        alarms = contradictions.rough_page_ambiguities(boulders, calibrations, {})
+        self.assertEqual({item['subjectKey'] for item in alarms}, set(boulders))
+        self.assertTrue(all(item['reason'] == 'independent_sketches_share_generic_locality' for item in alarms))
+
+    def test_one_real_sector_on_two_pages_does_not_alarm(self):
+        boulders, calibrations = self.inputs()
+        for boulder in boulders.values(): boulder['sector'] = 'A'
+        self.assertEqual(contradictions.rough_page_ambiguities(boulders, calibrations, {}), [])
+
+    def test_printed_controls_and_human_reanchored_positions_do_not_get_reinterpreted(self):
+        boulders, calibrations = self.inputs()
+        calibrations['p1']['controls'] = [{'coordinateText': '40°18\'N 7°30\'W'}]
+        self.assertEqual(contradictions.rough_page_ambiguities(boulders, calibrations, {}), [])
+        boulders, calibrations = self.inputs()
+        for boulder in boulders.values():
+            if boulder['sector'] == 'A':
+                boulder['fact']['value']['normalization']['operation'] += '; hung on a boulder placed by hand'
+        self.assertEqual(contradictions.rough_page_ambiguities(boulders, calibrations, {}), [])
+
+    def test_a_topo_view_used_as_a_map_remains_part_of_the_diagnostic(self):
+        boulders, calibrations = self.inputs()
+        calibrations['p1']['isMap'] = False
+        alarms = contradictions.rough_page_ambiguities(boulders, calibrations, {})
+        self.assertEqual({item['subjectKey'] for item in alarms if item['isMap'] is False}, {'a', 'b'})
+
 
 if __name__ == '__main__':
     unittest.main()

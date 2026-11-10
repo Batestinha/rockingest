@@ -16,12 +16,14 @@ import math
 from psycopg.types.json import Jsonb
 
 from . import fact_revisions
-from .db import add_unit, audit, enqueue
+from .db import add_unit, audit, digest, enqueue
 
 CONTRADICTION_METRES = 50.0
 ROUGH_POSITION_METRES = 100.0
 PROVISIONAL_REACH_METRES = 60.0
 KEY = 'contradiction-v1'
+ROUGH_ANCHOR_KEY = 'rough-anchor-contradiction-v1'
+ROUGH_ANCHOR_REREADS_ENABLED = False  # Enable only after the bounded count and provider route are authorized.
 STAGE = 'contradiction_reread'
 MARK = ' Contradicts its sector: '
 NOTE = MARK + '{detail} A second reading of the page did not resolve it.'
@@ -89,7 +91,64 @@ def _stated_sector_points(db, version_id):
                 AND value#>>'{raw,basis}'='printed_coordinates' ORDER BY id""", (version_id,)).fetchall()}
 
 
-def find(db, version_id, moved=None):
+def rough_page_ambiguities(boulders, calibrations, names):
+    """Independent sector sketches sharing a generic locality do not share a geographic frame.
+
+    Their page-local layouts may overlap after both are centred on the same place.
+    That is evidence of an ambiguous fit, not evidence for a new parent or an offset.
+    Only unchanged machine-derived rough layouts participate: printed controls and
+    fits re-anchored on human positions remain authoritative.
+    """
+    groups = {}
+    for boulder in boulders.values():
+        fact = boulder.get('fact')
+        if not fact or not boulder['rough']:
+            continue
+        page_id = str(fact['page_id'])
+        calibration = calibrations.get(page_id) or {}
+        sketch = calibration.get('sketchFit') or {}
+        locality = calibration.get('localityPlace') or {}
+        if sketch.get('level') != 'rough' or calibration.get('controls') or calibration.get('printedCoordinateAnchor'):
+            continue
+        if not all(isinstance(locality.get(k), (int, float)) for k in ('longitude', 'latitude', 'uncertainty')):
+            continue
+        if locality['uncertainty'] <= ROUGH_POSITION_METRES:
+            continue
+        operation = boulder.get('operation', (fact['value'].get('normalization') or {}).get('operation'))
+        if not operation or operation != sketch.get('method'):
+            continue  # A human or known boulder may have re-anchored the delivered fit since this calibration.
+        group = groups.setdefault((page_id, boulder['sector']), {'page': page_id, 'sector': boulder['sector'],
+            'anchor': (locality['longitude'], locality['latitude']), 'boulders': [], 'calibration': calibration})
+        group['boulders'].append(boulder)
+    alarms = {}
+    values = list(groups.values())
+    for index, left in enumerate(values):
+        for right in values[index + 1:]:
+            if left['page'] == right['page'] or left['sector'] == right['sector'] or _metres(left['anchor'], right['anchor']) > 10:
+                continue
+            points = [[b['point'] for b in group['boulders']] for group in (left, right)]
+            # Bounding boxes from actual stored positions, with only a 5 m rounding allowance.
+            lat = (left['anchor'][1] + right['anchor'][1]) / 2
+            pad_x, pad_y = 5 / max(1, 111320 * math.cos(math.radians(lat))), 5 / 110540
+            boxes = [(min(p[0] for p in ps), min(p[1] for p in ps), max(p[0] for p in ps), max(p[1] for p in ps)) for ps in points]
+            a, b = boxes
+            if a[2] + pad_x < b[0] or b[2] + pad_x < a[0] or a[3] + pad_y < b[1] or b[3] + pad_y < a[1]:
+                continue
+            for own, other in ((left, right), (right, left)):
+                for boulder in own['boulders']:
+                    fact = boulder['fact']
+                    alarms.setdefault(boulder['key'], {'subjectKey': boulder['key'], 'name': names.get(boulder['key']),
+                        'sectorKey': own['sector'], 'sectorName': names.get(own['sector']), 'pageId': own['page'],
+                        'basis': (fact['value'].get('raw') or {}).get('basis'), 'reading': 'rough_anchor',
+                        'ownMetres': round(_metres(boulder['point'], own['anchor'])), 'otherSectorKey': other['sector'],
+                        'otherSectorName': names.get(other['sector']), 'otherMetres': None, 'otherPageId': other['page'],
+                        'anchor': list(own['anchor']), 'reason': 'independent_sketches_share_generic_locality',
+                        'isMap': own['calibration'].get('isMap'),
+                        'evidenceSha256': digest([own['calibration'], other['calibration']])})
+    return list(alarms.values())
+
+
+def find(db, version_id, moved=None, calibration_overrides=None):
     """Every boulder whose position contradicts its sector, worst first.
 
     `moved` maps a boulder to a position another reading would give it, to ask whether that reading
@@ -158,11 +217,26 @@ def find(db, version_id, moved=None):
         if distance > allowed + ROUGH_POSITION_METRES:
             found.append({**base, 'reading': 'calculated', 'ownMetres': round(distance), 'allowedMetres': round(allowed),
                           'otherSectorKey': None, 'otherSectorName': None, 'otherMetres': None})
+    calibrations = {str(row['page_id']): row['calibration'] for row in db.execute(
+        'SELECT page_id,calibration FROM source_map_calibrations WHERE version_id=%s', (version_id,)).fetchall()}
+    calibrations.update(calibration_overrides or {})
+    for boulder in boulders.values():
+        if boulder['key'] not in (moved or {}) or not boulder['fact']:
+            continue
+        changed = (calibration_overrides or {}).get(str(boulder['fact']['page_id']))
+        if changed is not None:
+            boulder['operation'] = (changed.get('sketchFit') or {}).get('method')
+    existing = {item['subjectKey'] for item in found}
+    found.extend(item for item in rough_page_ambiguities(boulders, calibrations, names) if item['subjectKey'] not in existing)
     return sorted(found, key=lambda c: (-c['ownMetres'], c['subjectKey']))
 
 
 def describe(contradiction):
     name = contradiction['name'] or 'a boulder'
+    if contradiction['reading'] == 'rough_anchor':
+        return (f"{contradiction['sectorName']} and {contradiction['otherSectorName']} were read from separate pages, "
+                f"but their independent sketch layouts overlap around the same generic locality. The source has not "
+                f"established their relative geographic position; {name}'s sector or coordinates must not be guessed.")
     if contradiction['reading'] == 'stated':
         return (f"{name} came out {contradiction['ownMetres']} m from the other boulders of {contradiction['sectorName']}, "
                 f"but {contradiction['otherMetres']} m from those of {contradiction['otherSectorName']}.")
@@ -179,19 +253,38 @@ def hinted(prompt, hint):
     return prompt + '\n\n' + hint.rstrip()
 
 
+def _reread_key(page_id, found):
+    rough = any(c['reading'] == 'rough_anchor' for c in found)
+    key = (ROUGH_ANCHOR_KEY if rough else KEY) + ':' + page_id
+    if rough:
+        key += ':' + digest(sorted({c.get('evidenceSha256', '') for c in found}))[:16]
+    return key
+
+
 def due(db, version):
     """One second reading per page whose positions contradict their sectors, telling it what contradicted."""
     wanted = []
     by_page = {}
     for contradiction in find(db, version['id']):
+        rough = contradiction['reading'] == 'rough_anchor'
+        if rough and not ROUGH_ANCHOR_REREADS_ENABLED:
+            continue
         if contradiction['pageId']:
-            by_page.setdefault(contradiction['pageId'], []).append(contradiction)
-    for page_id, found in sorted(by_page.items()):
-        key = KEY + ':' + page_id
+            by_page.setdefault((contradiction['pageId'], rough), []).append(contradiction)
+    for (page_id, rough_anchor), found in sorted(by_page.items()):
+        key = _reread_key(page_id, found)
         if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version['id'], key)).fetchone():
             continue
         printed = any(c['basis'] == 'printed_coordinates' for c in found)
-        hint = HINT.format(lines='\n'.join('- ' + describe(c) for c in found))
+        lines = '\n'.join('- ' + describe(c) for c in found)
+        hint = HINT.format(lines=lines)
+        if rough_anchor:
+            hint = ("The earlier reading left the relative position of these sectors ambiguous:\n" + lines + '\n' +
+                     "These are independently anchored page-local drawings, not one shared geographic frame. "
+                     "Use the guide's own source context to identify the area and each sector. A topo photograph or "
+                     "front view is not a map. Re-check locality assumptions against that context; do not infer a "
+                     "region from language alone, invent offsets, or change parents merely to separate sectors. "
+                     "If the source provides no relative placement, say so and retain the uncertainty.\n\n")
         wanted.append({'key': key, 'input': {'pageId': page_id, 'stage': STAGE, 'reading': 'printed' if printed else 'map',
                                              'hint': hint, 'contradictions': found}})
         audit(db, None, 'positions.contradiction_alarm', version['source_id'],
@@ -222,7 +315,8 @@ def perform(unit, settings):
 
 
 def _contradicting(db, version_id, keys, moved=None):
-    return {c['subjectKey'] for c in find(db, version_id, moved) if c['subjectKey'] in keys}
+    return {c['subjectKey'] for c in find(db, version_id, moved) if c['subjectKey'] in keys and
+            (c['reading'] != 'rough_anchor' or ROUGH_ANCHOR_REREADS_ENABLED)}
 
 
 def _page_markers(db, version_id, page, located):
@@ -316,8 +410,10 @@ def commit(db, unit, result):
                                          facing=place_positions.facing_page(db, page), targets=place_positions.known_targets(db, version_id))
         if located:
             moved = _page_markers(db, version_id, page, located)
-            after_all = {c['subjectKey'] for c in find(db, version_id, moved)}
-            before_all = {c['subjectKey'] for c in find(db, version_id)}
+            after_all = {c['subjectKey'] for c in find(db, version_id, moved, {str(page['id']): calibration})
+                         if c['reading'] != 'rough_anchor' or ROUGH_ANCHOR_REREADS_ENABLED}
+            before_all = {c['subjectKey'] for c in find(db, version_id)
+                          if c['reading'] != 'rough_anchor' or ROUGH_ANCHOR_REREADS_ENABLED}
             if len(after_all) < len(before_all) and not (after_all - before_all):
                 place_positions.commit(db, {**unit, 'input': {'pageId': unit['input']['pageId']}}, result)
                 resolved = before - after_all
@@ -331,15 +427,27 @@ def commit(db, unit, result):
 def apply(db, version):
     """A contradiction its page's second reading left standing is marked on the position, for the source page to show;
     a mark whose contradiction has gone is taken off again. Both are new revisions the owner receives."""
-    found = {c['subjectKey']: c for c in find(db, version['id'])}
-    reread = {row['input_key'].split(':', 1)[1] for row in db.execute(
-        "SELECT input_key FROM units WHERE version_id=%s AND input_key LIKE %s AND receipt IS NOT NULL", (version['id'], KEY + ':%')).fetchall()}
+    found = {c['subjectKey']: c for c in find(db, version['id'])
+             if c['reading'] != 'rough_anchor' or ROUGH_ANCHOR_REREADS_ENABLED}
+    reread = {row['input_key'] for row in db.execute(
+        "SELECT input_key FROM units WHERE version_id=%s AND (input_key LIKE %s OR input_key LIKE %s) AND receipt IS NOT NULL",
+        (version['id'], KEY + ':%', ROUGH_ANCHOR_KEY + ':%')).fetchall()}
+    rough_pages = {}
+    for contradiction in found.values():
+        if contradiction['reading'] == 'rough_anchor':
+            rough_pages.setdefault(contradiction['pageId'], []).append(contradiction)
     changed = []
     for key, row in positions(db, version['id']).items():
         contradiction = found.get(key)
         note = row['verification_note'] or ''
         base = note.split(MARK, 1)[0]
-        wanted = base + NOTE.format(detail=describe(contradiction)) if contradiction and contradiction['pageId'] in reread else base
+        if contradiction and contradiction['reading'] == 'rough_anchor':
+            if not ROUGH_ANCHOR_REREADS_ENABLED:
+                continue  # The disabled capability cannot add or clear position marks.
+            reviewed = _reread_key(contradiction['pageId'], rough_pages[contradiction['pageId']]) in reread
+        else:
+            reviewed = bool(contradiction and KEY + ':' + contradiction['pageId'] in reread)
+        wanted = base + NOTE.format(detail=describe(contradiction)) if contradiction and reviewed else base
         if wanted == note:
             continue
         db.execute('UPDATE facts SET verification_note=%s WHERE id=%s', (wanted, row['id']))
