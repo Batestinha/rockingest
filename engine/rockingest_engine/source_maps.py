@@ -31,8 +31,8 @@ MARGIN = 0.08  # of the page, around the place's markers
 RENDER_LONG_SIDE = 2400  # pixels of the full-page render
 JPEG_QUALITY = 88
 BATCH = 2
-# RockDB's intake (sidecar-94, migration 051) ships separately; until it is live the sets are planned and kept here.
-DELIVERY_ENABLED = False
+# RockDB's intake (sidecar-94, migration 051) and the owner's CATALOG media provider are live (2026-11-10).
+DELIVERY_ENABLED = True
 KINDS = {'sector': 'SECTOR', 'area': 'AREA'}
 
 
