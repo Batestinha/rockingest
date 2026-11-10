@@ -164,7 +164,7 @@ class ParkingIdentity(unittest.TestCase):
         twin = _parking('Other P', [-9.40, 38.70], 'Av. Rei Humberto II de Itália, north end', subject='s3', area='a', label='P')
         self.assertEqual(len(access._distinct_parkings([dict(located), twin, _parking('Place P', None, 'Av. Rei Humberto II de Itália', subject='s2', area='a', label='P')])), 3)
 
-    def test_a_parking_the_source_delivered_is_referenced_by_its_subject(self):
-        self.assertTrue(access.PARKING_REFERENCES)
-        self.assertEqual(access._parking_value(_parking('Roulote Hot Dogs', self.P_POINT, subject='s1'))['sourceSubjectId'], 's1')
-        self.assertNotIn('sourceSubjectId', access._parking_value(_parking('Roulote Hot Dogs', self.P_POINT)))
+    def test_the_parking_reference_waits_for_the_vendored_core_schema(self):
+        # On again once the engine's vendored climbing core schema accepts sourceSubjectId (2026-11-10 regression).
+        self.assertFalse(access.PARKING_REFERENCES)
+        self.assertNotIn('sourceSubjectId', access._parking_value(_parking('Roulote Hot Dogs', self.P_POINT, subject='s1')))
