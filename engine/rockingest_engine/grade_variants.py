@@ -327,6 +327,57 @@ def apply(db, version):
                     changed.append(_withdraw_fact(db, observation[claim['id']], main['subject_id'], MOVED_REASON))
         if not held:
             del changed[mark:]
+    changed.extend(kept_mains(db, version))
+    changed.extend(restore_variant_names(db, version))
     if changed:
         _deliver_batches(db, version, changed)
     return changed
+
+
+def kept_mains(db, version):
+    """The main grade of a problem whose variant grade was moved off it, where only the variant had been delivered.
+
+    Rockexplorer then held no grade for the line (Incha: its 6b stand start had been delivered, its 8a+ never was).
+    The line's grade the guide prints goes with the move. Nothing a person decided is touched."""
+    return [row['id'] for row in db.execute("""SELECT g.id FROM facts g WHERE g.version_id=%s AND g.field='grade'
+        AND g.subject_kind IN ('problem','route') AND jsonb_typeof(g.value)='string' AND NOT g.removed AND NOT g.superseded
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=g.id)
+        AND EXISTS(SELECT 1 FROM facts m WHERE m.version_id=g.version_id AND m.subject_key=g.subject_key AND m.field='grade'
+            AND m.removed AND m.verification_note=%s AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=m.id AND d.decision='approved'))
+        AND NOT EXISTS(SELECT 1 FROM facts o WHERE o.version_id=g.version_id AND o.subject_key=g.subject_key AND o.field='grade'
+            AND NOT o.removed AND NOT o.superseded AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=o.id AND d.fact_sha256=o.fact_sha256
+            AND d.decision='approved'))
+        ORDER BY g.id""", (version['id'], MOVED_REASON)).fetchall()]
+
+
+RESTORED_REASON = "A variant's printed qualifier is part of its name: the name it was given is restored."
+
+
+def restore_variant_names(db, version):
+    """A variant's name lost its qualifier to the name-notes pass ("Fritadeira (sit start)" read as "Fritadeira" plus a
+    sit-start note; 2026-11-10, 28 variants). The variant's own name comes back; the copies made from it go."""
+    from . import fact_revisions
+    from .source_integrity import NAME_NOTE_KEPT, NAME_NOTE_REASON, _subject_of, _withdraw_fact
+    changed = []
+    for fact in db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+            WHERE f.version_id=%s AND f.field='name' AND f.removed AND f.verification_note=%s
+            AND EXISTS(SELECT 1 FROM facts v WHERE v.subject_key=f.subject_key AND v.field=%s AND NOT v.removed)
+            ORDER BY f.id""", (version['id'], NAME_NOTE_REASON, VARIANT_FIELD)).fetchall():
+        entity = _subject_of(db, fact['subject_key'])
+        if not entity:
+            continue
+        copies = db.execute("""SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+            WHERE f.version_id=%s AND f.subject_key=%s AND NOT f.removed AND NOT f.superseded
+            AND ((f.field='name' AND f.verification_note=%s) OR (f.field='source_name_note' AND f.value->>'printedName'=%s))""",
+            (version['id'], fact['subject_key'], NAME_NOTE_KEPT, fact['value'])).fetchall()
+        db.execute('UPDATE facts SET removed=false,verification_note=%s WHERE id=%s', (VARIANT_NOTE, fact['id']))
+        fact_revisions.materialize(db, {**fact, 'removed': False, 'verification_note': VARIANT_NOTE}, subject_id=str(entity['subject_id']),
+                                   observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=RESTORED_REASON)
+        changed.append(str(fact['id']))
+        for copy in copies:
+            changed.append(_withdraw_fact(db, copy, entity['subject_id'], RESTORED_REASON))
+        db.execute('UPDATE entities SET name=%s WHERE key=%s', (fact['value'], fact['subject_key']))
+    held = {row['id'] for row in db.execute("""SELECT f.id::text AS id FROM facts f WHERE f.id::text=ANY(%s) AND EXISTS(SELECT 1 FROM facts o
+        WHERE o.subject_key=f.subject_key AND o.field='name' AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=o.id AND d.decision='approved'
+        AND d.note LIKE 'Automatic:%%' AND d.created_at < now()))""", (changed,)).fetchall()} if changed else set()
+    return [identifier for identifier in changed if identifier in held]
