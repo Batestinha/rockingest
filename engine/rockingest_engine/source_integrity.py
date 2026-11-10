@@ -587,6 +587,9 @@ NAME_NOTE_FIELD = 'source_name_note'
 NAME_NOTE_REASON = "A printed note after the name (sit start, traverse, ...) is not part of the climb's name; it is kept as its own statement."
 
 
+from .grade_variants import VARIANT_NOTE  # a variant's "(sit start)" is its name, not a note after it
+
+
 def name_notes(db, version):
     """A problem's printed name loses the notes the guide prints after it ("Tou a ver CS"): the clean name replaces it,
     each note is kept as a statement of its own with the printed text as evidence, and nothing a person decided is
@@ -598,9 +601,9 @@ def name_notes(db, version):
     for fact in db.execute("""SELECT f.*,r.observation_id,b.source_subject_id AS subject_id FROM facts f
             JOIN source_fact_revisions r ON r.id=f.delivery_revision_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
             WHERE f.version_id=%s AND f.field='name' AND f.subject_kind IN ('problem','route') AND jsonb_typeof(f.value)='string'
-            AND NOT f.superseded AND NOT f.removed
+            AND NOT f.superseded AND NOT f.removed AND coalesce(f.verification_note,'')<>%s
             AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND coalesce(d.note,'') NOT LIKE 'Automatic:%%')
-            ORDER BY f.id""", (version['id'],)).fetchall():
+            ORDER BY f.id""", (version['id'], VARIANT_NOTE)).fetchall():
         clean, notes = split_name_notes(fact['value'])
         if clean == fact['value'] or not clean:
             continue
