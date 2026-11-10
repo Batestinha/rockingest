@@ -32,6 +32,9 @@ STATE = Path("/var/lib/topomare/rockingest/direct-release")
 DATABASE_BACKUPS = Path("/srv/topomare-data/rockingest-migration-backups")
 INPUTS = Path("/srv/topomare-data/rockingest-build-inputs")
 DROPIN = Path("/etc/systemd/system/topomare-rockingest.service.d/direct.conf")
+# Platform host tool (topomare-platform #70): the unit's stops skip while dockerd is down, so a
+# stop does not wait on docker.socket for a docker start that systemd orders after it.
+STOP_GUARD = Path("/usr/local/libexec/topomare-host-portability/engine-stop-guard.sh")
 LOCK = Path("/run/lock/rockingest-direct-release.lock")
 
 ROLES = {
@@ -262,6 +265,9 @@ def active_direct_source():
 
 def install_dropin(source):
     expected = (source / "ops/direct-release/direct.conf").read_text()
+    if str(STOP_GUARD) in expected and not os.access(STOP_GUARD, os.X_OK):
+        # Without the guard every stop of the unit would fail to execute.
+        raise RuntimeError(f"{STOP_GUARD} is missing; install the platform host tools first")
     if activity_compose_arguments():
         expected = expected.replace(" --profile core", " --file ops/production/compose.activity.yaml --profile core")
     if not DROPIN.exists() or DROPIN.read_text() != expected:
