@@ -8,3 +8,10 @@ COPY engine /app/engine
 COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
 COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
 COPY workers/ingestion/tests /protected-tests
+# The qualified base carries 8 stale duplicate .dist-info directories from Dockerfile.visual's site-packages
+# overlay (2026-11-10). Drop the ones whose RECORD does not match the installed files: metadata only, the code
+# that runs is unchanged. The step fails the build if it cannot tell which copy is installed.
+USER 0:0
+RUN --network=none --mount=type=bind,source=ops/engine/dedupe-dist-info.py,target=/tmp/dedupe-dist-info.py \
+    python /tmp/dedupe-dist-info.py && python /tmp/dedupe-dist-info.py --check
+USER 62005:62005
