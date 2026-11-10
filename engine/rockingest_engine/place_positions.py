@@ -851,14 +851,13 @@ def derive(db, version, preferred=()):
         if located['uncertainty'] > WHEREABOUTS_METRES:
             continue
         if located['uncertainty'] > PLACEABLE_METRES:
-            # The sketch hangs on a place, not on the ground: no boulder of it gets a point (a pin kilometres
-            # off reads as a position; user 2026-11-10, Boulder S at ±3 km). The sector gets its whereabouts,
-            # drawn the size of that doubt, and the boulders are listed unplaced until the sketch is hung better.
+            # The sketch hangs on a place, not on the ground: the boulders are still drawn in their
+            # arrangement there, as sketch positions as wide as the doubt, and the sector gets its
+            # whereabouts so the owner draws it the size of that doubt. Nothing here is a real position.
             sector = _sector_of(db, subject_key)
             whereabouts(sector, lon, lat, located, marker, row)
             if sector:
                 roughly.add(sector)
-            continue
         placed[subject_key] = (lon, lat, located, marker, row)
         if _approved(db, version['id'], subject_key):
             value = observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted'))
@@ -933,9 +932,6 @@ FOLLOWS_PARENT = ('problem', 'route', 'pitch')
 FILLED_IN = 'its own place'
 REPLACED = 'A better position replaced this one.'
 UNPLACEABLE = 'The sketch hangs on nothing closer than a town; this position says nothing about where it is.'
-TOO_ROUGH = ('Too rough to pin: the sketch hangs on its place, not on the ground, so this point could be more than '
-             '500 m off. It stays unplaced; a boulder of this sketch placed in Rockdev with a stated precision re-hangs '
-             'the sketch and places the others.')
 STALE_CONTAINER = 'Nothing in this container is placed any more; its calculated position went with its boulders.'
 STALE_WHEREABOUTS = 'A boulder of this sector is placed now; its rough whereabouts are no longer needed.'
 from .position_contradictions import CORRECTED  # noqa: E402  A re-read printed coordinate replaced it.
@@ -1036,7 +1032,7 @@ def retract_replaced(db, version, stored):
     return db.execute('''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%s AND f.removed AND f.verification_note=ANY(%s) AND r.previous_revision_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT %s''',
-        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, TOO_ROUGH, STALE_CONTAINER, STALE_WHEREABOUTS, CORRECTED], BATCH)).fetchall()
+        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, STALE_CONTAINER, STALE_WHEREABOUTS, CORRECTED], BATCH)).fetchall()
 
 
 def placed_boulder_under(db, container_key, within=PLACEABLE_METRES):
@@ -1059,8 +1055,6 @@ def withdrawal_note(db, subject_key, entity_kind, value):
         return STALE_WHEREABOUTS if placed_boulder_under(db, subject_key) else None
     if metres > WHEREABOUTS_METRES:
         return UNPLACEABLE
-    if metres > PLACEABLE_METRES:
-        return TOO_ROUGH
     if entity_kind in ('sector', 'area') and not placed_boulder_under(db, subject_key, WHEREABOUTS_METRES):
         return STALE_CONTAINER
     return None
@@ -1070,8 +1064,8 @@ def retract_unplaceable(db, version):
     """Withdraw calculated positions the sketch cannot vouch for.
 
     A sketch anchored no closer than WHEREABOUTS_METRES says nothing about where a boulder is, so
-    such a position is withdrawn and the boulder is listed unplaced. So is one rougher than PLACEABLE_METRES
-    (2026-11-10): only a sector keeps its whereabouts, drawn the size of the doubt, never as a pin. A sector or
+    such a position is withdrawn and the boulder is listed unplaced. Rougher-than-PLACEABLE_METRES
+    positions stay as sketch positions the size of their doubt: drawn, never trusted. A sector or
     area placed only from its boulders loses that position when none of them is placed any more,
     so a calculated marker never outlives the boulders it was worked out from.
     """
