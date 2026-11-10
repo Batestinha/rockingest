@@ -168,3 +168,12 @@ class MapPageHomes(unittest.TestCase):
         shown = problem_homes._shown(self.context())
         self.assertIn('Setas 4 e 5', shown['boulders']['B1']['our earlier reading of its marker'])
         self.assertNotIn('box', shown['problems']['P1'])
+
+    def test_the_answer_must_quote_the_problems_own_label(self):
+        ctx = self.context(); ctx['problems']['P1']['label'] = '12'
+        for evidence, ok in [('the arrow numbered 12 points at B1', True), ('the arrow numbered 2 points at B1', False),
+                             ('arrows 10-12 point at B1', False), ('arrow 112 points at B1', False)]:
+            found, rejected = problem_homes.checked_homes(ctx, {'homes': [{'problem': 'P1', 'boulder': 'B1', 'evidence': evidence}]})
+            self.assertEqual(bool(found), ok, evidence)
+            if not ok:
+                self.assertEqual(rejected[0]['reason'], 'label_not_cited')
