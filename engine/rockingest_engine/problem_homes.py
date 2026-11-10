@@ -34,7 +34,9 @@ KINDS = {'map_position': 'marker', 'topo_feature': 'topo'}
 NEAR_ONLY = re.compile(r'\b(near|nearest|closest|close to|next to|beside|adjacent|proximity|nearby)\b|\bwithin\b[^.,;]{0,30}\bof\b', re.I)
 # Only contact counts as a printed spatial link: printed/drawn ON, INSIDE or TOUCHING the boulder, not beside it.
 CONTACT = re.compile(r'\b(?:printed|written|drawn|marked|placed|sits?|lies?)\s+(?:on|onto|inside|over|within(?![^.,;]{0,30}\bof\b))\b|\btouch\w*\b|\binside\b|\bwithin\b(?![^.,;]{0,30}\bof\b)'
-                     r'|\bon\s+(?:the|its|this)\s+(?:outline|marker|boulder|topo|photo)\b', re.I)
+                     r'|\bon\s+(?:the|its|this)\s+(?:outline|marker|boulder|topo|photo)\b'
+                     # A numbered arrow drawn pointing at a boulder on a sketch map is a printed link, not nearness.
+                     r'|\b(?:arrow|seta)s?\b[^.;]{0,60}\b(?:points?|pointing|pointed|aims?|aimed|drawn|dirigid\w*|aponta\w*)\b[^.;]{0,30}\b(?:at|to|into|towards|a|para)\b', re.I)
 
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['homes'], 'properties': {
     'homes': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['problem', 'boulder', 'evidence'], 'properties': {
@@ -116,6 +118,41 @@ def context_for(db, version_id, page_id, problems):
                                    **placed.get(str(row['key']), {})} for i, row in enumerate(boulders, 1)}}
 
 
+MAP_UNIT_VERSION = 'problem-homes-map-v1'
+# Map-page readings are recorded but not applied until their answers are reviewed (dry evaluation, 2026-11-10).
+MAP_HOMES_APPLY = False
+MAP_MINIMUM_MARKERS = 2
+
+
+def sector_map_pages(db, version_id, sector_key):
+    """The sector's sketch map pages: pages marking at least two of its own boulders, most first."""
+    return db.execute("""SELECT m.page_id,count(DISTINCT e.key) AS n FROM facts m JOIN entities e ON e.key=m.subject_key AND e.version_id=m.version_id
+        WHERE m.version_id=%s AND m.field='map_position' AND m.subject_kind='boulder' AND e.kind='boulder' AND e.parent_key=%s
+        AND NOT m.superseded AND NOT m.removed GROUP BY m.page_id HAVING count(DISTINCT e.key)>=%s ORDER BY n DESC,m.page_id LIMIT 1""",
+                      (version_id, sector_key, MAP_MINIMUM_MARKERS)).fetchall()
+
+
+def map_context_for(db, version_id, page_id, problems, sector_key):
+    """Problems filed under a sector, with the sector's own boulders as its map page marks them: a map's numbered arrows
+    say which boulder each problem is on (Penoita Kings of Fighter, 2026-11-10: the table on p31 numbers the problems,
+    the map on p30 points each number at its boulder)."""
+    boulders = db.execute("""SELECT DISTINCT ON (e.key) e.key,e.name,e.source_label,e.parent_key,m.value->>'meaning' AS meaning
+        FROM entities e JOIN facts m ON m.subject_key=e.key AND m.version_id=e.version_id AND m.field='map_position' AND NOT m.superseded AND NOT m.removed
+        WHERE e.version_id=%s AND e.kind='boulder' AND e.parent_key=%s AND m.page_id=%s
+        AND EXISTS(SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=e.key) ORDER BY e.key,m.id""", (version_id, sector_key, page_id)).fetchall()
+    if len(boulders) < MAP_MINIMUM_MARKERS:
+        return None
+    problems = sorted(problems, key=lambda r: str(r['key']))[:MOST_PROBLEMS]
+    boulders = boulders[:MOST_BOULDERS]
+    placed = regions_on_page(db, version_id, page_id, [r['key'] for r in boulders])
+    return {'pageId': str(page_id), 'mode': 'map',
+            'problems': {f'P{i}': {'key': str(row['key']), 'name': row['name'], 'label': row['source_label'], 'filedUnder': row['parent_kind']}
+                         for i, row in enumerate(problems, 1)},
+            'boulders': {f'B{i}': {'key': str(row['key']), 'name': row['name'], 'label': row['source_label'],
+                                   **({'read': row['meaning'][:300]} if row['meaning'] else {}), **placed.get(str(row['key']), {})}
+                         for i, row in enumerate(boulders, 1)}}
+
+
 def due(db, version_id):
     """One reading per page that still lists a homeless problem, once per set of problems and boulders."""
     if db.execute("SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL AND kind IN ('page','interpretation') LIMIT 1", (version_id,)).fetchone():
@@ -130,6 +167,22 @@ def due(db, version_id):
         if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, key)).fetchone():
             continue
         wanted.append({'key': key, 'input': {'stage': STAGE, 'pageId': str(page_id), 'context': context}})
+    # Problems filed under a sector are also asked on that sector's sketch map, where numbered arrows may place them.
+    by_sector = {}
+    for problems in homeless_problems(db, version_id).values():
+        for row in problems:
+            if row['parent_kind'] == 'sector' and row['source_label']:
+                by_sector.setdefault(row['parent_key'], {})[str(row['key'])] = row
+    for sector_key, problems in sorted(by_sector.items()):
+        for page in sector_map_pages(db, version_id, sector_key):
+            context = map_context_for(db, version_id, page['page_id'], list(problems.values()), sector_key)
+            if not context:
+                continue
+            shown = {'problems': sorted(v['key'] for v in context['problems'].values()), 'boulders': sorted(v['key'] for v in context['boulders'].values())}
+            key = f"{MAP_UNIT_VERSION}:{page['page_id']}:{hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()[:16]}"
+            if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, key)).fetchone():
+                continue
+            wanted.append({'key': key, 'input': {'stage': STAGE, 'pageId': str(page['page_id']), 'context': context}})
     return wanted
 
 
@@ -144,7 +197,21 @@ def _where(item):
 def _shown(context):
     return {'problems': {ref: {'name': item['name'], 'label': item['label'], 'filed under': item['filedUnder'], **_where(item)}
                          for ref, item in context['problems'].items()},
-            'boulders': {ref: {'name': item['name'], 'label': item['label'], **_where(item)} for ref, item in context['boulders'].items()}}
+            'boulders': {ref: {'name': item['name'], 'label': item['label'], **({'our earlier reading of its marker': item['read']} if item.get('read') else {}),
+                               **_where(item)} for ref, item in context['boulders'].items()}}
+
+
+MAP_PROMPT = '''This image is a sketch map page of a climbing guidebook. Below it is a list of problems (climbs) the guide
+files under one sector, each with its printed number or label from the guide's problem list, and the boulders of that
+sector this map draws, each with a short reference and what an earlier reading noted at its marker. For each problem,
+say which boulder it is on, using the boulder's reference, or null when this map does not say. Use only what is
+printed: a problem's number written on a boulder, or a numbered arrow or tick drawn pointing at it. Several groups on
+one map may each number their problems from 1: only the boulders listed belong to this sector, so take the number
+from the group those boulders form. The DASHED CYAN boxes with a reference (B7) are ours, not printed, and are never
+themselves evidence. Do not guess from nearness or order. Describe the printed mark, for example "the arrow numbered
+5 points at B7".
+
+'''
 
 
 def perform(unit, settings):
@@ -156,7 +223,7 @@ def perform(unit, settings):
     context = unit['input']['context']
     refs = {ref: item['region'] for group in ('problems', 'boulders') for ref, item in context[group].items() if 'region' in item}
     images = [labelled(page['image_blob'], refs, UNIT_VERSION)] if page and page['image_blob'] else None
-    prompt = PROMPT + json.dumps(_shown(unit['input']['context']), ensure_ascii=False)
+    prompt = (MAP_PROMPT if context.get('mode') == 'map' else PROMPT) + json.dumps(_shown(unit['input']['context']), ensure_ascii=False)
     result = provider.invoke('topo_extraction', prompt, SCHEMA, str(unit['id']), unit['attempt'], settings, image_blobs=images, quality_first=True)
     jsonschema.validate(result['output'], SCHEMA)
     return {'reading': result['output'], 'provider': result['provider']}
@@ -226,6 +293,8 @@ def apply(db, version):
         return
     keep, source = set(), str(version['source_id'])
     for unit in units:
+        if unit['input']['context'].get('mode') == 'map' and not MAP_HOMES_APPLY:
+            continue
         found, rejected = checked_homes(unit['input']['context'], unit['receipt']['reading'])
         for answer in rejected:
             # Visible to review, once per reading, problem and reason: the page answered but did not support it.
