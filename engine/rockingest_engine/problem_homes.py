@@ -32,7 +32,9 @@ GAP = 0.02
 KINDS = {'map_position': 'marker', 'topo_feature': 'topo'}
 # Evidence that only claims nearness is not a printed link; one naming a printed link is.
 NEAR_ONLY = re.compile(r'\b(near|nearest|closest|close to|next to|beside|adjacent|proximity|nearby)\b', re.I)
-PRINTED_LINK = re.compile(r'\b(on|onto|touch|touches|touching|inside|within|drawn|printed|line|lines|heading|labelled|labeled|caption|under)\b', re.I)
+# Only contact counts as a printed spatial link: printed/drawn ON, INSIDE or TOUCHING the boulder, not beside it.
+CONTACT = re.compile(r'\b(?:printed|written|drawn|marked|placed|sits?|lies?)\s+(?:on|onto|inside|within|over)\b|\btouch\w*\b|\binside\b|\bwithin\b'
+                     r'|\bon\s+(?:the|its|this)\s+(?:outline|marker|boulder|topo|photo)\b', re.I)
 
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['homes'], 'properties': {
     'homes': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['problem', 'boulder', 'evidence'], 'properties': {
@@ -90,9 +92,13 @@ def regions_on_page(db, version_id, page_id, keys):
         key = str(row['subject_key'])
         region = row['region'] or {}
         box = [region.get(name) for name in ('x', 'y', 'width', 'height')]
-        if key in found or not all(isinstance(v, (int, float)) for v in box):
+        if not all(isinstance(v, (int, float)) for v in box):
             continue
-        found[key] = {'region': [round(float(v), 4) for v in box], 'kind': KINDS.get(row['field'], 'text')}
+        box = [round(float(v), 4) for v in box]
+        # The first (marker or topo first) is shown; every box the subject has on the page is checked.
+        entry = found.setdefault(key, {'region': box, 'kind': KINDS.get(row['field'], 'text'), 'regions': []})
+        if box not in entry['regions']:
+            entry['regions'].append(box)
     return found
 
 
@@ -173,8 +179,9 @@ def checked_homes(context, reading):
     """Answers this page supports, and the ones it does not with why.
 
     An answer counts only when it names a listed problem and a shown boulder with printed evidence. Evidence that
-    claims only nearness is not a printed link. When the page shows both boxes, the printed mark must be on or
-    touching the boulder: a problem box away from the boulder's box contradicts the answer, whatever it says."""
+    claims only nearness is not a printed link; only contact (printed on, inside or touching) is. When the page shows
+    both boxes, the printed mark must be on or touching one of the boulder's boxes: a problem box away from all of
+    them contradicts the answer, whatever it says. When only the boulder's box is known, contact must be stated."""
     found, rejected = {}, []
     for answer in reading.get('homes') or []:
         problem = context['problems'].get(answer['problem'])
@@ -183,10 +190,15 @@ def checked_homes(context, reading):
         if not (problem and boulder and evidence):
             continue
         reason = None
-        if NEAR_ONLY.search(evidence) and not PRINTED_LINK.search(evidence):
+        boxes = boulder.get('regions') or ([boulder['region']] if 'region' in boulder else [])
+        if NEAR_ONLY.search(evidence) and not CONTACT.search(evidence):
             reason = 'near_only'
-        elif 'region' in problem and 'region' in boulder and _gap(problem['region'], boulder['region']) > GAP:
-            reason = 'contradiction'
+        elif 'region' in problem and boxes:
+            if min(_gap(problem['region'], box) for box in boxes) > GAP:
+                reason = 'contradiction'
+        elif boxes and not CONTACT.search(evidence):
+            # The page shows the boulder but we cannot see the problem's mark: only a stated contact places it.
+            reason = 'unlocated'
         if reason:
             rejected.append({'problem': problem['key'], 'boulder': boulder['key'], 'reason': reason, 'evidence': evidence[:500],
                              'problemRegion': problem.get('region'), 'boulderRegion': boulder.get('region')})

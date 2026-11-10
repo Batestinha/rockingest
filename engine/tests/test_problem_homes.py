@@ -86,6 +86,28 @@ class PrintedLinkTests(unittest.TestCase):
         self.assertEqual(found, {'climb-9b': ('rock-3', 'line 9 drawn on the topo photo in box B3')})
         self.assertEqual(rejected, [])
 
+    def test_printed_beside_is_still_only_nearness(self):
+        # "printed" names the mark, not a link: next to a marker is not on it, even when the boxes touch.
+        reading = {'homes': [{'problem': 'P3', 'boulder': 'B2', 'evidence': '13 printed next to the boulder in B2'}]}
+        found, rejected = problem_homes.checked_homes(self.context, reading)
+        self.assertEqual(found, {})
+        self.assertEqual([r['reason'] for r in rejected], ['near_only'])
+
+    def test_a_problem_without_a_box_needs_stated_contact_with_a_boxed_boulder(self):
+        context = {'pageId': 'p', 'problems': {'P1': {'key': 'climb-x', 'name': 'Problem 4', 'label': '4', 'filedUnder': 'sector'}},
+                   'boulders': {'B1': {'key': 'rock-1', 'name': 'Unnamed boulder', 'label': None, 'region': [0.3, 0.3, 0.05, 0.03], 'kind': 'marker'}}}
+        heading = {'homes': [{'problem': 'P1', 'boulder': 'B1', 'evidence': 'listed under the sector heading'}]}
+        self.assertEqual([r['reason'] for r in problem_homes.checked_homes(context, heading)[1]], ['unlocated'])
+        contact = {'homes': [{'problem': 'P1', 'boulder': 'B1', 'evidence': '4 is printed on the outline of the boulder in B1'}]}
+        self.assertEqual(problem_homes.homes(context, contact), {'climb-x': ('rock-1', '4 is printed on the outline of the boulder in B1')})
+
+    def test_a_boulder_shown_twice_on_the_page_is_checked_against_every_box(self):
+        context = {'pageId': 'p', 'problems': {'P1': {'key': 'climb-y', 'name': 'Problem 2', 'label': '2', 'filedUnder': 'sector', 'region': [0.70, 0.70, 0.02, 0.01], 'kind': 'text'}},
+                   'boulders': {'B1': {'key': 'rock-1', 'name': 'Unnamed boulder', 'label': None, 'region': [0.10, 0.10, 0.05, 0.03], 'kind': 'marker',
+                                       'regions': [[0.10, 0.10, 0.05, 0.03], [0.65, 0.65, 0.10, 0.08]]}}}
+        reading = {'homes': [{'problem': 'P1', 'boulder': 'B1', 'evidence': 'line 2 drawn on the topo photo of B1'}]}
+        self.assertEqual(problem_homes.homes(context, reading), {'climb-y': ('rock-1', 'line 2 drawn on the topo photo of B1')})
+
     def test_regionless_references_keep_the_printed_heading_rule(self):
         context = HomesTests.context
         reading = {'homes': [{'problem': 'P1', 'boulder': 'B2', 'evidence': 'Heading "Boulder B" over problems 1-4'}]}
