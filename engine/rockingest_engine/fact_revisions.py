@@ -78,6 +78,16 @@ def materialize(db, fact, *, subject_id, observation, visibility='MEMBERS', sour
         return None
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('source-observation:'+observation,))
     predecessor = latest_approved(db, observation)
+    if successor:
+        # Several facts can state one observation (two readings of the same printed name). A pass that withdraws or
+        # restates more than one of them must chain each revision on the one it made a moment ago, not on the last
+        # approved one again: the deliveries' approvals are recorded only after the pass, and two revisions with one
+        # number fork the owner's ledger (Penoita, 2026-11-10: 155 forked chains, its repair stuck on
+        # fact_revision_conflict). Revisions this transaction made are what its deliveries will carry, in order.
+        pending = db.execute('''SELECT r.* FROM source_fact_revisions r WHERE r.observation_id=%s AND r.created_at=now()
+            AND r.revision>%s ORDER BY r.revision DESC LIMIT 1''', (observation, predecessor['revision'] if predecessor else 0)).fetchone()
+        if pending:
+            predecessor = pending
     prior_field = db.execute('SELECT payload->>\'field\' AS field FROM source_fact_revisions WHERE observation_id=%s LIMIT 1',
                             (observation,)).fetchone()
     if prior_field and prior_field['field'] != fact['field']:
