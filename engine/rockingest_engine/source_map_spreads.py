@@ -146,7 +146,16 @@ def pending(db, version):
         "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('sector','area')", (version['id'],)).fetchall()}
     selected = source_maps.select(source_maps._markers(db, version['id']), places)
     existing = readings(db, version['id'])
-    return [wanted for wanted in contexts(db, version['id'], selected).values() if wanted['key'] not in existing]
+    inputs = contexts(db, version['id'], selected)
+    from .source_map_adoption import load_overrides
+    adopted = load_overrides(db, version['id'], selected, inputs)
+    pending_inputs = {}
+    for place, maps in selected.items():
+        for chosen in maps:
+            wanted = inputs.get((str(chosen['page_id']), tuple(chosen['crop'] or [])))
+            if wanted and wanted['key'] not in existing and (place, wanted['key']) not in adopted:
+                pending_inputs[wanted['key']] = wanted
+    return list(pending_inputs.values())
 
 
 def due(db, version):
@@ -157,6 +166,8 @@ def due(db, version):
 def classify(db, version_id, selected):
     """Attach classification to every candidate; no inference call is made by a planner or renderer."""
     inputs, existing = contexts(db, version_id, selected), readings(db, version_id)
+    from .source_map_adoption import load_overrides
+    adopted = load_overrides(db, version_id, selected, inputs)
     result = {}
     for key, maps in selected.items():
         unique = {}
@@ -164,7 +175,7 @@ def classify(db, version_id, selected):
             wanted = inputs.get((str(chosen['page_id']), tuple(chosen['crop'] or [])))
             if wanted:
                 receipt = (existing.get(wanted['key']) or {}).get('receipt') or {}
-                classified = decision(wanted['input'], receipt.get('reading'))
+                classified = adopted.get((key, wanted['key'])) or decision(wanted['input'], receipt.get('reading'))
             else:
                 classified = {'classification': 'WHOLE', 'confidence': 0, 'pages': [chosen['page']], 'printedPages': None,
                               'crops': {str(chosen['page']): chosen['crop']}, 'reviewRequired': True,
