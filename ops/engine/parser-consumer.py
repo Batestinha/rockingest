@@ -31,6 +31,28 @@ GUARD='/usr/local/libexec/topomare-guarded-build'
 KEEP_REMOVED=200
 # Leases last 1800 s. Renewing before every fixture cost one container each.
 RENEW_SECONDS=300
+# Controller queries run in this one resident container (see Consumer.rpc).
+CONTROLLER='rockingest-parsectl'
+CONTROLLER_IDLE_SECONDS=600
+CONTROLLER_FAILURES=2
+CONTROLLER_FALLBACK_SECONDS=3600
+CONTROLLER_MARGIN=10
+# PID 1 of the resident container: sleep until no execution has touched /tmp/alive for the idle limit.
+CONTROLLER_KEEPER="""import os,sys,time
+limit=int(sys.argv[1]);open('/tmp/alive','w').close()
+while time.time()-os.stat('/tmp/alive').st_mtime<limit:time.sleep(15)
+"""
+# One controller query inside the resident container, bounded there: TERM at the limit, KILL 5 s later.
+CONTROLLER_RUNNER="""import os,subprocess,sys
+open('/tmp/alive','w').close()
+child=subprocess.Popen([sys.executable,'-m','rockingest_engine.parser_controller'])
+try:sys.exit(child.wait(timeout=int(sys.argv[1])))
+except subprocess.TimeoutExpired:
+    child.terminate()
+    try:child.wait(timeout=5)
+    except subprocess.TimeoutExpired:child.kill();child.wait()
+    sys.exit(124)
+"""
 
 
 class CommandError(RuntimeError):
@@ -122,14 +144,12 @@ class Consumer:
     def git(self,*args,cwd=None,umask=-1):
         return run(['git','-c','core.hooksPath=/dev/null','-C',str(cwd or self.repo),*args],umask=umask).decode().strip()
 
-    def container(self,image,command, *, data=None, mounts=(), network='none', environment=(), timeout=180, trusted=False, visual=False):
+    @staticmethod
+    def confinement(*, network='none', mounts=(), environment=(), trusted=False, visual=False):
         # Self-check containers are background work inside the ingestion slice. They run at a
         # low CPU weight (up to one core) rather than a quarter-core cap, so they use idle time
         # and still give way to people using the apps (user rule 2026-11-09).
-        name='rockingest-parser-'+uuid4().hex
-        self.record('containers',{'name':name,'id':None,'removed':False})
-        entry=self.resources['containers'][-1]
-        args=['docker','create','-i','--name',name,'--label','owner=engine-parser-consumer','--network',network,
+        args=['--label','owner=engine-parser-consumer','--network',network,
               '--read-only','--init','--user','0:62005' if trusted else '62005:62005','--cap-drop','ALL','--security-opt','no-new-privileges:true',
               '--memory','1536m' if visual else '1g','--cpus','1','--cpu-shares','128','--cgroup-parent','topomare-rockingest.slice','--pids-limit','128','--ulimit','fsize=33554432:33554432',
               '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size='+('512m' if visual else '128m')+',mode=1777','-e','PYTHONDONTWRITEBYTECODE=1']
@@ -139,6 +159,13 @@ class Consumer:
         if trusted:args+=['--cap-add','DAC_OVERRIDE']
         for source,target,mode in mounts:args+=['-v',str(source)+':'+target+':'+mode]
         for value in environment:args+=['-e',value]
+        return args
+
+    def container(self,image,command, *, data=None, mounts=(), network='none', environment=(), timeout=180, trusted=False, visual=False):
+        name='rockingest-parser-'+uuid4().hex
+        self.record('containers',{'name':name,'id':None,'removed':False})
+        entry=self.resources['containers'][-1]
+        args=['docker','create','-i','--name',name,*self.confinement(network=network,mounts=mounts,environment=environment,trusted=trusted,visual=visual)]
         try:
             entry['id']=run([*args,'--entrypoint','python',image,*command]).decode().strip()
             save(self.ledger,self.resources)
@@ -154,11 +181,82 @@ class Consumer:
 
     def rpc(self,operation, *, exec_image=None, **args):
         access=self.database_access()
-        value=self.container(exec_image or self.image,['-m','rockingest_engine.parser_controller'],
-            data={'operation':operation,**args}, network=self.config['databaseNetwork'],
+        confinement=dict(network=self.config['databaseNetwork'],
             mounts=[(self.config['evidenceDir'],'/evidence','rw'),*access['mounts']],
             environment=[*access['environment'],'ENGINE_EVIDENCE_DIR=/evidence'],trusted=True)
-        return json.loads(value)
+        data={'operation':operation,**args}
+        image=exec_image or self.image
+        # Each one-shot container's teardown unmounts its overlay, and Docker syncs the whole hot
+        # filesystem for it (up to ~5 s with throttled writers). An idle tick made four of them
+        # (2026-11-10: ~240 an hour), so controller queries run in one resident container instead.
+        if image==self.image and self.controller_exec_enabled():
+            return json.loads(self.controller_exec(image,data,confinement))
+        return json.loads(self.container(image,['-m','rockingest_engine.parser_controller'],data=data,**confinement))
+
+    def controller_exec_enabled(self):
+        state=self.resources.get('controllerExec') or {}
+        if state.get('failures',0)<CONTROLLER_FAILURES:return True
+        # Two failures in a row: back to one-shot containers for a while, then try again.
+        if time.time()<state.get('retryAt',0):return False
+        self.resources['controllerExec']={'failures':0};save(self.ledger,self.resources)
+        return True
+
+    def controller(self,image,confinement):
+        """The resident controller container: fixed name, created on demand, recreated when its
+        configuration changes. It only sleeps between executions, holds no database connection,
+        and exits by itself once no rpc has touched it for CONTROLLER_IDLE_SECONDS, so nothing
+        stays behind when the timer stops."""
+        args=self.confinement(**confinement)
+        fingerprint=hashlib.sha256(json.dumps([image,args,CONTROLLER_IDLE_SECONDS,CONTROLLER_KEEPER]).encode()).hexdigest()
+        state=self.inspect_controller()
+        if state and state['fingerprint']==fingerprint and state['running']:return state['id']
+        if state:self.remove_controller()
+        create=['docker','create','--name',CONTROLLER,'--restart','no',*args,
+                '--label','rockingest.parser-controller='+image,'--label','rockingest.parser-controller.fingerprint='+fingerprint,
+                '--entrypoint','python',image,'-c',CONTROLLER_KEEPER,str(CONTROLLER_IDLE_SECONDS)]
+        try:
+            identifier=run(create).decode().strip()
+        except CommandError:
+            # Another run created it first (fixed name): use that one if it is the same.
+            state=self.inspect_controller()
+            if not state or state['fingerprint']!=fingerprint:raise
+            identifier=state['id']
+        self.resources['controller']={'name':CONTROLLER,'id':identifier,'fingerprint':fingerprint}
+        save(self.ledger,self.resources)
+        if not (self.inspect_controller() or {}).get('running'):run(['docker','start',identifier])
+        return identifier
+
+    def inspect_controller(self):
+        try:
+            value=json.loads(run(['docker','inspect','--format','{{json .}}',CONTROLLER],timeout=30))
+        except CommandError:return None
+        labels=(value.get('Config') or {}).get('Labels') or {}
+        return {'id':value.get('Id'),'running':(value.get('State') or {}).get('Running') is True,
+                'fingerprint':labels.get('rockingest.parser-controller.fingerprint')}
+
+    def remove_controller(self):
+        try:run(['docker','rm','-f',CONTROLLER],timeout=60)
+        except CommandError:pass
+        self.resources.pop('controller',None);save(self.ledger,self.resources)
+
+    def controller_exec(self,image,data,confinement,timeout=180):
+        try:
+            identifier=self.controller(image,confinement)
+            # The bound is enforced inside the container too: stopping the docker exec client does
+            # not stop the process it started.
+            output=run(['docker','exec','-i',identifier,'python','-c',CONTROLLER_RUNNER,str(timeout-CONTROLLER_MARGIN)],
+                       data=json.dumps(data),timeout=timeout)
+        except Exception:
+            # A hung or failed execution may still be running inside: remove the container with it.
+            self.remove_controller()
+            state=self.resources.setdefault('controllerExec',{'failures':0})
+            state['failures']=state.get('failures',0)+1
+            if state['failures']>=CONTROLLER_FAILURES:state['retryAt']=time.time()+CONTROLLER_FALLBACK_SECONDS
+            save(self.ledger,self.resources)
+            raise
+        if (self.resources.get('controllerExec') or {}).get('failures'):
+            self.resources['controllerExec']={'failures':0};save(self.ledger,self.resources)
+        return output
 
     def database_access(self):
         # Production credentials stay in their existing file, never Docker argv.
@@ -445,7 +543,9 @@ class Consumer:
             if visual:
                 self.resources['lastLane']='visual';save(self.ledger,self.resources)
                 return self.visual(visual)
+        asked=False
         if not recovering and self.resources.get('lastLane')!='visual':
+            asked=True
             visual=self.rpc('visual_claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False))
             if visual:
                 self.resources['lastLane']='visual';save(self.ledger,self.resources)
@@ -453,7 +553,8 @@ class Consumer:
         job=self.rpc('claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False) or recovering)
         self.resources['lastLane']='repair';save(self.ledger,self.resources)
         if not job:
-            if not recovering:
+            # This tick already asked the same visual question just before the repair claim.
+            if not recovering and not asked:
                 visual=self.rpc('visual_claim',owner=self.owner,whilePaused=self.config.get('whilePaused',False))
                 if visual:
                     self.resources['lastLane']='visual';save(self.ledger,self.resources)
