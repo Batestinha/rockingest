@@ -218,7 +218,8 @@ def _alternatives(db, version_id, key):
 def candidates(db, version):
     """Each problem with two or more distinct current string grades, or an overview conflict record, and its plan."""
     rows = db.execute("""SELECT f.*,r.observation_id,b.source_subject_id AS subject_id,(f.citation->>'pageNumber')::int AS page,
-            f.citation->'locator'->>'target' AS target,f.citation->>'sourceText' AS text
+            f.citation->'locator'->>'target' AS target,f.citation->>'sourceText' AS text,
+            EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved') AS delivered
         FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
         WHERE f.version_id=%s AND f.field='grade' AND f.subject_kind IN ('problem','route') AND jsonb_typeof(f.value)='string'
         AND NOT f.superseded AND NOT f.removed
@@ -268,6 +269,11 @@ def apply(db, version):
         main = _subject_of(db, key)
         if not main:
             continue
+        # Only what Rockexplorer holds is sent: a problem none of whose grades was delivered (a source not yet
+        # published) is corrected here and goes out as it now stands when its source is published. The owner
+        # refuses a withdrawal for a record it never had (2026-11-10, desertos and tubarão).
+        held = any(claim['delivered'] for claim in claims)
+        mark = len(changed)
         observation = {c['id']: c for c in claims}
         for claim in result['format']:
             changed.append(_copy_fact(db, version, {**claim, 'value': claim['bare']}, main, f'grade-format:{claim["id"]}', FORMAT_REASON))
@@ -319,6 +325,8 @@ def apply(db, version):
                                           origin + ':variant-of', VARIANT_NOTE))
                 for claim in variant['claims']:
                     changed.append(_withdraw_fact(db, observation[claim['id']], main['subject_id'], MOVED_REASON))
+        if not held:
+            del changed[mark:]
     if changed:
         _deliver_batches(db, version, changed)
     return changed
