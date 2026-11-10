@@ -126,6 +126,10 @@ MAP_HOMES_APPLY = False
 MAP_ZOOM_UNIT_VERSION = 'problem-homes-mapzoom-v1'
 ZOOM_MARGIN = 0.04
 ZOOM_LONG_SIDE = 2400
+# The twin must look at least this much closer than the page reading (sidecar-1e): a crop too large to reach it at
+# ZOOM_LONG_SIDE is tiled into overlapping tiles, each its own reading of the boulders inside it.
+ZOOM_MINIMUM_SCALE = 2.0
+ZOOM_OVERLAP = 0.2
 
 
 def zoom_crop(context):
@@ -136,6 +140,31 @@ def zoom_crop(context):
     x0, y0 = max(0.0, min(b[0] for b in boxes) - ZOOM_MARGIN), max(0.0, min(b[1] for b in boxes) - ZOOM_MARGIN)
     x1, y1 = min(1.0, max(b[0] + b[2] for b in boxes) + ZOOM_MARGIN), min(1.0, max(b[1] + b[3] for b in boxes) + ZOOM_MARGIN)
     return [round(x0, 4), round(y0, 4), round(x1 - x0, 4), round(y1 - y0, 4)]
+
+
+def zoom_tiles(context, width, height):
+    """Crops of the sector's boulders, each looked at ZOOM_MINIMUM_SCALE times closer or more; with each its scale."""
+    crop = zoom_crop(context)
+    if not crop or not width or not height:
+        return []
+    most = ZOOM_LONG_SIDE / ZOOM_MINIMUM_SCALE  # page pixels a tile's long side may span
+    x, y, w, h = crop
+    columns = max(1, -(-round(w * width) // round(most * (1 - ZOOM_OVERLAP))) if w * width > most else 1)
+    rows = max(1, -(-round(h * height) // round(most * (1 - ZOOM_OVERLAP))) if h * height > most else 1)
+    tile_w, tile_h = min(w, most / width), min(h, most / height)
+    tiles = []
+    for row in range(rows):
+        for column in range(columns):
+            tx = x + (0 if columns == 1 else column * (w - tile_w) / (columns - 1))
+            ty = y + (0 if rows == 1 else row * (h - tile_h) / (rows - 1))
+            tile = [round(tx, 4), round(ty, 4), round(tile_w, 4), round(tile_h, 4)]
+            scale = round(ZOOM_LONG_SIDE / max(tile_w * width, tile_h * height), 2)
+            tiles.append((tile, scale))
+    return tiles
+
+
+def _overlaps(box, tile):
+    return not (box[0] + box[2] <= tile[0] or box[0] >= tile[0] + tile[2] or box[1] + box[3] <= tile[1] or box[1] >= tile[1] + tile[3])
 
 
 def in_crop(box, crop):
@@ -228,11 +257,15 @@ def due(db, version_id):
             key = f"{MAP_UNIT_VERSION}:{page['page_id']}:{hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()[:16]}"
             if not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, key)).fetchone():
                 wanted.append({'key': key, 'input': {'stage': STAGE, 'pageId': str(page['page_id']), 'context': context}})
-            crop = zoom_crop(context)
-            zoom_key = key.replace(MAP_UNIT_VERSION, MAP_ZOOM_UNIT_VERSION, 1)
-            if crop and not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, zoom_key)).fetchone():
-                wanted.append({'key': zoom_key, 'input': {'stage': STAGE, 'pageId': str(page['page_id']),
-                                                         'context': {**context, 'zoom': True, 'crop': crop}}})
+            size = db.execute('SELECT width,height FROM pages WHERE id=%s', (page['page_id'],)).fetchone()
+            for index, (tile, scale) in enumerate(zoom_tiles(context, size['width'], size['height'])):
+                inside = {ref: item for ref, item in context['boulders'].items() if item.get('region') and _overlaps(item['region'], tile)}
+                if not inside:
+                    continue
+                zoom_key = key.replace(MAP_UNIT_VERSION, MAP_ZOOM_UNIT_VERSION, 1) + f':t{index}'
+                if not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version_id, zoom_key)).fetchone():
+                    wanted.append({'key': zoom_key, 'input': {'stage': STAGE, 'pageId': str(page['page_id']),
+                                                             'context': {**context, 'boulders': inside, 'zoom': True, 'crop': tile, 'scale': scale}}})
     return wanted
 
 
@@ -377,10 +410,11 @@ def apply(db, version):
         for problem_key, (boulder_key, _) in checked_homes(context, unit['receipt']['reading'])[0].items():
             placements.setdefault(problem_key, set()).add(boulder_key)
             if context.get('mode') == 'map':
-                map_answers.setdefault((unit['input']['pageId'], problem_key), {})['zoom' if context.get('zoom') else 'page'] = boulder_key
+                map_answers.setdefault((unit['input']['pageId'], problem_key), {}).setdefault('zoom' if context.get('zoom') else 'page', set()).add(boulder_key)
     conflicts = {key for key, boulders in placements.items() if len(boulders) > 1}
-    # A map-page answer stands only when the page reading and the zoomed reading both name the same boulder.
-    conflicts |= {problem for (_, problem), seen in map_answers.items() if len(seen) < 2 or len(set(seen.values())) > 1}
+    # A map-page answer stands only when the page reading and the zoomed reading(s) all name the same one boulder.
+    conflicts |= {problem for (_, problem), seen in map_answers.items()
+                  if len(seen) < 2 or len(set().union(*seen.values())) > 1}
     for key in sorted(conflicts):
         if not db.execute("SELECT 1 FROM audit WHERE action=%s AND resource_id=%s AND details->>'reason'='conflict'", (REJECTED, key)).fetchone():
             db.execute('INSERT INTO audit(actor_id,action,resource_id,details) VALUES(NULL,%s,%s,%s)',

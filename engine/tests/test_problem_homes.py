@@ -188,3 +188,14 @@ class ZoomAgreement(unittest.TestCase):
         self.assertEqual(crop, [0.56, 0.46, 0.33, 0.33])
         x, y, w, h = problem_homes.in_crop([.6, .5, .05, .05], crop)
         self.assertAlmostEqual(x, .04 / .33, places=3); self.assertAlmostEqual(w, .05 / .33, places=3)
+
+    def test_a_crop_too_large_to_look_twice_as_close_is_tiled(self):
+        small = {'boulders': {'B1': {'region': [.6, .5, .05, .05]}, 'B2': {'region': [.7, .6, .05, .05]}}}
+        (tile, scale), = problem_homes.zoom_tiles(small, 1224, 1584)
+        self.assertGreaterEqual(scale, problem_homes.ZOOM_MINIMUM_SCALE)
+        wide = {'boulders': {'B1': {'region': [.05, .1, .05, .05]}, 'B2': {'region': [.9, .85, .05, .05]}}}
+        tiles = problem_homes.zoom_tiles(wide, 1224, 1584)
+        self.assertGreater(len(tiles), 1)
+        self.assertTrue(all(scale >= problem_homes.ZOOM_MINIMUM_SCALE for _, scale in tiles))
+        x0 = min(t[0] for t, _ in tiles); x1 = max(t[0] + t[2] for t, _ in tiles)
+        self.assertLessEqual(x0, .01 + .04); self.assertGreaterEqual(x1, .95)
