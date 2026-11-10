@@ -247,6 +247,20 @@ class RecoveryPersistenceTests(unittest.TestCase):
     source = test_engine.PersistenceTests.source
     ready_fact = test_engine.PersistenceTests.ready_fact
 
+    def replace_page_text(self, db, page_id, text):
+        # The fixture's accepted interpretation cites 'Moedinhas 7A+' on this page. Text
+        # without that quote is a state production never reaches (transcription precedes
+        # interpretation), and left committed it makes every later repair_visual_identities
+        # in the shared database fail with extraction_quote_not_in_evidence. Only for tests
+        # that accept no facts from the replacement text: put the evidence back afterwards.
+        previous = db.execute('SELECT text,web_evidence FROM pages WHERE id=%s', (page_id,)).fetchone()
+        db.execute('UPDATE pages SET text=%s,web_evidence=NULL WHERE id=%s', (text, page_id))
+        def restore():
+            with connect() as restoring:
+                restoring.execute('UPDATE pages SET text=%s,web_evidence=%s WHERE id=%s', (
+                    previous['text'], None if previous['web_evidence'] is None else Jsonb(previous['web_evidence']), page_id))
+        self.addCleanup(restore)
+
     def test_scoping_retains_semantic_correction_even_after_a_citation_error_clears(self):
         from rockingest_engine.review_feedback import obligations
         for citation_only in (False, True):
@@ -450,7 +464,7 @@ class RecoveryPersistenceTests(unittest.TestCase):
         text = 'History: Early climbers approached by the old path.\n'*50
         with connect() as db:
             page_id = fact['page_id']
-            db.execute('UPDATE pages SET text=%s,web_evidence=NULL WHERE id=%s', (text, page_id))
+            self.replace_page_text(db, page_id, text)
             data = {'pageId': str(page_id), 'text': text, 'offset': 0, 'repairRound': 2,
                     'candidateBlob': blobs.put(canonical(test_engine.interpretation()))}
             identifier = add_unit(db, fact['version_id'], 'correct', uid(), data)
@@ -485,7 +499,7 @@ class RecoveryPersistenceTests(unittest.TestCase):
                 if visual:
                     data['visualBounds'] = dict(x=0, y=0, width=1, height=1)
                 with connect() as db:
-                    db.execute('UPDATE pages SET text=%s,web_evidence=NULL WHERE id=%s', (text, fact['page_id']))
+                    self.replace_page_text(db, fact['page_id'], text)
                     identifier = add_unit(db, fact['version_id'], 'extract', uid(), data)
                     db.execute('UPDATE units SET attempt=1 WHERE id=%s', (identifier,))
                 with patch('rockingest_engine.workflows.perform', side_effect=RuntimeError('agent_timeout')):
@@ -512,6 +526,7 @@ class RecoveryPersistenceTests(unittest.TestCase):
         choices = [{'provider': 'openai', 'accessType': 'api', 'model': name} for name in ('primary-fixture', 'fallback-fixture')]
         settings = {'revision': 1, 'configuration': {'connections': [connection], 'routing': {
             'tasks': {'fact_correction': {'primary': choices[0], 'fallbacks': [choices[1]]}}}}}
+        test_engine.save_settings(self, settings)
         with patch('rockingest_engine.provider.native_api', return_value=('{}', {})) as invoke:
             response = provider.invoke('fact_correction', 'fixture', {}, identifier, 0, settings, route_offset=1)
         self.assertEqual(invoke.call_args.args[1], 'fallback-fixture')
@@ -534,6 +549,7 @@ class RecoveryPersistenceTests(unittest.TestCase):
                          for name in ('primary-fixture','fallback-fixture')]
                 settings={'revision':1,'configuration':{'connections':[connection],'routing':{
                     'tasks':{'topo_extraction':{'primary':choices[0],'fallbacks':[choices[1]]}}}}}
+                test_engine.save_settings(self, settings)
                 failure=RuntimeError('fixture timeout');failure.error_code='agent_timeout'
                 # Fault boundary: provider failure is durable, unit recovery is not.
                 with patch('rockingest_engine.provider.native_api',side_effect=failure) as native:
