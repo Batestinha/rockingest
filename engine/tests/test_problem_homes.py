@@ -142,3 +142,29 @@ class LabelledPageTests(unittest.TestCase):
             self.assertEqual(place_positions.labelled(blob, refs, 'problem-homes-v2'), drawn)
             self.assertNotEqual(place_positions.labelled(blob, {'B1': [0.1, 0.1, 0.2, 0.2]}, 'problem-homes-v2'), drawn)
             self.assertEqual(place_positions.labelled(blob, {}, 'problem-homes-v2'), place_positions.gridded(blob))
+
+
+class MapPageHomes(unittest.TestCase):
+    """A sector's sketch map points each numbered problem at its boulder (Penoita Kings of Fighter, p30/p31)."""
+
+    def context(self):
+        return {'pageId': 'p30', 'mode': 'map',
+                'problems': {'P1': {'key': 'prob-5', 'name': 'Desc. CS', 'label': '5', 'filedUnder': 'sector'}},
+                'boulders': {'B1': {'key': 'b-low', 'name': 'Unnamed boulder', 'label': '', 'read': 'Setas 4 e 5 dirigidas a este bloco',
+                                    'region': [.6, .7, .05, .05], 'kind': 'marker', 'regions': [[.6, .7, .05, .05]]}}}
+
+    def test_a_numbered_arrow_pointing_at_a_boulder_places_the_problem(self):
+        found, rejected = problem_homes.checked_homes(self.context(), {'homes': [
+            {'problem': 'P1', 'boulder': 'B1', 'evidence': 'the arrow numbered 5 points at B1'}]})
+        self.assertEqual((found, rejected), ({'prob-5': ('b-low', 'the arrow numbered 5 points at B1')}, []))
+
+    def test_nearness_on_a_map_is_still_not_a_printed_link(self):
+        found, rejected = problem_homes.checked_homes(self.context(), {'homes': [
+            {'problem': 'P1', 'boulder': 'B1', 'evidence': '5 is printed near B1'}]})
+        self.assertEqual(found, {})
+        self.assertEqual(rejected[0]['reason'], 'near_only')
+
+    def test_the_map_reading_shows_what_the_marker_said(self):
+        shown = problem_homes._shown(self.context())
+        self.assertIn('Setas 4 e 5', shown['boulders']['B1']['our earlier reading of its marker'])
+        self.assertNotIn('box', shown['problems']['P1'])
