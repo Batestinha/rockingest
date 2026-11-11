@@ -1,6 +1,8 @@
 import unittest
 
 from rockingest_engine.source_maps import crop_of, select
+from rockingest_engine import source_maps
+from rockingest_engine.db import stable_id
 
 
 def marker(page, number, key, kind, parent, x, y):
@@ -37,6 +39,59 @@ class SourceMaps(unittest.TestCase):
         x, y, w, h = chosen['S'][0]['crop']
         self.assertTrue(0 <= x and 0 <= y and x + w <= 1 and y + h <= 1.0001)
         self.assertIsNone(crop_of([None]))
+
+
+class PageGroupPublicationTests(unittest.TestCase):
+    @staticmethod
+    def stored(pages, *, known=True):
+        sha = 'a' * 64
+        meta = {'page': pages[0], 'mapId': stable_id('version', 'source-map', '-'.join(map(str, pages)), sha),
+                'full': {'imageSha256': sha}, 'cropped': None}
+        if not known:
+            meta['mapId'] = 'unrecognized-external-map'
+        return meta, {'full': sha, 'cropped': None}
+
+    def row(self, *groups, known=True):
+        entries = [self.stored(pages, known=known) for pages in groups]
+        return {'payload': {'maps': [entry[0] for entry in entries]}, 'images': [entry[1] for entry in entries]}
+
+    def test_legacy_single_pages_and_spreads_have_content_bound_footprints(self):
+        for pages in ([2], [2, 3]):
+            meta, image = self.stored(pages)
+            self.assertEqual(source_maps.map_pages('version', meta), set(pages))
+            self.assertIsNone(source_maps.map_pages('another-version', meta))
+        meta, image = self.stored([2, 3, 4])
+        self.assertIsNone(source_maps.map_pages('version', meta))
+
+    def test_verified_pages_with_no_map_remove_stale_assignments_only_on_those_pages(self):
+        current = {'area': self.row([2], [5])}
+        result = source_maps.reconcile('version', {'complete': False, 'completePages': [2], 'places': {}}, current)
+        self.assertEqual([m['retained']['map']['page'] for m in result['area']['maps']], [5])
+        self.assertEqual(result['area']['maps'][0]['retained']['images'], current['area']['images'][1])
+
+    def test_an_unknown_retained_identity_holds_that_place_without_blocking_other_places(self):
+        current = {'unknown': self.row([2], known=False)}
+        figure = {'page': 8, 'spread': {'pages': [8, 9]}}
+        result = source_maps.reconcile('version', {'complete': False, 'completePages': [8, 9],
+            'places': {'ready': [figure]}}, current)
+        self.assertTrue(result['unknown']['preserve'])
+        self.assertEqual(result['ready']['maps'], [figure])
+
+    def test_a_partial_replacement_does_not_evict_unread_maps_at_the_contract_limit(self):
+        current = {'sector': self.row([10], [20], [30])}
+        result = source_maps.reconcile('version', {'complete': False, 'completePages': [2, 3],
+            'places': {'sector': [{'page': 2, 'spread': {'pages': [2, 3]}}]}}, current)
+        self.assertTrue(result['sector']['preserve'])
+
+    def test_an_unread_half_holds_every_connected_spread_but_not_a_disjoint_one(self):
+        current = {'old': self.row([2, 3])}
+        crossing = {'page': 3, 'spread': {'pages': [3, 4]}}
+        independent = {'page': 8, 'spread': {'pages': [8, 9]}}
+        result = source_maps.reconcile('version', {'complete': False, 'completePages': [3, 4, 8, 9],
+            'places': {'crossing': [crossing], 'independent': [independent]}}, current)
+        self.assertTrue(result['old']['preserve'])
+        self.assertEqual(result['crossing']['maps'], [])
+        self.assertEqual(result['independent']['maps'], [independent])
 
 
 if __name__ == '__main__':

@@ -34,21 +34,33 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
         unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
         figures.commit(db, unit, {'reading': reading, 'provider': {'fixture': True}})
 
-    def test_inventory_completeness_precedes_replacement_and_uses_the_normal_delivery_revision(self):
+    def test_verified_spread_replaces_both_halves_and_wrong_owners_while_unread_maps_survive(self):
         with connect() as db:
             version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
             decisions = db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n']
             before = source_maps.input_digest(db, self.version)
             self.inventory(db, 2, self.key, True)
             self.assertNotEqual(source_maps.input_digest(db, self.version), before)
-            self.assertIsNone(source_maps.plan(db, version))
+            partial = source_maps.plan(db, version)
+            self.assertEqual(partial[self.key]['maps'][0]['spread']['pages'], [2, 3])
+            self.assertEqual(partial[self.key]['maps'][1]['retained']['map'],
+                             next(m for m in self.base['payload']['maps'] if m['page'] == 5))
+            self.assertEqual(partial[self.other_key]['maps'], [])
+            self.assertEqual(source_maps.build(db, version, partial), 2)
+            first = db.execute('SELECT payload,images FROM source_maps WHERE version_id=%s AND subject_key=%s AND revision=2',
+                               (self.version, self.key)).fetchone()
+            self.assertEqual([m['page'] for m in first['payload']['maps']], [2, 5])
+            self.assertEqual(source_maps.map_pages(self.version, first['payload']['maps'][0]), {2, 3})
+            old_index = next(i for i, m in enumerate(self.base['payload']['maps']) if m['page'] == 5)
+            self.assertEqual(first['images'][1], self.base['images'][old_index])
+            self.assertEqual(source_maps.build(db, version, partial), 0)
             self.inventory(db, 5, self.other_key, False)
             self.assertEqual(figures.due(db, version), [])
             planned = source_maps.plan(db, version)
             self.assertEqual(planned[self.key]['maps'][0]['spread']['pages'], [2, 3])
             self.assertEqual([m['page'] for m in planned[self.other_key]['maps']], [5])
             self.assertEqual(source_maps.build(db, version, planned), 2)
-            rows = db.execute('SELECT subject_key,payload FROM source_maps WHERE version_id=%s AND revision=2',
+            rows = db.execute('SELECT subject_key,payload FROM source_maps WHERE version_id=%s AND revision=3',
                               (self.version,)).fetchall()
             payload = next(r['payload'] for r in rows if r['subject_key'] == self.key)
             self.assertEqual(payload['maps'][0]['citation'], 'Fixture guide, pp. 26–27 (original guide map)')
@@ -56,6 +68,30 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             self.assertEqual(len(payload['maps']), 1)
             self.assertEqual(db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n'], decisions)
             self.assertEqual(source_maps.build(db, version, planned), 0)
+
+    def test_partial_plan_is_acknowledged_without_repeated_rewrites_and_new_evidence_resumes_it(self):
+        with connect() as db, only_source(self.source):
+            self.inventory(db, 2, self.key, True)
+            self.assertEqual(source_maps.maintain(db), 2)
+            before = db.execute('SELECT count(*) AS n FROM source_maps WHERE version_id=%s', (self.version,)).fetchone()['n']
+            with patch.object(source_maps, 'build') as build:
+                self.assertIsNone(source_maps.maintain(db))
+                build.assert_not_called()
+            self.inventory(db, 5, self.other_key, False)
+            self.assertEqual(source_maps.maintain(db), 2)
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM source_maps WHERE version_id=%s', (self.version,)).fetchone()['n'], before + 2)
+
+    def test_reading_only_one_half_cannot_replace_a_retained_joined_map(self):
+        with connect() as db:
+            self.inventory(db, 2, self.key, True)
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
+            source_maps.build(db, version, source_maps.plan(db, version))
+            row = db.execute('SELECT * FROM source_maps WHERE version_id=%s AND subject_key=%s ORDER BY revision DESC LIMIT 1',
+                             (self.version, self.key)).fetchone()
+            inventory = {'complete': False, 'completePages': [2], 'places': {
+                self.key: [{'page': 2, 'spread': {'pages': [2]}}]}}
+            result = source_maps.reconcile(self.version, inventory, {self.key: row})
+            self.assertTrue(result[self.key]['preserve'])
 
     def test_unspent_legacy_work_moves_to_the_new_reader_without_a_model_call_or_approval(self):
         from rockingest_engine.db import digest

@@ -4,7 +4,8 @@ User request and decisions 2026-11-10 (plan: ~/plans/source-maps-on-overview.md)
 maps of that sector, an area those of that area; each place only its own maps; their visibility follows the place.
 
 Calibrated map pages and their original neighbours are inventoried for explicit ownership, entire figure bounds,
-printed pagination and drawing continuity. Publish only after every discovered map page is accounted for. The
+printed pagination and drawing continuity. Publish each fully accounted-for page group independently, retaining
+older images on unresolved groups. The
 wire contract allows three complete figures per place, after spread assembly and deduplication. Full original
 pages remain available alongside the figure crop. Legacy marker selection remains solely for retained adoptions.
 
@@ -24,6 +25,7 @@ from . import blobs
 from .db import audit, connect, stable_id
 
 CONTRACT = 'rockingest.source-map.v1'
+PUBLICATION_RECIPE = 'source-map-publication-v2'
 MAPS_PER_PLACE = 3
 SECTOR_MINIMUM_MARKERS = 2
 MARGIN = 0.08  # of the page, around the place's markers
@@ -93,8 +95,76 @@ def select(markers, places):
     return chosen
 
 
+def map_pages(version_id, meta):
+    """Recover a retained render's exact footprint from its content-bound identity.
+
+    Render identities bind a single page or adjacent pair to the original pixels.
+    This also works for older renders without changing their sealed blob records.
+    An unknown identity is preserved, never guessed from an image's aspect ratio.
+    """
+    number = meta['page']
+    candidates = [[number], [number, number + 1]]
+    sha = (meta['cropped'] or meta['full'])['imageSha256']
+    for pages in candidates:
+        if (isinstance(pages, list) and pages and all(type(page) is int and page > 0 for page in pages)
+                and pages == sorted(set(pages)) and pages[0] == number
+                and stable_id(version_id, 'source-map', '-'.join(map(str, pages)), sha) == meta['mapId']):
+            return set(pages)
+    return None
+
+
+def reconcile(version_id, inventory, current, adopted=()):
+    """Replace resolved page groups, including stale ownership, without losing unread maps."""
+    chosen = inventory['places']
+    if inventory['complete']:
+        return {key: {'maps': maps} for key, maps in chosen.items()}
+    complete = set(inventory['completePages'])
+    preserve = set(adopted)
+    retained, groups, blocked = {}, [], set()
+    for key, row in current.items():
+        if key in preserve:
+            continue
+        entries = []
+        for meta, image in zip(row['payload']['maps'], row['images'], strict=True):
+            pages = map_pages(version_id, meta)
+            if pages is None:
+                preserve.add(key)
+                break
+            entries.append((pages, {'page': meta['page'], 'retained': {'map': meta, 'images': image}}))
+        if key in preserve:
+            continue
+        retained[key] = entries
+        groups.extend(pages for pages, _ in entries)
+        for pages, _ in entries:
+            if not pages <= complete:
+                blocked.update(pages)
+    groups.extend(set(figure['spread']['pages']) for maps in chosen.values() for figure in maps)
+    # Never replace one half of a retained spread while its other half is held.
+    while True:
+        connected = blocked | {page for pages in groups if pages & blocked for page in pages}
+        if connected == blocked:
+            break
+        blocked = connected
+    complete -= blocked
+    result = {}
+    for key in set(chosen) | set(current):
+        if key in preserve:
+            result[key] = {'maps': [], 'preserve': True}
+            continue
+        maps = [figure for figure in chosen.get(key, []) if set(figure['spread']['pages']) <= complete]
+        old = [figure for pages, figure in retained.get(key, []) if not pages <= complete]
+        if not maps and key in current and len(old) == len(current[key]['payload']['maps']):
+            result[key] = {'maps': [], 'preserve': True}
+            continue
+        # The wire contract allows three figures. Do not evict an unresolved
+        # original merely to make room during a partial replacement.
+        result[key] = ({'maps': [], 'preserve': True} if old and len(maps) + len(old) > MAPS_PER_PLACE
+                       else {'maps': maps + old})
+    return result
+
+
 def plan(db, version):
-    """Publish only a settled inventory; marker ancestry is not map ownership."""
+    """Reconcile verified page groups; marker ancestry is not map ownership."""
     places = {row['key']: row['kind'] for row in db.execute(
         "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('sector','area')", (version['id'],)).fetchall()}
     adopted = [row['key'] for row in db.execute("""SELECT DISTINCT details#>>'{binding,subjectKey}' AS key FROM audit
@@ -104,15 +174,17 @@ def plan(db, version):
         legacy = select(_markers(db, version['id']), {key: places[key] for key in adopted if key in places})
         source_map_adoption.load_overrides(db, version['id'], legacy,
                                           source_map_spreads.contexts(db, version['id'], legacy))
-    from .source_map_figures import classified
-    chosen = classified(db, version['id'])
-    if chosen is None:
-        return None
+    from .source_map_figures import publication
+    inventory = publication(db, version['id'])
+    current = {row['subject_key']: row for row in db.execute("""SELECT DISTINCT ON (subject_key) * FROM source_maps
+        WHERE version_id=%s ORDER BY subject_key,revision DESC""", (version['id'],)).fetchall()}
+    chosen = reconcile(version['id'], inventory, current, adopted)
     subjects = {row['entity_key']: str(row['source_subject_id']) for row in db.execute(
         'SELECT entity_key,source_subject_id FROM source_entity_bindings WHERE entity_key=ANY(%s)', (list(places),)).fetchall()}
-    result = {key: {'kind': places[key], 'subject': subjects.get(key),
-                   'maps': sorted(maps, key=lambda m: (m['page'], repr(m['spread']['crops'])))[:MAPS_PER_PLACE]}
-              for key, maps in chosen.items() if key in places}
+    result = {key: {**place, 'kind': places.get(key),
+                   'subject': subjects.get(key) or (current[key]['payload']['sourceSubjectId'] if key in current else None),
+                   'maps': sorted(place['maps'], key=lambda m: (m['page'], repr(m.get('spread', {}).get('crops'))))[:MAPS_PER_PLACE]}
+              for key, place in chosen.items()}
     # Exact reviewed adoptions have their own successor proof. Ordinary upkeep
     # must not replace or withdraw those sets when its inventory recipe changes.
     for key in adopted:
@@ -241,6 +313,10 @@ def build(db, version, planned):
                 continue
             maps, image_data = [], []
             for chosen in place['maps']:
+                if 'retained' in chosen:
+                    maps.append(chosen['retained']['map'])
+                    image_data.append(chosen['retained'])
+                    continue
                 full, crop = render_map(document, chosen, render_cache)
                 meta_full, data_full = _jpeg(full)
                 meta_crop, data_crop = None, None
@@ -255,7 +331,7 @@ def build(db, version, planned):
                 map_id = stable_id(version['id'], 'source-map', page_key, meta_crop['imageSha256'] if meta_crop else meta_full['imageSha256'])
                 maps.append({'mapId': map_id, 'page': chosen['page'], 'citation': citation(title, chosen),
                              'crop': crop, 'markers': chosen['markers'], 'full': meta_full, 'cropped': meta_crop})
-                image_data.append((data_full, data_crop))
+                image_data.append({'full': data_full, 'cropped': data_crop})
             content = hashlib.sha256(repr([(m['mapId'], m['crop'], m['full']['imageSha256']) for m in maps]).encode()).hexdigest()
             previous = current.get(key)
             if previous and previous['content_sha256'] == content and (
@@ -263,7 +339,9 @@ def build(db, version, planned):
                 continue
             if not previous and not maps:
                 continue
-            images = [{'full': blobs.put(full), 'cropped': blobs.put(cropped) if cropped else None} for full, cropped in image_data]
+            images = [item['images'] if 'images' in item else {
+                'full': blobs.put(item['full']), 'cropped': blobs.put(item['cropped']) if item['cropped'] else None}
+                for item in image_data]
             revision = (previous['revision'] + 1) if previous else 1
             kind = KINDS.get(place['kind']) or (previous['payload']['subjectKind'] if previous else 'SECTOR')
             payload = {'schemaVersion': 1, 'contract': CONTRACT, 'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']),
@@ -303,7 +381,7 @@ def input_digest(db, version_id):
              JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s))) AS sha
              FROM (SELECT string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id) AS sha
              FROM facts m JOIN entities e ON e.key=m.subject_key WHERE m.version_id=%s AND m.field='map_position' AND NOT m.superseded AND NOT m.removed) markers""",
-                      (RECIPE, *([version_id] * 8))).fetchone()['sha']
+                      (RECIPE + ':' + PUBLICATION_RECIPE, *([version_id] * 8))).fetchone()['sha']
 
 
 def maintain(db):
@@ -330,7 +408,9 @@ def maintain(db):
                     continue
                 made = build(db, version, planned)
                 detail = {'sets': made, 'classifications': [dict(place=key, **chosen['spread'])
-                          for key, place in planned.items() for chosen in place['maps']]}
+                          for key, place in planned.items() for chosen in place['maps'] if 'spread' in chosen],
+                          'retainedMaps': [chosen['retained']['map']['mapId']
+                          for place in planned.values() for chosen in place['maps'] if 'retained' in chosen]}
         except Exception as error:
             # Do not acknowledge failed inputs: normal upkeep must retry them.
             audit(db, None, 'source.maps_plan_failed', version['source_id'], {'failed': type(error).__name__})

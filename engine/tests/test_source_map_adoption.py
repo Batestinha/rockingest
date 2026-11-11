@@ -244,9 +244,10 @@ class SourceMapAdoptionTests(unittest.TestCase):
         with connect() as db:
             version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
             planned = source_maps.plan(db, version)
-            self.assertIsNone(planned)  # Unread inventories retain every existing set.
+            self.assertTrue(all(place['preserve'] for place in planned.values()))
             from rockingest_engine import source_map_figures
-            with patch.object(source_map_figures, 'classified', return_value={}), \
+            with patch.object(source_map_figures, 'publication', return_value={
+                    'places': {}, 'complete': True, 'completePages': [], 'unresolvedPages': []}), \
                  patch.object(blobs, 'put', side_effect=AssertionError('protected planner wrote a blob')):
                 planned = source_maps.plan(db, version)
                 self.assertTrue(planned[self.key]['preserve'])

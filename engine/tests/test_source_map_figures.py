@@ -128,6 +128,38 @@ class InventoryEvidenceTests(unittest.TestCase):
         with patch.object(figures, 'inputs', return_value=wanted), patch.object(figures, 'readings', return_value=rows):
             self.assertIsNone(figures.classified(Mock(), 'version'))
 
+    def test_publication_exposes_a_verified_spread_while_an_unrelated_page_waits(self):
+        wanted, rows = wanted_and_rows()
+        wanted.append({'key': 'inventory-12', 'input': {**context(), 'targetPdfPage': 12}})
+        with patch.object(figures, 'inputs', return_value=wanted), patch.object(figures, 'readings', return_value=rows):
+            result = figures.publication(Mock(), 'version')
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['unresolvedPages'], [12])
+        self.assertEqual(result['completePages'], [7, 8, 9])
+        self.assertEqual(result['places']['S'][0]['spread']['pages'], [8, 9])
+        self.assertNotIn('A', result['places'])
+
+    def test_conflicting_ownership_holds_its_page_group_not_an_independent_map(self):
+        wanted, rows = wanted_and_rows()
+        other = reading(); other['figures'][0]['ownerRefs'] = ['area']
+        rows['inventory-9'] = {'input': wanted[1]['input'], 'receipt': {'reading': other}}
+        overview_context = {**context(), 'targetPdfPage': 5,
+                            'pages': [{'id': 'p5', 'number': 5, 'image_blob': 'image-5',
+                                       'sha256': 'sha-5', 'width': 1000, 'height': 1400}]}
+        overview = reading()
+        overview['pages'] = [{'pdfPage': 5, 'inspected': True, 'complete': True, 'evidence': 'Complete overview.'}]
+        overview['figures'][0].update(targetPdfPage=5, ownerRefs=['area'])
+        overview['figures'][0]['map'].update(classification='WHOLE', facingPage=None, facingPrintedPage=None,
+            facingMapBox=None, continuesDrawing=False, gutterContact=False, targetPrintedPage=157)
+        wanted.append({'key': 'inventory-5', 'input': overview_context})
+        rows['inventory-5'] = {'input': overview_context, 'receipt': {'reading': overview}}
+        with patch.object(figures, 'inputs', return_value=wanted), patch.object(figures, 'readings', return_value=rows):
+            result = figures.publication(Mock(), 'version')
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['unresolvedPages'], [8, 9])
+        self.assertEqual(set(result['places']), {'A'})
+        self.assertEqual(result['places']['A'][0]['spread']['pages'], [5])
+
     def test_failed_or_uncertain_reads_never_withdraw_existing_maps_as_an_empty_success(self):
         wanted, rows = wanted_and_rows()
         for receipt in ({'state': 'failed', 'reading': None},
