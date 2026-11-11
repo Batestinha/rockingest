@@ -571,12 +571,16 @@ def failed(db, unit, code):
     return True
 
 
-def classified(db, version_id):
+def publication(db, version_id):
+    """Resolve complete page groups independently of unread pages in the guide.
+
+    An ownership conflict holds every page connected to that figure. The caller
+    must retain older maps on all other unresolved pages, not treat this partial
+    inventory as a complete replacement of the guide.
+    """
     existing = readings(db, version_id)
     wanted = recovery_inputs(inputs(db, version_id), existing)
     status = state(wanted, existing)
-    if status['unsettled']:
-        return None  # Keep the previous set while the complete replacement is being read.
     result, accepted, candidates = {}, [], []
     for context, assessment in status['readings']:
         owners = {o['ref']: o for o in context['owners']}
@@ -587,17 +591,36 @@ def classified(db, version_id):
     for figure, owners in sorted(candidates, key=lambda item: -len(item[0]['spread']['pages'])):
         if not any(same_figure(figure, old[0]) for old in accepted):
             accepted.append((figure, owners))
+    blocked = set()
     for figure, owners in accepted:
         conflicts = [other for other, _ in accepted if other is not figure and same_figure(figure, other, owners=False)
                      and set(other['ownerRefs']) != set(figure['ownerRefs'])]
         if conflicts:
-            return None  # Conflicting ownership cannot publish a partial replacement.
+            blocked.update(figure['spread']['pages'])
+            for other in conflicts:
+                blocked.update(other['spread']['pages'])
+    # Keep a joined figure atomic even when the conflict is on only one half.
+    while True:
+        connected = blocked | {page for figure, _ in accepted if blocked.intersection(figure['spread']['pages'])
+                               for page in figure['spread']['pages']}
+        if connected == blocked:
+            break
+        blocked = connected
+    accepted = [(figure, owners) for figure, owners in accepted if not blocked.intersection(figure['spread']['pages'])]
     owners = {ref: owner for _, candidates in accepted for ref, owner in candidates.items()}
     for figure in presentation([figure for figure, _ in accepted]):
         for ref in figure['ownerRefs']:
             for key in owners[ref]['entityKeys']:
                 result.setdefault(key, []).append(figure)
-    return result
+    return {'places': result, 'completePages': sorted(status['complete'] - blocked),
+            'unresolvedPages': sorted(set(status['unresolvedPages']) | blocked),
+            'complete': not status['unsettled'] and not blocked}
+
+
+def classified(db, version_id):
+    """The complete-inventory view, for callers that cannot retain unresolved maps."""
+    result = publication(db, version_id)
+    return result['places'] if result['complete'] else None
 
 
 def presentation(figures):
