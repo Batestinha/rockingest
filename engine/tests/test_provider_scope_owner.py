@@ -154,6 +154,30 @@ class ProviderScopeOwnerTests(unittest.TestCase):
             self.invoke()
         self.assertEqual(self.native.call_count, 1)
 
+    def test_inventory_inspection_contract_passes_real_scope_binding_and_reaches_native_client(self):
+        from rockingest_engine import source_map_figures as figures
+        contract = figures.inspection_contract({'readerSha256': figures.READER})
+        self.scope['inputSha256'] = provider_scope.invocation_digest(
+            'topo_extraction', self.prompt, self.schema,
+            image_blobs=[p['imageBlob'] for p in self.pages], structured_input=contract)
+        first = self.invoke(structured_input=contract)
+        self.assertTrue(self.native.call_args.args[2].require_image_inspection)
+        self.assertEqual(self.invoke(structured_input=contract), first)
+        self.assertEqual(self.native.call_count, 1)
+
+    def test_scoped_reader_refuses_downgraded_or_arbitrary_structured_input(self):
+        for contract in ({'stage': 'source_map_inventory', 'requireImageInspection': False},
+                         {'stage': 'source_map_inventory', 'requireImageInspection': 1},
+                         {'stage': 'another_stage', 'requireImageInspection': True},
+                         {'stage': 'source_map_inventory', 'requireImageInspection': True, 'crop': []}):
+            with self.subTest(contract=contract):
+                self.scope['inputSha256'] = provider_scope.invocation_digest(
+                    'topo_extraction', self.prompt, self.schema,
+                    image_blobs=[p['imageBlob'] for p in self.pages], structured_input=contract)
+                with self.assertRaisesRegex(RuntimeError, 'provider_scope_input_mismatch'):
+                    self.invoke(structured_input=contract)
+                self.assert_no_attempt()
+
     def test_workflow_capacity_retries_keep_one_fixed_scoped_provider_attempt(self):
         from rockingest_engine import workflows
         with connect() as db:

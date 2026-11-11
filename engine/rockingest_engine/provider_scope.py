@@ -38,8 +38,14 @@ def bind_invocation(scope, task, prompt, schema, job_id, image_blob=None, image_
                     image_blobs=None, image_detail=None, structured_input=None):
     # First bounded reader accepts only the immutable original page images.
     # A future crop protocol needs its own retained, validated derivation.
+    # The inventory's inspection requirement is metadata bound into the exact
+    # invocation digest; it grants no crop, candidate or publication authority.
+    inspection_only = (task == 'topo_extraction' and isinstance(structured_input, dict)
+                       and set(structured_input) == {'stage', 'requireImageInspection'}
+                       and structured_input['stage'] == 'source_map_inventory'
+                       and structured_input['requireImageInspection'] is True)
     if (str(job_id) != scope['scopeId'] or image_blob is not None or image_region is not None or
-            image_detail is not None or structured_input is not None or
+            image_detail is not None or (structured_input is not None and not inspection_only) or
             image_blobs != [p['imageBlob'] for p in scope['pages']] or
             invocation_digest(task, prompt, schema, image_blob, image_region, image_blobs=image_blobs,
                 image_detail=image_detail, structured_input=structured_input) != scope['inputSha256']):
