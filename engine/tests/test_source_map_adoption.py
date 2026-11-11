@@ -111,7 +111,14 @@ class SourceMapAdoptionTests(unittest.TestCase):
                             'geometry': {'points': [{'x': left + index * .05, 'y': .3},
                                                     {'x': left + .05 + index * .05, 'y': .5}]}}, 'boulder')
             version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
-            self.assertEqual(source_maps.build(db, version, source_maps.plan(db, version)), 2)
+            # Seed an actual legacy delivery: the current inventory pipeline must
+            # not be used to manufacture the historical input of an adoption.
+            selected = source_maps.select(source_maps._markers(db, self.version),
+                                          {self.key: 'sector', self.other_key: 'sector'})
+            legacy = spreads.classify(db, self.version, selected)
+            planned = {key: {'kind': 'sector', 'subject': subject, 'maps': legacy[key]}
+                       for key, subject in ((self.key, self.subject), (self.other_key, self.other_subject))}
+            self.assertEqual(source_maps.build(db, version, planned), 2)
             db.execute("UPDATE source_maps SET state='delivered',delivered_at=now() WHERE version_id=%s", (self.version,))
             db.execute('INSERT INTO source_map_plans(version_id,inputs_sha,planned_at) VALUES(%s,%s,now())',
                        (self.version, source_maps.input_digest(db, self.version)))
@@ -237,10 +244,15 @@ class SourceMapAdoptionTests(unittest.TestCase):
         with connect() as db:
             version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
             planned = source_maps.plan(db, version)
-            self.assertEqual([m['spread']['pages'] for m in planned[self.key]['maps']], [[2, 3], [5]])
-            self.assertEqual(planned[self.key]['maps'][0]['markers'], 3)
-            self.assertEqual([m['spread']['pages'] for m in planned[self.other_key]['maps']], [[3]])
-            with patch.object(blobs, 'put', side_effect=AssertionError('unchanged planner wrote a blob')):
+            self.assertIsNone(planned)  # Unread inventories retain every existing set.
+            from rockingest_engine import source_map_figures
+            with patch.object(source_map_figures, 'classified', return_value={}), \
+                 patch.object(blobs, 'put', side_effect=AssertionError('protected planner wrote a blob')):
+                planned = source_maps.plan(db, version)
+                self.assertTrue(planned[self.key]['preserve'])
+                # Keep the unrelated legacy fixture explicitly; this test covers
+                # adoption lineage, not replacement of its other sector's maps.
+                planned[self.other_key] = {'preserve': True}
                 self.assertEqual(source_maps.build(db, version, planned), 0)
         self.assertEqual(before, self.snapshots(media=True))
 

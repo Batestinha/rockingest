@@ -99,7 +99,24 @@ class SpreadDecisions(unittest.TestCase):
 
 
 class SpreadImages(unittest.TestCase):
-    def test_an_unchanged_legacy_map_gets_no_new_revision_or_blob_write(self):
+    def test_a_single_map_page_retains_ink_outside_the_estimated_model_box(self):
+        chosen = {'page': 3, 'spread': {'pages': [3], 'crops': {'3': [.1, .1, .8, .8]},
+                                       'fullPagePresentation': True}}
+        original = Image.new('RGB', (100, 200), 'white')
+        original.putpixel((99, 199), (0, 0, 0))
+        cache = {}
+        with patch.object(source_maps, '_render', return_value=original):
+            full, crop = source_maps.render_map(None, chosen, cache)
+            same, cached_crop = source_maps.render_map(None, chosen, cache)
+        try:
+            self.assertIsNone(crop)
+            self.assertIsNone(cached_crop)
+            self.assertIs(same, full)
+            self.assertEqual(full.getpixel((99, 199)), (0, 0, 0))
+        finally:
+            original.close()
+
+    def test_an_unchanged_map_gets_no_new_revision_or_blob_write(self):
         class Rows:
             def __init__(self, value): self.value = value
             def fetchone(self): return self.value
@@ -121,7 +138,7 @@ class SpreadImages(unittest.TestCase):
         map_id = source_maps.stable_id('version', 'source-map', '3', crop_meta['imageSha256'])
         content = hashlib.sha256(repr([(map_id, chosen['crop'], full_meta['imageSha256'])]).encode()).hexdigest()
         db = Db({'subject_key': 'S', 'content_sha256': content, 'revision': 7,
-                 'payload': {'maps': [{'citation': 'Guide, p. 3 (original guide map)'}]}})
+                 'payload': {'maps': [{'citation': 'Guide, PDF p. 3 (original guide map)'}]}})
         with patch('pypdfium2.PdfDocument'), patch.object(source_maps.blobs, 'path'), \
              patch.object(source_maps, 'held', return_value=True), \
              patch.object(source_maps, 'render_map', return_value=(full, chosen['crop'])), \

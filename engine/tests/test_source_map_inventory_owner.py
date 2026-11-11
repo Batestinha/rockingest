@@ -1,0 +1,111 @@
+"""Source inventories replace legacy sets through the ordinary persisted planner."""
+import unittest
+from unittest.mock import Mock, patch
+
+from rockingest_engine import source_map_figures as figures, source_maps
+from rockingest_engine.db import add_unit, connect
+from test_engine import only_source
+from test_source_map_adoption import SourceMapAdoptionTests
+
+
+class SourceMapInventoryPersistenceTests(unittest.TestCase):
+    setUpClass = classmethod(SourceMapAdoptionTests.setUpClass.__func__)
+    tearDownClass = classmethod(SourceMapAdoptionTests.tearDownClass.__func__)
+    setUp = SourceMapAdoptionTests.setUp
+    _fact = SourceMapAdoptionTests._fact
+    now = staticmethod(SourceMapAdoptionTests.now)
+
+    def inventory(self, db, number, owner, split):
+        wanted = next(w for w in figures.inputs(db, self.version) if w['input']['targetPdfPage'] == number)
+        context = wanted['input']
+        ref = next(o['ref'] for o in context['owners'] if owner in o['entityKeys'])
+        reading = {'pages': [{'pdfPage': p['number'], 'complete': True, 'evidence': 'All figures accounted for.'}
+                             for p in context['pages']],
+            'figures': [{'targetPdfPage': number, 'ownerRefs': [ref], 'ownershipConfidence': .99,
+                'ownershipEvidence': 'Title and the named boulders identify this sector.',
+                'map': {'classification': 'SPLIT' if split else 'WHOLE', 'confidence': .99,
+                    'targetPrintedPage': 26 if split else None, 'facingPage': number + 1 if split else None,
+                    'facingPrintedPage': 27 if split else None, 'targetMapBox': [.05, .1, .95 if split else .9, .8],
+                    'facingMapBox': [0, .1, .95, .8] if split else None,
+                    'gutterContact': split, 'continuesDrawing': split, 'facingHasMapContent': split,
+                    'continuity': 'The same trail and outline meet at the gutter.' if split else '',
+                    'evidence': 'The complete original map figure.'}}]}
+        identifier = add_unit(db, self.version, 'map_calibration', wanted['key'], context)
+        unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+        figures.commit(db, unit, {'reading': reading, 'provider': {'fixture': True}})
+
+    def test_inventory_completeness_precedes_replacement_and_uses_the_normal_delivery_revision(self):
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
+            decisions = db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n']
+            before = source_maps.input_digest(db, self.version)
+            self.inventory(db, 2, self.key, True)
+            self.assertNotEqual(source_maps.input_digest(db, self.version), before)
+            self.assertIsNone(source_maps.plan(db, version))
+            self.inventory(db, 5, self.other_key, False)
+            self.assertEqual(figures.due(db, version), [])
+            planned = source_maps.plan(db, version)
+            self.assertEqual(planned[self.key]['maps'][0]['spread']['pages'], [2, 3])
+            self.assertEqual([m['page'] for m in planned[self.other_key]['maps']], [5])
+            self.assertEqual(source_maps.build(db, version, planned), 2)
+            rows = db.execute('SELECT subject_key,payload FROM source_maps WHERE version_id=%s AND revision=2',
+                              (self.version,)).fetchall()
+            payload = next(r['payload'] for r in rows if r['subject_key'] == self.key)
+            self.assertEqual(payload['maps'][0]['citation'], 'Fixture guide, pp. 26–27 (original guide map)')
+            self.assertGreater(payload['maps'][0]['full']['width'], payload['maps'][0]['full']['height'])
+            self.assertEqual(len(payload['maps']), 1)
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n'], decisions)
+            self.assertEqual(source_maps.build(db, version, planned), 0)
+
+    def test_failed_render_is_not_acknowledged_and_is_retried_by_ordinary_upkeep(self):
+        with connect() as db:
+            self.inventory(db, 2, self.key, True)
+            self.inventory(db, 5, self.other_key, False)
+            before = db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s',
+                                (self.version,)).fetchone()['inputs_sha']
+            with only_source(self.source):
+                with patch.object(source_maps, 'build', side_effect=OSError('transient render failure')):
+                    self.assertIsNone(source_maps.maintain(db))
+                self.assertEqual(db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s',
+                                           (self.version,)).fetchone()['inputs_sha'], before)
+                self.assertEqual(source_maps.maintain(db), 2)
+            self.assertNotEqual(db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s',
+                                          (self.version,)).fetchone()['inputs_sha'], before)
+
+    def test_source_publication_hold_blocks_backfill_and_delivery_until_released(self):
+        with connect() as db:
+            self.inventory(db, 2, self.key, True)
+            self.inventory(db, 5, self.other_key, False)
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
+            source_maps.build(db, version, source_maps.plan(db, version))
+            db.execute('UPDATE sources SET auto_publish=false WHERE id=%s', (self.source,))
+        send = Mock(return_value={'accepted': True})
+        with only_source(self.source):
+            self.assertEqual(source_maps.deliver_pending(send), 0)
+            send.assert_not_called()
+            with connect() as db:
+                self.assertIsNone(source_maps.maintain(db))
+                db.execute('UPDATE sources SET auto_publish=NULL WHERE id=%s', (self.source,))
+            self.assertEqual(source_maps.deliver_pending(send), 2)
+
+    def test_a_hold_changed_after_selection_is_rechecked_before_transport(self):
+        with connect() as db:
+            self.inventory(db, 2, self.key, True)
+            self.inventory(db, 5, self.other_key, False)
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
+            source_maps.build(db, version, source_maps.plan(db, version))
+        read = source_maps.blobs.read
+        def hold_after_image_read(sha):
+            data = read(sha)
+            with connect() as db:
+                db.execute('UPDATE sources SET auto_publish=false WHERE id=%s AND auto_publish IS DISTINCT FROM false',
+                           (self.source,))
+            return data
+        send = Mock()
+        with only_source(self.source), patch.object(source_maps.blobs, 'read', side_effect=hold_after_image_read):
+            self.assertEqual(source_maps.deliver_pending(send), 0)
+        send.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

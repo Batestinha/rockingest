@@ -456,6 +456,9 @@ def _render_labelled(blob, refs):
 
 
 def perform(unit, settings):
+    if unit['input'].get('stage') == 'source_map_inventory':
+        from .source_map_figures import perform as read_inventory
+        return read_inventory(unit, settings)
     if unit['input'].get('stage') == 'source_map_spread':
         from .source_map_spreads import perform as read_spread
         return read_spread(unit, settings)
@@ -500,6 +503,9 @@ def read_page(unit, settings, *, hint=None):
 
 
 def commit(db, unit, result):
+    if unit['input'].get('stage') == 'source_map_inventory':
+        from .source_map_figures import commit as commit_inventory
+        return commit_inventory(db, unit, result)
     if unit['input'].get('stage') == 'source_map_spread':
         from .source_map_spreads import commit as commit_spread
         return commit_spread(db, unit, result)
@@ -1458,8 +1464,8 @@ def _schedule_version(db, version, paused):
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
     problem_homes.apply(db, version)
-    from . import source_map_spreads
-    for wanted in [] if paused else source_map_spreads.due(db, version):
+    from . import source_map_figures
+    for wanted in [] if paused else source_map_figures.due(db, version):
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
         workflow = f'map-calibration:{unit}:0'
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))

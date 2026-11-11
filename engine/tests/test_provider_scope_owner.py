@@ -138,6 +138,20 @@ class ProviderScopeOwnerTests(unittest.TestCase):
         self.assertEqual(self.native.call_args.args[2].timeout_seconds, 120)
         self.api.assert_not_called()
 
+    def test_workflow_capacity_retries_keep_one_fixed_scoped_provider_attempt(self):
+        with connect() as db:
+            db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,attempt)
+                VALUES(%s,%s,'map_calibration','inventory-fixture','{}',3)""", (self.job, self.version))
+        first = self.invoke()
+        with connect() as db:
+            row = db.execute('SELECT attempt,unit_attempt_at_request FROM provider_admissions WHERE work_id=%s',
+                             (self.job,)).fetchone()
+            self.assertEqual((row['attempt'], row['unit_attempt_at_request']), (0, 3))
+            db.execute('UPDATE units SET attempt=4 WHERE id=%s', (self.job,))
+        self.assertEqual(self.invoke(), first)
+        self.assertEqual(self.native.call_count, 1)
+        self.assertEqual(self.saved_attempt()['attempt'], 0)
+
     def test_renewed_scope_reuses_identical_paid_evidence_without_another_launch(self):
         original = self.invoke()
         renewed = copy.deepcopy(self.scope)

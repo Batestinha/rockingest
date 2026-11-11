@@ -1,5 +1,54 @@
 # Reviewed map evidence adoption
 
+## Automatic original-map inventories
+
+The normal source pipeline uses `source_map_figures` (`source-map-inventory-v2`)
+to inventory original map pages and their neighbours before choosing a place's
+media. Marker ancestry does not establish map ownership, and marker extents do
+not establish figure bounds. The reader identifies the actual area or sector,
+the complete drawing (including access insets), visible printed page labels and
+any continuous facing-page drawing. Unknown printed numbers are explicitly
+labelled as PDF indexes. A continuation does not need extracted markers.
+
+The ordinary inference queue admits one inventory per source at a time and
+reuses complete neighbouring-page coverage. These media rereads use only the
+fallback tier already present in saved processing settings; each native attempt
+pins that configured account, model, settings revision and original image
+hashes through `bounded-provider-call-v1`. The saved time limit and native
+client's 24-turn ceiling apply. The scoped output request is 8192 tokens;
+Grok's native CLI does not expose a total token cap, and its reported usage also
+includes reasoning and repeated tool turns. Workflow capacity waits cannot
+create another paid attempt. An exhausted or incomplete three-page read automatically gets up
+to two narrower adjacent-pair questions. If those cannot establish the map, the
+failure and uncertainty remain visible for source review; no partial set is sent.
+No global provider assignment, source publication policy or fact approval is
+changed by this stage.
+
+New and existing sources enter this stage automatically. Publication waits for
+complete coverage of all discovered map pages. Failed or uncertain inventories
+preserve existing sets. Accepted figures are deduplicated, joined in source
+order at the same physical scale, and sent through the existing source-map
+replacement contract after checking that the place has an approved current
+fact. The contract's three-map limit applies to complete figures, after joining,
+never to candidate page halves. Plan fingerprints include the recipe, original
+images, map classification, place hierarchy, bindings, approvals and inventory
+receipts. Failed renders do not acknowledge their inputs and are retried by
+normal upkeep.
+
+When a page contains one map figure, display the entire original page: approximate
+model bounds must not clip labels, scale bars or access insets. Keep figure crops
+only when a page has multiple distinct maps. Consecutive even/odd printed facing
+pages with one map each and identical owners are presented together as
+`FACING_PAGES`, even if the reader describes separate drawings. This reproduces
+the book layout without asserting geographical continuity. Proven continuous
+drawings retain their `SPLIT` evidence; neither path stretches or warps originals.
+
+This automatic path preserves an explicitly adopted subject's entire set and
+continues to validate its original adoption context. The operator workflow
+below remains the authority for its reviewed successors.
+
+## Scoped adoption tool
+
 `rockingest_engine.source_map_adoption` is an operator-only, scoped media tool.
 It consumes an immutable `source.evidence_review.completed` receipt and uses the
 existing spread decision, renderer and `/v2/catalog/source-maps` intake. It does
@@ -57,7 +106,7 @@ of canonical JSON, which the preview CLI writes without a trailing newline.
    map maintenance without holding a database transaction over HTTP. Already
    delivered exact sets return before network or audit writes. Transport failure
    does not create a success receipt or launch an automatic retry.
-4. Later maintenance may change unrelated figures in the same complete set.
+4. A separately reviewed successor may change unrelated figures in the same complete set.
    All revisions in an adopted subject's lineage remain excluded from the global
    sender. Use `preview-delivery --staging <task-directory>
    --expected-plan-sha256 <original-adoption-plan-hash>` with the original stored
