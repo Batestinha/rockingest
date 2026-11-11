@@ -98,6 +98,16 @@ class InventoryEvidenceTests(unittest.TestCase):
         self.assertEqual(result['figures'], [])
         self.assertEqual(result['rejected'][0]['reason'], 'edge_neighbour_not_shown')
 
+    def test_outer_trim_does_not_require_an_unrelated_leaf_when_printed_gutter_is_shown(self):
+        ctx = context(); ctx['pages'] = ctx['pages'][1:]
+        value = reading(); value['pages'] = value['pages'][1:]
+        value['figures'][0]['map'].update(classification='WHOLE', facingPage=None, facingPrintedPage=None,
+            facingMapBox=None, continuesDrawing=False, targetMapBox=[.03, .08, .91, .84])
+        self.assertFalse(figures.assess(ctx, value)['reviewRequired'])
+        # The same left edge is a gutter on an odd printed page, regardless of PDF index.
+        value['figures'][0]['map']['targetPrintedPage'] = 161
+        self.assertEqual(figures.assess(ctx, value)['rejected'][0]['reason'], 'edge_neighbour_not_shown')
+
     def test_pending_inventory_keeps_old_set_instead_of_publishing_a_partial_replacement(self):
         wanted, rows = wanted_and_rows()
         wanted.append({'key': 'inventory-12', 'input': {**context(), 'targetPdfPage': 12}})
@@ -145,6 +155,20 @@ class InventoryEvidenceTests(unittest.TestCase):
         with patch.object(figures, 'inputs', return_value=wanted), patch.object(figures, 'readings', return_value=rows):
             self.assertIsNone(figures.classified(Mock(), 'version'))
 
+    def test_a_whole_page_cannot_duplicate_a_spread_or_transfer_its_half_to_another_owner(self):
+        for owner in ('sector', 'area'):
+            wanted, rows = wanted_and_rows()
+            other = reading(); other['figures'][0]['ownerRefs'] = [owner]
+            other['figures'][0]['map'].update(classification='WHOLE', facingPage=None, facingPrintedPage=None,
+                facingMapBox=None, continuesDrawing=False)
+            rows = {'inventory-9': {'input': wanted[1]['input'], 'receipt': {'reading': other}}, **rows}
+            with patch.object(figures, 'inputs', return_value=wanted), patch.object(figures, 'readings', return_value=rows):
+                result = figures.classified(Mock(), 'version')
+            if owner == 'area': self.assertIsNone(result)
+            else:
+                self.assertEqual(len(result['S']), 1)
+                self.assertEqual(result['S'][0]['spread']['pages'], [8, 9])
+
     def test_roster_keeps_equivalent_source_aliases_but_not_same_names_in_different_areas(self):
         rows = [{'key': key, 'kind': kind, 'name': name, 'parent_key': parent, 'source_label': None} for key, kind, name, parent in (
             ('A', 'area', 'Forest', None), ('B', 'area', 'Valley', None),
@@ -163,6 +187,50 @@ class InventoryEvidenceTests(unittest.TestCase):
         self.assertEqual(len(figures.roster(rows)), 2)
 
 
+class InventoryPresentationTests(unittest.TestCase):
+    def facing_maps(self):
+        original = figures.assess(context(), reading())['figures'][0]
+        result = []
+        for number, printed in ((8, 160), (9, 161)):
+            item = copy.deepcopy(original)
+            item.update(page=number, page_id=f'p{number}')
+            item['spread'].update(classification='WHOLE', pages=[number], printedPages=[printed],
+                                  crops={str(number): [.1, .1, .8, .8]})
+            result.append(item)
+        return result
+
+    def test_same_owner_facing_pages_keep_the_book_layout_without_inventing_continuity(self):
+        original = self.facing_maps()
+        result = figures.presentation(original)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['spread']['pages'], [8, 9])
+        self.assertEqual(result[0]['spread']['classification'], 'FACING_PAGES')
+        self.assertTrue(result[0]['spread']['fullPagePresentation'])
+        self.assertEqual(source_maps.citation('Guide', result[0]), 'Guide, pp. 160–161 (original guide map)')
+        self.assertNotIn('fullPagePresentation', original[0]['spread'])
+
+    def test_unrelated_owners_unreadable_labels_and_nonfacing_pages_stay_separate(self):
+        for change in ('owner', 'unreadable', 'parity', 'gap'):
+            items = self.facing_maps()
+            if change == 'owner': items[1]['ownerRefs'] = ['area']
+            elif change == 'unreadable': items[0]['spread']['printedPages'] = None
+            elif change == 'parity':
+                items[0]['spread']['printedPages'] = [161]
+                items[1]['spread']['printedPages'] = [162]
+            else: items[1]['spread']['pages'] = [10]
+            self.assertEqual(len(figures.presentation(items)), 2, change)
+
+    def test_two_maps_on_one_page_retain_their_distinct_figure_bounds(self):
+        left, right = self.facing_maps()
+        right.update(page=8, page_id='p8')
+        right['spread'].update(pages=[8], printedPages=[160], crops={'8': [.1, .6, .8, .3]})
+        left['spread']['crops'] = {'8': [.1, .1, .8, .3]}
+        presented = figures.presentation([left, right])
+        self.assertEqual(len(presented), 2)
+        self.assertTrue(all(not f['spread']['fullPagePresentation'] for f in presented))
+        self.assertNotEqual(presented[0]['spread']['crops'], presented[1]['spread']['crops'])
+
+
 class InventorySchedulingTests(unittest.TestCase):
     def test_uncertain_spread_prioritizes_the_reported_neighbour_without_accepting_its_claim(self):
         wanted, rows = wanted_and_rows()
@@ -178,6 +246,7 @@ class InventorySchedulingTests(unittest.TestCase):
         repairs = [w for w in candidates if w['input'].get('recoveryOf')]
         self.assertEqual(len(repairs), 2)
         self.assertEqual([[p['number'] for p in w['input']['pages']] for w in repairs], [[8, 9], [7, 8]])
+        self.assertEqual(candidates[0]['key'], repairs[0]['key'])
         self.assertTrue(all(w['key'] != 'inventory-8' for w in repairs))
         for w in repairs:
             rows[w['key']] = {'input': w['input'], 'receipt': {'state': 'failed', 'reading': None}}

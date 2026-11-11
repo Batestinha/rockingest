@@ -177,8 +177,13 @@ def assess(context, reading):
             why = why or classified['reason']
         if classified['classification'] == 'WHOLE':
             x, _, width, _ = figure['map']['targetMapBox']
-            if ((x <= .03 and number > 1 and number - 1 not in pages) or
-                    (x + width >= .97 and number < context.get('lastPdfPage', number + 1) and number + 1 not in pages)):
+            printed = figure['map']['targetPrintedPage']
+            # Printed parity identifies the gutter, independently of PDF index.
+            # Ink at the outside trim does not require an unrelated previous leaf.
+            left_gutter = printed is None or printed % 2 == 1
+            right_gutter = printed is None or printed % 2 == 0
+            if ((left_gutter and x <= .03 and number > 1 and number - 1 not in pages) or
+                    (right_gutter and x + width >= .97 and number < context.get('lastPdfPage', number + 1) and number + 1 not in pages)):
                 why = why or 'edge_neighbour_not_shown'
         if not related <= complete:
             why = why or 'incomplete_page'
@@ -226,7 +231,9 @@ def recovery_inputs(wanted, existing):
             narrowed = {**context, 'pages': pair, 'recoveryOf': original['key']}
             key = RECIPE + ':' + digest(narrowed)
             result[key] = {'key': key, 'input': narrowed}
-    return list(result.values())
+    # Resolve the smaller follow-up before paying for an overlapping original
+    # window. Its coverage can make both neighbouring three-page reads needless.
+    return sorted(result.values(), key=lambda item: not bool(item['input'].get('recoveryOf')))
 
 
 def state(wanted, existing):
@@ -381,30 +388,73 @@ def classified(db, version_id):
     status = state(wanted, existing)
     if status['unsettled']:
         return None  # Keep the previous set while the complete replacement is being read.
-    result, accepted = {}, []
+    result, accepted, candidates = {}, [], []
     for context, assessment in status['readings']:
         owners = {o['ref']: o for o in context['owners']}
         for figure in assessment['figures']:
-            if any(same_figure(figure, old[0]) for old in accepted):
-                continue
+            candidates.append((figure, owners))
+    # A complete spread takes precedence over a redundant single-page reading
+    # of one of its halves, independently of receipt insertion order.
+    for figure, owners in sorted(candidates, key=lambda item: -len(item[0]['spread']['pages'])):
+        if not any(same_figure(figure, old[0]) for old in accepted):
             accepted.append((figure, owners))
     for figure, owners in accepted:
         conflicts = [other for other, _ in accepted if other is not figure and same_figure(figure, other, owners=False)
                      and set(other['ownerRefs']) != set(figure['ownerRefs'])]
         if conflicts:
             return None  # Conflicting ownership cannot publish a partial replacement.
+    owners = {ref: owner for _, candidates in accepted for ref, owner in candidates.items()}
+    for figure in presentation([figure for figure, _ in accepted]):
         for ref in figure['ownerRefs']:
             for key in owners[ref]['entityKeys']:
                 result.setdefault(key, []).append(figure)
     return result
 
 
+def presentation(figures):
+    """Preserve complete originals; approximate model boxes must not cut map ink.
+
+    Facing originals with one map apiece and the same owner are presented as the
+    book spread even if the reader calls them separate drawings. This is page
+    layout, not a claim of geographical continuity or an image registration.
+    """
+    page_counts = {}
+    for figure in figures:
+        for page in figure['spread']['pages']:
+            page_counts[page] = page_counts.get(page, 0) + 1
+    result = []
+    for figure in sorted(figures, key=lambda figure: figure['page']):
+        spread = figure['spread']
+        complete_originals = all(page_counts[page] == 1 for page in spread['pages'])
+        current = {**figure, 'spread': {**spread, 'fullPagePresentation': complete_originals}}
+        prior = result[-1] if result else None
+        left = prior['spread'] if prior else {}
+        left_labels, right_labels = left.get('printedPages'), spread.get('printedPages')
+        if (prior and complete_originals and left.get('fullPagePresentation') and
+                len(left['pages']) == len(spread['pages']) == 1 and
+                spread['pages'][0] == left['pages'][0] + 1 and
+                set(prior['ownerRefs']) == set(figure['ownerRefs']) and left_labels and right_labels and
+                left_labels[0] % 2 == 0 and right_labels[0] == left_labels[0] + 1):
+            result[-1] = {**prior, 'ownershipEvidence': prior['ownershipEvidence'] + '\n' + figure['ownershipEvidence'],
+                'spread': {**left, 'classification': 'FACING_PAGES',
+                    'confidence': min(left['confidence'], spread['confidence']),
+                    'pages': left['pages'] + spread['pages'], 'printedPages': left_labels + right_labels,
+                    'crops': {**left['crops'], **spread['crops']},
+                    'reason': 'same_owner_facing_original_pages',
+                    'evidence': left['evidence'] + '\n' + spread['evidence'],
+                    'continuity': 'Original facing pages presented together; drawing continuity is not inferred.'}}
+        else:
+            result.append(current)
+    return result
+
+
 def same_figure(a, b, *, owners=True):
     if owners and set(a['ownerRefs']) != set(b['ownerRefs']):
         return False
-    if a['spread']['pages'] != b['spread']['pages']:
+    a_pages, b_pages = set(a['spread']['pages']), set(b['spread']['pages'])
+    if not a_pages & b_pages or (owners and not (a_pages <= b_pages or b_pages <= a_pages)):
         return False
-    for page in a['spread']['pages']:
+    for page in a_pages & b_pages:
         x, y, w, h = a['spread']['crops'][str(page)]
         bx, by, bw, bh = b['spread']['crops'][str(page)]
         intersection = max(0, min(x + w, bx + bw) - max(x, bx)) * max(0, min(y + h, by + bh) - max(y, by))

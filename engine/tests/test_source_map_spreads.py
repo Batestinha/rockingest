@@ -99,6 +99,23 @@ class SpreadDecisions(unittest.TestCase):
 
 
 class SpreadImages(unittest.TestCase):
+    def test_a_single_map_page_retains_ink_outside_the_estimated_model_box(self):
+        chosen = {'page': 3, 'spread': {'pages': [3], 'crops': {'3': [.1, .1, .8, .8]},
+                                       'fullPagePresentation': True}}
+        original = Image.new('RGB', (100, 200), 'white')
+        original.putpixel((99, 199), (0, 0, 0))
+        cache = {}
+        with patch.object(source_maps, '_render', return_value=original):
+            full, crop = source_maps.render_map(None, chosen, cache)
+            same, cached_crop = source_maps.render_map(None, chosen, cache)
+        try:
+            self.assertIsNone(crop)
+            self.assertIsNone(cached_crop)
+            self.assertIs(same, full)
+            self.assertEqual(full.getpixel((99, 199)), (0, 0, 0))
+        finally:
+            original.close()
+
     def test_an_unchanged_map_gets_no_new_revision_or_blob_write(self):
         class Rows:
             def __init__(self, value): self.value = value

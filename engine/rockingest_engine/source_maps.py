@@ -173,14 +173,14 @@ def render_map(document, chosen, cache=None):
     if cache and cache.get('key') == tuple(pages):
         crop = (spread['crops'].get(str(pages[0])) if len(pages) == 1 else
                 spread_crop(pages, cache['sizes'], spread['crops']))
-        return cache['full'], crop
+        return cache['full'], None if spread.get('fullPagePresentation') else crop
     if cache and cache.get('full') is not None:
         cache.pop('full').close()
     if len(pages) == 1:
         full = _render(document, pages[0])
         if cache is not None:
             cache.update(key=tuple(pages), full=full, sizes={pages[0]: full.size})
-        return full, spread['crops'].get(str(pages[0]))
+        return full, None if spread.get('fullPagePresentation') else spread['crops'].get(str(pages[0]))
     sizes = {}
     for number in pages:
         page = document[number - 1]
@@ -209,7 +209,7 @@ def render_map(document, chosen, cache=None):
             offset += image.width
         if cache is not None:
             cache.update(key=tuple(pages), full=full, sizes=pixels)
-        return full, spread_crop(pages, pixels, spread['crops'])
+        return full, None if spread.get('fullPagePresentation') else spread_crop(pages, pixels, spread['crops'])
     finally:
         for image in rendered:
             image.close()

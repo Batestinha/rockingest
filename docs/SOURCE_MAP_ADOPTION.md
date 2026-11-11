@@ -35,6 +35,14 @@ images, map classification, place hierarchy, bindings, approvals and inventory
 receipts. Failed renders do not acknowledge their inputs and are retried by
 normal upkeep.
 
+When a page contains one map figure, display the entire original page: approximate
+model bounds must not clip labels, scale bars or access insets. Keep figure crops
+only when a page has multiple distinct maps. Consecutive even/odd printed facing
+pages with one map each and identical owners are presented together as
+`FACING_PAGES`, even if the reader describes separate drawings. This reproduces
+the book layout without asserting geographical continuity. Proven continuous
+drawings retain their `SPLIT` evidence; neither path stretches or warps originals.
+
 This automatic path preserves an explicitly adopted subject's entire set and
 continues to validate its original adoption context. The operator workflow
 below remains the authority for its reviewed successors.
