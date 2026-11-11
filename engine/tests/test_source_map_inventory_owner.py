@@ -19,7 +19,7 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
         wanted = next(w for w in figures.inputs(db, self.version) if w['input']['targetPdfPage'] == number)
         context = wanted['input']
         ref = next(o['ref'] for o in context['owners'] if owner in o['entityKeys'])
-        reading = {'pages': [{'pdfPage': p['number'], 'complete': True, 'evidence': 'All figures accounted for.'}
+        reading = {'pages': [{'pdfPage': p['number'], 'inspected': True, 'complete': True, 'evidence': 'All figures accounted for.'}
                              for p in context['pages']],
             'figures': [{'targetPdfPage': number, 'ownerRefs': [ref], 'ownershipConfidence': .99,
                 'ownershipEvidence': 'Title and the named boulders identify this sector.',
@@ -56,6 +56,29 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             self.assertEqual(len(payload['maps']), 1)
             self.assertEqual(db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n'], decisions)
             self.assertEqual(source_maps.build(db, version, planned), 0)
+
+    def test_unspent_legacy_work_moves_to_the_new_reader_without_a_model_call_or_approval(self):
+        from rockingest_engine.db import digest
+        with connect() as db:
+            wanted = next(w for w in figures.inputs(db, self.version) if w['input']['targetPdfPage'] == 2)
+            legacy = {**wanted['input'], 'recipe': figures.LEGACY_RECIPE, 'readerSha256': figures.LEGACY_READER}
+            identifier = add_unit(db, self.version, 'map_calibration', figures.LEGACY_RECIPE+':'+digest(legacy), legacy)
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            before = db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n']
+        with patch.object(figures, 'fallback_scope', return_value={'fixture': True}), \
+                patch('rockingest_engine.provider.invoke') as invoke:
+            result = figures.perform(unit, {'revision': 1})
+        invoke.assert_not_called()
+        with connect() as db:
+            receipt = figures.commit(db, unit, result)
+            self.assertEqual(receipt['state'], 'superseded')
+            replacement = db.execute('SELECT * FROM units WHERE id=%s', (receipt['replacementUnitId'],)).fetchone()
+            self.assertEqual(replacement['input_key'], wanted['key'])
+            self.assertEqual(replacement['input']['readerSha256'], figures.READER)
+            self.assertIsNone(replacement['receipt'])
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n'], before)
+            # Replaying the technical commit is idempotent.
+            self.assertEqual(figures.commit(db, unit, result)['replacementUnitId'], receipt['replacementUnitId'])
 
     def test_failed_render_is_not_acknowledged_and_is_retried_by_ordinary_upkeep(self):
         with connect() as db:

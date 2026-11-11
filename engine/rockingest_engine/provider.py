@@ -368,6 +368,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             request = AgentRequest(task=task, prompt=prompt, job_id=job_id, cwd=directory,
                                    timeout_seconds=limits['callSeconds'], images=images, output_schema=schema,
                                    reasoning_settings=choice.get('reasoningSettings', {}), max_output_tokens=limits['outputTokens'],
+                                   require_image_inspection=bool((structured_input or {}).get('requireImageInspection')),
                                    response_observer=inference_capture.api_response,
                                    client_metadata_observer=(lambda value: inference_capture.event(canonical({
                                        'type':'subscription.metadata','metadata':value})+b'\n')) if execution_scope is not None else None)
@@ -383,6 +384,12 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 inference_capture.store_response(db, attempt_id, text, usage)
                 record_success(db, connection['id'])
     except Exception as error:
+        if getattr(error, 'error_code', None) == 'agent_images_uninspected' and isinstance(getattr(error, 'raw_output', None), str):
+            # Retain the paid response and usage, but never replay an uninspected
+            # placeholder as a completed native answer after a workflow retry.
+            with connect() as db:
+                inference_capture.store_response(db, attempt_id, error.raw_output, error.usage)
+                db.execute("UPDATE agent_attempts SET state='partial' WHERE id=%s", (attempt_id,))
         # The official client can finish its turn before a wrapper/process
         # teardown fails. Recover that completion before considering a retry.
         with connect() as db:

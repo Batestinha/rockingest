@@ -329,6 +329,30 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertIn('unparsed*1',shape)
         self.assertEqual(grok_turn_shape(Path(root)/'gone',Path(root)),'shape=empty')
 
+    def test_grok_inspection_requires_completed_reads_of_every_exact_original(self):
+        from climbing_ingest_worker.agent_runtime import grok_image_inspection
+        with TemporaryDirectory() as root:
+            home, cwd = Path(root)/'grok', Path(root)/'work'
+            stream = home/'sessions'/'task'/'updates.jsonl'
+            stream.parent.mkdir(parents=True); cwd.mkdir()
+            images = (cwd/'one.png', cwd/'two.png')
+            events = [
+                {'sessionUpdate': 'tool_call', 'toolCallId': '1', 'kind': 'read', 'rawInput': {'file_path': 'one.png'}},
+                {'sessionUpdate': 'tool_call_update', 'toolCallId': '1', 'status': 'completed'},
+                {'sessionUpdate': 'tool_call', 'toolCallId': '2', 'kind': 'read', 'rawInput': {'file_path': 'two.png'}},
+                {'sessionUpdate': 'tool_call_update', 'toolCallId': '2', 'status': 'failed'},
+                {'sessionUpdate': 'agent_message_chunk', 'content': {'text': 'I inspected everything.'}}]
+            def save():
+                stream.write_text('\n'.join(json.dumps({'params': {'update': e}}) for e in events))
+            save()
+            self.assertEqual(grok_image_inspection(home, cwd, images),
+                             {'required': 2, 'readAttachments': [1], 'complete': False})
+            events.append({'sessionUpdate': 'tool_call_update', 'toolCallId': '2', 'status': 'completed'})
+            save()
+            self.assertTrue(grok_image_inspection(home, cwd, images)['complete'])
+            stream.unlink()
+            self.assertFalse(grok_image_inspection(home, cwd, images)['complete'])
+
     def test_grok_refresh_stays_bound_to_the_signed_in_user(self):
         value=lambda user,refresh:{'https://auth.x.ai::client':{'user_id':user,'refresh_token':refresh}}
         self.assertEqual(credential_account('xai',value('user-a','one')),credential_account('xai',value('user-a','rotated')))
