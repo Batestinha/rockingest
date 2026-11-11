@@ -139,9 +139,17 @@ class ProviderScopeOwnerTests(unittest.TestCase):
         self.api.assert_not_called()
 
     def test_workflow_capacity_retries_keep_one_fixed_scoped_provider_attempt(self):
+        from rockingest_engine import workflows
         with connect() as db:
             db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,attempt)
                 VALUES(%s,%s,'map_calibration','inventory-fixture','{}',3)""", (self.job, self.version))
+        def native_read(*args, **kwargs):
+            with connect() as db:
+                workflows.recover_jobs(db)
+                self.assertEqual(db.execute('SELECT state FROM agent_attempts WHERE unit_id=%s',
+                                            (self.job,)).fetchone()['state'], 'running')
+            return ('{"reading":"6A"}', {'input_tokens': 40, 'output_tokens': 7})
+        self.native.side_effect = native_read
         first = self.invoke()
         with connect() as db:
             row = db.execute('SELECT attempt,unit_attempt_at_request FROM provider_admissions WHERE work_id=%s',
@@ -151,6 +159,23 @@ class ProviderScopeOwnerTests(unittest.TestCase):
         self.assertEqual(self.invoke(), first)
         self.assertEqual(self.native.call_count, 1)
         self.assertEqual(self.saved_attempt()['attempt'], 0)
+
+    def test_scoped_call_is_interrupted_only_after_its_admitted_workflow_generation(self):
+        from rockingest_engine import workflows
+        with connect() as db:
+            db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,attempt)
+                VALUES(%s,%s,'map_calibration','inventory-fixture','{}',3)""", (self.job, self.version))
+        self.native.side_effect = SystemExit('simulated worker loss')
+        with self.assertRaises(SystemExit): self.invoke()
+        with connect() as db:
+            workflows.recover_jobs(db)
+            self.assertEqual(db.execute('SELECT state FROM agent_attempts WHERE unit_id=%s',
+                                        (self.job,)).fetchone()['state'], 'running')
+            db.execute('UPDATE units SET attempt=4 WHERE id=%s', (self.job,))
+            workflows.recover_jobs(db)
+            row = db.execute('SELECT state,error_code FROM agent_attempts WHERE unit_id=%s',
+                             (self.job,)).fetchone()
+            self.assertEqual((row['state'], row['error_code']), ('failed', 'worker_interrupted'))
 
     def test_renewed_scope_reuses_identical_paid_evidence_without_another_launch(self):
         original = self.invoke()

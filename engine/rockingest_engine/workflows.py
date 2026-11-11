@@ -1278,8 +1278,13 @@ def maintain_workflow():
 
 
 def recover_jobs(db):
+    # A one-call scope keeps provider attempt zero across capacity retries.
+    # Compare the workflow generation admitted with that call, not its paid-call
+    # counter, or upkeep marks a live native reader interrupted after any wait.
     db.execute("""UPDATE agent_attempts a SET state='failed',error_code='worker_interrupted',finished_at=now()
-        FROM units u WHERE u.id=a.unit_id AND a.state='running' AND a.attempt<u.attempt""")
+        FROM units u WHERE u.id=a.unit_id AND a.state='running'
+        AND coalesce((SELECT r.unit_attempt_at_request FROM provider_admissions r
+            WHERE r.work_id=u.id AND r.attempt=a.attempt),a.attempt)<u.attempt""")
     rows = db.execute('''SELECT u.*,w.status AS recovered_workflow_status FROM units u
         JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
         JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
