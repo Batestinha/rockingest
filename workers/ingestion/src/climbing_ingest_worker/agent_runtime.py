@@ -180,6 +180,7 @@ class AgentRequest:
     reasoning_settings: dict[str, Any] | None = None
     max_output_tokens: int = 16384
     expect_json: bool = True
+    require_image_inspection: bool = False
     response_observer: Callable[[dict[str, Any]], None] | None = dataclasses.field(default=None,repr=False,compare=False)
     client_metadata_observer: Callable[[dict[str, Any]], None] | None = dataclasses.field(default=None,repr=False,compare=False)
 
@@ -221,7 +222,15 @@ def client_usage_metadata(result: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(key, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,79}', key)
                 and type(number) in (int, float) and 0 <= number < 1e15}
     usage = result.get('modelUsage')
+    inspection = result.get('imageInspection')
+    inspection = {'required': inspection.get('required'), 'complete': inspection.get('complete'),
+                  'readAttachments': inspection.get('readAttachments')} if isinstance(inspection, dict) else None
+    valid_inspection = bool(inspection is not None and type(inspection['required']) is int and
+        0 <= inspection['required'] <= 32 and type(inspection['complete']) is bool and
+        isinstance(inspection['readAttachments'], list) and len(inspection['readAttachments']) <= 32 and
+        all(type(index) is int and 1 <= index <= inspection['required'] for index in inspection['readAttachments']))
     return {'usage': counters(result.get('usage')),
+        **({'imageInspection': inspection} if valid_inspection else {}),
         'modelUsage': {name: counters(value) for name, value in list(usage.items())[:32]
                       if isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}', name)} if isinstance(usage, dict) else {},
         'numTurns': result.get('num_turns', result.get('numTurns'))
@@ -514,6 +523,48 @@ def credential_account(provider: str, value: dict[str,Any]) -> str | None:
     return 'refresh:'+hashlib.sha256(refresh.encode()).hexdigest() if isinstance(refresh,str) and refresh else None
 
 
+def grok_image_inspection(grok_home: Path, cwd: Path, images: tuple[Path, ...]) -> dict[str, Any]:
+    """Evidence that the read-only native client opened every required original.
+
+    This is transport evidence, not proof that the model interpreted it well.
+    Return attachment numbers only, never source text, paths or credentials.
+    """
+    required = {str(path.resolve()): index for index, path in enumerate(images, 1)}
+    inspected, calls, budget = set(), {}, MAX_BYTES
+    try:
+        for stream in sorted((grok_home / 'sessions').glob('**/updates.jsonl')):
+            with stream.open('rb') as source:
+                while line := source.readline(budget + 1):
+                    budget -= len(line)
+                    if budget < 0:
+                        raise ValueError('inspection_stream_limit')
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    event = event.get('params', event)
+                    update = event.get('update', event)
+                    if not isinstance(update, dict) or update.get('sessionUpdate') not in ('tool_call', 'tool_call_update'):
+                        continue
+                    identity = update.get('toolCallId')
+                    if not isinstance(identity, str):
+                        continue
+                    call = calls.setdefault((str(stream), identity), {})
+                    raw = update.get('rawInput')
+                    if isinstance(raw, dict):
+                        target = raw.get('file_path', raw.get('path', raw.get('target_file')))
+                        if isinstance(target, str):
+                            call['path'] = str((cwd / target).resolve())
+                    for key in ('kind', 'status'):
+                        if key in update:
+                            call[key] = update[key]
+                    if call.get('kind') == 'read' and call.get('status') == 'completed' and call.get('path') in required:
+                        inspected.add(required[call['path']])
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {'required': len(images), 'readAttachments': sorted(inspected), 'complete': False}
+    return {'required': len(images), 'readAttachments': sorted(inspected), 'complete': len(inspected) == len(images)}
+
+
 def grok_turn_shape(grok_home: Path, cwd: Path) -> str:
     """Summarize an unfinished Grok session's tool calls from its update stream, without any text."""
     counts: dict[str, int] = {}
@@ -719,6 +770,8 @@ def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1","DISABLE_AUTOUPDATER":"1",
                "GEMINI_TELEMETRY_ENABLED":"false","GEMINI_TELEMETRY_LOG_PROMPTS":"false"}
         prompt = request.prompt + ("\nReturn only the complete JSON result." if request.expect_json else "\nReturn only the requested artifact.")
+        if request.require_image_inspection:
+            prompt += '\nBefore returning structured output, use read_file to inspect EVERY listed original image. A placeholder or a plan to read the images is not a completed inspection.'
         if request.output_schema:
             prompt += "\nOutput schema: " + canonical(request.output_schema).decode()
         for image in request.images:
@@ -830,6 +883,8 @@ def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                 raise failure
             result = strict_json(stdout)
             if isinstance(result, dict):
+                if provider == 'xai' and request.require_image_inspection:
+                    result['imageInspection'] = grok_image_inspection(cache, request.cwd, request.images)
                 observe_client_metadata(request, result)
             if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
                 raise unclassified_failure(provider,stdout,stderr,process.returncode,elapsed)
@@ -842,6 +897,10 @@ def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                 raise AgentError('agent_incomplete_output', retryable=True)
             structured = result.get("structured_output", result.get("structuredOutput"))
             text = canonical(structured).decode() if structured is not None else result.get("result", result.get("response", result.get("text", "")))
+            if provider == 'xai' and request.require_image_inspection and not result['imageInspection']['complete']:
+                error = AgentError('agent_images_uninspected')
+                error.raw_output, error.usage = text, result.get('usage', {})
+                raise error
             if provider=='anthropic' and any(key!=model for key in result.get('modelUsage',{})):
                 raise AgentError('agent_model_substituted')
             # Grok reports its serving variant, e.g. grok-4.7-build for grok-4.7.

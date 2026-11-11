@@ -17,7 +17,7 @@ def context():
 
 
 def reading():
-    return {'pages': [{'pdfPage': n, 'complete': True, 'evidence': 'Every map is accounted for.'} for n in (7, 8, 9)],
+    return {'pages': [{'pdfPage': n, 'inspected': True, 'complete': True, 'evidence': 'Every map is accounted for.'} for n in (7, 8, 9)],
             'figures': [{'targetPdfPage': 8, 'ownerRefs': ['sector'], 'ownershipConfidence': .99,
                 'ownershipEvidence': 'Ridge title and its boulder names cover this detailed sector drawing.',
                 'map': {'classification': 'SPLIT', 'confidence': .99, 'targetPrintedPage': 160,
@@ -36,6 +36,20 @@ def wanted_and_rows(value=None):
 
 
 class InventoryEvidenceTests(unittest.TestCase):
+    def test_confirmed_book_pair_does_not_require_an_invented_cartographic_join(self):
+        value = reading()
+        value['figures'][0]['map'].update(classification='FACING_PAGES', continuesDrawing=False,
+            gutterContact=False, targetMapBox=[.05, .1, .9, .8], facingMapBox=[.05, .1, .9, .8],
+            continuity='Complete facing originals; exact geographical continuity is uncertain.')
+        result = figures.assess(context(), value)
+        self.assertTrue(result['targetComplete'])
+        self.assertEqual(result['figures'][0]['spread']['pages'], [8, 9])
+        self.assertFalse(result['figures'][0]['spread']['geographicContinuityProven'])
+        for changes in ({'facingPrintedPage': 162}, {'targetPrintedPage': None}, {'facingPage': 10},
+                        {'facingHasMapContent': False}, {'continuesDrawing': True}):
+            bad = copy.deepcopy(value); bad['figures'][0]['map'].update(changes)
+            self.assertFalse(figures.assess(context(), bad)['targetComplete'], changes)
+
     def test_sector_spread_belongs_to_sector_aliases_and_never_the_area(self):
         wanted, rows = wanted_and_rows()
         with patch.object(figures, 'inputs', return_value=wanted), patch.object(figures, 'readings', return_value=rows):
@@ -117,7 +131,7 @@ class InventoryEvidenceTests(unittest.TestCase):
     def test_failed_or_uncertain_reads_never_withdraw_existing_maps_as_an_empty_success(self):
         wanted, rows = wanted_and_rows()
         for receipt in ({'state': 'failed', 'reading': None},
-                        {'reading': {**reading(), 'pages': [{'pdfPage': n, 'complete': False,
+                        {'reading': {**reading(), 'pages': [{'pdfPage': n, 'inspected': True, 'complete': False,
                             'evidence': 'Needs another source reading.'} for n in (7, 8, 9)]}}):
             with self.subTest(receipt=receipt):
                 rows['inventory-8']['receipt'] = receipt
@@ -232,6 +246,94 @@ class InventoryPresentationTests(unittest.TestCase):
 
 
 class InventorySchedulingTests(unittest.TestCase):
+    def test_closed_map_near_a_margin_does_not_require_another_native_call(self):
+        ctx = context(); ctx['pages'] = ctx['pages'][1:]
+        value = reading(); value['pages'] = value['pages'][1:]
+        value['figures'][0]['map'].update(classification='WHOLE', targetPrintedPage=161,
+            facingPage=None, facingPrintedPage=None, facingMapBox=None, continuesDrawing=False,
+            gutterContact=False, targetMapBox=[.025, .1, .95, .8])
+        self.assertEqual(figures.assess(ctx, value)['status'], 'complete')
+
+    def test_an_uninspected_placeholder_is_technical_recovery_even_if_it_claims_completeness(self):
+        value = reading()
+        for page in value['pages']:
+            page['inspected'] = False
+        wanted, rows = wanted_and_rows(value)
+        result = figures.assess(context(), value)
+        self.assertEqual(result['figures'], [])
+        self.assertEqual(result['status'], 'recovery_needed')
+        repairs = figures.recovery_inputs(wanted, rows)
+        self.assertIn('images_not_inspected', repairs[0]['input']['recovery']['reasonCodes'])
+        self.assertEqual(repairs[0]['input']['recovery']['previousReading'], value)
+        self.assertIn('"targetPdfPage": 8', figures.request(repairs[0]['input']))
+
+    def test_reader_upgrade_reuses_good_legacy_evidence_and_does_not_repay_for_it(self):
+        wanted, rows = wanted_and_rows()
+        old = rows['inventory-8']
+        old['input'] = {**old['input'], 'recipe': figures.LEGACY_RECIPE, 'readerSha256': figures.LEGACY_READER}
+        for page in old['receipt']['reading']['pages']:
+            page.pop('inspected')
+        for item in wanted:
+            item['key'] += '-new'
+        result = figures.state(figures.recovery_inputs(wanted, rows), rows)
+        self.assertFalse(result['unsettled'])
+        self.assertEqual(result['pending'], [])
+        self.assertIsNone(figures.inspection_contract(old['input']))
+        self.assertNotIn('"targetPdfPage"', figures.request(old['input']).split('Input data:\n')[-1])
+
+    def test_reused_legacy_read_must_match_current_pixels_and_claimed_owner_context(self):
+        for change in ('image', 'owner'):
+            wanted, rows = wanted_and_rows()
+            rows = copy.deepcopy(rows)
+            if change == 'image':
+                wanted[0]['input']['pages'][0]['image_blob'] = 'changed-original'
+                wanted[1]['input']['pages'][0]['image_blob'] = 'changed-original'
+            else:
+                wanted[0]['input']['owners'][1]['name'] = 'Another ridge'
+            result = figures.state(wanted, rows)
+            self.assertTrue(result['unsettled'], change)
+
+    def test_retiring_an_alias_keeps_its_surviving_identity_and_supported_map(self):
+        wanted, rows = wanted_and_rows()
+        rows = copy.deepcopy(rows)
+        wanted[0]['input']['owners'][1]['entityKeys'] = ['S']
+        result = figures.state(wanted, rows)
+        self.assertFalse(result['unsettled'])
+        self.assertEqual(result['pending'], [])
+        # A new identity with the same name cannot receive the old map.
+        wanted[0]['input']['owners'][1]['entityKeys'] = ['replacement']
+        self.assertTrue(figures.state(wanted, rows)['unsettled'])
+
+    def test_document_edge_failure_has_one_focused_recovery_and_does_not_recurse(self):
+        wanted, rows = wanted_and_rows()
+        wanted = wanted[:1]
+        wanted[0]['input']['pages'] = wanted[0]['input']['pages'][1:]
+        rows['inventory-8']['input'] = wanted[0]['input']
+        rows['inventory-8']['receipt'] = {'state': 'failed', 'reading': None, 'reason': 'agent_images_uninspected'}
+        candidates = figures.recovery_inputs(wanted, rows)
+        repairs = [w for w in candidates if w['input'].get('recoveryOf')]
+        self.assertEqual(len(repairs), 1)
+        self.assertEqual(len(repairs[0]['input']['pages']), 2)
+        rows[repairs[0]['key']] = {'input': repairs[0]['input'], 'receipt': {'state': 'failed', 'reading': None}}
+        self.assertEqual(len(figures.recovery_inputs(candidates, rows)), len(candidates))
+
+    def test_recovered_reading_is_history_not_an_unresolved_target(self):
+        wanted, rows = wanted_and_rows()
+        rows = copy.deepcopy(rows)
+        rows['inventory-8']['receipt']['reading']['figures'][0]['map']['confidence'] = .8
+        rows['repair'] = {'input': {**context(), 'recoveryOf': 'inventory-8'}, 'receipt': {'reading': reading()}}
+        result = figures.state(wanted, rows)
+        self.assertEqual(result['unresolvedPages'], [])
+        self.assertEqual(result['recoveredReadings'], ['inventory-8'])
+
+    def test_withdrawn_entities_do_not_compete_but_empty_live_candidates_still_can(self):
+        rows = [{'key': key, 'kind': 'sector', 'name': key, 'parent_key': None, 'has_facts': True,
+                 'has_current_facts': live} for key, live in [('withdrawn', False), ('empty-live', True)]]
+        self.assertEqual([r['name'] for r in figures.roster(rows)], ['empty-live'])
+        rows.append({'key': 'child', 'kind': 'boulder', 'name': 'Child', 'parent_key': 'withdrawn',
+                     'has_facts': True, 'has_current_facts': True})
+        self.assertEqual(len(figures.roster(rows)), 2)
+
     def test_uncertain_spread_prioritizes_the_reported_neighbour_without_accepting_its_claim(self):
         wanted, rows = wanted_and_rows()
         rows['inventory-8']['receipt']['reading']['figures'][0]['map']['confidence'] = .86
@@ -284,6 +386,22 @@ class InventorySchedulingTests(unittest.TestCase):
         self.assertEqual(invoke.call_args.kwargs['image_blobs'], ['image-7', 'image-8', 'image-9'])
         self.assertEqual(invoke.call_args.kwargs['execution_scope'], ctx['executionScope'])
         self.assertFalse(result['assessment']['reviewRequired'])
+
+    def test_a_recorded_legacy_attempt_keeps_its_exact_reader_and_scope(self):
+        ctx = {**context(), 'recipe': figures.LEGACY_RECIPE, 'readerSha256': figures.LEGACY_READER}
+        value = reading()
+        for page in value['pages']:
+            page.pop('inspected')
+        scope = {'recorded': True}
+        db = MagicMock(); db.__enter__.return_value = db
+        db.execute.return_value.fetchone.return_value = {'selection': {'executionScope': scope}}
+        with patch('rockingest_engine.db.connect', return_value=db), \
+             patch('rockingest_engine.provider.invoke', return_value={'output': value, 'provider': {}}) as invoke:
+            result = figures.perform({'id': 'paid', 'attempt': 2, 'input': ctx}, {'revision': 1})
+        self.assertIs(invoke.call_args.args[2], figures.LEGACY_SCHEMA)
+        self.assertEqual(invoke.call_args.kwargs['execution_scope'], scope)
+        self.assertIsNone(invoke.call_args.kwargs['structured_input'])
+        self.assertTrue(result['assessment']['targetComplete'])
 
     def test_paid_failure_settles_as_failure_and_never_relaunches_a_scope(self):
         db = Mock(); db.execute.return_value.fetchone.return_value = {'state': 'failed'}

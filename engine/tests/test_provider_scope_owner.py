@@ -138,6 +138,22 @@ class ProviderScopeOwnerTests(unittest.TestCase):
         self.assertEqual(self.native.call_args.args[2].timeout_seconds, 120)
         self.api.assert_not_called()
 
+    def test_uninspected_native_answer_retains_usage_but_cannot_replay_as_success(self):
+        from rockingest_engine import blobs
+        error = AgentError('agent_images_uninspected')
+        error.raw_output = '{"reading":"Inspection has not started"}'
+        error.usage = {'input_tokens': 40, 'output_tokens': 7}
+        self.native.side_effect = error
+        with self.assertRaisesRegex(AgentError, 'agent_images_uninspected'):
+            self.invoke()
+        row = self.saved_attempt()
+        self.assertEqual(row['state'], 'partial')
+        self.assertEqual(row['usage'], error.usage)
+        self.assertEqual(blobs.read(row['raw_output_blob']).decode(), error.raw_output)
+        with self.assertRaisesRegex(RuntimeError, 'provider_output_incomplete'):
+            self.invoke()
+        self.assertEqual(self.native.call_count, 1)
+
     def test_workflow_capacity_retries_keep_one_fixed_scoped_provider_attempt(self):
         from rockingest_engine import workflows
         with connect() as db:
