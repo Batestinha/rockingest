@@ -286,3 +286,36 @@ class MeaningTests(unittest.TestCase):
         self.assertNotEqual(a['subject_key'], b['subject_key'])
         self.assertNotEqual(a['evidence_sha256'], b['evidence_sha256'])
         self.assertNotEqual(a['fact_sha256'], b['fact_sha256'])
+
+
+class RopedSourceMeaning(unittest.TestCase):
+    def test_preserves_cliff_route_pitch_original_grade_and_uncertainty(self):
+        text = 'West sector. Granite cliff. Trad Line, 5.10d YDS, trad, 100 ft, gear cams. Pitch One, 5.9 YDS. Two pitches.'
+        source = dict(id=uid(), version_id=uid(), number=1, sha256='a'*64, text=text)
+        raw = {'entities': [
+            entity('s', 'sector', 'West sector', '', None, 'West sector', 1),
+            entity('c', 'cliff', 'Granite cliff', '', 's', 'Granite cliff', 1),
+            entity('r', 'route', 'Trad Line', '', 'c', 'Trad Line, 5.10d YDS, trad, 100 ft, gear cams.', 1, [
+                field('grade', '5.10d', text, 1), field('grade_system', 'YDS', text, 1),
+                field('discipline', 'trad', text, 1), {**field('length', '100 ft', text, 1), 'uncertain': True, 'note': 'Printed value is unclear'}]),
+            entity('p', 'pitch', 'Pitch One', '', 'r', 'Pitch One, 5.9 YDS.', 1, [field('grade', '5.9', text, 1)])]}
+        original = json.dumps(raw)
+        compiled = semantics.compile_graph(raw, source, uid())
+        self.assertEqual([e['kind'] for e in compiled['entities']], ['sector', 'cliff', 'route', 'pitch'])
+        length = next(f for f in compiled['facts'] if f['field'] == 'length')
+        self.assertEqual(length['value'], '100 ft')
+        self.assertTrue(length['uncertain'])
+        self.assertEqual(length['verification_note'], 'Printed value is unclear')
+        self.assertEqual(next(f for f in compiled['facts'] if f['field'] == 'grade')['value'], '5.10d')
+        self.assertEqual(json.dumps(raw), original)
+
+    def test_cliff_overview_references_a_route_without_copying_its_grade(self):
+        text = 'Granite cliff. Trad Line 5.10d.'
+        source = dict(id=uid(), version_id=uid(), number=1, sha256='a'*64, text=text)
+        raw = {'entities': [entity('c', 'cliff', 'Granite cliff', '', None, 'Granite cliff', 1),
+                            entity('r', 'route', 'Trad Line', '', 'c', 'Trad Line 5.10d.', 2)],
+               'references': [{'ownerRef': 'c', 'targetRef': 'r',
+                   'citation': {'pageNumber': 1, 'quote': 'Trad Line 5.10d.', 'region': None}, 'uncertain': False, 'note': ''}]}
+        result = semantics.compile_graph(raw, source, uid(), [{**source, 'id': uid(), 'number': 2}], overview=True)
+        self.assertEqual([f['value']['name'] for f in result['facts'] if f['field'] == 'climb_reference'], ['Trad Line'])
+        self.assertFalse(any(f['field'] == 'grade' for f in result['facts']))

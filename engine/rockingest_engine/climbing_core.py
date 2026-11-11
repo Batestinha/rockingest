@@ -19,7 +19,7 @@ HIERARCHY = json.loads((DIRECTORY / 'rockexplorer.hierarchy.json').read_text())
 def valid_container_parent(kind, parent_kind):
     """Use the owner's container levels while retaining absent source context."""
     kind = kind.upper()
-    if kind not in HIERARCHY['containerKinds']:
+    if kind not in (*HIERARCHY['containerKinds'], 'CLIFF', 'ROUTE', 'PITCH'):
         return True
     return parent_kind is None or parent_kind.upper() in HIERARCHY['parentKinds'][kind]
 
@@ -44,5 +44,13 @@ def validate_claim(subject_kind, field, value):
     _validator(field).validate(value)
     if field in ('served_by_parking', 'approach_route') and kind != 'SECTOR':
         raise ValueError('Access belongs to a sector')
+    if field == 'roped_climb' and kind not in ('ROUTE', 'PITCH'):
+        raise ValueError('Roped details belong to a route or pitch')
+    if field == 'cliff_details' and kind != 'CLIFF':
+        raise ValueError('Cliff details belong to a cliff')
+    if field == 'pitch_sequence':
+        ids = value['pitchSourceSubjectIds']
+        if kind != 'ROUTE' or len(set(ids)) != len(ids) or (value['sequenceComplete'] and (not ids or value['statedPitchCount'] not in (None, len(ids)))):
+            raise ValueError('Pitch sequence requires a route and a complete, unique stated sequence')
     if field == 'characteristic' and kind not in registry['definitions'][value['key']]['appliesTo']:
         raise ValueError('Characteristic does not apply to this subject')

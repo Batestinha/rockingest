@@ -1,6 +1,6 @@
 {
   "contract": "rockexplorer.characteristics.v1",
-  "version": 1,
+  "version": 2,
   "definitions": {
     "LANDING": {
       "key": "LANDING",
@@ -53,7 +53,10 @@
         "AREA",
         "SECTOR",
         "BOULDER",
-        "LOW_CLIFF"
+        "LOW_CLIFF",
+        "CLIFF",
+        "ROUTE",
+        "PITCH"
       ],
       "propagation": "DIRECT_ONLY",
       "valueMode": "AUTHORED",
@@ -174,7 +177,8 @@
   "sourceKindAliases": {
     "WALL": "SECTOR",
     "CRAG": "SECTOR",
-    "ROUTE": "PROBLEM",
-    "PITCH": "PROBLEM"
+    "SPORT_ROUTE": "ROUTE",
+    "TRAD_ROUTE": "ROUTE",
+    "MULTIPITCH_ROUTE": "ROUTE"
   }
 }

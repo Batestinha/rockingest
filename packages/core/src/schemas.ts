@@ -43,6 +43,8 @@ export const CandidateEntityTypeSchema = z.enum([
   "crag",
   "sector",
   "wall",
+  "cliff",
+  "trad_route",
   "sport_route",
   "boulder_problem",
   "multipitch_route",

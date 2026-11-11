@@ -1,0 +1,136 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "protectionStyle": {
+      "type": "string",
+      "enum": [
+        "SPORT",
+        "TRAD",
+        "MIXED",
+        "UNKNOWN"
+      ]
+    },
+    "lengthMetres": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "boltCount": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "gearNotes": {
+      "type": "string",
+      "maxLength": 10000
+    },
+    "firstAscent": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "obligatoryGrade": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "system": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "system",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "aidGrade": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "seriousness": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 2000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "equipmentObservations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 10000
+          }
+        },
+        "required": [
+          "observedAt",
+          "note"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "protectionStyle",
+    "lengthMetres",
+    "boltCount",
+    "gearNotes",
+    "firstAscent",
+    "obligatoryGrade",
+    "aidGrade",
+    "seriousness",
+    "equipmentObservations"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/roped_climb.schema.json"
+}

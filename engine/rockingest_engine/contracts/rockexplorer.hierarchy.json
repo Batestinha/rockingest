@@ -37,6 +37,16 @@
       "SECTOR",
       "AREA"
     ],
+    "CLIFF": [
+      "SECTOR"
+    ],
+    "ROUTE": [
+      "CLIFF",
+      "SECTOR"
+    ],
+    "PITCH": [
+      "ROUTE"
+    ],
     "PARKING": [
       "REGION",
       "AREA"

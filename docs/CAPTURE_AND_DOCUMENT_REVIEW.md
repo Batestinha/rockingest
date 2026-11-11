@@ -319,3 +319,9 @@ Validation uses the isolated `apps/web/test/fact-review.html` browser fixture
 optionally `QA_CDP`. Worker integration tests require the isolated
 `rockingest_unattended_final` database, `PRESENTATION_TEST_DATABASE_URL` and
 `TOPO_QA_DISPOSABLE=1`; they never run against the production database.
+
+## Roped source interpretation
+
+Source relationship recipe v5 distinguishes cliff, route and pitch identities and retains explicit protection style, original grade system/text, length units, pitch order/count, gear, obligatory/aid grades and seriousness. It never infers sport/trad from pitch count or a grade system from a country's location. Missing or conflicting information remains source evidence with uncertainty. Rappel directions remain descent evidence, separate from walking navigation.
+
+The generated claim schemas are pinned to Rockexplorer 1.14.0. Structured roped/cliff/pitch-sequence claims validate against that owner registry; existing v3/v4 interpretation receipts remain compatible. Human source approval and exact evidence hashes remain the delivery authority. Readers and owner schema 15 must be ready before enabling the new producer kinds.

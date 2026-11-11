@@ -38,7 +38,7 @@ TRAIL_FILLER = re.compile(r'\b(trilho|trilha|trail|percurso|caminho|acesso|path|
 PARKING_REACH_METRES = 400
 PARKING_SAME_METRES = 30
 GENERIC_PARKING = 'Parking'
-CONTAINER_KINDS = ('area', 'sector', 'region', 'crag', 'wall', 'place_group')
+CONTAINER_KINDS = ('area', 'sector', 'cliff', 'region', 'crag', 'wall', 'place_group')
 # Rockexplorer's parking claim accepts the parking's own sourceSubjectId since owner 1.13.39 (schema 14, sidecar-da):
 # a parking the source already delivered is referenced, so the sector joins its sectorIds instead of a new PARKING.
 PARKING_REFERENCES = True

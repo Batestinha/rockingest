@@ -77,3 +77,24 @@ class VendoredCoreSchemas(unittest.TestCase):
         import json
         vendored = json.loads((climbing_core.DIRECTORY / 'rockexplorer.vendored.json').read_text())
         self.assertGreaterEqual(tuple(int(part) for part in vendored['version'].split('.')), (1, 13, 44))
+
+
+class RopedClaims(unittest.TestCase):
+    def test_routes_and_pitches_keep_distinct_hierarchy_and_characteristics(self):
+        self.assertTrue(climbing_core.valid_container_parent('route', 'cliff'))
+        self.assertTrue(climbing_core.valid_container_parent('pitch', 'route'))
+        self.assertFalse(climbing_core.valid_container_parent('pitch', 'sector'))
+        self.assertFalse(climbing_core.valid_container_parent('cliff', 'boulder'))
+        value = {'schemaVersion': 1, 'key': 'HIGHBALL', 'valueSchemaVersion': 1, 'value': {'heightMetres': 9}, 'evidence': 'printed'}
+        with self.assertRaises(ValueError):
+            validate_claim('route', 'characteristic', value)
+
+    def test_sequence_requires_explicit_unique_pitches(self):
+        value = {'schemaVersion': 1, 'pitchSourceSubjectIds': ['a', 'b'], 'sequenceComplete': True, 'statedPitchCount': 2}
+        validate_claim('route', 'pitch_sequence', value)
+        with self.assertRaises(ValueError):
+            validate_claim('pitch', 'pitch_sequence', value)
+        with self.assertRaises(ValueError):
+            validate_claim('route', 'pitch_sequence', {**value, 'pitchSourceSubjectIds': ['a', 'a']})
+        with self.assertRaises(ValueError):
+            validate_claim('route', 'pitch_sequence', {**value, 'statedPitchCount': 3})
