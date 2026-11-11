@@ -845,6 +845,11 @@ def attempt_unit(unit_id, attempt):
             locked = lock_work_unit(db, unit_id)
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
+            if locked['kind'] == 'map_calibration' and locked['input'].get('stage') == 'source_map_inventory':
+                from .source_map_figures import failed as inventory_failed
+                if inventory_failed(db, locked, code):
+                    schedule_next(db, unit['version_id'])
+                    return {'sourceMapInventoryFailed': code}
             from .recovery import execution_wait
             if not execution_wait(code):
                 db.execute('UPDATE units SET last_execution_error=%s WHERE id=%s', (code, unit_id))

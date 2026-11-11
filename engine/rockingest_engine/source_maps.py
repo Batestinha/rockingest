@@ -3,11 +3,10 @@
 User request and decisions 2026-11-10 (plan: ~/plans/source-maps-on-overview.md): a sector shows the original sketch
 maps of that sector, an area those of that area; each place only its own maps; their visibility follows the place.
 
-A page is a place's map when the guide draws the place's own things on it:
-- a sector: map markers of at least two of its own boulders;
-- an area: locator markers of its sectors, or else of at least two of its own boulders.
-Only pages read as maps count (a calibration with isMap true). At most three per place, most markers first. The
-crop is the union of those markers plus a margin, cut from the full-page render, which is kept for "full page".
+Calibrated map pages and their original neighbours are inventoried for explicit ownership, entire figure bounds,
+printed pagination and drawing continuity. Publish only after every discovered map page is accounted for. The
+wire contract allows three complete figures per place, after spread assembly and deduplication. Full original
+pages remain available alongside the figure crop. Legacy marker selection remains solely for retained adoptions.
 
 Each place's set goes to RockDB (rockingest.source-map.v1, agreed with sidecar-94) as one delivery that replaces
 the previous one. A new revision is made only when the set's content changes; a place that loses its maps sends an
@@ -95,14 +94,30 @@ def select(markers, places):
 
 
 def plan(db, version):
-    """Each sector's and area's chosen map pages in this version, with the place's source subject."""
+    """Publish only a settled inventory; marker ancestry is not map ownership."""
     places = {row['key']: row['kind'] for row in db.execute(
         "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('sector','area')", (version['id'],)).fetchall()}
-    from .source_map_spreads import classify
-    chosen = classify(db, version['id'], select(_markers(db, version['id']), places))
+    adopted = [row['key'] for row in db.execute("""SELECT DISTINCT details#>>'{binding,subjectKey}' AS key FROM audit
+        WHERE resource_id=%s AND action='source.map_spread_adopted'""", (version['id'],)).fetchall()]
+    if adopted:
+        from . import source_map_adoption, source_map_spreads
+        legacy = select(_markers(db, version['id']), {key: places[key] for key in adopted if key in places})
+        source_map_adoption.load_overrides(db, version['id'], legacy,
+                                          source_map_spreads.contexts(db, version['id'], legacy))
+    from .source_map_figures import classified
+    chosen = classified(db, version['id'])
+    if chosen is None:
+        return None
     subjects = {row['entity_key']: str(row['source_subject_id']) for row in db.execute(
         'SELECT entity_key,source_subject_id FROM source_entity_bindings WHERE entity_key=ANY(%s)', (list(places),)).fetchall()}
-    return {key: {'kind': places[key], 'subject': subjects.get(key), 'maps': maps} for key, maps in chosen.items()}
+    result = {key: {'kind': places[key], 'subject': subjects.get(key),
+                   'maps': sorted(maps, key=lambda m: (m['page'], repr(m['spread']['crops'])))[:MAPS_PER_PLACE]}
+              for key, maps in chosen.items() if key in places}
+    # Exact reviewed adoptions have their own successor proof. Ordinary upkeep
+    # must not replace or withdraw those sets when its inventory recipe changes.
+    for key in adopted:
+        result[key] = {'kind': places.get(key), 'subject': subjects.get(key), 'maps': [], 'preserve': True}
+    return result
 
 
 def held(db, version_id, key):
@@ -203,8 +218,8 @@ def render_map(document, chosen, cache=None):
 def citation(title, chosen):
     spread = chosen.get('spread') or {}
     pages = spread.get('printedPages') or spread.get('pages') or [chosen['page']]
-    # Existing single-page fallbacks keep their citation. A spread without readable printed labels explicitly uses PDF pages.
-    pdf = 'PDF ' if len(pages) > 1 and not spread.get('printedPages') else ''
+    # A file index is never represented as a printed page label, even for one page.
+    pdf = '' if spread.get('printedPages') else 'PDF '
     label = f'p. {pages[0]}' if len(pages) == 1 else f'pp. {pages[0]}–{pages[-1]}'
     return f'{title}, {pdf}{label} (original guide map)'[:2000]
 
@@ -220,6 +235,8 @@ def build(db, version, planned):
     try:
         for key in sorted(set(planned) | set(current)):
             place = planned.get(key) or {'kind': None, 'subject': current[key]['payload']['sourceSubjectId'], 'maps': []}
+            if place.get('preserve'):
+                continue
             if not place['subject'] or not held(db, version['id'], key):
                 continue
             maps, image_data = [], []
@@ -268,20 +285,32 @@ def lock_version(db, version_id):
 
 
 def input_digest(db, version_id):
-    return db.execute("""SELECT CASE WHEN markers.sha IS NULL THEN NULL ELSE md5(concat_ws('/', markers.sha,
+    from .source_map_figures import RECIPE
+    return db.execute("""SELECT md5(concat_ws('/', %s::text, markers.sha,
             (SELECT string_agg(u.input_key||u.receipt::text,',' ORDER BY u.input_key) FROM units u
-             WHERE u.version_id=%s AND u.input->>'stage'='source_map_spread' AND u.receipt IS NOT NULL),
+             WHERE u.version_id=%s AND u.input->>'stage' IN ('source_map_spread','source_map_inventory') AND u.receipt IS NOT NULL),
             (SELECT string_agg(a.details->>'planSha256',',' ORDER BY a.id) FROM audit a
-             WHERE a.resource_id=%s AND a.action='source.map_spread_adopted'))) END AS sha
+             WHERE a.resource_id=%s AND a.action='source.map_spread_adopted'),
+            (SELECT string_agg(c.page_id::text||coalesce(c.calibration->>'isMap','false'),',' ORDER BY c.page_id)
+             FROM source_map_calibrations c WHERE c.version_id=%s),
+            (SELECT string_agg(concat_ws(':',e.key,e.kind,e.name,e.parent_key,e.source_label),',' ORDER BY e.key)
+             FROM entities e WHERE e.version_id=%s AND e.kind IN ('area','sector','boulder')),
+            (SELECT string_agg(concat_ws(':',p.id,p.sha256,p.image_blob,p.width,p.height),',' ORDER BY p.id)
+             FROM pages p WHERE p.version_id=%s),
+            (SELECT string_agg(concat_ws(':',d.id,d.decision,d.fact_sha256),',' ORDER BY d.id)
+             FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND f.subject_kind IN ('area','sector')),
+            (SELECT string_agg(b::text,',' ORDER BY b.entity_key) FROM source_entity_bindings b
+             JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s))) AS sha
              FROM (SELECT string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id) AS sha
              FROM facts m JOIN entities e ON e.key=m.subject_key WHERE m.version_id=%s AND m.field='map_position' AND NOT m.superseded AND NOT m.removed) markers""",
-                      (version_id, version_id, version_id)).fetchone()['sha']
+                      (RECIPE, *([version_id] * 8))).fetchone()['sha']
 
 
 def maintain(db):
     """Plan one finished version per pass whose map readings changed since its last plan."""
     for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
-            WHERE v.current AND s.retired_at IS NULL AND s.kind='file' ORDER BY v.id""").fetchall():
+            WHERE v.current AND s.retired_at IS NULL AND s.kind='file'
+            AND coalesce(s.auto_publish,s.kind='file') ORDER BY v.id""").fetchall():
         inputs = input_digest(db, version['id'])
         if not inputs:
             continue
@@ -297,12 +326,15 @@ def maintain(db):
         try:
             with db.transaction():
                 planned = plan(db, version)
+                if planned is None:
+                    continue
                 made = build(db, version, planned)
                 detail = {'sets': made, 'classifications': [dict(place=key, **chosen['spread'])
                           for key, place in planned.items() for chosen in place['maps']]}
         except Exception as error:
-            # Recorded against these inputs, so a page that cannot be rendered is not retried every pass.
-            made, detail = 0, {'failed': type(error).__name__}
+            # Do not acknowledge failed inputs: normal upkeep must retry them.
+            audit(db, None, 'source.maps_plan_failed', version['source_id'], {'failed': type(error).__name__})
+            continue
         db.execute("""INSERT INTO source_map_plans(version_id,inputs_sha,planned_at) VALUES(%s,%s,now())
             ON CONFLICT (version_id) DO UPDATE SET inputs_sha=excluded.inputs_sha,planned_at=now()""", (version['id'], inputs))
         audit(db, None, 'source.maps_planned', version['source_id'], detail)
@@ -352,7 +384,10 @@ def deliver_pending(send=None):
     if send is None and not (DELIVERY_ENABLED and origin and token_file):
         return 0
     with connect() as db:
-        rows = db.execute("""SELECT s.* FROM source_maps s WHERE s.state='pending' AND (s.retry_at IS NULL OR s.retry_at<=now())
+        rows = db.execute("""SELECT s.* FROM source_maps s JOIN versions v ON v.id=s.version_id
+            JOIN sources source ON source.id=v.source_id
+            WHERE s.state='pending' AND (s.retry_at IS NULL OR s.retry_at<=now())
+            AND v.current AND source.retired_at IS NULL AND coalesce(source.auto_publish,source.kind='file')
             AND NOT EXISTS(SELECT 1 FROM source_maps n WHERE n.version_id=s.version_id AND n.subject_key=s.subject_key AND n.revision>s.revision)
             AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=s.version_id AND a.action='source.map_spread_adopted'
                 AND a.details#>>'{binding,subjectKey}'=s.subject_key)
@@ -360,7 +395,7 @@ def deliver_pending(send=None):
     sent = 0
     for row in rows:
         try:
-            send_set(row, send)
+            send_set(row, send, before_send=lambda: check_delivery_policy(row))
         except SourceMapRejected as error:
             with connect() as db:
                 db.execute("UPDATE source_maps SET state='failed',error_code=%s,attempts=attempts+1 WHERE id=%s",
@@ -378,3 +413,13 @@ def deliver_pending(send=None):
                        (row['id'], row['id'], row['version_id'], row['subject_key'], row['revision']))
         sent += 1
     return sent
+
+
+def check_delivery_policy(row):
+    """Recheck current approval and source holds after image loading, before HTTP."""
+    with connect() as db:
+        allowed = db.execute("""SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+            WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')""",
+            (row['version_id'],)).fetchone()
+        if not allowed or not held(db, row['version_id'], row['subject_key']):
+            raise RuntimeError('source_map_publication_held')

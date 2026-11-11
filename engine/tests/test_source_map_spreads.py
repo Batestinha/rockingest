@@ -99,7 +99,7 @@ class SpreadDecisions(unittest.TestCase):
 
 
 class SpreadImages(unittest.TestCase):
-    def test_an_unchanged_legacy_map_gets_no_new_revision_or_blob_write(self):
+    def test_an_unchanged_map_gets_no_new_revision_or_blob_write(self):
         class Rows:
             def __init__(self, value): self.value = value
             def fetchone(self): return self.value
@@ -121,7 +121,7 @@ class SpreadImages(unittest.TestCase):
         map_id = source_maps.stable_id('version', 'source-map', '3', crop_meta['imageSha256'])
         content = hashlib.sha256(repr([(map_id, chosen['crop'], full_meta['imageSha256'])]).encode()).hexdigest()
         db = Db({'subject_key': 'S', 'content_sha256': content, 'revision': 7,
-                 'payload': {'maps': [{'citation': 'Guide, p. 3 (original guide map)'}]}})
+                 'payload': {'maps': [{'citation': 'Guide, PDF p. 3 (original guide map)'}]}})
         with patch('pypdfium2.PdfDocument'), patch.object(source_maps.blobs, 'path'), \
              patch.object(source_maps, 'held', return_value=True), \
              patch.object(source_maps, 'render_map', return_value=(full, chosen['crop'])), \
