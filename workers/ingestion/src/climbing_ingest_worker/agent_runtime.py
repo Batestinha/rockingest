@@ -94,7 +94,10 @@ def subscription_failure(stdout: str, stderr: str) -> AgentError:
     # Native clients can put their structured error on stdout and a generic
     # exit message on stderr. Retain only a fixed code, never either stream.
     text=(stdout+'\n'+stderr).casefold()
-    if any(code in text for code in ('invalid_json_schema','invalid schema for response_format','invalid schema for response format')):
+    # Claude Code validates --json-schema locally and exits 1 with only this on
+    # stderr; read as an unavailable account it was retried every minute.
+    if any(code in text for code in ('invalid_json_schema','invalid schema for response_format','invalid schema for response format',
+                                     'is not a valid json schema')):
         return AgentError('agent_output_schema_invalid',retryable=False)
     if re.search(r'model.{0,200}(?:not supported|unsupported|not available|not found|does not exist)',text) or any(
         code in text for code in ('model_not_found','model_not_supported')):

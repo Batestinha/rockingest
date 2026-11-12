@@ -22,6 +22,11 @@ class AgentRuntimeTest(unittest.TestCase):
         error=subscription_failure('', 'Invalid schema for response_format: fixture')
         self.assertEqual(error.error_code,'agent_output_schema_invalid')
         self.assertFalse(error.retryable)
+        # Claude Code 2.1.286 rejects the schema locally: exit 1, empty stdout.
+        error=subscription_failure('', 'Error: --json-schema is not a valid JSON Schema: '
+            'data/properties/claims/items/properties/field/enum must NOT have duplicate items (items ## 1 and 32 are identical)')
+        self.assertEqual(error.error_code,'agent_output_schema_invalid')
+        self.assertFalse(is_waiting_error(error))
 
     def test_subscription_cache_rotations_cannot_overwrite_new_login_or_other_account(self):
         from climbing_ingest_worker import agent_runtime
