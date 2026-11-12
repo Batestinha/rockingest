@@ -29,7 +29,11 @@ from climbing_ingest_worker.codex_environment import codex_child_process_config,
 
 router = APIRouter()
 ROOT = Path('/etc/topomare/rockingest/secrets/agent-connections')
-ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+# Terminal control sequences in a provider client's output: CSI (colours, cursor) and OSC, which Claude Code 2.1.286
+# uses to print its sign-in URL as a hyperlink (ESC ]8;;URL BEL URL ESC ]8;; BEL). Left in, the BEL glued two copies
+# of the URL into one broken sign-in link (2026-11-12).
+ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')
+LINK = re.compile(r'https://[^\s<>"\x00-\x1f\x7f]+')
 LOGIN_HOSTS = {'openai': {'auth.openai.com'}, 'anthropic': {'claude.com', 'claude.ai', 'console.anthropic.com', 'platform.claude.com'},
                'google': {'accounts.google.com', 'codeassist.google.com'}, 'xai': {'accounts.x.ai'}}
 
@@ -595,7 +599,7 @@ def official_login(identifier, account):
                     except OSError: chunk = b''
                     output = ANSI.sub('', output + chunk.decode(errors='replace'))[-32768:]
                     public = {}
-                    for uri in re.findall(r'https://[^\s<>"\x1b]+', output):
+                    for uri in LINK.findall(output):
                         uri = uri.rstrip(').,'); parsed = urlsplit(uri)
                         if parsed.hostname in LOGIN_HOSTS[provider_name] and 'access_token' not in parsed.query:
                             public = {'verificationUri': uri, 'needsCode': provider_name != 'openai'}
