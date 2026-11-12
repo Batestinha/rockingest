@@ -526,7 +526,10 @@ def settled_outline(db,version_id,language,groups):
     if not _rounds_spent(history):return None
     fallback=lambda:order_outline({'groups':[{k:g[k] for k in ('key','role','path')} for g in groups]},groups)[0]
     sha=_settle(db,version_id,'guidebook.outline_settled',history,lambda plan:not validate_outline(plan,groups),fallback,{'language':language})
-    return {'input':{'language':language,'planBlob':sha}}
+    # prepare() takes the ordering recipe from the accepted check's receipt. Without one here every commit on the
+    # source raised KeyError and rolled back, so the last check was paid for again every hour (11-12).
+    return {'input':{'language':language,'planBlob':sha},
+            'receipt':{'outlineRecipe':(history[-1]['receipt'] or {}).get('outlineRecipe',OUTLINE_RECIPE),'settled':True}}
 
 
 def prepare(db,version_id):

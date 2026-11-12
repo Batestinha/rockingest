@@ -154,5 +154,30 @@ class RetryLoopTests(unittest.TestCase):
             self.assertIsNone(web_documents.settled_plan(Db(running), 'v', {'id': 'c', 'inventory_blob': 'inventory'}))
 
 
+    def test_settled_outline_carries_the_receipt_prepare_reads(self):
+        groups = [{'key': 'a', 'role': 'welcome', 'path': []}, {'key': 'b', 'role': 'general', 'path': []}]
+        good = {'groups': [{'key': 'a', 'role': 'welcome', 'path': []}, {'key': 'b', 'role': 'general', 'path': []}]}
+        history = [{'kind': 'outline_web', 'input': {'language': 'pt', 'round': 0}, 'receipt': {'planBlob': 'good', 'outlineRecipe': 'r1'}},
+                   *[{'kind': 'verify_web_outline', 'input': {'language': 'pt', 'round': n, 'planBlob': 'good'},
+                      'receipt': {'planBlob': 'good', 'outlineRecipe': 'r1', 'assessment': {'accepted': False, 'issues': ['x']}}}
+                     for n in range(1, web_documents.MAX_PLAN_ROUNDS)]]
+
+        class Db:
+            def execute(self, sql, args=()):
+                return Result(history if 'FROM units' in sql else [])
+
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchall(self): return self.rows
+            def fetchone(self): return self.rows[0] if self.rows else None
+
+        with mock.patch('rockingest_engine.blobs.read', return_value=json.dumps(good).encode()), \
+             mock.patch.object(web_documents, 'audit'):
+            settled = web_documents.settled_outline(Db(), 'v', 'pt', groups)
+        self.assertEqual(settled['input'], {'language': 'pt', 'planBlob': 'good'})
+        # prepare() reads accepted_outlines[language]['receipt'].get('outlineRecipe') for settled outlines too.
+        self.assertEqual(settled['receipt']['outlineRecipe'], 'r1')
+        self.assertTrue(settled['receipt']['settled'])
+
 if __name__ == '__main__':
     unittest.main()
