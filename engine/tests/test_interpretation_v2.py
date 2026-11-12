@@ -1193,7 +1193,8 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def test_unnamed_pitches_keep_distinct_stable_keys_and_require_checked_geometry(self):
         from rockingest_engine.interpretation_publish import publish
         identifier,work,packet,graph=self.fixture(with_topo=True,definition_policy=True)
-        graph['entities'][1]['kind']='route'
+        # A route sits under a sector or cliff (owner hierarchy), never under a boulder.
+        graph['entities'][0]['kind']='sector';graph['entities'][1]['kind']='route'
         for ref,feature in zip(('lower','upper'),graph['features']):
             graph['entities'].append({'id':ref,'kind':'pitch','name':'','label':'',
                 'parentId':'3','existingKey':None,'evidence':['i1'],'definitionEvidence':['i1']})

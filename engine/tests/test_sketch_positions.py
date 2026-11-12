@@ -307,6 +307,26 @@ class SketchPositionTests(unittest.TestCase):
         return {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1,
                 'targetSourceSubjectId': str(fact_revisions.bind_subject(db, source['id'], {'key': key}))}
 
+    def test_a_sector_holding_routes_of_its_own_stays_a_sector(self):
+        # The owner files a route only under a sector or cliff: as an area, the sector would lose its routes.
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.entity(db, base, source, 'region', 'region', name='Coast')
+            self.entity(db, base, source, 'area', 'area', 'region', name='Cape')
+            self.entity(db, base, source, 'other', 'sector', 'area', name='Other')
+            self.fact(db, base, source, 'other', 'sector', 'name', 'Other')
+            self.entity(db, base, source, 'holder', 'sector', 'area', name='Spine')
+            self.entity(db, base, source, 'part', 'sector', 'holder', name='Bay')
+            self.entity(db, base, source, 'line', 'route', 'holder', name='Crack')
+            self.fact(db, base, source, 'holder', 'sector', 'name', 'Spine')
+            self.fact(db, base, source, 'part', 'sector', 'subject_relation', self.relation(db, source, 'holder'))
+            self.fact(db, base, source, 'line', 'route', 'subject_relation', self.relation(db, source, 'holder'))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            with patch('rockingest_engine.label_nature._deliver_changes'):
+                self.assertEqual(source_integrity.sectors_holding_sectors(db, version), [])
+            self.assertEqual(db.execute("SELECT kind FROM entities WHERE key='holder'").fetchone()['kind'], 'sector')
+            db.rollback()
+
     def test_a_sector_alone_in_its_area_is_that_area(self):
         source, base = self.ready_fact()
         with connect() as db:
