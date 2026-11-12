@@ -25,7 +25,7 @@ from . import blobs
 from .db import audit, connect, stable_id
 
 CONTRACT = 'rockingest.source-map.v1'
-PUBLICATION_RECIPE = 'source-map-publication-v2'
+PUBLICATION_RECIPE = 'source-map-publication-v3'
 MAPS_PER_PLACE = 3
 SECTOR_MINIMUM_MARKERS = 2
 MARGIN = 0.08  # of the page, around the place's markers
@@ -242,7 +242,10 @@ def render_map(document, chosen, cache=None):
     from PIL import Image
     spread = chosen.get('spread') or {'pages': [chosen['page']], 'crops': {str(chosen['page']): chosen['crop']}}
     pages = spread['pages']
-    if cache and cache.get('key') == tuple(pages):
+    cache_key = (tuple(pages), bool(spread.get('fullPagePresentation')), spread.get('classification'))
+    if cache and cache.get('key') == cache_key:
+        if cache.get('layout'):
+            spread['presentationLayout'] = cache['layout']
         crop = (spread['crops'].get(str(pages[0])) if len(pages) == 1 else
                 spread_crop(pages, cache['sizes'], spread['crops']))
         return cache['full'], None if spread.get('fullPagePresentation') else crop
@@ -251,7 +254,7 @@ def render_map(document, chosen, cache=None):
     if len(pages) == 1:
         full = _render(document, pages[0])
         if cache is not None:
-            cache.update(key=tuple(pages), full=full, sizes={pages[0]: full.size})
+            cache.update(key=cache_key, full=full, sizes={pages[0]: full.size}, layout=None)
         return full, None if spread.get('fullPagePresentation') else spread['crops'].get(str(pages[0]))
     sizes = {}
     for number in pages:
@@ -274,13 +277,20 @@ def render_map(document, chosen, cache=None):
             finally:
                 page.close()
         pixels = {number: image.size for number, image in zip(pages, rendered, strict=True)}
+        if spread.get('fullPagePresentation'):
+            from .guide_map_layout import assemble
+            full, layout = assemble(rendered, continuous=spread.get('classification') == 'SPLIT')
+            spread['presentationLayout'] = layout
+            if cache is not None:
+                cache.update(key=cache_key, full=full, sizes=pixels, layout=layout)
+            return full, None
         full = Image.new('RGB', (sum(image.width for image in rendered), max(image.height for image in rendered)), 'white')
         offset = 0
         for image in rendered:
             full.paste(image, (offset, 0))
             offset += image.width
         if cache is not None:
-            cache.update(key=tuple(pages), full=full, sizes=pixels)
+            cache.update(key=cache_key, full=full, sizes=pixels, layout=None)
         return full, None if spread.get('fullPagePresentation') else spread_crop(pages, pixels, spread['crops'])
     finally:
         for image in rendered:

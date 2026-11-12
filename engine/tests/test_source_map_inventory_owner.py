@@ -1,10 +1,11 @@
 """Source inventories replace legacy sets through the ordinary persisted planner."""
+import copy
 import unittest
 from unittest.mock import Mock, patch
 
 from rockingest_engine import source_map_figures as figures, source_maps
 from rockingest_engine.db import add_unit, connect
-from test_engine import only_source
+from test_engine import only_source, save_settings
 from test_source_map_adoption import SourceMapAdoptionTests
 
 
@@ -14,6 +15,63 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
     setUp = SourceMapAdoptionTests.setUp
     _fact = SourceMapAdoptionTests._fact
     now = staticmethod(SourceMapAdoptionTests.now)
+
+    def test_rejected_unmarked_parking_map_is_recovered_and_published_by_ordinary_planning(self):
+        save_settings(self, {'configuration': {}, 'revision': 1})
+        with connect() as db:
+            # Only the climbing page was calibrated. Its neighbouring parking
+            # plan has no climbing markers and must not disappear from coverage.
+            db.execute('DELETE FROM source_map_calibrations WHERE version_id=%s AND page_id<>%s',
+                       (self.version, self.pages[2]))
+            wanted = figures.inputs(db, self.version)[0]
+            context = wanted['input']
+            owner = next(o['ref'] for o in context['owners'] if self.key in o['entityKeys'])
+            climbing = {'targetPdfPage': 2, 'ownerRefs': [owner], 'ownershipConfidence': .99,
+                'ownershipEvidence': 'Sector heading and named climbing objects.',
+                'map': {'classification': 'WHOLE', 'confidence': .99, 'targetPrintedPage': 27,
+                    'facingPage': None, 'facingPrintedPage': None, 'targetMapBox': [.05, .1, .9, .8],
+                    'facingMapBox': None, 'gutterContact': False, 'continuesDrawing': False,
+                    'facingHasMapContent': False, 'continuity': '', 'evidence': 'Complete climbing plan.'}}
+            parking = copy.deepcopy(climbing)
+            parking.update(targetPdfPage=1, ownershipConfidence=.84,
+                           ownershipEvidence='P was initially mistaken for a climbing label.')
+            parking['map']['targetPrintedPage'] = 26
+            reading = {'pages': [{'pdfPage': p['number'], 'inspected': True, 'complete': True,
+                                 'evidence': 'Full page inspected.'} for p in context['pages']],
+                       'figures': [parking, climbing]}
+            identifier = add_unit(db, self.version, 'map_calibration', wanted['key'], context)
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            figures.commit(db, unit, {'reading': reading, 'provider': {'fixture': True}})
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
+            with patch.object(figures, 'fallback_scope', return_value={'fixture': True}):
+                recovery = figures.due(db, version)
+            self.assertEqual(len(recovery), 1)
+            repair = recovery[0]
+            self.assertEqual(repair['input']['targetPdfPage'], 1)
+            self.assertEqual([p['number'] for p in repair['input']['pages']], [1, 2])
+            self.assertEqual(figures.publication(db, self.version)['unresolvedPages'], [1])
+            self.assertIsNone(db.execute('SELECT 1 FROM source_map_calibrations WHERE page_id=%s',
+                                        (self.pages[1],)).fetchone())
+            identifier = add_unit(db, self.version, 'map_calibration', repair['key'], repair['input'])
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            recovered = copy.deepcopy(reading)
+            recovered['pages'] = recovered['pages'][:2]
+            recovered['figures'][0].update(ownershipConfidence=.99,
+                ownershipEvidence='Parking P, sector heading and the connecting approach identify the owner.')
+            figures.commit(db, unit, {'reading': recovered, 'provider': {'fixture': True}})
+            self.assertEqual(figures.due(db, version), [])
+            publication = figures.publication(db, self.version)
+            self.assertTrue(publication['complete'])
+            joined = publication['places'][self.key][0]
+            self.assertEqual(joined['spread']['pages'], [1, 2])
+            self.assertEqual(joined['spread']['printedPages'], [26, 27])
+            plan = source_maps.plan(db, version)
+            source_maps.build(db, version, plan)
+            row = db.execute('SELECT payload FROM source_maps WHERE version_id=%s AND subject_key=%s '
+                             'ORDER BY revision DESC LIMIT 1', (self.version, self.key)).fetchone()
+            self.assertEqual(row['payload']['maps'][0]['citation'],
+                             'Fixture guide, pp. 26–27 (original guide map)')
+            self.assertEqual(source_maps.build(db, version, plan), 0)
 
     def inventory(self, db, number, owner, split):
         wanted = next(w for w in figures.inputs(db, self.version) if w['input']['targetPdfPage'] == number)
