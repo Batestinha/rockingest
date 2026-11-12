@@ -367,20 +367,63 @@ def warm_overview():
         threading.Thread(target=_watch_rows, daemon=True).start()
 
 
-def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False):
+SECTIONS = ('processing', 'ready_for_review', 'reviewed')
+PAGE = 30
+
+
+def queue_section(progress):
+    """The web queue's rule (sourceQueue.queueSection): a source is Reviewed only once processing is finished and
+    every one of its facts has a decision."""
+    if not progress.get('automatedComplete'):
+        return 'processing'
+    facts = progress.get('facts') or {}
+    return 'reviewed' if not facts.get('ready') and not facts.get('awaitingVerification') and facts.get('reviewed') else 'ready_for_review'
+
+
+def _families(items):
+    """Linked files stay with their source; a family sits in the earliest section any of its rows is in."""
+    ids = {item['sourceId'] for item in items}
+    families = []
+    for parent in items:
+        if parent.get('parentSourceId') and parent['parentSourceId'] in ids:
+            continue
+        rows = [parent] + [item for item in items if item.get('parentSourceId') == parent['sourceId']]
+        families.append((min(SECTIONS.index(queue_section(row['progress'])) for row in rows), rows))
+    return families
+
+
+def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False,
+             section=None):
     # Searching page text only when there is something to search for.
     matches = '''retired_at IS NULL''' if not q else '''retired_at IS NULL AND (display_name ILIKE %(q)s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %(q)s))'''
-    rows = db.execute(f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC LIMIT 30 OFFSET %(offset)s', {'q': f'%{q}%', 'offset': offset}).fetchall()
-    items, missing = overview_rows(db, [str(row['id']) for row in rows], review_page_progress=review_page_progress,
-                                   processing_details=processing_details, interpretation=interpretation, reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle) if rows else ([], [])
-    total = db.execute(f'SELECT count(*) AS n FROM sources s WHERE {matches}', {'q': f'%{q}%'}).fetchone()['n']
+    options = dict(review_page_progress=review_page_progress, processing_details=processing_details, interpretation=interpretation,
+                   reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle)
+    sections = None
+    if section in SECTIONS:
+        # One section is its own workspace (user, 2026-11-12): its sources are paged and counted on their own, so
+        # every matching source's row is read (from the row cache) to know which section it is in.
+        rows = db.execute(f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC', {'q': f'%{q}%'}).fetchall()
+        everything, missing = overview_rows(db, [str(row['id']) for row in rows], **options) if rows else ([], [])
+        families = _families(everything)
+        sections = {name: sum(1 for index, _ in families if SECTIONS[index] == name) for name in SECTIONS}
+        sections['pending'] = len(missing)
+        chosen = [rows for index, rows in families if SECTIONS[index] == section]
+        total = len(chosen)
+        items = [row for rows in chosen[offset:offset + PAGE] for row in rows]
+    else:
+        rows = db.execute(f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC LIMIT {PAGE} OFFSET %(offset)s', {'q': f'%{q}%', 'offset': offset}).fetchall()
+        items, missing = overview_rows(db, [str(row['id']) for row in rows], **options) if rows else ([], [])
+        total = db.execute(f'SELECT count(*) AS n FROM sources s WHERE {matches}', {'q': f'%{q}%'}).fetchone()['n']
     now = iso(datetime.now(timezone.utc))
     paused = (db.execute('SELECT paused FROM settings WHERE id=1').fetchone() or {}).get('paused')
     busy = any(item['progress'].get('details', {}).get('current') for item in items) if processing_details else any(item['processing'] for item in items)
     waiting = processing_details and any(item['processing'] for item in items)
-    return {'schemaVersion': 2, 'observedAt': now, 'host': {'state': 'paused' if paused else 'busy' if busy else 'unknown' if waiting else 'idle',
-            'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': MISSING_ROWS_POLL_MS if missing else 5000}
+    result = {'schemaVersion': 2, 'observedAt': now, 'host': {'state': 'paused' if paused else 'busy' if busy else 'unknown' if waiting else 'idle',
+              'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': MISSING_ROWS_POLL_MS if missing else 5000}
+    if sections is not None:
+        result['sections'] = sections
+    return result
 
 
 def citation_sql(column, summary=False):

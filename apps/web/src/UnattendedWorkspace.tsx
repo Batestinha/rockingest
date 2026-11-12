@@ -1,7 +1,7 @@
 import { t } from "./i18n.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
-import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tag,Tree,Typography,Switch} from 'antd';
+import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tabs,Tag,Tree,Typography,Switch} from 'antd';
 import {ArrowLeft,BookOpen,Check,ChevronDown,ChevronLeft,ChevronRight,CornerDownRight,FilePlus2,Globe2,Plus,Search,SlidersHorizontal,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
 import type {FactWorkspace,SourceProgress,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
@@ -17,7 +17,7 @@ import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
 import {startSourcePolling} from './sourcePolling.js';
 import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './SourceProcessing.js';
-import {queuePages,queueSection,reviewedPages,sectionStartsOpen,type QueueSection,processingOrder,queueMoving,waitingItsTurn} from './sourceQueue.js';
+import {queuePages,queueSection,reviewedPages,type QueueSection,processingOrder,queueMoving,waitingItsTurn} from './sourceQueue.js';
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
@@ -97,19 +97,39 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
 const sectionOrder:QueueSection[]=['processing','ready_for_review','reviewed'];
 const familySection=(rows:Overview['items'])=>sectionOrder[Math.min(...rows.map(row=>sectionOrder.indexOf(queueSection(row.progress))))]!;
 
+type SectionCounts=Partial<Record<QueueSection|'pending',number>>;
+const SOURCES_TAB_KEY='rockingest.sources.tab';
+/** Processing, ready for review and all facts decided are workspaces of their own, behind tabs (user, 2026-11-12):
+ * each keeps its own search, page and open rows, and the server pages and counts its sources on their own. */
 export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:string)=>void}){
   useWorkspacePreferences();
-  const [data,setData]=useState<Overview>(),[error,setError]=useState<string>(),[q,setQ]=useState(''),[offset,setOffset]=useState(0),[adding,setAdding]=useState(false);
+  const [adding,setAdding]=useState(false),[reload,setReload]=useState(0),[counts,setCounts]=useState<SectionCounts>({});
+  const [tab,setTab]=useState<QueueSection>(()=>{try{const saved=localStorage.getItem(SOURCES_TAB_KEY);return (sectionOrder as string[]).includes(saved??'')?saved as QueueSection:'processing';}catch{return 'processing';}});
+  const choose=(key:string)=>{setTab(key as QueueSection);try{localStorage.setItem(SOURCES_TAB_KEY,key);}catch{/* Private storage may be off. */}};
+  return <div className="sources-home"><div className="page-heading"><div><Title level={1}>{t("Sources")}</Title></div>
+    {access.operate?<Button type="primary" size="large" icon={<Plus size={18}/>} onClick={()=>setAdding(true)}>{t("Add sources")}</Button>:null}</div>
+    <Tabs className="sources-tabs" activeKey={tab} onChange={choose} items={sectionOrder.map(status=>({key:status,
+      label:<span title={t(sourceStatusCopy[status])}>{t(sourceStatus[status])}{counts[status]!==undefined?<Text type="secondary" className="sources-tab-count"> {counts[status]}</Text>:null}</span>,
+      children:<SourcesWorkspace status={status} active={tab===status} access={access} onOpen={onOpen} onCounts={setCounts} reload={reload}/>}))}/>
+    <SourceIntake open={adding} onClose={()=>setAdding(false)} onAdded={()=>setReload(value=>value+1)}/>
+  </div>;
+}
+
+function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,reload}:{status:QueueSection;active:boolean;access:WorkspaceAccess;
+  onOpen:(id:string)=>void;onCounts:(counts:SectionCounts)=>void;reload:number}){
+  const [data,setData]=useState<Overview>(),[error,setError]=useState<string>(),[q,setQ]=useState(''),[offset,setOffset]=useState(0);
+  const activeRef=useRef(active);activeRef.current=active;
   const [history,setHistory]=useState<{sourceId:string;documentId:string;displayName:string}>();
-  const [expanded,setExpanded]=useState(new Set<string>()),[sectionChoice,setSectionChoice]=useState<Partial<Record<QueueSection,boolean>>>({});
+  const [expanded,setExpanded]=useState(new Set<string>());
   const toggle=(sourceId:string)=>setExpanded(current=>{const next=new Set(current);if(!next.delete(sourceId))next.add(sourceId);return next;});
   const generation=useRef(0);
   const load=useCallback(async()=>{const attempt=++generation.current;
-    try{const next=await ingestApi.sourcesOverview(q,offset);if(attempt===generation.current){setData(next);setError(undefined);}}
+    try{const next=await ingestApi.sourcesOverview(q,offset,workspaceStatus);if(attempt===generation.current){setData(next);setError(undefined);if(next.sections)onCounts(next.sections);}}
     catch(error){if(attempt===generation.current)setError(errorText(error));}
-  },[q,offset]);
-  useEffect(()=>{const stop=startSourcePolling(load,()=>document.visibilityState==='visible');
-    return()=>{stop();generation.current++;};},[load]);
+  },[q,offset,workspaceStatus,onCounts,reload]);
+  // Only the workspace on screen keeps polling; the others refresh when their tab is opened again.
+  useEffect(()=>{if(!active)return;const stop=startSourcePolling(load,()=>document.visibilityState==='visible'&&activeRef.current);
+    return()=>{stop();generation.current++;};},[load,active]);
   const name=(row:Overview['items'][number])=><div className={row.parentSourceId?'source-child-name':undefined}>
     {row.parentSourceId?<CornerDownRight size={17} className="source-child-branch" aria-hidden="true"/>:null}
     <Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>
@@ -120,8 +140,8 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
   const totals=data?.items.reduce((sum,row)=>({ready:sum.ready+row.progress.facts.ready,waiting:sum.waiting+row.progress.facts.awaitingVerification,
     defects:sum.defects+Number(row.progress.issues.some(issue=>issue.kind==='defect')),
     external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'))}),{ready:0,waiting:0,defects:0,external:0});
-  return <div className="sources-home"><div className="page-heading"><div><Title level={1}>{t("Sources")}</Title></div>
-    {access.operate?<Button type="primary" size="large" icon={<Plus size={18}/>} onClick={()=>setAdding(true)}>{t("Add sources")}</Button>:null}</div>
+  return <div className="sources-workspace">
+    <Text type="secondary" className="sources-tab-copy">{t(sourceStatusCopy[workspaceStatus])}</Text>
     <Input className="source-search" aria-label={t("Search sources")} prefix={<Search size={17}/>} placeholder={t("Search sources")} value={q} onChange={event=>{setQ(event.target.value);setOffset(0);}} allowClear/>
     {error?<Alert type="error" message={error}/>:null}
     {data&&totals?<div className="source-overview-progress" role="group" aria-label={t('Progress for sources shown')}>
@@ -130,26 +150,24 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
       {totals.defects?<Text type="danger">{t('{0} sources with processing failures',totals.defects)}</Text>:null}
       {totals.external?<Text type="warning">{t('{0} sources with external blockers',totals.external)}</Text>:null}
       <Collapse ghost className="overview-diagnostics" items={[{key:'status',label:t('Processing status'),children:<Space direction="vertical" className="full-width">
-        {!archiveWorkspace?<WorkingNow/>:null}
+        {!archiveWorkspace&&workspaceStatus==='processing'?<WorkingNow/>:null}
         <Text>{t('{0} facts awaiting verification',totals.waiting)}</Text>
         <Text>{t(data.host.state==='paused'?'Processing paused':data.host.state==='busy'?'Processing active':data.host.state==='idle'?'No active processing':'Work pending · no active processing')}</Text>
         <Text type="secondary">{t('Updated: {0}',date(data.observedAt))}</Text>
       </Space>}]}/>
     </div>:null}
     {!data&&!error?<Spin/>:null}
-    {data&&data.total===0?<Empty description={q?t("No sources match your search"):t("Your sources will appear here")}/>:null}
-    {data&&(['processing','ready_for_review','reviewed'] as const).map(status=>{
+    {data&&data.total===0?<Empty description={q?t("No sources match your search"):t("No sources in this section")}/>:null}
+    {data&&[workspaceStatus].map(status=>{
       // Sources with problems sort first, so they are visible without scrolling.
       const inSection=families.filter(family=>familySection(family.rows)===status);
       const selected=(status==='processing'?processingOrder(inSection):inSection).sort((x,y)=>
         Number(y.rows.some(row=>problemCount(row.progress)>0))-Number(x.rows.some(row=>problemCount(row.progress)>0))),rows=selected.flatMap(family=>family.rows);
       const firstInLine=status==='processing'?processingOrder(inSection)[0]?.rows.find(row=>row.processing)?.sourceId:undefined;
       const moving=queueMoving(rows);
-      const problems=rows.reduce((sum,row)=>sum+Number(problemCount(row.progress)>0),0);
-      const isOpen=sectionChoice[status]??sectionStartsOpen(status,Boolean(q),problems);
+      const isOpen=true;
       return rows.length?<section key={status} className="source-section">
-        <Title level={2} className="source-section-title"><button type="button" className="source-section-toggle" aria-expanded={isOpen} title={t(sourceStatusCopy[status])} onClick={()=>setSectionChoice(current=>({...current,[status]:!isOpen}))}>
-          {isOpen?<ChevronDown size={18} aria-hidden="true"/>:<ChevronRight size={18} aria-hidden="true"/>}<span>{t(sourceStatus[status])}</span></button> <Text type="secondary">{rows.length>selected.length?t('{0} sources + {1} linked files',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text></Title>
+        <Text type="secondary" className="source-section-count">{rows.length>selected.length?t('{0} sources + {1} linked files',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text>
         {isOpen?<div className="processing-source-list">{rows.map(row=>{
           const pages=queuePages(row.progress),reviewed=reviewedPages(row.progress),health=processingHealth(row.progress,Date.now(),status==='processing'&&waitingItsTurn(row,firstInLine,moving)),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
           return <article className={`processing-source-card source-row${row.parentSourceId?' source-child':''}${open_?' source-row-open':''}`} key={row.sourceId} aria-label={row.displayName}>
@@ -174,7 +192,6 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
         </article>;})}</div>:null}</section>:null;
     })}
     {data&&data.total>30?<Pagination current={offset/30+1} pageSize={30} total={data.total} showSizeChanger={false} onChange={page=>setOffset((page-1)*30)}/>:null}
-    <SourceIntake open={adding} onClose={()=>setAdding(false)} onAdded={()=>void load()}/>
     <ProcessingHistoryDrawer source={history} onClose={()=>setHistory(undefined)}/>
   </div>;
 }

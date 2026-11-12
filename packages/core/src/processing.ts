@@ -288,7 +288,10 @@ export const SourceProgressSchema=z.object({
 export const SourceOverviewV2Schema=SourceOverviewSchema.extend({
   schemaVersion:z.literal(2),observedAt:z.string().datetime({offset:true}),
   host:z.object({state:z.enum(['idle','busy','paused','unknown']),observedAt:z.string().datetime({offset:true}).nullable()}).strict(),
-  items:z.array(SourceOverviewSchema.shape.items.element.extend({progress:SourceProgressSchema}))
+  items:z.array(SourceOverviewSchema.shape.items.element.extend({progress:SourceProgressSchema})),
+  // Present when one section is asked for: sources per section, and rows still being built.
+  sections:z.object({processing:z.number().int().nonnegative(),ready_for_review:z.number().int().nonnegative(),
+    reviewed:z.number().int().nonnegative(),pending:z.number().int().nonnegative()}).strict().optional(),
 }).strict();
 export type SourceProgress=z.infer<typeof SourceProgressSchema>;
 export type FactWorkspace=z.infer<typeof FactWorkspaceSchema>;

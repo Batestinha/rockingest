@@ -1149,5 +1149,6 @@
   "Parser self-check": "Autoverificação do analisador",
   "Capturing the source": "A capturar a fonte",
   "Delivering reviewed facts to RockDB": "A entregar factos revistos à RockDB",
-  "Repairing the parser": "A reparar o analisador"
+  "Repairing the parser": "A reparar o analisador",
+  "No sources in this section": "Não há fontes nesta secção"
 }
