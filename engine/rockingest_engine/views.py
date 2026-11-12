@@ -12,6 +12,18 @@ from .work_issues import current_unit_issue,CURRENT_ISSUE_SQL
 from .source_lifecycle import PRIMARY_WORK_SQL, follow_up
 
 
+
+def issue_kind(code):
+    """A unit queued for a model account or host capacity is waiting its turn, not a problem: the UI said "Needs
+    attention" for every queued source (2026-11-12). A sign-in that lapsed does need a person."""
+    from .connection_health import AUTH_ERRORS
+    from .recovery import execution_wait
+    if code in AUTH_ERRORS:
+        return 'external'
+    if execution_wait(code):
+        return 'wait'
+    return 'external' if any(x in code for x in ('provider', 'auth', 'rate_limited', 'http_', 'inference_')) else 'defect'
+
 def iso(value):
     return value.isoformat() if value is not None else None
 
@@ -75,7 +87,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         'remaining': ([{'stage': 'capture' if not version['capture_closed'] else 'extraction',
                        'count': sum(unit['receipt'] is None for unit in units)}] if any(unit['receipt'] is None for unit in units) else [])
                       + ([{'stage': 'delivery', 'count': pending_deliveries}] if pending_deliveries else []),
-        'issues': [{'kind': 'external' if any(x in unit['error_code'] for x in ('provider', 'auth', 'rate_limited', 'http_', 'inference_')) else 'defect',
+        'issues': [{'kind': issue_kind(unit['error_code']),
                     'stage': unit['kind'], 'code': unit['error_code'], 'message': unit['error_code'].replace('_', ' '),
                     'count': 1, 'retryAt': iso(unit['retry_at'])} for unit in errors[:30]],
     }

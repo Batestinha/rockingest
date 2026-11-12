@@ -144,8 +144,11 @@ def capture_page(result, *, prior_inventory=None):
         choices=prior.get('browserPdfChoices',[])
         result['reusedInventoryBlob']=prior_inventory
     elif needs_browser(original):
-        from .browser_capture import capture_document
-        data,browser,choices=capture_document(result['url'],original)
+        from .browser_capture import capture_document, NoVisibleTable
+        try:
+            data,browser,choices=capture_document(result['url'],original)
+        except NoVisibleTable:
+            pass  # Nothing to paginate: the page is captured as fetched.
     content=inventory(data,result['url'],original_sha=result['blob'],browser=browser)
     content['originalSha256']=result['blob']
     content['browserPdfChoices']=choices

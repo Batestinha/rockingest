@@ -65,6 +65,18 @@ def in_scope(candidate, start, scope):
     return scope == 'website' or a.path.startswith(b.path.rsplit('/', 1)[0] + '/')
 
 
+class _entered:
+    """Close an already-entered streamed response the way its own context manager would."""
+    def __init__(self, stream, response):
+        self.stream, self.response = stream, response
+
+    def __enter__(self):
+        return self.response
+
+    def __exit__(self, *exc):
+        return self.stream.__exit__(*exc)
+
+
 def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=public_url):
     """Inspect each response's headers before reading its body, including redirects.
 
@@ -80,7 +92,16 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
             url = validate(url)
             if pdf_url(url) and not pdf_consent:
                 return {'pdf': url}
-            with client.stream('GET', url) as response:
+            try:
+                stream = client.stream('GET', url)
+                response = stream.__enter__()
+            except httpx.ConnectError as error:
+                # A site serving an incomplete or untrusted certificate chain (Jamor, IPDJ, 2026-11-12) is not fixed
+                # by retrying hourly, and verification is never turned off: the capture waits a day and says why.
+                if 'CERTIFICATE_VERIFY_FAILED' in str(error):
+                    raise CaptureError('website_tls_untrusted', 86400) from error
+                raise
+            with _entered(stream, response):
                 if response.status_code in (301, 302, 303, 307, 308):
                     location = response.headers.get('location')
                     if not location:
