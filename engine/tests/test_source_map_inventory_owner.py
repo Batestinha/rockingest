@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from rockingest_engine import source_map_figures as figures, source_maps
 from rockingest_engine.db import add_unit, connect
-from test_engine import only_source
+from test_engine import only_source, save_settings
 from test_source_map_adoption import SourceMapAdoptionTests
 
 
@@ -17,6 +17,7 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
     now = staticmethod(SourceMapAdoptionTests.now)
 
     def test_rejected_unmarked_parking_map_is_recovered_and_published_by_ordinary_planning(self):
+        save_settings(self, {'configuration': {}, 'revision': 1})
         with connect() as db:
             # Only the climbing page was calibrated. Its neighbouring parking
             # plan has no climbing markers and must not disappear from coverage.
