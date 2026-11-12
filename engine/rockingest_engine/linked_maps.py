@@ -4,6 +4,7 @@ Guides often link a web map, by a clickable link or a printed address that leads
 each climb to a spot. A sketch with no scale can only be guessed at; these are where the guide
 itself says things are. A map only counts once enough of its names match what the source states.
 """
+from psycopg.types.json import Jsonb
 import ctypes
 import hashlib
 import html
@@ -146,7 +147,12 @@ def perform(unit, settings):
     with connect() as db:
         version = db.execute('SELECT original_blob FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
         pages = db.execute('SELECT number,text FROM pages WHERE version_id=%s', (unit['version_id'],)).fetchall()
-    links = document_links(blobs.path(version['original_blob'])) if version and version['original_blob'] else []
+    # Only a PDF original carries document links. A web source's original is its captured archive: opening it
+    # as a PDF failed every attempt (Cabo da Roca: 584 attempts by 2026-11-12); its pages' printed addresses remain.
+    path = blobs.path(version['original_blob']) if version and version['original_blob'] else None
+    with open(path, 'rb') if path else open(os.devnull, 'rb') as handle:
+        is_pdf = bool(path) and handle.read(5) == b'%PDF-'
+    links = document_links(path) if is_pdf else []
     addresses = {link['url'] for link in links if link['url'].startswith('http')}
     for page in pages:
         addresses |= printed_addresses(page['text'])
@@ -178,6 +184,10 @@ def commit(db, unit, result):
 
 
 def due(db, version_id):
+    # A reading of an earlier version is replaced by this one: it settles instead of retrying forever.
+    db.execute("""UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+        WHERE version_id=%s AND kind='map_calibration' AND input->>'stage'=%s AND input_key<>%s AND receipt IS NULL""",
+               (Jsonb({'replacedBy': UNIT_VERSION}), version_id, STAGE, UNIT_VERSION))
     if db.execute("SELECT 1 FROM units WHERE version_id=%s AND input_key=%s", (version_id, UNIT_VERSION)).fetchone():
         return None
     return {'key': UNIT_VERSION, 'input': {'stage': STAGE}}

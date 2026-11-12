@@ -13,6 +13,10 @@ from . import blobs, capture
 from .db import canonical
 
 
+class NoVisibleTable(Exception):
+    """The page's tables never become visible (tabbed menus, price lists): there is nothing to paginate."""
+
+
 def capture_document(url, original, *, timeout=150):
     from playwright.sync_api import sync_playwright
     deadline=time.monotonic()+timeout
@@ -74,7 +78,13 @@ def capture_document(url, original, *, timeout=150):
                     pass  # DOM pagination still has to close and reconcile.
             page.on('response', response)
             page.goto(url,wait_until='domcontentloaded',timeout=40000)
-            page.locator('table').first.wait_for(timeout=20000)
+            try:
+                page.locator('table:visible').first.wait_for(timeout=20000)
+            except Exception as error:
+                # 9.8 Gravity's home page holds 43 tables, all hidden: waiting for one to show failed every hour.
+                if not page.is_closed() and page.locator('table:visible').count() == 0:
+                    raise NoVisibleTable() from error
+                raise
             # Hydrated component counts, not network-idle (analytics can stream).
             page.locator('table').first.scroll_into_view_if_needed()
             page.wait_for_timeout(1500)

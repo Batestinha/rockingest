@@ -347,6 +347,10 @@ def perform(unit, source, version):
             result['blob'] = blobs.put(result.pop('data'))
         if 'blob' not in result:
             return result
+        # A vector image (a site's logos and icons) is drawn, not photographed: it carries no climbing evidence a
+        # raster reading could use, and decoding it as a raster failed every hour (gym sites, 2026-11-12). It settles.
+        if (result.get('media') or '').split(';')[0].strip().lower() == 'image/svg+xml':
+            return {'skipped': 'vector_image', 'url': data.get('url')}
         rendered = capture.render_page(result['blob'], result['media'], 1,
                                        recognize_text=not (data.get('componentOnly') or data.get('referrer')))
         return {**result, **rendered, 'title': data.get('title', 'Captured image'), 'url': data.get('url')}
