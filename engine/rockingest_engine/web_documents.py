@@ -220,9 +220,9 @@ def validate_plan(plan,content):
     if any(not g['blocks'] or len(g['path'])>8 for g in plan['groups']): return ['Empty groups or excessive hierarchy.']
     for group in plan['groups']:
         if group['blocks']!=sorted(group['blocks'],key=int): return ['Preserve source order within each group.']
-    path=urlsplit(content['url']).path.strip('/')
-    if path in ('','en','pt') and required and not any(g['role']=='welcome' for g in plan['groups']):
-        return ['The website root introduction must be classified as welcome.']
+    # A website root's opening is not always an introduction: requiring a welcome group there contradicted the
+    # independent check, which rejected an event announcement labelled welcome, for 52 rounds (Rocódromo de Vila
+    # Real, 2026-11-12). The rules still ask for welcome when the root has an introduction; the check judges it.
     return []
 
 
@@ -430,11 +430,18 @@ def perform_outline(db,unit):
             'issues':issues,'provider':response['provider']}
 
 
+# Repairs and independent checks that still disagree after this many rounds settle (settled_plan,
+# settled_outline) instead of calling a model again: one capture made 52 plan rounds in 8 hours (2026-11-12).
+MAX_PLAN_ROUNDS = 6
+
+
 def commit_plan(db,unit,result):
     data=unit['input']
     issues=result.get('issues') or result.get('assessment',{}).get('issues',[])
     plan_kind='outline_web' if unit['kind'] in ('outline_web','verify_web_outline') else 'plan_web'
     verify_kind='verify_web_outline' if plan_kind=='outline_web' else 'verify_web_plan'
+    if issues and int(data.get('round',0))+1>=MAX_PLAN_ROUNDS:
+        return  # The last round's issues stay on its receipt; preparation settles the plan.
     if issues:
         add_unit(db,unit['version_id'],plan_kind,'repair:'+str(unit['id']),
                  {**data,'issues':issues,'planBlob':result['planBlob'],'round':data.get('round',0)+1})
@@ -479,6 +486,49 @@ def prepare_plans(db, version_id, captures):
          [str(c['id']) for c in captures], PLANNING_EVIDENCE))
 
 
+def _rounds_spent(history):
+    return bool(history) and all(u['receipt'] is not None for u in history) and \
+        max(int(u['input'].get('round',0)) for u in history)+1>=MAX_PLAN_ROUNDS
+
+
+def _settle(db,resource,kind,history,valid,fallback,details):
+    """The newest structurally valid plan of a spent history, else a neutral fallback that keeps every part in
+    source order. It is marked settled with the last open issues, never as accepted by the independent check."""
+    chosen,neutral=None,False
+    for unit in reversed(history):
+        sha=(unit['receipt'] or {}).get('planBlob') or unit['input'].get('planBlob')
+        if sha and valid(json.loads(blobs.read(sha))):
+            chosen=sha;break
+    if chosen is None:chosen,neutral=blobs.put(canonical(fallback())),True
+    last=history[-1]['receipt'] or {}
+    if not db.execute("SELECT 1 FROM audit WHERE action=%s AND resource_id=%s AND details->>'planBlob'=%s LIMIT 1",
+                      (kind,resource,chosen)).fetchone():
+        audit(db,None,kind,resource,{**details,'planBlob':chosen,'rounds':len(history),'fallback':neutral,
+            'openIssues':(last.get('issues') or last.get('assessment',{}).get('issues') or [])[:20]})
+    return chosen
+
+
+def settled_plan(db,version_id,captured):
+    """A capture whose plan repairs and checks still disagree after MAX_PLAN_ROUNDS: its settled plan unit."""
+    key=str(captured['id'])
+    history=db.execute("""SELECT * FROM units WHERE version_id=%s AND kind IN ('plan_web','verify_web_plan')
+        AND input->>'captureId'=%s AND input->>'evidenceRecipe'=%s ORDER BY ordinal""",(version_id,key,PLANNING_EVIDENCE)).fetchall()
+    if not _rounds_spent(history):return None
+    content=json.loads(blobs.read(captured['inventory_blob']))
+    fallback=lambda:{'groups':[{'role':'other','path':[],'blocks':[b['key'] for b in content['blocks']]}] if content['blocks'] else []}
+    sha=_settle(db,captured['id'],'guidebook.plan_settled',history,lambda plan:not validate_plan(plan,content),fallback,{'captureId':key})
+    return {'input':{'captureId':key,'planBlob':sha}}
+
+
+def settled_outline(db,version_id,language,groups):
+    history=db.execute("""SELECT * FROM units WHERE version_id=%s AND kind IN ('outline_web','verify_web_outline')
+        AND input->>'language'=%s ORDER BY ordinal""",(version_id,language)).fetchall()
+    if not _rounds_spent(history):return None
+    fallback=lambda:order_outline({'groups':[{k:g[k] for k in ('key','role','path')} for g in groups]},groups)[0]
+    sha=_settle(db,version_id,'guidebook.outline_settled',history,lambda plan:not validate_outline(plan,groups),fallback,{'language':language})
+    return {'input':{'language':language,'planBlob':sha}}
+
+
 def prepare(db,version_id):
     """Called inside source arbitration; all additions are idempotent."""
     version=db.execute('SELECT * FROM versions WHERE id=%s',(version_id,)).fetchone()
@@ -503,6 +553,10 @@ def prepare(db,version_id):
         return False
     verified=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_plan' AND receipt->'assessment'->>'accepted'='true' AND receipt->>'evidenceRecipe'=%s ORDER BY ordinal",(version_id,PLANNING_EVIDENCE)).fetchall()
     accepted={u['input']['captureId']:u for u in verified if u['input']['captureId'] in {str(c['id']) for c in captures}}
+    for captured in captures:
+        if str(captured['id']) not in accepted:
+            settled=settled_plan(db,version_id,captured)
+            if settled:accepted[str(captured['id'])]=settled
     if set(accepted)!={str(c['id']) for c in captures}: return False
     existing=db.execute('SELECT * FROM review_documents WHERE version_id=%s AND language=ANY(%s)',(version_id,languages)).fetchall()
     if not existing:
@@ -517,6 +571,10 @@ def prepare(db,version_id):
                     'url':content['url'],'title':content['title'],'blocks':[blocks[k] for k in group['blocks']]})
         outlines=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='verify_web_outline' AND receipt->'assessment'->>'accepted'='true' ORDER BY ordinal",(version_id,)).fetchall()
         accepted_outlines={u['input']['language']:u for u in outlines if u['input']['language'] in by_language}
+        for language,groups in by_language.items():
+            if language not in accepted_outlines:
+                settled=settled_outline(db,version_id,language,groups)
+                if settled:accepted_outlines[language]=settled
         for language,groups in by_language.items():
             data={'language':language,'groups':[
                 {k:g[k] for k in ('key','url','title','path','role')}|{
@@ -672,6 +730,24 @@ def schedule_interpretation(db,version_id):
         LIMIT 1''',(version_id,selected is None,list(selected or []))).fetchone()
 
 
+def bind_asset_sources(markup,urls):
+    """Point each image at the asset it was captured as. The inventory writes an image's src in canonical form
+    (html_extract._http_url sorts the query) but keys its asset by the address the page gave, so "?w=800&ssl=1"
+    was drawn as "?ssl=1&w=800", found no captured image and failed image coverage every hour (Trama, Escalava,
+    2026-11-12)."""
+    from climbing_web_capture.url_safety import UnsafeUrlError,canonicalize_url
+    known=set(urls);canonical={}
+    for url in urls:
+        try:canonical.setdefault(canonicalize_url(url),url)
+        except (UnsafeUrlError,ValueError,UnicodeError):continue
+    if not canonical:return markup
+    parsed=BeautifulSoup(markup,'html.parser');changed=False
+    for node in parsed.select('img[src]'):
+        if node['src'] not in known and node['src'] in canonical:
+            node['src']=canonical[node['src']];changed=True
+    return str(parsed) if changed else markup
+
+
 def render(db,unit):
     from climbing_web_capture.visual_evidence import render_pages
     data=unit['input'];blocks=data['blocks'];assets={};omissions=[]
@@ -685,8 +761,13 @@ def render(db,unit):
                            (unit['version_id'],url)).fetchone()
             if not row:
                 missing=db.execute("SELECT receipt FROM units WHERE version_id=%s AND kind='asset' AND input_key=%s",(unit['version_id'],url)).fetchone()
-                if (missing or {}).get('receipt',{}).get('pdf'):
+                receipt=(missing or {}).get('receipt') or {}
+                if receipt.get('pdf'):
                     omissions.append({'url':url,'blockId':block['id'],'reason':'pdf_choice'})
+                    continue
+                # Settled without an image (a vector icon, a video in an <img>): left out, with the reason.
+                if receipt.get('skipped'):
+                    omissions.append({'url':url,'blockId':block['id'],'reason':receipt['skipped']})
                     continue
                 raise ValueError('guidebook_asset_missing')
             content=blobs.read(row['blob'])
@@ -702,13 +783,17 @@ def render(db,unit):
         return '<article data-source-block="'+block['id']+'"'+keep+'>'+block['html']+'</article>'
     markup='<html><body><header data-generated="true">'+html.escape(title)+'</header>'+''.join(
         article(index,b) for index,b in enumerate(visible))+'</body></html>'
+    markup=bind_asset_sources(markup,[a for b in blocks for a in b.get('assets',[])])
     if omissions:
-        parsed=BeautifulSoup(markup,'html.parser');urls={o['url'] for o in omissions}
+        parsed=BeautifulSoup(markup,'html.parser');choices={o['url'] for o in omissions if o['reason']=='pdf_choice'}
+        skipped={o['url'] for o in omissions if o['reason']!='pdf_choice'}
         for node in parsed.select('img[src]'):
-            if node['src'] in urls:
+            if node['src'] in choices:
                 placeholder=parsed.new_tag('p');placeholder['data-generated']='true'
                 placeholder.string='Linked PDF — choose whether to ingest it in Captured pages and PDF choices.'
                 node.replace_with(placeholder)
+            elif node['src'] in skipped:
+                node.decompose()
         markup=str(parsed)
     normalized=blobs.put(markup.encode())
     rendered=render_pages(SimpleNamespace(normalized_storage_path=blobs.path(normalized),normalized_sha256=normalized,relevant_assets=list(assets.values())))
