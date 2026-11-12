@@ -43,7 +43,7 @@ class RopedGradesDatabaseTests(unittest.TestCase):
                 return identifier
 
             sector = entity('sector', 'Espinhaço', None)
-            routes = {name: entity('route', name, sector[0]) for name in ('Sport', 'Roman', 'Aid', 'Alternatives', 'Stated', 'Delivered')}
+            routes = {name: entity('route', name, sector[0]) for name in ('Sport', 'Roman', 'Aid', 'Alternatives', 'Stated', 'Delivered', 'Mixed', 'Qualified')}
             problem = entity('problem', 'Problem', sector[0])
             grades = {
                 'Sport': stated(routes['Sport'], 'route', 'Sport', 'grade', '6b+'),
@@ -53,6 +53,8 @@ class RopedGradesDatabaseTests(unittest.TestCase):
                                        {'type': 'source_alternatives', 'value': None, 'alternatives': [{'value': '6a'}, {'value': '6a+'}]}),
                 'Stated': stated(routes['Stated'], 'route', 'Stated', 'grade', '6b'),
                 'Delivered': stated(routes['Delivered'], 'route', 'Delivered', 'grade', '7a', approved=True),
+                'Mixed': stated(routes['Mixed'], 'route', 'Mixed', 'grade', '6b/A1'),
+                'Qualified': stated(routes['Qualified'], 'route', 'Qualified', 'grade', '6b/A1 (1 passo)'),
                 'Problem': stated(problem, 'problem', 'Problem', 'grade', '6b'),
             }
             stated(routes['Stated'], 'route', 'Stated', 'grade_system', 'UIAA')
@@ -70,7 +72,8 @@ class RopedGradesDatabaseTests(unittest.TestCase):
             sport = self.facts(db, routes['Sport'], 'grade_system')
             self.assertEqual([f['value'] for f in sport], ['FRENCH'])
             self.assertIn('«6b+»', sport[0]['verification_note'])
-            self.assertEqual(sport[0]['recipe'], roped_grades.RECIPE)
+            # A derived statement carries its reading's recipe, so a finished reading never supersedes it.
+            self.assertEqual(sport[0]['recipe'], 'fixture')
             self.assertTrue(sport[0]['ready'] and sport[0]['delivery_revision_id'])
             self.assertEqual([f['value'] for f in self.facts(db, routes['Alternatives'], 'grade_system')], ['FRENCH'])
             # Roman numerals, an already stated scale and a boulder problem are left as read.
@@ -80,6 +83,13 @@ class RopedGradesDatabaseTests(unittest.TestCase):
             # An aid-only cell is the aid grade; its free-grade reading is withdrawn.
             self.assertEqual([f['value'] for f in self.facts(db, routes['Aid'], 'aid_grade')], ['A1'])
             self.assertEqual(self.facts(db, routes['Aid'], 'grade'), [])
+            # A free grade with an aid grade states both; the combined reading is withdrawn. A qualified cell stays as printed.
+            self.assertEqual([f['value'] for f in self.facts(db, routes['Mixed'], 'grade')], ['6b'])
+            self.assertEqual([f['value'] for f in self.facts(db, routes['Mixed'], 'aid_grade')], ['A1'])
+            self.assertEqual([f['value'] for f in self.facts(db, routes['Mixed'], 'grade_system')], ['FRENCH'])
+            self.assertIn('«6b/A1»', self.facts(db, routes['Mixed'], 'grade')[0]['verification_note'])
+            self.assertEqual([f['value'] for f in self.facts(db, routes['Qualified'], 'grade')], ['6b/A1 (1 passo)'])
+            self.assertEqual(self.facts(db, routes['Qualified'], 'aid_grade'), [])
             # Only the grade that had left is followed by a delivery; unreviewed ones wait for the reviewer.
             after = db.execute('SELECT count(*) AS n FROM deliveries WHERE version_id=%s', (version['id'],)).fetchone()['n']
             self.assertEqual(after, before + 1)
@@ -88,6 +98,27 @@ class RopedGradesDatabaseTests(unittest.TestCase):
             self.assertEqual([(f['field'], f['value']) for f in delivered['facts']], [('grade_system', 'FRENCH')])
             # A second pass changes nothing.
             self.assertEqual(roped_grades.apply(db, version), [])
+            self.assertEqual([f['value'] for f in self.facts(db, routes['Mixed'], 'grade')], ['6b'])
+
+    def test_statements_superseded_for_their_own_recipe_come_back(self):
+        # Release 1 (2026-11-12) gave derived statements a recipe of their own; a finished reading superseded them.
+        version, routes, problem, grades = self.crag()
+        with connect() as db:
+            roped_grades.apply(db, version)
+            db.execute("UPDATE facts SET recipe=%s WHERE version_id=%s AND field IN ('grade_system','aid_grade') AND recipe='fixture'",
+                       (roped_grades.RECIPE, version['id']))
+            db.execute("UPDATE facts SET superseded=true,ready=false WHERE version_id=%s AND recipe=%s", (version['id'], roped_grades.RECIPE))
+            self.assertEqual(self.facts(db, routes['Aid'], 'aid_grade'), [])
+            restored = roped_grades.restore(db, version)
+            self.assertTrue(restored)
+            self.assertEqual([f['value'] for f in self.facts(db, routes['Aid'], 'aid_grade')], ['A1'])
+            sport = self.facts(db, routes['Sport'], 'grade_system')
+            self.assertEqual([(f['value'], f['ready']) for f in sport], [('FRENCH', True)])
+            self.assertNotEqual(sport[0]['recipe'], roped_grades.RECIPE)
+            # Restoring twice, or applying afterwards, adds nothing.
+            self.assertEqual(roped_grades.restore(db, version), [])
+            roped_grades.apply(db, version)
+            self.assertEqual(len(self.facts(db, routes['Sport'], 'grade_system')), 1)
 
 
 if __name__ == '__main__':

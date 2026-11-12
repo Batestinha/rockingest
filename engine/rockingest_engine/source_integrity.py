@@ -250,7 +250,9 @@ def sectors_holding_sectors(db, version):
     yet say (its name too, if it has none), and the sector is withdrawn. A guide with four levels (an area
     holding other things and a group of sectors) keeps the group as an area beside the outer one. A
     container left between that holds nothing and says nothing of its own is withdrawn. A sector that also
-    holds boulders of its own stays a sector. Names never decide anything: places of every level may share one.
+    holds boulders of its own stays a sector, and so does one holding cliffs or routes of its own: the owner
+    files a cliff only under a sector and a route only under a sector or cliff, so as an area it would lose
+    them (Cabo da Roca, 2026-11-12). Names never decide anything: places of every level may share one.
     """
     from .climbing_core import validate_claim
     from .interpretation_publish import sector_headings
@@ -262,7 +264,7 @@ def sectors_holding_sectors(db, version):
     for holder in db.execute("""SELECT e.*,b.source_subject_id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
         WHERE e.version_id=%s AND ((e.kind='sector'
             AND EXISTS(SELECT 1 FROM entities s WHERE s.parent_key=e.key AND s.kind='sector' AND EXISTS(SELECT 1 FROM facts lf WHERE lf.subject_key=s.key AND NOT lf.superseded AND NOT lf.removed))
-            AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('boulder','low_cliff')))
+            AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('boulder','low_cliff','cliff','route')))
           -- An area filed inside an area is the same question, whatever made it so.
           OR (e.kind='area' AND EXISTS(SELECT 1 FROM entities p WHERE p.key=e.parent_key AND p.kind='area')))
         ORDER BY e.key""", (version['id'],)).fetchall():

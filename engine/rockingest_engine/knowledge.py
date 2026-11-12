@@ -300,7 +300,9 @@ def validate(graph, bundle):
                        or (entity['kind'] in ('area','sector','boulder','place') and parent['kind'] in ('problem','route','pitch'))
                        or entity['kind']=='boulder' and parent['kind']=='boulder'
                        or entity['kind']=='pitch' and parent['kind']!='route'):
-            issues.append(finding(key,'parentId','invalid_containment','Regions are top-level; areas belong only to regions; sectors belong only to areas. Preserve missing source context without inventing a parent.',entity['evidence']))
+            issues.append(finding(key,'parentId','invalid_containment','Regions are top-level; areas belong only to regions; sectors belong only to areas. A cliff belongs to its sector, '
+                'a route to its cliff or sector and a pitch to its route; a wall holding routes is a cliff, not an area, place or boulder. '
+                'Preserve missing source context without inventing a parent.',entity['evidence']))
         if entity['existingKey'] is not None and entity['existingKey'] not in existing:
             issues.append(finding(key,'existingKey','unknown_existing_identity','Reuse only supplied existing source identities.',entity['evidence']))
         if entity.get('existingSourceSubjectId') and entity['existingSourceSubjectId'] not in {

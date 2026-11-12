@@ -43,6 +43,25 @@ boulder problem belongs to that rock. Routes belong to the supported sector, pit
 Rockexplorer containers have exactly these levels: region > area > sector. A region has no parent;
 an area's parent can only be a region, and a sector's parent can only be an area. Never nest containers
 of the same kind or skip a level. Leave an unstated parent absent; do not invent source evidence.
+Roped climbing has its own levels below a sector: sector > cliff > route > pitch. A cliff is a physical
+wall, face, buttress, slab, pillar or sea stack that holds roped routes ("parede", "pared", "falésia",
+"esporão", "agulha", "leixão"). Its parent is the sector it stands in. When the source gives a wall a part of
+the guide of its own (its own heading with its access or rock) and no sector holds it, it is that sector.
+A wall, stack or rock that holds routes is never an area, a place or a boulder; a boulder holds boulder problems.
+A route belongs to its cliff, or to its sector when no cliff is named. Where a page lists routes of several
+sectors or walls (a list of one discipline's routes, a table with a Sector, Sub-sector or Wall column, a topo of
+one wall), each route belongs to the sector or cliff its own row, column, heading, caption or topo names;
+leave it without a parent only when the source names none.
+State each discipline the source gives a climb as its own discipline claim: a Type of Multipitch is multipitch;
+a style of Sport or bolted is sport; Traditional, Trad or Adventure is trad; a climb the source calls both is
+mixed. A multipitch route keeps the sport or trad discipline its style states, beside multipitch.
+State grade_system only where the source names the scale (a legend, a column heading, its introduction, such as
+"graduação francesa" or "UIAA"), on the climbs it applies to; never infer a scale from the notation.
+When the source gives a route's pitches individually (L1, L2, P3, "1º largo", a pitch's own grade, length or
+description), each is a pitch entity under its route, with pitch_order its stated number in digits ("2" for
+L2, 2º or a second pitch). pitch_count is the number of pitches the source states for a route ("3 largos",
+"4 pitches"), in digits, on the route. Never infer pitches or their count from a grade sequence, punctuation,
+line segments or the number of entries.
 Never turn an overview's classic-climb summary into new climbs: link to the detailed climb instead.
 For every entity, definitionEvidence lists anchors that actually describe that subject, whereas evidence
 may also identify it through a mention. A classic-problems summary, navigation index or list of historical references
@@ -816,6 +835,8 @@ def prepare(db, version):
     compare_identities(db,version['id'])
     from .claim_meanings import refresh as review_claim_meanings
     review_claim_meanings(db,version['id'])
+    from .roped_reading import refresh as review_roped_reading
+    review_roped_reading(db,version['id'])
     from .observation_scope import refresh as refresh_observation_scope
     refresh_observation_scope(db,version['id'])
     from .review_batches import refresh as refresh_review_batches

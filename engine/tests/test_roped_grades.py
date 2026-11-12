@@ -1,6 +1,6 @@
 import unittest
 
-from rockingest_engine.roped_grades import aid_only, french, printed_values
+from rockingest_engine.roped_grades import aid_only, free_and_aid, french, printed_values
 
 
 class RopedGradeNotation(unittest.TestCase):
@@ -32,6 +32,14 @@ class RopedGradeNotation(unittest.TestCase):
             self.assertTrue(aid_only(printed), printed)
         for printed in ('6b/A1', 'A6', 'a1', 'A1 (1 pas)', {'value': 'A1'}):
             self.assertFalse(aid_only(printed), printed)
+
+    def test_a_free_grade_with_an_aid_grade_states_both(self):
+        for printed, expected in (('6b/A1', ('6b', 'A1')), ('A0/7a', ('7a', 'A0')), ('6c (A0)', ('6c', 'A0')),
+                                  ('V+/A1', ('V+', 'A1')), (' 6b+ / A0 ', ('6b+', 'A0'))):
+            self.assertEqual(free_and_aid(printed), expected, printed)
+        # A qualifier, a third grade or two aid grades keep the cell as printed.
+        for printed in ('6b/A1 (1 passo)', '6c/A1 (7a+/b)', 'A3+/A4', 'IV, V/A1', 'A1', '6b', '6b?/A1', None):
+            self.assertIsNone(free_and_aid(printed), printed)
 
 
 if __name__ == '__main__':
