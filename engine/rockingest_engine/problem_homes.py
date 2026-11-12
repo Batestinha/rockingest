@@ -63,12 +63,15 @@ def _spelled(text):
 
 
 def homeless_problems(db, version_id):
-    """Problems whose current parent is not a boulder, by the page that mentions them."""
+    """Problems whose current parent is not a boulder, by the page that mentions them.
+
+    Only bouldering problems belong on a boulder. A route belongs to its sector or cliff and is never homed here:
+    asking which boulder holds it would move a correctly filed route onto a rock (Cabo da Roca, 2026-11-12)."""
     rows = db.execute("""SELECT e.key,e.name,e.source_label,e.parent_key,p.kind AS parent_kind,
             (SELECT f.page_id FROM facts f WHERE f.subject_key=e.key AND f.version_id=e.version_id AND NOT f.superseded AND NOT f.removed AND f.page_id IS NOT NULL
              ORDER BY f.field='name' DESC,f.field='source_label' DESC,f.id LIMIT 1) AS page_id
         FROM entities e LEFT JOIN entities p ON p.key=e.parent_key AND p.version_id=e.version_id
-        WHERE e.version_id=%s AND e.kind IN ('problem','route') AND (p.kind IS NULL OR p.kind<>ALL(%s))
+        WHERE e.version_id=%s AND e.kind='problem' AND (p.kind IS NULL OR p.kind<>ALL(%s))
         AND EXISTS(SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=e.key)""", (version_id, list(PHYSICAL))).fetchall()
     by_page = {}
     for row in rows:

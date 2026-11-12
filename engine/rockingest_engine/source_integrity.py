@@ -764,6 +764,8 @@ def repair(db, version):
     grade_variants(db, version)
     from .project_grades import apply as project_grades
     project_grades(db, version)
+    from .roped_grades import apply as roped_grades
+    roped_grades(db, version)
     table_map_twins(db, version)
     named_map_dots(db, version)
     rows = db.execute('''SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,o.origin_key
