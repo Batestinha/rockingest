@@ -16,6 +16,11 @@ aid grade ("6b/A1", "A0/7a", "6c (A0)") states both: the free grade and the aid 
 own, citing the printed cell, and the combined reading is withdrawn. Anything more in the cell (a qualifier, a
 third grade, a question mark) keeps its reading as printed.
 
+Roman numerals alone never settle a scale. Where a source's reviewer states its convention (Cabo da Roca,
+2026-11-12: "it's almost certainly just a habit. it's almost certainly french"), recorded as a
+`source.grade_convention_stated` audit row, grades written only in Roman numerals (III to V+, "IVº") are that
+scale's, cited as the reviewer's statement; the core reads them as French grades below 6.
+
 Only what the reading recorded is used. A statement a person decided is never withdrawn, and a change is
 delivered only where the statement it comes from has already been delivered.
 
@@ -36,6 +41,10 @@ SYSTEM = 'FRENCH'
 FREE = r'(?:[3-9][abc]\+?|(?:XI{0,2}|IX|VI{0,3}|IV|I{1,3})[+-]?)'
 FRENCH = re.compile(r'^[3-9][abc]\+?(?:\s*/\s*(?:[3-9]?[abc]\+?|\+))?$')
 AID = re.compile(r'^A[0-5][+-]?$')
+ROMAN = re.compile(r'^(?:I{1,3}|IV|V)\+?º?(?:\s*/\s*(?:I{1,3}|IV|V)\+?º?)?$')
+CONVENTION = 'source.grade_convention_stated'
+ROMAN_NOTE = ('Derived from the printed grade «{printed}»: this source writes French grades below 6 in Roman numerals, '
+              'as its reviewer stated on {stated}.')
 AID_GRADE = r'A[0-5][+-]?'
 FREE_AID = (re.compile(rf'^(?P<free>{FREE})\s*/\s*(?P<aid>{AID_GRADE})$'),
             re.compile(rf'^(?P<aid>{AID_GRADE})\s*/\s*(?P<free>{FREE})$'),
@@ -55,6 +64,19 @@ def printed_values(value):
         return [item['value'].strip() for item in value.get('alternatives') or []
                 if isinstance(item, dict) and isinstance(item.get('value'), str) and item['value'].strip()]
     return []
+
+
+def roman(value):
+    return isinstance(value, str) and bool(ROMAN.match(value.strip()))
+
+
+def stated_convention(db, version):
+    """The latest convention a person stated for this source's Roman numerals, if it names a scale."""
+    row = db.execute('''SELECT details,created_at FROM audit WHERE action=%s AND resource_id=%s
+        ORDER BY created_at DESC LIMIT 1''', (CONVENTION, version['source_id'])).fetchone()
+    if row and (row['details'] or {}).get('romanNumerals') == SYSTEM:
+        return row
+    return None
 
 
 def french(values):
@@ -131,6 +153,7 @@ def apply(db, version):
     """State the scale of French-notation roped grades and the aid grade of aid cells; deliver only what left before."""
     from .source_integrity import _deliver_batches, _withdraw_fact
     restore(db, version)
+    convention = stated_convention(db, version)
     by_subject = {}
     for grade in candidates(db, version):
         by_subject.setdefault(grade['subject_key'], []).append(grade)
@@ -158,8 +181,15 @@ def apply(db, version):
             else:
                 free.append(grade)
         values = [value for grade in free for value in printed_values(grade['value'])]
-        if free and french(values) and len(values) == sum(len(printed_values(grade['value'])) or 1 for grade in free):
-            made = _stated(db, version, free[0], 'grade_system', SYSTEM, SYSTEM_NOTE.format(printed=' / '.join(dict.fromkeys(values))))
+        complete = free and len(values) == sum(len(printed_values(grade['value'])) or 1 for grade in free)
+        printed = ' / '.join(dict.fromkeys(values))
+        note = None
+        if complete and french(values):
+            note = SYSTEM_NOTE.format(printed=printed)
+        elif complete and convention and all(french([value]) or roman(value) for value in values):
+            note = ROMAN_NOTE.format(printed=printed, stated=convention['created_at'].date().isoformat())
+        if note:
+            made = _stated(db, version, free[0], 'grade_system', SYSTEM, note)
             if made and any(grade['delivered'] for grade in free):
                 changed.append(made)
     if changed:
