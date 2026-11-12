@@ -186,7 +186,10 @@ def remove_duplicate(db, configuration, duplicate, canonical_account):
 
 
 def finish_login(db, configuration, account, credential, patch):
+    # Signing in again brings a disconnected account back: routing skips an archived account, so a reconnected one
+    # showed Connected and still received no work (2026-11-12).
     account.update(credential_file=credential[0], enabled=True)
+    account['capabilities'].pop('archivedAt', None)
     account['capabilities'].update(patch)
     account['capabilities'].pop('accountCredentialMetadata', None)
     ensure_credential_metadata(account)
@@ -206,6 +209,7 @@ def finish_login(db, configuration, account, credential, patch):
         # private writer. Raw credentials never leave this consumer.
         path, suffix = store_credentials(existing['id'], load_credential(credential[0]))
         existing.update(credential_file=path, enabled=True)
+        existing['capabilities'].pop('archivedAt', None)
         existing['capabilities'].update(patch)
         existing['capabilities']['credentialFingerprintSuffix'] = suffix
         existing['capabilities'].pop('accountCredentialMetadata', None)
