@@ -194,6 +194,7 @@ def inputs(db, version_id):
             ELSE false END AS held
         FROM entities e LEFT JOIN source_entity_bindings b ON b.entity_key=e.key
         WHERE e.version_id=%s AND e.kind IN ('area','sector','boulder') ORDER BY e.key""", (version_id,)).fetchall())
+    version = db.execute('SELECT original_blob,media_type FROM versions WHERE id=%s', (version_id,)).fetchone()
     result = []
     for number in targets:
         # Missing originals remain visible to the readiness check; never silently drop a map page.
@@ -201,6 +202,11 @@ def inputs(db, version_id):
                    'lastPdfPage': max(row['number'] for row in rows),
                    'readerSha256': READER,
                    'pages': [pages[n] for n in range(number - 1, number + 2) if n in pages]}
+        if version and version['media_type'] == 'application/pdf' and version['original_blob']:
+            from . import guide_book_context
+            book = guide_book_context.context(version['original_blob'], [p['number'] for p in context['pages']])
+            if book:
+                context['bookContext'] = book
         result.append({'key': RECIPE + ':' + digest(context), 'input': context})
     return result
 
@@ -211,6 +217,8 @@ def request(context):
     prompt, _ = reader(context)
     if context.get('readerSha256', READER) != LEGACY_READER:
         shown.update(targetPdfPage=context['targetPdfPage'], lastPdfPage=context.get('lastPdfPage'))
+        if context.get('bookContext'):
+            shown['bookContext'] = context['bookContext']
         if context.get('recovery'):
             shown['recovery'] = context['recovery']
     return prompt + json.dumps(shown, ensure_ascii=False, sort_keys=True)
@@ -331,7 +339,7 @@ def assess(context, reading, current_owners=None):
 
 
 def readings(db, version_id):
-    return {r['input_key']: r for r in db.execute("""SELECT id,input_key,input,receipt FROM units
+    return {r['input_key']: r for r in db.execute("""SELECT id,input_key,input,receipt,ordinal FROM units
         WHERE version_id=%s AND kind='map_calibration' AND input->>'stage'=%s""",
         (version_id, STAGE)).fetchall()}
 
@@ -392,6 +400,10 @@ def discovered_inputs(wanted, existing):
                     if n in shown}
         for number in sorted(observed - targets):
             context = {name: row['input'][name] for name in ('stage', 'pages', 'lastPdfPage') if name in row['input']}
+            book = next((w['input']['bookContext'] for w in wanted if w['input'].get('bookContext')
+                         and shown <= {p['number'] for p in w['input']['pages']}), None)
+            if book:
+                context['bookContext'] = book
             context.update(recipe=RECIPE, readerSha256=READER, targetPdfPage=number,
                            owners=owners, discoveryOf=key)
             result.append({'key': RECIPE + ':' + digest(context), 'input': context})
@@ -415,6 +427,17 @@ def recovery_inputs(wanted, existing):
         if context.get('recoveryOf') or context['targetPdfPage'] in complete:
             continue
         previous_key, row = original_reading(original, existing)
+        if context.get('bookContext'):
+            # New original-book evidence can reopen an exhausted ownership read.
+            # Carry the latest pre-context observation, including corrected P
+            # semantics. Never feed context repairs back into their own identity:
+            # a failed enriched question must settle instead of retrying forever.
+            prior = [(key, candidate) for key, candidate in existing.items()
+                     if not candidate['input'].get('bookContext')
+                     and candidate['input']['targetPdfPage'] == context['targetPdfPage']
+                     and (candidate.get('receipt') or {}).get('reading')]
+            if prior:
+                previous_key, row = max(prior, key=lambda item: (item[1].get('ordinal', 0), item[0]))
         receipt = row.get('receipt') if row else None
         if not receipt:
             continue
