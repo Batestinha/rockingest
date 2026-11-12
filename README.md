@@ -83,7 +83,11 @@ ownership alone does not establish public admission: review the facility's own
 registration, booking or access terms. A park's opening hours are not necessarily
 the climbing wall's supervised hours. School-only and private walls do not
 qualify; artificial public outdoor walls do. None of these sources establishes
-national completeness, and a queued capture is not acquired evidence.
+national completeness, and a queued capture is not acquired evidence. Time Out's
+Vale do Silêncio listing and Pumpkin's Areeiro listing provide independent
+public-access corroboration when municipal websites reject automated requests.
+Retain their provenance as secondary sources; an HTTP 403 remains a failed
+capture and cannot be represented as evidence from the municipality.
 
 ## Trust flow
 
