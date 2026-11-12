@@ -256,6 +256,13 @@ class AccountDeduplicationTests(unittest.TestCase):
                 accounts.anthropic_account(Path(home), accounts.time.monotonic()+0.6)
             self.assertEqual(raised.exception.error_code, 'provider_identity_unavailable')
 
+    def test_a_hyperlinked_sign_in_url_is_read_as_one_clean_link(self):
+        # Claude Code 2.1.286 prints its sign-in URL as an OSC 8 hyperlink; the BEL once joined two copies into one link.
+        url = 'https://claude.com/cai/oauth/authorize?code=true&client_id=c&state=abc'
+        output = accounts.ANSI.sub('', f'Opening browser to sign in\x1b[0m\nIf the browser didn\'t open, visit: \x1b]8;;{url}\x07{url}\x1b]8;;\x07\nPaste code here if prompted > ')
+        self.assertEqual(accounts.LINK.findall(output), [url])
+        self.assertNotIn('\x07', output)
+
     def test_current_anthropic_login_page_is_published(self):
         self.assertIn('claude.com', accounts.LOGIN_HOSTS['anthropic'])
 
