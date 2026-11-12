@@ -507,7 +507,7 @@ class InventorySchedulingTests(unittest.TestCase):
     def test_native_retries_share_one_fixed_attempt_and_all_original_images(self):
         ctx = context(); ctx['readerSha256'] = digest({'prompt': figures.PROMPT, 'schema': figures.SCHEMA})
         ctx['executionScope'] = {'settingsRevision': 7, 'expiresAt': (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}
-        unit = {'id': 'unit', 'attempt': 9, 'input': ctx}
+        unit = {'id': 'unit', 'version_id': 'v', 'attempt': 9, 'input': ctx}
         db = MagicMock(); db.__enter__.return_value = db; db.execute.return_value.fetchone.return_value = None
         with patch('rockingest_engine.db.connect', return_value=db), \
              patch('rockingest_engine.provider.invoke', return_value={'output': reading(), 'provider': {'fixture': True}}) as invoke:
@@ -559,6 +559,34 @@ class InventorySchedulingTests(unittest.TestCase):
         for prior, code in ((None, 'inference_account_wait'), ({'state': 'completed'}, 'processing_error')):
             db.execute.return_value.fetchone.return_value = prior
             self.assertFalse(figures.failed(db, unit, code))
+
+    def test_paid_current_attempt_is_not_replanned_when_book_evidence_arrives(self):
+        ctx = {**context(), 'readerSha256': figures.READER}
+        scope = {'recorded': True}
+        db = MagicMock(); db.__enter__.return_value = db
+        db.execute.return_value.fetchone.return_value = {'selection': {'executionScope': scope}}
+        with patch('rockingest_engine.db.connect', return_value=db), \
+             patch.object(figures, 'replan_unspent') as replan, \
+             patch('rockingest_engine.provider.invoke', return_value={'output': reading(), 'provider': {}}) as invoke:
+            figures.perform({'id': 'paid', 'input': ctx}, {'revision': 1})
+        replan.assert_not_called()
+        self.assertEqual(invoke.call_args.args[1], figures.request(ctx))
+        self.assertEqual(invoke.call_args.kwargs['execution_scope'], scope)
+
+    def test_unspent_enriched_request_does_not_replan_itself(self):
+        ctx = {**context(), 'readerSha256': figures.READER, 'bookContext': {'bookmarks': ['retained']}}
+        db = Mock()
+        self.assertIsNone(figures.replan_unspent(db, {'id': 'u', 'input': ctx}, {}))
+        db.execute.assert_not_called()
+
+    def test_bookless_current_request_does_not_rebuild_source_plan(self):
+        ctx = {**context(), 'readerSha256': figures.READER}
+        db = Mock(); db.execute.return_value.fetchone.return_value = {
+            'media_type': 'application/pdf', 'original_blob': 'original'}
+        with patch('rockingest_engine.guide_book_context.context', return_value=None), \
+             patch.object(figures, 'readings') as inventory:
+            self.assertIsNone(figures.replan_unspent(db, {'id': 'u', 'version_id': 'v', 'input': ctx}, {}))
+        inventory.assert_not_called()
 
 
 if __name__ == '__main__':

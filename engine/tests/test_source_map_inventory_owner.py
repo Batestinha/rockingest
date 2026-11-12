@@ -194,6 +194,33 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             # Replaying the technical commit is idempotent.
             self.assertEqual(figures.commit(db, unit, result)['replacementUnitId'], receipt['replacementUnitId'])
 
+    def test_unspent_current_question_replans_with_book_context_and_source_priority(self):
+        with connect() as db:
+            db.execute("UPDATE versions SET media_type='application/pdf' WHERE id=%s", (self.version,))
+            with patch.object(guide_book_context, 'context', return_value=None):
+                old = next(w for w in figures.inputs(db, self.version) if w['input']['targetPdfPage'] == 5)
+            identifier = add_unit(db, self.version, 'map_calibration', old['key'], old['input'])
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            before = db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n']
+        evidence = {'source': 'original_pdf_bookmarks', 'originalSha256': 'fixture',
+                    'bookmarks': [{'level': 1, 'title': 'Fixture sector', 'pdfPage': 1}]}
+        with patch.object(guide_book_context, 'context', return_value=evidence), \
+             patch.object(figures, 'fallback_scope', return_value={'fixture': True}), \
+             patch('rockingest_engine.provider.invoke') as invoke:
+            result = figures.perform(unit, {'revision': 1})
+        invoke.assert_not_called()
+        with connect() as db:
+            receipt = figures.commit(db, unit, result)
+            self.assertEqual(receipt['reason'], 'unspent_book_context')
+            replacement = db.execute('SELECT * FROM units WHERE id=%s', (receipt['replacementUnitId'],)).fetchone()
+            self.assertEqual(replacement['input']['targetPdfPage'], 1)
+            self.assertEqual(replacement['input']['bookContext'], evidence)
+            self.assertIsNone(replacement['receipt'])
+            self.assertEqual(db.execute('SELECT input FROM units WHERE id=%s', (identifier,)).fetchone()['input'], old['input'])
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM agent_attempts WHERE unit_id=%s', (identifier,)).fetchone()['n'], 0)
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM decisions').fetchone()['n'], before)
+            self.assertEqual(figures.commit(db, unit, result)['replacementUnitId'], receipt['replacementUnitId'])
+
     def test_failed_render_is_not_acknowledged_and_is_retried_by_ordinary_upkeep(self):
         with connect() as db:
             self.inventory(db, 2, self.key, True)
