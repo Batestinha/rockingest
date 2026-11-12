@@ -259,6 +259,17 @@ class AccountDeduplicationTests(unittest.TestCase):
     def test_current_anthropic_login_page_is_published(self):
         self.assertIn('claude.com', accounts.LOGIN_HOSTS['anthropic'])
 
+    def test_signing_in_again_reconnects_a_disconnected_account(self):
+        # Disconnect archives the account; a later sign-in must make it routable again (2026-11-12).
+        account = self.account('disconnected', 'same')
+        account.update(enabled=False, credential_file=None)
+        account['capabilities']['archivedAt'] = '2026-11-12T19:50:00+00:00'
+        configuration = self.configuration([account])
+        with patch.object(accounts, 'ensure_credential_metadata'):
+            result = accounts.finish_login(Mock(), configuration, account, ('/private/new/credentials.json', 'aabbccdd'), {})
+        self.assertEqual((result['enabled'], result['credential_file']), (True, '/private/new/credentials.json'))
+        self.assertNotIn('archivedAt', result['capabilities'])
+
     def test_invalid_existing_credential_does_not_reject_a_valid_new_login(self):
         original, new = self.account('invalid-existing', 'old'), self.account('new', 'new-account')
         configuration = self.configuration([original, new])
