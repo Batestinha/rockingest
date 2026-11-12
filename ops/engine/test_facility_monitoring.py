@@ -34,7 +34,7 @@ class MonitoringPolicy(unittest.TestCase):
     def test_reviewed_portugal_manifest(self):
         import json
         manifest = json.loads((Path(__file__).resolve().parents[2]/'data/facilities/portugal-monitoring.json').read_text())
-        self.assertEqual(len(monitor.validate(manifest)['sources']), 57)
+        self.assertEqual(len(monitor.validate(manifest)['sources']), 63)
 
 
 if __name__ == '__main__':

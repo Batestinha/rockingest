@@ -287,6 +287,36 @@
       "url": "https://wellhub.com/pt-pt/search/partners/trama-climbing-cafe-culture/",
       "name": "Gym source · Trama – Climbing, Café & Culture",
       "scope": "page"
+    },
+    {
+      "url": "https://www.lisboa.pt/espacos-e-servicos/detalhe/complexo-desportivo-municipal-casal-vistoso",
+      "name": "Municipal gym · Casal Vistoso · facilities and hours",
+      "scope": "page"
+    },
+    {
+      "url": "https://informacoeseservicos.lisboa.pt/servicos/detalhe/complexo-desportivo-municipal-do-casal-vistoso-inscricao-para-publico-em-geral",
+      "name": "Municipal gym · Casal Vistoso · public registration",
+      "scope": "page"
+    },
+    {
+      "url": "https://www.lisboa.pt/temas/desporto/desporto-no-espaco-publico",
+      "name": "Municipal climbing discovery · Lisbon public sports facilities",
+      "scope": "page"
+    },
+    {
+      "url": "https://www.lisboa.pt/pontos-de-interesse/detalhe/parque-do-vale-do-silencio",
+      "name": "Municipal climbing · Vale do Silêncio",
+      "scope": "page"
+    },
+    {
+      "url": "https://quintapedagogica.lisboa.pt/projetos/roteiro-de-bicicleta-entrequintas",
+      "name": "Municipal climbing · Vale do Silêncio · walls and boulders",
+      "scope": "page"
+    },
+    {
+      "url": "https://jamorparatodos.ipdj.gov.pt/experience/details.php?id=24",
+      "name": "Public climbing · Jamor (IPDJ) · use and admission",
+      "scope": "page"
     }
   ]
 }

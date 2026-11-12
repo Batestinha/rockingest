@@ -74,6 +74,17 @@ Source originals, rendered evidence, web manifests, captured assets, snapshots,
 page versions and approvals are immutable. Ending or removing a source requires
 confirmation; its recorded history and submitted receipts remain available.
 
+Public climbing-facility coverage combines directories with municipal and public
+operator pages in `data/facilities/portugal-monitoring.json`. Official Lisbon
+facility, public-registration and outdoor-sports pages cover Casal Vistoso and
+Vale do Silêncio; the IPDJ Jamor page adds its public-use conditions. These
+bounded pages are checked weekly, with automatic publication disabled. Municipal
+ownership alone does not establish public admission: review the facility's own
+registration, booking or access terms. A park's opening hours are not necessarily
+the climbing wall's supervised hours. School-only and private walls do not
+qualify; artificial public outdoor walls do. None of these sources establishes
+national completeness, and a queued capture is not acquired evidence.
+
 ## Trust flow
 
 1. File upload or bounded web capture stores immutable source evidence.
