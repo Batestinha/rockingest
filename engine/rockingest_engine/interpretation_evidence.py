@@ -106,6 +106,15 @@ def website_bundles(db, version_id, *, canonical_images=True):
     yield from group_packets(packets) if canonical_images else packets
 
 
+def settled_without_image(db, version_id):
+    """Asset URLs whose unit settled without an image (a vector icon, a video in an <img>, an undecodable inline
+    image): rendering and planning leave them out, so interpretation does too. Interpreting such sources raised
+    interpretation_source_asset_missing every minute once their render stopped failing (2026-11-12)."""
+    rows=db.execute("""SELECT input_key,input FROM units WHERE version_id=%s AND kind='asset'
+        AND receipt IS NOT NULL AND receipt ? 'skipped'""",(str(version_id),)).fetchall()
+    return {r['input'].get('url',r['input_key']) for r in rows}|{r['input_key'] for r in rows}
+
+
 def _website_bundles(db, version_id):
     version_id=str(version_id)
     # Outline order is presentation metadata, not a source interpretation key.
@@ -120,6 +129,7 @@ def _website_bundles(db, version_id):
         FROM pages p JOIN units u ON u.id=p.unit_id
         WHERE p.version_id=%s AND u.kind='asset' AND p.image_blob IS NOT NULL""",(version_id,)).fetchall()
     by_url={a['input'].get('url',a['input_key']):a for a in assets}
+    skipped=settled_without_image(db,version_id)
     order_by_block={}
     for item in db.execute("""SELECT rp.ordinal,rp.source_blocks,d.language FROM review_document_pages rp
         JOIN (SELECT DISTINCT ON(language) id,language FROM review_documents WHERE version_id=%s AND complete
@@ -143,7 +153,7 @@ def _website_bundles(db, version_id):
                 asset=by_url.get(url)
                 if not asset:
                     from .capture import pdf_url
-                    if pdf_url(url): continue
+                    if pdf_url(url) or url in skipped: continue
                     raise ValueError('interpretation_source_asset_missing')
                 sha=asset['image_blob']
                 images.append({'id':anchor_id('image',sha,version_id),'kind':'image',

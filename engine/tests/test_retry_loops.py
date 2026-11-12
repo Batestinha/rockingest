@@ -8,7 +8,7 @@ import httpx
 
 import json
 
-from rockingest_engine import capture, linked_maps, views, web_documents, web_visual_context
+from rockingest_engine import capture, interpretation_evidence, linked_maps, views, web_documents, web_visual_context
 
 
 class Client:
@@ -109,6 +109,21 @@ class RetryLoopTests(unittest.TestCase):
         content = {'blocks': [{'key': '1', 'assets': ['https://e.org/v.mp4']}]}
         with mock.patch.object(web_visual_context, 'sheets', return_value=[]):
             self.assertEqual(web_visual_context.build(Db(), 'v', content)['images'], [])
+
+    def test_interpretation_leaves_out_assets_settled_without_an_image(self):
+        # Once their render stopped failing, sources with skipped assets raised interpretation_source_asset_missing.
+        class Db:
+            def execute(self, sql, args=()):
+                assert "receipt ? 'skipped'" in sql
+                return Result([{'input_key': 'https://e.org/icon.svg', 'input': {'url': 'https://e.org/icon.svg'}},
+                               {'input_key': 'data:image/gif;base64,R0lG', 'input': {}}])
+
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchall(self): return self.rows
+
+        self.assertEqual(interpretation_evidence.settled_without_image(Db(), 'v'),
+                         {'https://e.org/icon.svg', 'data:image/gif;base64,R0lG'})
 
     def test_plan_rounds_stop_and_the_plan_settles(self):
         added = []
