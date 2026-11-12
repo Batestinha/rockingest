@@ -278,6 +278,64 @@ class InventoryPresentationTests(unittest.TestCase):
 
 
 class InventorySchedulingTests(unittest.TestCase):
+    def test_book_context_reopens_exhausted_neighbour_once_using_its_latest_observation(self):
+        wanted, rows = wanted_and_rows()
+        wanted = copy.deepcopy(wanted[:1])
+        parking = copy.deepcopy(reading()['figures'][0])
+        parking.update(targetPdfPage=7, ownershipConfidence=.84, ownershipEvidence='P misread as a boulder.')
+        parking['map'].update(classification='WHOLE', targetPrintedPage=159, facingPage=None,
+            facingPrintedPage=None, facingMapBox=None, continuesDrawing=False, gutterContact=False)
+        rows['inventory-8']['receipt']['reading']['figures'].append(parking)
+        old = figures.state(figures.recovery_inputs(wanted, rows), rows)['pending'][0]
+        corrected = {'pages': [{'pdfPage': n, 'inspected': True, 'complete': n != 7,
+                               'evidence': 'Parking owner uncertain without a title.'} for n in (7, 8)],
+                     'figures': [copy.deepcopy(parking)]}
+        corrected['figures'][0]['ownershipEvidence'] = 'Parking P recognized, but no section heading on this page.'
+        rows[old['key']] = {'input': old['input'], 'ordinal': 2, 'receipt': {'reading': corrected}}
+        self.assertEqual(figures.state(figures.recovery_inputs(wanted, rows), rows)['pending'], [])
+        paid = copy.deepcopy(rows)
+        wanted[0]['input']['bookContext'] = {'source': 'original_pdf_bookmarks', 'originalSha256': 'a'*64,
+            'bookmarks': [{'level': 1, 'title': 'Ridge', 'pdfPage': 5},
+                          {'level': 1, 'title': 'Quarry', 'pdfPage': 10}]}
+        candidates = figures.recovery_inputs(wanted, rows)
+        pending = figures.state(candidates, rows)['pending']
+        self.assertEqual(len(pending), 1)
+        enriched = pending[0]
+        self.assertEqual(enriched['input']['targetPdfPage'], 7)
+        self.assertEqual(enriched['input']['recovery']['previousReading'], corrected)
+        self.assertIn('bookContext', enriched['input'])
+        self.assertNotEqual(enriched['key'], old['key'])
+        self.assertEqual(rows, paid, 'Existing paid input/receipt must remain unchanged')
+        rows[enriched['key']] = {'input': enriched['input'], 'ordinal': 3, 'receipt': {'reading': corrected}}
+        self.assertEqual(figures.state(figures.recovery_inputs(wanted, rows), rows)['pending'], [])
+        self.assertEqual(figures.recovery_inputs(wanted, rows), candidates)
+
+    def test_book_context_is_request_evidence_and_never_automatic_owner_approval(self):
+        wanted, rows = wanted_and_rows()
+        wanted = copy.deepcopy(wanted)
+        old_request = figures.request(rows['inventory-8']['input'])
+        for candidate in wanted:
+            candidate['input']['bookContext'] = {'source': 'original_pdf_bookmarks', 'originalSha256': 'a'*64,
+                'bookmarks': [{'level': 1, 'title': 'Ridge', 'pdfPage': 5}]}
+        self.assertEqual(figures.state(figures.recovery_inputs(wanted, rows), rows)['pending'], [])
+        self.assertEqual(figures.request(rows['inventory-8']['input']), old_request)
+        self.assertIn('"bookContext"', figures.request(wanted[0]['input']))
+        ambiguous = reading(); ambiguous['figures'][0]['ownershipConfidence'] = .74
+        self.assertFalse(figures.assess(wanted[0]['input'], ambiguous)['targetComplete'])
+
+    def test_new_book_context_does_not_replace_an_inflight_paid_question(self):
+        wanted, rows = wanted_and_rows()
+        wanted = copy.deepcopy(wanted)
+        wanted[0]['input']['bookContext'] = {'source': 'original_pdf_bookmarks', 'originalSha256': 'a'*64,
+            'bookmarks': [{'level': 1, 'title': 'Ridge', 'pdfPage': 5}]}
+        rows['inventory-8']['receipt'] = None
+        before = copy.deepcopy(rows)
+        with patch.object(figures, 'inputs', return_value=wanted), \
+                patch.object(figures, 'readings', return_value=rows), patch.object(figures, 'fallback_scope') as scope:
+            self.assertEqual(figures.due(Mock(), {'id': 'version', 'source_id': 'source'}), [])
+        scope.assert_not_called()
+        self.assertEqual(rows, before)
+
     def test_a_rejected_neighbour_map_gets_its_own_bounded_recovery_after_target_succeeds(self):
         wanted, rows = wanted_and_rows()
         wanted = wanted[:1]

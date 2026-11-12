@@ -3,7 +3,7 @@ import copy
 import unittest
 from unittest.mock import Mock, patch
 
-from rockingest_engine import source_map_figures as figures, source_maps
+from rockingest_engine import guide_book_context, source_map_figures as figures, source_maps
 from rockingest_engine.db import add_unit, connect
 from test_engine import only_source, save_settings
 from test_source_map_adoption import SourceMapAdoptionTests
@@ -18,7 +18,9 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
 
     def test_rejected_unmarked_parking_map_is_recovered_and_published_by_ordinary_planning(self):
         save_settings(self, {'configuration': {}, 'revision': 1})
+        book_reader = self.patches.enter_context(patch.object(guide_book_context, 'context', return_value=None))
         with connect() as db:
+            db.execute("UPDATE versions SET media_type='application/pdf' WHERE id=%s", (self.version,))
             # Only the climbing page was calibrated. Its neighbouring parking
             # plan has no climbing markers and must not disappear from coverage.
             db.execute('DELETE FROM source_map_calibrations WHERE version_id=%s AND page_id<>%s',
@@ -52,6 +54,24 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             self.assertEqual(figures.publication(db, self.version)['unresolvedPages'], [1])
             self.assertIsNone(db.execute('SELECT 1 FROM source_map_calibrations WHERE page_id=%s',
                                         (self.pages[1],)).fetchone())
+            identifier = add_unit(db, self.version, 'map_calibration', repair['key'], repair['input'])
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            uncertain = copy.deepcopy(reading)
+            uncertain['pages'] = uncertain['pages'][:2]
+            uncertain['figures'][0]['ownershipEvidence'] = 'Parking recognized; untitled page needs section context.'
+            figures.commit(db, unit, {'reading': uncertain, 'provider': {'fixture': True}})
+            self.assertEqual(figures.due(db, version), [])
+            paid = db.execute('SELECT input,receipt FROM units WHERE id=%s', (identifier,)).fetchone()
+            context_evidence = {'source': 'original_pdf_bookmarks', 'originalSha256': version['original_blob'],
+                'bookmarks': [{'level': 1, 'title': 'Fixture sector', 'pdfPage': 1}]}
+            book_reader.return_value = context_evidence
+            with patch.object(figures, 'fallback_scope', return_value={'fixture': True}):
+                followup = figures.due(db, version)
+            self.assertEqual(len(followup), 1)
+            repair = followup[0]
+            self.assertEqual(repair['input']['bookContext'], context_evidence)
+            self.assertEqual(repair['input']['recovery']['previousReading'], uncertain)
+            self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s', (identifier,)).fetchone(), paid)
             identifier = add_unit(db, self.version, 'map_calibration', repair['key'], repair['input'])
             unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
             recovered = copy.deepcopy(reading)
