@@ -520,3 +520,8 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
   .source-row-details{padding:8px 12px 16px}
   .source-row-removal{justify-content:stretch}.source-row-removal .ant-btn{width:100%}
 }
+
+/* Sources: one workspace per section, behind tabs. */
+.sources-tabs .sources-tab-count{margin-left:4px}
+.sources-workspace .sources-tab-copy{display:block;margin:0 0 12px}
+.sources-workspace .source-section-count{display:block;margin:4px 0 8px}
