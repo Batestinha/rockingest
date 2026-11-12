@@ -1,0 +1,292 @@
+{
+  "schemaVersion": 1,
+  "intervalMinutes": 10080,
+  "automaticPublication": false,
+  "sources": [
+    {
+      "url": "https://rockclimbingportugal.com/gyms",
+      "name": "Gym directory · Portugal",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms?page=2",
+      "name": "Gym directory · Portugal · page 2",
+      "scope": "page"
+    },
+    {
+      "url": "https://www.dolinasclimbinghotel.com/",
+      "name": "Gym source · Dolinas Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/dolinas-climbing-center",
+      "name": "Gym source · Dolinas Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://www.upaclimbing.pt/",
+      "name": "Gym source · upa! Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/upa-climbing-center",
+      "name": "Gym source · upa! Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "http://www.climbup.pt/",
+      "name": "Gym source · Climb UP",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/climb-up",
+      "name": "Gym source · Climb UP",
+      "scope": "page"
+    },
+    {
+      "url": "https://www.98gravity.pt/",
+      "name": "Gym source · 9.8 Gravity Climbing Lisbon",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/98-gravity-climbing-lisbon",
+      "name": "Gym source · 9.8 Gravity Climbing Lisbon",
+      "scope": "page"
+    },
+    {
+      "url": "https://www.vertigoclimbing.pt/",
+      "name": "Gym source · Vertigo Climbing Wall",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/vertigo-climbing-wall",
+      "name": "Gym source · Vertigo Climbing Wall",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/vertigo-oriente-climbing-center",
+      "name": "Gym source · Vertigo Oriente - Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://www.cruxclimbing.pt/",
+      "name": "Gym source · Crux - Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/crux-climbing-center",
+      "name": "Gym source · Crux - Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://proaclimbingcenter.com/",
+      "name": "Gym source · Proa Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/proa-climbing-center",
+      "name": "Gym source · Proa Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "http://www.altissimo.pt/",
+      "name": "Gym source · Altissimo Lisboa",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/altissimo-lisboa",
+      "name": "Gym source · Altissimo Lisboa",
+      "scope": "page"
+    },
+    {
+      "url": "http://thenorthwall.pt/",
+      "name": "Gym source · The North Wall",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/the-north-wall",
+      "name": "Gym source · The North Wall",
+      "scope": "page"
+    },
+    {
+      "url": "https://esnporto.org/pt/partners/sao-rock-climbing",
+      "name": "Gym source · São Rock Climbing",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/sao-rock-climbing",
+      "name": "Gym source · São Rock Climbing",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/articles/zone-climb-quatro-anos-a-transformar-a-escalada-em-gaia",
+      "name": "Gym source · Zone Climb",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/zone-climb",
+      "name": "Gym source · Zone Climb",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/club-of-escalada-da-maia",
+      "name": "Gym source · CEM - Clube Escalada da Maia",
+      "scope": "page"
+    },
+    {
+      "url": "https://visitmadeira.com/pt/onde-ir/madeira/costa-este/machico/parque-desportivo-de-agua-de-pena/",
+      "name": "Gym source · Parque Desportivo Água de Pena",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/25",
+      "name": "Gym source · Parque Desportivo Água de Pena",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/associacao-desportiva-escaladores-braga",
+      "name": "Gym source · ADEB Braga",
+      "scope": "page"
+    },
+    {
+      "url": "http://blocobouldering.com/",
+      "name": "Gym source · Bloco Bouldering",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/bloco-bouldering",
+      "name": "Gym source · Bloco Bouldering",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/boulder-penha-garcia",
+      "name": "Gym source · Boulder Penha Garcia",
+      "scope": "page"
+    },
+    {
+      "url": "http://www.cebraga.eu/",
+      "name": "Gym source · CEB - Clube de Escalada de Braga",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/ceb-clube-de-escalada-de-braga",
+      "name": "Gym source · CEB - Clube de Escalada de Braga",
+      "scope": "page"
+    },
+    {
+      "url": "https://ericeiraboulder.com/",
+      "name": "Gym source · Ericeira Boulder",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/ericeira-boulder",
+      "name": "Gym source · Ericeira Boulder",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/escalava-indoor-rock-climbing-bouldering-gym",
+      "name": "Gym source · Escalava Indoor Rock Climbing Bouldering Gym",
+      "scope": "page"
+    },
+    {
+      "url": "https://escalava.com/about/",
+      "name": "Gym source · Escalava Indoor Rock Climbing Bouldering Gym",
+      "scope": "page"
+    },
+    {
+      "url": "http://www.madeiraclimbingcenter.com/",
+      "name": "Gym source · Madeira Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/madeira-climbing-center",
+      "name": "Gym source · Madeira Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/onesoul-climbing",
+      "name": "Gym source · OneSoul Climbing",
+      "scope": "page"
+    },
+    {
+      "url": "http://www.grupomontanhismovr.com/",
+      "name": "Gym source · Rocódromo de Vila Real",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/rocodromo-de-vila-real",
+      "name": "Gym source · Rocódromo de Vila Real",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/rocodromo-do-areeiro-casal-vistoso",
+      "name": "Gym source · Rocódromo do Areeiro - Casal Vistoso",
+      "scope": "page"
+    },
+    {
+      "url": "http://www.thewestclimbing.com/",
+      "name": "Gym source · The West Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/the-west-climbing-center",
+      "name": "Gym source · The West Climbing Center",
+      "scope": "page"
+    },
+    {
+      "url": "https://links.verticalescalada.pt/",
+      "name": "Gym source · Vertical Escalada",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/vertical-escalada",
+      "name": "Gym source · Vertical Escalada",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/vertical-wall-climbing-lisbon",
+      "name": "Gym source · Vertical Wall Climbing Lisbon",
+      "scope": "page"
+    },
+    {
+      "url": "https://escala25.com/",
+      "name": "Gym source · Escala25",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/escala25",
+      "name": "Gym source · Escala25",
+      "scope": "page"
+    },
+    {
+      "url": "https://inwallclimbing.pt/",
+      "name": "Gym source · IN WALL climbing center - Rocódromo Setúbal",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/in-wall-climbing-center-rocodromo-setubal",
+      "name": "Gym source · IN WALL climbing center - Rocódromo Setúbal",
+      "scope": "page"
+    },
+    {
+      "url": "https://montanha.org/",
+      "name": "Gym source · Núcleo de Montanha de Espinho",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/nucleo-de-montanha-de-espinho",
+      "name": "Gym source · Núcleo de Montanha de Espinho",
+      "scope": "page"
+    },
+    {
+      "url": "https://rockclimbingportugal.com/gyms/gym/rocodroomo-100-vertigens",
+      "name": "Gym source · Rocodroomo 100 Vertigens",
+      "scope": "page"
+    },
+    {
+      "url": "https://wellhub.com/pt-pt/search/partners/trama-climbing-cafe-culture/",
+      "name": "Gym source · Trama – Climbing, Café & Culture",
+      "scope": "page"
+    }
+  ]
+}
