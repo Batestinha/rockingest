@@ -42,7 +42,11 @@ CLAIM = obj({'id': STRING, 'subjectId': STRING, 'field': {'type': 'string', 'enu
              'featureId': {'type': ['string','null']},
              'uncertain': {'type': 'boolean'}, 'note': STRING,
              'alternatives': {'type': 'array', 'items': ALTERNATIVE}})
-CLAIM['properties']['field']['enum'] += ['location', 'discipline']
+# FIELDS gained discipline for roped sources (c6c7693). Claude Code rejects a
+# --json-schema whose enum repeats a value before making any call, so every
+# graph and patch request failed on the Anthropic subscription (11-11..11-12).
+CLAIM['properties']['field']['enum'] += [field for field in ('location', 'discipline')
+                                         if field not in CLAIM['properties']['field']['enum']]
 CLAIM['properties']['spatial'] = spatial.NULLABLE_RAW_SCHEMA
 CLAIM['properties']['existingObservationId'] = {'type': ['string', 'null']}
 FEATURE = obj({'id': STRING, 'anchorId': STRING,
