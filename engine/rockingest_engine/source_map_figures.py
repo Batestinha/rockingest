@@ -547,6 +547,48 @@ def due(db, version):
     return [{**chosen, 'input': {**chosen['input'], 'executionScope': scope}}] if scope else []
 
 
+def replan_unspent(db, unit, settings):
+    """Refresh unstarted questions when the original book supplies new evidence.
+
+    This runs only before a native provider attempt exists. Keep the old unit as
+    an immutable audit record and use the source's ordinary recovery priority.
+    """
+    context = unit['input']
+    upgrade = context.get('readerSha256') in (LEGACY_READER, PREVIOUS_READER)
+    if context.get('bookContext') and not upgrade:
+        return None
+    version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
+    book = None
+    if version and version['media_type'] == 'application/pdf' and version['original_blob']:
+        from . import guide_book_context
+        book = guide_book_context.context(version['original_blob'], [p['number'] for p in context['pages']])
+    if not upgrade and not book:
+        return None
+    # Exclude only this unspent question from planning, without changing stored
+    # evidence. Otherwise it hides its own replacement as already in flight.
+    existing = {key: row for key, row in readings(db, unit['version_id']).items()
+                if str(row['id']) != str(unit['id'])}
+    candidates = recovery_inputs(inputs(db, unit['version_id']), existing)
+    coverage = state(candidates, existing)
+    if context['targetPdfPage'] in coverage['complete']:
+        return {'replacement': None}
+    if book:
+        replacement = next((wanted for wanted in coverage['pending']
+                            if wanted['input'].get('bookContext')), None)
+    else:
+        replacement = next((wanted for wanted in coverage['pending']
+                            if wanted['input']['targetPdfPage'] == context['targetPdfPage']
+                            and wanted['input']['pages'] == context['pages']), None)
+    if replacement is None:
+        return None
+    scope = fallback_scope(db, version, replacement, settings)
+    if scope is None:
+        from .provider_admission import Waiting
+        raise Waiting('provider_routes_unavailable', 60)
+    return {'replacement': {**replacement, 'input': {**replacement['input'], 'executionScope': scope}},
+            'reason': 'unspent_book_context' if book else 'unspent_reader_upgrade'}
+
+
 def perform(unit, settings):
     from . import provider
     from .db import connect
@@ -557,24 +599,10 @@ def perform(unit, settings):
     with connect() as db:
         prior = db.execute('SELECT selection FROM agent_attempts WHERE id=%s',
                            (stable_id(unit['id'], 0, 'provider'),)).fetchone()
-        if prior is None and context.get('readerSha256') in (LEGACY_READER, PREVIOUS_READER):
-            # Waiting for account capacity is not a paid attempt. Move only
-            # unspent legacy work to the new question, leaving its original
-            # identity and scope immutable for audit. Recorded calls finish as-is.
-            version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
-            existing = readings(db, unit['version_id'])
-            candidates = recovery_inputs(inputs(db, unit['version_id']), existing)
-            if context['targetPdfPage'] in state(candidates, existing)['complete']:
-                return {'replacement': None}
-            replacement = next((wanted for wanted in candidates
-                if wanted['input']['targetPdfPage'] == context['targetPdfPage']
-                and wanted['input']['pages'] == context['pages']), None)
+        if prior is None:
+            replacement = replan_unspent(db, unit, settings)
             if replacement is not None:
-                scope = fallback_scope(db, version, replacement, settings)
-                if scope is None:
-                    from .provider_admission import Waiting
-                    raise Waiting('provider_routes_unavailable', 60)
-                return {'replacement': {**replacement, 'input': {**replacement['input'], 'executionScope': scope}}}
+                return replacement
         if prior:
             scope = prior['selection']['executionScope']
         else:
@@ -606,7 +634,7 @@ def commit(db, unit, result):
     if 'replacement' in result:
         replacement = result['replacement']
         identifier = add_unit(db, unit['version_id'], 'map_calibration', replacement['key'], replacement['input']) if replacement else None
-        receipt = {'state': 'superseded', 'reason': 'unspent_reader_upgrade' if replacement else 'coverage_already_complete',
+        receipt = {'state': 'superseded', 'reason': result.get('reason', 'unspent_reader_upgrade') if replacement else 'coverage_already_complete',
                    'replacementUnitId': str(identifier) if identifier else None}
         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
                    (Jsonb(receipt), unit['id']))
