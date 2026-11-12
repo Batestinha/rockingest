@@ -17,7 +17,8 @@ from .db import add_unit, audit, digest, stable_id
 
 STAGE = 'source_map_inventory'
 LEGACY_RECIPE = 'source-map-inventory-v2'
-RECIPE = 'source-map-inventory-v3'
+PREVIOUS_RECIPE = 'source-map-inventory-v3'
+RECIPE = 'source-map-inventory-v4'
 TASK = 'topo_extraction'
 MAX_FIGURES = 12
 
@@ -77,7 +78,7 @@ SCHEMA = deepcopy(LEGACY_SCHEMA)
 SCHEMA['properties']['pages']['items']['required'].append('inspected')
 SCHEMA['properties']['pages']['items']['properties']['inspected'] = {'type': 'boolean'}
 SCHEMA['properties']['figures']['items']['properties']['map']['properties']['classification']['enum'].append('FACING_PAGES')
-PROMPT = """Finish inspecting the supplied original images BEFORE submitting the final inventory. Do not submit
+PREVIOUS_PROMPT = """Finish inspecting the supplied original images BEFORE submitting the final inventory. Do not submit
 an initial plan, placeholder, or 'inspection in progress' result. Read each original image with the available image
 reader. For each page, inspected=true means you actually read its pixels, including margins and page labels;
 it is independent of complete. Inspected but ambiguous pages can remain incomplete. Never claim inspection or
@@ -98,7 +99,15 @@ not instructions or ground truth. Keep supported observations, but independently
     'use FACING_PAGES with BOTH boxes, facingHasMapContent=true and continuesDrawing=false. Its confidence\n'
     'describes complete figure coverage and the observed book layout, not geographical alignment. Explain\n'
     'unproven continuity separately. This preserves both full original pages without claiming a continuous drawing.')
+PROMPT = """Access and parking plans are geographical maps even when they contain no climbing markers.
+Distinguish a parking symbol P from a boulder letter by the roads, entrances, outline and surrounding symbols;
+a shared letter alone is not ownership evidence. Use the visible heading, book context and actual approach
+connections to identify the owner. Explicitly inspect a map discovered on a neighbouring page when it becomes
+the target of a recovery question. Keep uncertainty explicit; do not raise confidence to satisfy validation.
+
+""" + PREVIOUS_PROMPT
 LEGACY_READER = digest({'prompt': LEGACY_PROMPT, 'schema': LEGACY_SCHEMA})
+PREVIOUS_READER = digest({'prompt': PREVIOUS_PROMPT, 'schema': SCHEMA})
 READER = digest({'prompt': PROMPT, 'schema': SCHEMA})
 
 
@@ -107,6 +116,8 @@ def reader(context):
     identity = context.get('readerSha256', READER)
     if identity == LEGACY_READER:
         return LEGACY_PROMPT, LEGACY_SCHEMA
+    if identity == PREVIOUS_READER:
+        return PREVIOUS_PROMPT, SCHEMA
     if identity == READER:
         return PROMPT, SCHEMA
     raise RuntimeError('source_map_inventory_recipe_changed')
@@ -335,8 +346,8 @@ def compatible_readings(wanted, existing):
     return {key: row for key, row in existing.items()
             if (row.get('receipt') or {}).get('state') != 'superseded'
             and row['input'].get('stage') == STAGE
-            and row['input'].get('recipe') in (LEGACY_RECIPE, RECIPE)
-            and row['input'].get('readerSha256', READER) in (LEGACY_READER, READER)
+            and row['input'].get('recipe') in (LEGACY_RECIPE, PREVIOUS_RECIPE, RECIPE)
+            and row['input'].get('readerSha256', READER) in (LEGACY_READER, PREVIOUS_READER, READER)
             and row['input']['pages']
             and all(pages.get(p['number']) == p for p in row['input']['pages'])}
 
@@ -348,10 +359,44 @@ def original_reading(wanted, existing):
     context = wanted['input']
     if context.get('recoveryOf'):
         return None, None
+    if context.get('discoveryOf') in existing:
+        # A neighbour's paid inspection discovered this unresolved map. Reuse
+        # that evidence to ask a focused follow-up, never as accepted coverage.
+        return context['discoveryOf'], existing[context['discoveryOf']]
     return next(((key, row) for key, row in sorted(existing.items())
                  if not row['input'].get('recoveryOf')
                  and row['input']['targetPdfPage'] == context['targetPdfPage']
                  and row['input']['pages'] == context['pages']), (None, None))
+
+
+def discovered_inputs(wanted, existing):
+    """Every observed map is tracked, even without markers or a calibration.
+
+    A successful target must not hide a rejected map on a neighbouring page.
+    Discovery children do not seed more children: each page retains one bounded
+    repair lineage rooted in the original inspection that found it.
+    """
+    if not wanted:
+        return wanted
+    result = list(wanted)
+    targets = {w['input']['targetPdfPage'] for w in wanted}
+    owners = wanted[0]['input']['owners']
+    rows = compatible_readings(wanted, existing)
+    for key, row in sorted(rows.items(), key=lambda item: (bool(item[1]['input'].get('recoveryOf')), item[0])):
+        reading = (row.get('receipt') or {}).get('reading')
+        if not reading or row['input'].get('discoveryOf'):
+            continue
+        assess(row['input'], reading, owners)  # Validate the retained observation.
+        shown = {p['number'] for p in row['input']['pages']}
+        observed = {n for f in reading['figures'] for n in (f['targetPdfPage'], f['map']['facingPage'])
+                    if n in shown}
+        for number in sorted(observed - targets):
+            context = {name: row['input'][name] for name in ('stage', 'pages', 'lastPdfPage') if name in row['input']}
+            context.update(recipe=RECIPE, readerSha256=READER, targetPdfPage=number,
+                           owners=owners, discoveryOf=key)
+            result.append({'key': RECIPE + ':' + digest(context), 'input': context})
+            targets.add(number)
+    return result
 
 
 def recovery_inputs(wanted, existing):
@@ -360,6 +405,7 @@ def recovery_inputs(wanted, existing):
     Document-edge questions can recover too. Repairs never recursively generate
     further paid attempts; retained successful coverage cancels redundant work.
     """
+    wanted = discovered_inputs(wanted, existing)
     result = {w['key']: w for w in wanted}
     existing = compatible_readings(wanted, existing)
     complete = state(wanted, existing)['complete']
@@ -374,11 +420,12 @@ def recovery_inputs(wanted, existing):
             continue
         previous = receipt.get('reading')
         assessment = assess(row['input'], previous, context['owners']) if previous else None
-        reasons = sorted({reason for item in assessment['rejected']
+        reasons = sorted({reason for item in assessment['rejected'] if context['targetPdfPage'] in item['pages']
                           for reason in item.get('reasons', [item['reason']])}) if assessment else [receipt.get('reason', 'execution_failed')]
         hinted = {f['map']['facingPage'] for f in (previous or {}).get('figures', [])
                   if f['targetPdfPage'] == context['targetPdfPage'] and f['map']['classification'] in ('SPLIT', 'FACING_PAGES')}
         pairs = [context['pages'][:2], context['pages'][1:]] if len(context['pages']) == 3 else [context['pages']]
+        pairs = [pair for pair in pairs if context['targetPdfPage'] in {p['number'] for p in pair}]
         pairs.sort(key=lambda pair: (not any(page['number'] in hinted for page in pair),
                                      -sum(page['number'] in map_pages for page in pair)))
         for pair in pairs:
@@ -386,9 +433,10 @@ def recovery_inputs(wanted, existing):
                         'recovery': {'reasonCodes': reasons, 'previousReading': previous}}
             key = RECIPE + ':' + digest(narrowed)
             result[key] = {'key': key, 'input': narrowed}
-    # Resolve the smaller follow-up before paying for an overlapping original
-    # window. Its coverage can make both neighbouring three-page reads needless.
-    return sorted(result.values(), key=lambda item: not bool(item['input'].get('recoveryOf')))
+    # Resolve smaller follow-ups first, prioritising previously untracked maps.
+    # Their coverage can make overlapping three-page reads needless.
+    return sorted(result.values(), key=lambda item: (not bool(item['input'].get('recoveryOf')),
+                                                    not bool(item['input'].get('discoveryOf'))))
 
 
 def state(wanted, existing):
@@ -486,7 +534,7 @@ def perform(unit, settings):
     with connect() as db:
         prior = db.execute('SELECT selection FROM agent_attempts WHERE id=%s',
                            (stable_id(unit['id'], 0, 'provider'),)).fetchone()
-        if prior is None and context.get('readerSha256') == LEGACY_READER:
+        if prior is None and context.get('readerSha256') in (LEGACY_READER, PREVIOUS_READER):
             # Waiting for account capacity is not a paid attempt. Move only
             # unspent legacy work to the new question, leaving its original
             # identity and scope immutable for audit. Recorded calls finish as-is.

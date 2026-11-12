@@ -278,6 +278,46 @@ class InventoryPresentationTests(unittest.TestCase):
 
 
 class InventorySchedulingTests(unittest.TestCase):
+    def test_a_rejected_neighbour_map_gets_its_own_bounded_recovery_after_target_succeeds(self):
+        wanted, rows = wanted_and_rows()
+        wanted = wanted[:1]
+        other = copy.deepcopy(reading()['figures'][0])
+        other.update(targetPdfPage=7, ownershipConfidence=.84)
+        other['map'].update(classification='WHOLE', targetPrintedPage=159, facingPage=None,
+            facingPrintedPage=None, facingMapBox=None, continuesDrawing=False, gutterContact=False)
+        rows['inventory-8']['receipt']['reading']['figures'].append(other)
+        self.assertTrue(figures.assess(context(), rows['inventory-8']['receipt']['reading'])['targetComplete'])
+        candidates = figures.recovery_inputs(wanted, rows)
+        pending = figures.state(candidates, rows)['pending']
+        self.assertEqual(len(pending), 1)
+        repair = pending[0]
+        self.assertEqual(repair['input']['targetPdfPage'], 7)
+        self.assertEqual([p['number'] for p in repair['input']['pages']], [7, 8])
+        self.assertEqual(repair['input']['recovery']['reasonCodes'], ['owner_uncertain'])
+        self.assertEqual(figures.state(candidates, rows)['unresolvedPages'], [7])
+        rows[repair['key']] = {'input': repair['input'], 'receipt': {'state': 'failed', 'reading': None}}
+        self.assertEqual(figures.state(figures.recovery_inputs(wanted, rows), rows)['pending'], [])
+
+    def test_accepted_neighbour_maps_are_discovered_without_another_model_call(self):
+        wanted, rows = wanted_and_rows()
+        candidates = figures.recovery_inputs(wanted[:1], rows)
+        self.assertEqual({w['input']['targetPdfPage'] for w in candidates}, {8, 9})
+        self.assertEqual(figures.state(candidates, rows)['pending'], [])
+
+    def test_discovery_does_not_reuse_a_map_claim_from_changed_pixels(self):
+        wanted, rows = wanted_and_rows()
+        rows = copy.deepcopy(rows)
+        wanted[0]['input']['pages'][0]['image_blob'] = 'changed'
+        candidates = figures.recovery_inputs(wanted[:1], rows)
+        self.assertEqual({w['input']['targetPdfPage'] for w in candidates}, {8})
+
+    def test_previous_reader_stays_pinned_and_its_accepted_evidence_is_reused(self):
+        wanted, rows = wanted_and_rows()
+        rows['inventory-8']['input'] = {**rows['inventory-8']['input'],
+            'recipe': figures.PREVIOUS_RECIPE, 'readerSha256': figures.PREVIOUS_READER}
+        self.assertEqual(figures.reader(rows['inventory-8']['input'])[0], figures.PREVIOUS_PROMPT)
+        self.assertEqual(figures.state(figures.recovery_inputs(wanted, rows), rows)['pending'], [])
+
     def test_closed_map_near_a_margin_does_not_require_another_native_call(self):
         ctx = context(); ctx['pages'] = ctx['pages'][1:]
         value = reading(); value['pages'] = value['pages'][1:]
@@ -443,6 +483,18 @@ class InventorySchedulingTests(unittest.TestCase):
         update = next(c for c in db.execute.call_args_list if 'UPDATE units' in c.args[0])
         self.assertEqual(update.args[1][0].obj['state'], 'failed')
         self.assertTrue(update.args[1][0].obj['reviewRequired'])
+
+    def test_a_recorded_previous_attempt_keeps_its_paid_prompt_and_scope(self):
+        ctx = {**context(), 'recipe': figures.PREVIOUS_RECIPE, 'readerSha256': figures.PREVIOUS_READER}
+        scope = {'recorded': True}
+        db = MagicMock(); db.__enter__.return_value = db
+        db.execute.return_value.fetchone.return_value = {'selection': {'executionScope': scope}}
+        with patch('rockingest_engine.db.connect', return_value=db), \
+             patch('rockingest_engine.provider.invoke', return_value={'output': reading(), 'provider': {}}) as invoke:
+            result = figures.perform({'id': 'paid', 'attempt': 2, 'input': ctx}, {'revision': 1})
+        self.assertTrue(invoke.call_args.args[1].startswith(figures.PREVIOUS_PROMPT))
+        self.assertEqual(invoke.call_args.kwargs['execution_scope'], scope)
+        self.assertTrue(result['assessment']['targetComplete'])
 
     def test_admission_waits_and_transient_commit_failures_keep_automatic_retry(self):
         db = Mock(); unit = {'id': 'u', 'version_id': 'v', 'input': {'stage': figures.STAGE}}
