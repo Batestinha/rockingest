@@ -22,7 +22,9 @@ def issue_kind(code):
         return 'external'
     if execution_wait(code):
         return 'wait'
-    return 'external' if any(x in code for x in ('provider', 'auth', 'rate_limited', 'http_', 'inference_')) else 'defect'
+    # A website refusing or failing (bot challenge, untrusted certificate, HTTP error) is outside Rockingest.
+    from .capture import website_answer
+    return 'external' if website_answer(code) or any(x in code for x in ('provider', 'auth', 'rate_limited', 'http_', 'inference_')) else 'defect'
 
 def iso(value):
     return value.isoformat() if value is not None else None

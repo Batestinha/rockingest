@@ -92,7 +92,9 @@ class InventoryTests(unittest.TestCase):
         content=web_inventory.inventory(b'<h1>Welcome</h1><p>Access</p>','https://example.org/',original_sha='a'*64)
         self.assertTrue(web_documents.validate_plan({'groups':[{'role':'welcome','path':[],'blocks':['1']}]},content))
         self.assertTrue(web_documents.validate_plan({'groups':[{'role':'welcome','path':[],'blocks':['1','1','2']}]},content))
-        self.assertTrue(web_documents.validate_plan({'groups':[{'role':'climbing','path':[],'blocks':['1','2']}]},content))
+        # Whether a root page opens with an introduction is the independent check's judgement, not a fixed rule
+        # (it contradicted the check for 52 rounds, 2026-11-12).
+        self.assertEqual(web_documents.validate_plan({'groups':[{'role':'climbing','path':[],'blocks':['1','2']}]},content),[])
         self.assertEqual(web_documents.validate_plan({'groups':[{'role':'welcome','path':[],'blocks':['1','2']}]},content),[])
 
     def test_state_provenance_and_language_alternatives(self):

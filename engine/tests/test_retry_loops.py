@@ -6,7 +6,9 @@ from unittest import mock
 
 import httpx
 
-from rockingest_engine import capture, linked_maps
+import json
+
+from rockingest_engine import capture, linked_maps, views, web_documents, web_visual_context
 
 
 class Client:
@@ -53,6 +55,104 @@ class RetryLoopTests(unittest.TestCase):
                 self.assertEqual(linked_maps.perform({'version_id': 'v'}, {}), {'maps': [], 'spots': []})
         finally:
             os.unlink(handle.name)
+
+    def _answer(self, status, headers=None):
+        client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(status, headers=headers or {}, text='no')),
+                              follow_redirects=False)
+        with self.assertRaises(capture.CaptureError) as raised:
+            capture.fetch('https://example.org/', client=client, validate=lambda url: url)
+        return raised.exception.code, raised.exception.retry_after
+
+    def test_a_website_refusal_waits_a_day_and_a_bot_challenge_is_named(self):
+        # lisboa.pt answered every capture with a Cloudflare challenge, retried every five minutes (85 attempts).
+        self.assertEqual(self._answer(403, {'cf-mitigated': 'challenge'}), ('website_bot_challenge', 86400))
+        self.assertEqual(self._answer(403), ('website_http_403', 86400))
+        self.assertEqual(self._answer(404), ('website_http_404', 86400))
+        self.assertEqual(self._answer(503), ('website_http_503', 300))
+        for code in ('website_bot_challenge', 'website_tls_untrusted', 'website_http_403'):
+            self.assertTrue(capture.website_answer(code))
+            self.assertEqual(views.issue_kind(code), 'external')
+        # A Rockingest check that happens to start with "website" stays a defect.
+        self.assertFalse(capture.website_answer('website_inventory_image_coverage'))
+        self.assertEqual(views.issue_kind('website_inventory_image_coverage'), 'defect')
+
+    def test_an_inline_image_is_read_from_the_page(self):
+        gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='
+        image = capture.inline_image(gif)
+        self.assertEqual((image['media'], image['data'][:6]), ('image/gif', b'GIF89a'))
+        self.assertEqual(capture.inline_image('data:image/svg+xml,%3Csvg%2F%3E')['data'], b'<svg/>')
+        self.assertIsNone(capture.inline_image('data:text/html,<p>x</p>'))
+        self.assertIsNone(capture.inline_image('data:image/png;base64,'))
+        self.assertIsNone(capture.inline_image('https://example.org/a.png'))
+
+    def test_an_image_src_binds_to_the_asset_it_was_captured_as(self):
+        # The inventory sorts an image's query in its html but keys the asset as the page wrote it (Trama, Escalava).
+        asset = 'https://i0.wp.com/escalava.com/a.jpg?w=800&ssl=1'
+        markup = '<article><img src="https://i0.wp.com/escalava.com/a.jpg?ssl=1&amp;w=800"/></article>'
+        bound = web_documents.bind_asset_sources(markup, [asset])
+        self.assertIn('src="https://i0.wp.com/escalava.com/a.jpg?w=800&amp;ssl=1"', bound)
+        self.assertEqual(web_documents.bind_asset_sources(markup, []), markup)
+        exact = '<article><img src="https://example.org/b.jpg"/></article>'
+        self.assertEqual(web_documents.bind_asset_sources(exact, ['https://example.org/b.jpg']), exact)
+
+    def test_a_settled_asset_without_an_image_is_not_missing(self):
+        # Escala25: a video in an <img> settled as non_html_download; planning raised guidebook_asset_missing hourly.
+        class Db:
+            def execute(self, sql, args=()):
+                return Result([{'url': 'https://e.org/v.mp4', 'image_blob': None, 'receipt': {'skipped': 'non_html_download'}}])
+            def commit(self): pass
+
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchall(self): return self.rows
+
+        content = {'blocks': [{'key': '1', 'assets': ['https://e.org/v.mp4']}]}
+        with mock.patch.object(web_visual_context, 'sheets', return_value=[]):
+            self.assertEqual(web_visual_context.build(Db(), 'v', content)['images'], [])
+
+    def test_plan_rounds_stop_and_the_plan_settles(self):
+        added = []
+        with mock.patch.object(web_documents, 'add_unit', side_effect=lambda *args: added.append(args)):
+            for round_ in (web_documents.MAX_PLAN_ROUNDS - 2, web_documents.MAX_PLAN_ROUNDS - 1):
+                web_documents.commit_plan(None, {'id': 'u', 'kind': 'verify_web_plan', 'version_id': 'v',
+                                                 'input': {'captureId': 'c', 'round': round_, 'planBlob': 'p'}},
+                                          {'assessment': {'accepted': False, 'issues': ['Not welcome.']}, 'planBlob': 'p'})
+        self.assertEqual(len(added), 1, 'only the round before the limit queues a repair')
+        content = {'url': 'https://example.org/', 'blocks': [{'key': '1'}, {'key': '2'}]}
+        plans = {'inventory': content, 'bad': {'groups': [{'role': 'other', 'path': [], 'blocks': ['1']}]},
+                 'good': {'groups': [{'role': 'general', 'path': [], 'blocks': ['1', '2']}]}}
+        history = [{'kind': 'plan_web', 'input': {'captureId': 'c', 'round': 0}, 'receipt': {'planBlob': 'good'}},
+                   *[{'kind': 'plan_web', 'input': {'captureId': 'c', 'round': n, 'planBlob': 'good'}, 'receipt': {'planBlob': 'bad', 'issues': ['x']}}
+                     for n in range(1, web_documents.MAX_PLAN_ROUNDS)]]
+        audits = []
+
+        class Db:
+            def __init__(self, units): self.units = units
+            def execute(self, sql, args=()):
+                return Result(self.units if 'FROM units' in sql else [])
+
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchall(self): return self.rows
+            def fetchone(self): return self.rows[0] if self.rows else None
+
+        put = {}
+        with mock.patch('rockingest_engine.blobs.read', side_effect=lambda key: json.dumps(plans.get(key) or put[key]).encode()), \
+             mock.patch('rockingest_engine.blobs.put', side_effect=lambda data: put.setdefault('neutral', json.loads(data)) and 'neutral'), \
+             mock.patch.object(web_documents, 'audit', side_effect=lambda *args: audits.append(args)):
+            settled = web_documents.settled_plan(Db(history), 'v', {'id': 'c', 'inventory_blob': 'inventory'})
+            self.assertEqual(settled['input']['planBlob'], 'good', 'the newest structurally valid plan settles')
+            self.assertEqual((audits[-1][2], audits[-1][4]['fallback'], audits[-1][4]['openIssues']), ('guidebook.plan_settled', False, ['x']))
+            only_bad = [{**unit, 'input': {**unit['input'], 'planBlob': 'bad'}, 'receipt': {'planBlob': 'bad', 'issues': ['x']}} for unit in history]
+            neutral = web_documents.settled_plan(Db(only_bad), 'v', {'id': 'c', 'inventory_blob': 'inventory'})
+            self.assertEqual(neutral['input']['planBlob'], 'neutral')
+            self.assertEqual(put['neutral'], {'groups': [{'role': 'other', 'path': [], 'blocks': ['1', '2']}]})
+            self.assertTrue(audits[-1][4]['fallback'])
+            # Rounds still to go, or a round still running, do not settle.
+            self.assertIsNone(web_documents.settled_plan(Db(history[:2]), 'v', {'id': 'c', 'inventory_blob': 'inventory'}))
+            running = [*history[:-1], {**history[-1], 'receipt': None}]
+            self.assertIsNone(web_documents.settled_plan(Db(running), 'v', {'id': 'c', 'inventory_blob': 'inventory'}))
+
 
 if __name__ == '__main__':
     unittest.main()

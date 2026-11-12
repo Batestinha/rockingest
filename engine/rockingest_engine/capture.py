@@ -1,6 +1,8 @@
 """Bounded capture. A discovered PDF is metadata until an explicit choice exists."""
 from __future__ import annotations
 
+import base64
+import binascii
 import io
 import ipaddress
 import re
@@ -12,7 +14,7 @@ import zipfile
 import mimetypes
 from xml.etree import ElementTree
 from contextlib import closing
-from urllib.parse import urljoin, urlsplit, urlunsplit, unquote
+from urllib.parse import urljoin, urlsplit, urlunsplit, unquote, unquote_to_bytes
 
 import httpx
 from bs4 import BeautifulSoup
@@ -22,6 +24,17 @@ import pypdfium2 as pdfium
 from . import blobs, locations
 
 MAX_HTML = 12 * 1024 * 1024
+# A site that refuses the page or no longer has it answers the same way every time (lisboa.pt behind a Cloudflare
+# bot challenge, 85 attempts five minutes apart, 2026-11-12). It is an external blocker, asked again once a day.
+# A challenge is never solved or worked around.
+REFUSED_STATUSES = frozenset((401, 403, 404, 410, 451))
+EXTERNAL_RETRY_SECONDS = 86400
+WEBSITE_ANSWERS = frozenset(('website_bot_challenge', 'website_tls_untrusted', 'website_rate_limited'))
+
+
+def website_answer(code):
+    """A failure the website itself gave (refusal, challenge, certificate, HTTP status), not a Rockingest defect."""
+    return code in WEBSITE_ANSWERS or code.startswith('website_http_')
 MAX_IMAGE = 32 * 1024 * 1024
 MAX_DOWNLOAD = 128 * 1024 * 1024
 
@@ -39,6 +52,23 @@ def normalized_url(url):
     if parsed.port and parsed.port not in (80, 443):
         raise CaptureError('source_port_not_allowed', 3600)
     return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or '/', parsed.query, ''))
+
+
+def inline_image(url):
+    """The image a data: URL carries in the page itself (a spacer GIF on a gym site was retried hourly as an invalid
+    address, 2026-11-12). None when it holds no decodable image."""
+    header, separator, payload = url.partition(',')
+    if not separator or not header.lower().startswith('data:'):
+        return None
+    parameters = [part.strip().lower() for part in header[5:].split(';')]
+    media = parameters[0] or 'text/plain'
+    if not media.startswith('image/'):
+        return None
+    try:
+        data = base64.b64decode(unquote(payload), validate=False) if 'base64' in parameters[1:] else unquote_to_bytes(payload)
+    except (binascii.Error, ValueError):
+        return None
+    return {'data': data, 'media': media, 'url': url} if data and len(data) <= MAX_IMAGE else None
 
 
 def public_url(url):
@@ -99,7 +129,7 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
                 # A site serving an incomplete or untrusted certificate chain (Jamor, IPDJ, 2026-11-12) is not fixed
                 # by retrying hourly, and verification is never turned off: the capture waits a day and says why.
                 if 'CERTIFICATE_VERIFY_FAILED' in str(error):
-                    raise CaptureError('website_tls_untrusted', 86400) from error
+                    raise CaptureError('website_tls_untrusted', EXTERNAL_RETRY_SECONDS) from error
                 raise
             with _entered(stream, response):
                 if response.status_code in (301, 302, 303, 307, 308):
@@ -112,7 +142,10 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
                     retry = response.headers.get('retry-after', '60')
                     raise CaptureError('website_rate_limited', min(86400, max(1, int(retry) if retry.isdigit() else 60)))
                 if not response.is_success:
-                    raise CaptureError(f'website_http_{response.status_code}', 300)
+                    if response.headers.get('cf-mitigated', '').strip().lower() == 'challenge':
+                        raise CaptureError('website_bot_challenge', EXTERNAL_RETRY_SECONDS)
+                    raise CaptureError(f'website_http_{response.status_code}',
+                                       EXTERNAL_RETRY_SECONDS if response.status_code in REFUSED_STATUSES else 300)
                 media = response.headers.get('content-type', '').split(';')[0].strip().lower()
                 disposition = response.headers.get('content-disposition', '').lower()
                 is_pdf = media == 'application/pdf' or '.pdf' in disposition

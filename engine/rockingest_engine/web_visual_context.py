@@ -55,6 +55,10 @@ def build(db, version_id, content):
             if asset and (asset['receipt'] or {}).get('pdf'):
                 choices.append({'block': block['key'], 'url': url})
                 continue
+            # An asset that settled without an image (a vector icon, a video in an <img>) has nothing to show the
+            # planner: it was retried hourly as missing (Escala25, 2026-11-12).
+            if asset and (asset['receipt'] or {}).get('skipped') and not asset['image_blob']:
+                continue
             if not asset or not asset['image_blob']:
                 raise ValueError('guidebook_asset_missing')
             sha = asset['image_blob']

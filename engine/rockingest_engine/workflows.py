@@ -342,7 +342,15 @@ def perform(unit, source, version):
             with Image.open(blobs.path(data['reuseBlob'])) as image: media=Image.MIME[image.format]
             result={'blob':data['reuseBlob'],'media':media}
         else:
-            result = {'blob': data['blob'], 'media': data['media']} if data.get('blob') else capture.fetch(data['url'], image_only=True)
+            if data.get('blob'):
+                result = {'blob': data['blob'], 'media': data['media']}
+            elif (data.get('url') or '').lower().startswith('data:'):
+                # The image is in the page itself; one that decodes to no image settles instead of being fetched.
+                result = capture.inline_image(data['url'])
+                if result is None:
+                    return {'skipped': 'invalid_inline_image', 'url': data['url']}
+            else:
+                result = capture.fetch(data['url'], image_only=True)
         if 'data' in result:
             result['blob'] = blobs.put(result.pop('data'))
         if 'blob' not in result:
@@ -831,13 +839,18 @@ def attempt_unit(unit_id, attempt):
             logging.getLogger(__name__).warning('Unit %s (%s) attempt %s failed: %s',
                                                 unit_id, unit['kind'], attempt, type(error).__name__)
         backoff = min(3600, 30 * 2 ** min(attempt, 7))
-        delay = max(1, min(3600, int(getattr(error, 'retry_after', backoff))))
+        # A website's own refusal (bot challenge, untrusted certificate, page gone) is asked again after a day;
+        # every other hint stays within the hour.
+        from .capture import EXTERNAL_RETRY_SECONDS, website_answer
+        ceiling = EXTERNAL_RETRY_SECONDS if website_answer(code) else 3600
+        delay = max(1, min(ceiling, int(getattr(error, 'retry_after', backoff))))
         # A short retry hint (an unparsable answer is tried again at once) is for one more try. The same failure
         # again is not chance: it waits like any repeated failure. One access reading made 3,056 Grok calls,
         # one every ~36 s, on 2026-11-09.
         # Waits for a provider slot or host capacity repeat their code by design and stay short.
         from .recovery import TECHNICAL_ERRORS
-        if code in TECHNICAL_ERRORS and unit.get('error_code') == code:
+        # A website answering with the same failure again (a server error every five minutes) backs off the same way.
+        if (code in TECHNICAL_ERRORS or website_answer(code)) and unit.get('error_code') == code:
             delay = max(delay, backoff)
         from .recovery import execution_wait as _waiting
         if _waiting(code):
