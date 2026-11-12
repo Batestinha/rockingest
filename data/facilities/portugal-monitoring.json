@@ -317,6 +317,16 @@
       "url": "https://jamorparatodos.ipdj.gov.pt/experience/details.php?id=24",
       "name": "Public climbing · Jamor (IPDJ) · use and admission",
       "scope": "page"
+    },
+    {
+      "url": "https://www.timeout.pt/lisboa/pt/coisas-para-fazer/parque-activo-do-vale-do-silencio",
+      "name": "Municipal climbing · Vale do Silêncio · Time Out public-use corroboration",
+      "scope": "page"
+    },
+    {
+      "url": "https://pumpkin.pt/familia/viagens-criancas/sitios-a-visitar-familias/escalada/",
+      "name": "Municipal climbing · Areeiro rocódromo · Pumpkin public-access corroboration",
+      "scope": "page"
     }
   ]
 }
