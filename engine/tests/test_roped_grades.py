@@ -1,6 +1,6 @@
 import unittest
 
-from rockingest_engine.roped_grades import aid_only, free_and_aid, french, printed_values
+from rockingest_engine.roped_grades import aid_only, free_and_aid, french, printed_values, roman
 
 
 class RopedGradeNotation(unittest.TestCase):
@@ -32,6 +32,12 @@ class RopedGradeNotation(unittest.TestCase):
             self.assertTrue(aid_only(printed), printed)
         for printed in ('6b/A1', 'A6', 'a1', 'A1 (1 pas)', {'value': 'A1'}):
             self.assertFalse(aid_only(printed), printed)
+
+    def test_roman_numerals_below_six(self):
+        for printed in ('V+', 'IV', 'III+', 'IVº', 'IV+/V', ' V '):
+            self.assertTrue(roman(printed), printed)
+        for printed in ('VI', 'VI+', '6a', 'V+, IV', 'A1', 'v+', None):
+            self.assertFalse(roman(printed), printed)
 
     def test_a_free_grade_with_an_aid_grade_states_both(self):
         for printed, expected in (('6b/A1', ('6b', 'A1')), ('A0/7a', ('7a', 'A0')), ('6c (A0)', ('6c', 'A0')),

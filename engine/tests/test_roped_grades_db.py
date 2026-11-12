@@ -100,6 +100,27 @@ class RopedGradesDatabaseTests(unittest.TestCase):
             self.assertEqual(roped_grades.apply(db, version), [])
             self.assertEqual([f['value'] for f in self.facts(db, routes['Mixed'], 'grade')], ['6b'])
 
+    def test_roman_numerals_take_the_scale_their_reviewer_stated(self):
+        # Cabo da Roca, 2026-11-12: the reviewer stated its Roman numerals are French grades below 6.
+        from rockingest_engine.db import audit
+        version, routes, problem, grades = self.crag()
+        with connect() as db:
+            roped_grades.apply(db, version)
+            self.assertEqual(self.facts(db, routes['Roman'], 'grade_system'), [])
+            audit(db, None, roped_grades.CONVENTION, version['source_id'], {'romanNumerals': 'UIAA'})
+            roped_grades.apply(db, version)
+            self.assertEqual(self.facts(db, routes['Roman'], 'grade_system'), [])
+            audit(db, None, roped_grades.CONVENTION, version['source_id'], {'romanNumerals': 'FRENCH', 'statedBy': 'reviewer'})
+            roped_grades.apply(db, version)
+            roman = self.facts(db, routes['Roman'], 'grade_system')
+            self.assertEqual([f['value'] for f in roman], ['FRENCH'])
+            self.assertIn('«IV+»', roman[0]['verification_note'])
+            self.assertIn('reviewer stated', roman[0]['verification_note'])
+            # An already stated scale and a boulder problem are never touched.
+            self.assertEqual([f['value'] for f in self.facts(db, routes['Stated'], 'grade_system')], ['UIAA'])
+            self.assertEqual(self.facts(db, problem, 'grade_system'), [])
+            self.assertEqual(roped_grades.apply(db, version), [])
+
     def test_statements_superseded_for_their_own_recipe_come_back(self):
         # Release 1 (2026-11-12) gave derived statements a recipe of their own; a finished reading superseded them.
         version, routes, problem, grades = self.crag()
