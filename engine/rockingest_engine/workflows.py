@@ -1167,6 +1167,8 @@ def maintain_once():
             catalogue_upkeep(db)
             from .source_topos import maintain as scan_source_topos
             _maintenance_step(db, 'scan_source_topos', scan_source_topos)
+            from .web_topos import maintain as queue_web_topos
+            _maintenance_step(db, 'queue_web_topos', queue_web_topos)
             from .source_maps import maintain as plan_source_maps
             _maintenance_step(db, 'plan_source_maps', plan_source_maps)
             from .parser_repair import maintain as maintain_parser_repairs
