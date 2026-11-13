@@ -8,6 +8,8 @@ def batches(db, version_id, feedbacks):
     The deterministic feedback identifier proves its decision-request origin;
     timestamps and matching prose alone do not. Standalone feedback stays separate.
     Existing bindings and running calls are handled by the scheduler unchanged.
+    Publications are authoritative; otherwise a derived fact's immutable native
+    producer identifies its reading. Page overlap is only a legacy fallback.
     """
     if not feedbacks:
         return []
@@ -24,8 +26,12 @@ def batches(db, version_id, feedbacks):
     for feedback in feedbacks:
         affected = db.execute('''SELECT DISTINCT i.* FROM interpretation_units i JOIN facts f ON f.version_id=i.version_id
             LEFT JOIN interpretation_publications p ON p.fact_id=f.id
+            LEFT JOIN units producer ON producer.id=f.unit_id AND producer.version_id=f.version_id
+            LEFT JOIN interpretation_units origin ON origin.version_id=f.version_id
+                AND origin.id::text=producer.input->>'interpretationId'
             WHERE i.version_id=%s AND f.id=ANY(%s::uuid[])
-              AND (p.interpretation_id=i.id OR p.fact_id IS NULL AND i.page_ids ? f.page_id::text)
+              AND (p.interpretation_id=i.id OR p.fact_id IS NULL AND
+                (origin.id=i.id OR origin.id IS NULL AND i.page_ids ? f.page_id::text))
             ORDER BY i.id''', (version_id, feedback['targets'])).fetchall()
         if not affected:
             continue
