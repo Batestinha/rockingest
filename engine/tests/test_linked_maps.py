@@ -1,4 +1,8 @@
 import unittest
+import json
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 from rockingest_engine import linked_maps as maps
 
@@ -41,6 +45,118 @@ class FindingMaps(unittest.TestCase):
         self.assertEqual(maps.map_ids_behind('https://guide.example/maps', get=broken), set())
 
 
+class CapturedWebMaps(unittest.TestCase):
+    MAP_ID = 'abcdefghijklmnopqrstuvwx'
+    URL = 'https://www.google.com/maps/d/edit?mid=' + MAP_ID + '&usp=sharing'
+
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def fetchall(self):
+            return self.rows
+
+        def fetchone(self):
+            return self.rows[0] if self.rows else None
+
+    class Database:
+        def __init__(self, captures=None, text='Open the guide map'):
+            self.captures = captures if captures is not None else [{'inventory_blob': 'inventory', 'blob': 'html'}]
+            self.text = text
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params):
+            if 'FROM captured_documents' in sql:
+                return CapturedWebMaps.Result(self.captures)
+            if 'SELECT original_blob' in sql:
+                return CapturedWebMaps.Result([{'original_blob': 'captured-website'}])
+            if 'SELECT number,text' in sql:
+                return CapturedWebMaps.Result([{'number': 1, 'text': self.text}])
+            raise AssertionError('Unexpected database access: ' + sql)
+
+    def fixture(self, directory, *, assembled=False):
+        inventory = {'url': 'https://guide.example/sector'}
+        if assembled:
+            inventory['assembledHtmlSha256'] = 'assembled'
+        files = {'captured-website': b'PK retained website archive, not a PDF',
+                 'inventory': json.dumps(inventory).encode(),
+                 'html': ('<a href="' + self.URL.replace('&', '&amp;') + '">Map</a>').encode()}
+        if assembled:
+            files['assembled'] = files['html']
+            files['html'] = b'<a href="https://guide.example/old">Old navigation</a>'
+        paths = {}
+        for key, data in files.items():
+            paths[key] = Path(directory) / key
+            paths[key].write_bytes(data)
+        return paths
+
+    def test_website_href_is_read_even_when_displayed_text_contains_no_url(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.fixture(directory)
+            with patch('rockingest_engine.db.connect', return_value=self.Database()), \
+                    patch('rockingest_engine.blobs.path', side_effect=paths.__getitem__), \
+                    patch('rockingest_engine.blobs.read', side_effect=lambda key: paths[key].read_bytes()), \
+                    patch.object(maps, 'document_links', side_effect=AssertionError('web archive is not PDF')), \
+                    patch.object(maps, '_get', return_value=KML) as get:
+                result = maps.perform({'version_id': 'source-version'}, {})
+        get.assert_called_once_with('https://www.google.com/maps/d/kml?mid=' + self.MAP_ID + '&forcekml=1')
+        self.assertEqual(result['maps'][0]['id'], self.MAP_ID)
+        self.assertEqual(result['maps'][0]['markers'][0]['point'], [-8.25, 40.85])
+        self.assertEqual(result['spots'], [])
+
+    def test_retained_assembled_html_is_used_instead_of_the_older_raw_response(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.fixture(directory, assembled=True)
+            with patch('rockingest_engine.blobs.path', side_effect=paths.__getitem__), \
+                    patch('rockingest_engine.blobs.read', side_effect=lambda key: paths[key].read_bytes()):
+                self.assertEqual(maps.captured_map_ids(self.Database(), 'v'), {self.MAP_ID})
+
+    def test_only_direct_google_map_targets_contribute_ids(self):
+        urls = [self.URL, self.URL.replace('www.google.com', 'google.com.attacker.invalid'),
+                self.URL.replace('/maps/d/', '/search/'), self.URL.replace('https:', 'javascript:'),
+                self.URL.replace('www.google.com', 'user:password@www.google.com')]
+        for selected, expected in ((urls, {self.MAP_ID}), (urls[1:], set())):
+            reader = maps.CapturedMapLinks('https://guide.example/')
+            reader.feed(''.join('<a href="' + url + '">map</a>' for url in selected))
+            self.assertEqual(reader.identifiers, expected)
+
+    def test_relative_links_honor_the_captured_base_and_script_text_is_not_a_link(self):
+        reader = maps.CapturedMapLinks('https://guide.example/')
+        reader.feed('<script>const example=\'<a href="' + self.URL + '">\';</script>')
+        self.assertEqual(reader.identifiers, set())
+        reader.feed('<base href="https://www.google.com/"><a href="/maps/d/edit?mid=' + self.MAP_ID + '">Map</a>')
+        self.assertEqual(reader.identifiers, {self.MAP_ID})
+
+    def test_an_oversized_capture_inventory_fails_before_reading_source_bytes(self):
+        with self.assertRaisesRegex(ValueError, 'captured_map_page_limit'), \
+                patch('rockingest_engine.blobs.read', side_effect=AssertionError('must not read')):
+            maps.captured_map_ids(self.Database([{}] * (maps.MOST_CAPTURED_PAGES + 1)), 'v')
+
+    def test_total_read_budget_stops_before_opening_the_next_blob(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.fixture(directory)
+            with patch('rockingest_engine.blobs.path', side_effect=paths.__getitem__), \
+                    patch('rockingest_engine.blobs.read', side_effect=lambda key: paths[key].read_bytes()) as read, \
+                    patch.object(maps, 'MOST_CAPTURED_BYTES', paths['inventory'].stat().st_size):
+                with self.assertRaisesRegex(ValueError, 'captured_map_byte_limit'):
+                    maps.captured_map_ids(self.Database(), 'v')
+                self.assertEqual(read.call_args_list, [unittest.mock.call('inventory')])
+
+    def test_distinct_map_count_is_bounded_even_when_the_links_are_short(self):
+        reader = maps.CapturedMapLinks('https://guide.example/')
+        with patch.object(maps, 'MOST_CAPTURED_MAP_LINKS', 1), self.assertRaisesRegex(ValueError, 'captured_map_link_limit'):
+            reader.feed('<a href="' + self.URL + '">one</a><a href="' + self.URL.replace(self.MAP_ID, 'zyxwvutsrqponmlkjihgfedcba') + '">two</a>')
+
+    def test_a_malformed_oversized_target_is_not_followed(self):
+        with self.assertRaisesRegex(ValueError, 'captured_map_link_invalid'):
+            maps.CapturedMapLinks('https://guide.example/').feed('<a href="' + self.URL + 'x' * 4096 + '">map</a>')
+
+
 def rock(key, kind='boulder', parent='s', parent_kind='sector'):
     return {'key': key, 'kind': kind, 'parent_key': parent, 'parent_kind': parent_kind}
 
@@ -50,6 +166,25 @@ NAMES = {'fineclimb': {'problem': {'p1': rock('p1', 'problem', 'b1', 'boulder')}
 
 
 class MatchingMarkers(unittest.TestCase):
+    def test_cliffs_and_low_cliffs_can_be_identified_directly_or_by_their_routes(self):
+        for kind in ('cliff', 'low_cliff'):
+            names = {'wall': {kind: {'c': rock('c', kind)}},
+                     'line': {'route': {'r': rock('r', 'route', 'c', kind)}}}
+            self.assertEqual(maps.resolve({'name': 'Wall', 'kind': 'place'}, names), 'c')
+            self.assertEqual(maps.resolve({'name': 'Line 6a+', 'kind': 'place'}, names), 'c')
+
+    def test_a_name_shared_by_a_cliff_and_boulder_needs_a_sector_scope(self):
+        names = {'same': {'cliff': {'c': rock('c', 'cliff', 's1')},
+                          'boulder': {'b': rock('b', 'boulder', 's2')}}}
+        self.assertIsNone(maps.resolve({'name': 'Same', 'kind': 'place'}, names))
+        self.assertEqual(maps.resolve({'name': '[S1] Same', 'kind': 'place'}, names, {'S1': 's1'}), 'c')
+        self.assertEqual(maps.resolve({'name': '[S2] Same', 'kind': 'place'}, names, {'S2': 's2'}), 'b')
+
+    def test_a_sector_tag_cannot_move_a_named_rock_from_another_sector(self):
+        names = {'wall': {'cliff': {'c': rock('c', 'cliff', 's1')},
+                          'sector': {'other': rock('other', 'sector', 'a', 'area')}}}
+        self.assertIsNone(maps.resolve({'name': '[S2] Wall', 'kind': 'place'}, names, {'S2': 's2'}))
+
     def test_a_climb_gives_its_rock_a_position_and_a_sector_marker_its_sector(self):
         self.assertEqual(maps.resolve({'name': 'Fine Climb V5', 'kind': 'place'}, NAMES), 'b1')
         self.assertEqual(maps.resolve({'name': 'Crag One (Setor)', 'kind': 'sector'}, NAMES), 's')

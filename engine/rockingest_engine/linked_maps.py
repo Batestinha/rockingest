@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 import ctypes
 import hashlib
 import html
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 
 STAGE = 'linked_map'
-UNIT_VERSION = 'linked-map-v3'  # v3: scheme-less printed addresses and sector-tagged markers
+UNIT_VERSION = 'linked-map-v4'  # Captured web hyperlinks and cliff identities.
 AGENT = 'Rockingest/1 (reads maps its guides link to)'
 MAP_ID = re.compile(r'[?&]mid=([\w-]{20,})')
 SPOT = re.compile(r'google\.[a-z.]+/maps/@(-?\d+\.\d+),(-?\d+\.\d+)')
@@ -27,6 +28,11 @@ BARE_ADDRESS = re.compile(r'(?<![\w@/.])((?:[a-z0-9-]+\.)+(?:eu|com|pt|org|net|e
 # A map tags its markers with the sector they belong to: "Setor Barco [S1]", "[S1] Bloco 3".
 TAG = re.compile(r'\[\s*([A-Za-z]{1,3}\d{1,3})\s*\]')
 MOST_BYTES, MOST_SCRIPTS = 3_000_000, 24
+MOST_CAPTURED_MAP_LINKS = 4096
+MOST_CAPTURED_PAGES = 1024
+MOST_CAPTURED_PAGE_BYTES = 32 * 1024 * 1024
+MOST_CAPTURED_BYTES = 256 * 1024 * 1024
+ROCK_KINDS = ('boulder', 'cliff', 'low_cliff')
 KML = '{http://www.opengis.net/kml/2.2}'
 MINIMUM_MATCHES, MINIMUM_SHARE = 3, 0.3
 MAP_METRES, SPOT_METRES = 15.0, 60.0  # A marker someone placed, and the middle of a view they linked to.
@@ -140,6 +146,77 @@ def printed_addresses(text):
     return found
 
 
+class CapturedMapLinks(HTMLParser):
+    """Read direct map hrefs, never scripts, interpreted facts or a fresh page."""
+    def __init__(self, base_url):
+        super().__init__(convert_charrefs=True)
+        self.base_url, self.identifiers = base_url, set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in ('a', 'base'):
+            return
+        href = dict(attrs).get('href')
+        if not href:
+            return
+        try:
+            url = urllib.parse.urljoin(self.base_url, href)
+            parsed = urllib.parse.urlsplit(url)
+        except ValueError:
+            return  # A malformed source attribute supplies no usable map ID.
+        if tag == 'base':
+            if len(url) > 4096:
+                raise ValueError('captured_map_link_invalid')
+            self.base_url = url
+        elif (parsed.scheme in ('http', 'https') and parsed.hostname in
+                ('google.com', 'www.google.com', 'maps.google.com') and
+                parsed.path.startswith('/maps/d/') and not parsed.username and not parsed.password):
+            if len(url) > 4096:
+                raise ValueError('captured_map_link_invalid')
+            self.identifiers.update(MAP_ID.findall(url))
+            if len(self.identifiers) > MOST_CAPTURED_MAP_LINKS:
+                raise ValueError('captured_map_link_limit')
+
+
+def captured_map_ids(db, version_id):
+    """Recover hrefs from exact captured HTML, including old flattened inventories.
+
+    The retained assembled HTML is the same authority used by source_links.
+    Bound each read and the total; parse one document at a time without a DOM.
+    Only direct My Maps links add requests, not another arbitrary website crawl.
+    """
+    from . import blobs
+    rows = db.execute('''SELECT DISTINCT c.inventory_blob,p.blob FROM captured_documents c
+        JOIN pages p ON p.id=c.id WHERE c.version_id=%s
+        ORDER BY c.inventory_blob,p.blob LIMIT %s''',
+        (version_id, MOST_CAPTURED_PAGES + 1)).fetchall()
+    if len(rows) > MOST_CAPTURED_PAGES:
+        raise ValueError('captured_map_page_limit')
+    remaining = MOST_CAPTURED_BYTES
+
+    def read(sha):
+        nonlocal remaining
+        size = blobs.path(sha).stat().st_size
+        if size > MOST_CAPTURED_PAGE_BYTES or size > remaining:
+            raise ValueError('captured_map_byte_limit')
+        remaining -= size
+        return blobs.read(sha)
+
+    identifiers, seen = set(), set()
+    for row in rows:
+        inventory = json.loads(read(row['inventory_blob']))
+        sha = inventory.get('assembledHtmlSha256') or row['blob']
+        key = (sha, inventory['url'])
+        if key in seen:
+            continue
+        seen.add(key)
+        reader = CapturedMapLinks(inventory['url'])
+        reader.feed(read(sha).decode('utf-8', 'replace')); reader.close()
+        identifiers.update(reader.identifiers)
+        if len(identifiers) > MOST_CAPTURED_MAP_LINKS:
+            raise ValueError('captured_map_link_limit')
+    return identifiers
+
+
 def perform(unit, settings):
     from . import blobs
     from .db import connect
@@ -147,6 +224,7 @@ def perform(unit, settings):
     with connect() as db:
         version = db.execute('SELECT original_blob FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
         pages = db.execute('SELECT number,text FROM pages WHERE version_id=%s', (unit['version_id'],)).fetchall()
+        ids = captured_map_ids(db, unit['version_id'])
     # Only a PDF original carries document links. A web source's original is its captured archive: opening it
     # as a PDF failed every attempt (Cabo da Roca: 584 attempts by 2026-11-12); its pages' printed addresses remain.
     path = blobs.path(version['original_blob']) if version and version['original_blob'] else None
@@ -156,7 +234,6 @@ def perform(unit, settings):
     addresses = {link['url'] for link in links if link['url'].startswith('http')}
     for page in pages:
         addresses |= printed_addresses(page['text'])
-    ids = set()
     for address in sorted(addresses):
         ids |= map_ids_behind(address.rstrip('.,;'))
     maps = []
@@ -196,7 +273,7 @@ def due(db, version_id):
 def subjects_by_name(db, version_id):
     rows = db.execute("""SELECT e.key,e.kind,e.parent_key,n.value#>>'{}' AS name,p.kind AS parent_kind FROM entities e LEFT JOIN entities p ON p.key=e.parent_key
         JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
-        WHERE e.version_id=%s AND e.kind IN ('sector','boulder','problem','route')""", (version_id,)).fetchall()
+        WHERE e.version_id=%s AND e.kind IN ('sector','boulder','cliff','low_cliff','problem','route')""", (version_id,)).fetchall()
     names = {}
     for row in rows:
         names.setdefault(climb_name(row['name']), {}).setdefault(row['kind'], {})[row['key']] = row
@@ -220,7 +297,7 @@ def sector_scopes(markers, names):
 
 
 def resolve(marker, names, scopes=None):
-    """The sector or boulder a marker gives a position for. A name two things share says nothing,
+    """The sector or rock a marker gives a position for. A name two things share says nothing,
     unless the map tags the marker with a sector and only one of them is in that sector."""
     found = names.get(climb_name(marker['name']), {})
     if marker['kind'] == 'sector':
@@ -233,11 +310,17 @@ def resolve(marker, names, scopes=None):
         if scope and len(candidates) > 1:
             candidates = {key: row for key, row in candidates.items() if row['parent_key'] == scope}
         return _one(candidates)
-    boulder = within('boulder')
-    if boulder:
-        return boulder['key']
+    rock_candidates = {key: row for kind in ROCK_KINDS for key, row in (found.get(kind) or {}).items()}
+    rocks = rock_candidates
+    if scope:
+        rocks = {key: row for key, row in rocks.items() if row['parent_key'] == scope}
+    rock = _one(rocks)
+    if rock:
+        return rock['key']
+    if rock_candidates:
+        return None  # Different rock kinds do not make a shared name unambiguous.
     climb = within('problem') or within('route')
-    if climb and climb['parent_kind'] == 'boulder':
+    if climb and climb['parent_kind'] in ROCK_KINDS:
         return climb['parent_key']
     sector = _one(found.get('sector'))
     return sector['key'] if sector else None
