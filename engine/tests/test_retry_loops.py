@@ -6,6 +6,7 @@ from unittest import mock
 
 import httpx
 
+import base64
 import json
 
 from rockingest_engine import capture, interpretation_evidence, linked_maps, views, web_documents, web_visual_context
@@ -193,6 +194,31 @@ class RetryLoopTests(unittest.TestCase):
         # prepare() reads accepted_outlines[language]['receipt'].get('outlineRecipe') for settled outlines too.
         self.assertEqual(settled['receipt']['outlineRecipe'], 'r1')
         self.assertTrue(settled['receipt']['settled'])
+
+    def test_blocks_that_draw_nothing_render_as_non_visual(self):
+        # Production blocks, 2026-11-12: upa! (a lone zero-width joiner), Ericeira (a paragraph holding a zero-width
+        # non-joiner, and a link around an <img> whose asset is a 1x1 data: GIF). Each failed coverage every hour.
+        spacer = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='
+        blocks = [{'id': 'zwj', 'kind': 'text', 'html': '\u200d'},
+                  {'id': 'zwnj', 'kind': 'text', 'html': '<p>\u200c</p>'},
+                  {'id': 'pixel', 'kind': 'text', 'html': '<a href="https://mobiri.se/4329780"><img></a>', 'assets': [spacer]}]
+        self.assertEqual([web_documents.visible_text(b) for b in blocks], ['', '', ''])
+        self.assertEqual(web_documents.visible_text({'html': '<p>\u200dVia\u200c 6a\u200e</p>'}), 'Via 6a')
+
+        class Db:
+            def execute(self, sql, args=()):
+                return Result([{'blob': 'gif'}] if 'p.blob' in sql else [])
+            def commit(self): pass
+
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchone(self): return self.rows[0] if self.rows else None
+
+        gif = base64.b64decode(spacer.split(',', 1)[1])
+        with mock.patch('rockingest_engine.blobs.read', return_value=gif), \
+             mock.patch('climbing_web_capture.visual_evidence.render_pages', side_effect=AssertionError('nothing to draw')):
+            result = web_documents.render(Db(), {'version_id': 'v', 'input': {'blocks': blocks, 'path': []}})
+        self.assertEqual(result, {'pages': [], 'renderedBlocks': ['zwj', 'zwnj', 'pixel'], 'nonVisualBlocks': ['zwj', 'zwnj', 'pixel']})
 
 if __name__ == '__main__':
     unittest.main()

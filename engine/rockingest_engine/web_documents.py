@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import io
 import json
+import unicodedata
 from collections import Counter, defaultdict
 from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit
@@ -663,9 +664,19 @@ def page_order(page):
     return section.get('order',[section['batch'],*section.get('part',[]),section['index']])
 
 
+def invisible(character):
+    """Whitespace and format characters (soft hyphen, zero-width space and joiners, direction marks, BOM) draw
+    nothing. A block of only a zero-width joiner failed text coverage every hour (upa!, Ericeira, 2026-11-12)."""
+    return character.isspace() or unicodedata.category(character)=='Cf'
+
+
 def visible_text(block):
     text=BeautifulSoup(block['html'],'html.parser').get_text(' ',strip=True)
-    return ''.join(c for c in text if c not in '\u00ad\u200b\ufeff').strip()
+    return ''.join(c for c in text if unicodedata.category(c)!='Cf').strip()
+
+
+# An image of at most this many pixels is a spacer or tracking pixel: it draws nothing a reader could see.
+SPACER_PIXELS=4
 
 
 def prepare_reflow(db,document):
@@ -754,10 +765,6 @@ def bind_asset_sources(markup,urls):
 def render(db,unit):
     from climbing_web_capture.visual_evidence import render_pages
     data=unit['input'];blocks=data['blocks'];assets={};omissions=[]
-    visible=[b for b in blocks if b.get('assets') or visible_text(b)]
-    visible_ids={b['id'] for b in visible}
-    nonvisual=list(dict.fromkeys(b['id'] for b in blocks if b['id'] not in visible_ids))
-    if not visible:return {'pages':[],'renderedBlocks':[b['id'] for b in blocks],'nonVisualBlocks':nonvisual}
     for block in blocks:
         for url in block.get('assets',[]):
             row=db.execute('SELECT p.blob FROM pages p JOIN units u ON u.id=p.unit_id WHERE u.version_id=%s AND u.kind=\'asset\' AND u.input_key=%s',
@@ -774,9 +781,20 @@ def render(db,unit):
                     continue
                 raise ValueError('guidebook_asset_missing')
             content=blobs.read(row['blob'])
-            with Image.open(io.BytesIO(content)) as image: media=Image.MIME[image.format]
+            with Image.open(io.BytesIO(content)) as image: media,pixels=Image.MIME[image.format],image.width*image.height
+            if pixels<=SPACER_PIXELS:
+                # A 1x1 data: GIF behind an <img> without src failed image coverage every hour (Ericeira, 2026-11-12).
+                omissions.append({'url':url,'blockId':block['id'],'reason':'spacer_image'})
+                continue
             assets[url]=SimpleNamespace(url=url,final_url=url,sha256=row['blob'],storage_path=blobs.path(row['blob']),media_type=media,size_bytes=len(content))
     db.commit()  # Browser layout and evidence writes must not hold an idle transaction.
+    # A block shows something when it has a drawn image, a PDF choice placeholder or visible text. One whose
+    # images were all left out (spacer, vector, video) and that has no text has nothing to lay out.
+    placeholders={o['blockId'] for o in omissions if o['reason']=='pdf_choice'}
+    visible=[b for b in blocks if any(u in assets for u in b.get('assets',[])) or b['id'] in placeholders or visible_text(b)]
+    visible_ids={b['id'] for b in visible}
+    nonvisual=list(dict.fromkeys(b['id'] for b in blocks if b['id'] not in visible_ids))
+    if not visible:return {'pages':[],'renderedBlocks':[b['id'] for b in blocks],'nonVisualBlocks':nonvisual}
     title=' / '.join(data['path'])
     def article(index,block):
         keep=''
@@ -823,8 +841,7 @@ def render(db,unit):
     actual=Counter(i['url'] for p in pages for i in p['web_evidence']['imageRegions'])
     if expected!=actual+Counter(o['url'] for o in omissions):raise ValueError('guidebook_render_image_coverage')
     if {b['id'] for b in blocks}!={b for p in pages for b in p['blocks']}|set(nonvisual):raise ValueError('guidebook_render_block_coverage')
-    import unicodedata
-    def letters(value):return Counter(c for c in unicodedata.normalize('NFKC',value) if not c.isspace() and c not in '\u00ad\u200b\ufeff')
+    def letters(value):return Counter(c for c in unicodedata.normalize('NFKC',value) if not invisible(c))
     for block in blocks:
         expected_text=BeautifulSoup(block['html'],'html.parser').get_text(' ',strip=True)
         actual_text=' '.join(s['text'] for _,layout in rendered for s in layout['segments'] if s.get('blockId')==block['id'])
