@@ -4,7 +4,7 @@ import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tabs,Tag,Tree,Typography,Switch} from 'antd';
 import {ArrowLeft,BookOpen,Check,ChevronDown,ChevronLeft,ChevronRight,CornerDownRight,FilePlus2,Globe2,Plus,Search,SlidersHorizontal,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
-import type {FactWorkspace,SourceProgress,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
+import type {FactWorkspace,SourceProgress,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema,SourceCategory} from '@topomare/rockingest-core';
 import type {z} from 'zod';
 import {ApiError,ingestApi,uploadDocument,archiveWorkspace,type WorkspaceAccess} from './api.js';
 import {CapturedSource} from './CapturedSource.js';
@@ -20,6 +20,7 @@ import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './Sourc
 import {queuePages,queueSection,reviewedPages,type QueueSection,processingOrder,queueMoving,waitingItsTurn} from './sourceQueue.js';
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
+import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCategoryEditor,categoryFilterKey,savedCategoryFilter} from './SourceCategories.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
 // Expected waits are explained in the processing details; only defects and
@@ -37,15 +38,17 @@ const errorText=(error:unknown)=>error instanceof Error?error.message:t('The req
 const date=(value:string|null)=>value?new Date(value).toLocaleString(getPreferences().language === 'pt' ? 'pt-PT' : 'en-GB'):'';
 type Overview=z.infer<typeof SourceOverviewV2Schema>;
 type Defaults=z.infer<typeof SourceDefaultsSchema>;
-type Intake={id:string;file?:File;url?:string;name:string;edition:string;scope:Defaults['scope'];days:number;progress:number;
+type Intake={id:string;file?:File;url?:string;name:string;edition:string;scope:Defaults['scope'];days:number;progress:number;categoryIds:string[];
   sourceId?:string;done?:boolean;error?:string|undefined};
 
 function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAdded:()=>void}){
   useWorkspacePreferences();
   const [defaults,setDefaults]=useState<Defaults>({checkIntervalMinutes:43200,scope:'website'});
   const [items,setItems]=useState<Intake[]>([]),[urls,setUrls]=useState(''),[busy,setBusy]=useState(false);
+  const [categories,setCategories]=useState<SourceCategory[]>([]),[categoryError,setCategoryError]=useState<string>();
   useEffect(()=>{if(open)void ingestApi.sourceDefaults().then(setDefaults).catch(()=>undefined);},[open]);
-  const make=(name:string):Intake=>({id:crypto.randomUUID(),name,edition:'',scope:defaults.scope,days:defaults.checkIntervalMinutes/1440,progress:0});
+  useEffect(()=>{if(open&&!archiveWorkspace)void ingestApi.sourceCategories().then(result=>{setCategories(result.items);setCategoryError(undefined);}).catch(reason=>setCategoryError(errorText(reason)));},[open]);
+  const make=(name:string):Intake=>({id:crypto.randomUUID(),name,edition:'',scope:defaults.scope,days:defaults.checkIntervalMinutes/1440,progress:0,categoryIds:[]});
   const update=(id:string,change:Partial<Intake>)=>setItems(current=>current.map(item=>item.id===id?{...item,...change}:item));
   const stageUrls=()=>{
     const added=urls.split(/\r?\n/u).map(url=>url.trim()).filter(Boolean).map(url=>({...make(url),url}));
@@ -63,6 +66,8 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
         if(!sourceId)continue;
         update(item.id,{sourceId});
         await ingestApi.sourceLabel(sourceId,item.name,item.edition||null);
+        if(item.categoryIds.length){const previous=await ingestApi.sourceCategoryAssignments(sourceId);
+          await ingestApi.assignSourceCategories(sourceId,[...new Set([...previous.categoryIds,...item.categoryIds])],previous.categoryIds);}
         update(item.id,{done:true,progress:100,error:undefined});
       }catch(error){update(item.id,{error:errorText(error)});}
     }
@@ -72,6 +77,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
     footer={<Button type="primary" size="large" loading={busy} disabled={!items.some(item=>!item.done)&&!urls.trim()}
       icon={<Plus size={17}/>} onClick={()=>void add()}>{t("Add and process")}</Button>}>
     <Paragraph>{t("Add files or monitored URLs. RockIngest captures, extracts, verifies and recovers unattended. You review and approve the extracted facts.")}</Paragraph>
+    {categoryError?<Alert type="warning" message={categoryError} description={t('You can add sources now and assign categories later.')}/>:null}
     <label className="intake-files"><FilePlus2 size={22}/><strong>{t("Choose files")}</strong><Text type="secondary">{t("PDF, images, DOCX or ZIP")}</Text>
       <input aria-label={t("Choose source files")} type="file" multiple accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
         disabled={busy} onChange={event=>{const files=Array.from(event.target.files??[]);setItems(current=>[...current,...files.map(file=>({...make(file.name),file}))]);event.target.value='';}}/>
@@ -83,6 +89,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
       <Collapse ghost items={[{key:'details',label:t("Name, edition and source options"),children:<Space direction="vertical" className="full-width">
         <Input aria-label={t("Source name")} value={item.name} disabled={busy||Boolean(item.done)} onChange={event=>update(item.id,{name:event.target.value})}/>
         <Input aria-label={t("Edition (optional)")} placeholder={t("Edition (optional)")} value={item.edition} disabled={busy||Boolean(item.done)} onChange={event=>update(item.id,{edition:event.target.value})}/>
+        <CategoryPicker categories={categories} value={item.categoryIds} onChange={categoryIds=>update(item.id,{categoryIds})} disabled={busy||Boolean(item.done)}/>
         {item.url?<Space wrap><Select aria-label={t("Capture scope")} value={item.scope} disabled={busy||Boolean(item.done)} onChange={scope=>update(item.id,{scope})}
           options={[{value:'website',label:t("Same website")},{value:'section',label:t("This section")},{value:'page',label:t("This page")}]}/>
           <Text>{t("Check every")}</Text><InputNumber aria-label={t("Days between checks")} value={item.days} min={5/1440} max={365} disabled={busy||Boolean(item.done)} onChange={days=>{if(days)update(item.id,{days});}}/><Text>{t("days")}</Text></Space>:null}
@@ -104,35 +111,42 @@ const SOURCES_TAB_KEY='rockingest.sources.tab';
 export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:string)=>void}){
   useWorkspacePreferences();
   const [adding,setAdding]=useState(false),[reload,setReload]=useState(0),[counts,setCounts]=useState<SectionCounts>({});
+  const [managingCategories,setManagingCategories]=useState(false);
   const [tab,setTab]=useState<QueueSection>(()=>{try{const saved=localStorage.getItem(SOURCES_TAB_KEY);return (sectionOrder as string[]).includes(saved??'')?saved as QueueSection:'processing';}catch{return 'processing';}});
   const choose=(key:string)=>{setTab(key as QueueSection);try{localStorage.setItem(SOURCES_TAB_KEY,key);}catch{/* Private storage may be off. */}};
   return <div className="sources-home"><div className="page-heading"><div><Title level={1}>{t("Sources")}</Title></div>
     {access.operate?<Button type="primary" size="large" icon={<Plus size={18}/>} onClick={()=>setAdding(true)}>{t("Add sources")}</Button>:null}</div>
     <Tabs className="sources-tabs" activeKey={tab} onChange={choose} items={sectionOrder.map(status=>({key:status,
       label:<span title={t(sourceStatusCopy[status])}>{t(sourceStatus[status])}{counts[status]!==undefined?<Text type="secondary" className="sources-tab-count"> {counts[status]}</Text>:null}</span>,
-      children:<SourcesWorkspace status={status} active={tab===status} access={access} onOpen={onOpen} onCounts={setCounts} reload={reload}/>}))}/>
+      children:<SourcesWorkspace status={status} active={tab===status} access={access} onOpen={onOpen} onCounts={setCounts} reload={reload} onManageCategories={()=>setManagingCategories(true)}/>}))}/>
     <SourceIntake open={adding} onClose={()=>setAdding(false)} onAdded={()=>setReload(value=>value+1)}/>
+    {!archiveWorkspace&&access.configure?<CategoryManager open={managingCategories} onClose={()=>setManagingCategories(false)} onChanged={()=>setReload(value=>value+1)}/>:null}
   </div>;
 }
 
-function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,reload}:{status:QueueSection;active:boolean;access:WorkspaceAccess;
-  onOpen:(id:string)=>void;onCounts:(counts:SectionCounts)=>void;reload:number}){
+function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,reload,onManageCategories}:{status:QueueSection;active:boolean;access:WorkspaceAccess;
+  onOpen:(id:string)=>void;onCounts:(counts:SectionCounts)=>void;reload:number;onManageCategories:()=>void}){
   const [data,setData]=useState<Overview>(),[error,setError]=useState<string>(),[q,setQ]=useState(''),[offset,setOffset]=useState(0);
+  const [category,setCategory]=useState(()=>archiveWorkspace?'all':savedCategoryFilter(workspaceStatus));
+  const chooseCategory=(id:string)=>{setCategory(id);setOffset(0);setData(undefined);try{localStorage.setItem(categoryFilterKey(workspaceStatus),id);}catch{/* Storage may be disabled. */}};
   const activeRef=useRef(active);activeRef.current=active;
   const [history,setHistory]=useState<{sourceId:string;documentId:string;displayName:string}>();
   const [expanded,setExpanded]=useState(new Set<string>());
   const toggle=(sourceId:string)=>setExpanded(current=>{const next=new Set(current);if(!next.delete(sourceId))next.add(sourceId);return next;});
   const generation=useRef(0);
   const load=useCallback(async()=>{const attempt=++generation.current;
-    try{const next=await ingestApi.sourcesOverview(q,offset,workspaceStatus);if(attempt===generation.current){setData(next);setError(undefined);if(next.sections)onCounts(next.sections);}}
+    try{const next=await ingestApi.sourcesOverview(q,offset,workspaceStatus,category);if(attempt===generation.current){
+      if(offset>0&&offset>=next.total){setOffset(Math.max(0,Math.ceil(next.total/30)-1)*30);return;}
+      setData(next);setError(undefined);if(next.sections)onCounts(next.sections);}}
     catch(error){if(attempt===generation.current)setError(errorText(error));}
-  },[q,offset,workspaceStatus,onCounts,reload]);
+  },[q,offset,workspaceStatus,onCounts,reload,category]);
   // Only the workspace on screen keeps polling; the others refresh when their tab is opened again.
   useEffect(()=>{if(!active)return;const stop=startSourcePolling(load,()=>document.visibilityState==='visible'&&activeRef.current);
     return()=>{stop();generation.current++;};},[load,active]);
   const name=(row:Overview['items'][number])=><div className={row.parentSourceId?'source-child-name':undefined}>
     {row.parentSourceId?<CornerDownRight size={17} className="source-child-branch" aria-hidden="true"/>:null}
     <Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>
+    {data?.categories?<CategoryBadges ids={row.categoryIds??[]} categories={data.categories}/>:null}
     <Text type="secondary" className="source-origin">{row.parentSourceId?t("PDF linked from this website"):row.sourceKind==='web'?row.sourceUrl:row.originPageUrl?t("Linked PDF"):t("Uploaded file")}</Text>
   </div>;
   const open=(row:Overview['items'][number])=><Button type={row.progress.facts.ready?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.progress.facts.ready?t('Review facts'):t('View source')}</Button>;
@@ -142,6 +156,8 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
     external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'))}),{ready:0,waiting:0,defects:0,external:0});
   return <div className="sources-workspace">
     <Text type="secondary" className="sources-tab-copy">{t(sourceStatusCopy[workspaceStatus])}</Text>
+    {!archiveWorkspace?<CategoryFilter categories={data?.categories??[]} counts={data?.categoryCounts??{}} total={data?.sections?.[workspaceStatus]??0} value={category} onChange={chooseCategory}
+      {...(access.configure?{onManage:onManageCategories}:{})}/>:null}
     <Input className="source-search" aria-label={t("Search sources")} prefix={<Search size={17}/>} placeholder={t("Search sources")} value={q} onChange={event=>{setQ(event.target.value);setOffset(0);}} allowClear/>
     {error?<Alert type="error" message={error}/>:null}
     {data&&totals?<div className="source-overview-progress" role="group" aria-label={t('Progress for sources shown')}>
@@ -157,7 +173,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
       </Space>}]}/>
     </div>:null}
     {!data&&!error?<Spin/>:null}
-    {data&&data.total===0?<Empty description={q?t("No sources match your search"):t("No sources in this section")}/>:null}
+    {data&&data.total===0?<Empty description={q?t("No sources match your search"):category!=='all'?t('No sources in this category and processing state'):t("No sources in this section")}/>:null}
     {data&&[workspaceStatus].map(status=>{
       // Sources with problems sort first, so they are visible without scrolling.
       const inSection=families.filter(family=>familySection(family.rows)===status);
@@ -182,6 +198,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
             <div className="source-row-action">{open(row)}</div>
           </div>
           {open_?<div className="source-row-details">
+            {!archiveWorkspace?<SourceCategoryEditor sourceId={row.sourceId} canEdit={access.operate} onChanged={()=>void load()}/>:null}
             {row.progress.details&&row.progress.facts.awaitingVerification?<Text type="secondary" className="source-readiness">{t('{0} facts awaiting verification',row.progress.facts.awaitingVerification)}</Text>:null}
             <section className="source-diagnostics" aria-label={t('Processing details')}>
               <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>
@@ -464,6 +481,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <div className="review-topbar"><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
     <Button type="text" onClick={()=>setSourceDetailsOpen(true)}>{t('Source details')}</Button></div>
     <Drawer title={t('Source details')} open={sourceDetailsOpen} onClose={()=>setSourceDetailsOpen(false)} width="min(440px,100vw)">
+      {!archiveWorkspace?<SourceCategoryEditor sourceId={sourceId} canEdit={access.operate}/>:null}
       {!archiveWorkspace?<WorkingNow sourceId={sourceId}/>:null}
       <Paragraph>{data?.displayName}</Paragraph><Paragraph>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Paragraph>
       <Paragraph>{t('Each subject row contains individual facts, such as a name, grade, access note or topo line.')}</Paragraph>

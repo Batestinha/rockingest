@@ -55,6 +55,20 @@ the source through preparation, extraction, review and its final result.
 - **Add and process** accepts mixed supported files and URLs. Names, editions,
   URL scope and schedule are optional. New URLs default to site scope and a
   30-day interval; each source can override that interval.
+- **Categories** filter sources within each processing-state tab. Category
+  names, descriptions, order and archive state are editable by users with
+  configuration access; source operators assign one or more categories during
+  intake or from source details. Topos and Gyms are initial records, not code
+  branches or an enum. New categories need no deployment. Unassigned sources
+  remain visible under Uncategorised and continue processing normally.
+  Renaming preserves category IDs and assignments. Archiving prevents new
+  assignments while keeping existing ones visible, and can be reversed.
+  Each processing tab remembers its own category filter. Counts and filtering
+  happen before pagination; linked files stay with their source family, so a
+  matching child keeps its parent visible as context. Multi-category families
+  can contribute to several category counts. Processing-state counts remain
+  independent of the category filter. Category edits do not alter source
+  evidence, extracted facts, approval or delivery.
 - **Fact review** presents subjects as rows and facts as columns, alongside the
   original quote and captured page image. Coherent verified sections appear as
   they become ready. Search and Needs review focus attention. Select facts to

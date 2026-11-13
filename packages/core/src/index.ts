@@ -9,6 +9,7 @@ export * from "./placeEvidenceLogic.js";
 export * from "./placeObservationComparison.js";
 export * from "./topoExport.js";
 export * from "./processing.js";
+export * from "./sourceCategories.js";
 export * from "./factReferences.js";
 export * from "./repeatedFacts.js";
 export * from "./routing.js";

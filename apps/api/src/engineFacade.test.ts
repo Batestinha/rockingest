@@ -8,6 +8,24 @@ import {TOPOMARE_CSRF_COOKIE,type TopomareBrowserUpstream} from './topomareBrows
 const actor='11111111-1111-4111-8111-111111111111';
 const other='22222222-2222-4222-8222-222222222222';
 
+test('categories use configuration authority, assignment uses operation authority, and filters stay on reads',async()=>{
+  const calls:unknown[][]=[];const permissions:string[]=[];const upstream=platform();
+  for(const [method,permission] of [['requireViewAuthorization','read'],['requireConfigurationAuthorization','configure'],['requireOperationAuthorization','operate']] as const)
+    upstream[method]=async()=>{permissions.push(permission);return {authorized:true,topomareUserId:actor,accountStatus:'ACTIVE'} as never;};
+  const app=Fastify();await registerEngineFacade(app,upstream,{request:async(...args)=>{calls.push(args);return Response.json({});}},'http://archive.invalid');
+  try{
+    const input={name:'Climbing clubs',description:'Membership and activities',position:9,archived:false,expectedRevision:null};
+    assert.equal((await app.inject({method:'PUT',url:`/api/workspace/v1/source-categories/${other}`,payload:input})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url:`/api/workspace/v1/sources/${actor}/categories`,payload:{categoryIds:[other],expectedCategoryIds:[]}})).statusCode,200);
+    const query=`/sources-overview/v2?section=processing&categories=1&category=${other}`;
+    assert.equal((await app.inject({method:'GET',url:'/api/workspace/v1'+query})).statusCode,200);
+    assert.deepEqual(permissions,['configure','operate','read']);assert.equal(calls[2]?.[0],query);
+    assert.ok(calls.every(call=>call[2]===actor));
+    assert.equal((await app.inject({method:'PUT',url:`/api/workspace/v1/sources/${actor}/categories`,payload:{categoryIds:['hardcoded-name'],expectedCategoryIds:[]}})).statusCode,400);
+    assert.equal(calls.length,3);
+  }finally{await app.close();}
+});
+
 test('live processing uses read authority and retains the source filter',async()=>{
   let reads=0;const calls:unknown[][]=[];const upstream=platform();
   upstream.requireViewAuthorization=async()=>{reads++;return {authorized:true,topomareUserId:actor,accountStatus:'ACTIVE'} as never;};
