@@ -265,6 +265,12 @@ class IdentityComparisonTests(unittest.TestCase):
     def test_native_correction_reuses_supported_identity_and_independent_review_releases_both_views(self):
         first,second,version,child,graph=self.pair()
         with connect() as db:
+            retained=db.execute("SELECT f.* FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND p.target='entity:3' AND f.field='source_label' AND f.ready",(second,)).fetchone()
+            decision=uid()
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                (decision,uid(),retained['id'],uid(),retained['fact_sha256'],retained['evidence_sha256'],Jsonb(retained['value'])))
+            approval=db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone()
             original_geometry=db.execute('SELECT id,geometry FROM topo_features WHERE interpretation_id IN (%s,%s) ORDER BY id',(first,second)).fetchall()
             self.assertEqual(comparisons.refresh(db,version),1)
         review=self.next_work(second);assessment=self.accepted(review)
@@ -283,4 +289,8 @@ class IdentityComparisonTests(unittest.TestCase):
             grades=db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(version,)).fetchall()
             self.assertEqual({r['subject_key'] for r in grades},{child})
             for feature in original_geometry:self.assertEqual(db.execute('SELECT geometry FROM topo_features WHERE id=%s',(feature['id'],)).fetchone()['geometry'],feature['geometry'])
+            self.assertEqual(retained,db.execute('SELECT * FROM facts WHERE id=%s',(retained['id'],)).fetchone())
+            self.assertEqual(approval,db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone())
+            self.assertFalse(comparisons.candidates(db,version))
+            self.assertNotIn(retained['subject_key'],{r['key'] for r in comparisons.rehomed_rows(db,version)})
             self.assertEqual(comparisons.refresh(db,version),0)
