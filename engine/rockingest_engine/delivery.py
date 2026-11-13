@@ -118,6 +118,10 @@ def deliver_once(delivery_id, attempt):
             enqueue(db, 'deliver', f'deliver:{delivery_id}:{attempt}:held:{int(time.time()) // PAUSE_RECHECK_SECONDS}', [delivery_id, attempt],
                     queue='delivery', delay=PAUSE_RECHECK_SECONDS)
             return
+        if row['error_code'] == 'fact_predecessor_missing':
+            from .system_delivery_recovery import recover
+            if recover(db, delivery_id):
+                return
         version = db.execute('SELECT * FROM versions WHERE id=%s', (row['version_id'],)).fetchone()
         ids = {str(row['version_id']), *[fact['citation']['sourceDocumentId'] for fact in row['payload']['facts']]}
         if row['payload'].get('schemaVersion')==2:

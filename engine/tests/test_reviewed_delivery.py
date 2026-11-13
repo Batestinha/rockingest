@@ -141,12 +141,152 @@ class RevisionTests(unittest.TestCase):
             self.assertEqual(payload['facts'][0]['revision'],2)
             self.assertEqual(revisions.exact_revision(db,fact),prior)
 
+    def test_final_automatic_withdrawal_skips_its_unapproved_intermediate_draft(self):
+        from rockingest_engine import place_positions
+        f=self.fixture();fact=self.candidate(f);prepared,auth=self.prepare(f,fact);self.commit(f,prepared,auth)
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            revisions.materialize(db,fact,subject_id=f['subject'],observation=f['observation'],successor=True,reason='intermediate')
+            draft=db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone()
+            db.execute('UPDATE facts SET removed=true WHERE id=%s',(fact['id'],))
+            revisions.materialize(db,{**draft,'removed':True},subject_id=f['subject'],observation=f['observation'],successor=True,reason='final')
+            final=db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone()
+            request=place_positions.deliver(db,version,[final],'synthetic final withdrawal')
+            self.assertEqual(request,place_positions.deliver(db,version,[final],'synthetic final withdrawal'))
+            wire=db.execute('SELECT payload FROM deliveries WHERE id=%s',(request,)).fetchone()['payload']['facts'][0]
+            self.assertEqual((wire['revision'],wire['previousRevisionId'],wire['operation'],wire['value']),
+                             (2,str(fact['delivery_revision_id']),'retract',None))
+            self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_sha256=%s',(draft['fact_sha256'],)).fetchone())
+            self.assertEqual(revisions.exact_revision(db,fact)['sha256'],fact['fact_sha256'])
+
+    def test_automatic_batch_chains_its_selected_facts_in_revision_order(self):
+        from rockingest_engine import place_positions
+        f=self.fixture();first=self.candidate(f);prepared,auth=self.prepare(f,first);self.commit(f,prepared,auth)
+        second=self.candidate(f);value=copy.deepcopy(FIXTURES['observation']);value['role']='parking';third=self.candidate(f,value)
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            request=place_positions.deliver(db,version,[third,second],'synthetic final pair')
+            items=db.execute('SELECT payload FROM deliveries WHERE id=%s',(request,)).fetchone()['payload']['facts']
+            items.sort(key=lambda item:item['revision'])
+            self.assertEqual([item['revision'] for item in items],[2,3])
+            self.assertEqual(items[0]['previousRevisionId'],str(first['delivery_revision_id']))
+            self.assertEqual(items[1]['previousRevisionId'],items[0]['revisionId'])
+            self.assertEqual(request,place_positions.deliver(db,version,[third,second],'synthetic final pair'))
+
+    def broken_automatic_chain(self,initial_approval=True):
+        """Reproduce the retained pre-fix bug only in this isolated synthetic database."""
+        from rockingest_engine import place_positions
+        f=self.fixture();first=self.candidate(f);prepared,auth=self.prepare(f,first);self.commit(f,prepared,auth)
+        if not initial_approval:
+            with connect() as db:
+                observation=revisions.observation_id(db,f['source'],f['subject'],'new-synthetic-position')
+            f={**f,'observation':observation};first=self.candidate(f)
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            if initial_approval:
+                revisions.materialize(db,first,subject_id=f['subject'],observation=f['observation'],successor=True,reason='intermediate')
+                draft=db.execute('SELECT * FROM facts WHERE id=%s',(first['id'],)).fetchone()
+            else:
+                # The old pass made the first draft and its successor in one transaction.
+                revisions.materialize(db,first,subject_id=f['subject'],observation=f['observation'],successor=True,reason='initial new position')
+                draft=db.execute('SELECT * FROM facts WHERE id=%s',(first['id'],)).fetchone()
+            if initial_approval:
+                db.execute('UPDATE facts SET removed=true WHERE id=%s',(first['id'],))
+                final_draft={**draft,'removed':True}
+            else:
+                value=copy.deepcopy(draft['value']);value['subject']['kind']='place'
+                db.execute("UPDATE facts SET subject_kind='place',value=%s WHERE id=%s",(Jsonb(value),first['id']))
+                final_draft={**draft,'subject_kind':'place','value':value}
+            revisions.materialize(db,final_draft,subject_id=f['subject'],observation=f['observation'],successor=True,reason='final')
+            final=db.execute('SELECT * FROM facts WHERE id=%s',(first['id'],)).fetchone()
+            with patch.object(revisions,'chain_system_facts',side_effect=lambda db,facts:facts):
+                request=place_positions.deliver(db,version,[final],'synthetic retained broken chain')
+            db.execute("UPDATE deliveries SET state='waiting',error_code='fact_predecessor_missing' WHERE id=%s",(request,))
+            row=db.execute('SELECT * FROM deliveries WHERE id=%s',(request,)).fetchone()
+        return f,first,final,row
+
+    def test_recovery_replaces_only_automatic_chain_and_preserves_failed_history(self):
+        from rockingest_engine.system_delivery_recovery import recover
+        from fastapi import HTTPException
+        f,first,final,bad=self.broken_automatic_chain()
+        with connect() as db:
+            original_decisions=db.execute('SELECT * FROM decisions WHERE request_id=%s',(bad['id'],)).fetchall()
+            replacement=recover(db,str(bad['id']))
+            self.assertIsNotNone(replacement)
+            self.assertIsNone(recover(db,str(bad['id'])))
+            retained=db.execute('SELECT * FROM deliveries WHERE id=%s',(bad['id'],)).fetchone()
+            self.assertEqual((retained['state'],retained['error_code']),('revoked',revisions.REPLACED_SYSTEM_CHAIN))
+            self.assertEqual(retained['payload'],bad['payload']);self.assertEqual(retained['payload_sha256'],bad['payload_sha256'])
+            self.assertIsNone(retained['receipt'])
+            self.assertEqual(db.execute('SELECT * FROM decisions WHERE request_id=%s',(bad['id'],)).fetchall(),original_decisions)
+            outgoing=db.execute('SELECT * FROM deliveries WHERE id=%s',(replacement,)).fetchone()
+            old,new=bad['payload']['facts'][0],outgoing['payload']['facts'][0]
+            headers={'revisionId','revision','previousRevisionId','factSha256','approval'}
+            self.assertEqual({k:v for k,v in old.items() if k not in headers},{k:v for k,v in new.items() if k not in headers})
+            self.assertEqual((new['revision'],new['previousRevisionId']),(2,str(first['delivery_revision_id'])))
+            self.assertEqual(str(revisions.latest_approved(db,f['observation'])['id']),new['revisionId'])
+            def seal(row):
+                return review.proof(db,{'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2',
+                    'idempotencyKey':str(row['id']),'payloadSha256':row['payload_sha256'],'authorizationId':str(row['authorization_id'])})
+            with self.assertRaises(HTTPException):seal(retained)
+            seal(outgoing)
+
+    def test_recovery_new_position_has_no_invented_initial_approval(self):
+        from rockingest_engine.system_delivery_recovery import recover
+        f,first,final,bad=self.broken_automatic_chain(initial_approval=False)
+        with connect() as db:
+            replacement=recover(db,str(bad['id']))
+            wire=db.execute('SELECT payload FROM deliveries WHERE id=%s',(replacement,)).fetchone()['payload']['facts'][0]
+            self.assertEqual((wire['revision'],wire['previousRevisionId']),(1,None))
+            self.assertEqual((wire['operation'],wire['subjectKind'],wire['value']['subject']['kind']),('upsert','place','place'))
+            self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_sha256=%s',(first['fact_sha256'],)).fetchone())
+
+    def test_recovery_leaves_human_deliveries_and_valid_pending_predecessors_alone(self):
+        from rockingest_engine.system_delivery_recovery import recover
+        from rockingest_engine import place_positions
+        f=self.fixture();first=self.candidate(f);prepared,auth=self.prepare(f,first);self.commit(f,prepared,auth)
+        with connect() as db:
+            db.execute("UPDATE deliveries SET state='waiting',error_code='fact_predecessor_missing' WHERE id=%s",(prepared['id'],))
+            self.assertIsNone(recover(db,prepared['id']))
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            revisions.materialize(db,first,subject_id=f['subject'],observation=f['observation'],successor=True,reason='valid successor')
+            current=db.execute('SELECT * FROM facts WHERE id=%s',(first['id'],)).fetchone()
+            request=place_positions.deliver(db,version,[current],'synthetic valid predecessor')
+            db.execute("UPDATE deliveries SET state='waiting',error_code='fact_predecessor_missing' WHERE id=%s",(request,))
+            self.assertIsNone(recover(db,request))
+            self.assertEqual(db.execute('SELECT state FROM deliveries WHERE id=%s',(request,)).fetchone()['state'],'waiting')
+
+    def test_recovery_defers_when_the_current_fact_has_changed(self):
+        from rockingest_engine.system_delivery_recovery import recover
+        f,first,final,bad=self.broken_automatic_chain()
+        with connect() as db:
+            revisions.materialize(db,final,subject_id=f['subject'],observation=f['observation'],successor=True,reason='later change')
+            self.assertIsNone(recover(db,str(bad['id'])))
+            self.assertEqual(db.execute('SELECT state FROM deliveries WHERE id=%s',(bad['id'],)).fetchone()['state'],'waiting')
+
+    def test_recovery_cannot_replace_a_chain_with_a_later_delivery(self):
+        from rockingest_engine.system_delivery_recovery import recover
+        from rockingest_engine import place_positions
+        f,first,final,bad=self.broken_automatic_chain()
+        later=self.candidate(f)
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            successor=place_positions.deliver(db,version,[later],'synthetic descendant')
+            self.assertIsNotNone(successor)
+            self.assertIsNone(recover(db,str(bad['id'])))
+            self.assertEqual(db.execute('SELECT state FROM deliveries WHERE id=%s',(bad['id'],)).fetchone()['state'],'waiting')
+
     def test_linked_position_does_not_revive_and_retract_its_replaced_sketch_each_pass(self):
         from rockingest_engine import place_positions as positions, linked_maps
         f=self.fixture();citation=self.candidate(f)
         with connect() as db:
             db.execute("INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation) VALUES(%s,%s,'boulder','Synthetic boulder','B','[]','{}')",(f['subject'],f['version']))
             db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(f['subject'],f['subject']))
+            # A named boulder is eligible to stay visible; an unnamed empty one is deliberately withheld.
+            db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,'boulder','Synthetic boulder','name',%s,%s,%s,%s,true,'test-fixture')''',
+                (uid(),f['version'],f['page'],f['unit'],f['subject'],Jsonb('Synthetic boulder'),Jsonb(citation['citation']),
+                 digest('Synthetic boulder'),citation['evidence_sha256']))
             version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
             sketch=positions._store(db,version,f['subject'],positions.observation('','',None,-9.10,38.44,40,'synthetic sketch'),
                                     f['source'],citation,f['unit'],'boulder:'+f['page'])
