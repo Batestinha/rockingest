@@ -1234,6 +1234,10 @@ def deliver(db, version, facts, reason):
     request_id = stable_id(version['id'], 'system-delivery', reason, *sorted(str(f['fact_sha256']) for f in facts))
     if db.execute('SELECT 1 FROM decision_requests WHERE id=%s', (request_id,)).fetchone():
         return request_id
+    facts = fact_revisions.chain_system_facts(db, facts)
+    request_id = stable_id(version['id'], 'system-delivery', reason, *sorted(str(f['fact_sha256']) for f in facts))
+    if db.execute('SELECT 1 FROM decision_requests WHERE id=%s', (request_id,)).fetchone():
+        return request_id
     items = []
     for fact in facts:
         revision = fact_revisions.exact_revision(db, fact)

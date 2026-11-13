@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from .db import stable_id, digest
 
 RECIPE = 'reviewed-source-revisions-v1'
+REPLACED_SYSTEM_CHAIN = 'system_revision_chain_replaced'
 
 
 def wire_digest(value):
@@ -57,8 +58,65 @@ def observation_id(db, source_id, subject_id, origin_key, existing_id=None):
 def latest_approved(db, identifier):
     return db.execute('''SELECT r.* FROM source_fact_revisions r WHERE r.observation_id=%s
         AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=r.fact_id AND d.fact_sha256=r.sha256
-                   AND d.decision='approved') ORDER BY r.revision DESC,r.created_at DESC LIMIT 1''',
-                      (identifier,)).fetchone()
+                   AND d.decision='approved' AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=d.request_id
+                     AND old.state='revoked' AND old.error_code=%s))
+        ORDER BY r.revision DESC,r.created_at DESC LIMIT 1''',
+                      (identifier, REPLACED_SYSTEM_CHAIN)).fetchone()
+
+
+def chain_system_facts(db, facts):
+    """Seal only the selected final readings, following approved history.
+
+    A maintenance pass can restate a fact and then withdraw it, or change a new
+    position's subject kind before delivering it. Those intermediate drafts are
+    not approvals. Chain the final facts here, when the exact outgoing set is
+    known, without changing their values, citations or earlier revisions.
+    """
+    revisions = exact_revisions(db, facts)
+    observations = sorted({str(r['observation_id']) for r in revisions.values()})
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended('source-observation:'||o,0)) FROM unnest(%s::text[]) o", (observations,))
+    current = {str(f['id']): f for f in db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id FOR UPDATE',
+                                                ([str(f['id']) for f in facts],)).fetchall()}
+    unchanged = ('version_id', 'subject_key', 'subject_kind', 'field', 'value', 'citation', 'evidence_sha256',
+                 'uncertain', 'verification_note', 'recipe', 'removed', 'superseded')
+    if any(str(f['id']) not in current or any(f[k] != current[str(f['id'])][k] for k in unchanged) for f in facts):
+        raise ValueError('system_delivery_fact_changed')
+    facts = [current[str(f['id'])] for f in facts]
+    revisions = exact_revisions(db, facts)
+    heads = {key: latest_approved(db, key) for key in observations}
+    result = {}
+    for fact in sorted(facts, key=lambda f: (str(revisions[str(f['id'])]['observation_id']),
+                                            revisions[str(f['id'])]['revision'], str(f['id']))):
+        revision = revisions[str(fact['id'])]
+        key = str(revision['observation_id'])
+        head = heads[key]
+        approved = db.execute('''SELECT 1 FROM decisions d WHERE d.fact_id=%s AND d.fact_sha256=%s
+            AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=d.request_id
+                AND old.state='revoked' AND old.error_code=%s) LIMIT 1''',
+            (fact['id'], revision['sha256'], REPLACED_SYSTEM_CHAIN)).fetchone()
+        if approved:
+            # An existing decision is immutable; replaying it does not move the head backwards.
+            result[str(fact['id'])] = fact
+            continue
+        previous = str(head['id']) if head else None
+        number = head['revision'] + 1 if head else 1
+        if revision['payload']['previousRevisionId'] != previous or revision['revision'] != number:
+            payload = {**revision['payload'], 'previousRevisionId': previous, 'revision': number,
+                       'revisionId': stable_id(str(revision['id']), 'approved-system-chain-v1', previous)}
+            sha = wire_digest(payload)
+            db.execute('''INSERT INTO source_fact_revisions(id,fact_id,observation_id,revision,previous_revision_id,payload,sha256)
+                VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+                (payload['revisionId'], fact['id'], key, number, previous, Jsonb(payload), sha))
+            current = db.execute('''UPDATE facts SET delivery_revision_id=%s,fact_sha256=%s
+                WHERE id=%s AND delivery_revision_id=%s AND fact_sha256=%s RETURNING *''',
+                (payload['revisionId'], sha, fact['id'], revision['id'], revision['sha256'])).fetchone()
+            if current is None:
+                raise ValueError('system_delivery_fact_changed')
+            fact = current
+            revision = exact_revision(db, fact)
+        result[str(fact['id'])] = fact
+        heads[key] = revision
+    return [result[str(fact['id'])] for fact in facts]
 
 
 def materialize(db, fact, *, subject_id, observation, visibility='MEMBERS', source_key=None, successor=False, reason=None):
@@ -164,7 +222,9 @@ def assert_all_current(db, revisions):
     db.execute("SELECT pg_advisory_xact_lock(hashtextextended('source-observation:'||o,0)) FROM unnest(%s::text[]) o", (observations,))
     prior = {str(row['observation_id']): str(row['id']) for row in db.execute('''SELECT DISTINCT ON(r.observation_id) r.observation_id,r.id
         FROM source_fact_revisions r WHERE r.observation_id=ANY(%s::uuid[]) AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=r.fact_id
-            AND d.fact_sha256=r.sha256 AND d.decision='approved') ORDER BY r.observation_id,r.revision DESC,r.created_at DESC''', (observations,)).fetchall()}
+            AND d.fact_sha256=r.sha256 AND d.decision='approved' AND NOT EXISTS(SELECT 1 FROM deliveries old
+                WHERE old.id=d.request_id AND old.state='revoked' AND old.error_code=%s))
+        ORDER BY r.observation_id,r.revision DESC,r.created_at DESC''', (observations, REPLACED_SYSTEM_CHAIN)).fetchall()}
     for revision in revisions:
         if prior.get(str(revision['observation_id'])) != revision['payload']['previousRevisionId']:
             raise ValueError('review_revision_predecessor_changed')
