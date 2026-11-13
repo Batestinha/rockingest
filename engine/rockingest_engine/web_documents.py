@@ -733,22 +733,14 @@ def schedule_interpretation(db,version_id):
         LIMIT 1''',(version_id,selected is None,list(selected or []))).fetchone()
 
 
-def bind_asset_sources(markup,urls):
-    """Point each image at the asset it was captured as. The inventory writes an image's src in canonical form
-    (html_extract._http_url sorts the query) but keys its asset by the address the page gave, so "?w=800&ssl=1"
-    was drawn as "?ssl=1&w=800", found no captured image and failed image coverage every hour (Trama, Escalava,
-    2026-11-12)."""
+def canonical_asset_url(url):
+    """The form an image's src takes in the captured inventory (html_extract._http_url: sorted query, percent-encoded
+    path). Assets are keyed by the address the page gave, so the renderer looks each asset up under both forms and
+    reports drawn images back under the asset key. Trama and Escalava ("?w=800&ssl=1" drawn as "?ssl=1&w=800") and
+    Pumpkin ("rocódromo" drawn as "roc%C3%B3dromo") failed image coverage every hour until then (2026-11-12/13)."""
     from climbing_web_capture.url_safety import UnsafeUrlError,canonicalize_url
-    known=set(urls);canonical={}
-    for url in urls:
-        try:canonical.setdefault(canonicalize_url(url),url)
-        except (UnsafeUrlError,ValueError,UnicodeError):continue
-    if not canonical:return markup
-    parsed=BeautifulSoup(markup,'html.parser');changed=False
-    for node in parsed.select('img[src]'):
-        if node['src'] not in known and node['src'] in canonical:
-            node['src']=canonical[node['src']];changed=True
-    return str(parsed) if changed else markup
+    try:return canonicalize_url(url)
+    except (UnsafeUrlError,ValueError,UnicodeError):return url
 
 
 def render(db,unit):
@@ -760,6 +752,10 @@ def render(db,unit):
     if not visible:return {'pages':[],'renderedBlocks':[b['id'] for b in blocks],'nonVisualBlocks':nonvisual}
     for block in blocks:
         for url in block.get('assets',[]):
+            # An inline data: image keeps no src in the captured markup (only web addresses do), so it cannot be drawn.
+            if url.lower().startswith('data:'):
+                omissions.append({'url':url,'blockId':block['id'],'reason':'inline_image'})
+                continue
             row=db.execute('SELECT p.blob FROM pages p JOIN units u ON u.id=p.unit_id WHERE u.version_id=%s AND u.kind=\'asset\' AND u.input_key=%s',
                            (unit['version_id'],url)).fetchone()
             if not row:
@@ -775,7 +771,7 @@ def render(db,unit):
                 raise ValueError('guidebook_asset_missing')
             content=blobs.read(row['blob'])
             with Image.open(io.BytesIO(content)) as image: media=Image.MIME[image.format]
-            assets[url]=SimpleNamespace(url=url,final_url=url,sha256=row['blob'],storage_path=blobs.path(row['blob']),media_type=media,size_bytes=len(content))
+            assets[url]=SimpleNamespace(url=url,final_url=canonical_asset_url(url),sha256=row['blob'],storage_path=blobs.path(row['blob']),media_type=media,size_bytes=len(content))
     db.commit()  # Browser layout and evidence writes must not hold an idle transaction.
     title=' / '.join(data['path'])
     def article(index,block):
@@ -786,10 +782,10 @@ def render(db,unit):
         return '<article data-source-block="'+block['id']+'"'+keep+'>'+block['html']+'</article>'
     markup='<html><body><header data-generated="true">'+html.escape(title)+'</header>'+''.join(
         article(index,b) for index,b in enumerate(visible))+'</body></html>'
-    markup=bind_asset_sources(markup,[a for b in blocks for a in b.get('assets',[])])
     if omissions:
-        parsed=BeautifulSoup(markup,'html.parser');choices={o['url'] for o in omissions if o['reason']=='pdf_choice'}
-        skipped={o['url'] for o in omissions if o['reason']!='pdf_choice'}
+        forms=lambda urls:{form for url in urls for form in (url,canonical_asset_url(url))}
+        parsed=BeautifulSoup(markup,'html.parser');choices=forms(o['url'] for o in omissions if o['reason']=='pdf_choice')
+        skipped=forms(o['url'] for o in omissions if o['reason']!='pdf_choice')
         for node in parsed.select('img[src]'):
             if node['src'] in choices:
                 placeholder=parsed.new_tag('p');placeholder['data-generated']='true'
@@ -800,8 +796,9 @@ def render(db,unit):
         markup=str(parsed)
     normalized=blobs.put(markup.encode())
     rendered=render_pages(SimpleNamespace(normalized_storage_path=blobs.path(normalized),normalized_sha256=normalized,relevant_assets=list(assets.values())))
-    pages=[]
+    pages=[];back={**{canonical_asset_url(url):url for url in assets},**{url:url for url in assets}}
     for png,layout in rendered:
+        layout={**layout,'images':[{**image,'url':back.get(image.get('url'),image.get('url'))} for image in layout['images']]}
         image_blob=blobs.put(png);parts=[];spans=[];offset=0
         for s in layout['segments']:
             if parts:parts.append(' ');offset+=1
