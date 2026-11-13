@@ -8,7 +8,7 @@ import json
 
 from . import blobs,knowledge as k
 from .db import audit,digest
-from .semantics import normalize
+from .semantics import identity,normalize
 
 POLICY='competing-source-identities-v1'
 REFERENCE_BINDING_POLICY='compared-identity-uses-selected-key-v1'
@@ -74,11 +74,76 @@ def candidates(db,version_id):
             'sourceAnchors':sorted(set(anchors)|({defining['anchor']} if defining['anchor'] else set())),
             'sourceRole':'definition','bindingPolicy':REFERENCE_BINDING_POLICY}
         obligations[str(reference['interpretation_id'])].setdefault(reference['target'],[]).append(candidate)
+    for identifier,targets in rehomed(rehomed_rows(db,version_id)).items():
+        for target,choices in targets.items():
+            known={choice['key'] for choice in obligations[identifier].get(target,[])}
+            obligations[identifier].setdefault(target,[]).extend(c for c in choices if c['key'] not in known)
     from .named_places import candidates as named_places
     for identifier,targets in named_places(db,version_id).items():
         for target,choices in targets.items():
             obligations[identifier].setdefault(target,[]).extend(choices)
     return obligations
+
+
+def rehomed_rows(db,version_id):
+    """Each reading's own view of its climbs: printed label and name, with the path it filed them under."""
+    return db.execute('''SELECT DISTINCT e.key,e.kind,f.field,f.value AS token,
+        f.citation->'locator'->'subject'->'path' AS path,
+        p.interpretation_id,p.target,i.ordinal,f.citation->'locator'->>'anchorId' AS anchor
+        FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+        JOIN interpretation_units i ON i.id=p.interpretation_id
+        JOIN entities e ON e.key=f.subject_key AND e.version_id=f.version_id
+        WHERE f.version_id=%s AND f.field IN ('source_label','name') AND jsonb_typeof(f.value)='string'
+        AND f.ready AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
+        AND p.target LIKE 'entity:%%' AND e.kind IN ('boulder','problem','route','pitch')
+        AND jsonb_typeof(f.citation->'locator'->'subject'->'path')='array'
+        ORDER BY i.ordinal,p.interpretation_id,p.target,e.key''',(version_id,)).fetchall()
+
+
+def _step(element):
+    kind,_,rest=str(element).partition(':')
+    return kind,identity(rest.split(':')[-1])
+
+
+def rehomed(rows):
+    """Climbs one reading files under a container of another kind with the same name.
+
+    A later reading may re-home a wall's routes from the sector it was first read as to a cliff of the
+    same name (Cabo da Roca, 2026-11-13: the 11-12 roped re-review read "Parede do Arpão" as a cliff
+    while topo photos read earlier kept it a sector, so 39 routes existed twice). The parent's technical
+    key differs, so the same-parent comparison never asks. Same printed number or name, same parent
+    name, parent of another kind and no contradicting ancestry make a comparison obligation, never a
+    merge: the native review decides from the originals.
+    """
+    from .semantics import placeholder
+    groups=defaultdict(list)
+    for row in rows:
+        path=[_step(element) for element in row['path']]
+        if len(path)<2:continue
+        parent_kind,parent=path[-2]
+        token=identity(str(row['token']))
+        if not parent or not token or placeholder(parent) or placeholder(token):continue
+        groups[(row['kind'],row['field'],parent,token)].append(
+            {**row,'parent_kind':parent_kind,'ancestry':{name for _,name in path[:-2] if name}})
+    result=defaultdict(dict)
+    for group in groups.values():
+        group.sort(key=lambda r:(r['ordinal'],str(r['interpretation_id']),r['target'],r['key']))
+        for position,later in enumerate(group):
+            prior=[row for row in group[:position] if row['key']!=later['key']
+                   and row['interpretation_id']!=later['interpretation_id']
+                   and row['parent_kind']!=later['parent_kind']
+                   and (not row['ancestry'] or not later['ancestry'] or row['ancestry']&later['ancestry'])]
+            # A later view already using an earlier key must not be asked to adopt a competing one.
+            if any(row['key']==later['key'] for row in group[:position]):continue
+            for earlier in {row['key']:row for row in reversed(prior)}.values():
+                choices=result[str(later['interpretation_id'])].setdefault(later['target'],[])
+                if any(choice['key']==earlier['key'] for choice in choices):continue
+                choices.append({'key':earlier['key'],'rootId':str(earlier['interpretation_id']),
+                    'target':earlier['target'],'anchorId':earlier['anchor'],
+                    'kind':earlier['kind'],'sourceAnchors':[earlier['anchor']] if earlier['anchor'] else [],
+                    'sourceRole':'definition','comparisonKind':'rehomed_parent',
+                    'parentPath':list(earlier['path'][:-1]),'bindingPolicy':REFERENCE_BINDING_POLICY})
+    return result
 
 
 def identity_tokens(row):
