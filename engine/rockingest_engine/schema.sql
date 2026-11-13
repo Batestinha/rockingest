@@ -908,3 +908,28 @@ CREATE TABLE IF NOT EXISTS source_map_plans (
     planned_at timestamptz NOT NULL
 );
 INSERT INTO engine_schema(version) VALUES(45) ON CONFLICT DO NOTHING;
+
+-- Source organisation is independent of capture format, processing state and fact approval.
+CREATE TABLE IF NOT EXISTS source_categories (
+    id uuid PRIMARY KEY,
+    name text NOT NULL CHECK(length(btrim(name)) BETWEEN 1 AND 80),
+    description text NOT NULL DEFAULT '' CHECK(length(description)<=500),
+    position integer NOT NULL DEFAULT 0 CHECK(position BETWEEN 0 AND 10000),
+    archived boolean NOT NULL DEFAULT false,
+    revision integer NOT NULL DEFAULT 1 CHECK(revision>=1)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS source_category_name ON source_categories(lower(name));
+CREATE TABLE IF NOT EXISTS source_category_assignments (
+    source_id uuid NOT NULL REFERENCES sources(id),
+    category_id uuid NOT NULL REFERENCES source_categories(id),
+    assigned_by uuid NOT NULL,
+    assigned_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(source_id,category_id)
+);
+CREATE INDEX IF NOT EXISTS source_category_members ON source_category_assignments(category_id,source_id);
+-- Starter data only. Neither name nor ID selects a code path, and both entries are editable.
+INSERT INTO source_categories(id,name,description,position) VALUES
+    ('c1a5c7a0-9c01-4a8c-917c-4526e17da56e','Topos','Climbing guides, areas, sectors, climbs and access information.',0),
+    ('7697cafa-145c-43c3-8120-90628d812aad','Gyms','Climbing facilities, opening hours, prices and services.',1)
+    ON CONFLICT DO NOTHING;
+INSERT INTO engine_schema(version) VALUES(46) ON CONFLICT DO NOTHING;

@@ -32,6 +32,8 @@ from .accounts import router as accounts_router
 app.include_router(accounts_router)
 from .notifications import router as notifications_router
 app.include_router(notifications_router)
+from .source_categories import router as categories_router
+app.include_router(categories_router)
 
 
 @app.exception_handler(capture.CaptureError)
@@ -73,11 +75,11 @@ def state():
 
 
 @app.get('/sources-overview/v2')
-def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False, interpretation: str | None = None, reviewedPages: bool = False, humanReview: bool = False, lifecycle: bool = False, section: str | None = None):
+def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False, interpretation: str | None = None, reviewedPages: bool = False, humanReview: bool = False, lifecycle: bool = False, section: str | None = None, categories: bool = False, category: str | None = None):
     with connect() as db:
         return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress, processing_details=processingDetails,
                               interpretation='v3' if interpretation=='v3' else interpretation=='v2', reviewed_pages=reviewedPages, human_review=humanReview, lifecycle=lifecycle,
-                              section=section)
+                              section=section, categories=categories, category=category)
 
 
 @app.get('/processing-activity')
