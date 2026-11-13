@@ -210,6 +210,32 @@ class MatchingMarkers(unittest.TestCase):
             self.assertEqual(maps.resolve({'name': 'Wall', 'kind': 'place'}, names), 'c')
             self.assertEqual(maps.resolve({'name': 'Line 6a+', 'kind': 'place'}, names), 'c')
 
+    def test_a_broader_place_name_cannot_locate_a_child_rock_through_a_route(self):
+        for kind in ('area', 'place', 'region'):
+            with self.subTest(kind=kind):
+                names = self.source_names([
+                    {**rock('general', kind, None, None), 'name': 'Ultramar'},
+                    {**rock('north', 'cliff', 'general', kind), 'name': 'Ultramar - Norte'},
+                    {**rock('route', 'route', 'north', 'cliff'), 'name': 'Ultramar'},
+                ])
+                self.assertIsNone(maps.resolve({'name': 'Ultramar', 'kind': 'place'}, names))
+                self.assertEqual(maps.resolve({'name': 'Ultramar - Norte', 'kind': 'place'}, names), 'north')
+
+    def test_a_sector_name_stays_with_the_sector_when_a_child_route_shares_it(self):
+        names = self.source_names([
+            {**rock('sector', 'sector', 'a', 'area'), 'name': 'Ultramar'},
+            {**rock('route', 'route', 'north', 'cliff'), 'name': 'Ultramar'},
+        ])
+        self.assertEqual(maps.resolve({'name': 'Ultramar', 'kind': 'place'}, names), 'sector')
+        self.assertEqual(maps.resolve({'name': 'Ultramar (Setor)', 'kind': 'sector'}, names), 'sector')
+
+    def test_a_problem_name_shared_with_a_place_does_not_locate_its_boulder(self):
+        names = self.source_names([
+            {**rock('place', 'place', None, None), 'name': 'Bay'},
+            {**rock('problem', 'problem', 'boulder', 'boulder'), 'name': 'Bay'},
+        ])
+        self.assertEqual(maps.spot_targets([{'line': 'Bay', 'point': [-9.4, 38.7]}], names), {})
+
     def test_a_name_shared_by_a_cliff_and_boulder_needs_a_sector_scope(self):
         names = {'same': {'cliff': {'c': rock('c', 'cliff', 's1')},
                           'boulder': {'b': rock('b', 'boulder', 's2')}}}
