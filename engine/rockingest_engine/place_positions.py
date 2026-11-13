@@ -834,7 +834,7 @@ def rough_among_exact(members):
     return {}
 
 
-def derive(db, version, preferred=()):
+def derive(db, version, preferred=(), eligible_subjects=None):
     """Turn fitted sketches into positions for boulders, then their sector and area."""
     source = str(version['source_id'])
     # One position per subject in a pass: the last one worked out. Storing the others would
@@ -845,13 +845,15 @@ def derive(db, version, preferred=()):
 
     def whereabouts(sector, lon, lat, located, marker, row):
         """The tightest rough anchor for a sector: where its page's sketch is anchored, and how sure that is."""
-        if not sector or located['uncertainty'] > WHEREABOUTS_METRES:
+        if not sector or located['uncertainty'] > WHEREABOUTS_METRES or eligible_subjects is not None and sector not in eligible_subjects:
             return
         anchor = located.get('anchorPage')
         where = located['locate'](anchor['x'], anchor['y']) if anchor else (lon, lat)
         if sector not in rough or located['uncertainty'] < rough[sector][2]['uncertainty']:
             rough[sector] = (where[0], where[1], located, marker, row)
     for sector, marker, lon, lat, located, row in best_marks(located_sectors(db, version)):
+        if eligible_subjects is not None and sector not in eligible_subjects:
+            continue
         if located['uncertainty'] > PLACEABLE_METRES:
             whereabouts(sector, lon, lat, located, marker, row)
             continue
@@ -860,6 +862,8 @@ def derive(db, version, preferred=()):
             chosen[sector] = (observation('', '', None, lon, lat, located['uncertainty'], located['method'], level=located.get('level', 'fitted')), marker, row['work_id'], 'landmark-sector')
     roughly = set()
     for subject_key, marker, lon, lat, located, row in best_marks(located_markers(db, version)):
+        if eligible_subjects is not None and subject_key not in eligible_subjects:
+            continue
         if located['uncertainty'] > WHEREABOUTS_METRES:
             continue
         if located['uncertainty'] > PLACEABLE_METRES:
@@ -880,7 +884,7 @@ def derive(db, version, preferred=()):
         for key, item in list(placed.items()):
             entity = db.execute('SELECT parent_key FROM entities WHERE key=%s', (key,)).fetchone()
             parent = entity and entity['parent_key']
-            if parent and db.execute('SELECT kind FROM entities WHERE key=%s', (parent,)).fetchone()['kind'] == level:
+            if parent and (eligible_subjects is None or parent in eligible_subjects) and db.execute('SELECT kind FROM entities WHERE key=%s', (parent,)).fetchone()['kind'] == level:
                 groups.setdefault(parent, []).append(item)
         for parent, items in groups.items():
             lon, lat = sum(i[0] for i in items) / len(items), sum(i[1] for i in items) / len(items)
@@ -1023,7 +1027,7 @@ def fill_unplaced(db, version, placed):
     return []
 
 
-def retract_replaced(db, version, stored):
+def retract_replaced(db, version, stored, eligible_subjects=None):
     """A subject has one calculated position: the one this pass chose.
 
     A position worked out from another page, or from an earlier reading of the map, otherwise
@@ -1043,8 +1047,13 @@ def retract_replaced(db, version, stored):
                                        observation=str(fact['observation_id']), visibility='MEMBERS', successor=True)
     return db.execute('''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%s AND f.removed AND f.verification_note=ANY(%s) AND r.previous_revision_id IS NOT NULL
+        AND (%s::text[] IS NULL OR f.subject_key=ANY(%s::text[]))
+        AND EXISTS(SELECT 1 FROM source_fact_revisions prior JOIN decisions d ON d.fact_id=prior.fact_id
+            AND d.fact_sha256=prior.sha256 AND d.decision='approved'
+            WHERE prior.observation_id=r.observation_id AND prior.revision<r.revision)
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT %s''',
-        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, STALE_CONTAINER, STALE_WHEREABOUTS, CORRECTED], BATCH)).fetchall()
+        (version['id'], [REPLACED, LEFTOVER, UNPLACEABLE, STALE_CONTAINER, STALE_WHEREABOUTS, CORRECTED],
+         list(eligible_subjects) if eligible_subjects is not None else None, list(eligible_subjects) if eligible_subjects is not None else None, BATCH)).fetchall()
 
 
 def placed_boulder_under(db, container_key, within=PLACEABLE_METRES):
@@ -1208,13 +1217,15 @@ def locality_page(db, version):
     return db.execute('SELECT id AS page_id FROM pages WHERE version_id=%s ORDER BY number LIMIT 1', (version['id'],)).fetchone()
 
 
-def pending_system_facts(db, version_id):
+def pending_system_facts(db, version_id, eligible_subjects=None):
     """Located facts with no decision whose subject a person has already approved something for."""
     return db.execute('''SELECT f.* FROM facts f WHERE f.version_id=%s AND f.field='spatial_observation' AND f.ready
+        AND (%s::text[] IS NULL OR f.subject_key=ANY(%s::text[]))
         AND NOT f.superseded AND NOT f.removed AND f.delivery_revision_id IS NOT NULL AND f.value->'normalized'<>'null'::jsonb
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256)
         AND EXISTS(SELECT 1 FROM facts other JOIN decisions d ON d.fact_id=other.id WHERE other.version_id=f.version_id
-            AND other.subject_key=f.subject_key AND d.decision='approved') ORDER BY f.id LIMIT %s''', (version_id, BATCH)).fetchall()
+            AND other.subject_key=f.subject_key AND d.decision='approved') ORDER BY f.id LIMIT %s''', (version_id, list(eligible_subjects) if eligible_subjects is not None else None,
+            list(eligible_subjects) if eligible_subjects is not None else None, BATCH)).fetchall()
 
 
 def deliver(db, version, facts, reason):
@@ -1352,15 +1363,17 @@ def _read_version_tokens(db, version_ids):
             JOIN entities e ON e.key=b.entity_key WHERE e.version_id=v.id),
         (SELECT count(*) FROM source_subject_identities i WHERE i.source_id=v.source_id),
         (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE d.state NOT IN ('delivered','revoked'))) FROM deliveries d WHERE d.version_id=v.id),
-        (SELECT concat_ws('/',count(*),count(receipt),max(completed_at)) FROM units u WHERE u.version_id=v.id)) AS token
+        (SELECT concat_ws('/',count(*),count(receipt),max(completed_at)) FROM units u WHERE u.version_id=v.id),
+        (SELECT concat_ws('/',count(*),sum(hashtext(concat_ws(':',i.id,i.state,i.revision_id))::bigint)) FROM interpretation_units i WHERE i.version_id=v.id),
+        (SELECT r.state FROM interpretation_runs r WHERE r.version_id=v.id)) AS token
         FROM versions v WHERE v.id=ANY(%s::uuid[])''', ([str(version_id) for version_id in version_ids],)).fetchall()}
 
 
 def schedule(db):
-    """One calibration per map page in finished sources; then keep positions delivered."""
+    """Publish settled positions while other branches reconcile; finish source-wide repairs once complete."""
     paused = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']
-    versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
-        WHERE v.current AND s.retired_at IS NULL AND r.state='complete' ''').fetchall()
+    versions = db.execute('''SELECT v.*,r.state AS interpretation_state FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
+        WHERE v.current AND s.retired_at IS NULL ''').fetchall()
     tokens = version_tokens(db, [version['id'] for version in versions])
     for version in versions:
         key = str(version['id'])
@@ -1377,12 +1390,45 @@ def schedule(db):
         # One source's trouble is that source's: the other sources carry on and this one is tried again next pass.
         try:
             with db.transaction():
-                _schedule_version(db, version, paused)
+                if version.get('interpretation_state', 'complete') == 'complete':
+                    _schedule_version(db, version, paused)
+                else:
+                    _schedule_settled_version(db, version, paused)
             # The token from before this pass: its own writes bring one more pass, which then writes nothing.
             _positions_checked[key] = (time.monotonic(), tokens.get(key), paused, human)
         except Exception:
             _positions_checked.pop(key, None)
             logging.getLogger(__name__).exception('positions pass failed for source version %s', version['id'])
+
+
+def _schedule_settled_version(db, version, paused):
+    """A bounded branch pass, without source-wide identity or hierarchy repairs.
+
+    All names participate in map matching so an unfinished duplicate cannot make
+    another name appear unique. Only settled subjects and ancestors may supply
+    positions or receive them. Full-source cleanup still waits for completion.
+    """
+    from . import linked_maps
+    from .publication_readiness import settled_subjects
+    wanted = None if paused else linked_maps.due(db, version['id'])
+    if wanted:
+        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+        workflow = f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
+        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    dispatch_ready_calibrations(db, version['id'], paused)
+    # Include any calibration just scheduled by this pass before selecting facts.
+    eligible = settled_subjects(db, version['id'])
+    if not eligible:
+        return
+    linked = linked_maps.apply(db, version, eligible_subjects=eligible)
+    stored = derive(db, version, preferred=linked, eligible_subjects=eligible) + linked
+    replaced = retract_replaced(db, version, stored, eligible_subjects=eligible)
+    facts = pending_system_facts(db, version['id'], eligible_subjects=eligible)
+    if facts:
+        deliver(db, version, facts, 'calculated map positions')
+    if replaced:
+        deliver(db, version, replaced, REPLACED)
 
 
 def calibration_pages(db, version_id):

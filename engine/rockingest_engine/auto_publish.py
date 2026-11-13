@@ -11,6 +11,7 @@ import time
 
 from .db import audit
 from .place_positions import BATCH, deliver, version_tokens
+from .publication_readiness import held_subjects_cte
 
 REASON = 'clean fact from a reliable source'
 SAMPLE_ONE_IN = 20
@@ -35,10 +36,12 @@ def doubt(fact=''):
 
 
 def clean_facts(db, version_id, limit=BATCH):
-    return db.execute(f'''WITH flagged AS (SELECT DISTINCT subject_key FROM facts WHERE version_id=%(version)s AND NOT superseded AND NOT removed
+    return db.execute(f'''WITH RECURSIVE {held_subjects_cte('%(version)s')},
+        flagged AS (SELECT DISTINCT subject_key FROM facts WHERE version_id=%(version)s AND NOT superseded AND NOT removed
             AND {doubt()})
         SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%(version)s AND NOT f.superseded AND NOT f.removed AND NOT {doubt('f.')}
+            AND NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key)
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
             AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)
             -- A later approved revision of the same statement means this one has been overtaken.
@@ -52,9 +55,9 @@ def clean_facts(db, version_id, limit=BATCH):
 
 
 def maintain(db):
-    """One batch per finished source per pass, and only once its last delivery has landed."""
+    """One settled batch per source per pass, once its last delivery has landed."""
     versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
-        JOIN interpretation_runs r ON r.version_id=v.id AND r.state='complete'
+        JOIN interpretation_runs r ON r.version_id=v.id
         WHERE v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file') AND v.sha256 IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked'))
           AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')''').fetchall()
