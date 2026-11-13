@@ -110,6 +110,16 @@ class FakeEntities:
 class AccessFollowsTheOwnersLevels(unittest.TestCase):
     PARKING = {'parking': {'name': 'Gate'}}
 
+    def test_reconciled_routes_keep_tide_evidence_without_problem_only_traits(self):
+        db = FakeEntities([('climb', 'route', 'sector'), ('problem', 'problem', 'boulder')])
+        wanted = [(subject, access.CHARACTERISTIC, key, {'key': key})
+                  for subject in ('climb', 'problem') for key in ('LANDING', 'HIGHBALL', 'TIDE_DEPENDENT')]
+        original = list(wanted)
+        placed = access._onto_sectors(db, wanted)
+        self.assertEqual([(subject, value['key']) for subject, _, _, value in placed],
+                         [('climb', 'TIDE_DEPENDENT'), ('problem', 'LANDING'), ('problem', 'HIGHBALL'), ('problem', 'TIDE_DEPENDENT')])
+        self.assertEqual(wanted, original)
+
     def test_what_was_said_of_a_sector_now_holding_sectors_goes_to_its_sectors(self):
         db = FakeEntities([('valley', 'area', 'region'), ('a', 'sector', 'valley'), ('b', 'sector', 'valley')])
         wanted = [('valley', access.SERVED_BY, 'P1', self.PARKING), ('valley', access.APPROACH, 'walk', {'directions': 'Follow the stream.'})]

@@ -376,11 +376,17 @@ def _onto_sectors(db, wanted):
     the subject may since have become a place or boulder in a sector, or an area holding sectors. What it said
     then goes to the sector it is in, or to each sector of the area. An approach goes only where it has one
     owner and that sector has none of its own, since a full approach belongs to one sector."""
+    from .climbing_core import characteristic_applies
     kinds = {row['key']: row['kind'] for row in db.execute('SELECT key,kind FROM entities WHERE key=ANY(%s)',
                                                            (list({item[0] for item in wanted}),)).fetchall()}
     own = {item[0] for item in wanted if item[1] == 'approach_route' and kinds.get(item[0]) == 'sector'}
     placed, seen = [], set()
     for subject, field, identity, value in wanted:
+        # A retained reading may describe a former problem now reconciled as a
+        # route or cliff. Keep that original evidence, but do not regenerate a
+        # problem-only characteristic on the new kind and abort all delivery.
+        if field == CHARACTERISTIC and not characteristic_applies(kinds.get(subject, ''), value['key']):
+            continue
         if field in SECTOR_FIELDS and kinds.get(subject) != 'sector':
             if kinds.get(subject) == 'area':
                 targets = [row['key'] for row in db.execute("SELECT key FROM entities WHERE parent_key=%s AND kind='sector' ORDER BY key",
