@@ -4,7 +4,7 @@ import unittest
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import interpretation as engine, review_feedback_batches
-from rockingest_engine.db import add_unit, audit, connect, stable_id, uid
+from rockingest_engine.db import add_unit, audit, connect, digest, stable_id, uid
 from test_engine import ACTOR, PersistenceTests
 from test_interpretation_v2 import InterpretationPersistenceTests
 
@@ -39,15 +39,16 @@ class FeedbackBatchTests(unittest.TestCase):
 
     def feedback(self, db, row, request=None, *, prompt='Do not restore the obsolete subject.', actor=ACTOR, target=None):
         fact = uid()
+        fingerprint = digest(fact)
         db.execute("""INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
             field,value,citation,fact_sha256,evidence_sha256,ready)
             VALUES(%s,%s,%s,%s,%s,'route','Old route','grade_system','"FRENCH"','{}',%s,%s,true)""",
-            (fact, row['version_id'], row['page_id'], row['work_id'], uid(), 'a' * 64, 'b' * 64))
+            (fact, row['version_id'], row['page_id'], row['work_id'], uid(), fingerprint, 'b' * 64))
         identifier = stable_id(request, fact, 'feedback') if request else uid()
         if request:
             db.execute("""INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
                 VALUES(%s,%s,%s,%s,'rejected',%s,%s,'"FRENCH"',%s)""",
-                (stable_id(request, fact), request, fact, actor, 'a' * 64, 'b' * 64, prompt))
+                (stable_id(request, fact), request, fact, actor, fingerprint, 'b' * 64, prompt))
         db.execute('INSERT INTO feedback(id,version_id,actor_id,prompt,targets) VALUES(%s,%s,%s,%s,%s)',
                    (identifier, row['version_id'], actor, prompt, Jsonb([fact])))
         if target:
