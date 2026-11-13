@@ -19,27 +19,50 @@ from psycopg.types.json import Jsonb
 from . import blobs
 from .db import audit, stable_id
 from .source_topos import display_photo
+from .publication_readiness import held_subjects_cte
 
 BATCH = 3  # Photos per pass; each is one small image already captured.
 
+# Facts on current guidebook pages retain geometry in the original image's
+# coordinates. Resolve that exact captured asset, never the composed review page.
+# Legacy photo pages without an image hash still identify their own photo.
+PHOTO_JOIN = """JOIN LATERAL (
+    SELECT image.image_blob,coalesce(container.title,p.title) container_title,
+           coalesce(container.url,p.url) container_url
+    FROM pages image JOIN units asset ON asset.id=image.unit_id
+    LEFT JOIN pages container ON container.id=image.container_page_id
+    WHERE image.version_id=f.version_id AND image.image_blob IS NOT NULL AND (
+      (f.value ? 'imageSha256' AND asset.kind='asset' AND image.image_blob=f.value->>'imageSha256') OR
+      (NOT f.value ? 'imageSha256' AND image.id=f.page_id AND image.container_page_id IS NOT NULL))
+    ORDER BY image.id LIMIT 1
+) photo ON true"""
+
 
 def _approved_lines(db, version_id):
-    return db.execute("""SELECT f.page_id,f.value,b.source_subject_id FROM facts f
+    rows = db.execute(f"""WITH RECURSIVE {held_subjects_cte('%(version)s')}
+        SELECT p.number,photo.*,f.value,b.source_subject_id FROM facts f
         JOIN pages p ON p.id=f.page_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
-        WHERE f.version_id=%s AND f.field='topo_line' AND f.subject_kind IN ('problem','route','pitch')
-          AND NOT f.superseded AND NOT f.removed AND p.image_blob IS NOT NULL AND p.container_page_id IS NOT NULL
+        {PHOTO_JOIN}
+        WHERE f.version_id=%(version)s AND f.field='topo_line' AND f.subject_kind IN ('problem','route','pitch')
+          AND NOT f.superseded AND NOT f.removed AND f.ready
+          AND NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key)
           AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved')
-        ORDER BY p.number,f.subject_key,f.created_at DESC""", (version_id,)).fetchall()
+        ORDER BY p.number,f.subject_key,f.created_at DESC LIMIT 100001""", {'version': version_id}).fetchall()
+    if len(rows) > 100000:
+        raise ValueError('Web topo publication exceeds its fact bound')
+    return rows
 
 
 def due(db):
     """Current web sources with an approved line on a captured photo that has not gone out yet."""
-    return db.execute("""SELECT DISTINCT v.* FROM versions v JOIN sources s ON s.id=v.source_id
+    return db.execute(f"""SELECT DISTINCT v.* FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL AND s.kind='web'
-        AND EXISTS(SELECT 1 FROM facts f JOIN pages p ON p.id=f.page_id
+        AND EXISTS(WITH RECURSIVE {held_subjects_cte('v.id')}
+            SELECT 1 FROM facts f JOIN pages p ON p.id=f.page_id {PHOTO_JOIN}
             WHERE f.version_id=v.id AND f.field='topo_line' AND f.subject_kind IN ('problem','route','pitch') AND NOT f.superseded AND NOT f.removed
-              AND jsonb_array_length(coalesce(f.value#>'{geometry,points}','[]'::jsonb))>=2
-              AND p.image_blob IS NOT NULL AND p.container_page_id IS NOT NULL
+              AND jsonb_array_length(coalesce(f.value#>'{{geometry,points}}','[]'::jsonb))>=2
+              AND f.ready
+              AND NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key)
               AND EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved')
               AND NOT EXISTS(SELECT 1 FROM source_topos t CROSS JOIN LATERAL jsonb_array_elements(t.payload->'lines') line
                   JOIN source_entity_bindings b ON b.source_subject_id::text=line->>'sourceSubjectId'
@@ -60,13 +83,13 @@ def queue(db, version):
                   for p in ((row['value'] or {}).get('geometry') or {}).get('points') or [] if 'x' in p and 'y' in p][:1024]
         if subject in sent or len(points) < 2:
             continue
-        lines = pages.setdefault(str(row['page_id']), {})
+        page = pages.setdefault(row['image_blob'], {'page': row, 'lines': {}})
+        lines = page['lines']
         # One line per climb and photo: the most recent reading of it.
         lines.setdefault(subject, {'sourceSubjectId': subject, 'label': ((row['value'] or {}).get('label') or '?')[:100], 'points': points})
     queued = 0
-    for page_id, lines in list(pages.items())[:BATCH]:
-        page = db.execute('''SELECT p.number,p.image_blob,c.title AS container_title,c.url AS container_url FROM pages p
-            JOIN pages c ON c.id=p.container_page_id WHERE p.id=%s''', (page_id,)).fetchone()
+    for item in list(pages.values())[:BATCH]:
+        page, lines = item['page'], item['lines']
         data = display_photo(blobs.read(page['image_blob']))
         with Image.open(io.BytesIO(data)) as shown:
             if shown.format != 'JPEG':
