@@ -101,15 +101,14 @@ class RetryLoopTests(unittest.TestCase):
         self.assertIsNone(capture.inline_image('data:image/png;base64,'))
         self.assertIsNone(capture.inline_image('https://example.org/a.png'))
 
-    def test_an_image_src_binds_to_the_asset_it_was_captured_as(self):
-        # The inventory sorts an image's query in its html but keys the asset as the page wrote it (Trama, Escalava).
-        asset = 'https://i0.wp.com/escalava.com/a.jpg?w=800&ssl=1'
-        markup = '<article><img src="https://i0.wp.com/escalava.com/a.jpg?ssl=1&amp;w=800"/></article>'
-        bound = web_documents.bind_asset_sources(markup, [asset])
-        self.assertIn('src="https://i0.wp.com/escalava.com/a.jpg?w=800&amp;ssl=1"', bound)
-        self.assertEqual(web_documents.bind_asset_sources(markup, []), markup)
-        exact = '<article><img src="https://example.org/b.jpg"/></article>'
-        self.assertEqual(web_documents.bind_asset_sources(exact, ['https://example.org/b.jpg']), exact)
+    def test_an_asset_is_found_under_the_src_the_inventory_wrote(self):
+        # The inventory sorts an image's query and percent-encodes its path; assets keep the address the page gave.
+        self.assertEqual(web_documents.canonical_asset_url('https://i0.wp.com/escalava.com/a.jpg?w=800&ssl=1'),
+                         'https://i0.wp.com/escalava.com/a.jpg?ssl=1&w=800')
+        self.assertEqual(web_documents.canonical_asset_url('https://cdn.pumpkin.pt/2018/09/rocódromo-FCMP-1.jpg'),
+                         'https://cdn.pumpkin.pt/2018/09/roc%C3%B3dromo-FCMP-1.jpg')
+        # Addresses the canonical form refuses are kept as they are.
+        self.assertEqual(web_documents.canonical_asset_url('data:image/gif;base64,R0lG'), 'data:image/gif;base64,R0lG')
 
     def test_a_settled_asset_without_an_image_is_not_missing(self):
         # Escala25: a video in an <img> settled as non_html_download; planning raised guidebook_asset_missing hourly.
@@ -217,8 +216,9 @@ class RetryLoopTests(unittest.TestCase):
         spacer = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='
         blocks = [{'id': 'zwj', 'kind': 'text', 'html': '\u200d'},
                   {'id': 'zwnj', 'kind': 'text', 'html': '<p>\u200c</p>'},
-                  {'id': 'pixel', 'kind': 'text', 'html': '<a href="https://mobiri.se/4329780"><img></a>', 'assets': [spacer]}]
-        self.assertEqual([web_documents.visible_text(b) for b in blocks], ['', '', ''])
+                  {'id': 'pixel', 'kind': 'text', 'html': '<a href="https://mobiri.se/4329780"><img></a>', 'assets': [spacer]},
+                  {'id': 'tracker', 'kind': 'text', 'html': '<img src="https://e.org/p.gif">', 'assets': ['https://e.org/p.gif']}]
+        self.assertEqual([web_documents.visible_text(b) for b in blocks], ['', '', '', ''])
         self.assertEqual(web_documents.visible_text({'html': '<p>\u200dVia\u200c 6a\u200e</p>'}), 'Via 6a')
 
         class Db:
@@ -234,7 +234,8 @@ class RetryLoopTests(unittest.TestCase):
         with mock.patch('rockingest_engine.blobs.read', return_value=gif), \
              mock.patch('climbing_web_capture.visual_evidence.render_pages', side_effect=AssertionError('nothing to draw')):
             result = web_documents.render(Db(), {'version_id': 'v', 'input': {'blocks': blocks, 'path': []}})
-        self.assertEqual(result, {'pages': [], 'renderedBlocks': ['zwj', 'zwnj', 'pixel'], 'nonVisualBlocks': ['zwj', 'zwnj', 'pixel']})
+        self.assertEqual(result, {'pages': [], 'renderedBlocks': ['zwj', 'zwnj', 'pixel', 'tracker'],
+                                  'nonVisualBlocks': ['zwj', 'zwnj', 'pixel', 'tracker']})
 
 if __name__ == '__main__':
     unittest.main()
