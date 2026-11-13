@@ -36,6 +36,12 @@ def _characteristics():
     return json.loads((DIRECTORY / 'rockexplorer.characteristics.json').read_text())
 
 
+def characteristic_applies(subject_kind, key):
+    registry = _characteristics()
+    kind = registry['sourceKindAliases'].get(subject_kind.upper(), subject_kind.upper())
+    return kind in registry['definitions'][key]['appliesTo']
+
+
 def validate_claim(subject_kind, field, value):
     if field not in FIELDS:
         return
@@ -52,5 +58,5 @@ def validate_claim(subject_kind, field, value):
         ids = value['pitchSourceSubjectIds']
         if kind != 'ROUTE' or len(set(ids)) != len(ids) or (value['sequenceComplete'] and (not ids or value['statedPitchCount'] not in (None, len(ids)))):
             raise ValueError('Pitch sequence requires a route and a complete, unique stated sequence')
-    if field == 'characteristic' and kind not in registry['definitions'][value['key']]['appliesTo']:
+    if field == 'characteristic' and not characteristic_applies(subject_kind, value['key']):
         raise ValueError('Characteristic does not apply to this subject')
