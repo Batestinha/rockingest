@@ -166,6 +166,43 @@ NAMES = {'fineclimb': {'problem': {'p1': rock('p1', 'problem', 'b1', 'boulder')}
 
 
 class MatchingMarkers(unittest.TestCase):
+    def source_names(self, rows):
+        class Database:
+            def execute(self, sql, params):
+                return CapturedWebMaps.Result(rows)
+        return maps.subjects_by_name(Database(), 'source-version')
+
+    def test_a_map_can_qualify_a_cliff_with_its_recorded_parent(self):
+        names = self.source_names([{**rock('c', 'cliff', 'area', 'area'),
+                                    'name': 'Parede do Arpão', 'parent_names': ['Ultramar']}])
+        self.assertEqual(maps.resolve({'name': 'Ultramar - Parede do Arpão', 'kind': 'place'}, names), 'c')
+        self.assertIsNone(maps.resolve({'name': 'Elsewhere - Parede do Arpão', 'kind': 'place'}, names))
+
+    def test_an_internal_sector_label_keeps_its_actual_parent_scope(self):
+        names = self.source_names([{**rock('c', 'cliff', 'area', 'area'),
+                                    'name': 'Arco', 'parent_names': ['Praia da Aroeira']}])
+        self.assertEqual(maps.resolve({'name': 'Praia da Aroeira sector Arco', 'kind': 'place'}, names), 'c')
+        self.assertIsNone(maps.resolve({'name': 'Praia da Ursa sector Arco', 'kind': 'place'}, names))
+
+    def test_parent_names_disambiguate_shared_names_without_guessed_ancestry(self):
+        names = self.source_names([{**rock('a', 'cliff', 'p1', 'area'), 'name': 'Arco', 'parent_names': ['One']},
+                                   {**rock('b', 'cliff', 'p2', 'area'), 'name': 'Arco', 'parent_names': ['Two']},
+                                   {**rock('c', 'cliff', None, None), 'name': 'Gaivota', 'parent_names': []}])
+        self.assertEqual(maps.resolve({'name': 'One - Arco', 'kind': 'place'}, names), 'a')
+        self.assertIsNone(maps.resolve({'name': 'Arco', 'kind': 'place'}, names))
+        self.assertIsNone(maps.resolve({'name': 'One - Gaivota', 'kind': 'place'}, names))
+
+    def test_qualified_spelling_collisions_remain_ambiguous(self):
+        names = self.source_names([{**rock('a', 'cliff', 'p', 'area'), 'name': 'Arco', 'parent_names': ['One']},
+                                   {**rock('b', 'boulder'), 'name': 'One Arco', 'parent_names': []}])
+        self.assertIsNone(maps.resolve({'name': 'One - Arco', 'kind': 'place'}, names))
+
+    def test_bloco_and_boulder_are_equivalent_only_for_boulder_names(self):
+        names = self.source_names([{**rock('b'), 'name': 'Boulder do Abano', 'parent_names': []},
+                                   {**rock('r', 'route', 'c', 'cliff'), 'name': 'Boulder Dreams', 'parent_names': []}])
+        self.assertEqual(maps.resolve({'name': 'Bloco do Abano', 'kind': 'place'}, names), 'b')
+        self.assertIsNone(maps.resolve({'name': 'Bloco Dreams', 'kind': 'place'}, names))
+
     def test_cliffs_and_low_cliffs_can_be_identified_directly_or_by_their_routes(self):
         for kind in ('cliff', 'low_cliff'):
             names = {'wall': {kind: {'c': rock('c', kind)}},

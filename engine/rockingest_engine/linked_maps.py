@@ -270,13 +270,40 @@ def due(db, version_id):
     return {'key': UNIT_VERSION, 'input': {'stage': STAGE}}
 
 
+def subject_spellings(row):
+    """Literal names, optionally qualified by their recorded parent's name.
+
+    Maps write "Ultramar - Parede do Arpão" where the source names the cliff
+    "Parede do Arpão" under Ultramar. The parent is evidence, not a guessed
+    prefix. A Portuguese bloco and an English boulder are the same rock type.
+    Every spelling still shares the normal ambiguity check across subjects.
+    """
+    originals = {row['name']}
+    if row['kind'] == 'boulder':
+        found = re.match(r'^(bloco|boulder)\b[\s:-]*(.+)$', row['name'], re.I)
+        if found:
+            other = 'Boulder' if found[1].lower() == 'bloco' else 'Bloco'
+            originals.add(other + ' ' + found[2])
+    spellings = {climb_name(name) for name in originals}
+    for parent in row.get('parent_names') or []:
+        for name in originals:
+            for separator in (' ', ' sector ', ' setor '):
+                spellings.add(climb_name(parent + separator + name))
+    return spellings
+
+
 def subjects_by_name(db, version_id):
-    rows = db.execute("""SELECT e.key,e.kind,e.parent_key,n.value#>>'{}' AS name,p.kind AS parent_kind FROM entities e LEFT JOIN entities p ON p.key=e.parent_key
+    rows = db.execute("""SELECT DISTINCT e.key,e.kind,e.parent_key,n.value#>>'{}' AS name,p.kind AS parent_kind,
+        ARRAY(SELECT DISTINCT pn.value#>>'{}' FROM facts pn WHERE pn.version_id=e.version_id
+            AND pn.subject_key=e.parent_key AND pn.field='name' AND jsonb_typeof(pn.value)='string'
+            AND NOT pn.superseded AND NOT pn.removed) AS parent_names
+        FROM entities e LEFT JOIN entities p ON p.key=e.parent_key
         JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
         WHERE e.version_id=%s AND e.kind IN ('sector','boulder','cliff','low_cliff','problem','route')""", (version_id,)).fetchall()
     names = {}
     for row in rows:
-        names.setdefault(climb_name(row['name']), {}).setdefault(row['kind'], {})[row['key']] = row
+        for spelling in subject_spellings(row):
+            names.setdefault(spelling, {}).setdefault(row['kind'], {})[row['key']] = row
     return names
 
 
