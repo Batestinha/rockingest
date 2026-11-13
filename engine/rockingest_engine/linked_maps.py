@@ -324,7 +324,7 @@ def sector_scopes(markers, names):
     return scopes
 
 
-def resolve(marker, names, scopes=None):
+def resolve(marker, names, scopes=None, eligible_subjects=None):
     """The sector or rock a marker gives a position for. A name two things share says nothing,
     unless the map tags the marker with a sector and only one of them is in that sector."""
     found = names.get(climb_name(marker['name']), {})
@@ -348,6 +348,8 @@ def resolve(marker, names, scopes=None):
     if rock_candidates:
         return None  # Different rock kinds do not make a shared name unambiguous.
     climb = within('problem') or within('route')
+    if climb and eligible_subjects is not None and climb['key'] not in eligible_subjects:
+        return None
     # A route can share the area's name. Its general map marker does not then
     # identify the particular rock that happens to contain that route.
     if climb and climb['parent_kind'] in ROCK_KINDS and not any(found.get(kind) for kind in PLACE_KINDS):
@@ -364,12 +366,12 @@ def believable(markers, names):
     return matched >= MINIMUM_MATCHES and matched / max(1, len(places)) >= MINIMUM_SHARE
 
 
-def spot_targets(spots, names):
+def spot_targets(spots, names, eligible_subjects=None):
     """A spot linked beside a climb's line in the text is where that climb's rock is."""
     targets = {}
     for spot in spots:
         words = re.sub(r'^\s*\d+\s*[-–]\s*', '', spot.get('line') or '')
-        key = resolve({'name': words, 'kind': 'place'}, names)
+        key = resolve({'name': words, 'kind': 'place'}, names, eligible_subjects=eligible_subjects)
         if key:
             targets.setdefault(key, []).append(spot['point'])
     return targets
@@ -396,7 +398,7 @@ def _position(lon, lat, metres, method):
     return value
 
 
-def apply(db, version):
+def apply(db, version, eligible_subjects=None):
     """Position only subjects individually identified on the guide's linked map."""
     from .place_positions import _approved, _store
     rows = db.execute("""SELECT id,receipt FROM units WHERE version_id=%s AND input_key=%s AND receipt IS NOT NULL""", (version['id'], UNIT_VERSION)).fetchall()
@@ -406,6 +408,8 @@ def apply(db, version):
     unit, receipt = rows[0]['id'], rows[0]['receipt']
     stored, placed, source = [], {}, str(version['source_id'])
     def put(key, point, metres, method, origin):
+        if eligible_subjects is not None and key not in eligible_subjects:
+            return
         if not _approved(db, version['id'], key):
             return
         citation = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_key=%s AND NOT superseded AND NOT removed ORDER BY field='name' DESC LIMIT 1""", (version['id'], key)).fetchone()
@@ -416,7 +420,7 @@ def apply(db, version):
             continue
         marks, scopes = {}, sector_scopes(found['markers'], names)
         for marker in found['markers']:
-            key = marker['kind'] != 'parking' and resolve(marker, names, scopes)
+            key = marker['kind'] != 'parking' and resolve(marker, names, scopes, eligible_subjects)
             if key:
                 marks.setdefault(key, []).append(marker['point'])
         for key, points in marks.items():
@@ -424,7 +428,7 @@ def apply(db, version):
             if point:
                 placed[key] = point
                 put(key, point, MAP_METRES, f"the map the guide links to: {found['name']}"[:200], 'linked-map:' + found['id'])
-    for key, points in spot_targets(receipt.get('spots') or [], names).items():
+    for key, points in spot_targets(receipt.get('spots') or [], names, eligible_subjects).items():
         point = agreed_point(points)
         if point and key not in placed:
             placed[key] = point
