@@ -9,7 +9,7 @@ const Ring=z.array(Position).min(4).max(8192).refine(points=>points[0]![0]===poi
 export const SpatialPolygonV1Schema=z.object({type:z.literal('Polygon'),coordinates:z.array(Ring).min(1).max(32)}).strict();
 export const SpatialGeometryV1Schema=z.union([GeoJsonPointSchema,
   z.object({type:z.literal('LineString'),coordinates:z.array(Position).min(2).max(8192)}).strict(),SpatialPolygonV1Schema]);
-export const SpatialSubjectKindSchema=z.enum(['region','area','crag','sector','wall','boulder','place','problem','route','pitch']);
+export const SpatialSubjectKindSchema=z.enum(['region','area','crag','sector','wall','boulder','low_cliff','cliff','place','problem','route','pitch','parking']);
 export const SpatialLocationRoleSchema=z.enum(['subject_position','area_reference','entrance','parking','trailhead','approach','boundary','unknown']);
 export const SourceSpatialObservationV1Schema=z.object({
   schemaVersion:z.literal(1),contract:z.literal('source.spatial-observation.v1'),
