@@ -151,7 +151,11 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
                 is_pdf = media == 'application/pdf' or '.pdf' in disposition
                 if is_pdf and not pdf_consent:
                     return {'pdf': url}
-                if not pdf_consent and (media == 'application/octet-stream' or 'attachment' in disposition):
+                # Next.js serves its optimized images as attachments by default: an image asked for and labelled
+                # as one is still that image (16 Bloco Bouldering photos were offered as PDF choices, 2026-11-12).
+                # A body that starts with %PDF- is still caught below.
+                attached_image = image_only and media.startswith('image/')
+                if not pdf_consent and (media == 'application/octet-stream' or ('attachment' in disposition and not attached_image)):
                     return {'pdf': url}
                 allowed = media.startswith('image/') if image_only else media in ('text/html', 'application/xhtml+xml', '')
                 if not pdf_consent and not allowed:

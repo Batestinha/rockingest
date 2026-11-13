@@ -109,9 +109,11 @@ def website_bundles(db, version_id, *, canonical_images=True):
 def settled_without_image(db, version_id):
     """Asset URLs whose unit settled without an image (a vector icon, a video in an <img>, an undecodable inline
     image): rendering and planning leave them out, so interpretation does too. Interpreting such sources raised
-    interpretation_source_asset_missing every minute once their render stopped failing (2026-11-12)."""
+    interpretation_source_asset_missing every minute once their render stopped failing (2026-11-12). An asset
+    answered as a download (octet-stream or attachment: a Next.js /_next/image on Bloco Bouldering) settles as a PDF
+    choice that render shows as a placeholder; until someone chooses it, it holds no image either."""
     rows=db.execute("""SELECT input_key,input FROM units WHERE version_id=%s AND kind='asset'
-        AND receipt IS NOT NULL AND receipt ? 'skipped'""",(str(version_id),)).fetchall()
+        AND receipt IS NOT NULL AND (receipt ? 'skipped' OR receipt ? 'pdf')""",(str(version_id),)).fetchall()
     return {r['input'].get('url',r['input_key']) for r in rows}|{r['input_key'] for r in rows}
 
 

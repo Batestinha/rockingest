@@ -6,6 +6,7 @@ from unittest import mock
 
 import httpx
 
+import base64
 import json
 
 from rockingest_engine import capture, interpretation_evidence, linked_maps, views, web_documents, web_visual_context
@@ -76,6 +77,21 @@ class RetryLoopTests(unittest.TestCase):
         self.assertFalse(capture.website_answer('website_inventory_image_coverage'))
         self.assertEqual(views.issue_kind('website_inventory_image_coverage'), 'defect')
 
+    def test_an_image_served_as_an_attachment_is_still_an_image(self):
+        # Next.js /_next/image answers with Content-Disposition: attachment by default (Bloco Bouldering).
+        png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+        def answer(body, media):
+            return httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body, headers={
+                'content-type': media, 'content-disposition': 'attachment; filename="video_frame.webp"'})), follow_redirects=False)
+        url = 'https://blocobouldering.com/_next/image?url=%2Fassets%2Fvideo_frame.jpg&w=1920&q=75'
+        image = capture.fetch(url, image_only=True, client=answer(png, 'image/png'), validate=lambda u: u)
+        self.assertNotIn('pdf', image)
+        self.assertEqual(image['media'], 'image/png')
+        # A page attachment, an unlabelled download, or a PDF body behind an image label still waits for a choice.
+        self.assertEqual(capture.fetch(url, client=answer(png, 'image/png'), validate=lambda u: u), {'pdf': url})
+        self.assertEqual(capture.fetch(url, image_only=True, client=answer(png, 'application/octet-stream'), validate=lambda u: u), {'pdf': url})
+        self.assertEqual(capture.fetch(url, image_only=True, client=answer(b'%PDF-1.7 x', 'image/png'), validate=lambda u: u), {'pdf': url})
+
     def test_an_inline_image_is_read_from_the_page(self):
         gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='
         image = capture.inline_image(gif)
@@ -85,15 +101,14 @@ class RetryLoopTests(unittest.TestCase):
         self.assertIsNone(capture.inline_image('data:image/png;base64,'))
         self.assertIsNone(capture.inline_image('https://example.org/a.png'))
 
-    def test_an_image_src_binds_to_the_asset_it_was_captured_as(self):
-        # The inventory sorts an image's query in its html but keys the asset as the page wrote it (Trama, Escalava).
-        asset = 'https://i0.wp.com/escalava.com/a.jpg?w=800&ssl=1'
-        markup = '<article><img src="https://i0.wp.com/escalava.com/a.jpg?ssl=1&amp;w=800"/></article>'
-        bound = web_documents.bind_asset_sources(markup, [asset])
-        self.assertIn('src="https://i0.wp.com/escalava.com/a.jpg?w=800&amp;ssl=1"', bound)
-        self.assertEqual(web_documents.bind_asset_sources(markup, []), markup)
-        exact = '<article><img src="https://example.org/b.jpg"/></article>'
-        self.assertEqual(web_documents.bind_asset_sources(exact, ['https://example.org/b.jpg']), exact)
+    def test_an_asset_is_found_under_the_src_the_inventory_wrote(self):
+        # The inventory sorts an image's query and percent-encodes its path; assets keep the address the page gave.
+        self.assertEqual(web_documents.canonical_asset_url('https://i0.wp.com/escalava.com/a.jpg?w=800&ssl=1'),
+                         'https://i0.wp.com/escalava.com/a.jpg?ssl=1&w=800')
+        self.assertEqual(web_documents.canonical_asset_url('https://cdn.pumpkin.pt/2018/09/rocódromo-FCMP-1.jpg'),
+                         'https://cdn.pumpkin.pt/2018/09/roc%C3%B3dromo-FCMP-1.jpg')
+        # Addresses the canonical form refuses are kept as they are.
+        self.assertEqual(web_documents.canonical_asset_url('data:image/gif;base64,R0lG'), 'data:image/gif;base64,R0lG')
 
     def test_a_settled_asset_without_an_image_is_not_missing(self):
         # Escala25: a video in an <img> settled as non_html_download; planning raised guidebook_asset_missing hourly.
@@ -115,6 +130,7 @@ class RetryLoopTests(unittest.TestCase):
         class Db:
             def execute(self, sql, args=()):
                 assert "receipt ? 'skipped'" in sql
+                assert "receipt ? 'pdf'" in sql, 'a download offered as a PDF choice holds no image either (Bloco)'
                 return Result([{'input_key': 'https://e.org/icon.svg', 'input': {'url': 'https://e.org/icon.svg'}},
                                {'input_key': 'data:image/gif;base64,R0lG', 'input': {}}])
 
@@ -193,6 +209,33 @@ class RetryLoopTests(unittest.TestCase):
         # prepare() reads accepted_outlines[language]['receipt'].get('outlineRecipe') for settled outlines too.
         self.assertEqual(settled['receipt']['outlineRecipe'], 'r1')
         self.assertTrue(settled['receipt']['settled'])
+
+    def test_blocks_that_draw_nothing_render_as_non_visual(self):
+        # Production blocks, 2026-11-12: upa! (a lone zero-width joiner), Ericeira (a paragraph holding a zero-width
+        # non-joiner, and a link around an <img> whose asset is a 1x1 data: GIF). Each failed coverage every hour.
+        spacer = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='
+        blocks = [{'id': 'zwj', 'kind': 'text', 'html': '\u200d'},
+                  {'id': 'zwnj', 'kind': 'text', 'html': '<p>\u200c</p>'},
+                  {'id': 'pixel', 'kind': 'text', 'html': '<a href="https://mobiri.se/4329780"><img></a>', 'assets': [spacer]},
+                  {'id': 'tracker', 'kind': 'text', 'html': '<img src="https://e.org/p.gif">', 'assets': ['https://e.org/p.gif']}]
+        self.assertEqual([web_documents.visible_text(b) for b in blocks], ['', '', '', ''])
+        self.assertEqual(web_documents.visible_text({'html': '<p>\u200dVia\u200c 6a\u200e</p>'}), 'Via 6a')
+
+        class Db:
+            def execute(self, sql, args=()):
+                return Result([{'blob': 'gif'}] if 'p.blob' in sql else [])
+            def commit(self): pass
+
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchone(self): return self.rows[0] if self.rows else None
+
+        gif = base64.b64decode(spacer.split(',', 1)[1])
+        with mock.patch('rockingest_engine.blobs.read', return_value=gif), \
+             mock.patch('climbing_web_capture.visual_evidence.render_pages', side_effect=AssertionError('nothing to draw')):
+            result = web_documents.render(Db(), {'version_id': 'v', 'input': {'blocks': blocks, 'path': []}})
+        self.assertEqual(result, {'pages': [], 'renderedBlocks': ['zwj', 'zwnj', 'pixel', 'tracker'],
+                                  'nonVisualBlocks': ['zwj', 'zwnj', 'pixel', 'tracker']})
 
 if __name__ == '__main__':
     unittest.main()
