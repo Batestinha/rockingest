@@ -64,6 +64,46 @@ class WebTopoDatabaseTests(RopedGradesDatabaseTests):
             self.assertEqual(latest['revision'], 2)
             self.assertEqual([line['label'] for line in latest['payload']['lines']], ['1', '3'])
 
+    def test_guidebook_page_lines_resolve_the_exact_asset_not_the_review_page(self):
+        version, routes, problem, grades = self.crag()
+        with connect() as db:
+            db.execute("UPDATE sources SET kind='web' WHERE id=%s", (version['source_id'],))
+            asset_id = self.photo_page(db, version)
+            asset = db.execute('SELECT * FROM pages WHERE id=%s', (asset_id,)).fetchone()
+            review_id = asset['container_page_id']
+            db.execute("UPDATE units SET kind='asset' WHERE id=%s", (asset['unit_id'],))
+            db.execute('UPDATE pages SET container_page_id=NULL WHERE id=%s', (asset_id,))
+            # Current facts point at a combined guidebook page for review, while
+            # their geometry belongs to the hash-bound original photo.
+            line = self.line(db, version, routes['Sport'], review_id, '1', approved=True)
+            db.execute("UPDATE facts SET value=value||%s::jsonb WHERE id=%s",
+                       (Jsonb({'imageSha256': asset['image_blob']}), line))
+            unapproved = self.line(db, version, routes['Roman'], review_id, '2', approved=False)
+            db.execute("UPDATE facts SET value=value||%s::jsonb WHERE id=%s",
+                       (Jsonb({'imageSha256': asset['image_blob']}), unapproved))
+            missing = self.line(db, version, routes['Aid'], review_id, '3', approved=True)
+            db.execute("UPDATE facts SET value=value||%s::jsonb WHERE id=%s",
+                       (Jsonb({'imageSha256': 'f' * 64}), missing))
+            self.assertEqual([v['id'] for v in web_topos.due(db)], [version['id']])
+            self.assertEqual(web_topos.queue(db, version), 1)
+            payload = db.execute('SELECT payload FROM source_topos WHERE version_id=%s', (version['id'],)).fetchone()['payload']
+            self.assertEqual(payload['imageSha256'], asset['image_blob'])
+            self.assertEqual([item['label'] for item in payload['lines']], ['1'])
+            self.assertEqual(payload['lines'][0]['points'], [{'x': 0.4, 'y': 0.3}, {'x': 0.42, 'y': 0.6}])
+            self.assertEqual(web_topos.queue(db, version), 0)
+            self.assertEqual(web_topos.due(db), [])
+
+    def test_approved_topo_still_waits_for_unsettled_subject_evidence(self):
+        version, routes, problem, grades = self.crag()
+        with connect() as db:
+            db.execute("UPDATE sources SET kind='web' WHERE id=%s", (version['source_id'],))
+            page = self.photo_page(db, version)
+            self.line(db, version, routes['Sport'], page, '1', approved=True)
+            db.execute('UPDATE facts SET ready=false WHERE id=%s', (grades['Sport'],))
+            self.assertEqual(web_topos.queue(db, version), 0)
+            db.execute('UPDATE facts SET ready=true WHERE id=%s', (grades['Sport'],))
+            self.assertEqual(web_topos.queue(db, version), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
