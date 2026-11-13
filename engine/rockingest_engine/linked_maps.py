@@ -33,6 +33,7 @@ MOST_CAPTURED_PAGES = 1024
 MOST_CAPTURED_PAGE_BYTES = 32 * 1024 * 1024
 MOST_CAPTURED_BYTES = 256 * 1024 * 1024
 ROCK_KINDS = ('boulder', 'cliff', 'low_cliff')
+PLACE_KINDS = ('sector', 'area', 'place', 'region')
 KML = '{http://www.opengis.net/kml/2.2}'
 MINIMUM_MATCHES, MINIMUM_SHARE = 3, 0.3
 MAP_METRES, SPOT_METRES = 15.0, 60.0  # A marker someone placed, and the middle of a view they linked to.
@@ -299,7 +300,7 @@ def subjects_by_name(db, version_id):
             AND NOT pn.superseded AND NOT pn.removed) AS parent_names
         FROM entities e LEFT JOIN entities p ON p.key=e.parent_key
         JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
-        WHERE e.version_id=%s AND e.kind IN ('sector','boulder','cliff','low_cliff','problem','route')""", (version_id,)).fetchall()
+        WHERE e.version_id=%s AND e.kind IN ('sector','area','place','region','boulder','cliff','low_cliff','problem','route')""", (version_id,)).fetchall()
     names = {}
     for row in rows:
         for spelling in subject_spellings(row):
@@ -347,7 +348,9 @@ def resolve(marker, names, scopes=None):
     if rock_candidates:
         return None  # Different rock kinds do not make a shared name unambiguous.
     climb = within('problem') or within('route')
-    if climb and climb['parent_kind'] in ROCK_KINDS:
+    # A route can share the area's name. Its general map marker does not then
+    # identify the particular rock that happens to contain that route.
+    if climb and climb['parent_kind'] in ROCK_KINDS and not any(found.get(kind) for kind in PLACE_KINDS):
         return climb['parent_key']
     sector = _one(found.get('sector'))
     return sector['key'] if sector else None
