@@ -2,7 +2,7 @@ import {TopoGeometrySchema,type FactWorkspace,type ReviewFact,type SourceFactSub
 
 export function pageInterpretationMessage(pages:FactWorkspace['pages']):string|undefined {
   const states=pages.map(page=>page.interpretation?.state);
-  if(states.includes('waiting'))return 'This page is not fully interpreted. Rockingest will retry automatically.';
+  if(states.includes('waiting'))return 'This page is not fully interpreted. RockIngest will retry automatically.';
   if(states.includes('repairing'))return 'Correcting an interpretation that did not match this page. Facts are not yet complete.';
   if(states.includes('verifying'))return 'Checking the extracted meaning against this page. Facts are not yet complete.';
   if(states.some(state=>state==='pending'||state==='processing'))return 'Reading this page, including its maps and images. Facts are not yet complete.';

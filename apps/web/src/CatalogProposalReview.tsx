@@ -73,7 +73,7 @@ export function CatalogProposalReview({detail,sourceId,access,reload,onInspectPa
       "This source has no RockDB candidate identities. Topo export review remains available in its workspace."}</Typography.Text>
     {!allowed&&candidateCount?<Typography.Text type="secondary">{detail.batches.length?
       "This cycle already has sealed RockDB batches. Inspect or retry their retained receipts below.":
-      "Submission waits for the verified RockDB source copy. Final Stamps are recorded in Rockingest per proposal."}</Typography.Text>:null}
+      "Submission waits for the verified RockDB source copy. Final Stamps are recorded in RockIngest per proposal."}</Typography.Text>:null}
     <Button disabled={!access.review||!candidateCount} onClick={()=>{setOpen(true);setPage(1);setRefresh(value=>value+1);}}>{pageId?"Review this page":"Review proposals"}</Button>
   </Space>
     <Modal title="Review source-bound RockDB proposal" open={open} width={960} destroyOnHidden

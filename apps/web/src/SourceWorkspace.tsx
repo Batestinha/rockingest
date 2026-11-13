@@ -12,7 +12,7 @@ export type SourceSelection={documentId?:string|undefined;cycleId?:string|undefi
 const friendly = (value:string) => value.replace(/([a-z])([A-Z])/gu,'$1 $2').replaceAll("_"," ").replace(/^./u,letter=>letter.toUpperCase());
 const backgroundReviewBlockers=new Set([
   "Processing and automated review are still running",
-  "Automated page review failed; Rockingest will retry automatically"
+  "Automated page review failed; RockIngest will retry automatically"
 ]);
 const operatorReviewBlockers=(detail:SourceDetail)=>detail.workflowBlockers.filter(blocker=>!backgroundReviewBlockers.has(blocker));
 const date = (value:string) => new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
@@ -93,7 +93,7 @@ function AddSources({onFinished,onOpen}:{onFinished:()=>void;onOpen:(sourceId:st
   };
   return <Card title="Add sources">
     <Space direction="vertical" className="full-width" size="middle">
-      <Paragraph type="secondary">Our promise: add files or monitored URLs, and Rockingest handles capture, preparation, extraction, automated verification and recovery fully unattended. You review, correct and approve the extracted facts.</Paragraph>
+      <Paragraph type="secondary">Our promise: add files or monitored URLs, and RockIngest handles capture, preparation, extraction, automated verification and recovery fully unattended. You review, correct and approve the extracted facts.</Paragraph>
       <Space wrap align="start">
         <label className="source-file-picker"><FilePlus2 size={16}/> Choose files<input type="file" multiple accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp" onChange={event=>{addFiles(event.target.files);event.target.value="";}} /></label>
         <div style={{minWidth:280,flex:1}}><Input.TextArea aria-label="URLs to monitor" placeholder="Paste one URL per line" rows={2} value={urlText} onChange={event=>setUrlText(event.target.value)}/><Button icon={<Globe2 size={15}/>} onClick={addUrls} disabled={!urlText.trim()}>Add URLs</Button></div>
@@ -240,7 +240,7 @@ export function SourceQueueScreen({access,onOpen}:{access:WorkspaceAccess;onOpen
     void poll();return()=>{stopped=true;clearTimeout(timer);};
   },[q,status,page,revision,message]);
   return <Space direction="vertical" size="large" className="full-width">
-    <div className="page-heading"><div><Text className="eyebrow">ROCKINGEST</Text><Title level={2}>Source queue</Title></div>
+    <div className="page-heading"><div><Text className="eyebrow">RockIngest</Text><Title level={2}>Source queue</Title></div>
       <Button icon={<RefreshCw size={16}/>} onClick={()=>setRevision(value=>value+1)}>Refresh</Button></div>
     {access.operate?<AddSources onFinished={()=>setRevision(value=>value+1)} onOpen={onOpen}/>:null}
     <GlobalControls access={access}/>
@@ -359,9 +359,9 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
               'AI Extraction Review retry pending':`AI Extraction Review ${friendly(page.runtimeReview.state).toLowerCase()}`}
             description={page.runtimeReview.automaticRetryPending?
               `The previous attempt ${page.runtimeReview.errorCode==='codex_timeout'?'timed out':
-                page.runtimeReview.errorCode==='codex_run_failed'?'did not complete':'failed'}. Rockingest will queue another attempt automatically.`:
+                page.runtimeReview.errorCode==='codex_run_failed'?'did not complete':'failed'}. RockIngest will queue another attempt automatically.`:
               page.runtimeReview.state==='queued'&&page.runtimeReview.automaticRetry?
-              'Rockingest is retrying this page automatically.':
+              'RockIngest is retrying this page automatically.':
               page.runtimeReview.errorCode?`Recorded code: ${page.runtimeReview.errorCode}`:
               'This review checks extracted facts against the source; it does not approve publication to RockDB.'}
             action={!detail.topo&&page.runtimeReview.retryable?<Button aria-label="Retry automated page review" loading={busy===page.id}
@@ -498,7 +498,7 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
       note:"Open proposal review to approve or refuse one proposal at a time."},
     {label:"RockDB source copy",state:detail.copyReady?"complete":"waiting",
       detail:detail.copyReady?"Source hash and size verified":"Source copy pending",
-      note:topo?"Approved topo records remain available as Rockingest downloads. This rollout does not publish them to the live RockDB.":
+      note:topo?"Approved topo records remain available as RockIngest downloads. This rollout does not publish them to the live RockDB.":
         "RockDB proposals, when requested, have separate submission receipts."},
     ...(detail.batches.length?[{label:"RockDB proposals",state:batchDone?"complete":"waiting" as WorkState,
       detail:`${detail.batches.reduce((sum,batch)=>sum+batch.succeeded,0)} of ${detail.batches.reduce((sum,batch)=>sum+batch.total,0)} submission receipts recorded`}] : [])
@@ -548,7 +548,7 @@ function RockdbSourceStatus({detail}:{detail:SourceDetail}){
     {receipt?<><Text>RockDB verified {receipt.sizeBytes.toLocaleString()} bytes · {date(receipt.verifiedAt)}</Text>
       <Text type="secondary" style={{overflowWrap:"anywhere"}}>Source SHA-256 {receipt.sha256}</Text>
       <Text type="secondary" style={{overflowWrap:"anywhere"}}>Receipt SHA-256 {receipt.receiptSha256}</Text></>:null}
-    {detail.topo?<Text>RockDB verifies the retained source copy. Proposal Final Stamps and evidence inspection stay in Rockingest; this rollout does not publish these records to the live RockDB.</Text>:null}
+    {detail.topo?<Text>RockDB verifies the retained source copy. Proposal Final Stamps and evidence inspection stay in RockIngest; this rollout does not publish these records to the live RockDB.</Text>:null}
     {!detail.copyReady&&!preparing?<Text>RockDB source copy verification is pending.</Text>:null}
   </Space></Card>;
 }
@@ -773,7 +773,7 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,onComp
       <RockdbSourceStatus detail={detail}/>
       <CatalogProposalReview key={`${detail.source.documentId}:${detail.cycle.id}`} detail={detail} sourceId={sourceId} access={access}
         reload={reload} onInspectPage={pageId=>{setView("review");onSelectionChange({...selection,pageId});}}/>
-      {!detail.topo&&!detail.copyReady&&!historical&&detail.cycle.runStatus==="completed"&&detail.cycle.state!=="ended"?<Alert type="info" message="Copying prepared source to RockDB" description="Submission starts after RockDB verifies the source hash and size. Individual Final Stamps stay in Rockingest. Topo export review uses the retained original source."/>:null}
+      {!detail.topo&&!detail.copyReady&&!historical&&detail.cycle.runStatus==="completed"&&detail.cycle.state!=="ended"?<Alert type="info" message="Copying prepared source to RockDB" description="Submission starts after RockDB verifies the source hash and size. Individual Final Stamps stay in RockIngest. Topo export review uses the retained original source."/>:null}
       {!detail.topo&&!awaitingAiReview&&operatorReviewBlockers(detail).length?<Alert type="warning" message="Review needs attention" description={operatorReviewBlockers(detail).join("; ")}/>:null}
       {!detail.pages.length?<Alert type={!historical&&detail.cycle.runStatus==="failed"?"error":"info"}
         message={historical?"Historical cycle":detail.cycle.runStatus==="failed"?"No source pages were produced":"Source pages are still being prepared"}
@@ -820,7 +820,7 @@ export function SourceSettings({access}:{access:WorkspaceAccess}){
   const start=async()=>{setBusy(true);try{await ingestApi.startCodexLogin();await reload();}catch(reason){void message.error(err(reason));}finally{setBusy(false);}};
   const cancel=async()=>{if(!auth?.session)return;setBusy(true);try{await ingestApi.cancelCodexLogin(auth.session.id);await reload();}catch(reason){void message.error(err(reason));}finally{setBusy(false);}};
   return <Space direction="vertical" className="full-width" size="large">
-    <div className="page-heading"><div><Text className="eyebrow">ROCKINGEST</Text><Title level={2}>Settings</Title></div><Button icon={<RefreshCw size={16}/>} onClick={()=>void reload()}>Refresh</Button></div>
+    <div className="page-heading"><div><Text className="eyebrow">RockIngest</Text><Title level={2}>Settings</Title></div><Button icon={<RefreshCw size={16}/>} onClick={()=>void reload()}>Refresh</Button></div>
     {loadError?<Alert type="error" message="Settings could not be loaded" description={loadError}
       action={<Button onClick={()=>void reload()}>Retry</Button>}/>:null}
     <Card title={<Space><Settings2 size={17}/> Codex account</Space>}>

@@ -75,7 +75,7 @@ function CodexAccountControl({ status, reload }: { status: CodexAuthStatus | und
   const active = session && ["queued", "running", "awaiting_user"].includes(session.status);
   const start = () => modal.confirm({
     title: "Sign in with a different ChatGPT account?",
-    content: "Rockingest will start a device login. Completing it replaces the current Codex account and resumes authentication-degraded jobs.",
+    content: "RockIngest will start a device login. Completing it replaces the current Codex account and resumes authentication-degraded jobs.",
     okText: "Start account login",
     onOk: async () => {
       try { await ingestApi.startCodexLogin(); await reload(); }

@@ -88,7 +88,7 @@ function Assignment({label,value,connections,onChange,onRefresh,busy}:{label:str
       {value.accountPreferences.map((id,index)=>{const connection=suitable.find(item=>item.id===id);if(!connection)return null;return <div key={id} className="preference-item">
         <Text>{index+1}</Text>{connectionLabel(connection)}<Button size="small" aria-label={t('Move account up')} icon={<ArrowUp size={13}/>} disabled={busy||index===0} onClick={()=>move(id,-1)}/>
         <Button size="small" aria-label={t('Move account down')} icon={<ArrowDown size={13}/>} disabled={busy||index===value.accountPreferences.length-1} onClick={()=>move(id,1)}/>
-      </div>;})}</div>:<Text type="secondary">{t('Rockingest may use any connected account that supports this exact configuration.')}</Text>}
+      </div>;})}</div>:<Text type="secondary">{t('RockIngest may use any connected account that supports this exact configuration.')}</Text>}
   </div>;
 }
 
@@ -131,7 +131,7 @@ function ConnectionSetup({open,onClose,onSaved}:{open:boolean;onClose:()=>void;o
       <Text>{t('Account name')}</Text><Input aria-label={t('Account name')} placeholder={t('Optional display name')} value={name} onChange={event=>setName(event.target.value)}/>
       {accessType==='api'?<><Text>{t('Account email')}</Text><Input type="email" aria-label={t('Account email')} value={email} onChange={event=>setEmail(event.target.value)}/><Text type="secondary">{t('User supplied. Required when entering an API key; it is not verified by the provider.')}</Text><Text>{t('API credential')}</Text><Input.Password aria-label={t('API credential')} autoComplete="new-password" value={apiKey} onChange={event=>setApiKey(event.target.value)}/>
         <Text>{t('Endpoint')} {provider==='compatible'?'':t('(optional)')}</Text><Input aria-label={t('API endpoint')} placeholder={provider==='compatible'?'https://…/v1':t('Default provider endpoint')} value={endpoint} onChange={event=>setEndpoint(event.target.value)}/></>:
-        <Paragraph type="secondary">{t('You sign in on the provider’s own login page next. Rockingest stores its credential privately.')}</Paragraph>}
+        <Paragraph type="secondary">{t('You sign in on the provider’s own login page next. RockIngest stores its credential privately.')}</Paragraph>}
       </Space></div>
       {error?<Alert type="error" message={error}/>:null}</Space></Drawer>;
 }
@@ -175,7 +175,7 @@ export function AccountActions({connection,revision,canConfigure,onUpdated,onRem
     await ingestApi.updateAgentConnection(connection.id,{enabled,expectedRevision:revision});await onUpdated();
   }catch(error){setError(errorText(error));await onUpdated();}finally{setBusy(false);}};
   const remove=()=>modal.confirm({title:t('Remove account {0}?',label),
-    content:t('The account is removed from Rockingest and its saved sign-in is deleted after active requests finish. Past processing records are kept.'),
+    content:t('The account is removed from RockIngest and its saved sign-in is deleted after active requests finish. Past processing records are kept.'),
     okText:t('Remove account'),cancelText:t('Cancel'),okButtonProps:{danger:true},onOk:async()=>{
       setBusy(true);setError(undefined);try{await onRemoved(connection.id);void message.success(t('Account removed.'));}
       catch(error){setError(errorText(error));await onUpdated();throw error;}finally{setBusy(false);}

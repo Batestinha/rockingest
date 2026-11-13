@@ -67,9 +67,9 @@ export function configurationError(code:string|null|undefined):string{
     agent_catalog_empty:'The provider client returned an empty model catalog.',
     agent_vision_test_failed:'The model did not correctly read the test image.',
     agent_schema_mismatch:'The model did not return the required structured output.',
-    agent_test_storage_failed:'Rockingest could not record the check result. This is a service error.',
-    agent_test_failed:'Rockingest could not complete the configuration check.',
-    agent_execution_failed:'Rockingest could not complete the model request.',
+    agent_test_storage_failed:'RockIngest could not record the check result. This is a service error.',
+    agent_test_failed:'RockIngest could not complete the configuration check.',
+    agent_execution_failed:'RockIngest could not complete the model request.',
     agent_subscription_unavailable:'The provider client could not complete the request.',
     agent_connection_disabled:'This account was disconnected.'
   };

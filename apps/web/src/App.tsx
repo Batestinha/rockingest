@@ -63,7 +63,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
     window.history.pushState({},"",`?${query}`);setLocation(next);
   };
   const logout=async()=>{try{await ingestApi.logout();}catch(reason){void message.error(reason instanceof Error?reason.message:"Logout failed.");}};
-  const navigation=<nav className="workspace-nav" aria-label={t("Rockingest workspace")}>
+  const navigation=<nav className="workspace-nav" aria-label={t("RockIngest workspace")}>
         <Button href={archiveWorkspace?'?view=queue':'?workspace=archive&view=queue'}>{t(archiveWorkspace?'Active workspace':'Archive')}</Button>
         <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>{t("Sources")}</Button>
         {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>{t("Settings")}</Button>:null}
@@ -74,16 +74,16 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   const reviewing=(visibleView==='source'||visibleView==='document')&&Boolean(location.sourceId||location.documentId);
   return <Layout className={`app-shell${reviewing?' review-shell':''}`}>
     <Header className="app-header">
-      <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Text className="brand-name">Rockingest</Text></div>
+      <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Text className="brand-name">RockIngest</Text></div>
       {navigation}{sessionActions}
       <Button className="mobile-menu-button" aria-label={t('Open menu')} icon={<Menu size={22}/>} onClick={()=>setMenuOpen(true)}/>
-      <Drawer rootClassName="mobile-workspace-menu" title="Rockingest" open={menuOpen} onClose={()=>setMenuOpen(false)} width="min(360px,100vw)">
+      <Drawer rootClassName="mobile-workspace-menu" title="RockIngest" open={menuOpen} onClose={()=>setMenuOpen(false)} width="min(360px,100vw)">
         {navigation}{sessionActions}
       </Drawer>
     </Header>
     <Content className="workspace-content">
-      {updateAvailable?<Alert className="application-update" type="warning" showIcon message={t("Update Rockingest")} description={t("An update is ready for this page. Finish any edits you have open, then update. Unfinished uploads can be resumed afterwards.")}
-        action={<Button type="primary" onClick={()=>window.location.reload()}>{t("Update Rockingest")}</Button>}/>:null}
+      {updateAvailable?<Alert className="application-update" type="warning" showIcon message={t("Update RockIngest")} description={t("An update is ready for this page. Finish any edits you have open, then update. Unfinished uploads can be resumed afterwards.")}
+        action={<Button type="primary" onClick={()=>window.location.reload()}>{t("Update RockIngest")}</Button>}/>:null}
       {access.configure&&!archiveWorkspace&&visibleView!=="settings"?<SignInBanner onOpen={()=>navigate({view:"settings"})}/>:null}
       {archiveWorkspace?<Alert type="info" showIcon message={t("Read-only archive")} description={t("These sources and results belong to the previous engine. Processing and review changes are disabled.")}/>:null}
       {visibleView==="queue"?<SourcesHome access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
@@ -111,7 +111,7 @@ function SessionBoundary(){
           throw new ApiError(502,"identity_projection_mismatch","Platform returned inconsistent session identities.");
         if(result.status==="rejected"&&(!(result.reason instanceof ApiError)||result.reason.status!==403))throw result.reason;
       }
-      if(view.status!=="fulfilled")throw new ApiError(403,"application_access_denied","This account has no Rockingest view grant.");
+      if(view.status!=="fulfilled")throw new ApiError(403,"application_access_denied","This account has no RockIngest view grant.");
       const next={view:true,review:review.status==="fulfilled",operate:operate.status==="fulfilled",
         submit:review.status==="fulfilled",configure:configure.status==="fulfilled"};
       if(attempt!==generation.current)return;
@@ -133,9 +133,9 @@ function SessionBoundary(){
     return()=>{++generation.current;window.removeEventListener("focus",load);window.removeEventListener("pageshow",load);
       document.removeEventListener("visibilitychange",visible);window.removeEventListener(AUTH_INVALID_EVENT,load);window.removeEventListener(SIGNED_OUT_EVENT,signedOut);};
   },[load]);
-  if(loading)return <Layout className="app-shell shell-loading"><Header className="app-header"><Text className="brand-name">Rockingest</Text><Spin/></Header>
+  if(loading)return <Layout className="app-shell shell-loading"><Header className="app-header"><Text className="brand-name">RockIngest</Text><Spin/></Header>
     <Content className="workspace-content"><Card><Spin size="large" tip={t("Checking Platform access")}/></Card></Content></Layout>;
-  if(!session)return <div className="session-screen"><Card className="session-card"><Text className="eyebrow">TOPOMARE</Text><Title level={2}>Rockingest</Title>
+  if(!session)return <div className="session-screen"><Card className="session-card"><Text className="eyebrow">TOPOMARE</Text><Title level={2}>RockIngest</Title>
     {error?<Alert type="error" showIcon message={error}/>:<Spin/>}
     {error===authCopy().signedOut||error===authCopy().loop?<Button type="primary" size="large" icon={<LogIn size={18}/>} onClick={beginLogin}>{authCopy().login}</Button>:null}
   </Card></div>;

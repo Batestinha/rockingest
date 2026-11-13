@@ -71,7 +71,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
   return <Drawer title={t("Add sources")} open={open} onClose={onClose} width={620} maskClosable={!busy}
     footer={<Button type="primary" size="large" loading={busy} disabled={!items.some(item=>!item.done)&&!urls.trim()}
       icon={<Plus size={17}/>} onClick={()=>void add()}>{t("Add and process")}</Button>}>
-    <Paragraph>{t("Add files or monitored URLs. Rockingest captures, extracts, verifies and recovers unattended. You review and approve the extracted facts.")}</Paragraph>
+    <Paragraph>{t("Add files or monitored URLs. RockIngest captures, extracts, verifies and recovers unattended. You review and approve the extracted facts.")}</Paragraph>
     <label className="intake-files"><FilePlus2 size={22}/><strong>{t("Choose files")}</strong><Text type="secondary">{t("PDF, images, DOCX or ZIP")}</Text>
       <input aria-label={t("Choose source files")} type="file" multiple accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
         disabled={busy} onChange={event=>{const files=Array.from(event.target.files??[]);setItems(current=>[...current,...files.map(file=>({...make(file.name),file}))]);event.target.value='';}}/>
@@ -362,7 +362,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       if(decision==='approved'){const done=new Set(chosen.map(({fact})=>fact.key));
         setSummary(current=>current&&{...current,subjects:current.subjects.map(subject=>({...subject,facts:subject.facts.map(fact=>done.has(fact.key)?{...fact,decision:'approved' as const}:fact)}))});}
       else await load();
-      void message.success(t(decision==='approved'?'Approved. Delivery to RockDB continues in the background.':decision==='corrected'?'Correction saved. Rockingest is verifying it.':'Facts rejected. Rockingest is checking the source and preparing corrections.'));
+      void message.success(t(decision==='approved'?'Approved. Delivery to RockDB continues in the background.':decision==='corrected'?'Correction saved. RockIngest is verifying it.':'Facts rejected. RockIngest is checking the source and preparing corrections.'));
     }catch(error){setError(errorText(error));if(decision==='rejected'&&error instanceof ApiError&&error.status===409)setStaleDraft(true);}finally{message.destroy(progress);setBusy(false);}
   };
   const refreshDraft=async()=>{
@@ -480,7 +480,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {data?.versions.length?<Select className="review-version-select" disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{width:'100%',marginBottom:16}} onChange={value=>{setVersion(value);setPageKey(undefined);setActiveRow(undefined);setActive(undefined);setSelected([]);setSection('all');setInformation('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}
         options={data.versions.map(item=>({value:item.documentId,label:`${date(item.capturedAt)}${item.current?` · ${t('Current')}`:''}`}))}/>:null}
       {!archiveWorkspace?<Button onClick={()=>{setSourceDetailsOpen(false);setCapturedOpen(true);}}>{t('Captured pages and PDF choices')}</Button>:null}
-      {access.operate&&!archiveWorkspace&&data?<div className="source-danger-zone"><Text type="secondary">{t('Removing the source deletes its review from Rockingest.')}</Text>
+      {access.operate&&!archiveWorkspace&&data?<div className="source-danger-zone"><Text type="secondary">{t('Removing the source deletes its review from RockIngest.')}</Text>
         <SourceRemoval sourceId={sourceId} name={data.displayName} onRemoved={onBack}/></div>:null}
     </Drawer>
     {!archiveWorkspace?<>
@@ -540,7 +540,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           {supportingTotal>supportMounted?<div className="review-more-rows"><Button type="text" onClick={()=>setSupport({key:windowKey,open:true,count:supportMounted+ROW_BATCH})}>
             {t('Show more subjects ({0} left on this page)',supportingTotal-supportMounted)}</Button></div>:null}</>:null}
       </section>:null}
-      {data?.deliveries.length?<Collapse ghost items={[{key:'delivery',label:t("Delivery to RockDB"),children:<Space direction="vertical">{data.deliveries.map(item=><div key={item.id}><Tag color={item.state==='delivered'?'green':item.state==='revoked'?'red':'blue'}>{item.state==='delivered'?t("Delivered"):item.state==='revoked'?t("Authorization revoked"):t("Delivery pending")}</Tag><Text type="secondary">{item.state==='waiting'?t("Rockingest will retry automatically."):''}</Text></div>)}</Space>}]} />:null}
+      {data?.deliveries.length?<Collapse ghost items={[{key:'delivery',label:t("Delivery to RockDB"),children:<Space direction="vertical">{data.deliveries.map(item=><div key={item.id}><Tag color={item.state==='delivered'?'green':item.state==='revoked'?'red':'blue'}>{item.state==='delivered'?t("Delivered"):item.state==='revoked'?t("Authorization revoked"):t("Delivery pending")}</Tag><Text type="secondary">{item.state==='waiting'?t("RockIngest will retry automatically."):''}</Text></div>)}</Space>}]} />:null}
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
         <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}
@@ -576,7 +576,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
         {rejectedFacts.length>8?<li><Text type="secondary">{t('and {0} more',rejectedFacts.length-8)}</Text></li>:null}</ul>:null}
       <Paragraph>{t('Instructions are optional. Type @ to mention a subject or one of its facts, such as the references above. Mentions add context; only the facts listed are rejected.')}</Paragraph>
       <Mentions aria-label={t('Rejection instructions (optional)')} rows={6} value={prompt} onChange={setPrompt} onSearch={setMentionSearch}
-        options={mentionOptions} filterOption={false} placeholder={t('Optional instructions for Rockingest…')} maxLength={4000}/>
+        options={mentionOptions} filterOption={false} placeholder={t('Optional instructions for RockIngest…')} maxLength={4000}/>
       {invalidMentions.length?<Alert type="error" message={t('Unknown references: {0}',invalidMentions.join(', '))}/>:null}
       {error?<Alert type="error" message={error}/>:null}
       {staleDraft?<Button disabled={busy} onClick={()=>void refreshDraft()}>{t('Refresh references and keep draft')}</Button>:null}
@@ -584,7 +584,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <Drawer rootClassName="fact-edit-drawer" zIndex={1300} open={Boolean(edit)} title={edit?t("Correct {0}", factFieldLabel(edit.fact)):t("Correct fact")} onClose={()=>setEdit(undefined)} width="min(440px, 100vw)"
       footer={<Button type="primary" loading={busy} onClick={correct}>{t("Save correction")}</Button>}>
       <Paragraph>{edit?.subject.name}</Paragraph><Paragraph type="secondary">{t("Saving a correction starts verification automatically. Approve it once the evidence is ready.")}</Paragraph>
-      <Paragraph type="secondary">{t("If you don't know the right value, close this and choose Reject instead. Rockingest then reads the source again.")}</Paragraph>
+      <Paragraph type="secondary">{t("If you don't know the right value, close this and choose Reject instead. RockIngest then reads the source again.")}</Paragraph>
       <FactValueEditor label={t("Corrected value")} value={draft} onChange={setDraft}/>
       <Checkbox checked={draft===null} onChange={event=>setDraft(event.target.checked?null:edit?.fact.value??'')}>{t("Not stated in this source")}</Checkbox>
     </Drawer>

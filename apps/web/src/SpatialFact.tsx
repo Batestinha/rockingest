@@ -12,7 +12,7 @@ const unlocatedReasons:Record<string,string>={
   relative_location_without_geographic_coordinates:'The source describes this place only relative to other places; it gives no coordinates.',
   missing_location_source:'The source gives no location for this subject.',
   redirect_without_location:'The source links elsewhere without stating a location.',
-  unsupported_source_coordinate_system:'The source uses a coordinate system Rockingest cannot convert.',
+  unsupported_source_coordinate_system:'The source uses a coordinate system RockIngest cannot convert.',
   unknown_or_unsupported_source_crs:'The source does not say which coordinate system it uses.',
   unknown_source_geometry_axis_order:'The source does not make clear which number is latitude and which is longitude.',
   unknown_projected_axis_order_or_format:'The source does not make clear how its coordinates are written.',
@@ -78,6 +78,6 @@ export function SpatialFactEditor({value,onChange}:{value:SourceSpatialObservati
     <Form.Item label={t('Source axis order')}><Select value={value.raw.axisOrder??'unknown'} aria-label={t('Source axis order')}
       options={['unknown','longitude_latitude','latitude_longitude','easting_northing','northing_easting'].map(axis=>({value:axis,label:t(fieldLabel(axis))}))}
       onChange={axis=>change('axisOrder',axis==='unknown'?null:axis)}/></Form.Item>
-    <Typography.Paragraph type="secondary">{t('Rockingest will check the corrected source values and recompute the location before approval.')}</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">{t('RockIngest will check the corrected source values and recompute the location before approval.')}</Typography.Paragraph>
   </Form>;
 }
