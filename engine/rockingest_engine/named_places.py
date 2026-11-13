@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 from .semantics import identity,placeholder
+from . import current_definitions
 
 
 def comparable(left,right):
@@ -17,9 +18,11 @@ def candidates(db,version_id):
         f.value AS name,coalesce(f.citation->'locator'->'subject'->>'label','') AS label,
         f.citation->'locator'->'subject'->>'parent_key' AS parent_key,
         b.source_subject_id AS parent_subject_id,p.interpretation_id,p.target,i.ordinal,
+        p.dependency_sha256,i.version_id,i.evidence_blob,r.graph_blob,
         f.citation->'locator'->>'anchorId' AS anchor
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         JOIN interpretation_units i ON i.id=p.interpretation_id
+        JOIN interpretation_revisions r ON r.id=i.revision_id
         LEFT JOIN source_entity_bindings b
           ON b.entity_key=f.citation->'locator'->'subject'->>'parent_key'
         WHERE f.version_id=%s AND f.field='name' AND jsonb_typeof(f.value)='string'
@@ -27,7 +30,7 @@ def candidates(db,version_id):
         AND p.target LIKE 'entity:%%' AND (f.subject_kind IN ('area','sector') OR (
           f.subject_kind='boulder' AND coalesce(f.citation->'locator'->'subject'->>'label','')=''))
         ORDER BY i.ordinal,p.interpretation_id,p.target,f.subject_key''',(version_id,)).fetchall()
-    return discover(rows)
+    return discover(current_definitions.publications(rows))
 
 
 def discover(rows):

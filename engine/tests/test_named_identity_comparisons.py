@@ -138,6 +138,12 @@ class NamedPlaceComparisonTests(unittest.TestCase):
     def test_native_correction_and_review_rebind_the_place_without_redrawing_images(self):
         first,second,version,key,graph=self.pair()
         with connect() as db:
+            retained=db.execute("SELECT f.* FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s AND p.target='entity:c' AND f.field='name' AND f.ready",(second,)).fetchone()
+            decision=uid()
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''',
+                (decision,uid(),retained['id'],uid(),retained['fact_sha256'],retained['evidence_sha256'],Jsonb(retained['value'])))
+            approval=db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone()
             geometry=db.execute('SELECT id,geometry FROM topo_features WHERE interpretation_id IN (%s,%s) ORDER BY id',(first,second)).fetchall()
             self.assertEqual(comparisons.refresh(db,version),1)
         repair=self.next_work(second);self.assertEqual(repair['kind'],'repair_interpretation')
@@ -147,7 +153,10 @@ class NamedPlaceComparisonTests(unittest.TestCase):
         review=self.next_work(second);dispositions=[dict(id=f['id'],status='resolved',reason='The corrected graph uses the independently checked source key.') for f in review['input']['findings']]
         self.execute(str(review['id']),self.accepted(review,dispositions));self.finish_reviews(second)
         with connect() as db:
-            self.assertEqual({r['subject_key'] for r in db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='name' AND value='\"Praia da Aroeira\"'::jsonb AND ready AND NOT superseded",(version,)).fetchall()},{key})
+            self.assertEqual({r['subject_key'] for r in db.execute("SELECT subject_key FROM facts WHERE version_id=%s AND field='name' AND value='\"Praia da Aroeira\"'::jsonb AND ready AND NOT superseded",(version,)).fetchall()},{key,retained['subject_key']})
+            self.assertEqual(retained,db.execute('SELECT * FROM facts WHERE id=%s',(retained['id'],)).fetchone())
+            self.assertEqual(approval,db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone())
+            self.assertFalse(named_places.candidates(db,version))
             for feature in geometry:self.assertEqual(db.execute('SELECT geometry FROM topo_features WHERE id=%s',(feature['id'],)).fetchone()['geometry'],feature['geometry'])
 
     def pending(self,db,root,kind):

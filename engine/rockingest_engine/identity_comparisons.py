@@ -6,7 +6,7 @@ merge. Original photographs/passages and the native review decide identity.
 from collections import defaultdict
 import json
 
-from . import blobs,knowledge as k
+from . import blobs,knowledge as k,current_definitions
 from .db import audit,digest
 from .semantics import identity,normalize
 
@@ -16,16 +16,19 @@ REFERENCE_BINDING_POLICY='compared-identity-uses-selected-key-v1'
 
 def candidates(db,version_id):
     rows=db.execute('''SELECT DISTINCT e.key,e.kind,e.name,e.parent_key,f.value AS label,
-        p.interpretation_id,p.target,i.ordinal,
+        p.interpretation_id,p.target,i.ordinal,p.dependency_sha256,
+        i.version_id,i.evidence_blob,r.graph_blob,
         f.citation->'locator'->>'anchorId' AS anchor
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         JOIN interpretation_units i ON i.id=p.interpretation_id
+        JOIN interpretation_revisions r ON r.id=i.revision_id
         JOIN entities e ON e.key=f.subject_key AND e.version_id=f.version_id
         WHERE f.version_id=%s AND f.field='source_label' AND f.ready
         AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
         AND p.target LIKE 'entity:%%' AND e.parent_key IS NOT NULL
         AND e.kind IN ('boulder','problem','route','pitch')
         ORDER BY i.ordinal,p.interpretation_id,p.target,e.key''',(version_id,)).fetchall()
+    rows=current_definitions.publications(rows)
     groups=defaultdict(list)
     for row in rows:
         label=normalize(str(row['label'])).casefold()
@@ -87,17 +90,20 @@ def candidates(db,version_id):
 
 def rehomed_rows(db,version_id):
     """Each reading's own view of its climbs: printed label and name, with the path it filed them under."""
-    return db.execute('''SELECT DISTINCT e.key,e.kind,f.field,f.value AS token,
+    rows=db.execute('''SELECT DISTINCT e.key,e.kind,f.field,f.value AS token,
         f.citation->'locator'->'subject'->'path' AS path,
-        p.interpretation_id,p.target,i.ordinal,f.citation->'locator'->>'anchorId' AS anchor
+        p.interpretation_id,p.target,i.ordinal,p.dependency_sha256,
+        i.version_id,i.evidence_blob,r.graph_blob,f.citation->'locator'->>'anchorId' AS anchor
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         JOIN interpretation_units i ON i.id=p.interpretation_id
+        JOIN interpretation_revisions r ON r.id=i.revision_id
         JOIN entities e ON e.key=f.subject_key AND e.version_id=f.version_id
         WHERE f.version_id=%s AND f.field IN ('source_label','name') AND jsonb_typeof(f.value)='string'
         AND f.ready AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
         AND p.target LIKE 'entity:%%' AND e.kind IN ('boulder','problem','route','pitch')
         AND jsonb_typeof(f.citation->'locator'->'subject'->'path')='array'
         ORDER BY i.ordinal,p.interpretation_id,p.target,e.key''',(version_id,)).fetchall()
+    return current_definitions.publications(rows)
 
 
 def _step(element):
@@ -316,7 +322,8 @@ def refresh(db,version_id):
                               'definitionEvidence':k.definition_evidence(item,packet)})
             if db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
                 AND action='interpretation.identity_comparison_queued'
-                AND details->>'signature'=%s''',(identifier,signature)).fetchone():continue
+                AND details->>'signature'=%s''',(identifier,signature)).fetchone() \
+                    and questions.get(target,{}).get('candidates')==comparisons:continue
             if questions.get(target,{}).get('candidates')==comparisons:
                 if dependencies is None:dependencies=k.dependencies(graph,packet)
                 if reviewed_distinction(db,row,target,dependencies.get(target)):continue
