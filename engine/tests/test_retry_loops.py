@@ -77,6 +77,21 @@ class RetryLoopTests(unittest.TestCase):
         self.assertFalse(capture.website_answer('website_inventory_image_coverage'))
         self.assertEqual(views.issue_kind('website_inventory_image_coverage'), 'defect')
 
+    def test_an_image_served_as_an_attachment_is_still_an_image(self):
+        # Next.js /_next/image answers with Content-Disposition: attachment by default (Bloco Bouldering).
+        png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+        def answer(body, media):
+            return httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body, headers={
+                'content-type': media, 'content-disposition': 'attachment; filename="video_frame.webp"'})), follow_redirects=False)
+        url = 'https://blocobouldering.com/_next/image?url=%2Fassets%2Fvideo_frame.jpg&w=1920&q=75'
+        image = capture.fetch(url, image_only=True, client=answer(png, 'image/png'), validate=lambda u: u)
+        self.assertNotIn('pdf', image)
+        self.assertEqual(image['media'], 'image/png')
+        # A page attachment, an unlabelled download, or a PDF body behind an image label still waits for a choice.
+        self.assertEqual(capture.fetch(url, client=answer(png, 'image/png'), validate=lambda u: u), {'pdf': url})
+        self.assertEqual(capture.fetch(url, image_only=True, client=answer(png, 'application/octet-stream'), validate=lambda u: u), {'pdf': url})
+        self.assertEqual(capture.fetch(url, image_only=True, client=answer(b'%PDF-1.7 x', 'image/png'), validate=lambda u: u), {'pdf': url})
+
     def test_an_inline_image_is_read_from_the_page(self):
         gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='
         image = capture.inline_image(gif)
@@ -116,6 +131,7 @@ class RetryLoopTests(unittest.TestCase):
         class Db:
             def execute(self, sql, args=()):
                 assert "receipt ? 'skipped'" in sql
+                assert "receipt ? 'pdf'" in sql, 'a download offered as a PDF choice holds no image either (Bloco)'
                 return Result([{'input_key': 'https://e.org/icon.svg', 'input': {'url': 'https://e.org/icon.svg'}},
                                {'input_key': 'data:image/gif;base64,R0lG', 'input': {}}])
 
