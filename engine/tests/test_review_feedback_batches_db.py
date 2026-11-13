@@ -1,9 +1,11 @@
 """Identical per-fact objections share native work without sharing approvals."""
 import unittest
+import json
+from unittest.mock import patch
 
 from psycopg.types.json import Jsonb
 
-from rockingest_engine import interpretation as engine, review_feedback_batches
+from rockingest_engine import blobs, knowledge as k, interpretation as engine, review_feedback_batches
 from rockingest_engine.db import add_unit, audit, connect, digest, stable_id, uid
 from test_engine import ACTOR, PersistenceTests
 from test_interpretation_v2 import InterpretationPersistenceTests
@@ -16,6 +18,69 @@ class FeedbackBatchTests(unittest.TestCase):
     tearDown = InterpretationPersistenceTests.tearDown
     fixture = InterpretationPersistenceTests.fixture
     execute = InterpretationPersistenceTests.execute
+    next_work = InterpretationPersistenceTests.next_work
+    accepted = InterpretationPersistenceTests.accepted
+
+    def disposition_review(self):
+        identifier, work, packet, graph = self.fixture()
+        self.execute(work, graph)
+        review = self.next_work(identifier)
+        self.execute(str(review['id']), self.accepted(review))
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            source = db.execute('SELECT source_id FROM versions WHERE id=%s', (row['version_id'],)).fetchone()
+            row = {**row, 'source_id': source['source_id'], 'work_id': work, 'page_id': packet['anchors'][0]['pageId']}
+            request = self.request(db, row)
+            feedback = self.feedback(db, row, request)
+            engine.apply_feedback(db, row['version_id'])
+        repair = self.next_work(identifier)
+        delta = {'baseRevision': repair['input']['revisionId'],
+                 **{'upsert' + key.title(): [] for key in k.COLLECTIONS},
+                 **{'remove' + key.title(): [] for key in k.COLLECTIONS}}
+        self.execute(str(repair['id']), delta)
+        review = self.next_work(identifier)
+        self.assertEqual(review['kind'], 'review_interpretation')
+        self.assertEqual(review['input']['targets'], [])
+        self.assertEqual(len(review['input']['findings']), 1)
+        self.assertEqual(review['input']['findings'][0]['target'], 'graph')
+        return row, feedback, review
+
+    def test_unchanged_repair_still_gets_independent_feedback_disposition(self):
+        row, feedback, review = self.disposition_review()
+        with connect() as db:
+            before = db.execute('SELECT * FROM decisions WHERE request_id IS NOT NULL AND fact_id=ANY(SELECT jsonb_array_elements_text(targets)::uuid FROM feedback WHERE id=%s)', (feedback,)).fetchall()
+        finding = review['input']['findings'][0]
+        result = self.execute(str(review['id']), self.accepted(review, [{'id': finding['id'], 'status': 'not_applicable',
+            'reason': 'The original current candidate does not contain the obsolete subject.'}]))
+        self.assertIn('assessment', result, 'An open finding is not empty review work')
+        with connect() as db:
+            engine.apply_feedback(db, row['version_id'])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s', (row['id'],)).fetchone()['state'], 'complete')
+            self.assertEqual(db.execute('SELECT state FROM feedback WHERE id=%s', (feedback,)).fetchone()['state'], 'ready_for_review')
+            self.assertEqual(engine.findings(db, row['id']), [])
+            self.assertEqual(db.execute('SELECT * FROM decisions WHERE request_id IS NOT NULL AND fact_id=ANY(SELECT jsonb_array_elements_text(targets)::uuid FROM feedback WHERE id=%s)', (feedback,)).fetchall(), before)
+        self.assertIsNone(self.next_work(str(row['id'])))
+
+    def test_unresolved_disposition_keeps_feedback_open(self):
+        row, feedback, review = self.disposition_review()
+        finding = review['input']['findings'][0]
+        result = self.execute(str(review['id']), self.accepted(review, [{'id': finding['id'], 'status': 'unresolved',
+            'reason': 'The current candidate still needs correction against the original.'}]))
+        self.assertIn('assessment', result)
+        with connect() as db:
+            engine.apply_feedback(db, row['version_id'])
+            self.assertEqual(db.execute('SELECT state FROM feedback WHERE id=%s', (feedback,)).fetchone()['state'], 'processing')
+            self.assertEqual(len(engine.findings(db, row['id'])), 1)
+        self.assertEqual(self.next_work(str(row['id']))['kind'], 'repair_interpretation')
+
+    def test_no_findings_and_no_checks_keeps_the_no_call_fast_path(self):
+        row = self.root()
+        with connect() as db:
+            packet = json.loads(blobs.read(row['evidence_blob']))
+            identifier = engine.work(db, row, 'review_interpretation', packet, targets=[], findings=[])
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+        with patch('rockingest_engine.provider.invoke', side_effect=AssertionError('Empty review must not call a provider')):
+            self.assertEqual(engine.perform(unit, {'configuration': {}}), {'retainedCheckCompletion': True})
 
     def root(self):
         identifier, work, packet, graph = self.fixture()

@@ -1009,9 +1009,12 @@ def perform(unit, settings):
     if kind in ('review_interpretation','repair_interpretation') and missing_images(packet,intent):
         return {'incompletePlanEvidence':{'evidenceScope':intent,
             'missingOriginals':missing_images(packet,intent)},'newAgentResponse':False,'acceptedCoverage':False}
-    if kind=='review_interpretation' and data.get('targets')==[] and not data.get('instructions'):
+    if (kind=='review_interpretation' and data.get('targets')==[]
+            and not data.get('instructions') and not data.get('findings')):
         # Technical evaluation of already stored native checks. An empty
-        # requiredChecks list must not become a paid, empty AI response.
+        # requiredChecks list with no findings needs no paid response. Open
+        # findings still require the independent reviewer's disposition, even
+        # when an unchanged candidate retains every accepted record check.
         return {'retainedCheckCompletion':True}
     if (fresh or kind!='understand' and row['revision_id']) and not has_retained_response(str(unit['id']),unit['attempt']):
         from .interpretation_budget import exhausted
