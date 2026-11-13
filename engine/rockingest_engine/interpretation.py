@@ -1688,31 +1688,38 @@ def completion(db,version_id):
 
 
 def apply_feedback(db,version_id):
-    for feedback in db.execute("SELECT * FROM feedback WHERE version_id=%s AND state='processing' ORDER BY created_at",(version_id,)).fetchall():
+    from .review_feedback_batches import batches
+    unbound=[]
+    for feedback in db.execute("SELECT * FROM feedback WHERE version_id=%s AND state='processing' ORDER BY created_at,id",(version_id,)).fetchall():
         bindings=db.execute("SELECT details FROM audit WHERE action='interpretation.feedback_bound' AND resource_id=%s",(feedback['id'],)).fetchall()
         if bindings:
             ids=[r['details']['interpretationId'] for r in bindings]
             if not db.execute("SELECT 1 FROM interpretation_units WHERE id=ANY(%s::uuid[]) AND state<>'complete'",(ids,)).fetchone():
                 db.execute("UPDATE feedback SET state='ready_for_review',summary='Correction checked against the original source; revised facts are ready for review.' WHERE id=%s",(feedback['id'],))
             continue
-        affected=db.execute('''SELECT DISTINCT i.* FROM interpretation_units i JOIN facts f ON f.version_id=i.version_id
-            LEFT JOIN interpretation_publications p ON p.fact_id=f.id
-            WHERE i.version_id=%s AND f.id=ANY(%s::uuid[]) AND (p.interpretation_id=i.id OR p.fact_id IS NULL AND i.page_ids ? f.page_id::text)''',
-            (version_id,feedback['targets'])).fetchall()
-        if not affected or any(not r['revision_id'] for r in affected): continue
+        unbound.append(feedback)
+    for batch in batches(db,version_id,unbound):
+        feedbacks,affected=batch['feedbacks'],batch['affected']
+        first=feedbacks[0]
+        feedback_ids=[str(feedback['id']) for feedback in feedbacks]
+        if any(not r['revision_id'] for r in affected): continue
         if db.execute('''SELECT 1 FROM units WHERE input->>'interpretationId'=ANY(%s) AND receipt IS NULL''',
                       ([str(r['id']) for r in affected],)).fetchone(): continue
         for row in affected:
             packet=json.loads(blobs.read(row['evidence_blob']))
-            targets=[r['target'] for r in db.execute('''SELECT DISTINCT target FROM interpretation_publications
-                WHERE interpretation_id=%s AND fact_id=ANY(%s::uuid[])''',(row['id'],feedback['targets'])).fetchall()] or ['graph']
-            issues=[k.finding(target,'record','human_feedback',feedback['prompt'],packet['targets'],
+            individual_targets={str(feedback['id']):[r['target'] for r in db.execute('''SELECT DISTINCT target FROM interpretation_publications
+                WHERE interpretation_id=%s AND fact_id=ANY(%s::uuid[]) ORDER BY target''',
+                (row['id'],feedback['targets'])).fetchall()] or ['graph'] for feedback in feedbacks}
+            targets=sorted({target for values in individual_targets.values() for target in values})
+            issues=[k.finding(target,'record','human_feedback',first['prompt'],packet['targets'],
                 'Evaluate the human correction against the original evidence; preserve exact approval history.') for target in targets]
             save_findings(db,row,row['revision_id'],issues,'human_feedback')
-            work(db,row,'repair_interpretation',packet,findings=findings(db,row['id']),
-                 feedbackId=str(feedback['id']),instructions=feedback['prompt'],cycle=str(feedback['id']))
+            work_id=work(db,row,'repair_interpretation',packet,findings=findings(db,row['id']),
+                 feedbackId=feedback_ids[0],feedbackIds=feedback_ids,instructions=first['prompt'],cycle=feedback_ids[0])
             db.execute("""UPDATE interpretation_units SET state='repairing',completed_at=NULL,budget_from=now(),
                 technical_blocker=NULL,blocked_at=NULL,settled_revision_id=NULL WHERE id=%s""",(row['id'],))
             db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-            audit(db,feedback['actor_id'],'interpretation.feedback_bound',feedback['id'],
-                  {'interpretationId':str(row['id']),'targets':targets})
+            for feedback in feedbacks:
+                audit(db,feedback['actor_id'],'interpretation.feedback_bound',feedback['id'],
+                      {'interpretationId':str(row['id']),'targets':individual_targets[str(feedback['id'])],
+                       'workId':str(work_id),'feedbackGroupId':feedback_ids[0],'feedbackCount':len(feedbacks)})
