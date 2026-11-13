@@ -262,6 +262,27 @@ class IdentityComparisonTests(unittest.TestCase):
             with patch.object(comparisons,'candidates',return_value=proposed):
                 self.assertEqual(comparisons.refresh(db,version),1)
 
+    def test_history_cannot_skip_restoring_a_current_question_after_an_obsolete_replacement(self):
+        _,second,version,_,_=self.pair()
+        with connect() as db:
+            current=copy.deepcopy(comparisons.candidates(db,version))
+            self.assertEqual(comparisons.refresh(db,version),1)
+            work=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(second,)).fetchone()
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            packet['identityComparisons']['questions'][0]['candidates'][0]['key']='obsolete-retained-key'
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+                       (blobs.put(canonical(packet)),second))
+            # Reproduce the scheduler receiving the original current choices
+            # again after a retained historical publication displaced them.
+            with patch.object(comparisons,'candidates',return_value=current):
+                self.assertEqual(comparisons.refresh(db,version),1)
+                self.assertEqual(comparisons.refresh(db,version),0)
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            restored=json.loads(blobs.read(row['evidence_blob']))
+            self.assertEqual(restored['identityComparisons']['questions'][0]['candidates'],current[second]['entity:3'])
+            self.assertEqual(db.execute('SELECT input FROM units WHERE id=%s',(work['id'],)).fetchone()['input'],work['input'])
+
     def test_native_correction_reuses_supported_identity_and_independent_review_releases_both_views(self):
         first,second,version,child,graph=self.pair()
         with connect() as db:
