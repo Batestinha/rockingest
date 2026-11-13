@@ -1697,18 +1697,31 @@ def apply_feedback(db,version_id):
         bindings=db.execute("SELECT details FROM audit WHERE action='interpretation.feedback_bound' AND resource_id=%s",(feedback['id'],)).fetchall()
         if bindings:
             ids=[r['details']['interpretationId'] for r in bindings]
-            if not db.execute("SELECT 1 FROM interpretation_units WHERE id=ANY(%s::uuid[]) AND state<>'complete'",(ids,)).fetchone():
-                db.execute("UPDATE feedback SET state='ready_for_review',summary='Correction checked against the original source; revised facts are ready for review.' WHERE id=%s",(feedback['id'],))
+            if (not db.execute("SELECT 1 FROM interpretation_units WHERE id=ANY(%s::uuid[]) AND state NOT IN ('complete','excluded')",(ids,)).fetchone()
+                    and not db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=ANY(%s) AND receipt IS NULL",(ids,)).fetchone()):
+                excluded=db.execute("SELECT 1 FROM interpretation_units WHERE id=ANY(%s::uuid[]) AND state='excluded'",(ids,)).fetchone()
+                summary=('Current readings have finished; excluded readings remain excluded. The original feedback decision is preserved.'
+                         if excluded else 'Correction checked against the original source; revised facts are ready for review.')
+                db.execute("UPDATE feedback SET state='ready_for_review',summary=%s WHERE id=%s",(summary,feedback['id']))
             continue
         unbound.append(feedback)
     for batch in batches(db,version_id,unbound):
         feedbacks,affected=batch['feedbacks'],batch['affected']
         first=feedbacks[0]
         feedback_ids=[str(feedback['id']) for feedback in feedbacks]
-        if any(not r['revision_id'] for r in affected): continue
+        if any(not r['revision_id'] and r['state']!='excluded' for r in affected): continue
         if db.execute('''SELECT 1 FROM units WHERE input->>'interpretationId'=ANY(%s) AND receipt IS NULL''',
                       ([str(r['id']) for r in affected],)).fetchone(): continue
         for row in affected:
+            if row['state']=='excluded':
+                # A retired native reading is a terminal provenance receipt,
+                # not a new request to recreate its obsolete candidate.
+                for feedback in feedbacks:
+                    audit(db,feedback['actor_id'],'interpretation.feedback_bound',feedback['id'],
+                          {'interpretationId':str(row['id']),'targets':[],
+                           'workId':None,'feedbackGroupId':feedback_ids[0],'feedbackCount':len(feedbacks),
+                           'excludedReading':True,'candidateChanged':False,'nativeChecksAuthored':False})
+                continue
             packet=json.loads(blobs.read(row['evidence_blob']))
             individual_targets={str(feedback['id']):[r['target'] for r in db.execute('''SELECT DISTINCT target FROM interpretation_publications
                 WHERE interpretation_id=%s AND fact_id=ANY(%s::uuid[]) ORDER BY target''',

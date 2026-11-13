@@ -204,6 +204,10 @@ class FeedbackBatchTests(unittest.TestCase):
             request = self.request(db, row)
             narrow = self.feedback(db, row, request, target='claim:grade3')
             broad = self.feedback(db, row, request)
+            # A legacy fact without native producer provenance still needs the
+            # page fallback; newer derivatives retain their exact producer.
+            db.execute('''UPDATE facts SET unit_id=(SELECT unit_id FROM pages WHERE id=%s)
+                WHERE id=(SELECT targets->>0 FROM feedback WHERE id=%s)::uuid''', (row['page_id'], broad))
             extra = uid()
             db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
                 VALUES(%s,%s,'extra',%s,%s,2)''', (extra, row['version_id'], row['evidence_blob'], Jsonb([row['page_id']])))
@@ -212,6 +216,79 @@ class FeedbackBatchTests(unittest.TestCase):
             self.assertEqual(len(self.repairs(db, row)), 1)
             self.assertEqual(len(self.bindings(db, narrow)), 1)
             self.assertEqual(self.bindings(db, broad), [], 'Every affected reading must be ready before binding')
+
+    def test_derived_fact_uses_its_producer_without_reopening_other_page_readings(self):
+        row = self.root()
+        with connect() as db:
+            request = self.request(db, row)
+            first, second = [self.feedback(db, row, request) for _ in range(2)]
+            unrelated = uid()
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,'unrelated-context',%s,%s,2)''',
+                (unrelated, row['version_id'], row['evidence_blob'], Jsonb([row['page_id']])))
+            batches = review_feedback_batches.batches(db, row['version_id'], self.pending(db, row))
+            self.assertEqual(len(batches), 1)
+            self.assertEqual([r['id'] for r in batches[0]['affected']], [row['id']])
+            engine.apply_feedback(db, row['version_id'])
+            self.assertEqual(len(self.repairs(db, row)), 1)
+            self.assertEqual(set(self.repairs(db, row)[0]['input']['feedbackIds']), {first, second})
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s', (unrelated,)).fetchone()['state'], 'pending')
+
+    def test_excluded_producer_is_acknowledged_without_recreating_its_candidate(self):
+        row = self.root()
+        with connect() as db:
+            request = self.request(db, row)
+            identifier = self.feedback(db, row, request)
+            before = db.execute('SELECT * FROM decisions WHERE request_id=%s', (request,)).fetchall()
+            db.execute("UPDATE interpretation_units SET state='excluded' WHERE id=%s", (row['id'],))
+            engine.apply_feedback(db, row['version_id'])
+            bindings = self.bindings(db, identifier)
+            self.assertEqual(len(bindings), 1)
+            self.assertTrue(bindings[0]['details']['excludedReading'])
+            self.assertIsNone(bindings[0]['details']['workId'])
+            self.assertEqual(self.repairs(db, row), [])
+            self.assertEqual(engine.findings(db, row['id']), [])
+            engine.apply_feedback(db, row['version_id'])
+            state = db.execute('SELECT state,summary FROM feedback WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(state['state'], 'ready_for_review')
+            self.assertIn('excluded readings remain excluded', state['summary'])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s', (row['id'],)).fetchone()['state'], 'excluded')
+            self.assertEqual(db.execute('SELECT * FROM decisions WHERE request_id=%s', (request,)).fetchall(), before)
+            self.assertEqual(self.bindings(db, identifier), bindings)
+
+    def test_existing_binding_can_finish_when_its_native_reading_was_excluded(self):
+        row = self.root()
+        with connect() as db:
+            identifier = self.feedback(db, row)
+            audit(db, ACTOR, 'interpretation.feedback_bound', identifier, {'interpretationId': str(row['id']), 'targets': ['graph']})
+            before = self.bindings(db, identifier)
+            db.execute("UPDATE interpretation_units SET state='excluded' WHERE id=%s", (row['id'],))
+            engine.apply_feedback(db, row['version_id'])
+            self.assertEqual(db.execute('SELECT state FROM feedback WHERE id=%s', (identifier,)).fetchone()['state'], 'ready_for_review')
+            self.assertEqual(self.bindings(db, identifier), before)
+            self.assertEqual(self.repairs(db, row), [])
+
+    def test_foreign_producer_reading_does_not_override_same_version_page_scope(self):
+        row, foreign = self.root(), self.root()
+        with connect() as db:
+            identifier = self.feedback(db, row)
+            # A malformed producer reference must not target another source.
+            db.execute("UPDATE units SET input=input||%s WHERE id=%s",
+                       (Jsonb({'interpretationId': str(foreign['id'])}), row['work_id']))
+            batch = review_feedback_batches.batches(db, row['version_id'], self.pending(db, row))[0]
+            self.assertEqual([r['id'] for r in batch['affected']], [row['id']])
+
+    def test_excluded_binding_still_waits_for_unfinished_native_work(self):
+        row = self.root()
+        with connect() as db:
+            identifier = self.feedback(db, row)
+            audit(db, ACTOR, 'interpretation.feedback_bound', identifier, {'interpretationId': str(row['id']), 'targets': ['graph']})
+            work = add_unit(db, row['version_id'], 'repair_interpretation', 'retained-running-feedback',
+                            {'interpretationId': str(row['id']), 'feedbackId': identifier})
+            db.execute("UPDATE interpretation_units SET state='excluded' WHERE id=%s", (row['id'],))
+            engine.apply_feedback(db, row['version_id'])
+            self.assertEqual(db.execute('SELECT state FROM feedback WHERE id=%s', (identifier,)).fetchone()['state'], 'processing')
+            self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s', (work,)).fetchone()['receipt'])
 
     def test_already_bound_and_running_feedback_is_never_expanded(self):
         row = self.root()
