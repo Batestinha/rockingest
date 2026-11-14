@@ -119,7 +119,7 @@ def chain_system_facts(db, facts):
     return [result[str(fact['id'])] for fact in facts]
 
 
-def materialize(db, fact, *, subject_id, observation, visibility='MEMBERS', source_key=None, successor=False, reason=None):
+def materialize(db, fact, *, subject_id, observation, visibility='PUBLIC', source_key=None, successor=False, reason=None):
     """Publish an exact hash for the reviewer; never rewrite a human decision.
 
     A successor is a new revision after an approved one. The earlier decision and

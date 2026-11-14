@@ -110,7 +110,7 @@ export function SourceFollowUp({progress:p}:{progress:SourceProgress}){
     <Text strong>{t('Background activity')}</Text>
     {p.automatedComplete?<Text className="source-progress-line">{t('Your facts and review decisions remain available.')}</Text>:null}
     {next.delivery.pending?<Text type={next.delivery.failed?'warning':'secondary'} className="source-progress-line">
-      {t('{0} approved batches waiting for delivery',next.delivery.pending)}
+      {t('{0} climbs waiting for delivery',next.delivery.pending)}
       {next.delivery.failed?` · ${t('{0} retrying automatically',next.delivery.failed)}`:''}
     </Text>:null}
     {next.work.map(work=><Text key={work.kind} type={work.failed?'warning':'secondary'} className="source-progress-line">

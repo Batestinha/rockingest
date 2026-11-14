@@ -682,8 +682,7 @@ export const ingestApi = {
   sourceFacts:(id:string,documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,scope:'summary-v2'})}`,FactWorkspaceSchema),
   sourceFactEvidence:(id:string,subjectKeys:string[],documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,subjects:subjectKeys.join(',')})}`,FactEvidenceDetailSchema),
   sourceAutoPublish:(id:string,enabled:boolean)=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/auto-publish`,z.object({enabled:z.boolean()}).strict(),{enabled}),
-  sourceFactVisibility:(id:string,visibility:'MEMBERS'|'PUBLIC')=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/fact-visibility`,
-    z.object({visibility:z.enum(['MEMBERS','PUBLIC']),updatedFacts:z.number().int().nonnegative()}).strict(),{visibility}),
+
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
     z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema),feedbackId:UuidSchema.nullable().optional()}).strict(),input),
   sourceLabel:(id:string,displayName:string,edition:string|null)=>mutationJson('PATCH',`${WORKSPACE}/sources/${id}/label`,z.object({id:UuidSchema}).strict(),{requestId:crypto.randomUUID(),displayName,edition}),

@@ -1,4 +1,4 @@
-import { Alert, App, Button, Checkbox, Collapse, Input, List, Radio, Select, Space, Tag, Typography } from "antd";
+import { Alert, App, Button, Checkbox, Collapse, Input, List, Radio, Space, Tag, Typography } from "antd";
 import { Eye, RefreshCw, Send } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
@@ -10,7 +10,7 @@ import type { CatalogMatchContext } from "./catalogMatchRanking.js";
 const RecordValue = z.record(z.unknown());
 const PreviewSchema = z.object({ envelope: RecordValue, envelopeSha256: z.string(), evidenceSha256: z.string(), subjectId: z.string().uuid(), subjectRevision: z.number().int(), finalStampId: z.string().uuid() }).strict();
 const ReceiptSchema = z.object({ snapshotId: z.string().uuid(), centralProposalId: z.string().uuid(), centralState: z.string(), envelopeSha256: z.string(), evidenceSha256: z.string(), replayed: z.boolean() }).strict();
-type Selection = { visibility: "PRIVATE" | "MEMBERS" | "PUBLIC"; name?: string; target?: AcceptedCatalogReference; parent?: AcceptedCatalogReference; boulder?: AcceptedCatalogReference; place?: AcceptedCatalogReference; route?: AcceptedCatalogReference; startingPoint?: AcceptedCatalogReference; approach?: AcceptedCatalogReference;
+type Selection = { visibility: "PUBLIC"; name?: string; target?: AcceptedCatalogReference; parent?: AcceptedCatalogReference; boulder?: AcceptedCatalogReference; place?: AcceptedCatalogReference; route?: AcceptedCatalogReference; startingPoint?: AcceptedCatalogReference; approach?: AcceptedCatalogReference;
   references: Array<{ subjectId: string; subjectRevision: number; stampId: string; catalog: AcceptedCatalogReference }> };
 type Request = { requestId: string; expectedRevision: number; finalStampId: string; schemaVersion: 1 | 2; selection: Selection };
 const familyFor = (subject: ReviewSubjectDto): string => {
@@ -31,7 +31,7 @@ export function SubjectPublicationPanel({ subject }: { subject: ReviewSubjectDto
   const { message, modal } = App.useApp();
   const v1Eligible = subject.subjectKind === "reconciliation" && ["area", "crag", "sector", "boulder", "boulder_problem"].includes(String(subject.payload.entityType));
   const [schemaVersion, setSchemaVersion] = useState<1 | 2>(v1Eligible ? 1 : 2);
-  const [selection, setSelection] = useState<Selection>({ visibility: "MEMBERS", references: [] });
+  const [selection, setSelection] = useState<Selection>({ visibility: "PUBLIC", references: [] });
   const [families, setFamilies] = useState<string[]>([]);
   const [capabilityError, setCapabilityError] = useState<string>();
   const [dependencies, setDependencies] = useState<ReviewSubjectDto[]>([]);
@@ -79,7 +79,7 @@ export function SubjectPublicationPanel({ subject }: { subject: ReviewSubjectDto
     {!isCurrent ? <Alert type="warning" showIcon message="A current Final Stamp is required" description={subject.publicationIssues.join(" · ") || "Resolve the evidence, review its current dependencies, and apply your Final Stamp before previewing publication."} /> : null}
     <Radio.Group aria-label="RockDB proposal version" value={schemaVersion} disabled={busy} onChange={(event) => { ++generation.current; setSchemaVersion(event.target.value); setPreview(undefined); setConfirmed(false); }} options={[{ value: 1, label: "RockDB V1", disabled: !v1Eligible }, { value: 2, label: "RockDB V2" }]} />
     {schemaVersion === 2 ? <Alert showIcon type={families.includes(family) ? "success" : "warning"} message={families.includes(family) ? `RockDB supports ${family.replaceAll("_", " ")}` : capabilityError ?? `RockDB has not enabled ${family.replaceAll("_", " ")}`} action={<Button icon={<RefreshCw size={14} />} onClick={() => void loadCapabilities()}>Refresh</Button>} /> : null}
-    {subject.subjectKind === "reconciliation" ? <Select aria-label="RockDB visibility" value={selection.visibility} onChange={(visibility) => edit({ ...selection, visibility })} options={["PRIVATE", "MEMBERS", "PUBLIC"].map((value) => ({ value, label: value.toLowerCase() }))} /> : <Tag>Members only</Tag>}
+    <Tag>Public climbing records</Tag>
     {["topo_mapping", "access_map", "place_observation"].includes(subject.subjectKind) ? <Input aria-label="RockDB evidence name" value={selection.name ?? ""} onChange={(event) => edit({ ...selection, name: event.target.value })} placeholder="Name for this source topo, map, or place observation" maxLength={240} /> : null}
     <SubjectCatalogSelect sourceSubjectId={subject.subjectKind === "reconciliation" ? subject.subjectId : undefined} matching={matchingContext(subject)} label="Update an existing RockDB entity (optional)" entityKind={family === "ROCKINGEST_TOPO" ? "TOPO" : family as "PLACE" | "PROBLEM" | "ROUTE" | "PITCH" | "ACCESS_MAP" | "ACCESS_FEATURE" | "PLACE_CONTEXT"} value={selection.target} onChange={(value) => reference("target", value)} />
     {subject.subjectKind === "reconciliation" && ["area", "crag", "sector", "wall", "boulder"].includes(type) ? <SubjectCatalogSelect label={type === "area" ? "Parent place (optional)" : "Accepted parent place"} entityKind="PLACE" value={selection.parent} onChange={(value) => reference("parent", value)} /> : null}

@@ -665,7 +665,7 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin, n
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
         fact_revisions.materialize(db, {**found, 'removed': True, 'verification_note': withdrawn},
                                    subject_id=str(subject['source_subject_id']), observation=str(observation_id),
-                                   visibility='MEMBERS', successor=True)
+                                   visibility='PUBLIC', successor=True)
         return identifier
     if not found:
         db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
@@ -673,7 +673,7 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin, n
             (identifier, version['id'], citation_fact['page_id'], unit_id or citation_fact['unit_id'], entity, subject['kind'], citation_fact['subject_name'], Jsonb(value),
              Jsonb(citation_fact['citation']), stable_id(identifier, 'draft').replace('-', '') * 2, citation_fact['evidence_sha256'], note, RECIPE))
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
-        fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id), visibility='MEMBERS')
+        fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id), visibility='PUBLIC')
     elif found['value'] != value or found['removed'] or found['subject_kind'] != subject['kind']:
         # A better fit becomes a new revision. Rockdev's merge still keeps any local edit.
         # Entity refinement can also identify a place as a sector or boulder.
@@ -682,7 +682,7 @@ def _store(db, version, entity, value, source, citation_fact, unit_id, origin, n
         db.execute('UPDATE facts SET value=%s,subject_kind=%s,removed=false WHERE id=%s', (Jsonb(value), subject['kind'], identifier))
         found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
         fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation_id),
-                                   visibility='MEMBERS', successor=True)
+                                   visibility='PUBLIC', successor=True)
     return identifier
 
 
@@ -1044,7 +1044,7 @@ def retract_replaced(db, version, stored, eligible_subjects=None):
                 (version['id'], RECIPE, list(chosen), list(chosen.values()))).fetchall():
             db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (REPLACED, fact['id']))
             fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': REPLACED}, subject_id=fact['source_subject_id'],
-                                       observation=str(fact['observation_id']), visibility='MEMBERS', successor=True)
+                                       observation=str(fact['observation_id']), visibility='PUBLIC', successor=True)
     return db.execute('''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%s AND f.removed AND f.verification_note=ANY(%s) AND r.previous_revision_id IS NOT NULL
         AND (%s::text[] IS NULL OR f.subject_key=ANY(%s::text[]))
@@ -1100,7 +1100,7 @@ def retract_unplaceable(db, version):
             continue
         db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (note, fact['id']))
         fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': note}, subject_id=fact['source_subject_id'],
-                                   observation=str(fact['observation_id']), visibility='MEMBERS', successor=True)
+                                   observation=str(fact['observation_id']), visibility='PUBLIC', successor=True)
         withdrawn.append(str(fact['id']))
     return withdrawn
 
@@ -1139,7 +1139,7 @@ def keep_marked_boulders(db, version):
                 value = {**value, 'subject': {**value['subject'], 'kind': 'boulder'}}
             db.execute('UPDATE facts SET subject_kind=%s,value=%s WHERE id=%s', ('boulder', Jsonb(value), fact['id']))
             fact_revisions.materialize(db, {**fact, 'subject_kind': 'boulder', 'value': value}, subject_id=str(entity['subject_id']),
-                                       observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason='the map marks a boulder')
+                                       observation=str(fact['observation_id']), visibility='PUBLIC', successor=True, reason='the map marks a boulder')
             changed.append(str(fact['id']))
     return changed
 
@@ -1163,7 +1163,7 @@ def withdraw_empty_sectors(db, version):
             AND other.field NOT IN ('spatial_observation','subject_relation'))""", {'version': version['id']}).fetchall():
         db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (LEFTOVER, fact['id']))
         fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': LEFTOVER}, subject_id=fact['source_subject_id'],
-                                   observation=str(fact['observation_id']), visibility='MEMBERS', successor=True)
+                                   observation=str(fact['observation_id']), visibility='PUBLIC', successor=True)
 
 
 def open_placement_work(db, version_id):
@@ -1264,15 +1264,17 @@ def deliver(db, version, facts, reason):
     db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256,state,authorization_id)
         VALUES(%s,%s,%s,%s,%s,%s,%s,'committed',%s)''',
         (request_id, source, actor, sha, Jsonb({'system': reason}), Jsonb(payload), sha, authorization))
-    db.execute('INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id,workflow_id) VALUES(%s,%s,%s,%s,%s,%s)',
+    db.execute("INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id,workflow_id,state) VALUES(%s,%s,%s,%s,%s,%s,'reviewed')",
                (request_id, version['id'], Jsonb(payload), sha, authorization, f'deliver:{request_id}:0'))
-    enqueue(db, 'deliver', f'deliver:{request_id}:0', [request_id, 0], queue='delivery')
+
     for fact, item in zip(facts, items, strict=True):
         db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
             VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (stable_id(request_id, str(fact['id'])), request_id, fact['id'], actor, fact['fact_sha256'], fact['evidence_sha256'],
              Jsonb(item['value']), 'Automatic: ' + reason))
-    audit(db, None, 'facts.system_delivered', version['source_id'], {'requestId': request_id, 'count': len(facts), 'reason': reason,
+    from .climb_assembly import request as request_assembly
+    request_assembly(db, version['id'])
+    audit(db, None, 'facts.system_reviewed', version['source_id'], {'requestId': request_id, 'count': len(facts), 'reason': reason,
                                                                      'humanApprovalCreated': False})
     return request_id
 

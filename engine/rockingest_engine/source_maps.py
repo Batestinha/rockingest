@@ -439,28 +439,7 @@ class SourceMapRejected(RuntimeError):
 
 
 def send_set(row, send=None, *, before_send=None):
-    """The existing source-map contract for one exact row, outside a DB transaction."""
-    body = dict(row['payload'], maps=[])
-    for meta, image in zip(row['payload']['maps'], row['images'], strict=True):
-        item = {**meta, 'full': {**meta['full'], 'imageBase64': base64.b64encode(blobs.read(image['full'])).decode()}}
-        if meta['cropped']:
-            item['cropped'] = {**meta['cropped'], 'imageBase64': base64.b64encode(blobs.read(image['cropped'])).decode()}
-        body['maps'].append(item)
-    if before_send:
-        before_send()
-    if send:
-        return send(body)
-    origin, token_file = os.environ.get('ROCKDB_APPROVED_DELIVERY_ORIGIN'), os.environ.get('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')
-    if not (DELIVERY_ENABLED and origin and token_file):
-        raise RuntimeError('source_map_delivery_disabled')
-    with open(token_file) as handle:
-        token = handle.read().strip()
-    response = httpx.post(origin + '/v2/catalog/source-maps', headers={'authorization': 'Bearer ' + token}, json=body,
-                          timeout=120, follow_redirects=False)
-    if response.status_code in (400, 409, 413):
-        raise SourceMapRejected(response.status_code)
-    response.raise_for_status()
-    return response.json()
+    raise RuntimeError("raw_fact_delivery_retired")
 
 
 def deliver_pending(send=None):

@@ -49,7 +49,7 @@ async def private_boundary(request: Request, call_next):
     token = Path(token_file).read_text().strip()
     if not token or not hmac.compare_digest(request.headers.get('x-engine-token', ''), token):
         return JSONResponse({'error': 'private_engine_only'}, 403)
-    if request.url.path not in ('/health', '/approval-seal'):
+    if request.url.path not in ('/health', '/approval-seal', '/climb-seal'):
         try:
             UUID(request.headers.get('x-engine-actor', ''))
         except ValueError:
@@ -274,9 +274,7 @@ async def source_auto_publish(source_id: UUID, request: Request):
 
 @app.put('/sources/{source_id}/fact-visibility')
 async def fact_visibility(source_id: UUID, request: Request):
-    body=await request.json()
-    with connect() as db:
-        return review.visibility(db,request.headers['x-engine-actor'],str(source_id),body.get('visibility'))
+    intake.fail('record_visibility_retired',410)
 
 
 @app.post('/web-sources')
@@ -355,8 +353,8 @@ def model_settings(request: Request):
         backup = db.execute("SELECT completed_at,completed_at>now()-interval '36 hours' AS fresh FROM engine_backups ORDER BY completed_at DESC LIMIT 1").fetchone()
         result['health'] = {**result['health'], 'paused': row['paused'], 'backupFresh': bool(backup and backup['fresh']), 'backupCompletedAt': views.iso(backup['completed_at']) if backup else None,
                             'activeCalls': sum(call['state'] == 'running' for call in attempts),
-                            'pendingDeliveries': db.execute("SELECT count(*) AS n FROM deliveries WHERE state NOT IN ('delivered','revoked')").fetchone()['n'],
-                            'waitingDeliveries': db.execute("SELECT count(*) AS n FROM deliveries WHERE state='waiting'").fetchone()['n']}
+                            'pendingDeliveries': db.execute("SELECT count(*) AS n FROM climb_outbox WHERE state NOT IN ('delivered','superseded')").fetchone()['n'],
+                            'waitingDeliveries': db.execute("SELECT count(*) AS n FROM climb_outbox WHERE state='waiting'").fetchone()['n']}
         if request.url.path == '/processing-settings':
             result.pop('routing', None)
             result.pop('checks', None)
@@ -484,6 +482,17 @@ async def approval_seal(request: Request):
         return review.proof(db, body)
 
 
+@app.post('/climb-seal')
+async def climb_seal(request: Request):
+    from .climb_assembly import proof
+    body = await request.json()
+    with connect() as db:
+        try:
+            return proof(db, body)
+        except ValueError as error:
+            raise HTTPException(409, {'error': str(error)}) from error
+
+
 @app.get('/automation-control')
 def automation():
     with connect() as db:
@@ -541,5 +550,9 @@ async def retire_source(source_id: UUID, request: Request):
         if not db.execute('UPDATE sources SET retired_at=coalesce(retired_at,now()),monitor_minutes=NULL,next_check_at=NULL WHERE id=%s RETURNING id', (source_id,)).fetchone():
             intake.fail('source_not_found', 404)
         db.execute("UPDATE deliveries SET state='revoked',error_code='source_retired' WHERE version_id IN(SELECT id FROM versions WHERE source_id=%s) AND state<>'delivered'", (source_id,))
+        db.execute('INSERT INTO climb_withdrawal_requests(source_id,id,actor_id,reason) VALUES(%s,%s,%s,%s) ON CONFLICT(source_id) DO NOTHING',
+            (source_id,body['requestId'],request.headers['x-engine-actor'],'The source was retired by its reviewer'))
+        from .climb_assembly import request as assemble_request
+        for v in db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source_id,)).fetchall():assemble_request(db,v['id'])
         audit(db, request.headers['x-engine-actor'], 'source.retired', source_id, {'requestId': body['requestId']})
     return {'id': body['requestId'], 'sourceId': str(source_id)}

@@ -133,12 +133,12 @@ function MappingEditor({view,onChanged}:{view:Row;onChanged:()=>Promise<void>}) 
   const family=(subject:Row)=>subject.subjectKind==='reconciliation'?(['area','crag','sector','wall','boulder'].includes(subject.payload.entityType)?'PLACE':subject.payload.entityType==='boulder_problem'?'PROBLEM':subject.payload.entityType==='pitch'?'PITCH':'ROUTE'):({topo_mapping:'TOPO',access_map:'ACCESS_MAP',geographic_feature:'ACCESS_FEATURE',place_observation:'PLACE_CONTEXT'} as Row)[subject.subjectKind];
   return <Space direction="vertical" className="full-width">{view.members.filter((m:Row)=>m.publishable).map((member:Row)=>{
     const candidate=view.candidates.find((c:Row)=>c.id===member.id),subject=view.subjects.find((s:Row)=>s.subjectId===member.id);
-    const chosen=mappings.find(m=>m.kind===member.kind&&m.id===member.id)?.request.selection??{visibility:'MEMBERS',...(member.kind==='subject'?{references:[]}: {})};
+    const chosen=mappings.find(m=>m.kind===member.kind&&m.id===member.id)?.request.selection??{visibility:'PUBLIC',...(member.kind==='subject'?{references:[]}: {})};
     const reference=(key:string,value:unknown)=>{const next={...chosen};delete next[key];if(value!==undefined)next[key]=value;update(member,next);};
     const type=candidate?.entity_type??subject?.payload?.entityType;
     const dependencies=(subject?.dependencies??[]).map((dep:Row)=>({bound:dep,subject:view.subjects.find((s:Row)=>s.subjectId===dep.subjectId)})).filter((d:Row)=>d.subject?.subjectKind==='reconciliation');
     return <Card key={member.id} size="small" title={candidate?.display_name??label(subject?.payload?.name??subject?.subjectKind)}><Space direction="vertical" className="full-width">
-      <Select aria-label="RockDB visibility" value={chosen.visibility} disabled={subject&&subject.subjectKind!=='reconciliation'} options={['PRIVATE','MEMBERS','PUBLIC'].map(value=>({value,label:value}))} onChange={visibility=>update(member,{...chosen,visibility})}/>
+      <Typography.Text>Climbing records are public.</Typography.Text>
       {candidate?<>
         <CatalogEntitySelect id={`target-${member.id}`} label="Update an existing RockDB entity (optional)" entityKind={type==='boulder_problem'?'PROBLEM':'PLACE'} onChange={entity=>{const next={...chosen};delete next.targetCatalogEntityId;delete next.baseCatalogVersion;update(member,{...next,...(entity?{targetCatalogEntityId:entity.id,baseCatalogVersion:entity.version}:{})});}}/>
         {['area','crag','sector'].includes(type)?<CatalogEntitySelect id={`parent-${member.id}`} label={type==='area'?'RockDB parent (optional)':'RockDB parent'} entityKind="PLACE" onChange={entity=>reference('parentCatalogEntityId',entity?.id)}/>:null}

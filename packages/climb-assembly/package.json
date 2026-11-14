@@ -1,0 +1,20 @@
+{
+  "name": "@topomare/rockingest-climb-assembly",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/assembler.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@batestinha/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.27.0-e05eaa0024e2b410.tgz",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.2",
+    "esbuild": "^0.25.0",
+    "vitest": "^3.2.4"
+  }
+}

@@ -56,6 +56,11 @@ if(config.CATALOG_PROVIDER_TLS_CERT_FILE&&config.CATALOG_PROVIDER_TLS_KEY_FILE&&
     credentials:{evidenceToken:await readRuntimeToken(config.CATALOG_EVIDENCE_TOKEN_FILE),sourceToken:await readRuntimeToken(config.CATALOG_SOURCE_TOKEN_FILE)},
     provider:{evidence:async()=>{throw new EvidenceReviewError(404,'proposal_not_found','No sealed canonical proposal exists.');},
       source:async()=>{throw new EvidenceReviewError(404,'proposal_not_found','No sealed canonical proposal exists.');}},
+    climbProof:async body=>{
+      const response=await engine.request('/climb-seal','POST','',JSON.stringify(body));
+      if(!response.ok)throw new EvidenceReviewError(response.status,'climb_seal_unavailable','The assembled climb proof is unavailable.');
+      return response.json();
+    },
     approvedProof:async body=>{
       // A machine proof checks a stored human seal. This route cannot approve.
       const response=await engine.request('/approval-seal','POST','',JSON.stringify(body));

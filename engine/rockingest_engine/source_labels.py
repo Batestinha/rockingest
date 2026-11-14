@@ -19,23 +19,4 @@ def labels(db):
 
 
 def send_labels(send=None):
-    """Only when something changed. Refused or unreachable, it simply tries again next pass."""
-    global _sent
-    origin, token_file = os.environ.get('ROCKDB_APPROVED_DELIVERY_ORIGIN'), os.environ.get('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')
-    if send is None and not (origin and token_file):
-        return False
-    with connect() as db:
-        sources = labels(db)
-    digest = hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
-    if digest == _sent:
-        return False
-    body = {'schemaVersion': 1, 'contract': 'rockingest.source-labels.v1', 'sources': sources}
-    if send:
-        send(body)
-    else:
-        with open(token_file) as handle:
-            token = handle.read().strip()
-        httpx.put(origin + '/v2/catalog/source-labels', headers={'authorization': 'Bearer ' + token}, json=body,
-                  timeout=30, follow_redirects=False).raise_for_status()
-    _sent = digest
-    return True
+    raise RuntimeError("raw_fact_delivery_retired")

@@ -110,66 +110,14 @@ def owner_deliveries_paused(db):
 
 @DBOS.step()
 def deliver_once(delivery_id, attempt):
+    """Retained DBOS work can only request reassembly; Raw Facts never leave."""
     with connect() as db:
         row = db.execute('SELECT * FROM deliveries WHERE id=%s', (delivery_id,)).fetchone()
-        if not row or row['state'] in ('delivered', 'revoked'):
+        if not row or row['state'] in ('delivered', 'revoked', 'reviewed'):
             return
-        if owner_deliveries_paused(db):
-            enqueue(db, 'deliver', f'deliver:{delivery_id}:{attempt}:held:{int(time.time()) // PAUSE_RECHECK_SECONDS}', [delivery_id, attempt],
-                    queue='delivery', delay=PAUSE_RECHECK_SECONDS)
-            return
-        if row['error_code'] == 'fact_predecessor_missing':
-            from .system_delivery_recovery import recover
-            if recover(db, delivery_id):
-                return
-        version = db.execute('SELECT * FROM versions WHERE id=%s', (row['version_id'],)).fetchone()
-        ids = {str(row['version_id']), *[fact['citation']['sourceDocumentId'] for fact in row['payload']['facts']]}
-        if row['payload'].get('schemaVersion')==2:
-            ids.update(fact['sourceVersionId'] for fact in row['payload']['facts'])
-            ids.update(fact['approval']['documentId'] for fact in row['payload']['facts'])
-        missing = db.execute('''SELECT v.* FROM versions v WHERE id=ANY(%s::uuid[]) AND NOT EXISTS
-            (SELECT 1 FROM source_copy_receipts r WHERE r.version_id=v.id) ORDER BY id LIMIT 1''', (list(ids),)).fetchone()
-    delay, code = 0, None
-    try:
-        v2=row['payload'].get('schemaVersion')==2
-        if (wire_digest(row['payload']) if v2 else digest(row['payload'])) != row['payload_sha256']:
-            raise RuntimeError('delivery_seal_invalid')
-        if missing:
-            receipt = source_copy(missing)
-            if receipt:
-                with connect() as db:
-                    db.execute('INSERT INTO source_copy_receipts(version_id,receipt) VALUES(%s,%s) ON CONFLICT DO NOTHING',
-                               (missing['id'], Jsonb(receipt)))
-        else:
-            with httpx.Client(timeout=DELIVERY_TIMEOUT_SECONDS, follow_redirects=False) as client:
-                automatic = v2 and all(fact['approval']['kind'] == 'system_derivation' for fact in row['payload']['facts'])
-                receipt = checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + ('/v2/catalog/system-deliveries' if automatic else '/v2/catalog/approved-deliveries' if v2 else '/v1/catalog/approved-deliveries'),
-                    headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},
-                    json={'schemaVersion': 2 if v2 else 1, 'contract': 'catalog.approved-delivery.v2' if v2 else 'catalog.approved-delivery.v1',
-                          'authorizationId': str(row['authorization_id']), 'payload': row['payload']}))
-            if receipt['payloadSha256'] != row['payload_sha256'] or receipt['idempotencyKey'] != delivery_id:
-                raise RuntimeError('delivery_receipt_mismatch')
-            if v2:
-                from .reviewed_contract import validate_schema
-                validate_schema('catalog.approved-delivery.receipt.v2',receipt)
-                if set(receipt['revisionIds'])!={fact['revisionId'] for fact in row['payload']['facts']}:
-                    raise RuntimeError('delivery_receipt_mismatch')
-            with connect() as db:
-                db.execute("UPDATE deliveries SET state='delivered',receipt=%s,error_code=NULL,delivered_at=now() WHERE id=%s",
-                           (Jsonb(receipt), delivery_id))
-            return
-    except Exception as error:
-        if str(error) in ('delivery_authorization_revoked', 'delivery_seal_invalid'):
-            with connect() as db:
-                db.execute("UPDATE deliveries SET state='revoked',error_code=%s WHERE id=%s AND state<>'delivered'", (str(error), delivery_id))
-            return
-        code = str(error) if str(error) in ('delivery_authorization_denied', 'delivery_seal_invalid', 'delivery_receipt_mismatch',
-                                           'source_copy_receipt_mismatch','fact_predecessor_missing','fact_revision_conflict','delivery_conflict') else 'delivery_service_unavailable'
-        delay = retry_delay(code, attempt)
-    with connect() as db:
-        db.execute("UPDATE deliveries SET state='waiting',error_code=%s,workflow_id=%s,attempt=%s WHERE id=%s AND state NOT IN ('delivered','revoked')",
-                   (code, f'deliver:{delivery_id}:{attempt + 1}', attempt + 1, delivery_id))
-        enqueue(db, 'deliver', f'deliver:{delivery_id}:{attempt + 1}', [delivery_id, attempt + 1], queue='delivery', delay=delay)
+        db.execute("UPDATE deliveries SET state='reviewed',error_code='raw_fact_delivery_retired' WHERE id=%s", (delivery_id,))
+        from .climb_assembly import request
+        request(db, row['version_id'])
 
 
 @DBOS.workflow(name='deliver', max_recovery_attempts=None)

@@ -7,7 +7,7 @@ import time
 from dbos import DBOS
 
 from .db import APP, database_url, migrate, connect, enqueue
-from . import workflows, delivery, accounts
+from . import workflows, delivery, accounts, climb_assembly
 
 
 def main():

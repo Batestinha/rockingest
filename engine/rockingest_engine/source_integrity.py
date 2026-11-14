@@ -264,7 +264,7 @@ def sectors_holding_sectors(db, version):
     for holder in db.execute("""SELECT e.*,b.source_subject_id AS subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
         WHERE e.version_id=%s AND ((e.kind='sector'
             AND EXISTS(SELECT 1 FROM entities s WHERE s.parent_key=e.key AND s.kind='sector' AND EXISTS(SELECT 1 FROM facts lf WHERE lf.subject_key=s.key AND NOT lf.superseded AND NOT lf.removed))
-            AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('boulder','low_cliff','cliff','route')))
+            AND NOT EXISTS(SELECT 1 FROM entities r WHERE r.parent_key=e.key AND r.kind IN ('boulder','cliff','route')))
           -- An area filed inside an area is the same question, whatever made it so.
           OR (e.kind='area' AND EXISTS(SELECT 1 FROM entities p WHERE p.key=e.parent_key AND p.kind='area')))
         ORDER BY e.key""", (version['id'],)).fetchall():
@@ -543,7 +543,7 @@ def problem_markers(db, version):
     changed = []
     for fragment in db.execute("""SELECT e.*,b.source_subject_id AS subject_id,
             (SELECT array_agg(DISTINCT boulder.key) FROM facts x CROSS JOIN LATERAL jsonb_array_elements_text(x.value->'subjectKeys') k
-             JOIN entities boulder ON boulder.key=k AND boulder.kind IN ('boulder','low_cliff')
+             JOIN entities boulder ON boulder.key=k AND boulder.kind IN ('boulder')
              WHERE x.subject_key=e.key AND x.field='topo_feature' AND NOT x.superseded AND NOT x.removed) AS boulders
         FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
         WHERE e.version_id=%s AND e.kind IN ('problem','route') AND e.parent_key IS NULL AND trim(coalesce(e.source_label,''))<>''
@@ -673,7 +673,7 @@ def plan_table_map_twins(db, version):
             EXISTS(SELECT 1 FROM facts h JOIN decisions d ON d.fact_id=h.id WHERE h.subject_key=e.key AND coalesce(d.note,'') NOT LIKE 'Automatic:%%') AS decided
         FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key JOIN entities parent ON parent.key=e.parent_key
         WHERE e.version_id=%s AND e.kind IN ('problem','route') AND trim(coalesce(e.source_label,''))<>''
-          AND (parent.kind='sector' OR parent.kind IN ('boulder','low_cliff') AND EXISTS(
+          AND (parent.kind='sector' OR parent.kind IN ('boulder') AND EXISTS(
                 SELECT 1 FROM entities s WHERE s.key=parent.parent_key AND s.kind='sector'))
           AND EXISTS(SELECT 1 FROM facts x WHERE x.subject_key=e.key AND NOT x.superseded AND NOT x.removed)
         ORDER BY e.key""", (version['id'],)).fetchall()

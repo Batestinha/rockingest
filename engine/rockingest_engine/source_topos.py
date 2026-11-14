@@ -211,36 +211,4 @@ def maintain(db):
 
 
 def deliver_pending(send=None):
-    """Send waiting topos, each in its own short step, with no transaction held over the network."""
-    origin, token_file = os.environ.get('ROCKDB_APPROVED_DELIVERY_ORIGIN'), os.environ.get('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')
-    if send is None and not (origin and token_file):
-        return 0
-    with connect() as db:
-        rows = db.execute('''SELECT id,image_blob,payload FROM source_topos WHERE state='pending' AND (retry_at IS NULL OR retry_at<=now())
-            ORDER BY created_at LIMIT %s''', (BATCH,)).fetchall()
-    sent = 0
-    for row in rows:
-        body = {**row['payload'], 'imageBase64': base64.b64encode(blobs.path(row['image_blob']).read_bytes()).decode()}
-        try:
-            if send:
-                send(body)
-            else:
-                with open(token_file) as handle:
-                    token = handle.read().strip()
-                response = httpx.post(origin + '/v2/catalog/source-topos', headers={'authorization': 'Bearer ' + token}, json=body,
-                                      timeout=60, follow_redirects=False)
-                if response.status_code in (400, 409, 413):
-                    with connect() as db:
-                        db.execute("UPDATE source_topos SET state='failed',error_code=%s,attempts=attempts+1 WHERE id=%s",
-                                   (f'rockdb_{response.status_code}', row['id']))
-                    continue
-                response.raise_for_status()
-        except Exception as error:
-            with connect() as db:
-                db.execute("""UPDATE source_topos SET attempts=attempts+1,error_code=%s,
-                    retry_at=now()+least(interval '6 hours',interval '5 minutes'*power(2,attempts)) WHERE id=%s""", (type(error).__name__[:100], row['id']))
-            continue
-        with connect() as db:
-            db.execute("UPDATE source_topos SET state='delivered',delivered_at=now(),error_code=NULL WHERE id=%s", (row['id'],))
-        sent += 1
-    return sent
+    raise RuntimeError("raw_fact_delivery_retired")

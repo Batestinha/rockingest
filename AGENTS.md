@@ -9,10 +9,11 @@ Language** is the shared model; **RockSuite Records** express information in tha
 model; one **RockSuite Climb** with its context is the import unit. Follow
 `docs/rocksuite-climb-delivery.md`: Rockingest owns Raw Fact interpretation,
 assembly and producer enforcement. It must never deliver Raw Facts or rely on
-Rockexplorer to complete or correct a climb. Named genuinely incomplete climbs
-are allowed with explicit omissions. Pending or failed ingestion is not genuine
-absence. The document distinguishes this required migration from deployed legacy
-fact delivery; do not report the ownership transfer as implemented before cutover.
+Rockexplorer to complete or correct a climb. Unnamed genuinely incomplete climbs
+are allowed with explicit omissions and source-supported whereabouts. Pending or failed ingestion is not genuine
+absence. The document describes the
+versioned code and its coordinated runtime cutover. Do not report a deployment
+from source changes or tests alone.
 
 ## Boundaries
 

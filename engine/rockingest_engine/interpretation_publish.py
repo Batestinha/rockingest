@@ -529,10 +529,11 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         subjects=feature_subjects(item)
         if subjects and not evidence_annotation(item,graph):
             subject=entities[subjects[0]]
-            field={'route_line':'topo_line','map_marker':'map_position','topo_reference':'topo_reference'}.get(item['kind'],'topo_feature')
+            field={'route_line':'topo_line','map_marker':'map_position','topo_reference':'topo_reference','rock_photo':'rock_photo'}.get(item['kind'],'topo_feature')
             value={'type':'topo_feature','featureId':identifier,'kind':item['kind'],'label':item['label'],
                    'meaning':item['meaning'],'imageSha256':anchor['imageSha256'],'geometry':item['geometry'],**links}
-            emit(target,subject,field,value,[item['anchorId']],feature=item)
+            for subject_id in (subjects if item['kind']=='rock_photo' else subjects[:1]):
+                emit(target,entities[subject_id],field,value,[item['anchorId']],feature=item)
     # Retain decisions and prepared exact payloads. Supersede only this unit's
     # obsolete unapproved projections, never unrelated facts or source bytes.
     for saved in db.execute('''SELECT p.target,p.dependency_sha256,f.id FROM interpretation_publications p

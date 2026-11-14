@@ -176,7 +176,7 @@ export const InterpretationTopoFeatureSchema=z.object({id:z.string().uuid(),key:
   imageSha256:z.string(),geometry:TopoGeometrySchema,subjectKeys:z.array(z.string()),featureKeys:z.array(z.string()),
   citation:FactCitationSchema}).strict();
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
-  factVisibility:z.enum(['PRIVATE','MEMBERS','PUBLIC']).optional(),autoPublish:z.boolean().optional(),
+  factVisibility:z.literal('PUBLIC').optional(),autoPublish:z.boolean().optional(),
   // A summary omits highlight locations; the reviewed page loads them as FactEvidenceDetail.
   scope:z.literal('summary').optional(),
   interpretation:z.object({progress:InterpretationProgressSchema,features:z.array(InterpretationTopoFeatureSchema)}).strict().optional(),
@@ -199,6 +199,10 @@ export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId
     text:z.string(),imageUrl:z.string().nullable(),sourceUrl:z.string().nullable()}).strict()),
   versions:z.array(z.object({documentId:z.string().uuid(),capturedAt:z.string().datetime({offset:true}),current:z.boolean(),
     approvedFacts:z.number().int()}).strict()),
+  climbs:z.object({imported:z.number().int().nonnegative().nullable(),complete:z.number().int().nonnegative().nullable(),
+    incomplete:z.number().int().nonnegative().nullable(),pendingAssembly:z.number().int().nonnegative(),failedAssembly:z.number().int().nonnegative(),
+    pendingDelivery:z.number().int().nonnegative(),failedDelivery:z.number().int().nonnegative(),reconciledAt:z.string().nullable(),
+    issues:z.array(z.object({climbId:z.string(),name:z.string(),state:z.enum(['pending','failed']),reasons:z.array(z.string())}).strict()).max(25)}).strict().optional(),
   deliveries:z.array(z.object({id:z.string().uuid(),state:z.string(),errorCode:z.string().nullable(),receipt:z.unknown().nullable()}).strict())}).strict();
 export const FactEvidenceDetailSchema=z.object({subjects:z.array(z.object({key:z.string(),
   facts:z.array(ReviewFactSchema.pick({key:true,citation:true,supportingCitations:true,sourceLocations:true}).strict())}).strict())}).strict();

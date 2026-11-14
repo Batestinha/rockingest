@@ -1,10 +1,18 @@
 # The release controller verifies unchanged dependency inputs and pins this
 # previously qualified runtime by its image digest before using this target.
 ARG QUALIFIED_ENGINE=rockingest-qualified-engine
+FROM node@sha256:4d676821dff059fd00d277ee4261ef34ea712317fed0737c03941481b5760c96 AS climb-assembly
+WORKDIR /assembly-input/packages/climb-assembly
+COPY vendor/rockexplorer /assembly-input/vendor/rockexplorer
+COPY packages/climb-assembly/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY packages/climb-assembly/src ./src
+RUN npm run build
 FROM ${QUALIFIED_ENGINE}
 ARG RELEASE_COMMIT
 ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
 COPY engine /app/engine
+COPY --from=climb-assembly /assembly-input/packages/climb-assembly/dist/assembler.mjs /app/engine/rockingest_engine/assembly/assembler.mjs
 COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
 COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
 COPY workers/ingestion/tests /protected-tests

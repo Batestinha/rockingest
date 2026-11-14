@@ -1,0 +1,445 @@
+"""Rockingest owns Raw Facts -> RockSuite Language, including the outbox gate.
+
+The Node bundle uses the pinned shared validator and producer-owned interpretation
+code. Raw Facts and their approvals stay internal; only assembled records leave.
+"""
+import json
+from copy import deepcopy
+import os
+import subprocess
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+from dbos import DBOS
+from psycopg.types.json import Jsonb
+
+from .db import connect, enqueue, stable_id, audit
+from .fact_revisions import wire_digest
+from .delivery import checked_json, token, owner_deliveries_paused, source_copy, retry_delay
+
+CONTRACT = 'rocksuite.climb-delivery.v1'
+RECIPE = 'rocksuite-climb-assembly-v1'
+BUNDLE = Path(__file__).with_name('assembly') / 'assembler.mjs'
+
+
+def compiler(operation, value):
+    encoded = json.dumps({'operation': operation, 'input': value}, default=str).encode()
+    if len(encoded) > 64 * 1024 * 1024:
+        raise ValueError('climb_assembly_input_bound')
+    result = subprocess.run(['node','--max-old-space-size=512',str(BUNDLE)], input=encoded, capture_output=True, timeout=90, check=False)
+    if result.returncode or len(result.stdout) > 64 * 1024 * 1024:
+        raise ValueError('invalid_rocksuite_climb' if operation == 'validate' else 'climb_assembly_failed')
+    return json.loads(result.stdout)
+
+
+def request(db, version_id):
+    db.execute('''INSERT INTO climb_assembly_requests(version_id,generation) VALUES(%s,1)
+        ON CONFLICT(version_id) DO UPDATE SET generation=climb_assembly_requests.generation+1''', (version_id,))
+
+
+def maintain(db):
+    # Bounded owner reconciliation also notices permanent identity merges and human enrichment.
+    due=db.execute("""SELECT v.id FROM versions v JOIN climb_reconciliation c ON c.source_id=v.source_id
+        LEFT JOIN climb_assembly_requests q ON q.version_id=v.id WHERE v.current
+        AND c.checked_at<now()-interval '10 minutes' AND coalesce(q.generation,0)=coalesce(q.queued_generation,0)
+        AND coalesce(q.completed_generation,0)>=coalesce(q.queued_generation,0)
+        ORDER BY c.checked_at LIMIT 2""").fetchall()
+    for row in due:request(db,row['id'])
+    rows = db.execute('''SELECT q.* FROM climb_assembly_requests q JOIN versions v ON v.id=q.version_id
+        JOIN sources s ON s.id=v.source_id WHERE q.generation>q.queued_generation AND v.current
+        AND v.sha256 IS NOT NULL AND (s.retired_at IS NULL OR EXISTS(SELECT 1 FROM climb_withdrawal_requests w WHERE w.source_id=s.id)) ORDER BY q.version_id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''').fetchall()
+    for row in rows:
+        enqueue(db, 'assemble_climbs', f"assemble-climbs:{row['version_id']}:{row['generation']}",
+                [str(row['version_id']), row['generation']], queue='delivery')
+        db.execute('UPDATE climb_assembly_requests SET queued_generation=%s WHERE version_id=%s', (row['generation'], row['version_id']))
+
+
+def approved_rows(db, version_id, subjects=None):
+    """Current reviewed observations, including honest system decisions."""
+    rows=[];size=0
+    with db.cursor(name='rocksuite_reviewed_input') as cursor:
+        cursor.execute('''SELECT DISTINCT ON(r.observation_id) jsonb_set(jsonb_set(r.payload,'{citation,sourceText}','""'::jsonb),'{citation,locator}','{}'::jsonb) payload,r.id revision_id,r.created_at,
+        d.id decision_id,d.actor_id,d.evidence_sha256,d.request_id,q.authorization_id,q.payload_sha256,
+        q.input ? 'system' automatic,f.subject_key,f.page_id
+        FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
+        JOIN decisions d ON d.fact_id=f.id AND d.fact_sha256=r.sha256 AND d.decision='approved'
+        JOIN decision_requests q ON q.id=d.request_id AND q.state='committed'
+        WHERE f.version_id=%s AND NOT f.superseded
+          AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[]))
+          AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')
+        ORDER BY r.observation_id,r.revision DESC,d.created_at DESC LIMIT 100001''', (version_id,subjects,subjects))
+        while batch:=cursor.fetchmany(128):
+            size+=sum(len(json.dumps(row,default=str).encode()) for row in batch)
+            if size>32*1024*1024:raise ValueError('climb_fact_byte_bound')
+            rows.extend(batch)
+    if len(rows) > 100000:
+        raise ValueError('climb_fact_bound')
+    return sorted(rows,key=lambda r:(r['created_at'],str(r['revision_id'])))
+
+
+def processing_gate(db, version_id, subjects):
+    from .climb_readiness import settled_subjects
+    return set(subjects)<=settled_subjects(db,version_id,subjects)
+
+
+def snapshot(source_id):
+    with httpx.Client(timeout=30, follow_redirects=False) as client:
+        response = client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + '/v1/climbing/sources/' + source_id + '/assembly-snapshot',
+                              headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+        if not response.is_success or len(response.content) > 32 * 1024 * 1024:
+            raise RuntimeError('climb_identity_unavailable')
+        body = response.json()
+        if body.get('sourceId') != source_id:
+            raise RuntimeError('climb_identity_mismatch')
+        return body
+
+
+def payload_basis(owner,climb_id):
+    return next((h for h in owner['heads'] if h['climb_id']==climb_id),None)
+
+
+def persist_candidate(db, version, candidate, raw_rows, owner):
+    identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
+    if not processing_gate(db, version['id'], candidate['dependencies']):
+        candidate['errors'] = sorted(set([*candidate['errors'], 'required_processing_pending']))
+    if candidate['errors']==['climb_location_not_established']:
+        from .climb_recovery import recheck_whereabouts
+        recheck_whereabouts(db,version['id'],candidate)
+    if candidate['missing'] and not candidate['errors']:
+        from .climb_assessment import omissions
+        assessed = omissions(db, version, candidate, identifier)
+        if assessed is None:
+            candidate['errors'].append('omission_assessment_pending')
+        else:
+            candidate['records'][0]['fields']['climb']['omissions'] = assessed
+            for record in candidate['records'][1:]:
+                if record['fields']['parentId'] is None and record['fields']['kind'] != 'REGION':
+                    element = {'SECTOR': 'area', 'AREA': 'region', 'BOULDER': 'sector', 'CLIFF': 'sector'}[record['fields']['kind']]
+                    record['fields']['parentOmission'] = next(o for o in assessed if o['element'] == element)
+    state = 'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'pending' if candidate['errors'] else 'ready'
+    db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
+        VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state=excluded.state
+        WHERE climb_assemblies.candidate IS DISTINCT FROM excluded.candidate OR climb_assemblies.state IS DISTINCT FROM excluded.state''',
+        (identifier, version['id'], candidate['id'], candidate['subjectId'], candidate['dependencySha256'], Jsonb(candidate), state))
+    if candidate['errors'] or db.execute('SELECT 1 FROM climb_outbox WHERE assembly_id=%s AND state<>\'superseded\'', (identifier,)).fetchone():
+        return
+    # One unresolved revision of this climb at a time; unrelated climbs remain eligible.
+    if db.execute("SELECT 1 FROM climb_outbox WHERE climb_id=%s AND source_id=%s AND state IN ('pending','waiting')",
+                  (candidate['id'], version['source_id'])).fetchone():
+        return
+    used = [r for r in raw_rows if r['payload']['sourceSubjectId'] in candidate['dependencies']]
+    approvals = {str(r['request_id']): {'requestId': str(r['request_id']), 'authorizationId': str(r['authorization_id']),
+        'payloadSha256': r['payload_sha256'], 'actorId': str(r['actor_id']), 'kind': 'SYSTEM' if r['automatic'] else 'HUMAN'} for r in used}
+    sources = {str(version['id'])}
+    for row in used:
+        sources.update([row['payload']['sourceVersionId'], row['payload']['citation']['sourceDocumentId']])
+    source_rows = db.execute('SELECT id,sha256 FROM versions WHERE id=ANY(%s::uuid[]) ORDER BY id', (list(sources),)).fetchall()
+    if len(source_rows) != len(sources) or any(not r['sha256'] for r in source_rows):
+        raise ValueError('climb_source_version_unavailable')
+    records = []
+    for record in candidate['records']:
+        hashed = wire_digest(record)
+        prior = db.execute('SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=%s', (version['source_id'], record['id'])).fetchone()
+        accepted = next((s for s in owner['records'] if s['record']['id'] == record['id']), None)
+        accepted_revision = max([c['revision'] for c in (accepted or {}).get('contributions', []) if c['key']=='rocksuite:'+str(version['source_id'])+':'+record['id']], default=0)
+        revision = max(prior['revision'] if prior else 0, accepted_revision)
+        if not prior or prior['content_sha256'] != hashed:
+            revision += 1
+            db.execute('''INSERT INTO climb_record_revisions(source_id,record_id,revision,content_sha256) VALUES(%s,%s,%s,%s)
+                ON CONFLICT(source_id,record_id) DO UPDATE SET revision=excluded.revision,content_sha256=excluded.content_sha256''',
+                (version['source_id'], record['id'], revision, hashed))
+        records.append({**record, 'revision': revision})
+    head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
+    revision = int(head['revision']) + 1 if head else 1
+    payload = {'schemaVersion': 1, 'contract': CONTRACT, 'idempotencyKey': stable_id(identifier,'delivery',str(revision),wire_digest(records),wire_digest(payload_basis(owner,candidate['id']))),
+        'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
+        'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(identifier, 'revision', str(revision)),
+        'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
+        'assembly': {'id': identifier, 'recipe': RECIPE, 'dependencySha256': candidate['dependencySha256'],
+                     'completedAt': datetime.now(timezone.utc).isoformat(),
+                     'assessmentIds': sorted({o['assessmentId'] for o in records[0]['fields']['climb']['omissions']})},
+        'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
+        'sources': [{'sourceDocumentId': str(r['id']), 'sha256': r['sha256']} for r in source_rows],
+        'releaseContextIds': sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records}),
+        'retireLegacyContext': candidate['retireLegacyContext']}
+    try:
+        queue(db, version, payload, owner)
+    except ValueError as error:
+        candidate['errors'].append(str(error))
+        db.execute("UPDATE climb_assemblies SET state='failed',candidate=%s WHERE id=%s",(Jsonb(candidate),identifier))
+
+
+def queue(db, version, payload, owner=None):
+    # The outbox never accepts Raw Facts, even when invoked by recovery code.
+    payload=compiler('validateGraph',{'payload':payload,'snapshot':owner if owner is not None else snapshot(str(version['source_id']))})
+    assembly=db.execute('SELECT * FROM climb_assemblies WHERE id=%s',(payload['assembly']['id'],)).fetchone()
+    if not assembly or assembly['state']!='ready' or str(assembly['version_id'])!=str(version['id']) or assembly['climb_id']!=payload['climbId'] or         [{k:v for k,v in r.items() if k!='revision'} for r in payload['records']]!=assembly['candidate']['records']:
+        raise ValueError('climb_assembly_binding')
+    if payload['operation']=='UPSERT':
+        candidate=assembly['candidate'];dependencies=candidate['dependencies']
+        if not processing_gate(db,version['id'],dependencies):raise ValueError('climb_processing_changed')
+        if sorted(str(r['revision_id']) for r in approved_rows(db,version['id'],dependencies))!=candidate['evidenceRevisionIds']:
+            raise ValueError('climb_evidence_changed')
+    db.execute('''INSERT INTO climb_outbox(id,assembly_id,source_id,version_id,climb_id,revision,payload,payload_sha256)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s)''', (payload['idempotencyKey'], payload['assembly']['id'], version['source_id'], version['id'],
+        payload['climbId'], payload['revision'], Jsonb(payload), wire_digest(payload)))
+    enqueue(db, 'deliver_climb', f"deliver-climb:{payload['idempotencyKey']}:0", [payload['idempotencyKey'], 0], queue='delivery')
+
+
+def withdraw_climb(db,version,owner,head,authorization,review=None):
+    if head['operation']!='UPSERT':return
+    prior=db.execute("SELECT payload FROM climb_outbox WHERE payload->>'revisionId'=%s ORDER BY created_at DESC LIMIT 1",(str(head['revision_id']),)).fetchone()
+    if not prior:raise ValueError('climb_withdrawal_history_unavailable')
+    payload=compiler('withdraw',{'payload':prior['payload'],'snapshot':owner})
+    revision=int(head['revision'])+1
+    identifier=stable_id(authorization['requestId'],head['climb_id'],str(revision))
+    if db.execute("SELECT 1 FROM climb_outbox WHERE id=%s AND state<>'superseded'",(identifier,)).fetchone():return
+    approvals=[] if review is None else [{'requestId':str(review['request_id']),'authorizationId':str(review['authorization_id']),
+        'payloadSha256':review['payload_sha256'],'actorId':str(review['actor_id']),'kind':'SYSTEM' if review['automatic'] else 'HUMAN'}]
+    payload.update(idempotencyKey=identifier,revision=revision,revisionId=stable_id(identifier,'revision'),previousRevisionId=head['revision_id'],
+        operation='WITHDRAW',approvals=approvals,releaseContextIds=sorted(head['context_ids']),withdrawal=authorization,
+        sourceDocumentId=str(version['id']),sourceSha256=version['sha256'])
+    if not any(s['sourceDocumentId']==str(version['id']) for s in payload['sources']):
+        payload['sources'].append({'sourceDocumentId':str(version['id']),'sha256':version['sha256']})
+    for record in payload['records']:
+        if record['id']==payload['climbId']:record['revision']+=1
+    payload['assembly']={**payload['assembly'],'id':identifier,'dependencySha256':wire_digest(authorization),
+        'completedAt':datetime.now(timezone.utc).isoformat()}
+    subject=next(record for record in payload['records'] if record['id']==payload['climbId'])['fields']['sources'][0]['subjectId']
+    candidate={'dependencies':[],'records':[{k:v for k,v in record.items() if k!='revision'} for record in payload['records']],
+        'withdrawalRequestId':authorization['requestId'],'withdrawalSubjectId':subject,
+        'evidenceRevisionIds':[str(review['revision_id'])] if review else []}
+    db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,%s,'ready') ON CONFLICT DO NOTHING",
+        (identifier,version['id'],payload['climbId'],subject,payload['assembly']['dependencySha256'],Jsonb(candidate)))
+    queue(db,version,payload,owner)
+
+
+def withdraw_source(db,version,owner,withdrawal):
+    for head in owner['heads']:
+        withdraw_climb(db,version,owner,head,{'kind':'SOURCE_RETIRED','requestId':str(withdrawal['id']),
+            'actorId':str(withdrawal['actor_id']),'reason':withdrawal['reason']})
+
+
+def retracted_climbs(rows):
+    subjects={}
+    for r in rows:
+        if r['payload']['subjectKind'] in ('problem','route','pitch'):
+            subjects.setdefault(r['payload']['sourceSubjectId'],[]).append(r)
+    return {subject:max(values,key=lambda r:(r['created_at'],str(r['revision_id']))) for subject,values in subjects.items()
+        if values and all(r['payload']['operation']=='retract' for r in values)}
+
+
+@DBOS.step(name='assemble_rocksuite_climbs_once',retries_allowed=True,interval_seconds=30,max_attempts=100000,backoff_rate=1)
+def assemble_once(version_id, generation):
+    with connect() as db:
+        version = db.execute('SELECT * FROM versions WHERE id=%s AND current', (version_id,)).fetchone()
+        if not version:
+            return
+        retirement=db.execute('SELECT * FROM climb_withdrawal_requests WHERE source_id=%s',(version['source_id'],)).fetchone()
+        if retirement:
+            owner=snapshot(str(version['source_id']))
+            withdraw_source(db,version,owner,retirement)
+            reconcile_inventory(db,version,owner)
+            db.execute('UPDATE climb_assembly_requests SET completed_generation=greatest(completed_generation,%s) WHERE version_id=%s',(generation,version_id))
+            return
+        fresh=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',(version_id,)).fetchone()
+        if not fresh or fresh['generation']!=generation:return
+        rows = approved_rows(db, version_id)
+        from .climb_readiness import settled_subjects
+        settled = sorted(settled_subjects(db, version_id))
+        from .climb_assets import photos,plan
+        plan(db,version_id)
+        media,pending_media = photos(db, version_id)
+        from .source_labels import labels
+        label=next((s for s in labels(db) if s['sourceId']==str(version['source_id'])),None)
+    owner = snapshot(str(version['source_id']))
+    with connect() as db:
+        reconcile_inventory(db,version,owner)
+    raw = [{'sequence': i + 1, 'receivedAt': row['created_at'].isoformat(), 'fact': {**row['payload'],
+        'approval': {'kind': 'system_derivation' if row['automatic'] else 'fact_decision'}}} for i, row in enumerate(rows)]
+    candidates = compiler('assemble', {'sourceId': str(version['source_id']), 'rows': raw, 'snapshot': owner,
+                                      'settledSubjectIds': settled, 'photos': media, 'pendingMediaSubjects':pending_media,
+                                      **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})})
+    with connect() as db:
+        db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('climb-assembly:'+version_id,))
+        fresh = db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s', (version_id,)).fetchone()
+        if not fresh or fresh['generation'] != generation:
+            return
+        aliases=dict(owner['aliases'])
+        active_climbs={aliases.get('climbing_ingest:'+str(version['source_id'])+':'+r['payload']['sourceSubjectId']) for r in rows
+            if r['payload']['operation']=='upsert' and r['payload']['subjectKind'] in ('problem','route','pitch')}
+        retracted=retracted_climbs(rows)
+        for subject,review in retracted.items():
+            canonical=aliases.get('climbing_ingest:'+str(version['source_id'])+':'+subject)
+            head=next((h for h in owner['heads'] if h['climb_id']==canonical),None)
+            if head and canonical not in active_climbs and processing_gate(db,version_id,[subject]):
+                withdraw_climb(db,version,owner,head,{'kind':'CLIMB_RETRACTED','requestId':str(review['request_id']),
+                    'actorId':str(review['actor_id']),'reason':review['payload']['retractionReason']},review)
+    for candidate in candidates:
+        if candidate['subjectId'] in retracted and candidate['id'] not in active_climbs:
+            continue
+        # Each climb commits independently. A failed branch must not roll back
+        # its ready neighbours, or hold a source-sized write transaction open.
+        with connect() as db:
+            db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('climb-assembly:'+version_id,))
+            fresh=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',(version_id,)).fetchone()
+            if not fresh or fresh['generation']!=generation:return
+            candidate['evidenceRevisionIds']=sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in candidate['dependencies'])
+            candidate['mediaSha256']=wire_digest([m for m in media if m['subjectId'] in candidate['dependencies']])
+            try:
+                with db.transaction():persist_candidate(db,version,candidate,rows,owner)
+            except (ValueError,KeyError) as error:
+                candidate['errors'].append('assembly_failed:'+str(error)[:160])
+                identifier=stable_id(version['id'],candidate['id'],candidate['dependencySha256'],RECIPE)
+                db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
+                    VALUES(%s,%s,%s,%s,%s,%s,'failed') ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state='failed'
+                    WHERE climb_assemblies.candidate IS DISTINCT FROM excluded.candidate OR climb_assemblies.state<>'failed' ''',
+                    (identifier,version['id'],candidate['id'],candidate['subjectId'],candidate['dependencySha256'],Jsonb(candidate)))
+    with connect() as db:
+        enqueue(db, 'advance_source', f'climb-assembly-advance:{version_id}:{generation}', [version_id, None])
+        audit(db, None, 'rocksuite.assembled', version['source_id'], {'versionId': version_id, 'climbs': len(candidates),
+            'pending': sum(bool(c['errors']) for c in candidates), 'recipe': RECIPE})
+        db.execute('UPDATE climb_assembly_requests SET completed_generation=greatest(completed_generation,%s) WHERE version_id=%s',(generation,version_id))
+
+
+def reconcile_inventory(db,version,owner):
+    db.execute('''INSERT INTO climb_reconciliation(source_id,inventory,checked_at) VALUES(%s,%s,now())
+        ON CONFLICT(source_id) DO UPDATE SET inventory=excluded.inventory,checked_at=excluded.checked_at
+        WHERE climb_reconciliation.inventory IS DISTINCT FROM excluded.inventory
+        OR climb_reconciliation.checked_at<now()-interval '10 minutes' ''',(version['source_id'],Jsonb(owner['imports'])))
+
+
+@DBOS.workflow(name='assemble_climbs', max_recovery_attempts=None)
+def assemble_workflow(version_id: str, generation: int):
+    assemble_once(version_id, generation)
+
+
+def proof(db, body):
+    if set(body) != {'schemaVersion', 'contract', 'idempotencyKey', 'payloadSha256'} or body['contract'] != 'rocksuite.climb-seal.request.v1' or body['schemaVersion'] != 1:
+        raise ValueError('invalid_climb_seal_request')
+    row = db.execute('SELECT * FROM climb_outbox WHERE id=%s AND payload_sha256=%s', (body['idempotencyKey'], body['payloadSha256'])).fetchone()
+    if not row or row['state'] == 'superseded' or wire_digest(row['payload']) != row['payload_sha256']:
+        raise ValueError('climb_seal_unavailable')
+    owner=snapshot(str(row['source_id']))
+    try:compiler('validateGraph',{'payload':row['payload'],'snapshot':owner})
+    except ValueError as error:
+        raise ValueError('climb_owner_changed') from error
+    candidate = db.execute('SELECT * FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
+    if not candidate or candidate['state'] != 'ready':
+        raise ValueError('climb_processing_pending')
+    if row['payload']['operation']=='WITHDRAW':
+        withdrawal=row['payload']['withdrawal']
+        if withdrawal['kind']=='SOURCE_RETIRED':
+            w=db.execute('SELECT w.* FROM climb_withdrawal_requests w JOIN sources s ON s.id=w.source_id WHERE w.source_id=%s AND s.retired_at IS NOT NULL',(row['source_id'],)).fetchone()
+            if not w or withdrawal!={'kind':'SOURCE_RETIRED','requestId':str(w['id']),'actorId':str(w['actor_id']),'reason':w['reason']}:
+                raise ValueError('climb_withdrawal_authorization_changed')
+        else:
+            subject=candidate['candidate']['withdrawalSubjectId']
+            r=retracted_climbs(approved_rows(db,row['version_id'])).get(subject)
+            if not r or not processing_gate(db,row['version_id'],[subject]) or [str(r['revision_id'])]!=candidate['candidate']['evidenceRevisionIds'] or withdrawal!=dict(kind='CLIMB_RETRACTED',requestId=str(r['request_id']),actorId=str(r['actor_id']),reason=r['payload']['retractionReason']):
+                raise ValueError('climb_evidence_changed')
+            from .review import proof as review_proof
+            review_proof(db,{'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2','idempotencyKey':str(r['request_id']),
+                'payloadSha256':r['payload_sha256'],'authorizationId':str(r['authorization_id'])})
+        return seal(row,candidate)
+    if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise ValueError('climb_evidence_changed')
+    if not processing_gate(db, row['version_id'], candidate['candidate']['dependencies']):
+        raise ValueError('climb_processing_pending')
+    current = approved_rows(db, row['version_id'])
+    current_ids = {str(r['revision_id']) for r in current}
+    deps=candidate['candidate']['dependencies']
+    if sorted(str(r['revision_id']) for r in current if r['payload']['sourceSubjectId'] in deps)!=candidate['candidate']['evidenceRevisionIds']:
+        raise ValueError('climb_evidence_changed')
+    from .climb_assets import photos
+    media,pending=photos(db,row['version_id'])
+    if set(pending)&set(deps) or wire_digest([m for m in media if m['subjectId'] in deps])!=candidate['candidate']['mediaSha256']:
+        raise ValueError('climb_evidence_changed')
+    if candidate['candidate']['missing']:
+        from .climb_assessment import omissions
+        version=db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
+        assessed=omissions(db,version,candidate['candidate'],str(row['assembly_id'])) if version else None
+        if assessed!=row['payload']['records'][0]['fields']['climb']['omissions']:raise ValueError('climb_evidence_changed')
+    actual={str(r['request_id']):r for r in current if r['payload']['sourceSubjectId'] in deps}
+    if {a['requestId'] for a in row['payload']['approvals']}!=set(actual):raise ValueError('climb_evidence_changed')
+    for approval in row['payload']['approvals']:
+        r=actual[approval['requestId']]
+        if approval['kind']!=('SYSTEM' if r['automatic'] else 'HUMAN') or approval['actorId']!=str(r['actor_id']) or approval['authorizationId']!=str(r['authorization_id']) or approval['payloadSha256']!=r['payload_sha256']:
+            raise ValueError('climb_evidence_changed')
+    from .review import proof as review_proof
+    for approval in row['payload']['approvals']:
+        review_proof(db, {'schemaVersion': 2, 'contract': 'rockingest.approval-seal.request.v2',
+            'idempotencyKey': approval['requestId'], 'payloadSha256': approval['payloadSha256'], 'authorizationId': approval['authorizationId']})
+    return seal(row,candidate)
+
+
+def seal(row,candidate):
+    now = datetime.now(timezone.utc)
+    unsigned = {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.v1', 'idempotencyKey': str(row['id']),
+        'payloadSha256': row['payload_sha256'], 'assemblyId': str(row['assembly_id']),
+        'dependencySha256': candidate['dependency_sha256'], 'generatedAt': now.isoformat(), 'expiresAt': (now+timedelta(seconds=120)).isoformat()}
+    return {**unsigned, 'evidenceSha256': wire_digest(unsigned)}
+
+
+def accepted(db,row,receipt):
+    compiler('receipt',receipt)
+    if any(receipt[k]!=row['payload'][k] for k in ('idempotencyKey','climbId','revisionId','revision','operation')) or receipt['payloadSha256']!=row['payload_sha256']:
+        raise RuntimeError('climb_receipt_mismatch')
+    db.execute("UPDATE climb_outbox SET state='delivered',receipt=%s,error_code=NULL,delivered_at=now() WHERE id=%s AND state<>'delivered'",(Jsonb(receipt),row['id']))
+    request(db,row['version_id'])
+
+
+@DBOS.step(name='deliver_rocksuite_climb_once')
+def deliver_once(delivery_id, attempt):
+    with connect() as db:
+        row = db.execute('SELECT * FROM climb_outbox WHERE id=%s', (delivery_id,)).fetchone()
+        if not row or row['state'] in ('delivered', 'superseded'):
+            return
+        if owner_deliveries_paused(db):
+            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:held:{int(time.time())//300}', [delivery_id, attempt], queue='delivery', delay=300)
+            return
+    try:
+        # An acknowledgement lost after acceptance is reconciled before source
+        # freshness checks. The receipt proves past acceptance, never new approval.
+        with httpx.Client(timeout=30,follow_redirects=False) as client:
+            response=client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/climb-deliveries/'+delivery_id+'/receipt',
+                params={'payloadSha256':row['payload_sha256']},headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+        if response.is_success:
+            with connect() as db:accepted(db,row,checked_json(response))
+            return
+        if response.status_code!=404:raise RuntimeError('climb_receipt_lookup_pending')
+        compiler('validate', row['payload'])
+        with connect() as db:
+            proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1', 'idempotencyKey': delivery_id, 'payloadSha256': row['payload_sha256']})
+            ids = [s['sourceDocumentId'] for s in row['payload']['sources']]
+            missing = db.execute('''SELECT v.* FROM versions v WHERE id=ANY(%s::uuid[])
+                AND NOT EXISTS(SELECT 1 FROM source_copy_receipts r WHERE r.version_id=v.id) ORDER BY id LIMIT 1''', (ids,)).fetchone()
+        if missing:
+            receipt = source_copy(missing)
+            if receipt:
+                with connect() as db:
+                    db.execute('INSERT INTO source_copy_receipts(version_id,receipt) VALUES(%s,%s) ON CONFLICT DO NOTHING', (missing['id'], Jsonb(receipt)))
+            raise RuntimeError('source_copy_pending')
+        with httpx.Client(timeout=120, follow_redirects=False) as client:
+            response=client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/climb-deliveries',
+                headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},json=row['payload'])
+            if response.status_code==409 and len(response.content)<65536 and response.json().get('error') in ('climb_revision_conflict','SOURCE_REVISION_CONFLICT','DELIVERY_CONFLICT','climb_context_withdrawal_required'):
+                raise RuntimeError('climb_owner_changed')
+            receipt=checked_json(response)
+        with connect() as db:accepted(db,row,receipt)
+        return
+    except Exception as error:
+        code = str(error) if isinstance(error, (ValueError, RuntimeError)) else 'climb_service_unavailable'
+        with connect() as db:
+            if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb'):
+                db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
+                request(db, row['version_id'])
+                return
+            db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s", (attempt+1, code[:200], delivery_id))
+            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='delivery', delay=retry_delay(code, attempt))
+
+
+@DBOS.workflow(name='deliver_climb', max_recovery_attempts=None)
+def delivery_workflow(delivery_id: str, attempt: int):
+    deliver_once(delivery_id, attempt)

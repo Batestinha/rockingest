@@ -9,7 +9,7 @@ from pathlib import Path
 SUMMARY=Path('/run/topomare/workload-summary/status.json')
 LOCK=Path('/run/topomare/work-state.lock')
 MAINTENANCE=Path('/run/topomare/work-state/.maintenance.json')
-AI_KINDS=('categorize_source','map_calibration','understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation','parser_repair','parser_observe','parser_verify_observation',
+AI_KINDS=('climb_assess','climb_verify_absence','climb_photo_check','categorize_source','map_calibration','understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation','parser_repair','parser_observe','parser_verify_observation',
           'extract','correct','verify','transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline')
 
 # Network inference needs little local CPU. What matters is whether this

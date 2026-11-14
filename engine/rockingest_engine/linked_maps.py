@@ -32,7 +32,7 @@ MOST_CAPTURED_MAP_LINKS = 4096
 MOST_CAPTURED_PAGES = 1024
 MOST_CAPTURED_PAGE_BYTES = 32 * 1024 * 1024
 MOST_CAPTURED_BYTES = 256 * 1024 * 1024
-ROCK_KINDS = ('boulder', 'cliff', 'low_cliff')
+ROCK_KINDS = ('boulder', 'cliff')
 PLACE_KINDS = ('sector', 'area', 'place', 'region')
 KML = '{http://www.opengis.net/kml/2.2}'
 MINIMUM_MATCHES, MINIMUM_SHARE = 3, 0.3
@@ -300,7 +300,7 @@ def subjects_by_name(db, version_id):
             AND NOT pn.superseded AND NOT pn.removed) AS parent_names
         FROM entities e LEFT JOIN entities p ON p.key=e.parent_key
         JOIN facts n ON n.subject_key=e.key AND n.field='name' AND jsonb_typeof(n.value)='string' AND NOT n.superseded AND NOT n.removed
-        WHERE e.version_id=%s AND e.kind IN ('sector','area','place','region','boulder','cliff','low_cliff','problem','route')""", (version_id,)).fetchall()
+        WHERE e.version_id=%s AND e.kind IN ('sector','area','place','region','boulder','cliff','problem','route')""", (version_id,)).fetchall()
     names = {}
     for row in rows:
         for spelling in subject_spellings(row):

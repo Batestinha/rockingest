@@ -3,8 +3,8 @@ import {spawnSync} from 'node:child_process';
 import test from 'node:test';
 
 test('candidate feedback processing starts without API transport or mutation credentials', () => {
-  const feedback = new URL('./factFeedbackRepair.ts', import.meta.url).href;
-  const database = new URL('./db.ts', import.meta.url).href;
+  const feedback = new URL('./factFeedbackRepair.js', import.meta.url).href;
+  const database = new URL('./db.js', import.meta.url).href;
   const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
     const {repairFactFeedback} = await import(${JSON.stringify(feedback)});
     if (typeof repairFactFeedback !== 'function') throw new Error('Feedback worker is unavailable');

@@ -129,7 +129,7 @@ test('the public gateway lets every method the engine facade routes reach it',()
   const caddy=readFileSync(new URL('../../../ops/caddy/Caddyfile',import.meta.url),'utf8');
   const allowed=caddy.split('\n').map((line,index,lines)=>({line,next:lines[index+1]??''}))
     .find(({line,next})=>line.trim().startsWith('method ')&&next.includes('/api/workspace/v1/*'))?.line.trim().split(/\s+/u).slice(1)??[];
-  const facade=readFileSync(new URL('./engineFacade.ts',import.meta.url),'utf8');
+  const facade=readFileSync(new URL('../src/engineFacade.ts',import.meta.url),'utf8');
   const methods=new Set([...facade.matchAll(/^\s*\['(GET|POST|PUT|PATCH|DELETE)',/gmu)].map(match=>match[1]!));
   assert.ok(methods.has('DELETE'));
   for(const method of methods)assert.ok(allowed.includes(method),`${method} is routed but the gateway refuses it`);

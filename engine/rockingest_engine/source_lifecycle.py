@@ -21,9 +21,9 @@ def initial_processing_waiting(db):
 
 def follow_up(db, version):
     delivery = db.execute("""SELECT count(*) pending,count(*) FILTER(WHERE error_code IS NOT NULL) failed
-        FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')""", (version['id'],)).fetchone()
-    errors = db.execute("""SELECT error_code code,count(*) count FROM deliveries WHERE version_id=%s
-        AND state NOT IN ('delivered','revoked') AND error_code IS NOT NULL GROUP BY error_code ORDER BY error_code""",
+        FROM climb_outbox WHERE version_id=%s AND state NOT IN ('delivered','superseded')""", (version['id'],)).fetchone()
+    errors = db.execute("""SELECT error_code code,count(*) count FROM climb_outbox WHERE version_id=%s
+        AND state NOT IN ('delivered','superseded') AND error_code IS NOT NULL GROUP BY error_code ORDER BY error_code""",
         (version['id'],)).fetchall()
     work = db.execute(f"""SELECT CASE WHEN kind='topo_repair' THEN 'topo'
         WHEN input->>'stage'='access_reading' THEN 'access'

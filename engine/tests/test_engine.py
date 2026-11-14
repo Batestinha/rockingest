@@ -1346,7 +1346,7 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT decision FROM discovered_pdfs WHERE source_id=%s',(source['id'],)).fetchone()['decision'],'pending')
             self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='download'",(unit['version_id'],)).fetchone())
 
-    def test_approval_is_exact_human_bound_and_delivery_is_atomic(self):
+    def test_approval_is_exact_human_bound_and_requests_climb_assembly(self):
         source, fact = self.ready_fact()
         body = {'requestId': uid(), 'runId': str(fact['version_id']), 'decisions': [{
             'subjectKey': fact['subject_key'], 'field': fact['field'], 'factSha256': fact['fact_sha256'],
@@ -1367,7 +1367,10 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(receipt, replay)
             self.assertEqual(len(receipt['decisionIds']), 1)
             self.assertEqual(receipt['deliveryIds'], [body['requestId']])
-            self.assertTrue(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', ('deliver:' + body['requestId'] + ':0',)).fetchone())
+            self.assertIsNone(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', ('deliver:' + body['requestId'] + ':0',)).fetchone(),
+                              'Raw Fact approval must never schedule Raw Fact delivery')
+            self.assertEqual(db.execute('SELECT state FROM deliveries WHERE id=%s', (body['requestId'],)).fetchone()['state'], 'reviewed')
+            self.assertIsNotNone(db.execute('SELECT 1 FROM climb_assembly_requests WHERE version_id=%s', (fact['version_id'],)).fetchone())
             proof = review.proof(db, {'idempotencyKey': body['requestId'], 'payloadSha256': prepared['payloadSha256'], 'authorizationId': authorization['id']})
             self.assertEqual(proof['approvingUserId'], ACTOR)
             self.assertEqual(proof['factCount'], 1)
