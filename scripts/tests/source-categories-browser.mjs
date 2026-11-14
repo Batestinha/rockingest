@@ -93,7 +93,8 @@ try{
   const editor=page.locator('.source-category-editor');
   stage='keep an explicitly empty category selection';
   await editor.getByText('Sources are categorised automatically. Saving here keeps your selection, including no categories.',{exact:true}).waitFor();
-  await editor.getByRole('button',{name:'Save categories',exact:true}).click();
+  await Promise.all([page.waitForResponse(response=>response.url().endsWith('/categories')&&response.request().method()==='PUT'),
+    editor.getByRole('button',{name:'Save categories',exact:true}).click()]);
   await page.waitForFunction(()=>!document.querySelector('.source-category-editor .ant-btn-loading'));
   assert.deepEqual(mutations.at(-1).body,{categoryIds:[],expectedCategoryIds:[]});
   stage='assign and filter';
