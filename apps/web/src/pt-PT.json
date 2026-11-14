@@ -1,4 +1,12 @@
 {
+  "Extracted facts are ready for a human decision. Background checks may continue; completed processing and review decisions are retained.": "Os factos extraídos estão prontos para uma decisão humana. As verificações podem continuar em segundo plano; o processamento concluído e as decisões de revisão são preservados.",
+  "{0} of {1} pages processed": "{0} de {1} páginas processadas",
+  "{0} pages processed · {1} facts reviewed by a person": "{0} páginas processadas · {1} factos revistos por uma pessoa",
+  "{0} pages awaiting rechecks": "{0} páginas à espera de nova verificação",
+  "Pages with current checks complete": "Páginas com as verificações atuais concluídas",
+  "Initial processing complete": "Processamento inicial concluído",
+  "Initial processing is complete; background activity continues.": "O processamento inicial terminou; a atividade em segundo plano continua.",
+  "Review available · background activity": "Revisão disponível · atividade em segundo plano",
   "Review available · delivery retrying": "Revisão disponível · nova tentativa de entrega",
   "Review available · background checks": "Revisão disponível · verificações em segundo plano",
   "Background activity": "Atividade em segundo plano",

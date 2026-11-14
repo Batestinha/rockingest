@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {SourceProgress} from '@topomare/rockingest-core';
-import {processingOrder,queueMoving,queuePages,queueSection,reviewedPages,sectionStartsOpen,waitingItsTurn} from './sourceQueue.js';
+import {hasBackgroundWork,processingOrder,queueMoving,queuePages,queueSection,reviewedPages,recheckingPages,sectionStartsOpen,waitingItsTurn} from './sourceQueue.js';
 
 const progress=(values:object)=>({verification:{completed:5,total:20},...values}) as unknown as SourceProgress;
 
@@ -14,6 +14,18 @@ describe('source queue row',()=>{
   });
   it('never reports more than the total when pages are reopened',()=>{
     expect(queuePages(progress({details:{fullyProcessedPages:25}})).percent).toBe(100);
+  });
+  it('retains processed pages while reporting rechecks separately',()=>{
+    const p=progress({verification:{completed:2,total:664},details:{fullyProcessedPages:664}});
+    expect(queuePages(p)).toEqual({completed:664,total:664,percent:100});
+    expect(recheckingPages(p)).toBe(662);
+    expect(hasBackgroundWork(p)).toBe(true);
+  });
+  it('never fills unfinished pages from source readiness or human review counts',()=>{
+    const p=progress({automatedComplete:true,verification:{completed:1,total:4},details:{fullyProcessedPages:3},facts:{pagesReviewed:4}});
+    expect(queuePages(p)).toEqual({completed:3,total:4,percent:75});
+    expect(recheckingPages(p)).toBe(2);
+    expect(recheckingPages(progress({details:{fullyProcessedPages:3}}))).toBe(0);
   });
 });
 

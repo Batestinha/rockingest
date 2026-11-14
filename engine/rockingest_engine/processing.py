@@ -29,7 +29,24 @@ def measured_time(units, spans, now, complete=False):
             'activeCoverage': 'partial' if spans and missing else 'recorded' if spans else 'unavailable'}
 
 
-def details(db, source, version, progress):
+def processed_page_count(db, version_id, stages):
+    """Completed processing is a page milestone; later checks do not undo it.
+
+    Count only this version's currently displayed pages. A source-level ready
+    timestamp cannot establish completion for a new page or a new version.
+    Current completions also count before the transition recorder catches up.
+    """
+    page_ids = {str(page['id']) for page in stages}
+    if not page_ids:
+        return 0
+    completed = {str(page['id']) for page in stages if page['checked'] and not page['pending']}
+    recorded = db.execute('''SELECT DISTINCT page_id FROM review_page_events
+        WHERE version_id=%s AND stage='verification' AND complete
+          AND page_id=ANY(%s::uuid[])''', (version_id, sorted(page_ids))).fetchall()
+    return len((completed | {str(row['page_id']) for row in recorded}) & page_ids)
+
+
+def details(db, source, version, progress, *, page_stages):
     now = datetime.now(timezone.utc)
     units = db.execute('''SELECT u.id,u.kind,u.attempt,u.receipt IS NOT NULL AS done,u.completed_at,
         u.input->>'candidateBlob' AS candidate,u.input->>'pageId' AS page_id,u.input->'issues' AS issues,
@@ -126,7 +143,7 @@ def details(db, source, version, progress):
             'totalTiming': {**measured_time(units+historical, spans, now, progress['automatedComplete']),
                             'startedAt': iso(source['created_at']),
                             'elapsedSeconds': elapsed(source['created_at'], version.get('review_ready_at') or version['complete_at'] or now)},
-            'fullyProcessedPages': progress['verification']['completed']}
+            'fullyProcessedPages': processed_page_count(db, version['id'], page_stages)}
 
 
 # Explicit public fields: provider credentials, selection, prompts and account
