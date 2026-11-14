@@ -361,6 +361,17 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
             self.assertEqual(db.execute('SELECT state FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()['state'],'pending')
 
+    def test_rock_recovery_waits_for_the_climbs_existing_review_without_reopening_ancestors(self):
+        f=self.fixture();version,rows,owner,candidate=self.candidate(f)
+        candidate['errors']=['physical_rock_unresolved','unfinished_subject:'+f['subject']]
+        with connect() as db,patch('rockingest_engine.climb_recovery.recheck_rock') as recheck:
+            assembly.persist_candidate(db,version,candidate,rows,owner)
+            recheck.assert_not_called()
+            candidate['errors']=['physical_rock_unresolved','unfinished_subject:'+f['rock']]
+            assembly.persist_candidate(db,version,candidate,rows,owner)
+            recheck.assert_called_once()
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
+
     def test_sealed_delivery_cannot_be_rewritten_deleted_or_truncated(self):
         _,_,_,row=self.ready()
         for sql,params in [
