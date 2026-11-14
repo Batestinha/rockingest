@@ -1033,3 +1033,8 @@ CREATE TABLE IF NOT EXISTS climb_source_rebuilds(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS climb_source_rebuild_active ON climb_source_rebuilds(source_id) WHERE released_at IS NULL;
 INSERT INTO engine_schema(version) VALUES(49) ON CONFLICT DO NOTHING;
+
+-- Native source rebuilds can be operator actions, like other source
+-- maintenance. They do not manufacture a Platform user or approve facts.
+ALTER TABLE climb_source_rebuilds ALTER COLUMN actor_id DROP NOT NULL;
+INSERT INTO engine_schema(version) VALUES(50) ON CONFLICT DO NOTHING;
