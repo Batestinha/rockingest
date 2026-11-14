@@ -1,17 +1,10 @@
-"""The guide's own maps of each place, for its Overview: the cropped figure, with the full printed page beside it.
+"""Prepare every applicable original guide map for RockSuite Climb delivery.
 
-User request and decisions 2026-11-10 (plan: ~/plans/source-maps-on-overview.md): a sector shows the original sketch
-maps of that sector, an area those of that area; each place only its own maps; their visibility follows the place.
-
-Calibrated map pages and their original neighbours are inventoried for explicit ownership, entire figure bounds,
-printed pagination and drawing continuity. Publish each fully accounted-for page group independently, retaining
-older images on unresolved groups. The
-wire contract allows three complete figures per place, after spread assembly and deduplication. Full original
-pages remain available alongside the figure crop. Legacy marker selection remains solely for retained adoptions.
-
-Each place's set goes to RockDB (rockingest.source-map.v1, agreed with sidecar-94) as one delivery that replaces
-the previous one. A new revision is made only when the set's content changes; a place that loses its maps sends an
-empty set. Nothing is delivered for a place the owner does not hold.
+Sector, area and region maps retain their source ownership, full original pages,
+figure crops and verified spread layout. Web images remain independent originals.
+The 256-map resource bound is explicit: overflow stays pending, never truncated.
+These internal sets are staged as immutable assets and travel with a climb's
+connected context. The former parent-only publication endpoint remains retired.
 """
 import base64
 import hashlib
@@ -25,8 +18,8 @@ from . import blobs
 from .db import audit, connect, stable_id
 
 CONTRACT = 'rockingest.source-map.v1'
-PUBLICATION_RECIPE = 'source-map-publication-v3'
-MAPS_PER_PLACE = 3
+PUBLICATION_RECIPE = 'source-map-publication-v4'
+MAPS_PER_PLACE = 256
 SECTOR_MINIMUM_MARKERS = 2
 MARGIN = 0.08  # of the page, around the place's markers
 RENDER_LONG_SIDE = 2400  # pixels of the full-page render
@@ -34,7 +27,7 @@ JPEG_QUALITY = 88
 BATCH = 2
 # RockDB's intake (sidecar-94, migration 051) and the owner's CATALOG media provider are live (2026-11-10).
 DELIVERY_ENABLED = True
-KINDS = {'sector': 'SECTOR', 'area': 'AREA'}
+KINDS = {'sector': 'SECTOR', 'area': 'AREA', 'region': 'REGION'}
 
 
 def _box(points):
@@ -91,7 +84,8 @@ def select(markers, places):
             candidates = [item for item in candidates if item[0][0]]  # its sectors' locator map before its own boulders
         candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
         if candidates:
-            chosen[place] = [item[2] for item in candidates[:MAPS_PER_PLACE]]
+            if len(candidates) > MAPS_PER_PLACE: raise ValueError('source_map_publication_bound')
+            chosen[place] = [item[2] for item in candidates]
     return chosen
 
 
@@ -166,7 +160,7 @@ def reconcile(version_id, inventory, current, adopted=()):
 def plan(db, version):
     """Reconcile verified page groups; marker ancestry is not map ownership."""
     places = {row['key']: row['kind'] for row in db.execute(
-        "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('sector','area')", (version['id'],)).fetchall()}
+        "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('sector','area','region')", (version['id'],)).fetchall()}
     adopted = [row['key'] for row in db.execute("""SELECT DISTINCT details#>>'{binding,subjectKey}' AS key FROM audit
         WHERE resource_id=%s AND action='source.map_spread_adopted'""", (version['id'],)).fetchall()]
     if adopted:
@@ -181,9 +175,11 @@ def plan(db, version):
     chosen = reconcile(version['id'], inventory, current, adopted)
     subjects = {row['entity_key']: str(row['source_subject_id']) for row in db.execute(
         'SELECT entity_key,source_subject_id FROM source_entity_bindings WHERE entity_key=ANY(%s)', (list(places),)).fetchall()}
+    if any(len(place['maps']) > MAPS_PER_PLACE for place in chosen.values()):
+        raise ValueError('source_map_count_bound')  # Never silently discard original maps.
     result = {key: {**place, 'kind': places.get(key),
                    'subject': subjects.get(key) or (current[key]['payload']['sourceSubjectId'] if key in current else None),
-                   'maps': sorted(place['maps'], key=lambda m: (m['page'], repr(m.get('spread', {}).get('crops'))))[:MAPS_PER_PLACE]}
+                   'maps': sorted(place['maps'], key=lambda m: (m['page'], repr(m.get('spread', {}).get('crops'))))}
               for key, place in chosen.items()}
     # Exact reviewed adoptions have their own successor proof. Ordinary upkeep
     # must not replace or withdraw those sets when its inventory recipe changes.
@@ -201,6 +197,12 @@ def held(db, version_id, key):
 
 def _render(document, number):
     from PIL import Image
+    if isinstance(document,dict):
+        with Image.open(io.BytesIO(blobs.read(document[number]['image_blob']))) as original:
+            if original.width*original.height>80_000_000:raise ValueError('source_map_pixel_bound')
+            image=original.convert('RGB')
+        image.thumbnail((RENDER_LONG_SIDE,RENDER_LONG_SIDE))
+        return image
     page = document[number - 1]
     try:
         width, height = page.get_size()
@@ -256,6 +258,8 @@ def render_map(document, chosen, cache=None):
         if cache is not None:
             cache.update(key=cache_key, full=full, sizes={pages[0]: full.size}, layout=None)
         return full, None if spread.get('fullPagePresentation') else spread['crops'].get(str(pages[0]))
+    if isinstance(document,dict):
+        raise ValueError('web_map_spread_requires_original_document')
     sizes = {}
     for number in pages:
         page = document[number - 1]
@@ -309,10 +313,12 @@ def citation(title, chosen):
 def build(db, version, planned):
     """Render and store each held place's set; returns how many sets got a new revision."""
     import pypdfium2
-    title = db.execute('SELECT display_name FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['display_name']
+    source = db.execute('SELECT display_name,kind FROM sources WHERE id=%s', (version['source_id'],)).fetchone()
+    title=source['display_name']
     current = {row['subject_key']: row for row in db.execute("""SELECT DISTINCT ON (subject_key) * FROM source_maps WHERE version_id=%s
         ORDER BY subject_key,revision DESC""", (version['id'],)).fetchall()}
-    document = pypdfium2.PdfDocument(blobs.path(version['original_blob']))
+    document = pypdfium2.PdfDocument(blobs.path(version['original_blob'])) if version['media_type']=='application/pdf' else {
+        row['number']:row for row in db.execute('SELECT number,image_blob,url FROM pages WHERE version_id=%s AND image_blob IS NOT NULL',(version['id'],)).fetchall()}
     made, render_cache = 0, {}
     try:
         for key in sorted(set(planned) | set(current)):
@@ -339,7 +345,8 @@ def build(db, version, planned):
                         cropped.close()
                 page_key = '-'.join(str(n) for n in chosen.get('spread', {}).get('pages', [chosen['page']]))
                 map_id = stable_id(version['id'], 'source-map', page_key, meta_crop['imageSha256'] if meta_crop else meta_full['imageSha256'])
-                maps.append({'mapId': map_id, 'page': chosen['page'], 'citation': citation(title, chosen),
+                source_citation = (title+', '+str(document[chosen['page']]['url'] or 'captured source image')+' (original guide map)')[:2000] if isinstance(document,dict) else citation(title, chosen)
+                maps.append({'mapId': map_id, 'page': chosen['page'], 'citation': source_citation,
                              'crop': crop, 'markers': chosen['markers'], 'full': meta_full, 'cropped': meta_crop})
                 image_data.append({'full': data_full, 'cropped': data_crop})
             content = hashlib.sha256(repr([(m['mapId'], m['crop'], m['full']['imageSha256']) for m in maps]).encode()).hexdigest()
@@ -363,7 +370,7 @@ def build(db, version, planned):
     finally:
         if render_cache.get('full') is not None:
             render_cache['full'].close()
-        document.close()
+        if not isinstance(document,dict):document.close()
     return made
 
 
@@ -382,11 +389,11 @@ def input_digest(db, version_id):
             (SELECT string_agg(c.page_id::text||coalesce(c.calibration->>'isMap','false'),',' ORDER BY c.page_id)
              FROM source_map_calibrations c WHERE c.version_id=%s),
             (SELECT string_agg(concat_ws(':',e.key,e.kind,e.name,e.parent_key,e.source_label),',' ORDER BY e.key)
-             FROM entities e WHERE e.version_id=%s AND e.kind IN ('area','sector','boulder')),
+             FROM entities e WHERE e.version_id=%s AND e.kind IN ('region','area','sector','boulder')),
             (SELECT string_agg(concat_ws(':',p.id,p.sha256,p.image_blob,p.width,p.height),',' ORDER BY p.id)
              FROM pages p WHERE p.version_id=%s),
             (SELECT string_agg(concat_ws(':',d.id,d.decision,d.fact_sha256),',' ORDER BY d.id)
-             FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND f.subject_kind IN ('area','sector')),
+             FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND f.subject_kind IN ('region','area','sector')),
             (SELECT string_agg(b::text,',' ORDER BY b.entity_key) FROM source_entity_bindings b
              JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s))) AS sha
              FROM (SELECT string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id) AS sha
@@ -397,7 +404,7 @@ def input_digest(db, version_id):
 def maintain(db):
     """Plan one finished version per pass whose map readings changed since its last plan."""
     for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
-            WHERE v.current AND s.retired_at IS NULL AND s.kind='file'
+            WHERE v.current AND s.retired_at IS NULL
             AND coalesce(s.auto_publish,s.kind='file') ORDER BY v.id""").fetchall():
         inputs = input_digest(db, version['id'])
         if not inputs:

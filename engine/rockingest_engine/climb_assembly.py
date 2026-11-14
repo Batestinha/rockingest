@@ -20,7 +20,7 @@ from .fact_revisions import wire_digest
 from .delivery import checked_json, token, owner_deliveries_paused, source_copy, retry_delay
 
 CONTRACT = 'rocksuite.climb-delivery.v1'
-RECIPE = 'rocksuite-climb-assembly-v1'
+RECIPE = 'rocksuite-climb-assembly-v2'
 BUNDLE = Path(__file__).with_name('assembly') / 'assembler.mjs'
 
 
@@ -32,6 +32,10 @@ def compiler(operation, value):
     if result.returncode or len(result.stdout) > 64 * 1024 * 1024:
         raise ValueError('invalid_rocksuite_climb' if operation == 'validate' else 'climb_assembly_failed')
     return json.loads(result.stdout)
+
+
+def source_rebuild_held(db, source_id):
+    return bool(db.execute('SELECT 1 FROM climb_source_rebuilds WHERE source_id=%s AND released_at IS NULL', (source_id,)).fetchone())
 
 
 def request(db, version_id):
@@ -109,6 +113,7 @@ def payload_basis(owner,climb_id):
 
 
 def persist_candidate(db, version, candidate, raw_rows, owner):
+    from .climb_preparation import assessment_ids
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     # A branch already blocked by assembly cannot enter the outbox. Avoid
     # repeating its full native dependency read for every pending neighbour.
@@ -117,6 +122,12 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if candidate['errors']==['climb_location_not_established']:
         from .climb_recovery import recheck_whereabouts
         recheck_whereabouts(db,version['id'],candidate)
+    if 'physical_rock_unresolved' in candidate['errors']:
+        from .climb_recovery import recheck_rock
+        recheck_rock(db,version['id'],candidate)
+    if not candidate['errors']:
+        from .climb_preparation import prepare
+        prepare(db,version,candidate,raw_rows)
     if candidate['missing'] and not candidate['errors']:
         from .climb_assessment import omissions
         assessed = omissions(db, version, candidate, identifier)
@@ -155,7 +166,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         accepted = next((s for s in owner['records'] if s['record']['id'] == record['id']), None)
         accepted_revision = max([c['revision'] for c in (accepted or {}).get('contributions', []) if c['key']=='rocksuite:'+str(version['source_id'])+':'+record['id']], default=0)
         revision = max(prior['revision'] if prior else 0, accepted_revision)
-        if not prior or prior['content_sha256'] != hashed:
+        withdrawn=any(c['withdrawn'] for c in (accepted or {}).get('contributions',[]) if c['key']=='rocksuite:'+str(version['source_id'])+':'+record['id'])
+        if not prior or prior['content_sha256'] != hashed or withdrawn:
             revision += 1
             db.execute('''INSERT INTO climb_record_revisions(source_id,record_id,revision,content_sha256) VALUES(%s,%s,%s,%s)
                 ON CONFLICT(source_id,record_id) DO UPDATE SET revision=excluded.revision,content_sha256=excluded.content_sha256''',
@@ -167,9 +179,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
         'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(identifier, 'revision', str(revision)),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
-        'assembly': {'id': identifier, 'recipe': RECIPE, 'dependencySha256': candidate['dependencySha256'],
+        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 2, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
-                     'assessmentIds': sorted({o['assessmentId'] for o in records[0]['fields']['climb']['omissions']})},
+                     'assessmentIds': assessment_ids(records)},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
         'sources': [{'sourceDocumentId': str(r['id']), 'sha256': r['sha256']} for r in source_rows],
         'releaseContextIds': sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records}),
@@ -354,6 +366,7 @@ def proof(db, body):
             review_proof(db,{'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2','idempotencyKey':str(r['request_id']),
                 'payloadSha256':r['payload_sha256'],'authorizationId':str(r['authorization_id'])})
         return seal(row,candidate)
+    if source_rebuild_held(db,row['source_id']):raise ValueError('climb_source_rebuild_held')
     if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise ValueError('climb_evidence_changed')
     if not processing_gate(db, row['version_id'], candidate['candidate']['dependencies']):
         raise ValueError('climb_processing_pending')

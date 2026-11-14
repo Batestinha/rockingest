@@ -105,21 +105,111 @@ A complete climb has all of the following:
 
 - A name.
 - A photograph of the rock on which the climb occurs.
-- The climb's drawn line on that photograph.
+- The climb's drawn line on that photograph, retained as a separate editable line.
 - A precise or estimated location, with its uncertainty retained.
-- A parent sector, grandparent area and great-grandparent region.
+- An owning boulder or cliff, under a sector, area and region.
 
-The organisational relationship is `climb -> sector -> area -> region`.
-The physical rock can be associated with the climb and its photograph; it does
-not add an organisational generation between climb and sector in this definition.
-Existing boulder, cliff, route and pitch information and identities must survive
-the eventual model migration.
+The ownership relationship is `climb -> boulder or cliff -> sector -> area -> region`.
+A boulder or cliff is defined by its precise or vague, source-supported location;
+it may be unnamed. Every imported climb has that physical owner. A missing rock
+identity must be resolved against the source, not replaced by direct sector
+parentage. A pitch also retains its owning-route association and sequence.
+Existing boulder, cliff, route and pitch identities and history survive migration.
 
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access
 information, photographs, lines and other characteristics through later revisions.
 An estimate is a supported estimate with an identified basis, not an invented
 coordinate. The line must refer to the exact photograph on which it was drawn.
+
+Topo preparation is required ingestion work whenever the source supplies a topo.
+The existing topo cleanup stack remains part of Rockingest: extract original
+photographs and vector lines when available; separate page panels and crop to
+the correct rock; match each line to its climb; follow the actual printed ink;
+remove printed route ink and labels with the bounded cleanup/inpainting process;
+check leftover ink; and prepare the display photograph with independently
+editable lines registered to those exact image bytes. Preserve the immutable
+original and the processing provenance. A shared photograph is processed once
+for all its climbs. These responsibilities apply to web sources as well as PDFs.
+
+If removing ink would destroy rock detail or cannot be done reliably, retain the
+original photograph and explicitly record that outcome, with its separate line
+and the reason. That is a completed, evidenced preservation decision, never a
+fallback for an unrun, failed or abandoned cleanup job. Unfinished topo cleanup,
+line matching, quality checks or byte delivery blocks import. Genuinely absent
+topo information remains an explicit omission; a map or diagram is not a rock
+photograph. Retiring the old standalone topo delivery transport must never retire
+this processing stack: its outputs belong inside the climb delivery.
+
+## A sector, an area and a region
+
+- A **sector**, at minimum, is one or more neighbouring climbs, together with
+  one or more original guidebook maps whenever those maps exist.
+- A **complete sector** meets that minimum and has one or more parking locations
+  and one or more approaches connecting a parking location to the sector's
+  border. A parking point without a connected approach, or an approach that
+  stops short of the border, does not make the sector complete.
+- An **area** is one or more neighbouring sectors, together with one or more
+  original guidebook maps whenever those maps exist.
+- A **region** is one or more neighbouring areas, together with one or more
+  original guidebook maps whenever those maps exist.
+
+For places created in RockDev, its configurable clustering distances determine
+when boulders form sectors, sectors form areas, and areas form regions. Imported
+guidebook groups are the explicit exception: they retain guidebook membership
+and guidebook boundaries, rather than being regrouped by those distance settings.
+Shared wording or an arbitrary distance threshold cannot invent an imported group.
+An imported container boundary must be logically valid: one continuous container;
+every child container smaller than and fully contained by its immediate parent;
+and no overlapping unrelated containers. Ancestor–descendant nesting is the
+permitted family overlap; siblings are disjoint (touching borders are allowed).
+Rounded borders are preferred only where they preserve these rules and source
+evidence. Do not round away an explicit guidebook boundary merely for appearance.
+Rockingest validates source boundaries and resolves contradictions against the
+source before delivery. A missing boundary stays unknown; an invalid one is
+pending correction, never silently replaced by consumer clustering or clipping.
+Rockexplorer validates and retains the delivered boundary and membership.
+The first imported climb may establish the first sector, area and region in its
+connected branch. Later neighbours reuse those same identities. Empty sectors,
+sectorless areas and arealess regions are not valid imported containers.
+
+Original guidebook maps are required supporting media, not optional enrichment,
+when the source contains relevant maps. Retain the original full page and any
+cropped map figure, its citation and the place association. The full page has no
+crop; a figure retains its actual crop. The same original may support multiple
+containers when the source establishes that coverage, without duplicating bytes.
+A generated outline or basemap is not a substitute for an original guidebook map.
+The producer must establish map availability from the original source. A missing
+extraction, unresolved association, failed crop or unstaged image remains pending;
+only evidenced absence permits a container without an original map.
+
+Sector access completeness is separate from minimum validity. Missing parking
+or approaches must be shown as missing and must never be invented. Available
+access evidence must still be processed and delivered. Area and region validity
+does not require a separate parking or approach at those levels.
+
+When approaches exist, **Rockingest owns their classification by distance,
+steepness and exposure and the calculation of the preferred approach**. These
+are assembled RockSuite Records, with the evidence, uncertainty and comparison
+basis retained. Unknown steepness or exposure must remain unknown, not become
+zero or imply a safe route. Preference is a documented comparison among the
+sector's available approaches, not a safety guarantee; unresolved evidence must
+remain visible. Rockexplorer validates, stores and presents the delivered
+classifications and preference. It must not classify, rank, choose or silently
+recalculate them during import or reads. Geographic evidence may be obtained
+through the shared geography service, but Rockingest owns interpreting it and
+making the classification and preference decision.
+
+The current comparison is `exposure-steepness-distance-v1`: compare lower known
+exposure first (low, moderate, high, then unknown), then gentler known steepness
+(gentle, moderate, steep, then unknown), then shorter known distance (unknown
+last), and permanent ID as a stable tie-break. Exactly one candidate is preferred.
+Retain the candidate IDs, rank and an uncertainty flag when any comparison input
+is unknown. Distance is the measured connected path length when geometry exists,
+otherwise the source-stated metres, otherwise unknown. Display stars are three
+through 500 m, two through 2000 m, and one above; they do not replace metres.
+No nearest road may be presented as a known parking, and no straight-line gap
+may be presented as a source-established walking route.
 
 ## Genuine incompleteness and unfinished work
 
@@ -193,7 +283,7 @@ fallback that bypasses the new contract after cutover.
 
 ## Versioned implementation
 
-The shared package is `@batestinha/rockexplorer` 1.27.0 (installed under the
+The shared package is `@batestinha/rockexplorer` 1.28.0 (installed under the
 existing `@topomare/rockexplorer` alias by the two applications). Rockingest's
 `packages/climb-assembly` uses the same immutable artifact. The shared schema,
 record reducer and graph validator are the rules; Rockingest owns the code that
@@ -206,7 +296,11 @@ interprets and assembles its observations into those records.
 - `climb_readiness.py`, `climb_assets.py` and `climb_assessment.py` retain pending
   work, bind lines to the exact cropped photograph and require independently
   checked source evidence for omissions. A diagram cannot satisfy the rock-photo
-  requirement. Available source maps remain supporting media.
+  requirement. `climb_topos.py` completes and verifies cleanup before bytes are promised.
+  `climb_preparation.py` establishes original map availability and delivers approach classifications and preference.
+- New upserts require `assembly.rulesVersion=2`: physical ownership, prepared containers,
+  verified topos and producer-owned approach classifications. Historical accepted envelopes
+  remain readable and exactly replayable.
 - `rocksuite.climb-delivery.v1` and `rocksuite.climb-receipt.v1` replace the live
   Raw Fact intake. The receiver authenticates the producer seal, actual approval
   references, retained source versions and staged photo bytes. It commits the
@@ -225,8 +319,14 @@ interprets and assembles its observations into those records.
   are searchable without creating a false map point.
   Human corrections and independently supported records survive withdrawal.
 
-Schema changes are Rockexplorer climbing migration 018, Rockingest engine schema
-48, RockDB migration 056 and RockDev migration 413. Deploy the shared owner and
+Source-scoped rebuild holds block new producer seals while the audited owner withdrawal
+removes only that source’s materialisation. Original claims, aliases, receipts, protected
+media and independent human work remain history. The canonical topo adapter consumes
+accepted cleaned photos and separate lines into RockDev’s existing editable Drawpile
+workflow; native replay and verified drawing revision checks remain mandatory.
+
+Schema changes are Rockexplorer climbing migration 019, Rockingest engine schema
+49, RockDB migration 056 and RockDev migration 414. Deploy the shared owner and
 viewer byte boundary before enabling the producer; install the same package
 bytes in all three consumers. Existing legacy source records, aliases and
 receipts remain history and are reconciled through explicit contribution

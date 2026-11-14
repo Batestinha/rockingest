@@ -22,6 +22,10 @@ or ?? is an identity label, not a name. For location assess the precise/estimate
 whereabouts description or rough sketch can remain available even when that position is absent.
 No notion of location at all cannot qualify for delivery. Grade and other optional characterisers are not
 completeness requirements. Assess only this climb and its relevant ancestry. Return JSON.'''
+RULES += ''' For a container assessment, guidebook_map means every original guidebook map
+covering this named sector, area or region, including relevant overview maps on other pages.
+If the cited pages cannot establish this scope, return UNRESOLVED and identify the additional
+pages needed. An empty source_maps table is never evidence of absence.'''
 
 
 def schema(elements, pages):
@@ -54,8 +58,9 @@ def omissions(db, version, candidate, assembly_id):
         unit_id = add_unit(db, version['id'], 'climb_assess', key, {'assemblyId': assembly_id,
             'dependencySha256': candidate['dependencySha256'], 'subjectIds': candidate['dependencies'],
             'climb': {'id':candidate['id'],'name':candidate['records'][0]['fields']['name'],
+                'kind':candidate['records'][0]['fields']['kind'],
                 'printedLabel':candidate['records'][0]['fields'].get('printedLabel'),
-                'locationHint':candidate['records'][0]['fields']['climb'].get('locationHint')}, 'elements': candidate['missing'], 'evidence': evidence,
+                'locationHint':candidate['records'][0]['fields'].get('climb',{}).get('locationHint')}, 'elements': candidate['missing'], 'evidence': evidence,
             'images': images, 'sourceCaptureClosed': True, 'assessmentScope': 'Cited climb and ancestry pages; report UNRESOLVED if other evidence is needed.'})
         check = db.execute("SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s", (version['id'], key)).fetchone()
         receipt=check['receipt'] if check else None

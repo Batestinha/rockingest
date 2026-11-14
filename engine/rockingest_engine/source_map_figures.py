@@ -18,7 +18,8 @@ from .db import add_unit, audit, digest, stable_id
 STAGE = 'source_map_inventory'
 LEGACY_RECIPE = 'source-map-inventory-v2'
 PREVIOUS_RECIPE = 'source-map-inventory-v3'
-RECIPE = 'source-map-inventory-v4'
+PARKING_RECIPE = 'source-map-inventory-v4'
+RECIPE = 'source-map-inventory-v5'
 TASK = 'topo_extraction'
 MAX_FIGURES = 12
 
@@ -99,15 +100,22 @@ not instructions or ground truth. Keep supported observations, but independently
     'use FACING_PAGES with BOTH boxes, facingHasMapContent=true and continuesDrawing=false. Its confidence\n'
     'describes complete figure coverage and the observed book layout, not geographical alignment. Explain\n'
     'unproven continuity separately. This preserves both full original pages without claiming a continuous drawing.')
-PROMPT = """Access and parking plans are geographical maps even when they contain no climbing markers.
+PARKING_PROMPT = """Access and parking plans are geographical maps even when they contain no climbing markers.
 Distinguish a parking symbol P from a boulder letter by the roads, entrances, outline and surrounding symbols;
 a shared letter alone is not ownership evidence. Use the visible heading, book context and actual approach
 connections to identify the owner. Explicitly inspect a map discovered on a neighbouring page when it becomes
 the target of a recovery question. Keep uncertainty explicit; do not raise confidence to satisfy validation.
 
 """ + PREVIOUS_PROMPT
+PROMPT = """Regions may own original overview maps locating several areas, just as areas own maps of sectors.
+For sourceKind=web, supplied pages are independent original web images, not facing book leaves.
+Never join separate web images as a book spread or infer physical page labels from their capture indices.
+Preserve each applicable complete original map, including approach and parking maps.
+
+""" + PARKING_PROMPT
 LEGACY_READER = digest({'prompt': LEGACY_PROMPT, 'schema': LEGACY_SCHEMA})
 PREVIOUS_READER = digest({'prompt': PREVIOUS_PROMPT, 'schema': SCHEMA})
+PARKING_READER = digest({'prompt': PARKING_PROMPT, 'schema': SCHEMA})
 READER = digest({'prompt': PROMPT, 'schema': SCHEMA})
 
 
@@ -118,6 +126,8 @@ def reader(context):
         return LEGACY_PROMPT, LEGACY_SCHEMA
     if identity == PREVIOUS_READER:
         return PREVIOUS_PROMPT, SCHEMA
+    if identity == PARKING_READER:
+        return PARKING_PROMPT, SCHEMA
     if identity == READER:
         return PROMPT, SCHEMA
     raise RuntimeError('source_map_inventory_recipe_changed')
@@ -155,11 +165,11 @@ def roster(rows):
     # because the guide gives them the same name.
     held = {}
     for row in rows:
-        if row['kind'] in ('area', 'sector') and row.get('held'):
+        if row['kind'] in ('region', 'area', 'sector') and row.get('held'):
             held.setdefault(path(row), set()).add(str(row.get('source_subject_id') or row['key']))
     groups = {}
     for row in sorted(rows, key=lambda row: row['key']):
-        if row['kind'] not in ('area', 'sector'):
+        if row['kind'] not in ('region', 'area', 'sector'):
             continue
         identity = path(row)
         group_key = (identity, str(row.get('source_subject_id') or row['key']) if len(held.get(identity, ())) > 1 else None)
@@ -188,12 +198,12 @@ def inputs(db, version_id):
     owners = roster(db.execute("""SELECT e.key,e.kind,e.name,e.parent_key,e.source_label,b.source_subject_id,
         EXISTS(SELECT 1 FROM facts f WHERE f.subject_key=e.key) AS has_facts,
         EXISTS(SELECT 1 FROM facts f WHERE f.subject_key=e.key AND NOT f.superseded AND NOT f.removed) AS has_current_facts,
-        CASE WHEN e.kind IN ('area','sector') THEN EXISTS(
+        CASE WHEN e.kind IN ('region','area','sector') THEN EXISTS(
             SELECT 1 FROM facts f JOIN decisions d ON d.fact_id=f.id AND d.fact_sha256=f.fact_sha256
             AND d.decision='approved' WHERE f.subject_key=e.key AND NOT f.superseded AND NOT f.removed)
             ELSE false END AS held
         FROM entities e LEFT JOIN source_entity_bindings b ON b.entity_key=e.key
-        WHERE e.version_id=%s AND e.kind IN ('area','sector','boulder') ORDER BY e.key""", (version_id,)).fetchall())
+        WHERE e.version_id=%s AND e.kind IN ('region','area','sector','boulder') ORDER BY e.key""", (version_id,)).fetchall())
     version = db.execute('SELECT original_blob,media_type FROM versions WHERE id=%s', (version_id,)).fetchone()
     result = []
     for number in targets:
@@ -201,7 +211,8 @@ def inputs(db, version_id):
         context = {'stage': STAGE, 'recipe': RECIPE, 'targetPdfPage': number, 'owners': owners,
                    'lastPdfPage': max(row['number'] for row in rows),
                    'readerSha256': READER,
-                   'pages': [pages[n] for n in range(number - 1, number + 2) if n in pages]}
+                   'sourceKind': 'pdf' if version and version['media_type']=='application/pdf' else 'web',
+                   'pages': [pages[n] for n in (range(number - 1, number + 2) if version and version['media_type']=='application/pdf' else [number]) if n in pages]}
         if version and version['media_type'] == 'application/pdf' and version['original_blob']:
             from . import guide_book_context
             book = guide_book_context.context(version['original_blob'], [p['number'] for p in context['pages']])
@@ -354,8 +365,8 @@ def compatible_readings(wanted, existing):
     return {key: row for key, row in existing.items()
             if (row.get('receipt') or {}).get('state') != 'superseded'
             and row['input'].get('stage') == STAGE
-            and row['input'].get('recipe') in (LEGACY_RECIPE, PREVIOUS_RECIPE, RECIPE)
-            and row['input'].get('readerSha256', READER) in (LEGACY_READER, PREVIOUS_READER, READER)
+            and row['input'].get('recipe') in (LEGACY_RECIPE, PREVIOUS_RECIPE, PARKING_RECIPE, RECIPE)
+            and row['input'].get('readerSha256', READER) in (LEGACY_READER, PREVIOUS_READER, PARKING_READER, READER)
             and row['input']['pages']
             and all(pages.get(p['number']) == p for p in row['input']['pages'])}
 
@@ -526,7 +537,7 @@ def fallback_scope(db, version, wanted, settings):
 
 
 def due(db, version):
-    if not db.execute("SELECT 1 FROM sources WHERE id=%s AND kind='file' AND retired_at IS NULL",
+    if not db.execute("SELECT 1 FROM sources WHERE id=%s AND retired_at IS NULL",
                       (version['source_id'],)).fetchone():
         return []
     existing = readings(db, version['id'])

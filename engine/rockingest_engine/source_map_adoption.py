@@ -138,7 +138,7 @@ def _prepare(db, request, proof):
     _require(all(source[key] == value for key, value in reviewed.items()), 'source_policy_changed')
     bindings = db.execute("""SELECT e.key,e.kind FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
         WHERE e.version_id=%s AND b.source_subject_id=%s""", (source['versionId'], target['sourceSubjectId'])).fetchall()
-    _require(len(bindings) == 1 and bindings[0]['kind'] in ('area', 'sector'), 'subject_binding_changed')
+    _require(len(bindings) == 1 and bindings[0]['kind'] in ('region', 'area', 'sector'), 'subject_binding_changed')
     entity = bindings[0]
     owner = owner_binding(proof, source['id'], target['sourceSubjectId'])
     _require(owner['kind'] == source_maps.KINDS[entity['kind']], 'owner_kind_changed')

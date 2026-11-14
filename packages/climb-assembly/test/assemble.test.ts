@@ -19,7 +19,7 @@ const fixture=()=>{
   const rows=(['region','area','sector','rock','climb','neighbour'] as const).map(s=>row(s,'name',s==='climb'?'Atlantic traverse':s==='neighbour'?'Ocean arete':s));
   for(const [child,parent] of [['area','region'],['sector','area'],['rock','sector'],['climb','rock'],['neighbour','rock']] as const)
     rows.push(row(child,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:ids[parent]}));
-  const input:AssemblyInput={sourceId,rows,snapshot:{sourceId,aliases:[],records:[],heads:[],imports:[]},
+  const input:AssemblyInput={sourceId,rows,snapshot:{sourceId,aliases:[],records:[],boundaryRecords:[],heads:[],imports:[]},
     settledSubjectIds:Object.values(ids),pendingMediaSubjects:[],photos:[]};
   return {input,ids,version,sha,row};
 };
@@ -31,17 +31,31 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     const element=record.fields.kind==='SECTOR'?'area':record.fields.kind==='AREA'?'region':'sector';
     record.fields.parentOmission=omissions.find(o=>o.element===element)!;
   }
+  for(const r of records)if(['SECTOR','AREA','REGION'].includes(r.fields.kind)){
+    r.fields.container={schemaVersion:1,neighbourEvidenceIds:r.evidenceIds,boundary:{basis:'UNKNOWN',evidenceIds:[]},
+      guideMaps:{status:'ABSENT',assessment:{assessmentId,sourceDocumentId:version,sourceSha256:sha,evidenceSha256:sha,reason:'Synthetic verified absence'}},
+      ...(r.fields.kind==='SECTOR'?{access:{complete:false,parkingIds:[],approachIds:[],missing:['parking','approach','parking_connection','sector_border'] as ('parking'|'approach'|'parking_connection'|'sector_border')[]}}:{})};
+  }
   return {schemaVersion:1,contract:'rocksuite.climb-delivery.v1',idempotencyKey:randomUUID(),sourceId:input.sourceId,
     sourceDocumentId:version,sourceSha256:sha,climbId:candidate.id,revision:1,revisionId:randomUUID(),previousRevisionId:null,operation:'UPSERT',
-    assembly:{id:randomUUID(),recipe:'synthetic',dependencySha256:candidate.dependencySha256,completedAt:'2026-11-14T00:00:00Z',assessmentIds:[assessmentId]},
+    assembly:{id:randomUUID(),recipe:'synthetic',rulesVersion:2,dependencySha256:candidate.dependencySha256,completedAt:'2026-11-14T00:00:00Z',assessmentIds:[assessmentId]},
     records:records.map(r=>({...r,revision:1})),approvals:[{requestId:randomUUID(),authorizationId:randomUUID(),actorId:randomUUID(),payloadSha256:sha,kind:'HUMAN'}],
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('checks unrelated container boundaries without treating them as source claims',()=>{
+    const f=fixture(),p=envelope(assemble(f.input)[0]!,f.input,f.version,f.sha);
+    const region=p.records.find(r=>r.fields.kind==='REGION')!;
+    region.fields.spatial.footprint={type:'Polygon',coordinates:[[[0,0],[2,0],[2,2],[0,2],[0,0]]]};
+    region.fields.container!.boundary={basis:'GUIDEBOOK',evidenceIds:region.evidenceIds};
+    const other={...structuredClone(region.fields),id:'unrelated-region',revision:1};
+    expect(()=>validateGraph({payload:p,snapshot:{...f.input.snapshot,boundaryRecords:[other]} as never})).toThrow('source_boundary_overlap');
+    expect(p.records.some(r=>r.id===other.id)).toBe(false);
+  });
   it('emits one climb with its connected parents and reuses their permanent identities for its neighbour',()=>{
     const f=fixture(),climbs=assemble(f.input);expect(climbs).toHaveLength(2);
     for(const c of climbs){expect(c.errors).toEqual([]);expect(c.records).toHaveLength(5);
-      expect(c.records[0]!.fields.parentId).toBe(c.records.find(r=>r.fields.kind==='SECTOR')!.id);
+      expect(c.records[0]!.fields.parentId).toBe(c.records.find(r=>r.fields.kind==='BOULDER')!.id);
       expect(()=>validateGraph({payload:envelope(c,f.input,f.version,f.sha),snapshot:f.input.snapshot as never})).not.toThrow();}
     expect(climbs[0]!.records.slice(1).map(r=>r.id)).toEqual(climbs[1]!.records.slice(1).map(r=>r.id));
     f.input.rows=f.input.rows.filter(r=>!['problem'].includes(r.fact.subjectKind));expect(assemble(f.input)).toEqual([]);
@@ -53,8 +67,8 @@ describe('producer-owned climb assembly',()=>{
     f.input.pendingMediaSubjects=[f.ids.neighbour];expect(assemble(f.input).find(c=>c.subjectId===f.ids.neighbour)!.errors).toContain('unfinished_media:'+f.ids.neighbour);
   });
   it('requires assessments for an unnamed located climb and never invents ancestry',()=>{
-    const f=fixture();f.input.rows=[f.row('climb','source_label','12'),f.row('climb','location_description','Mito Alentejano, fields beyond the stone bridge')];
-    const c=assemble(f.input)[0]!;expect(c.records).toHaveLength(1);expect(c.missing).toHaveLength(7);expect(c.errors).toEqual([]);expect(c.records[0]!.fields.name).toBe('');
+    const f=fixture();f.input.rows=[f.row('climb','source_label','12'),f.row('rock','subject_kind','boulder'),f.row('rock','location_description','Mito Alentejano, fields beyond the stone bridge'),f.row('climb','subject_relation',{relation:'parent',targetSourceSubjectId:f.ids.rock})];
+    const c=assemble(f.input)[0]!;expect(c.records).toHaveLength(2);expect(c.missing).toHaveLength(7);expect(c.errors).toEqual([]);expect(c.records[0]!.fields.name).toBe('');
     const p=envelope(c,f.input,f.version,f.sha);expect(()=>validate(p)).not.toThrow();
     p.records[0]!.fields.climb!.omissions=[];expect(()=>validate(p)).toThrow();
     expect(()=>validate({...p,facts:f.input.rows})).toThrow();
@@ -64,16 +78,16 @@ describe('producer-owned climb assembly',()=>{
     const c=assemble(f.input)[0]!;expect(c.errors).toContain('climb_location_not_established');
     expect(()=>validate(envelope(c,f.input,f.version,f.sha))).toThrow('whereabouts');
   });
-  it('keeps unnamed poster problems distinct and uses a known area without inventing a sector',()=>{
+  it('keeps unnamed poster problems distinct while unresolved physical ownership stays pending',()=>{
     const f=fixture();f.input.rows=[f.row('area','name','Pedra do Urso'),f.row('region','name','Serra da Estrela')];
     for(const subject of ['climb','neighbour'] as const){
       f.input.rows.push(f.row(subject,'name','??'),f.row(subject,'subject_relation',{relation:'parent',targetSourceSubjectId:f.ids.area}));
     }
     const climbs=assemble(f.input);expect(climbs).toHaveLength(2);expect(climbs[0]!.id).not.toBe(climbs[1]!.id);
-    for(const c of climbs){expect(c.errors).toEqual([]);expect(c.records).toHaveLength(1);
+    for(const c of climbs){expect(c.errors).toContain('physical_rock_unresolved');expect(c.records).toHaveLength(1);
       expect(c.records[0]!.fields.name).toBe('');expect(c.records[0]!.fields.spatial.point).toBeNull();
       expect(c.records[0]!.fields.climb!.locationHint?.description).toBe('Pedra do Urso');
-      expect(()=>validate(envelope(c,f.input,f.version,f.sha))).not.toThrow();}
+      expect(()=>validate(envelope(c,f.input,f.version,f.sha))).toThrow('physical_rock_required');}
   });
   it('binds a reviewed line to its exact photo and detects later image changes',()=>{
     const f=fixture(),photo=randomUUID();f.input.photos=[{subjectId:f.ids.climb,

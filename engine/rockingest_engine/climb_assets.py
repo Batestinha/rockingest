@@ -82,7 +82,7 @@ def attachments(db, version_id, plan=False):
                 points=geometry['points'];x=min(p['x'] for p in points);y=min(p['y'] for p in points)
                 box=(x,y,max(p['x'] for p in points)-x,max(p['y'] for p in points)-y)
                 if min(x,y)<0 or min(box[2:])<=0 or x+box[2]>1.000001 or y+box[3]>1.000001:raise ValueError('invalid_photo_crop')
-            page=db.execute('SELECT image_blob FROM pages WHERE version_id=%s AND image_blob=%s LIMIT 1',
+            page=db.execute('SELECT image_blob,number FROM pages WHERE version_id=%s AND image_blob=%s LIMIT 1',
                             (version_id,value.get('imageSha256'))).fetchone()
             if page is None and value.get('featureId'):
                 feature=db.execute('''SELECT f.image_sha256 image_blob FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
@@ -104,7 +104,7 @@ def attachments(db, version_id, plan=False):
                             x,y,w,h=box
                             left,top,right,bottom=round(x*image.width),round(y*image.height),round((x+w)*image.width),round((y+h)*image.height)
                             if right<=left or bottom<=top:raise ValueError('climb_photo_crop_empty')
-                            applied_crop=(left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height)
+                            applied_crop=[left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height]
                             cropped=image.crop((left,top,right,bottom))
                             image.close();image=cropped
                         output=io.BytesIO();image.save(output,'JPEG',quality=92);width,height=image.size;image.close()
@@ -131,6 +131,8 @@ def attachments(db, version_id, plan=False):
             previous=result.get((fact['sourceSubjectId'],identifier))
             result[(fact['sourceSubjectId'],identifier)]={'subjectId':fact['sourceSubjectId'],'assetId':identifier,
                 'kind':'TOPO' if reference and not photo else 'PHOTO','attribution':value.get('meaning','')[:2000],
+                'sourcePages':sorted(set([fact['citation']['pageNumber'],*((previous or {}).get('sourcePages') or [])])),
+                **({'originalPage':{'number':page['number'],'crop':saved['crop']}} if page and page.get('number') and saved['crop'] else {}),
                 'drawings':[*((previous or {}).get('drawings') or []),*([drawing] if drawing else [])],
                 'photographEstablished':established or photo is not None or bool((previous or {}).get('photographEstablished'))}
         except (ValueError,OSError,KeyError,Image.DecompressionBombError) as error:
@@ -147,7 +149,8 @@ def attachments(db, version_id, plan=False):
                 media_id=stable_id('rocksuite-guide-map',meta['mapId'],role)
                 result[(row['payload']['sourceSubjectId'],media_id)]={'subjectId':row['payload']['sourceSubjectId'],'assetId':identifier,'id':media_id,
                     'kind':'SOURCE_MAP','attribution':meta['citation'],'drawing':None,'source':{'sourceId':row['payload']['sourceId'],
-                    'sourceDocumentId':str(version_id),'mapId':meta['mapId'],'page':meta['page'],'role':role,'crop':meta['crop'],'order':order}}
+                    'sourceDocumentId':str(version_id),'mapId':meta['mapId'],'page':meta['page'],'role':role,
+                    'crop':meta['crop'] if role=='FIGURE' else None,'order':order}}
     return list(result.values())
 
 
@@ -161,6 +164,8 @@ def plan(db,version_id):
         asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',(value['assetId'],)).fetchone()
         add_unit(db,version_id,'climb_photo_check',str(asset['asset_id']),{'assetId':str(asset['asset_id']),
             'imageSha256':asset['sha256'],'images':[asset['image_blob']]})
+    from .climb_topos import plan as plan_topos
+    plan_topos(db,version_id,values)
 
 
 def stage_pending():
@@ -189,16 +194,29 @@ def stage_pending():
 
 def photos(db,version_id):
     result=[];pending=set()
-    for value in attachments(db,version_id):
+    values=attachments(db,version_id)
+    from .climb_topos import prepared
+    topoes=prepared(db,version_id,values)
+    for value in values:
         if value.get('unavailable'):
             pending.add(value['subjectId']);continue
-        asset=db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(value['assetId'],)).fetchone()
         kind=value['kind']
         if kind=='PHOTO' and not value.get('photographEstablished'):
             check=db.execute("SELECT receipt FROM units WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s",(version_id,value['assetId'])).fetchone()
             if not check or not check['receipt'] or check['receipt']['photograph'] is None:
                 pending.add(value['subjectId']);continue
             if not check['receipt']['photograph']:kind='TOPO'
+        preparation=None
+        if kind=='PHOTO':
+            topo=topoes.get(value['assetId'])
+            if not topo:
+                pending.add(value['subjectId']);continue
+            preparation=topo['preparation']
+            value={**value,'assetId':topo['assetId'],'drawings':[
+                {'photoId':topo['assetId'],'photoSha256':preparation['outputSha256'],'points':line['points'],
+                 **({'label':line['label']} if line.get('label') else {})}
+                for line in topo['lines'] if line['subjectId']==value['subjectId']]}
+        asset=db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(value['assetId'],)).fetchone()
         if not asset or not asset['receipt']:
             pending.add(value['subjectId']);continue
         receipt=asset['receipt']
@@ -206,5 +224,6 @@ def photos(db,version_id):
             result.append({'subjectId':value['subjectId'],'drawing':drawing,'media':{
             'id':value.get('id',value['assetId']),'kind':kind,'assetId':value['assetId'],'revision':1,'problemIds':[],
             'provider':'CATALOG','sha256':receipt['sha256'],'byteSize':receipt['byteSize'],'mimeType':receipt['mimeType'],
-            'status':'READY','attribution':value['attribution'],**({'source':value['source']} if 'source' in value else {})}})
+            'status':'READY','attribution':value['attribution'],**({'preparation':preparation} if preparation else {}),
+            **({'source':value['source']} if 'source' in value else {})}})
     return result,sorted(pending)

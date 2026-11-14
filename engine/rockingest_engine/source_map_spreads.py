@@ -143,7 +143,7 @@ def pending(db, version):
     if not db.execute("SELECT 1 FROM sources WHERE id=%s AND kind='file' AND retired_at IS NULL", (version['source_id'],)).fetchone():
         return []  # The PDF map-delivery pipeline does not render web captures.
     places = {row['key']: row['kind'] for row in db.execute(
-        "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('sector','area')", (version['id'],)).fetchall()}
+        "SELECT key,kind FROM entities WHERE version_id=%s AND kind IN ('region','sector','area')", (version['id'],)).fetchall()}
     selected = source_maps.select(source_maps._markers(db, version['id']), places)
     existing = readings(db, version['id'])
     inputs = contexts(db, version['id'], selected)

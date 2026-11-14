@@ -11,8 +11,8 @@ from . import blobs
 REQUIRED_FIELDS = frozenset(('name', 'source_name', 'parent', 'subject_relation',
     'spatial_observation', 'latitude', 'longitude', 'map_position', 'climbing_problem',
     'rock_photo', 'topo_line', 'topo_reference', 'subject_kind',
-    'location_description', 'whereabouts', 'source_whereabouts'))
-REQUIRED_FEATURES = frozenset(('rock_photo','route_line','topo_reference','map_marker'))
+    'location_description', 'whereabouts', 'source_whereabouts', 'served_by_parking', 'approach_route'))
+REQUIRED_FEATURES = frozenset(('rock_photo','route_line','topo_reference','map_marker','map_figure'))
 
 
 def settled_subjects(db, version_id, subjects=None):
