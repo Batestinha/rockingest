@@ -1132,6 +1132,11 @@ class PersistenceTests(unittest.TestCase):
             db.execute('INSERT INTO settings(id,configuration) VALUES(1,%s) ON CONFLICT DO NOTHING', (Jsonb({}),))
         with patch('rockingest_engine.capture.fetch', return_value={'url': source['url'], 'data': b'<p>Moedinhas 7A+</p>', 'media': 'text/html'}):
             workflows.attempt_unit(str(unit['id']), 0)
+        # Keep this fact-review fixture independent of real category inference.
+        with connect() as db:
+            category_unit = db.execute("SELECT id FROM units WHERE version_id=%s AND kind='categorize_source'", (unit['version_id'],)).fetchone()
+        with patch('rockingest_engine.source_categorization.perform', return_value={'categoryIds': [], 'reason': 'Synthetic fact-review fixture'}):
+            workflows.attempt_unit(str(category_unit['id']), 0)
         with connect() as db:
             presentation=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
         workflows.attempt_unit(str(presentation['id']),0)

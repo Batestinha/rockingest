@@ -19,6 +19,6 @@ image.save(data, format='PNG')
 sha = blobs.put(data.getvalue())
 with connect() as db:
     source = intake.accept(db, None, 'crash-fixture:' + sha, 'file', 'Crash fixture', original=sha, media='image/png')
-    unit = db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s', (source['id'],)).fetchone()
+    unit = db.execute("SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s AND u.kind='file'", (source['id'],)).fetchone()
     print(json.dumps({'sourceId': str(source['id']), 'unitId': str(unit['id']), 'workflowId': unit['workflow_id']}), flush=True)
 DBOS.destroy()
