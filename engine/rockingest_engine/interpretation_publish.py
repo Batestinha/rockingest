@@ -155,18 +155,26 @@ def refresh_parent_projections(db,version_id,keys):
     keys=sorted(set(keys))
     if not keys:return
     from .parent_claims import resolve
-    rows=db.execute('''SELECT DISTINCT f.subject_key,parent.key AS parent_key
+    # Resolve the two wire forms separately. An OR containing a correlated
+    # binding lookup makes PostgreSQL compare every fact with every entity on
+    # large guides, holding the source lock throughout the repeated scans.
+    rows=db.execute('''WITH asserted AS MATERIALIZED (
+        SELECT f.subject_key,f.field,f.value
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         JOIN interpretation_units i ON i.id=p.interpretation_id
-        JOIN entities parent ON parent.version_id=f.version_id AND (
-            (f.field='subject_relation' AND f.value->>'relation'='parent' AND EXISTS(
-                SELECT 1 FROM source_entity_bindings b WHERE b.entity_key=parent.key
-                AND b.source_subject_id::text=f.value->>'targetSourceSubjectId'))
-            OR (f.field='parent' AND parent.key=f.value->>'subjectKey'))
         WHERE f.version_id=%s AND f.ready
         AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
         AND f.field IN ('parent','subject_relation') AND p.target LIKE 'entity:%%'
-        ORDER BY f.subject_key,parent.key LIMIT 100001''',(version_id,)).fetchall()
+    ), parents AS MATERIALIZED (SELECT key FROM entities WHERE version_id=%s), relations AS (
+        SELECT f.subject_key,parent.key AS parent_key FROM asserted f
+        JOIN source_entity_bindings b ON b.source_subject_id::text=f.value->>'targetSourceSubjectId'
+        JOIN parents parent ON parent.key=b.entity_key
+        WHERE f.field='subject_relation' AND f.value->>'relation'='parent'
+        UNION
+        SELECT f.subject_key,parent.key AS parent_key FROM asserted f
+        JOIN parents parent ON parent.key=f.value->>'subjectKey' WHERE f.field='parent'
+    ) SELECT subject_key,parent_key FROM relations
+      ORDER BY subject_key,parent_key LIMIT 100001''',(version_id,version_id)).fetchall()
     if len(rows)>100000:raise ValueError('source_parent_claim_bound')
     parents=resolve(rows,sector_headings(db,version_id))
     changed=[]
