@@ -1128,10 +1128,15 @@ class PersistenceTests(unittest.TestCase):
     def ready_fact(self):
         source = self.source()
         with connect() as db:
-            unit = db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s', (source['id'],)).fetchone()
+            unit = db.execute("SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s AND u.kind='capture'", (source['id'],)).fetchone()
             db.execute('INSERT INTO settings(id,configuration) VALUES(1,%s) ON CONFLICT DO NOTHING', (Jsonb({}),))
         with patch('rockingest_engine.capture.fetch', return_value={'url': source['url'], 'data': b'<p>Moedinhas 7A+</p>', 'media': 'text/html'}):
             workflows.attempt_unit(str(unit['id']), 0)
+        # Keep this fact-review fixture independent of real category inference.
+        with connect() as db:
+            category_unit = db.execute("SELECT id FROM units WHERE version_id=%s AND kind='categorize_source'", (unit['version_id'],)).fetchone()
+        with patch('rockingest_engine.source_categorization.perform', return_value={'categoryIds': [], 'reason': 'Synthetic fact-review fixture'}):
+            workflows.attempt_unit(str(category_unit['id']), 0)
         with connect() as db:
             presentation=db.execute("SELECT id FROM units WHERE version_id=%s AND kind='render_web'",(unit['version_id'],)).fetchone()
         workflows.attempt_unit(str(presentation['id']),0)
@@ -1244,7 +1249,7 @@ class PersistenceTests(unittest.TestCase):
         source=self.source()
         html=b'<main><h1>Boulder C</h1><img src="photo.png"><table><tr><td>3</td><td>Alicate de Crimpar</td><td>6c+</td></tr></table><a href="guide.pdf">Guide</a></main>'
         with connect() as db:
-            unit=db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s',(source['id'],)).fetchone()
+            unit=db.execute("SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s AND u.kind='capture'",(source['id'],)).fetchone()
         with patch('rockingest_engine.capture.fetch',return_value={'url':source['url'],'data':html,'media':'text/html'}):
             workflows.attempt_unit(str(unit['id']),0)
         with connect() as db:
@@ -1325,7 +1330,7 @@ class PersistenceTests(unittest.TestCase):
     def test_pdf_in_an_image_slot_remains_a_choice_and_does_not_block_the_webpage(self):
         source=self.source()
         with connect() as db:
-            unit=db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s',(source['id'],)).fetchone()
+            unit=db.execute("SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s AND u.kind='capture'",(source['id'],)).fetchone()
         with patch('rockingest_engine.capture.fetch',return_value={'url':source['url'],'data':b'<main><h1>Climbing area</h1><img src="opaque" alt="Topo guide"></main>','media':'text/html'}):
             workflows.attempt_unit(str(unit['id']),0)
         with connect() as db:
@@ -1389,9 +1394,12 @@ class PersistenceTests(unittest.TestCase):
             ids = list(executor.map(accept, range(5)))
         self.assertEqual(len(set(ids)), 1)
         with connect() as db:
-            rows = db.execute('''SELECT u.workflow_id FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s''', (ids[0],)).fetchall()
-            self.assertEqual(len(rows), 1)
-            self.assertTrue(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', (rows[0]['workflow_id'],)).fetchone())
+            rows = db.execute('''SELECT u.kind,u.workflow_id FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s''', (ids[0],)).fetchall()
+            self.assertEqual({row['kind'] for row in rows}, {'capture', 'categorize_source'})
+            self.assertEqual(len(rows), 2)
+            capture = next(row for row in rows if row['kind'] == 'capture')
+            self.assertTrue(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', (capture['workflow_id'],)).fetchone())
+            self.assertIsNone(next(row for row in rows if row['kind'] == 'categorize_source')['workflow_id'])
 
     def test_rollback_does_not_leave_scheduled_work(self):
         identity = 'web:' + uid()
@@ -1424,7 +1432,7 @@ class PersistenceTests(unittest.TestCase):
         source = self.source()
         with connect() as db:
             version = db.execute('SELECT * FROM versions WHERE source_id=%s', (source['id'],)).fetchone()
-            unit = db.execute('SELECT * FROM units WHERE version_id=%s', (version['id'],)).fetchone()
+            unit = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='capture'", (version['id'],)).fetchone()
         data = b'<h1>Moedinhas 7A+</h1><a href="guide.pdf">Guide</a>'
         with patch('rockingest_engine.capture.fetch', return_value={'url': source['url'], 'data': data, 'media': 'text/html'}):
             workflows.attempt_unit(str(unit['id']), 0)
@@ -1443,7 +1451,7 @@ class PersistenceTests(unittest.TestCase):
     def test_failure_has_durable_retry_and_does_not_block_other_source(self):
         source, other = self.source(), self.source()
         with connect() as db:
-            unit = db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s', (source['id'],)).fetchone()
+            unit = db.execute("SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s AND u.kind='capture'", (source['id'],)).fetchone()
         with patch('rockingest_engine.capture.fetch', side_effect=capture.CaptureError('website_rate_limited', 120)):
             workflows.attempt_unit(str(unit['id']), 0)
         with connect() as db:
@@ -1457,7 +1465,7 @@ class PersistenceTests(unittest.TestCase):
     def test_due_retries_share_one_source_slot(self):
         source = self.source()
         with connect() as db:
-            first = db.execute('SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s', (source['id'],)).fetchone()
+            first = db.execute("SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s AND u.kind='capture'", (source['id'],)).fetchone()
             second_id = add_unit(db, first['version_id'], 'capture', '/second', {'url': 'https://example.org/second'})
         with patch('rockingest_engine.capture.fetch', side_effect=capture.CaptureError('website_rate_limited', 120)):
             workflows.attempt_unit(str(first['id']), 0)

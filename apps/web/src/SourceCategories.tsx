@@ -44,8 +44,9 @@ export function SourceCategoryEditor({sourceId,canEdit,onChanged}:{sourceId:stri
     <Text strong>{t('Categories')}</Text>
     {error?<Alert type="error" message={error} action={<Button disabled={busy} onClick={()=>void load()}>{t('Reload categories')}</Button>}/>:null}
     {saved===undefined?!error?<Spin/>:null:canEdit?<>
+      <Text type="secondary">{t('Sources are categorised automatically. Saving here keeps your selection, including no categories.')}</Text>
       <CategoryPicker categories={categories} value={draft} onChange={setDraft} disabled={busy}/>
-      <Button disabled={sameCategories(saved,draft)} loading={busy} onClick={()=>void save()}>{t('Save categories')}</Button>
+      <Button loading={busy} onClick={()=>void save()}>{t('Save categories')}</Button>
     </>:<CategoryBadges ids={saved} categories={categories}/>}
   </section>;
 }
@@ -64,6 +65,7 @@ export function CategoryManager({open,onClose,onChanged}:{open:boolean;onClose:(
   };
   return <Drawer title={t('Manage categories')} open={open} onClose={onClose} width="min(560px,100vw)" maskClosable={!busy}>
     <Paragraph>{t('Categories organise sources within each processing state. A source can belong to more than one category.')}</Paragraph>
+    <Paragraph type="secondary">{t('Category names and descriptions guide automatic categorisation of new sources.')}</Paragraph>
     {error?<Alert type="error" message={error} action={<Button disabled={busy} onClick={()=>{setEditing(undefined);void load();}}>{t('Reload categories')}</Button>}/>:null}
     {editing?<Space direction="vertical" size="middle" className="full-width category-form">
       <label><Text>{t('Category name')}</Text><Input aria-label={t('Category name')} maxLength={80} value={editing.input.name} disabled={busy} onChange={event=>change({name:event.target.value})}/></label>

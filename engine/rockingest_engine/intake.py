@@ -38,6 +38,8 @@ def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitorin
         add_unit(db, version_id, 'file', 'original', {})
     else:
         add_unit(db, version_id, 'capture' if kind == 'web' else 'download', url, {'url': url})
+    from .source_categorization import KIND, RECIPE
+    add_unit(db, version_id, KIND, RECIPE, {'recipe': RECIPE})
     schedule_next(db, version_id)
     if monitoring:
         enqueue(db, 'monitor', f'monitor:{source_id}:2', [source_id, 2], delay=monitoring * 60)

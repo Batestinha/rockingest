@@ -933,3 +933,11 @@ INSERT INTO source_categories(id,name,description,position) VALUES
     ('7697cafa-145c-43c3-8120-90628d812aad','Gyms','Climbing facilities, opening hours, prices and services.',1)
     ON CONFLICT DO NOTHING;
 INSERT INTO engine_schema(version) VALUES(46) ON CONFLICT DO NOTHING;
+
+-- An explicit human selection (including empty) is sticky. Automated metadata
+-- has no human actor; its evidence, catalogue and provider are retained by its unit.
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS categories_manual boolean NOT NULL DEFAULT false;
+ALTER TABLE source_category_assignments ALTER COLUMN assigned_by DROP NOT NULL;
+UPDATE sources s SET categories_manual=true WHERE NOT categories_manual
+    AND EXISTS(SELECT 1 FROM source_category_assignments a WHERE a.source_id=s.id AND a.assigned_by IS NOT NULL);
+INSERT INTO engine_schema(version) VALUES(47) ON CONFLICT DO NOTHING;
