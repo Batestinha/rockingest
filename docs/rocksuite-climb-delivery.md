@@ -2,34 +2,87 @@
 
 Accepted direction, 2026-11-14. **RockSuite** is the collective name for
 Rockingest, Rockexplorer, RockDev and RockDB. It has no separate repository.
-The shared climbing model is RockSuite's language for describing climbing.
+The shared climbing model is the **RockSuite Language** for describing climbing.
 
-Rockingest owns the conversion of raw source facts into that language. One
-climb is the unit of import. A named climb may be imported with genuinely
-missing information; this does not permit unfinished ingestion to be declared
-complete.
+Rockingest owns the conversion of **Raw Facts** into that language and enforces
+the complete delivery contract before anything enters its delivery queue. It
+must never deliver Raw Facts. One climb is the unit of import. A named climb may
+be imported with genuinely missing information; this does not permit unfinished
+ingestion to be declared complete.
 
 This is the agreed replacement contract. The existing fact-delivery,
 Rockexplorer source-projection and separate topo pipelines remain the deployed
 implementation until a versioned migration is implemented and verified.
 
+## Official terminology
+
+| Term | Meaning |
+| --- | --- |
+| Raw Facts | Source observations and assertions retained inside Rockingest: extracted text, names, grades, coordinates, relationships, photo associations and line observations. They may be structured, verified or human-approved and still be Raw Facts. |
+| RockSuite Language | The shared vocabulary, entity definitions, attributes, relationships, uncertainty and validity rules used by all four applications. |
+| RockSuite Records | Information assembled into the RockSuite Language, with explicit identities, resolved relationships, available attributes and justified omissions. |
+| RockSuite Climb | One named climb expressed as RockSuite Records, with the supporting context required for its delivery. This is the import unit. |
+
+The conversion is `Raw Facts -> Rockingest assembly and validation -> RockSuite
+Climb -> delivery`. A bag of Raw Facts renamed as a climb is not a RockSuite
+Climb. Fact approval alone does not perform this conversion. Use these terms in
+contracts, code, documentation, logs and user-facing processing states so source
+review, assembly, delivery and import counts cannot be confused.
+
+A RockSuite Climb can be complete or genuinely incomplete. In either case its
+assembly and required processing must be finished before delivery. Completeness
+of available information and completion of ingestion work are separate concepts.
+
 ## Responsibilities
 
 | Application | Responsibility |
 | --- | --- |
-| Rockingest | Capture and interpret sources, assemble climbs, resolve source relationships, attach source media and drawn lines, document uncertainty and genuine omissions, and deliver climbs with their supporting context. |
-| Rockexplorer | Validate the shared model, maintain permanent identities and authoritative records, preserve evidence and human corrections, and expose the same accepted records to both applications. |
+| Rockingest | Capture and interpret sources, assemble RockSuite Climbs, resolve source relationships, attach source media and drawn lines, establish genuine omissions, enforce the shared rules before enqueueing, and deliver only valid RockSuite Climbs. |
+| Rockexplorer | Authenticate and check delivered RockSuite Records, maintain permanent identities and authoritative records, preserve provenance and human corrections, and expose the same accepted records to both applications. It does not complete or repair source assembly. |
 | RockDev | Edit and enrich those records and provide field, photo and drawing workflows. |
 | RockDB | Present and explore those records. |
 
 For imported material, choosing kinds, interpreting headings, arranging parents,
 normalising source descriptions and deciding what facts describe one climb are
-Rockingest responsibilities. Rockexplorer must validate the delivered arrangement
-and report conflicts. It must not silently reinterpret raw source facts, guess
-parents, merge source headings or create replacement source structure at intake.
+Rockingest responsibilities. Rockingest must settle and validate the delivered
+arrangement itself. A receiver's refusal is not a normal assembly or correction
+step. Rockexplorer retains boundary checks and reports identity, revision or
+integrity conflicts; that does not transfer producer responsibility to it.
+It must not reinterpret Raw Facts, guess parents, merge source headings or create
+replacement source structure at intake.
 Rockingest may use Rockexplorer's identity and lookup APIs to reuse existing
 records. This changes interpretation ownership; it does not introduce another
 authoritative climbing database or direct writes into another application's data.
+
+## Producer enforcement
+
+Rockingest must enforce these invariants before sealing or queueing a delivery:
+
+- Exactly one identified, named RockSuite Climb is the import unit.
+- Every included sector supports a climb; every included area has a sector;
+  every included region has an area with that sector and climb beneath it.
+- Only the required, connected context for the climb is emitted. Parent-only
+  deliveries, disconnected ancestors and empty source containers are forbidden.
+- References are resolved, available photos and lines are correctly associated,
+  and estimates and genuine omissions have an evidence-backed basis.
+- Unfinished or failed capture, extraction, reconciliation, review or media work
+  cannot become an omission or a delivery-ready climb.
+- The delivery queue and serializer accept the versioned RockSuite Climb
+  contract exclusively. No Raw Fact payload, compatibility path or error fallback
+  may bypass assembly and validation.
+
+If the sector is genuinely unknown, the named climb may explicitly carry that
+omission. It must not carry a newly created area without a sector. Source hints
+that cannot yet form valid context remain Raw Facts within Rockingest.
+Rockingest also owns the coherent withdrawal or replacement of source context
+when it revises its delivered climbs; it must not create unsupported containers
+and expect Rockexplorer to tidy them later. Independent records and human work
+remain protected.
+
+Source citations, source asset references, hashes and review receipts may
+accompany a RockSuite Climb as provenance. They do not constitute a Raw Fact
+delivery or ask the receiver to interpret source material. Raw Fact rows and
+their processing queues remain internal to Rockingest.
 
 ## A climb
 
@@ -117,7 +170,10 @@ incomplete import, with its genuine omissions visible.
 The implementation must introduce a versioned climb-delivery envelope and
 receipt, move source assembly out of Rockexplorer, preserve existing aliases and
 corrections, and qualify replay, incomplete delivery, shared parents and media,
-late enrichment and failures. Existing fact receipts and pending topo packages
-must not be relabelled as successful climb imports without reconciliation.
-The current raw-fact path must not remain an automatic fallback that bypasses the
-new contract after cutover.
+late enrichment and failures. Producer tests must prove that invalid context,
+unfinished work and Raw Fact payloads cannot enter the delivery queue, including
+through retry and recovery paths. Receiver validation must not be used as a
+repair loop to make those tests pass. Existing fact receipts and pending topo
+packages must not be relabelled as successful climb imports without
+reconciliation. The legacy Raw Fact delivery path must not remain an automatic
+fallback that bypasses the new contract after cutover.
