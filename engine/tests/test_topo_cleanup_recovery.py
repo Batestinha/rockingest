@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from rockingest_engine import topo_cleanup_recovery as recovery
+from rockingest_engine.topo_repair import LINE_TRACING_RECIPE
 
 
 def region(x=.48, y=.7, w=.02, h=.02):
@@ -46,13 +47,32 @@ class CleanupRecoveryTests(unittest.TestCase):
         self.assertEqual(unit, before)
 
     def test_exhausted_budget_and_wrong_source_binding_never_queue_or_accept(self):
-        unit = {'input': {'repairRound': recovery.MAX_ROUNDS}}
+        unit = {'input': {'repairRound': recovery.MAX_ROUNDS,'result':{'lineTracingRecipe':LINE_TRACING_RECIPE}}}
         result = {'linesRegistered': True, 'rockPhotograph': True, 'remainingInk': [region()]}
         with patch.object(recovery, 'add_unit') as add:
             self.assertEqual(recovery.queue(None, unit, result), 'budget_exhausted')
             self.assertIsNone(recovery.queue(None, unit, {**result, 'linesRegistered': False}))
             self.assertIsNone(recovery.queue(None, unit, {**result, 'rockPhotograph': False}))
             add.assert_not_called()
+
+    def test_an_old_line_simplification_failure_gets_one_current_retrace_without_changing_source_lines(self):
+        data={'imageBlob':'immutable-original','assetId':'asset','lines':[{'points':[{'x':.2,'y':.3},{'x':.4,'y':.5}]}],
+              'result':{'height':400,'width':600,'imageBlob':'old-output'},'cleanupId':'cleanup',
+              'images':['immutable-original','old-output']}
+        unit={'id':'verify','input_key':'root','version_id':'version','input':data};before=copy.deepcopy(unit)
+        verdict={'linesRegistered':False,'rockPhotograph':True,'remainingInk':[]}
+        with patch.object(recovery,'add_unit') as add:
+            self.assertEqual(recovery.queue(None,unit,verdict),'queued')
+            retry=add.call_args.args[4]
+            self.assertEqual(retry['imageBlob'],data['imageBlob']);self.assertEqual(retry['lines'],data['lines'])
+            self.assertEqual(retry['repairReason'],'line_tracing_recipe_changed')
+            self.assertEqual(retry['repairRegions'],[]);self.assertEqual(retry['repairRound'],1)
+            add.reset_mock()
+            current={**unit,'input':{**retry,'result':{**data['result'],'lineTracingRecipe':LINE_TRACING_RECIPE}}}
+            self.assertIsNone(recovery.queue(None,current,verdict));add.assert_not_called()
+            exhausted={**unit,'input':{**data,'repairRound':recovery.MAX_ROUNDS}}
+            self.assertEqual(recovery.queue(None,exhausted,verdict),'budget_exhausted');add.assert_not_called()
+        self.assertEqual(unit,before)
 
 
 if __name__ == '__main__': unittest.main()

@@ -59,24 +59,44 @@ def queue(db, unit, result):
     data = unit['input']
     number = data.get('repairRound', 0)
     regions = result.get('remainingInk', [])
-    if not regions or not result['linesRegistered'] or not result['rockPhotograph']:
+    from .topo_repair import LINE_TRACING_RECIPE
+    retrace = (result['rockPhotograph'] and not result['linesRegistered']
+               and data['result'].get('lineTracingRecipe') != LINE_TRACING_RECIPE)
+    if not result['rockPhotograph'] or not retrace and (not regions or not result['linesRegistered']):
         return None
     if number >= MAX_ROUNDS:
         return 'budget_exhausted'
-    accumulated = [*data.get('repairRegions', []), *regions]
+    accumulated = [*data.get('repairRegions', []), *(regions if result['linesRegistered'] else [])]
     # Enforce geometric bounds before admitting expensive image work. The
     # normalized polygons also bind correctly when display_photo upscales.
     try:
-        mask((data['result']['height'], data['result']['width']), accumulated)
+        if accumulated:mask((data['result']['height'], data['result']['width']), accumulated)
     except (ValueError, jsonschema.ValidationError):
         return 'mask_rejected'
     root = data.get('cleanupRootKey', unit['input_key'])
     next_data = {k: copy.deepcopy(v) for k, v in data.items() if k not in ('result', 'cleanupId', 'images')}
     next_data.update({'cleanupRootKey': root, 'repairRecipe': RECIPE,
                      'repairRound': number + 1, 'repairRegions': accumulated,
+                     'repairReason': 'line_tracing_recipe_changed' if retrace else 'remaining_ink',
                      'previousVerificationId': str(unit['id'])})
     add_unit(db, unit['version_id'], 'climb_topo_cleanup', repair_key(root, number + 1), next_data)
     return 'queued'
+
+
+def recover_tracing(db, version_id, root):
+    """Retry old simplification failures once through the existing bounded loop.
+
+    Keep the source lines and old verdict immutable. A new cleanup and new
+    independent verification are mandatory; a current tracer failure goes back
+    to native source review instead of being retried indefinitely.
+    """
+    row=db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_verify'
+        AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1""",(version_id,verification_keys(root))).fetchone()
+    if not row or not row['receipt'] or row['receipt'].get('preparation'):
+        return
+    result=row['receipt']
+    if result.get('outcome')=='UNRESOLVED' and result.get('rockPhotograph') and not result.get('linesRegistered'):
+        queue(db,row,result)
 
 
 def recover_legacy(db, version_id, root):

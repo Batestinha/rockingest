@@ -156,6 +156,20 @@ def dashed(colour, offset=0):
 
 
 class FollowingTheInk(unittest.TestCase):
+    def test_a_wide_search_corridor_does_not_erase_a_printed_bend(self):
+        image=np.full((400,600,3),120,'uint8')
+        pixels=np.array([[300,50],[300,180],[310,200],[300,220],[300,350]],'int32')
+        cv2.polylines(image,[pixels],False,(240,220,40),2)
+        line={'points':[{'x':float(x)/599,'y':float(y)/399} for x,y in pixels]}
+        followed=repair.follow_ink(image,line,40)
+        drawn=np.zeros(image.shape[:2],'uint8')
+        points=np.array([[round(p['x']*599),round(p['y']*399)] for p in followed],'int32')
+        cv2.polylines(drawn,[points],False,1,1)
+        ink=np.zeros_like(drawn);cv2.polylines(ink,[pixels],False,1,2)
+        distance=cv2.distanceTransform(1-ink,cv2.DIST_L2,5)
+        self.assertLessEqual(float(distance[drawn>0].max()),2.0,'Recovered line must stay on its printed bend')
+        self.assertGreater(max(p['x']*599 for p in followed),307)
+
     def test_a_wandering_trace_comes_back_to_the_printed_line(self):
         image, line = dashed((240, 220, 40), offset=9)
         followed = repair.follow_ink(image, line, 14)

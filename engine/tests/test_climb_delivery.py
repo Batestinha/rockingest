@@ -101,6 +101,22 @@ class ClimbDeliveryTests(unittest.TestCase):
             # These deliberately unfinished synthetic jobs have no image data.
             db.execute("DELETE FROM units WHERE version_id=ANY(%s::uuid[]) AND kind='climb_topo_cleanup'",([newer['version'],linked['version']],))
 
+    def test_cleanup_finishes_a_photos_correction_before_its_next_neighbour(self):
+        f=self.fixture();root='photo-first-'+uid();seen=[]
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET auto_publish=true WHERE id=%s',(f['source'],))
+            first=add_unit(db,f['version'],'climb_topo_cleanup',root,{'photo':'first'})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(first,))
+            add_unit(db,f['version'],'climb_topo_cleanup','photo-neighbour-'+uid(),{'photo':'neighbour'})
+            add_unit(db,f['version'],'climb_topo_cleanup','photo-correction-'+uid(),{'photo':'first-correction','cleanupRootKey':root})
+        def observe(data,*args):
+            from rockingest_engine.topo_repair import RepairYielded
+            seen.append(data['photo']);raise RepairYielded()
+        with patch.object(climb_topos,'clean',observe):climb_topos.work('unused-test-model',time.monotonic()+5)
+        self.assertEqual(seen,['first-correction'])
+        with connect() as db:db.execute("DELETE FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",(f['version'],))
+
     def test_cleanup_lock_survives_slow_work_without_an_idle_transaction(self):
         f=self.fixture();asset=uid();key='cleanup-lock-regression'
         data={'assetId':asset,'originalSha256':f['sha'],'imageBlob':f['sha'],
@@ -189,6 +205,37 @@ class ClimbDeliveryTests(unittest.TestCase):
             prepared=climb_topos.prepared(db,f['version'],values)[asset]
             self.assertEqual(prepared['preparation']['verificationId'],str(checked))
             self.assertEqual(prepared['preparation']['originalSha256'],blob)
+
+    def test_old_trace_failure_retries_technical_cleanup_before_reopening_source_evidence(self):
+        from rockingest_engine import topo_cleanup_recovery as recovery
+        f=self.fixture();root='old-trace-'+uid()
+        original={'assetId':uid(),'imageBlob':f['sha'],'originalSha256':f['sha'],'subjectIds':[f['subject']],
+                  'sourcePages':[1],'lines':[]}
+        cleaned={'imageBlob':f['sha'],'height':400,'width':600,'lines':[],'attempted':True,'maskOutcome':'INK_REMOVED'}
+        verdict={'outcome':'UNRESOLVED','reason':'Recovered line shortcuts the printed bend',
+                 'linesRegistered':False,'rockPhotograph':True,'remainingInk':[]}
+        with connect() as db:
+            cleanup=add_unit(db,f['version'],'climb_topo_cleanup',root,original)
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(cleaned),cleanup))
+            verify=add_unit(db,f['version'],'climb_topo_verify',root,
+                            {**original,'cleanupId':str(cleanup),'result':cleaned,'images':[f['sha'],f['sha']]})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(verify,)).fetchone()
+            with patch('rockingest_engine.climb_recovery.recheck_photo') as recheck:
+                climb_topos.commit(db,unit,verdict);recheck.assert_not_called()
+            saved=db.execute('SELECT receipt FROM units WHERE id=%s',(verify,)).fetchone()['receipt']
+            self.assertNotIn('preparation',saved)
+            recovery.recover_tracing(db,f['version'],root);recovery.recover_tracing(db,f['version'],root)
+            retries=db.execute("SELECT input FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",
+                               (f['version'],recovery.repair_key(root,1))).fetchall()
+            self.assertEqual(len(retries),1);self.assertEqual(retries[0]['input']['imageBlob'],f['sha'])
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s',(verify,)).fetchone()['receipt'],saved)
+            # A failure after the fixed tracer still requires source review.
+            from rockingest_engine.topo_repair import LINE_TRACING_RECIPE
+            current={**cleaned,'lineTracingRecipe':LINE_TRACING_RECIPE}
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(current),cleanup))
+            unit['input']={**unit['input'],'result':current}
+            with patch('rockingest_engine.climb_recovery.recheck_photo') as recheck:
+                climb_topos.commit(db,unit,verdict);recheck.assert_called_once()
 
     def test_legacy_unresolved_topo_is_reverified_once_without_overwriting_receipts(self):
         from rockingest_engine import topo_cleanup_recovery as recovery
