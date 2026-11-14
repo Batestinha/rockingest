@@ -50,6 +50,15 @@ class ClimbDeliveryTests(unittest.TestCase):
             db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(f['subject'],f['subject']))
         f['fact']=self.add_fact(f,'name' if named else 'subject_kind','Synthetic climb' if named else 'problem')
         if located:self.add_fact(f,'location_description','Synthetic source places this problem in the western coastal sector')
+        rock={**f,'subject':uid(),'subject_kind':'boulder','observation':uid()}
+        with connect() as db:
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)',(rock['subject'],f['source']))
+            db.execute("INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation) VALUES(%s,%s,'boulder','','','[]',%s)",(rock['subject'],f['version'],Jsonb(citation)))
+            db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(rock['subject'],rock['subject']))
+        self.add_fact(rock,'subject_kind','boulder')
+        if located:self.add_fact(rock,'location_description','Synthetic source places this rock in the western coastal sector')
+        self.add_fact(f,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1','relation':'parent','targetSourceSubjectId':rock['subject']})
+        f['rock']=rock['subject']
         return f
 
     def add_fact(self,f,field,value):
@@ -58,8 +67,8 @@ class ClimbDeliveryTests(unittest.TestCase):
         with connect() as db:
             fact_id=uid()
             db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
-                fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,'problem','Synthetic climb',%s,%s,%s,%s,%s,true,'synthetic')''',
-                (fact_id,f['version'],f['page'],f['unit'],f['subject'],field,Jsonb(value),Jsonb(citation),digest(fact_id),f['sha']))
+                fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,'Synthetic climb',%s,%s,%s,%s,%s,true,'synthetic')''',
+                (fact_id,f['version'],f['page'],f['unit'],f['subject'],f.get('subject_kind','problem'),field,Jsonb(value),Jsonb(citation),digest(fact_id),f['sha']))
             observation=f['observation'] if field=='name' else fact_revisions.observation_id(db,f['source'],f['subject'],field+':'+fact_id)
             fact_revisions.materialize(db,db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone(),subject_id=f['subject'],observation=observation)
             fact=db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone()
@@ -71,10 +80,10 @@ class ClimbDeliveryTests(unittest.TestCase):
         with connect() as db:
             rows=assembly.approved_rows(db,f['version'])
             version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
-        owner={'sourceId':f['source'],'records':[],'aliases':[],'heads':[],'imports':[]}
+        owner={'sourceId':f['source'],'records':[],'boundaryRecords':[],'aliases':[],'heads':[],'imports':[]}
         raw=[{'sequence':i+1,'receivedAt':r['created_at'].isoformat(),'fact':{**r['payload'],'approval':{'kind':'fact_decision'}}} for i,r in enumerate(rows)]
         candidates=assembly.compiler('assemble',{'sourceId':f['source'],'rows':raw,'snapshot':owner,
-            'settledSubjectIds':[f['subject']],'pendingMediaSubjects':[],'photos':[]})
+            'settledSubjectIds':sorted({r['payload']['sourceSubjectId'] for r in rows}),'pendingMediaSubjects':[],'photos':[]})
         candidate=next(c for c in candidates if c['subjectId']==f['subject'])
         candidate['evidenceRevisionIds']=sorted(str(r['revision_id']) for r in rows)
         candidate['mediaSha256']=fact_revisions.wire_digest([])
@@ -94,16 +103,16 @@ class ClimbDeliveryTests(unittest.TestCase):
         f=self.fixture();neighbor=self.fixture(f);unrelated=self.fixture()
         with connect() as db:
             rows=assembly.approved_rows(db,f['version'])
-            self.assertEqual({r['payload']['sourceSubjectId'] for r in rows},{f['subject'],neighbor['subject']})
+            self.assertEqual({r['payload']['sourceSubjectId'] for r in rows},{f['subject'],f['rock'],neighbor['subject'],neighbor['rock']})
             self.assertNotIn(unrelated['subject'],{r['payload']['sourceSubjectId'] for r in rows})
             scoped=assembly.approved_rows(db,f['version'],[f['subject']])
-            self.assertEqual(len(scoped),2)
+            self.assertEqual(len(scoped),3)
             self.assertTrue(all(r['payload']['citation']['sourceText']=='' and r['payload']['citation']['locator']=={} for r in scoped))
             name=next(r for r in scoped if r['payload']['field']=='name')
             db.execute("UPDATE deliveries SET state='revoked' WHERE id=%s",(name['request_id'],))
-            self.assertEqual([r['payload']['field'] for r in assembly.approved_rows(db,f['version'],[f['subject']])],['location_description'])
+            self.assertEqual({r['payload']['field'] for r in assembly.approved_rows(db,f['version'],[f['subject']])},{'location_description','subject_relation'})
             db.execute('UPDATE facts SET superseded=true WHERE id=%s',(neighbor['fact']['id'],))
-            self.assertEqual([r['payload']['field'] for r in assembly.approved_rows(db,f['version'],[neighbor['subject']])],['location_description'])
+            self.assertEqual({r['payload']['field'] for r in assembly.approved_rows(db,f['version'],[neighbor['subject']])},{'location_description','subject_relation'})
 
     def test_retained_native_checks_keep_their_original_dependency_policy(self):
         from test_interpretation_v2 import sample
@@ -120,7 +129,7 @@ class ClimbDeliveryTests(unittest.TestCase):
         f,version,owner,row=self.ready()
         self.assertEqual(row['payload']['contract'],'rocksuite.climb-delivery.v1')
         self.assertNotIn('facts',row['payload'])
-        self.assertEqual(len(row['payload']['records']),1)
+        self.assertEqual(len(row['payload']['records']),2)
         self.assertEqual(len(row['payload']['records'][0]['fields']['climb']['omissions']),6)
         malformed={**row['payload'],'idempotencyKey':uid(),'facts':[]}
         with connect() as db:
@@ -220,6 +229,25 @@ class ClimbDeliveryTests(unittest.TestCase):
             # The bytes still need a receiver receipt before a climb can promise them.
             self.assertEqual(assets.photos(db,f['version']),([],[f['subject']]))
             self.assertEqual(assets.attachments(db,f['version'],True),attachments)
+
+    def test_guide_map_preserves_full_page_and_cropped_figure_as_distinct_media(self):
+        f=self.fixture();crop=[.1,.2,.6,.5]
+        full={'imageSha256':'1'*64,'width':100,'height':100}
+        cropped={'imageSha256':'2'*64,'width':60,'height':50}
+        payload={'sourceId':f['source'],'sourceSubjectId':f['subject'],'maps':[
+            {'mapId':uid(),'page':1,'citation':'Synthetic sector map','crop':crop,'full':full,'cropped':cropped}]}
+        with connect() as db:
+            db.execute('''INSERT INTO source_maps(id,version_id,subject_key,revision,content_sha256,payload,images)
+                VALUES(%s,%s,%s,1,%s,%s,%s)''',(uid(),f['version'],f['subject'],digest(payload),Jsonb(payload),
+                Jsonb([{'full':'1'*64,'cropped':'2'*64}])))
+            media=assets.attachments(db,f['version'])
+        self.assertEqual(len(media),2)
+        page,figure=media
+        self.assertEqual(page['source']['role'],'PAGE');self.assertIsNone(page['source']['crop'])
+        self.assertEqual(figure['source']['role'],'FIGURE');self.assertEqual(figure['source']['crop'],crop)
+        self.assertNotEqual(page['assetId'],figure['assetId'])
+        self.assertEqual(page['subjectId'],figure['subjectId'])
+        self.assertEqual(page['source']['mapId'],figure['source']['mapId'])
 
     def test_line_selects_its_photograph_when_a_page_has_two_photographs(self):
         f=self.fixture();output=io.BytesIO()

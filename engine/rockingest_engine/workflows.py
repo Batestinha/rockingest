@@ -247,6 +247,12 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind in ('climb_access_assess', 'climb_access_verify'):
+        from .climb_preparation import perform as assess_access
+        return assess_access(unit)
+    if kind == 'climb_topo_verify':
+        from .climb_topos import perform as verify_topo
+        return verify_topo(unit)
     if kind in ('climb_assess', 'climb_verify_absence', 'climb_photo_check'):
         from .climb_assessment import perform as assess_climb
         return assess_climb(unit)
@@ -559,6 +565,12 @@ def schedule_repair(db, unit, data, issues):
 
 
 def commit_result(db, unit, source, version, result):
+    if unit['kind'] in ('climb_access_assess', 'climb_access_verify'):
+        from .climb_preparation import commit as commit_access
+        return commit_access(db,unit,result)
+    if unit['kind'] == 'climb_topo_verify':
+        from .climb_topos import commit as commit_topo
+        return commit_topo(db,unit,result)
     if unit['kind'] in ('climb_assess', 'climb_verify_absence', 'climb_photo_check'):
         from .climb_assessment import commit as commit_assessment
         return commit_assessment(db, unit, result)

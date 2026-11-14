@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 48
+SCHEMA_VERSION = 49
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -242,7 +242,7 @@ def schedule_next(db, version_id):
     from .interpretation import enabled as v2_enabled
     v2=v2_enabled(db)
     for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document']),
-                         ('extract', ['climb_assess', 'climb_verify_absence', 'climb_photo_check', 'categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
+                         ('extract', ['climb_assess', 'climb_verify_absence', 'climb_photo_check', 'climb_access_assess', 'climb_access_verify', 'climb_topo_verify', 'categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]
         if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id

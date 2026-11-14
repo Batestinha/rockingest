@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {sourceSubjectPlace} from '@batestinha/rockexplorer/source-subject';
 import {isClimb} from '@batestinha/rockexplorer/climbing/roped-model';
 import {RecordFieldsSchema,ClimbingRecordSchema,assertClimbingGraph,type RecordFields,type ClimbingRecord} from '@batestinha/rockexplorer/climbing/model';
-import {isClimbSourceContribution,protectedClimbContext,missingClimbElements,hasClimbLocation,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '@batestinha/rockexplorer/climbing/climb-delivery';
+import {isClimbSourceContribution,protectedClimbContext,missingClimbElements,hasClimbLocation,validateCurrentClimbDelivery,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '@batestinha/rockexplorer/climbing/climb-delivery';
 import {canonicalValue,newHumanRecord,replaceRecordReferences,newSourceRecord,contribute,RecordStateSchema,type RecordState} from '@batestinha/rockexplorer/climbing/record-state';
 import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {sourceAccessContributions} from './source-access.js';
@@ -12,6 +12,9 @@ import {sourceAccessContributions} from './source-access.js';
 import {SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '@batestinha/rockexplorer/climbing/source-claims';
 import {resolveSourceParents} from './source-integrity.js';
 import {sourceClimbName,sourceLocationHint} from './source-location.js';
+import {approachLength,joinApproachCoordinates} from '@batestinha/rockexplorer/climbing/approach-network';
+import {pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
+import {assertImportedBoundaries} from '@batestinha/rockexplorer/climbing/imported-boundaries';
 
 const sha=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
 const identity=(v:string)=>{const h=sha(v);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
@@ -19,9 +22,11 @@ type Snapshot=z.infer<typeof SnapshotSchema>;
 export type AssemblyInput=z.input<typeof AssemblyInputSchema>;
 export type Candidate={subjectId:string;id:string;records:{id:string;fields:RecordFields;aliases:string[];evidenceIds:string[];replaces:{key:string;revision:number}[]}[];
   retireLegacyContext:{id:string;key:string;revision:number}[];
+  access?:ReturnType<typeof accessPreparation>;
   dependencies:string[];missing:ReturnType<typeof missingClimbElements>;errors:string[];dependencySha256:string};
 
 const SnapshotSchema=z.object({sourceId:z.string().uuid(),aliases:z.array(z.tuple([z.string(),z.string()])).max(250000),
+  boundaryRecords:z.array(ClimbingRecordSchema).max(50000),
   records:z.array(z.object({independent:z.boolean()}).passthrough().transform(({independent,...state})=>({...RecordStateSchema.parse(state),independent}))).max(50000),
   heads:z.array(z.object({climb_id:z.string(),revision:z.coerce.number().int().positive(),revision_id:z.string().uuid(),operation:z.enum(['UPSERT','WITHDRAW']),context_ids:z.array(z.string()).max(256)}).strict()).max(50000),
   imports:z.array(z.object({id:z.string(),complete:z.boolean()}).strict()).max(50000),
@@ -31,6 +36,29 @@ const AssemblyInputSchema=z.object({sourceId:z.string().uuid(),rows:z.array(z.ob
   photos:z.array(z.object({subjectId:z.string().uuid(),media:RecordFieldsSchema.shape.media.element,drawing:RecordFieldsSchema.shape.climb.unwrap().shape.drawings.element.nullable()}).strict()).max(100000),
   sourceLabel:z.object({title:z.string(),url:z.string().nullable(),kind:z.string(),edition:z.string().nullable(),guide:z.string().nullable()}).strict().optional(),
 }).strict();
+
+/** Producer-owned measurements and access completeness. No invented connector
+ * turns an incomplete source approach into a complete one. */
+function accessPreparation(records:Candidate['records'],sectorId:string){
+  const byId=new Map(records.map(r=>[r.id,r.fields])),sector=byId.get(sectorId)!;
+  const parkings=records.filter(r=>r.fields.kind==='PARKING'&&r.fields.spatial.point).map(r=>r.id).sort();
+  const approaches=records.filter(r=>r.fields.kind==='APPROACH').sort((a,b)=>a.id.localeCompare(b.id));
+  const distances:Record<string,{metres:number|null;basis:'GEOMETRY'|'SOURCE_STATED'|'UNKNOWN'}>={};
+  let connected=false,reaches=false;
+  for(const {id,fields:r} of approaches){
+    const parts=r.segmentIds.map(s=>byId.get(s)?.line?.coordinates);
+    const line=parts.length&&parts.every(Boolean)?joinApproachCoordinates(parts as [number,number][][]):null;
+    const metres=line?approachLength(line):r.sourceAccess?.metres??null;
+    distances[id]={metres,basis:line?'GEOMETRY':metres?'SOURCE_STATED':'UNKNOWN'};
+    const parking=r.parkingId?byId.get(r.parkingId)?.spatial.point:null;
+    const starts=Boolean(parking&&line&&JSON.stringify(line[0])===JSON.stringify(parking.coordinates));
+    connected||=starts;
+    reaches||=Boolean(starts&&line&&sector.spatial.footprint&&pointReachesSector(sector.spatial.footprint,line.at(-1)!));
+  }
+  const missing=[...(!parkings.length?['parking' as const]:[]),...(!approaches.length?['approach' as const]:[]),
+    ...(!connected?['parking_connection' as const]:[]),...(!reaches?['sector_border' as const]:[])];
+  return {sectorId,distances,complete:!missing.length,parkingIds:parkings,approachIds:approaches.map(r=>r.id),missing};
+}
 
 /** All source interpretation happens here, before the outbox exists. No receiver
  * repair, invented containers, proximity parenting or parent-only candidate. */
@@ -95,13 +123,14 @@ export function assemble(raw:AssemblyInput):Candidate[]{
     const at=(type:string)=>chain.find(id=>kinds.get(id)===type)??null;
     const sector=at('SECTOR'),area=sector?at('AREA'):null,region=area?at('REGION'):null;
     const rock=chain.find(id=>['BOULDER','CLIFF'].includes(kinds.get(id)??''))??null,route=kind==='PITCH'?at('ROUTE'):null;
+    if(!rock)errors.push('physical_rock_unresolved');
     const evidenceSubjects=[...new Set(dependencies.flatMap(id=>(groups.get(id)??[]).map(r=>r.fact.sourceSubjectId)))];
     for(const id of evidenceSubjects){if(!settled.has(id))errors.push('unfinished_subject:'+id);
       if(input.pendingMediaSubjects.includes(id))errors.push('unfinished_media:'+id);}
     const collected=[...new Set([subjectId,...[sector,area,region,rock].filter((id):id is string=>Boolean(id))])];
     const records=collected.map(subject=>{
       const recordKind=kinds.get(subject)!,id=canonical(subject),rows=groups.get(subject)!;
-      const parentSubject=subject===subjectId?sector:recordKind==='SECTOR'?area:recordKind==='AREA'?region:recordKind==='REGION'?null:sector;
+      const parentSubject=subject===subjectId?rock:recordKind==='SECTOR'?area:recordKind==='AREA'?region:recordKind==='REGION'?null:sector;
       const claim=sourceRecordContribution({key:'rocksuite:'+input.sourceId+':'+id,sourceId:input.sourceId,subjectId:subject,
         kind:recordKind,parentId:parentSubject?canonical(parentSubject):null,rows,established:true});
       const fields=claim.fields;
@@ -109,6 +138,11 @@ export function assemble(raw:AssemblyInput):Candidate[]{
       fields.sources=sourceSubjects.map(subjectId=>({sourceId:input.sourceId,subjectId,...input.sourceLabel}));
       fields.media=[...new Map(input.photos.filter(p=>sourceSubjects.includes(p.subjectId)).map(p=>[p.media.id,p.media])).values()];
       if(['SECTOR','AREA','REGION','BOULDER','CLIFF'].includes(recordKind))fields.grouping={membership:'EXPLICIT',nameComponents:[]};
+      if(['BOULDER','CLIFF'].includes(recordKind)){
+        const hint=sourceLocationHint([subject,...chain.slice(chain.indexOf(subject)+1)].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));
+        fields.rock={schemaVersion:1,...(hint?{locationHint:hint}:{})};
+        if(hint)claim.claimIds=[...new Set([...claim.claimIds,...hint.evidenceIds])];
+      }
       return {id,fields,aliases:sourceSubjects.flatMap(id=>['climbing_ingest:'+input.sourceId+':'+id,input.sourceId+':'+id]),evidenceIds:claim.claimIds,replaces:replacements(id)};
     });
     const climb=records[0]!,rockRecord=rock?records.find(r=>r.id===canonical(rock)):undefined;
@@ -119,7 +153,7 @@ export function assemble(raw:AssemblyInput):Candidate[]{
     const ownSubjects=new Set(own.map(r=>r.fact.sourceSubjectId)),rockSubjects=new Set((rock?groups.get(rock):[])?.map(r=>r.fact.sourceSubjectId));
     const photos=input.photos.filter(p=>ownSubjects.has(p.subjectId)||rockSubjects.has(p.subjectId)&&p.media.kind==='PHOTO').map(p=>ownSubjects.has(p.subjectId)?p:{...p,drawing:null});
     climb.fields.media=[...new Map(photos.map(p=>[p.media.id,p.media])).values()];
-    climb.fields.climb={schemaVersion:1,sectorId:sector?canonical(sector):null,areaId:area?canonical(area):null,regionId:region?canonical(region):null,
+    climb.fields.climb={schemaVersion:1,ownership:'ROCK',sectorId:sector?canonical(sector):null,areaId:area?canonical(area):null,regionId:region?canonical(region):null,
       rockId:rock?canonical(rock):null,routeId:route?canonical(route):null,omissions:[],drawings:photos.flatMap(p=>p.drawing?[p.drawing]:[])};
     const locationHint=sourceLocationHint([subjectId,...chain].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));
     if(locationHint){climb.fields.climb.locationHint=locationHint;climb.evidenceIds=[...new Set([...climb.evidenceIds,...locationHint.evidenceIds])];}
@@ -145,8 +179,18 @@ export function assemble(raw:AssemblyInput):Candidate[]{
     if(sector){
       const access=sourceAccessContributions({key:'climbing_ingest:'+input.sourceId+':'+sector,sourceId:input.sourceId,subjectId:sector,
         sectorId:canonical(sector),parentId:area?canonical(area):null,visibility:'PUBLIC',rows:groups.get(sector)!,
-        identity:key=>aliases.get(key)??identity(key)});
-      for(const a of access)records.push({id:a.id,fields:a.contribution.fields,aliases:a.aliases,evidenceIds:a.contribution.claimIds,replaces:replacements(a.id)});
+        identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key)});
+      for(const a of access){
+        const fields=a.contribution.fields,prior=accepted.get(a.id)?.record;
+        if(fields.kind==='PARKING'&&prior?.kind==='PARKING'&&prior.stage!=='ARCHIVED'){
+          // One identified source parking can serve several already imported
+          // sectors. Do not create another copy with each neighbouring climb.
+          fields.sectorIds=[...new Set([...fields.sectorIds,...prior.sectorIds.filter(id=>{
+            const sector=accepted.get(id)?.record;return sector?.kind==='SECTOR'&&sector.stage!=='ARCHIVED';})])].sort();
+          if(prior.parentId!==fields.parentId)fields.parentId=region?canonical(region):fields.parentId;
+        }
+        records.push({id:a.id,fields,aliases:a.aliases,evidenceIds:a.contribution.claimIds,replaces:replacements(a.id)});
+      }
     }
     // Human edits are authoritative. Hold an incompatible source arrangement here,
     // before the queue, so the receiver is never used to discover or repair it.
@@ -157,8 +201,9 @@ export function assemble(raw:AssemblyInput):Candidate[]{
     const record=ClimbingRecordSchema.parse({...climb.fields,id:climb.id,revision:1});
     if(!hasClimbLocation(record))errors.push('climb_location_not_established');
     const missing=missingClimbElements(record);
-    const dependencySha256=sha({records,dependencies:evidenceSubjects.map(id=>({id,ready:settled.has(id),revisions:input.rows.filter(r=>r.fact.sourceSubjectId===id).map(r=>r.fact.revisionId)})),photos,retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
-    out.push({subjectId,id:climb.id,records,dependencies:evidenceSubjects,missing,errors:[...new Set(errors)],dependencySha256,
+    const access=sector?accessPreparation(records,canonical(sector)):undefined;
+    const dependencySha256=sha({records,access,dependencies:evidenceSubjects.map(id=>({id,ready:settled.has(id),revisions:input.rows.filter(r=>r.fact.sourceSubjectId===id).map(r=>r.fact.revisionId)})),photos,retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
+    out.push({subjectId,id:climb.id,records,...(access?{access}:{}),dependencies:evidenceSubjects,missing,errors:[...new Set(errors)],dependencySha256,
       retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
     }catch(error){out.push({subjectId,id:canonical(subjectId),records:[],dependencies:[subjectId],missing:[],retireLegacyContext:[],
       errors:['assembly_failed:'+(error instanceof Error?error.message:'invalid evidence').slice(0,200)],dependencySha256:sha(groups.get(subjectId))});}
@@ -167,7 +212,7 @@ export function assemble(raw:AssemblyInput):Candidate[]{
 }
 
 /** The same shared validator is run before sealing, enqueueing and every send. */
-export function validate(raw:unknown){return RockSuiteClimbDeliverySchema.parse(raw);}
+export function validate(raw:unknown){return validateCurrentClimbDelivery(raw);}
 export function validateReceipt(raw:unknown){return RockSuiteClimbReceiptSchema.parse(raw);}
 
 /** A source withdrawal reuses the accepted revision and permanent alias map. */
@@ -187,6 +232,7 @@ export function withdrawalBase(input:{payload:unknown;snapshot:Snapshot}){
 }
 
 export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
+  input={...input,snapshot:SnapshotSchema.parse(input.snapshot)};
   const payload=validate(input.payload),states=new Map(input.snapshot.records.map(s=>[s.record.id,s] as [string,RecordState]));
   for(const record of payload.records){
     if(payload.operation==='WITHDRAW'&&record.id!==payload.climbId)continue;
@@ -215,5 +261,9 @@ export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
     if(!old.withdrawn)states.set(r.id,contribute(before,{...old,revision:old.revision+1,withdrawn:true}));
   }
   assertClimbingGraph([...states.values()].map(s=>s.record));
+  if(payload.operation==='UPSERT')assertImportedBoundaries([...new Map([
+    ...(input.snapshot.boundaryRecords??[]).map(r=>[r.id,r] as const),
+    ...[...states.values()].map(s=>[s.record.id,s.record] as const),
+  ]).values()],new Set(payload.records.map(r=>r.id)));
   return payload;
 }

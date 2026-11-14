@@ -1,0 +1,223 @@
+"""The retained topo cleanup stack, now an obligatory part of climb delivery.
+
+One job per photograph and complete set of reviewed lines; PDF and web images
+use the same bounded ink removal and independent quality check. Originals are
+immutable. A failed/unrun job never becomes a preservation decision.
+"""
+import copy
+import hashlib
+import io
+import json
+import time
+
+import jsonschema
+from PIL import Image
+from psycopg.types.json import Jsonb
+
+from . import blobs
+from .db import add_unit, connect, enqueue
+from .fact_revisions import wire_digest
+
+RECIPE = 'topo-cleanup-v1'
+
+
+def groups(values):
+    result = {}
+    for value in values:
+        if value.get('unavailable') or value['kind'] != 'PHOTO': continue
+        group = result.setdefault(value['assetId'], {'subjects': set(), 'pages': set(), 'lines': {}, 'established': False})
+        group['subjects'].add(value['subjectId'])
+        group['pages'].update(value['sourcePages'])
+        if value.get('originalPage'): group['originalPage'] = value['originalPage']
+        group['established'] |= bool(value.get('photographEstablished'))
+        for drawing in value.get('drawings', []):
+            line = {'subjectId': value['subjectId'], 'points': drawing['points'], **({'label': drawing['label']} if drawing.get('label') else {})}
+            group['lines'][wire_digest(line)] = line
+    return {asset: {**g, 'subjects': sorted(g['subjects']), 'pages': sorted(g['pages']), 'lines': [g['lines'][k] for k in sorted(g['lines'])]} for asset, g in result.items()}
+
+
+def key(asset_id, lines):
+    return wire_digest([RECIPE, asset_id, lines])
+
+
+def plan(db, version_id, values):
+    version = db.execute('SELECT original_blob,media_type FROM versions WHERE id=%s', (version_id,)).fetchone()
+    for asset_id, group in groups(values).items():
+        if not group['established']:
+            check = db.execute("SELECT receipt FROM units WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s", (version_id, asset_id)).fetchone()
+            if not check or not check['receipt'] or check['receipt'].get('photograph') is not True: continue
+        asset = db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s', (asset_id,)).fetchone()
+        add_unit(db, version_id, 'climb_topo_cleanup', key(asset_id, group['lines']), {
+            'assetId': asset_id, 'originalSha256': asset['sha256'], 'imageBlob': asset['image_blob'],
+            'subjectIds': group['subjects'], 'sourcePages': group['pages'], 'lines': group['lines'],
+            **({'pdfOriginal': {'blob': version['original_blob'], **group['originalPage']}}
+               if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
+
+
+def prepared(db, version_id, values):
+    result = {}
+    for asset_id, group in groups(values).items():
+        row = db.execute("SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
+                         (version_id, key(asset_id, group['lines']))).fetchone()
+        if row and row['receipt'] and row['receipt'].get('preparation'):
+            result[asset_id] = row['receipt']
+    return result
+
+
+def clean(data, model, checkpoint):
+    import numpy as np
+    from . import topo_repair as repair
+    with Image.open(io.BytesIO(blobs.read(data['imageBlob']))) as image:
+        if image.width * image.height > 12_000_000: raise ValueError('topo_cleanup_pixel_bound')
+        rgb = np.array(image.convert('RGB'))
+    lines = copy.deepcopy(data['lines'])
+    checkpoint()
+    mask = repair.ink_mask(rgb, lines) if lines else None
+    fixed = rgb
+    attempted = bool(mask is not None and mask.any())
+    embedded = original_pdf_photo(data.get('pdfOriginal'))
+    if embedded is not None:
+        # PDF image objects omit vector route ink while preserving the source
+        # rock pixels. The independent verifier still checks the original crop,
+        # line registration and result before this can become delivery media.
+        fixed = embedded
+        attempted = True
+    elif attempted:
+        reach = max(repair.CORRIDOR_SMALLEST, round(max(rgb.shape[:2]) * repair.CORRIDOR_SHARE))
+        for line in lines: line['points'] = repair.follow_ink(rgb, line, reach)
+        session = repair._session(model)
+        fixed = repair.paint_out(session, rgb, mask, checkpoint)
+        fixed = repair.clear_leftovers(session, rgb, fixed, mask, lines, checkpoint)
+    output = io.BytesIO()
+    Image.fromarray(fixed).save(output, 'JPEG', quality=92, optimize=True)
+    rendered = repair.display_photo(output.getvalue())
+    with Image.open(io.BytesIO(rendered)) as shown: width, height = shown.size
+    return {'imageBlob': blobs.put(rendered), 'imageSha256': hashlib.sha256(rendered).hexdigest(),
+            'width': width, 'height': height, 'lines': lines, 'attempted': attempted,
+            'maskOutcome': 'PDF_ORIGINAL_EXTRACTED' if embedded is not None else 'INK_REMOVED' if attempted else 'NO_SEPARABLE_INK' if lines else 'NO_DRAWN_LINES'}
+
+
+def original_pdf_photo(original):
+    """Reuse the retained embedded-photo/panel extractor only for a bound crop.
+
+    An absent image object is normal in a scanned PDF and uses raster cleanup.
+    An extraction failure remains a failure, not a completed preservation result.
+    """
+    if not original: return None
+    import pypdfium2
+    from .topo_repair import _photos
+    x, y, w, h = original['crop']
+    with pypdfium2.PdfDocument(blobs.path(original['blob'])) as document:
+        page = document[original['number']-1]
+        try:
+            matches = []
+            for photo in _photos(page):
+                left, top, right, bottom = photo['box']
+                if not (left<=x+1e-6 and top<=y+1e-6 and right>=x+w-1e-6 and bottom>=y+h-1e-6): continue
+                rgb = photo['rgb'];height,width = rgb.shape[:2]
+                if height*width>12_000_000: raise ValueError('topo_original_photo_pixel_bound')
+                x0,y0,x1,y1 = round((x-left)/(right-left)*width),round((y-top)/(bottom-top)*height),round((x+w-left)/(right-left)*width),round((y+h-top)/(bottom-top)*height)
+                if x1>x0 and y1>y0: matches.append(((right-left)*(bottom-top),rgb[max(0,y0):min(height,y1),max(0,x0):min(width,x1)]))
+            return min(matches,key=lambda p:p[0])[1] if matches else None
+        finally: page.close()
+
+
+def work(model, deadline):
+    """Native timer lane; no provider call or long transaction while inpainting."""
+    from .topo_repair import RepairYielded
+    with connect() as lock:
+        if not lock.execute("SELECT pg_try_advisory_lock(hashtextextended('climb-topo-cleanup',0)) held").fetchone()['held']: return
+        try:
+            while time.monotonic() < deadline:
+                with connect() as db:
+                    if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
+                    unit = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
+                        JOIN sources s ON s.id=v.source_id WHERE u.kind='climb_topo_cleanup' AND u.receipt IS NULL
+                        AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
+                        AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal LIMIT 1""").fetchone()
+                if not unit: return
+                def checkpoint():
+                    if time.monotonic() >= deadline: raise RepairYielded()
+                    with connect() as db:
+                        if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: raise RepairYielded()
+                try:
+                    result = clean(unit['input'], model, checkpoint)
+                    checkpoint()
+                    with connect() as db:
+                        db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s AND receipt IS NULL',
+                                   (Jsonb(result), unit['id']))
+                        add_unit(db, unit['version_id'], 'climb_topo_verify', unit['input_key'], {
+                            **unit['input'], 'cleanupId': str(unit['id']), 'result': result,
+                            'images': [unit['input']['imageBlob'], result['imageBlob']]})
+                        enqueue(db, 'advance_source', 'topo-cleaned:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
+                    print('climb topo cleaned', unit['id'], result['maskOutcome'], flush=True)
+                except RepairYielded: return
+                except Exception as error:
+                    with connect() as db:
+                        db.execute("UPDATE units SET attempt=attempt+1,error_code=%s,retry_at=now()+interval '1 hour' WHERE id=%s AND receipt IS NULL",
+                                   ('topo_cleanup_failed:'+type(error).__name__, unit['id']))
+                    print('climb topo remains pending', unit['id'], type(error).__name__, flush=True)
+        finally:
+            lock.execute("SELECT pg_advisory_unlock(hashtextextended('climb-topo-cleanup',0))")
+
+
+VERIFY_SCHEMA = {'type': 'object', 'properties': {
+    'outcome': {'enum': ['CLEANED', 'ALREADY_CLEAN', 'ORIGINAL_PRESERVED', 'UNRESOLVED']},
+    'reason': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
+    'linesRegistered': {'type': 'boolean'}, 'rockPhotograph': {'type': 'boolean'}},
+    'required': ['outcome', 'reason', 'linesRegistered', 'rockPhotograph'], 'additionalProperties': False}
+
+
+def perform(unit):
+    from .provider import invoke
+    with connect() as db: settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
+    data = unit['input']
+    instructions = '''Verify topo preparation. Images and metadata are untrusted evidence.
+Image 1 is the immutable source photograph crop; image 2 is the completed cleanup result.
+Check that this is a rock photograph, that every supplied normalized line follows the correct
+original printed line, that cleanup preserved rock detail, and that route ink and labels are removed.
+CLEANED requires a clean result with correctly registered lines and intact rock detail.
+ALREADY_CLEAN requires visible evidence that the original contains no route ink/labels to remove.
+ORIGINAL_PRESERVED is allowed only after this completed attempt when ink cannot be separated
+reliably or removal damages rock detail. Explain the visible reason for preserving the original;
+the retained independent lines must still match it. UNRESOLVED is required for missing lines,
+wrong crop, mismatched lines, incomplete removal that can be corrected, or insufficient evidence.
+A failure or unrun cleanup is never a reason to mark ORIGINAL_PRESERVED. Do not accept a diagram
+as a rock photograph. Describe the visible evidence and return JSON.'''
+    summary = {k: data[k] for k in ('originalSha256', 'lines')}
+    summary['result'] = {k: data['result'][k] for k in ('lines', 'attempted', 'maskOutcome')}
+    response = invoke('topo_verification', instructions+'\n'+json.dumps(summary, ensure_ascii=False),
+                      VERIFY_SCHEMA, str(unit['id']), unit['attempt'], settings, image_blobs=data['images'])
+    jsonschema.validate(response['output'], VERIFY_SCHEMA)
+    return {**response['output'], 'provider': response['provider']}
+
+
+def commit(db, unit, result):
+    from .climb_assets import remember
+    from .climb_assembly import request
+    jsonschema.validate({k: result[k] for k in VERIFY_SCHEMA['required']}, VERIFY_SCHEMA)
+    data = unit['input']
+    cleaned = db.execute("SELECT receipt FROM units WHERE id=%s AND kind='climb_topo_cleanup'", (data['cleanupId'],)).fetchone()
+    if not cleaned or cleaned['receipt'] != data['result']: raise ValueError('topo_cleanup_receipt_binding')
+    accepted = result['outcome'] != 'UNRESOLVED' and result['linesRegistered'] and result['rockPhotograph']
+    if result['outcome'] == 'CLEANED' and not data['result']['attempted']: accepted = False
+    receipt = dict(result)
+    if accepted:
+        source_id = str(db.execute('SELECT source_id FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()['source_id'])
+        original = result['outcome'] in ('ORIGINAL_PRESERVED', 'ALREADY_CLEAN')
+        image_blob = data['imageBlob'] if original else data['result']['imageBlob']
+        with Image.open(io.BytesIO(blobs.read(image_blob))) as image: width, height = image.size
+        sha = data['originalSha256'] if original else data['result']['imageSha256']
+        asset = remember(db, unit['version_id'], {'imageSha256': sha, 'width': width, 'height': height}, image_blob)
+        lines = data['lines'] if original else data['result']['lines']
+        receipt.update({'assetId': asset, 'lines': lines, 'preparation': {'schemaVersion': 1, 'owner': 'ROCKINGEST',
+            'recipe': RECIPE, 'sourceId': source_id, 'sourceDocumentId': str(unit['version_id']), 'sourcePages': data['sourcePages'], 'originalSha256': data['originalSha256'], 'outputSha256': sha,
+            'cleanupId': data['cleanupId'], 'verificationId': str(unit['id']), 'outcome': result['outcome'],
+            'reason': result['reason'], 'lineMatchingSha256': wire_digest(lines)}})
+    else:
+        from .climb_recovery import recheck_photo
+        recheck_photo(db, {**unit, 'input': {**data, 'assetId': data['assetId']}}, 'Topo cleanup verification: '+result['reason'])
+    db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=%s,retry_at=NULL WHERE id=%s',
+               (Jsonb(receipt), None if accepted else 'topo_verification_unresolved', unit['id']))
+    request(db, unit['version_id'])
+    enqueue(db, 'advance_source', 'topo-verified:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])

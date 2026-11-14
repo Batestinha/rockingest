@@ -742,6 +742,13 @@ class _Progress:
 
 def work():
     """Repair one page at a time while the machine stays quiet, up to a time limit. A timer starts this again."""
+    from .climb_topos import work as prepare_climb_topos
+    import time
+    return prepare_climb_topos(os.environ['TOPO_REPAIR_MODEL'],time.monotonic()+WORK_SECONDS)
+
+
+def legacy_work():
+    """Retained legacy operator implementation; never the live delivery worker."""
     import tempfile
     import time
     from .db import add_unit

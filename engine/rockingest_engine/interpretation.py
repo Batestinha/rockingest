@@ -39,19 +39,28 @@ and not a sector, even when other lettered rocks are nearby. A name written on a
 a place of kind place, even when it contains the word boulder or the page takes its heading from it. A heading joining several names
 covers those sectors, and is not a sector of its own.
 Understand the complete source context and physical hierarchy. A boulder is a physical rock; a numbered
-boulder problem belongs to that rock. Routes belong to the supported sector, pitches to their route.
+boulder problem belongs to that rock. A route belongs to its physical cliff, pitches retain their route association.
+A boulder or cliff is defined by a precise or vague source-supported location; a name is not required.
+Every climb has a physical rock owner. Resolve that owner from source photos, maps, entries and context;
+do not invent one artificial rock per climb or replace a missing rock with direct sector ownership.
 Rockexplorer containers have exactly these levels: region > area > sector. A region has no parent;
 an area's parent can only be a region, and a sector's parent can only be an area. Never nest containers
 of the same kind or skip a level. Leave an unstated parent absent; do not invent source evidence.
 Roped climbing has its own levels below a sector: sector > cliff > route > pitch. A cliff is a physical
 wall, face, buttress, slab, pillar or sea stack that holds roped routes ("parede", "pared", "falésia",
 "esporão", "agulha", "leixão"). Its parent is the sector it stands in. When the source gives a wall a part of
-the guide of its own (its own heading with its access or rock) and no sector holds it, it is that sector.
+the guide of its own (its own heading with its access or rock), it remains a physical cliff even when its sector is unnamed.
 A wall, stack or rock that holds routes is never an area, a place or a boulder; a boulder holds boulder problems.
-A route belongs to its cliff, or to its sector when no cliff is named. Where a page lists routes of several
+A route belongs to its cliff, including a source-supported unnamed cliff. Where a page lists routes of several
 sectors or walls (a list of one discipline's routes, a table with a Sector, Sub-sector or Wall column, a topo of
-one wall), each route belongs to the sector or cliff its own row, column, heading, caption or topo names;
-leave it without a parent only when the source names none.
+one wall), each route belongs to the cliff its own row, column, heading, caption or topo establishes;
+An unnamed cliff is valid; missing a printed name does not remove physical ownership.
+If the source cannot establish the physical rock, retain that uncertainty for source review; the climb cannot yet be delivered.
+Guidebook sectors, areas and regions retain the source's grouping, independently of RockDev's clustering distances.
+Retain explicit guidebook boundaries only when continuous, properly nested with smaller child containers,
+and nonoverlapping except for ancestor-descendant nesting. Flag contradictions for correction from originals;
+do not invent, enlarge, round or clip source geometry to hide them. Retain all applicable original guide maps.
+Process parking and every supported approach; distinguish distance, steepness and exposure, with uncertainty.
 State each discipline the source gives a climb as its own discipline claim: a Type of Multipitch is multipitch;
 a style of Sport or bolted is sport; Traditional, Trad or Adventure is trad; a climb the source calls both is
 mixed. A multipitch route keeps the sport or trad discipline its style states, beside multipitch.

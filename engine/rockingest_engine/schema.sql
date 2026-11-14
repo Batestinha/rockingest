@@ -813,6 +813,8 @@ BEGIN
     ELSE NEW.review_ready_at:=coalesce(NEW.review_ready_at,NEW.complete_at); END IF;
     RETURN NEW;
 END $$;
+
+
 DROP TRIGGER IF EXISTS versions_review_readiness ON versions;
 CREATE TRIGGER versions_review_readiness BEFORE INSERT OR UPDATE ON versions
     FOR EACH ROW EXECUTE FUNCTION retain_review_readiness();
@@ -1021,3 +1023,13 @@ DO $$ BEGIN
   ALTER TABLE entities ADD CONSTRAINT entities_current_kind CHECK(kind<>'low_cliff');
  END IF;
 END $$;
+
+-- Source-specific rebuilds stop new publication while the operator withdraws
+-- old materialisations and queues reviewed source rechecks. Ingestion continues.
+CREATE TABLE IF NOT EXISTS climb_source_rebuilds(
+ id uuid PRIMARY KEY,source_id uuid NOT NULL REFERENCES sources(id),actor_id uuid NOT NULL,
+ reason text NOT NULL CHECK(length(reason) BETWEEN 1 AND 2000),
+ opened_at timestamptz NOT NULL DEFAULT now(),released_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS climb_source_rebuild_active ON climb_source_rebuilds(source_id) WHERE released_at IS NULL;
+INSERT INTO engine_schema(version) VALUES(49) ON CONFLICT DO NOTHING;

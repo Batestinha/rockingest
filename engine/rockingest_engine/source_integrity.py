@@ -667,16 +667,22 @@ def plan_table_map_twins(db, version):
     numbered table, and the climb the facing map or topo page placed on one of that sector's boulders, with the same
     printed label. A label must be unique on each side within the sector (pages that print 1-9 twice match nothing),
     the copies must come from different pages, and nothing a person decided is touched. Read-only."""
-    climbs = db.execute("""SELECT e.key,e.kind,e.name,e.parent_key,e.source_label,parent.kind AS parent_kind,parent.parent_key AS grandparent_key,
-            b.source_subject_id AS subject_id,
-            ARRAY(SELECT DISTINCT f.page_id::text FROM facts f WHERE f.subject_key=e.key AND f.page_id IS NOT NULL AND NOT f.superseded AND NOT f.removed) AS pages,
-            EXISTS(SELECT 1 FROM facts h JOIN decisions d ON d.fact_id=h.id WHERE h.subject_key=e.key AND coalesce(d.note,'') NOT LIKE 'Automatic:%%') AS decided
+    climbs = db.execute("""WITH source_facts AS MATERIALIZED (
+            SELECT f.id,f.subject_key,f.page_id,f.superseded,f.removed FROM facts f WHERE f.version_id=%s
+        ), observations AS MATERIALIZED (
+            SELECT f.subject_key,
+                array_agg(DISTINCT f.page_id::text) FILTER(WHERE f.page_id IS NOT NULL AND NOT f.superseded AND NOT f.removed) pages,
+                bool_or(NOT f.superseded AND NOT f.removed) active,
+                bool_or(d.fact_id IS NOT NULL AND coalesce(d.note,'') NOT LIKE 'Automatic:%%') decided
+            FROM source_facts f LEFT JOIN decisions d ON d.fact_id=f.id GROUP BY f.subject_key
+        ) SELECT e.key,e.kind,e.name,e.parent_key,e.source_label,parent.kind AS parent_kind,parent.parent_key AS grandparent_key,
+            b.source_subject_id AS subject_id,coalesce(o.pages,ARRAY[]::text[]) pages,o.decided
         FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key JOIN entities parent ON parent.key=e.parent_key
+        JOIN observations o ON o.subject_key=e.key AND o.active
         WHERE e.version_id=%s AND e.kind IN ('problem','route') AND trim(coalesce(e.source_label,''))<>''
           AND (parent.kind='sector' OR parent.kind IN ('boulder') AND EXISTS(
                 SELECT 1 FROM entities s WHERE s.key=parent.parent_key AND s.kind='sector'))
-          AND EXISTS(SELECT 1 FROM facts x WHERE x.subject_key=e.key AND NOT x.superseded AND NOT x.removed)
-        ORDER BY e.key""", (version['id'],)).fetchall()
+        ORDER BY e.key""", (version['id'],version['id'])).fetchall()
     with_children = {row['parent_key'] for row in db.execute("""SELECT DISTINCT parent_key FROM entities
         WHERE version_id=%s AND parent_key=ANY(%s)""", (version['id'], [c['key'] for c in climbs])).fetchall()}
     pairs = table_twin_pairs(climbs, with_children)

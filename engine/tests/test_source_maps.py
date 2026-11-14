@@ -32,10 +32,10 @@ class SourceMaps(unittest.TestCase):
         only_boulders = select([m for m in markers if m['kind'] == 'boulder'], {'A': 'area'})
         self.assertEqual([m['page'] for m in only_boulders['A']], [8])
 
-    def test_at_most_three_maps_and_crops_stay_on_the_page(self):
+    def test_all_applicable_maps_survive_and_crops_stay_on_the_page(self):
         markers = [marker(f'p{n}', n, f'b{i}', 'boulder', 'S', .05 + .1 * i, .9) for n in range(1, 6) for i in range(n + 1)]
         chosen = select(markers, {'S': 'sector'})
-        self.assertEqual([m['page'] for m in chosen['S']], [5, 4, 3])
+        self.assertEqual([m['page'] for m in chosen['S']], [5, 4, 3, 2, 1])
         x, y, w, h = chosen['S'][0]['crop']
         self.assertTrue(0 <= x and 0 <= y and x + w <= 1 and y + h <= 1.0001)
         self.assertIsNone(crop_of([None]))
@@ -78,7 +78,7 @@ class PageGroupPublicationTests(unittest.TestCase):
         self.assertEqual(result['ready']['maps'], [figure])
 
     def test_a_partial_replacement_does_not_evict_unread_maps_at_the_contract_limit(self):
-        current = {'sector': self.row([10], [20], [30])}
+        current = {'sector': self.row(*[[100+i] for i in range(source_maps.MAPS_PER_PLACE)])}
         result = source_maps.reconcile('version', {'complete': False, 'completePages': [2, 3],
             'places': {'sector': [{'page': 2, 'spread': {'pages': [2, 3]}}]}}, current)
         self.assertTrue(result['sector']['preserve'])

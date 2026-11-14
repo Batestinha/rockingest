@@ -44,6 +44,22 @@ def recheck_whereabouts(db,version_id,candidate):
             stable_id('climb-whereabouts-recovery',candidate['dependencySha256']))
 
 
+def recheck_rock(db,version_id,candidate):
+    rows=db.execute('''SELECT p.interpretation_id,array_agg(DISTINCT p.target) targets
+        FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
+        JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+        WHERE f.version_id=%s AND NOT f.superseded AND b.source_subject_id=ANY(%s::uuid[])
+        GROUP BY p.interpretation_id''',(version_id,candidate['dependencies'])).fetchall()
+    for row in rows:
+        recheck(db,row['interpretation_id'],row['targets'],
+            'RockSuite ownership is climb -> boulder or cliff -> sector -> area -> region. '
+            'Identify this climb\'s physical rock from the original photograph, map, heading or description. '
+            'The rock may be unnamed and only vaguely located. Reuse the same source rock for its neighbouring climbs. '
+            'Do not invent a name, coordinates, rock boundary or one artificial rock per climb. '
+            'A source-supported rock identity and whereabouts must be established before delivery.',
+            stable_id('climb-rock-recovery',candidate['dependencySha256']))
+
+
 def recheck_photo(db,unit,reason):
     targets=db.execute('''SELECT p.interpretation_id,array_agg(DISTINCT p.target) targets
         FROM climb_photo_associations a JOIN source_fact_revisions r ON r.id=a.revision_id
