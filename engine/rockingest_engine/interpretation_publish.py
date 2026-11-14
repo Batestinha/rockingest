@@ -75,7 +75,7 @@ def projected_identities(row,graph,packet):
         if item['parentId'] and parent is None:
             resolving.remove(ref);return None
         token=semantics.identity(item['label'] or item['name'])
-        if not token and k.anonymous_identity_features(item,graph,packet):
+        if not token and (k.anonymous_identity_features(item,graph,packet) or k.anonymous_identity_claims(item,graph,packet)):
             token='anonymous:'+str(row['id'])+':'+ref
         if item['label'] and item['kind'] in ('problem','route','pitch'):
             token+=':'+semantics.identity(item['name'])
@@ -296,13 +296,16 @@ def verification_closure(graph,packet,accepted):
 
     Reciprocal feature links and anonymous subject/region links are valid.
     Start with individually accepted records and propagate every rejection to
-    its dependants. Anonymous subjects require at least one verified region;
+    its dependants. Anonymous subjects require a verified region or independently
+    verified defining whereabouts claim and its source coverage;
     all other required dependencies must be verified. Each edge is visited
     once, including in a densely connected component.
     """
     index=k.index_graph(graph)
     nodes={prefix+':'+identifier for prefix,collection in
         (('entity','entities'),('feature','features')) for identifier in index[collection]}
+    whereabouts = {c['id']: c for e in graph['entities'] for c in k.anonymous_identity_claims(e,graph,packet)}
+    nodes.update('claim:'+ref for ref in whereabouts)
     ready=set();required_by=defaultdict(set);alternatives_for=defaultdict(set);remaining={}
     referenced=set()
     for target in nodes:
@@ -312,10 +315,18 @@ def verification_closure(graph,packet,accepted):
             if item['parentId']:required.add('entity:'+item['parentId'])
             if not (item['name'].strip() or item['label'].strip()):
                 alternatives={'feature:'+f['id'] for f in k.anonymous_identity_features(item,graph,packet)}
+                alternatives.update('claim:'+c['id'] for c in k.anonymous_identity_claims(item,graph,packet))
                 remaining[target]=len(alternatives)
                 if not alternatives:valid=False
                 for alternative in alternatives:alternatives_for[alternative].add(target)
                 referenced.update(alternatives)
+        elif kind=='claim':
+            item=whereabouts[ref]
+            required.add('entity:'+item['subjectId'])
+            if item['targetId']:required.add('entity:'+item['targetId'])
+            if item['featureId']:required.add('feature:'+item['featureId'])
+            if not all(accepted('coverage:'+anchor) for anchor in set(item['evidence'])&set(packet['targets'])):
+                valid=False
         else:
             item=index['features'][ref]
             if item['kind'] in ('symbol','legend') and not accepted('coverage:'+item['anchorId']):valid=False
@@ -341,6 +352,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     version_id=row['version_id'];index=k.index_graph(graph)
     from .field_reconciliation import is_packet
     field_scope=packet['reconciliation']['field'] if is_packet(packet) else None
+    context_claims={c['id'] for c in packet.get('reconciliation',{}).get('identityClaims',[])}
     # A budget-settled root publishes unaccepted records as uncertain, with the
     # open review finding as the note; only structural defects still block.
     from .interpretation_budget import settled_notes
@@ -401,7 +413,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             return bool(item and feature_accepted(ref) and not evidence_annotation(item,graph)
                 and feature_subjects(item))
         item=index['claims'].get(ref) if kind=='claim' else None
-        return bool(item and accepted(target) and entity_accepted(item['subjectId'])
+        return bool(item and ref not in context_claims and accepted(target) and entity_accepted(item['subjectId'])
             and k.supports_definition(index['entities'][item['subjectId']],set(item['evidence'])&set(packet['targets']),packet)
             and (not item['targetId'] or entity_accepted(item['targetId']))
             and (not item['featureId'] or feature_accepted(item['featureId'])))

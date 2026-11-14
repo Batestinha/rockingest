@@ -117,7 +117,12 @@ A complete climb has all of the following:
 The ownership relationship is `climb -> boulder or cliff -> sector -> area -> region`.
 A boulder or cliff is defined by its precise or vague, source-supported location;
 it may be unnamed. Every imported climb has that physical owner. A missing rock
-identity must be resolved against the source, not replaced by direct sector
+name does not require inventing one or drawing a region on a context-only image.
+A defining text entry with source-supported whereabouts may establish an unnamed
+rock or climb. Its identity, whereabouts claim, cited target coverage and physical
+dependencies must all pass independent native checks before publication. Missing
+photos or drawn lines still require their normal processing and absence assessment.
+A missing rock identity must be resolved against the source, not replaced by direct sector
 parentage. A pitch also retains its owning-route association and sequence.
 Existing boulder, cliff, route and pitch identities and history survive migration.
 Rockingest's source-interpretation validator enforces these direct parent kinds
