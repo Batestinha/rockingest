@@ -7,6 +7,7 @@ import {emptySourceFields,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
 import {snapLineToSegments,type SnapCandidate} from './approach-snap.js';
 import type {ApproachSection} from '@batestinha/rockexplorer/climbing/approach-network';
+import {approachSectorArrival,clipLineAtArrival,type SectorPolygon} from '@batestinha/rockexplorer/map/approach-clip';
 type ImportApproachRouter={route(line:ApproachCoordinate[],radius:number,ends:{start:boolean;end:boolean}):ApproachSection[]|undefined};
 
 export type ReusableSegment=SnapCandidate&{visibility:Visibility};
@@ -49,6 +50,9 @@ export const sourceParkingKey=(sourceId:string,claim:z.infer<typeof ParkingClaim
   'source_access:'+canonicalHash([sourceId,'parking',plain(claim.name),plain(claim.where),claim.point??null]);
 export function sourceAccessContributions(input:{key:string;sourceId:string;subjectId:string;sectorId:string;parentId:string|null;
   visibility:Visibility;rows:readonly CurrentSourceFact[];identity:(key:string)=>string;
+  /** Source-supported border. The delivered approach ends at its first arrival;
+   * the immutable Raw Fact retains the original line inside the sector. */
+  sectorFootprint?:SectorPolygon|null;
   segments?:readonly ReusableSegment[];snapRadiusMetres?:number;network?:ImportApproachRouter;
   /** Shared across the sectors of one projection; without it each statement keeps its own parking (older callers). */
   parkings?:PlannedParkings;known?:(key:string)=>string|undefined;
@@ -106,7 +110,9 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       value.parkingId=claim.parking?parking(claim.parking):null;
       if(claim.line){
         let made=0;
-        const parts=snapLineToSegments(claim.line.coordinates,candidates,radius);
+        const arrival=input.sectorFootprint?approachSectorArrival(input.sectorFootprint,claim.line.coordinates):undefined;
+        const line=arrival?clipLineAtArrival(claim.line.coordinates,arrival.coordinate).coordinates:claim.line.coordinates;
+        const parts=snapLineToSegments(line,candidates,radius);
         value.segmentIds=parts.map((part,index)=>{
           if(part.kind==='EXISTING')return part.segmentId;
           // The first new stretch keeps the identity an unsnapped import always had.

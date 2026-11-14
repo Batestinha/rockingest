@@ -205,7 +205,13 @@ exposure first (low, moderate, high, then unknown), then gentler known steepness
 (gentle, moderate, steep, then unknown), then shorter known distance (unknown
 last), and permanent ID as a stable tie-break. Exactly one candidate is preferred.
 Retain the candidate IDs, rank and an uncertainty flag when any comparison input
-is unknown. Distance is the measured connected path length when geometry exists,
+is unknown. When the guidebook supplies a boundary and a path crosses it,
+Rockingest ends the delivered approach at its first boundary crossing, before
+measuring distance or ranking alternatives. The immutable Raw Fact retains the
+source's full line. A path entirely inside the sector does not establish a
+parking-to-border connection. Without a known boundary, retain the source path
+and show that the sector-border connection is unverified.
+Distance is the measured connected path length when geometry exists,
 otherwise the source-stated metres, otherwise unknown. Display stars are three
 through 500 m, two through 2000 m, and one above; they do not replace metres.
 No nearest road may be presented as a known parking, and no straight-line gap
