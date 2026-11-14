@@ -1192,6 +1192,22 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(restored['parent_key'],child['parent_key'])
             self.assertEqual(restored['identity_path'],child['identity_path'])
 
+    def test_parent_projection_keeps_legacy_wire_form_and_excludes_non_parent_relations(self):
+        from rockingest_engine.interpretation_publish import refresh_parent_projections
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            child=db.execute("SELECT * FROM entities WHERE version_id=%s AND kind='problem'",(row['version_id'],)).fetchone()
+            relation=db.execute("SELECT * FROM facts WHERE version_id=%s AND field='subject_relation'",(row['version_id'],)).fetchone()
+            db.execute("UPDATE facts SET field='parent',value=%s WHERE id=%s",(Jsonb({'subjectKey':child['parent_key']}),relation['id']))
+            refresh_parent_projections(db,row['version_id'],[child['key']])
+            self.assertEqual(db.execute('SELECT parent_key FROM entities WHERE key=%s',(child['key'],)).fetchone()['parent_key'],child['parent_key'])
+            db.execute("UPDATE facts SET field='subject_relation',value=%s WHERE id=%s",(Jsonb({**relation['value'],'relation':'variant_of'}),relation['id']))
+            refresh_parent_projections(db,row['version_id'],[child['key']])
+            self.assertIsNone(db.execute('SELECT parent_key FROM entities WHERE key=%s',(child['key'],)).fetchone()['parent_key'])
+
     def test_text_interpretation_receives_exact_input_for_native_validation(self):
         _,work,packet,graph=self.fixture(definition_policy=True)
         with connect() as db:
