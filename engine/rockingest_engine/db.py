@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 46
+SCHEMA_VERSION = 47
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -223,6 +223,8 @@ def schedule_next(db, version_id):
     # serializes source arbitration, without making concurrent insertions
     # deadlock while both try to upgrade those locks to FOR UPDATE.
     db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
+    from .source_categorization import prepare as prepare_categories
+    prepare_categories(db, version_id)
     capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
     # Packaging a large website is filesystem work, not a database commit.
     # Persist the final capture before scheduling a separately recoverable seal.
@@ -240,7 +242,7 @@ def schedule_next(db, version_id):
     from .interpretation import enabled as v2_enabled
     v2=v2_enabled(db)
     for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document']),
-                         ('extract', ['extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
+                         ('extract', ['categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]
         if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
@@ -251,6 +253,7 @@ def schedule_next(db, version_id):
         fresh_due = queue == 'extract' and fresh_extraction_due(db, version_id)
         row = db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind=ANY(%s)
                             AND receipt IS NULL AND workflow_id IS NULL
+                            AND (kind<>'categorize_source' OR input ? 'catalog')
                             AND (input->>'evidenceScope' IS DISTINCT FROM 'image' OR NOT (input ? 'webEvidence') OR NOT EXISTS(
                                 SELECT 1 FROM units written WHERE written.version_id=units.version_id
                                 AND written.input->>'pageId'=units.input->>'pageId'
@@ -258,7 +261,7 @@ def schedule_next(db, version_id):
                             AND (kind<>'render_web' OR NOT EXISTS(
                                 SELECT 1 FROM jsonb_array_elements(input->'assets') asset
                                 JOIN units component ON component.id=(asset->>'unitId')::uuid WHERE component.receipt IS NULL))
-                            ORDER BY CASE WHEN kind IN ('locate','image_regions','verify','verify_web_plan','verify_web_outline') THEN 0
+                            ORDER BY CASE WHEN kind IN ('categorize_source','locate','image_regions','verify','verify_web_plan','verify_web_outline') THEN 0
                                 WHEN %s AND kind IN ('extract','transcribe')
                                     AND NOT (input ?| ARRAY['candidateBlob','splitReason','textScope']) THEN 1
                                 WHEN kind='correct' AND (input_key LIKE 'recovery:%%'

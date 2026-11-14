@@ -67,7 +67,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
         update(item.id,{sourceId});
         await ingestApi.sourceLabel(sourceId,item.name,item.edition||null);
         if(item.categoryIds.length){const previous=await ingestApi.sourceCategoryAssignments(sourceId);
-          await ingestApi.assignSourceCategories(sourceId,[...new Set([...previous.categoryIds,...item.categoryIds])],previous.categoryIds);}
+          await ingestApi.assignSourceCategories(sourceId,item.categoryIds,previous.categoryIds);}
         update(item.id,{done:true,progress:100,error:undefined});
       }catch(error){update(item.id,{error:errorText(error)});}
     }
@@ -90,6 +90,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
         <Input aria-label={t("Source name")} value={item.name} disabled={busy||Boolean(item.done)} onChange={event=>update(item.id,{name:event.target.value})}/>
         <Input aria-label={t("Edition (optional)")} placeholder={t("Edition (optional)")} value={item.edition} disabled={busy||Boolean(item.done)} onChange={event=>update(item.id,{edition:event.target.value})}/>
         <CategoryPicker categories={categories} value={item.categoryIds} onChange={categoryIds=>update(item.id,{categoryIds})} disabled={busy||Boolean(item.done)}/>
+        <Text type="secondary">{t('Leave blank to categorise automatically from source content.')}</Text>
         {item.url?<Space wrap><Select aria-label={t("Capture scope")} value={item.scope} disabled={busy||Boolean(item.done)} onChange={scope=>update(item.id,{scope})}
           options={[{value:'website',label:t("Same website")},{value:'section',label:t("This section")},{value:'page',label:t("This page")}]}/>
           <Text>{t("Check every")}</Text><InputNumber aria-label={t("Days between checks")} value={item.days} min={5/1440} max={365} disabled={busy||Boolean(item.done)} onChange={days=>{if(days)update(item.id,{days});}}/><Text>{t("days")}</Text></Space>:null}

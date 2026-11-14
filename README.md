@@ -57,10 +57,19 @@ the source through preparation, extraction, review and its final result.
   30-day interval; each source can override that interval.
 - **Categories** filter sources within each processing-state tab. Category
   names, descriptions, order and archive state are editable by users with
-  configuration access; source operators assign one or more categories during
+  configuration access; source operators can choose one or more categories during
   intake or from source details. Topos and Gyms are initial records, not code
   branches or an enum. New categories need no deployment. Unassigned sources
   remain visible under Uncategorised and continue processing normally.
+  New uploads, URLs and accepted linked files are automatically categorised
+  once captured content is available, using the active category names and
+  descriptions and the configured extraction model. One durable task samples
+  up to six pages (6,000 text characters each) and three images for sparse text;
+  ambiguous or unmatched content stays Uncategorised. Original evidence and
+  provider receipts are retained. Manual saves, including an empty selection,
+  take precedence over automatic results. Existing sources and later monitored
+  versions are not reclassified by this intake step. Renamed or archived choices
+  are checked again before an automatic result is applied.
   Renaming preserves category IDs and assignments. Archiving prevents new
   assignments while keeping existing ones visible, and can be reversed.
   Each processing tab remembers its own category filter. Counts and filtering

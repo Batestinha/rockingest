@@ -91,6 +91,12 @@ try{
   stage='assign and filter';
   await page.getByRole('button',{name:'Processing details for Processing fixture',exact:true}).click();
   const editor=page.locator('.source-category-editor');
+  stage='keep an explicitly empty category selection';
+  await editor.getByText('Sources are categorised automatically. Saving here keeps your selection, including no categories.',{exact:true}).waitFor();
+  await editor.getByRole('button',{name:'Save categories',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('.source-category-editor .ant-btn-loading'));
+  assert.deepEqual(mutations.at(-1).body,{categoryIds:[],expectedCategoryIds:[]});
+  stage='assign and filter';
   await editor.locator('.ant-select-selector').click();await option('Climbing clubs').click();await page.keyboard.press('Escape');
   await editor.getByRole('button',{name:'Save categories',exact:true}).click();
   await page.locator('.source-row-name .ant-tag').getByText('Climbing clubs',{exact:true}).waitFor();
@@ -124,7 +130,7 @@ try{
       .slice(0,12).map(element=>({tag:element.tagName,class:element.className,width:element.getBoundingClientRect().width}))}));
   assert.ok(overflow.width<=overflow.viewport,`mobile page must not overflow: ${JSON.stringify(overflow)}`);
   assert.deepEqual(errors,[]);
-  assert.equal(mutations.length,3);
-  console.log(JSON.stringify({passed:true,checks:['status-first hierarchy','create arbitrary category','assign source','filter and per-state persistence','rename and archive','empty state','mobile layout'],mutations:mutations.length}));
+  assert.equal(mutations.length,4);
+  console.log(JSON.stringify({passed:true,checks:['status-first hierarchy','create arbitrary category','manual empty override','assign source','filter and per-state persistence','rename and archive','empty state','mobile layout'],mutations:mutations.length}));
 }catch(error){console.error(JSON.stringify({stage,error:error.message}));process.exitCode=1;}
 finally{await browser.close();}

@@ -90,20 +90,25 @@ def assign(db, actor, source_id, body):
     # Match the catalog edit lock order: archive and assignment cannot race.
     db.execute("SELECT pg_advisory_xact_lock(hashtext('rockingest-source-categories'))")
     current = assignments(db, source_id, lock=True)['categoryIds']
-    if selected == current:
+    manual = db.execute('SELECT categories_manual FROM sources WHERE id=%s', (source_id,)).fetchone()['categories_manual']
+    if selected == current and manual:
         return {'sourceId': str(source_id), 'categoryIds': current}
-    if expected != current:
+    # A human choice supersedes an automatic result, including one that arrived
+    # after the editor loaded. Conflicting human edits still require a reload.
+    if selected != current and expected != current and manual:
         reject('source_categories_changed', 'The categories for this source changed. Reload them before saving.', 409)
     available = {str(row['id']): row for row in db.execute('SELECT id,archived FROM source_categories WHERE id=ANY(%s::uuid[])', (selected,)).fetchall()}
     if any(category not in available or available[category]['archived'] and category not in current for category in selected):
         reject('category_unavailable', 'A selected category is missing or archived. Reload the category list.', 409)
+    if not manual:
+        db.execute('UPDATE sources SET categories_manual=true WHERE id=%s', (source_id,))
     removed, added = sorted(set(current) - set(selected)), sorted(set(selected) - set(current))
     if removed:
         db.execute('DELETE FROM source_category_assignments WHERE source_id=%s AND category_id=ANY(%s::uuid[])', (source_id, removed))
     if added:
         db.execute('''INSERT INTO source_category_assignments(source_id,category_id,assigned_by)
             SELECT %s,id,%s FROM unnest(%s::uuid[]) AS id''', (source_id, actor, added))
-    audit(db, actor, 'source.categories', source_id, {'before': current, 'after': selected})
+    audit(db, actor, 'source.categories', source_id, {'before': current, 'after': selected, 'mode': 'manual'})
     return {'sourceId': str(source_id), 'categoryIds': selected}
 
 

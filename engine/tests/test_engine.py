@@ -1389,9 +1389,12 @@ class PersistenceTests(unittest.TestCase):
             ids = list(executor.map(accept, range(5)))
         self.assertEqual(len(set(ids)), 1)
         with connect() as db:
-            rows = db.execute('''SELECT u.workflow_id FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s''', (ids[0],)).fetchall()
-            self.assertEqual(len(rows), 1)
-            self.assertTrue(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', (rows[0]['workflow_id'],)).fetchone())
+            rows = db.execute('''SELECT u.kind,u.workflow_id FROM units u JOIN versions v ON v.id=u.version_id WHERE v.source_id=%s''', (ids[0],)).fetchall()
+            self.assertEqual({row['kind'] for row in rows}, {'capture', 'categorize_source'})
+            self.assertEqual(len(rows), 2)
+            capture = next(row for row in rows if row['kind'] == 'capture')
+            self.assertTrue(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', (capture['workflow_id'],)).fetchone())
+            self.assertIsNone(next(row for row in rows if row['kind'] == 'categorize_source')['workflow_id'])
 
     def test_rollback_does_not_leave_scheduled_work(self):
         identity = 'web:' + uid()

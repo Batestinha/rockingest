@@ -247,6 +247,9 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind == 'categorize_source':
+        from .source_categorization import perform as categorize
+        return categorize(unit)
     if kind == 'map_calibration':
         from .place_positions import perform as calibrate
         with connect() as db: settings=db.execute('SELECT * FROM settings WHERE id=1').fetchone()
@@ -553,6 +556,12 @@ def schedule_repair(db, unit, data, issues):
 
 
 def commit_result(db, unit, source, version, result):
+    if unit['kind'] == 'categorize_source':
+        from .source_categorization import commit as commit_categories
+        commit_categories(db, unit, result)
+        enqueue(db, 'advance_source', 'advance:'+str(unit['id'])+':'+str(unit['attempt']),
+                [str(unit['version_id']), str(unit['id'])])
+        return
     if unit['kind'] == 'map_calibration':
         from .place_positions import commit as commit_calibration
         return commit_calibration(db,unit,result)
