@@ -1,6 +1,6 @@
 {
   "repository": "Batestinha/rockexplorer",
-  "commit": "2c08227906d6ee0bd54421969adeb444248b8a77",
-  "version": "1.29.0",
+  "commit": "e4210fc4f7620352491dcf3901930763a3b67512",
+  "version": "1.30.0",
   "generator": "scripts/climbing-schemas.mjs"
 }

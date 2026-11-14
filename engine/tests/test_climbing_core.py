@@ -13,6 +13,9 @@ class ClimbingCoreClaims(unittest.TestCase):
         with self.assertRaises(Exception):
             validate_claim('low_cliff', 'development_stage', 'DEVELOPED')
         for kind in ('boulder', 'cliff', 'problem', 'route', 'sector'):
+            validate_claim(kind, 'development_stage', 'DEVELOPMENT_STARTED')
+            with self.assertRaises(Exception):
+                validate_claim(kind, 'development_stage', 'POTENTIAL_UNVISITED')
             with self.assertRaises(Exception):
                 validate_claim(kind, 'development_stage', 'BUSTED')
         validate_claim('search_area', 'development_stage', 'BUSTED')

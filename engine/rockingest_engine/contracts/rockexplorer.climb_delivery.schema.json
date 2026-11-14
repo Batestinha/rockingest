@@ -168,7 +168,6 @@
               "stage": {
                 "type": "string",
                 "enum": [
-                  "POTENTIAL_UNVISITED",
                   "SCOUTED",
                   "DEVELOPMENT_STARTED",
                   "DEVELOPMENT_ADVANCED",
