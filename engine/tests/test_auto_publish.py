@@ -32,10 +32,23 @@ class WhatReachesTheCatalogue(unittest.TestCase):
     source = fixtures.PersistenceTests.source
     ready_fact = fixtures.PersistenceTests.ready_fact
 
-    def released(self, *facts):
+    def released(self, *facts, native=False, fresh=True, accepted=True):
         """Fields released for each (subject, kind, field, value, uncertain) of an invented place."""
         source, base = self.ready_fact()
         with connect() as db:
+            if native:
+                from rockingest_engine import interpretation_publish as publication
+                from rockingest_engine.db import audit
+                root, revision = uid(), uid()
+                db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','active') ON CONFLICT DO NOTHING", (base['version_id'],))
+                db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+                    VALUES(%s,%s,'fixture:climb-requirements',%s,'[]',1,'repairing')""", (root,base['version_id'],'a'*64))
+                db.execute("""INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                    VALUES(%s,%s,%s,%s,'[]')""", (revision,root,base['unit_id'],'b'*64))
+                db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s', (revision,root))
+                audit(db,None,'interpretation.projection_updated',root,{'recipe':publication.PUBLICATION_RECIPE,
+                    'revisionId':str(revision),'readinessPolicy':publication.READINESS_POLICY,
+                    'evidenceSha256':('a' if fresh else 'd')*64})
             for subject, kind, field, value, uncertain in facts:
                 identifier = uid()
                 db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
@@ -48,6 +61,12 @@ class WhatReachesTheCatalogue(unittest.TestCase):
                 db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)', (subject_id, source['id']))
                 fact_revisions.materialize(db, fact, subject_id=subject_id, observation=str(
                     fact_revisions.observation_id(db, source['id'], subject_id, identifier)))
+                if native:
+                    target='claim:'+str(identifier)
+                    db.execute("""INSERT INTO interpretation_publications(interpretation_id,target,dependency_sha256,fact_id,revision_id)
+                        VALUES(%s,%s,'c',%s,%s)""", (root,target,identifier,revision))
+                    db.execute("""INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence)
+                        VALUES(%s,%s,'c',%s,%s,%s,'[]')""", (root,target,revision,base['unit_id'],'accepted' if accepted else 'pending'))
             rows = auto_publish.clean_facts(db, base['version_id'])
             db.rollback()
         return {(row['subject_key'], row['field']) for row in rows if row['subject_key'] != base['subject_key']}
@@ -83,6 +102,32 @@ class WhatReachesTheCatalogue(unittest.TestCase):
                                  ('checked-climb', 'route', 'grade', CHOICE, True),
                                  ('checked-climb', 'route', 'description', 'A wall.', False))
         self.assertEqual(released, {('checked-climb', 'name')})
+
+    def test_verified_climb_requirements_progress_despite_unrelated_optional_doubts(self):
+        requirements = {
+            'location_description': 'The rock beside the western stream',
+            'rock_photo': {'type': 'topo_feature', 'kind': 'rock_photo'},
+            'topo_line': {'type': 'topo_feature', 'kind': 'route_line'},
+            'topo_feature': {'type': 'topo_feature', 'kind': 'map_figure'},
+            'climbing_discipline': {'disciplines': ['trad']},
+        }
+        facts = [('climb', 'route', field, value, False) for field,value in requirements.items()]
+        facts += [('climb', 'route', 'source_grade', CHOICE, True),
+                  ('climb', 'route', 'grade', '6a', False),
+                  ('climb', 'route', 'description', 'A corner.', False)]
+        self.assertEqual(self.released(*facts, native=True), {('climb',field) for field in requirements})
+
+    def test_requirement_exception_requires_fresh_native_independent_checks(self):
+        facts = [('climb', 'route', 'source_date', CHOICE, True),
+                 ('climb', 'route', 'location_description', 'Beside the western stream', False),
+                 ('climb', 'route', 'climbing_discipline', {'disciplines': ['sport']}, False)]
+        for options in ({}, {'native': True, 'fresh': False}, {'native': True, 'accepted': False}):
+            with self.subTest(options=options):
+                self.assertEqual(self.released(*facts, **options), set())
+
+    def test_native_requirement_with_its_own_doubt_remains_unpublished(self):
+        self.assertEqual(self.released(('rock', 'cliff', 'location_description', CHOICE, True),
+                                      native=True), set())
 
     def test_current_verified_fact_can_progress_while_its_reading_repairs_other_targets(self):
         from rockingest_engine import interpretation_publish as publication
