@@ -1,0 +1,97 @@
+"""Current climb obligations exclude withdrawn facts and retired inventories."""
+import json
+import os
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import psycopg
+from psycopg.rows import dict_row
+
+from rockingest_engine.climb_readiness import settled_subjects
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class CurrentClimbReadiness(unittest.TestCase):
+    def setUp(self):
+        url=urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname,('localhost','127.0.0.1','database-test'))
+        self.assertEqual(url.path,'/rockingest_test')
+        self.db=psycopg.connect(os.environ['ENGINE_DATABASE_URL'],row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute("SET statement_timeout='5s'")
+        self.db.execute('''
+            CREATE TEMP TABLE entities(key text,version_id uuid);
+            CREATE TEMP TABLE source_entity_bindings(entity_key text,source_subject_id uuid);
+            CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,page_id uuid,field text,
+                fact_sha256 text,ready boolean DEFAULT true,superseded boolean DEFAULT false,removed boolean DEFAULT false);
+            CREATE TEMP TABLE decisions(fact_id uuid,fact_sha256 text,decision text,request_id uuid);
+            CREATE TEMP TABLE decision_requests(id uuid,state text);
+            CREATE TEMP TABLE deliveries(id uuid,state text);
+            CREATE TEMP TABLE interpretation_units(id uuid,version_id uuid,state text,revision_id uuid,evidence_blob text,page_ids jsonb);
+            CREATE TEMP TABLE interpretation_publications(interpretation_id uuid,fact_id uuid);
+            CREATE TEMP TABLE interpretation_reconciliations(interpretation_id uuid,subject_key text);
+            CREATE TEMP TABLE units(version_id uuid,kind text,receipt jsonb,input jsonb);
+        ''')
+        self.version,self.subject,self.page,self.fact,self.root,self.revision=[str(uuid4()) for _ in range(6)]
+        self.db.execute('INSERT INTO entities VALUES(%s,%s)',(self.subject,self.version))
+        self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)',(self.subject,self.subject))
+        self.db.execute("INSERT INTO facts(id,version_id,subject_key,page_id,field,fact_sha256) VALUES(%s,%s,%s,%s,'name','current')",
+                        (self.fact,self.version,self.subject,self.page))
+        request=str(uuid4())
+        self.db.execute("INSERT INTO decision_requests VALUES(%s,'committed')",(request,))
+        self.db.execute("INSERT INTO decisions VALUES(%s,'current','approved',%s)",(self.fact,request))
+        self.packet={'targets':['source'],'anchors':[]}
+        self.graph={'entities':[{'id':'rock','kind':'boulder','name':'Rock','label':'','parentId':None,
+            'evidence':['source'],'definitionEvidence':['source']}],'claims':[],'features':[],'coverage':[]}
+        self.checks={'entity:rock':'pending'}
+        for mocked in (
+            patch('rockingest_engine.blobs.read',return_value=json.dumps(self.packet).encode()),
+            patch('rockingest_engine.interpretation.graph_for',return_value=self.graph),
+            patch('rockingest_engine.interpretation.check_status',return_value=({},self.checks)),
+            patch('rockingest_engine.interpretation_publish.projected_identities',return_value={'rock':{'key':self.subject}}),
+        ):
+            mocked.start();self.addCleanup(mocked.stop)
+
+    def ready(self):
+        return self.subject in settled_subjects(self.db,self.version,[self.subject])
+
+    def root_row(self,state='excluded',revision=None,pages=None):
+        self.db.execute('INSERT INTO interpretation_units VALUES(%s,%s,%s,%s,\'fixture\',%s)',
+            (self.root,self.version,state,revision,json.dumps([self.page] if pages is None else pages)))
+
+    def test_withdrawn_unapproved_observation_does_not_hold_current_climb(self):
+        old=str(uuid4())
+        self.db.execute("INSERT INTO facts(id,version_id,subject_key,page_id,field,fact_sha256,ready,removed) VALUES(%s,%s,%s,%s,'subject_relation','old',false,true)",
+            (old,self.version,self.subject,self.page))
+        self.assertTrue(self.ready())
+        self.db.execute('UPDATE facts SET removed=false WHERE id=%s',(old,))
+        self.assertFalse(self.ready(),'A current unverified relationship still blocks delivery')
+
+    def test_withdrawn_page_does_not_wait_for_its_old_calibration(self):
+        old,page=str(uuid4()),str(uuid4())
+        self.db.execute("INSERT INTO facts(id,version_id,subject_key,page_id,field,fact_sha256,removed) VALUES(%s,%s,%s,%s,'latitude','old',true)",
+            (old,self.version,self.subject,page))
+        self.db.execute("INSERT INTO units VALUES(%s,'map_calibration',NULL,%s)",(self.version,json.dumps({'pageId':page})))
+        self.assertTrue(self.ready())
+
+    def test_retired_page_inventory_does_not_reopen_discovery(self):
+        self.root_row()
+        self.assertTrue(self.ready())
+        self.db.execute("UPDATE interpretation_units SET state='pending'")
+        self.assertFalse(self.ready(),'Current page discovery remains required')
+
+    def test_retired_comparison_does_not_reopen_subject_verification(self):
+        self.root_row(revision=self.revision,pages=[])
+        self.db.execute('INSERT INTO interpretation_reconciliations VALUES(%s,%s)',(self.root,self.subject))
+        self.assertTrue(self.ready())
+        self.db.execute("UPDATE interpretation_units SET state='verifying'")
+        self.assertFalse(self.ready(),'A current comparison still requires its native checks')
+
+    def test_live_publication_from_retired_root_keeps_its_native_checks(self):
+        self.root_row(revision=self.revision)
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
+        self.assertFalse(self.ready())
+        self.checks['entity:rock']='accepted'
+        self.assertTrue(self.ready())
