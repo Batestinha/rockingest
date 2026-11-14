@@ -19,6 +19,7 @@ from .climbing_core import valid_container_parent
 
 RECIPE = 'source-understanding-v3'
 DEPENDENCY_POLICY = 'direct-feature-support-v2'
+DEPENDENCY_POLICIES = ('direct-feature-support-v1', DEPENDENCY_POLICY)
 DEFINITION_POLICY = 'subject-definition-evidence-v2'
 DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
 REFERENCE_POLICY = 'entity-reference-spatial-and-compound-grade-scope-v4'
@@ -650,7 +651,7 @@ def dependencies(graph, bundle):
 
 def source_dependencies(graph, bundle):
     """A check depends on the source and transitive physical/feature relations."""
-    if bundle.get('dependencyPolicy') == DEPENDENCY_POLICY:
+    if bundle.get('dependencyPolicy') in DEPENDENCY_POLICIES:
         return identity_dependencies(support_dependencies(graph,bundle),bundle,graph)
     index = index_graph(graph)
     from .image_variants import semantic_anchor
@@ -785,7 +786,9 @@ def support_dependencies(graph,bundle):
         if not link_sensitive:
             evidence = {key:({field:value for field,value in anchor.items() if field!='sourceLinks'}
                              if anchor else anchor) for key,anchor in evidence.items()}
-        result[target]=digest({'recipe':RECIPE,'policy':DEPENDENCY_POLICY,'records':selected,
+        # A retained packet keeps its original fingerprint policy. New graph
+        # contents still invalidate their own checks, including rock photos.
+        result[target]=digest({'recipe':RECIPE,'policy':bundle['dependencyPolicy'],'records':selected,
             **({'definitionPolicy':bundle['definitionPolicy']} if 'definitionPolicy' in bundle else {}),
             'evidence':evidence,
             'existing':{} if independent else {
