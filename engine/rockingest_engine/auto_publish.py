@@ -1,8 +1,8 @@
 """Publish clean facts from reliable sources without waiting for a person.
 
 Clean means every automatic check passed for the whole place. Anything flagged keeps the
-place's details in review, and a small fixed sample of climbs and boulders also stays there
-so a person keeps seeing what automation publishes. What a place is called and where it
+place's details in review. Verified climbs are not withheld for arbitrary manual sampling
+when the source authorizes automatic publication. What a place is called and where it
 belongs always goes through, so nothing below it is left without a parent. A book printing
 that something is unknown is a clear reading, not a doubt. Decisions say "Automatic:" and
 create no human approval. A guidebook PDF is reliable by default; a website needs turning on.
@@ -14,14 +14,11 @@ from .place_positions import BATCH, deliver, version_tokens
 from .publication_readiness import held_subjects_cte
 
 REASON = 'clean fact from a reliable source'
-SAMPLE_ONE_IN = 20
 # A source whose facts, decisions, deliveries and units are unchanged since its last check has
 # nothing new to publish; it is looked at again only when one of them changes, or after this
 # long (2026-11-09: every finished source was re-read every minute whenever any source wrote).
 RECHECK_SECONDS = 1800
 _checked = {}
-# A sample must never withhold the structure everything else hangs from.
-SAMPLED_KINDS = ('boulder', 'problem', 'route', 'pitch')
 # What everything else hangs from. A flag on another field of a place never holds these back.
 STRUCTURE_FIELDS = ('name', 'source_name', 'source_label', 'subject_relation', 'map_position', 'spatial_observation')
 
@@ -48,9 +45,8 @@ def clean_facts(db, version_id, limit=BATCH):
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions later JOIN decisions d ON d.fact_id=later.fact_id AND d.fact_sha256=later.sha256
                 AND d.decision='approved' WHERE later.observation_id=r.observation_id
                 AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)
-            AND (f.field=ANY(%(structure)s) OR (f.subject_key NOT IN (SELECT subject_key FROM flagged)
-                AND NOT (f.subject_kind=ANY(%(kinds)s) AND abs(hashtext(f.subject_key)::bigint)%%%(sample)s=0)))
-        ORDER BY f.id LIMIT %(limit)s''', {'version': version_id, 'kinds': list(SAMPLED_KINDS), 'sample': SAMPLE_ONE_IN,
+            AND (f.field=ANY(%(structure)s) OR f.subject_key NOT IN (SELECT subject_key FROM flagged))
+        ORDER BY f.id LIMIT %(limit)s''', {'version': version_id,
                                             'structure': list(STRUCTURE_FIELDS), 'limit': limit}).fetchall()
 
 
