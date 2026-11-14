@@ -922,8 +922,9 @@ def advance_source_once(version_id,unit_id):
         db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
         from .throughput import record_pages
         unit=db.execute('SELECT input FROM units WHERE id=%s',(unit_id,)).fetchone()
+        interpretation_id=unit['input'].get('interpretationId') if unit else None
         row=db.execute('SELECT page_ids FROM interpretation_units WHERE id=%s',
-                       (unit['input']['interpretationId'],)).fetchone() if unit else None
+                       (interpretation_id,)).fetchone() if interpretation_id else None
         if row:record_pages(db,version_id,row['page_ids'])
         schedule_next(db,version_id)
 

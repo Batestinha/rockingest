@@ -6,7 +6,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-from rockingest_engine import intake, provider, source_categories as categories, source_categorization as automatic
+from rockingest_engine import intake, provider, workflows, source_categories as categories, source_categorization as automatic
 from rockingest_engine.db import add_unit, connect, migrate, schedule_next, uid
 
 ACTOR = '11111111-1111-4111-8111-111111111111'
@@ -218,6 +218,78 @@ class IntakeCategorySchedulingTests(unittest.TestCase):
     def tearDownClass(cls):
         from test_engine import PersistenceTests
         PersistenceTests.tearDownClass.__func__(cls)
+
+    def legacy_source(self, db):
+        with patch.object(intake, 'schedule_next'):
+            source = intake.accept(db, ACTOR, uid(), 'file', 'Existing source.pdf', original='a'*64)
+        version = db.execute('SELECT id FROM versions WHERE source_id=%s', (source['id'],)).fetchone()['id']
+        db.execute('DELETE FROM units WHERE version_id=%s AND kind=%s', (version, automatic.KIND))
+        return source, version
+
+    def test_backfill_is_bounded_durable_and_idempotent(self):
+        with connect() as db:
+            sources = [self.legacy_source(db) for _ in range(2)]
+            identifiers = [s['id'] for s, _ in sources]
+            first = automatic.backfill(db, limit=1, source_ids=identifiers)
+            second = automatic.backfill(db, limit=1, source_ids=identifiers)
+            self.assertEqual(len(first), 1)
+            self.assertEqual(len(second), 1)
+            self.assertEqual({row['sourceId'] for row in first + second}, set(identifiers))
+            self.assertEqual(automatic.backfill(db, source_ids=identifiers), [])
+            for item in first + second:
+                unit = db.execute('SELECT * FROM units WHERE id=%s', (item['unitId'],)).fetchone()
+                self.assertEqual(add_unit(db, item['versionId'], automatic.KIND, automatic.RECIPE,
+                                         {'recipe': automatic.RECIPE}), item['unitId'])
+                self.assertIsNone(unit['workflow_id'])
+                self.assertNotIn('catalog', unit['input'])
+                workflow = db.execute('SELECT name,queue_name,status FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                                      ('categorize:prepare:'+item['unitId'],)).fetchone()
+                self.assertEqual(workflow, {'name': 'advance_source', 'queue_name': 'control', 'status': 'ENQUEUED'})
+                audits = db.execute("SELECT actor_id FROM audit WHERE resource_id=%s AND action='source.categories_backfill_queued'",
+                                    (item['sourceId'],)).fetchall()
+                self.assertEqual(audits, [{'actor_id': None}])
+            with self.assertRaises(ValueError):
+                automatic.backfill(db, limit=101)
+            db.rollback()
+
+    def test_backfill_preserves_human_choices_retired_sources_and_prior_jobs(self):
+        with connect() as db:
+            manual, _ = self.legacy_source(db)
+            categories.assign(db, ACTOR, manual['id'], {'categoryIds': [], 'expectedCategoryIds': []})
+            assigned, _ = self.legacy_source(db)
+            category = categories.catalog(db)[0]
+            db.execute('INSERT INTO source_category_assignments(source_id,category_id) VALUES(%s,%s)',
+                       (assigned['id'], category['id']))
+            retired, _ = self.legacy_source(db)
+            db.execute('UPDATE sources SET retired_at=now() WHERE id=%s', (retired['id'],))
+            superseded, old_version = self.legacy_source(db)
+            db.execute('UPDATE versions SET current=false WHERE id=%s', (old_version,))
+            prior, prior_version = self.legacy_source(db)
+            old_job = add_unit(db, prior_version, automatic.KIND, automatic.RECIPE, {})
+            db.execute("UPDATE units SET receipt='{}' WHERE id=%s", (old_job,))
+            selected = [s['id'] for s in (manual, assigned, retired, superseded, prior)]
+            self.assertEqual(automatic.backfill(db, source_ids=selected), [])
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM source_category_assignments WHERE source_id=%s',
+                                        (assigned['id'],)).fetchone()['n'], 1)
+            db.rollback()
+
+    def test_category_completion_advances_without_an_interpretation_id(self):
+        with connect() as db:
+            source, version = self.legacy_source(db)
+            item = automatic.backfill(db, source_ids=[source['id']])[0]
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (item['unitId'],)).fetchone()
+            workflows.commit_result(db, unit, None, None,
+                                    {'status': 'uncategorised', 'reason': 'insufficient_evidence', 'categoryIds': []})
+            @contextmanager
+            def connection():
+                yield db
+            with patch.object(workflows, 'connect', connection), patch.object(workflows, 'schedule_next') as advance, \
+                 patch('rockingest_engine.throughput.record_pages') as record:
+                workflows.advance_source_once(str(version), item['unitId'])
+            advance.assert_called_once_with(db, str(version))
+            record.assert_not_called()
+            self.assertIsNotNone(db.execute('SELECT receipt FROM units WHERE id=%s', (item['unitId'],)).fetchone()['receipt'])
+            db.rollback()
 
     def test_capture_completion_admits_the_intake_classifier_to_durable_inference(self):
         with connect() as db:
