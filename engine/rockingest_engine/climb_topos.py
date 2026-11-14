@@ -135,10 +135,15 @@ def work(model, deadline):
             while time.monotonic() < deadline:
                 with connect() as db:
                     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
+                    # Match interpretation admission: finish the oldest source
+                    # family first, including files discovered by that source.
+                    # Assembly timing must not reorder sources' image work.
                     unit = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
-                        JOIN sources s ON s.id=v.source_id WHERE u.kind='climb_topo_cleanup' AND u.receipt IS NULL
+                        JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
+                        WHERE u.kind='climb_topo_cleanup' AND u.receipt IS NULL
                         AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
-                        AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal LIMIT 1""").fetchone()
+                        AND (u.retry_at IS NULL OR u.retry_at<=now())
+                        ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,u.ordinal LIMIT 1""").fetchone()
                 if not unit: return
                 def checkpoint():
                     if time.monotonic() >= deadline: raise RepairYielded()
