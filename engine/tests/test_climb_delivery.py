@@ -390,8 +390,13 @@ class ClimbDeliveryTests(unittest.TestCase):
             db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
                 VALUES(%s,%s,'synthetic',%s,%s,1)''',(identifier,f['version'],blobs.put(b'{}'),Jsonb([f['page']])))
             self.assertFalse(assembly.processing_gate(db,f['version'],[f['subject']]))
-            db.execute("UPDATE interpretation_units SET revision_id=%s WHERE id=%s",(uid(),identifier))
-            graph={'claims':[],'features':[{'id':'photo','kind':'rock_photo','subjectIds':['one'],'anchorId':'image'}]}
+            packet={'targets':['image'],'anchors':[]}
+            db.execute("UPDATE interpretation_units SET revision_id=%s,evidence_blob=%s WHERE id=%s",
+                       (uid(),blobs.put(json.dumps(packet).encode()),identifier))
+            graph={'entities':[{'id':ref,'kind':'problem','name':ref,'label':'','parentId':None,
+                'evidence':['image'],'definitionEvidence':['image']} for ref in ('one','two')],
+                'claims':[],'coverage':[],'features':[{'id':'photo','kind':'rock_photo','subjectIds':['one'],
+                    'anchorId':'image','relatedFeatures':[]}]}
             checks={'entity:one':'accepted','feature:photo':'accepted','coverage:image':'accepted','entity:two':'pending'}
             with patch('rockingest_engine.interpretation.graph_for',return_value=graph), \
                  patch('rockingest_engine.interpretation.check_status',return_value=({},checks)), \
@@ -400,6 +405,42 @@ class ClimbDeliveryTests(unittest.TestCase):
                 self.assertFalse(assembly.processing_gate(db,f['version'],[other['subject']]))
                 checks['feature:photo']='pending'
                 self.assertFalse(assembly.processing_gate(db,f['version'],[f['subject']]))
+
+    def test_context_reference_holds_its_child_without_reopening_the_shared_parent(self):
+        parent=self.fixture();child=self.fixture(parent);identifier=uid()
+        packet={'targets':['image'],'anchors':[],'definitionPolicy':knowledge.DEFINITION_POLICY}
+        graph={'entities':[
+            {'id':'area','kind':'area','name':'Shared area','label':'','parentId':None,
+             'evidence':['context'],'definitionEvidence':['context']},
+            {'id':'child','kind':'problem','name':'Current climb','label':'','parentId':'area',
+             'evidence':['image'],'definitionEvidence':['image']}],
+            'claims':[],'coverage':[],'features':[{'id':'photo','kind':'rock_photo','subjectIds':['child'],
+                'anchorId':'image','relatedFeatures':[]}]}
+        checks={'entity:area':'pending','entity:child':'accepted','feature:photo':'accepted','coverage:image':'accepted'}
+        with connect() as db:
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'synthetic','active')",(parent['version'],))
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,revision_id)
+                VALUES(%s,%s,'synthetic:context',%s,%s,1,%s)''',
+                (identifier,parent['version'],blobs.put(json.dumps(packet).encode()),Jsonb([parent['page']]),uid()))
+            with patch('rockingest_engine.interpretation.graph_for',return_value=graph), \
+                 patch('rockingest_engine.interpretation.check_status',return_value=({},checks)), \
+                 patch('rockingest_engine.interpretation_publish.projected_identities',return_value={
+                     'area':{'key':parent['subject']},'child':{'key':child['subject']}}):
+                def ready(subject):return assembly.processing_gate(db,parent['version'],[subject])
+                self.assertTrue(ready(parent['subject']))
+                self.assertFalse(ready(child['subject']),'The child still needs its own verified parent closure')
+                checks['entity:area']='accepted'
+                self.assertTrue(ready(child['subject']))
+                checks['feature:photo']='pending'
+                self.assertFalse(ready(child['subject']))
+                self.assertTrue(ready(parent['subject']))
+                # Actual new parent observations still reopen the parent.
+                graph['claims'].append({'id':'where','subjectId':'area','field':'whereabouts','evidence':['image'],
+                                        'targetId':None,'featureId':None})
+                self.assertFalse(ready(parent['subject']))
+                graph['claims'].clear();graph['entities'][0]['definitionEvidence']=['image']
+                checks['entity:area']='pending'
+                self.assertFalse(ready(parent['subject']))
 
     def test_photo_crop_and_both_lines_bind_to_the_exact_rendered_bytes(self):
         f=self.fixture();output=io.BytesIO()

@@ -6,13 +6,36 @@ Optional characterisers may continue after import.
 """
 import json
 
-from . import blobs
+from . import blobs, knowledge
 
 REQUIRED_FIELDS = frozenset(('name', 'source_name', 'parent', 'subject_relation',
     'spatial_observation', 'latitude', 'longitude', 'map_position', 'climbing_problem',
     'rock_photo', 'topo_line', 'topo_reference', 'subject_kind',
     'location_description', 'whereabouts', 'source_whereabouts', 'served_by_parking', 'approach_route'))
 REQUIRED_FEATURES = frozenset(('rock_photo','route_line','topo_reference','map_marker','map_figure'))
+
+
+def required_subject_targets(graph, packet, ref):
+    """A reading owns its definitions and observations, not its context mentions.
+
+    The native publisher makes the same distinction. A photo of a different
+    climb cannot reopen a shared area simply by referring to it. Parent/feature
+    verification still gates the child which actually uses that reference.
+    """
+    entity=next(e for e in graph['entities'] if e['id']==ref)
+    targets=set(packet['targets'])
+    claims=[c for c in graph['claims'] if c['subjectId']==ref and c['field'] in REQUIRED_FIELDS
+        and knowledge.supports_definition(entity,set(c['evidence'])&targets,packet)]
+    features=[f for f in graph['features'] if ref in f.get('subjectIds',[])
+        and f['kind'] in REQUIRED_FEATURES and f['anchorId'] in targets]
+    if not (claims or features or targets&set(knowledge.definition_evidence(entity,packet))):
+        return set()
+    required={'entity:'+ref,*('claim:'+c['id'] for c in claims),*('feature:'+f['id'] for f in features)}
+    required.update('entity:'+c['targetId'] for c in claims if c.get('targetId'))
+    required.update('feature:'+c['featureId'] for c in claims if c.get('featureId'))
+    anchors={a for c in claims for a in c['evidence'] if a in targets}|{f['anchorId'] for f in features}
+    required.update('coverage:'+a for a in anchors)
+    return required
 
 
 def settled_subjects(db, version_id, subjects=None):
@@ -44,7 +67,7 @@ def settled_subjects(db, version_id, subjects=None):
     if len(units)>10000:
         raise ValueError('climb_readiness_bound')
     from .interpretation import graph_for,check_status
-    from .interpretation_publish import projected_identities
+    from .interpretation_publish import projected_identities, verification_closure
     for unit in units:
         if not unit['revision_id']:
             # Until this page's native inventory exists, unfinished discovery
@@ -53,19 +76,16 @@ def settled_subjects(db, version_id, subjects=None):
             continue
         graph=graph_for(db,unit)
         packet=json.loads(blobs.read(unit['evidence_blob']))
-        _,checks=check_status(db,unit,graph,packet)
         projected=projected_identities(unit,graph,packet)
         owners={ref:keys[p['key']] for ref,p in projected.items() if p['key'] in keys}
-        for ref,subject in owners.items():
-            required={'entity:'+ref}
-            required.update('claim:'+c['id'] for c in graph['claims']
-                if c['subjectId']==ref and c['field'] in REQUIRED_FIELDS)
-            required.update('feature:'+f['id'] for f in graph['features']
-                if ref in f.get('subjectIds',[]) and f['kind'] in REQUIRED_FEATURES)
-            anchors={a for c in graph['claims'] if 'claim:'+c['id'] in required for a in c['evidence']}
-            anchors.update(f['anchorId'] for f in graph['features'] if 'feature:'+f['id'] in required)
-            required.update('coverage:'+anchor for anchor in anchors if 'coverage:'+anchor in checks)
-            if any(checks.get(target)!='accepted' for target in required):
+        required_by={ref:required_subject_targets(graph,packet,ref) for ref in owners}
+        if not any(required_by.values()):continue
+        _,checks=check_status(db,unit,graph,packet)
+        verified=verification_closure(graph,packet,lambda target:checks.get(target)=='accepted')
+        for ref,required in required_by.items():
+            subject=owners[ref]
+            if any(checks.get(target)!='accepted' or target.startswith(('entity:','feature:')) and target not in verified
+                   for target in required):
                 held.add(subject)
     # Capture/render/extraction for these pages is a prerequisite. Native
     # interpretation jobs are checked above per target, not by whole-job state.

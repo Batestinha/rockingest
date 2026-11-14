@@ -259,6 +259,10 @@ The accepted target, current evidence and verified parent/feature dependencies
 remain mandatory. A whole-page repair state must not hold otherwise verified
 shared context indefinitely; climb assembly still checks all of that climb's
 required work before delivery.
+Read-only context references in another climb's reading do not reopen an already
+verified parent. That reading's own climb still requires its complete verified
+parent and feature dependencies. New definitions, required observations or media
+about the parent remain real work for that parent.
 
 Missing ancestry or a precise/estimated position must remain explicitly unknown
 when genuinely unavailable. Completely unknown whereabouts prevents import;
