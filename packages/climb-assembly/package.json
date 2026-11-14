@@ -8,7 +8,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@batestinha/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.29.0-1c024367da5914af.tgz",
+    "@batestinha/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.30.0-3f131caa6d2bc8ec.tgz",
     "zod": "^3.25.76"
   },
   "devDependencies": {

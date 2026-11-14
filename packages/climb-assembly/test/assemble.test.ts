@@ -4,6 +4,7 @@ import {assemble,validate,validateGraph,type AssemblyInput,type Candidate} from 
 import type {SourceProjectionFact} from '../src/raw-facts.js';
 import {newSourceRecord} from '@batestinha/rockexplorer/climbing/record-state';
 import {approachLength} from '@batestinha/rockexplorer/climbing/approach-network';
+import {emptySourceFields,sourceRecordContribution} from '../src/source-record.js';
 
 const fixture=()=>{
   const sourceId=randomUUID(),version=randomUUID(),sha='a'.repeat(64);
@@ -44,6 +45,17 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('uses Early for source records without established development and rejects retired Potential claims',()=>{
+    const f=fixture(),rows=f.input.rows.filter(r=>r.fact.sourceSubjectId===f.ids.climb);
+    const input={key:'fixture',sourceId:f.input.sourceId,subjectId:f.ids.climb,kind:'PROBLEM' as const,
+      parentId:null,rows,established:false};
+    expect(emptySourceFields('PROBLEM','').stage).toBe('DEVELOPMENT_STARTED');
+    expect(sourceRecordContribution(input).fields.stage).toBe('DEVELOPMENT_STARTED');
+    expect(sourceRecordContribution({...input,established:true}).fields.stage).toBe('DEVELOPMENT_ADVANCED');
+    const retired=f.row('climb','development_stage','POTENTIAL_UNVISITED');
+    expect(()=>sourceRecordContribution({...input,rows:[...rows,retired]})).toThrow();
+    for(const candidate of assemble(f.input))expect(candidate.records.every(r=>r.fields.stage==='DEVELOPMENT_ADVANCED')).toBe(true);
+  });
   it('measures an approach only to its first source-supported sector border and preserves the Raw Fact',()=>{
     const f=fixture(),polygon={type:'Polygon',coordinates:[[[-9.001,37.999],[-8.999,37.999],[-8.999,38.001],[-9.001,38.001],[-9.001,37.999]]]};
     const boundary=f.row('sector','spatial_observation',{schemaVersion:1,contract:'source.spatial-observation.v1',

@@ -44,7 +44,7 @@ export function sourceScalarFacts(rows:readonly CurrentSourceFact[]):SourceSubje
   });
 }
 export function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
-  return {kind,name,description:'',parentId:null,visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:false,
+  return {kind,name,description:'',parentId:null,visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
     spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
 }
@@ -70,7 +70,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   fields.spatial={point,footprint,horizontalUncertaintyMetres:uncertainty,
     precision:point?sketch?'SKETCH':uncertainty!==null&&uncertainty<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
     evidenceIds:active.filter(r=>r.fact.field==='spatial_observation').map(r=>r.fact.revisionId).sort()};
-  fields.stage=active.length?(input.established?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
+  fields.stage=active.length?(input.established?'DEVELOPMENT_ADVANCED':'DEVELOPMENT_STARTED'):'ARCHIVED';
   const statedStage=active.filter(row=>row.fact.field==='development_stage').at(-1);
   if(statedStage)fields.stage=DevelopmentStageSchema.parse(statedStage.fact.value);
   const descriptions=new Map<string,string>();
