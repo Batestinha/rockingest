@@ -1,0 +1,93 @@
+"""Bounded image repair from independently observed leftover topo ink.
+
+Every pass starts from the immutable original. Verification supplies small ink
+polygons, never replacement source facts; another verification must accept the
+result. Exhausting the budget leaves the photo unresolved.
+"""
+import copy
+
+import jsonschema
+
+from .db import add_unit
+from .fact_revisions import wire_digest
+
+RECIPE = 'topo-cleanup-recovery-v1'
+MAX_ROUNDS = 2
+MAX_REGION_SHARE = .02
+MAX_MASK_SHARE = .12
+REGIONS_SCHEMA = {'type': 'array', 'maxItems': 96, 'items': {
+    'type': 'object', 'properties': {
+        'reason': {'type': 'string', 'minLength': 1, 'maxLength': 300},
+        'points': {'type': 'array', 'minItems': 3, 'maxItems': 40, 'items': {
+            'type': 'object', 'properties': {
+                'x': {'type': 'number', 'minimum': 0, 'maximum': 1},
+                'y': {'type': 'number', 'minimum': 0, 'maximum': 1}},
+            'required': ['x', 'y'], 'additionalProperties': False}}},
+    'required': ['reason', 'points'], 'additionalProperties': False}}
+
+
+def repair_key(root, number):
+    return wire_digest([root, RECIPE, number])
+
+
+def verification_keys(root):
+    return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + 1)]]
+
+
+def mask(shape, regions):
+    """Reject wide/degenerate masks instead of repainting a rock face."""
+    import cv2
+    import numpy as np
+    jsonschema.validate(regions, REGIONS_SCHEMA)
+    h, w = shape[:2]
+    output = np.zeros((h, w), 'uint8')
+    for region in regions:
+        points = np.array([[round(p['x'] * (w - 1)), round(p['y'] * (h - 1))]
+                           for p in region['points']], 'int32')
+        area = cv2.contourArea(points)
+        if area < 1 or area / (h * w) > MAX_REGION_SHARE:
+            raise ValueError('topo_repair_region_bound')
+        cv2.fillPoly(output, [points], 1)
+    output = cv2.dilate(output, np.ones((3, 3), 'uint8'))
+    if output.mean() > MAX_MASK_SHARE:
+        raise ValueError('topo_repair_mask_bound')
+    return output
+
+
+def queue(db, unit, result):
+    """One immutable, idempotent cleanup unit per bounded corrective pass."""
+    data = unit['input']
+    number = data.get('repairRound', 0)
+    regions = result.get('remainingInk', [])
+    if not regions or not result['linesRegistered'] or not result['rockPhotograph']:
+        return None
+    if number >= MAX_ROUNDS:
+        return 'budget_exhausted'
+    accumulated = [*data.get('repairRegions', []), *regions]
+    # Enforce geometric bounds before admitting expensive image work. The
+    # normalized polygons also bind correctly when display_photo upscales.
+    try:
+        mask((data['result']['height'], data['result']['width']), accumulated)
+    except (ValueError, jsonschema.ValidationError):
+        return 'mask_rejected'
+    root = data.get('cleanupRootKey', unit['input_key'])
+    next_data = {k: copy.deepcopy(v) for k, v in data.items() if k not in ('result', 'cleanupId', 'images')}
+    next_data.update({'cleanupRootKey': root, 'repairRecipe': RECIPE,
+                     'repairRound': number + 1, 'repairRegions': accumulated,
+                     'previousVerificationId': str(unit['id'])})
+    add_unit(db, unit['version_id'], 'climb_topo_cleanup', repair_key(root, number + 1), next_data)
+    return 'queued'
+
+
+def recover_legacy(db, version_id, root):
+    """Revisit old unresolved verdicts once, retaining the original receipts.
+
+    Old verification could describe leftover ink but could not localize it for
+    cleanup. Pending old jobs already use the current verifier after rollout.
+    """
+    row = db.execute("SELECT input,receipt FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
+                     (version_id, root)).fetchone()
+    if not row or not row['receipt'] or row['receipt'].get('repairRecipe') or row['receipt'].get('preparation'):
+        return
+    add_unit(db, version_id, 'climb_topo_verify', repair_key(root, 'review'),
+             {**row['input'], 'cleanupRootKey': root, 'repairRecipe': RECIPE})

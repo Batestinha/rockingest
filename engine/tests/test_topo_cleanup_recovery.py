@@ -1,0 +1,58 @@
+import copy
+import unittest
+from unittest.mock import patch
+
+from rockingest_engine import topo_cleanup_recovery as recovery
+
+
+def region(x=.48, y=.7, w=.02, h=.02):
+    return {'reason': 'Printed white route number remains', 'points': [
+        {'x': x, 'y': y}, {'x': x + w, 'y': y},
+        {'x': x + w, 'y': y + h}, {'x': x, 'y': y + h}]}
+
+
+class CleanupRecoveryTests(unittest.TestCase):
+    def test_mask_is_small_and_bound_to_normalized_image_coordinates(self):
+        small = recovery.mask((400, 600), [region()])
+        large = recovery.mask((800, 1200), [region()])
+        self.assertTrue(small[284, 294]);self.assertTrue(large[568, 588])
+        self.assertFalse(small[300, 350]);self.assertLess(small.mean(), .002)
+        self.assertLess(abs(small.mean() - large.mean()), .001)
+
+    def test_rejects_a_whole_rock_mask_degenerate_polygon_and_large_total(self):
+        for regions in ([region(0, 0, 1, 1)], [region(w=0)],
+                        [region(x=x, y=y, w=.1, h=.1) for x in (.1, .3, .5, .7) for y in (.1, .3, .5, .7)]):
+            with self.assertRaises(ValueError): recovery.mask((400, 600), regions)
+
+    def test_retry_reuses_original_and_keeps_all_prior_masks_and_evidence(self):
+        data = {'imageBlob': 'immutable-original', 'assetId': 'asset', 'lines': [],
+                'result': {'height': 400, 'width': 600, 'imageBlob': 'failed-cleanup'},
+                'cleanupId': 'cleanup', 'images': ['immutable-original', 'failed-cleanup']}
+        unit = {'id': 'verify', 'input_key': 'root', 'version_id': 'version', 'input': data}
+        before = copy.deepcopy(unit)
+        result = {'linesRegistered': True, 'rockPhotograph': True, 'remainingInk': [region()]}
+        with patch.object(recovery, 'add_unit') as add:
+            self.assertEqual(recovery.queue(None, unit, result), 'queued')
+            retry = add.call_args.args[4]
+            self.assertEqual(retry['imageBlob'], 'immutable-original')
+            self.assertNotIn('result', retry);self.assertNotIn('images', retry)
+            self.assertEqual(retry['previousVerificationId'], 'verify')
+            self.assertEqual(retry['repairRound'], 1)
+            self.assertEqual(add.call_args.args[3], recovery.repair_key('root', 1))
+            second = {**unit, 'input': {**retry, 'result': data['result']}, 'input_key': 'retry'}
+            self.assertEqual(recovery.queue(None, second, {**result, 'remainingInk': [region(x=.6)]}), 'queued')
+            self.assertEqual(add.call_args.args[3], recovery.repair_key('root', 2))
+            self.assertEqual(len(add.call_args.args[4]['repairRegions']), 2)
+        self.assertEqual(unit, before)
+
+    def test_exhausted_budget_and_wrong_source_binding_never_queue_or_accept(self):
+        unit = {'input': {'repairRound': recovery.MAX_ROUNDS}}
+        result = {'linesRegistered': True, 'rockPhotograph': True, 'remainingInk': [region()]}
+        with patch.object(recovery, 'add_unit') as add:
+            self.assertEqual(recovery.queue(None, unit, result), 'budget_exhausted')
+            self.assertIsNone(recovery.queue(None, unit, {**result, 'linesRegistered': False}))
+            self.assertIsNone(recovery.queue(None, unit, {**result, 'rockPhotograph': False}))
+            add.assert_not_called()
+
+
+if __name__ == '__main__': unittest.main()

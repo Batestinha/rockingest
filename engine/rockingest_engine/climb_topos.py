@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 from . import blobs
 from .db import add_unit, connect, enqueue
 from .fact_revisions import wire_digest
+from . import topo_cleanup_recovery as recovery
 
 RECIPE = 'topo-cleanup-v1'
 
@@ -52,13 +53,15 @@ def plan(db, version_id, values):
             'subjectIds': group['subjects'], 'sourcePages': group['pages'], 'lines': group['lines'],
             **({'pdfOriginal': {'blob': version['original_blob'], **group['originalPage']}}
                if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
+        recovery.recover_legacy(db, version_id, key(asset_id, group['lines']))
 
 
 def prepared(db, version_id, values):
     result = {}
     for asset_id, group in groups(values).items():
-        row = db.execute("SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
-                         (version_id, key(asset_id, group['lines']))).fetchone()
+        row = db.execute("""SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_topo_verify'
+                         AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1""",
+                         (version_id, recovery.verification_keys(key(asset_id, group['lines'])))).fetchone()
         if row and row['receipt'] and row['receipt'].get('preparation'):
             result[asset_id] = row['receipt']
     return result
@@ -73,9 +76,12 @@ def clean(data, model, checkpoint):
     lines = copy.deepcopy(data['lines'])
     checkpoint()
     mask = repair.ink_mask(rgb, lines) if lines else None
+    if data.get('repairRegions'):
+        extra = recovery.mask(rgb.shape, data['repairRegions'])
+        mask = extra if mask is None else mask | extra
     fixed = rgb
     attempted = bool(mask is not None and mask.any())
-    embedded = original_pdf_photo(data.get('pdfOriginal'))
+    embedded = original_pdf_photo(data.get('pdfOriginal')) if not data.get('repairRegions') else None
     if embedded is not None:
         # PDF image objects omit vector route ink while preserving the source
         # rock pixels. The independent verifier still checks the original crop,
@@ -173,7 +179,8 @@ def work(model, deadline):
 VERIFY_SCHEMA = {'type': 'object', 'properties': {
     'outcome': {'enum': ['CLEANED', 'ALREADY_CLEAN', 'ORIGINAL_PRESERVED', 'UNRESOLVED']},
     'reason': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
-    'linesRegistered': {'type': 'boolean'}, 'rockPhotograph': {'type': 'boolean'}},
+    'linesRegistered': {'type': 'boolean'}, 'rockPhotograph': {'type': 'boolean'},
+    'remainingInk': recovery.REGIONS_SCHEMA},
     'required': ['outcome', 'reason', 'linesRegistered', 'rockPhotograph'], 'additionalProperties': False}
 
 
@@ -192,25 +199,38 @@ reliably or removal damages rock detail. Explain the visible reason for preservi
 the retained independent lines must still match it. UNRESOLVED is required for missing lines,
 wrong crop, mismatched lines, incomplete removal that can be corrected, or insufficient evidence.
 A failure or unrun cleanup is never a reason to mark ORIGINAL_PRESERVED. Do not accept a diagram
-as a rock photograph. Describe the visible evidence and return JSON.'''
+as a rock photograph. Describe the visible evidence and return JSON.
+For correctable leftover ink, return UNRESOLVED and remainingInk: tightly bounded polygons
+around ALL remaining printed ink, including white/black grade labels, route numbers, endpoint
+circles and their interiors, and coloured fragments. Each polygon uses normalized x/y in
+image 2 (0..1), a visible reason, and at most 2% of the image; all polygons together at most
+12%. Separate distant marks. Do not mask rock, sky, vegetation or an entire route corridor.
+Use an empty remainingInk array for accepted results, damaged rock, wrong crop or mismatched
+lines. This feedback permits at most two additional cleanup passes, always from the original,
+each independently verified again. A spent repair budget never makes a result acceptable.'''
     summary = {k: data[k] for k in ('originalSha256', 'lines')}
     summary['result'] = {k: data['result'][k] for k in ('lines', 'attempted', 'maskOutcome')}
+    summary['repairRound'] = data.get('repairRound', 0)
     response = invoke('topo_verification', instructions+'\n'+json.dumps(summary, ensure_ascii=False),
-                      VERIFY_SCHEMA, str(unit['id']), unit['attempt'], settings, image_blobs=data['images'])
-    jsonschema.validate(response['output'], VERIFY_SCHEMA)
+                      {**VERIFY_SCHEMA, 'required': [*VERIFY_SCHEMA['required'], 'remainingInk']},
+                      str(unit['id']), unit['attempt'], settings, image_blobs=data['images'])
+    jsonschema.validate(response['output'], {**VERIFY_SCHEMA, 'required': [*VERIFY_SCHEMA['required'], 'remainingInk']})
     return {**response['output'], 'provider': response['provider']}
 
 
 def commit(db, unit, result):
     from .climb_assets import remember
     from .climb_assembly import request
-    jsonschema.validate({k: result[k] for k in VERIFY_SCHEMA['required']}, VERIFY_SCHEMA)
+    jsonschema.validate({k: result[k] for k in VERIFY_SCHEMA['properties'] if k in result}, VERIFY_SCHEMA)
     data = unit['input']
     cleaned = db.execute("SELECT receipt FROM units WHERE id=%s AND kind='climb_topo_cleanup'", (data['cleanupId'],)).fetchone()
     if not cleaned or cleaned['receipt'] != data['result']: raise ValueError('topo_cleanup_receipt_binding')
     accepted = result['outcome'] != 'UNRESOLVED' and result['linesRegistered'] and result['rockPhotograph']
+    if result.get('remainingInk'): accepted = False
     if result['outcome'] == 'CLEANED' and not data['result']['attempted']: accepted = False
-    receipt = dict(result)
+    # Retained old provider outputs may finish after a rollout. Preserve them;
+    # an unresolved legacy verdict gets one fresh mask-aware review in plan().
+    receipt = {**result, **({'repairRecipe': recovery.RECIPE} if 'remainingInk' in result else {})}
     if accepted:
         source_id = str(db.execute('SELECT source_id FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()['source_id'])
         original = result['outcome'] in ('ORIGINAL_PRESERVED', 'ALREADY_CLEAN')
@@ -224,8 +244,14 @@ def commit(db, unit, result):
             'cleanupId': data['cleanupId'], 'verificationId': str(unit['id']), 'outcome': result['outcome'],
             'reason': result['reason'], 'lineMatchingSha256': wire_digest(lines)}})
     else:
-        from .climb_recovery import recheck_photo
-        recheck_photo(db, {**unit, 'input': {**data, 'assetId': data['assetId']}}, 'Topo cleanup verification: '+result['reason'])
+        repair_status = recovery.queue(db, unit, result)
+        receipt['repairStatus'] = repair_status or ('source_correction_required'
+            if not result['linesRegistered'] or not result['rockPhotograph'] else 'repair_localization_unresolved')
+        # Ink removal is technical image work. Only a source association/line
+        # failure should send a photograph back through source interpretation.
+        if not result['linesRegistered'] or not result['rockPhotograph']:
+            from .climb_recovery import recheck_photo
+            recheck_photo(db, {**unit, 'input': {**data, 'assetId': data['assetId']}}, 'Topo cleanup verification: '+result['reason'])
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=%s,retry_at=NULL WHERE id=%s',
                (Jsonb(receipt), None if accepted else 'topo_verification_unresolved', unit['id']))
     request(db, unit['version_id'])

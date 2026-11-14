@@ -201,11 +201,42 @@ def ink_mask(rgb, lines):
     reach = max(CORRIDOR_SMALLEST, round(max(h, w) * CORRIDOR_SHARE))
     mask = np.zeros((h, w), 'uint8')
     for line in lines:
-        strokes, _ = line_strokes(rgb, hsv, line, reach)
+        strokes, colour = line_strokes(rgb, hsv, line, reach)
         if strokes is None:
             return None
+        if colour is not None:
+            strokes = marker_interiors(strokes, line, reach)
         mask |= strokes.astype('uint8')
-    return cv2.dilate(mask, np.ones((5, 5), 'uint8'))
+    # A colour threshold omits dark outlines and low-saturation antialiasing.
+    # Leaving those pixels outside the mask lets inpainting copy the marker
+    # back into its centre. Scale this narrow edge margin to the source photo,
+    # bounded to eight pixels on either side rather than widening corridors.
+    edge = max(9, min(17, round(max(h, w) * .006) | 1))
+    return cv2.dilate(mask, np.ones((edge, edge), 'uint8'))
+
+
+def marker_interiors(strokes, line, reach):
+    """Include the white centres/black numbers enclosed by coloured end rings.
+
+    Restrict filling to small, compact holes at the traced endpoints. A route
+    loop around a rock feature is not a printed marker.
+    """
+    import cv2
+    import numpy as np
+    mask = strokes.astype('uint8').copy()
+    _, ends = _trace(mask.shape, line['points'], 1)
+    contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is None: return strokes
+    for contour, entry in zip(contours, hierarchy[0]):
+        if entry[3] < 0: continue
+        x, y, w, h = cv2.boundingRect(contour)
+        area = cv2.contourArea(contour)
+        # The enclosed white part can be a round centre or a narrow numeral.
+        if not (3 <= w <= reach and 3 <= h <= reach and area >= 3): continue
+        centre = np.array([x + w / 2, y + h / 2])
+        if min(np.linalg.norm(centre - end) for end in (ends[0], ends[-1])) <= reach:
+            cv2.drawContours(mask, [contour], -1, 1, -1)
+    return mask > 0
 
 
 def leftover_specks(original, painted, mask, lines):
