@@ -1,0 +1,128 @@
+import unittest
+from unittest.mock import patch
+
+from rockingest_engine import inference_admission, inference_lanes, knowledge, workflows
+from rockingest_engine.source_inference_order import blocked
+from rockingest_engine.db import connect, uid, add_unit
+from test_engine import PersistenceTests as DatabaseFixture
+from test_throughput import PersistenceTests as SourceFixture
+
+
+class SourceInferenceOrderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls): DatabaseFixture.setUpClass.__func__(cls)
+    @classmethod
+    def tearDownClass(cls): DatabaseFixture.tearDownClass.__func__(cls)
+    fixture=SourceFixture.fixture
+    setUp=SourceFixture.setUp
+    tearDown=SourceFixture.tearDown
+    isolated_roots=SourceFixture.isolated_roots
+    queue_ages=SourceFixture.queue_ages
+
+    def unit(self,db,version,kind='climb_topo_verify'):
+        identifier=add_unit(db,version,kind,uid(),{})
+        return db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+
+    def queue(self,db,unit,status='ENQUEUED'):
+        key='unit:'+str(unit['id'])+':0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,unit['id']))
+        workflows.enqueue(db,'unit',key,[str(unit['id']),0],queue='inference')
+        db.execute('UPDATE dbos.workflow_status SET status=%s WHERE workflow_uuid=%s',(status,key))
+
+    def test_newer_auxiliary_calls_wait_for_eligible_source_reviews(self):
+        _,first,_,_=self.fixture();_,second,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(first,second));self.queue_ages(db,versions,(3,2))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
+            later=self.unit(db,versions[1]);self.assertTrue(blocked(db,later))
+            earlier=self.unit(db,versions[0]);self.assertFalse(blocked(db,earlier))
+            # One source's own prep and interpretation remain eligible together.
+            db.execute("UPDATE units SET receipt='{}' WHERE id=%s",(earlier['id'],))
+            db.execute("UPDATE units SET retry_at=now()+interval '1 hour' WHERE id=%s",(first,))
+            self.assertFalse(blocked(db,later),'A delayed retry lends its slot')
+            db.execute('UPDATE units SET retry_at=NULL WHERE id=%s',(first,))
+            original=db.execute('SELECT * FROM units WHERE id=%s',(first,)).fetchone()
+            self.queue(db,original,'PENDING');self.assertFalse(blocked(db,later),'An active call lends the unused slot')
+            db.execute("UPDATE dbos.workflow_status SET status='ENQUEUED' WHERE workflow_uuid=(SELECT workflow_id FROM units WHERE id=%s)",(first,))
+            self.assertTrue(blocked(db,later),'Work queued by the old release still keeps source order')
+            db.execute('UPDATE sources SET retired_at=now() WHERE id=(SELECT source_id FROM versions WHERE id=%s)',(versions[0],))
+            self.assertFalse(blocked(db,later))
+            db.rollback()
+
+    def test_linked_source_inherits_its_older_family_position(self):
+        _,first,_,_=self.fixture();_,second,_,_=self.fixture();_,third,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(first,second,third));self.queue_ages(db,versions,(4,1,2))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
+            db.execute('UPDATE sources SET parent_id=(SELECT source_id FROM versions WHERE id=%s) WHERE id=(SELECT source_id FROM versions WHERE id=%s)',(versions[0],versions[1]))
+            db.execute("UPDATE units SET receipt='{}' WHERE version_id=%s",(versions[0],))
+            later=self.unit(db,versions[2]);self.assertTrue(blocked(db,later))
+            db.execute('UPDATE versions SET current=false WHERE id=%s',(versions[1],))
+            self.assertFalse(blocked(db,later),'Obsolete source work cannot block')
+            db.rollback()
+
+    def test_native_slots_include_rootless_preparation(self):
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=self.isolated_roots(db,(work,))[0]
+            self.queue(db,self.unit(db,version))
+            with patch.object(inference_lanes,'parser_due',return_value=False):
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1)
+                self.queue(db,self.unit(db,version,'climb_access_verify'))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),0)
+            db.rollback()
+
+    def test_running_calls_and_retained_paid_results_finish_without_reordering(self):
+        _,first,_,_=self.fixture();_,second,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(first,second));self.queue_ages(db,versions,(3,2))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
+            later=self.unit(db,versions[1]);self.assertTrue(blocked(db,later))
+            attempt=uid()
+            db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state)
+                VALUES(%s,%s,0,'topo_verification',%s,'fixture','fixture',1,'{}','fixture','running')''',
+                (attempt,later['id'],uid()))
+            self.assertFalse(blocked(db,later))
+            db.execute("UPDATE agent_attempts SET state='succeeded',output_blob='retained-fixture' WHERE id=%s",(attempt,))
+            self.assertFalse(blocked(db,later))
+            db.execute("UPDATE agent_attempts SET state='failed',output_blob=NULL WHERE id=%s",(attempt,))
+            self.assertTrue(blocked(db,later),'An actual failed call does not hold priority forever')
+            db.rollback()
+
+    def test_new_preparation_kinds_respect_pause_before_context_or_provider(self):
+        _,work,_,_=self.fixture()
+        for kind in ('climb_access_assess','climb_access_verify','climb_topo_verify'):
+            with self.subTest(kind=kind):
+                self.assertIn(kind,inference_admission.AI_KINDS)
+                with connect() as db:
+                    version=db.execute('SELECT version_id FROM units WHERE id=%s',(work,)).fetchone()['version_id']
+                    unit=self.unit(db,version,kind)
+                with (patch('rockingest_engine.source_context.bind_cited_context',side_effect=AssertionError('Paused work reached context')),
+                     patch.object(workflows,'perform',side_effect=AssertionError('Paused work reached provider')),
+                     patch.object(workflows,'schedule_next')):
+                    result=workflows.attempt_unit(str(unit['id']),0)
+                self.assertEqual(result['waiting'],'administrative_pause')
+
+    def test_already_queued_auxiliary_work_returns_to_durable_arbitration(self):
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM units WHERE id=%s',(work,)).fetchone()['version_id']
+            unit=self.unit(db,version,'map_calibration');self.queue(db,unit)
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+        with (patch('rockingest_engine.source_inference_order.blocked',return_value=True),
+              patch('rockingest_engine.source_context.bind_cited_context',side_effect=AssertionError('Waiting work reached context')),
+              patch.object(workflows,'perform',side_effect=AssertionError('Waiting work reached provider')),
+              patch.object(workflows,'schedule_next')):
+            result=workflows.attempt_unit(str(unit['id']),0)
+        self.assertEqual(result['waiting'],'inference_source_order')
+        self.assertGreaterEqual(result['retryAfter'],60)
+        with connect() as db:
+            waiting=db.execute('SELECT * FROM units WHERE id=%s',(unit['id'],)).fetchone()
+            self.assertIsNone(waiting['receipt'])
+            self.assertEqual(waiting['workflow_id'],'retry:'+str(unit['id'])+':1')
+            self.assertEqual(waiting['input'],unit['input'])
+            self.assertIsNone(waiting['last_execution_error'])
+
+
+if __name__=='__main__': unittest.main()

@@ -251,8 +251,9 @@ def schedule_next(db, version_id):
                       (version_id, kinds)).fetchone():
             continue
         fresh_due = queue == 'extract' and fresh_extraction_due(db, version_id)
-        row = db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind=ANY(%s)
+        row = db.execute('''SELECT id,attempt,kind,version_id FROM units WHERE version_id=%s AND kind=ANY(%s)
                             AND receipt IS NULL AND workflow_id IS NULL
+                            AND (retry_at IS NULL OR retry_at<=now())
                             AND (kind<>'categorize_source' OR input ? 'catalog')
                             AND (input->>'evidenceScope' IS DISTINCT FROM 'image' OR NOT (input ? 'webEvidence') OR NOT EXISTS(
                                 SELECT 1 FROM units written WHERE written.version_id=units.version_id
@@ -273,6 +274,9 @@ def schedule_next(db, version_id):
                                 WHEN input->>'evidenceScope'='photo' THEN 4 ELSE 5 END,ordinal LIMIT 1''',
                          (version_id, kinds, fresh_due)).fetchone()
         if row:
+            if queue=='extract':
+                from .source_inference_order import blocked
+                if blocked(db,row):continue
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue)

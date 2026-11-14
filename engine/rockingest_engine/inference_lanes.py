@@ -62,8 +62,10 @@ def parser_may_start(db):
 
 def interpretation_slots(db, running, capacity=CAPACITY):
     """Free slots for source interpretation, keeping one for waiting parser work."""
-    free = capacity - running
+    parser, other = occupancy(db)
+    # Map and climb-preparation work has no interpretation root, but still
+    # occupies the same queue. Include it without double-counting native roots.
+    free = capacity - max(running,parser+other)
     if free <= 0:
         return 0
-    parser, _ = occupancy(db)
     return free - 1 if parser == 0 and parser_due(db) else free
