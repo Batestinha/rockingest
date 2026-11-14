@@ -824,15 +824,20 @@ def attempt_unit(unit_id, attempt):
         if source['retired_at']:
             return {'retired': True}
     try:
+        from .inference_admission import admission,Deferred,AI_KINDS
+        from .source_inference_order import blocked as source_order_blocked
         from .source_context import bind_cited_context
         from .interpretation_context import attach as attach_interpretation_context
         with connect() as db:
+            if unit['kind'] in AI_KINDS:
+                if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
+                    raise Deferred('administrative_pause')
+                if source_order_blocked(db,unit):raise Deferred('inference_source_order')
             unit = bind_cited_context(db, unit)
             unit = attach_interpretation_context(db, unit)
         from .timing import execution
         from .interpretation import KINDS as INTERPRETATION_KINDS
         from contextlib import nullcontext
-        from .inference_admission import admission,Deferred,AI_KINDS
         scope=admission() if unit['kind'] in AI_KINDS else nullcontext()
         with scope:
             with connect() as db:
