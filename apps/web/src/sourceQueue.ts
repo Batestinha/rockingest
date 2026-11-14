@@ -2,11 +2,22 @@ import type {SourceProgress} from '@topomare/rockingest-core';
 
 export type QueueSection='processing'|'ready_for_review'|'reviewed';
 
-/** The one progress figure a queue row shows: pages with all automated work finished. */
+/** Pages that have finished processing at least once in this captured version. */
 export function queuePages(progress:SourceProgress){
   const total=progress.verification.total??0;
   const completed=Math.min(total,progress.details?.fullyProcessedPages??progress.verification.completed);
   return {completed,total,percent:total?Math.floor(completed/total*100):0};
+}
+
+/** Reopened checks are separate from the page's completed processing milestone. */
+export function recheckingPages(progress:SourceProgress){
+  return Math.max(0,queuePages(progress).completed-progress.verification.completed);
+}
+
+export function hasBackgroundWork(progress:SourceProgress){
+  return recheckingPages(progress)>0||Boolean(progress.followUp?.delivery.pending)
+    ||Boolean(progress.followUp?.work.some(work=>work.pending>0))
+    ||Boolean(progress.remaining?.some(work=>work.count>0));
 }
 
 /** Pages a person finished, out of those a person decided on or still has to. Automatic approvals count for neither. */

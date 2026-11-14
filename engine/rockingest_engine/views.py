@@ -70,7 +70,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
     awaiting_source = counts['pending'] if version['sha256'] is None else counts['unverified']
     counts['pending'] -= awaiting_source
     complete = (version.get('review_ready_at') or version['complete_at']) is not None
-    activity = ('Automated processing complete' if complete else
+    activity = ('Ready for review' if complete else
                 'Some pages need further interpretation; automatic retry is scheduled' if any(u['error_code'] == 'interpretation_not_verified' for u in errors) else errors[0]['error_code'].replace('_', ' ') if errors else
                 'Sealing captured source' if any(u['kind']=='seal_source' and u['receipt'] is None for u in units) else
                 'Capturing source' if not version['capture_closed'] else 'Checking source meaning and relationships')
@@ -139,7 +139,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
                 else r['code'].replace('_',' '),'count':r['n'],'retryAt':None} for r in blockers)
     if processing_details:
         from .processing import details
-        progress['details'] = details(db, source, version, progress)
+        progress['details'] = details(db, source, version, progress, page_stages=stages)
     return {'sourceId': str(source['id']), 'documentId': str(version['id']), 'displayName': source['display_name'],
             'sourceKind': source['kind'], 'sourceUrl': source['url'], 'parentSourceId': str(source['parent_id']) if source['parent_id'] else None,
             'addedAt': iso(source['created_at']), 'originPageUrl': source['origin_url'], 'status': 'ready_for_review' if counts['pending'] else 'approved' if complete else 'processing',

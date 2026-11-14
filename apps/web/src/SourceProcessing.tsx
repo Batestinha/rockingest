@@ -6,10 +6,11 @@ import {ingestApi} from './api.js';
 import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress,progressAge} from './SourceProgress.js';
+import {hasBackgroundWork,recheckingPages} from './sourceQueue.js';
 
 const {Text,Paragraph}=Typography;
 const labels={ocr:'OCR and text cleanup',conversion:'HTML page reconstruction',capture:'Pages captured',extraction:'Pages fully extracted',
-  verification:'Pages AI verified',correction:'Corrections',parser_improvement:'Improving extraction',patch:'Software changes'} as const;
+  verification:'Pages with current checks complete',correction:'Corrections',parser_improvement:'Improving extraction',patch:'Software changes'} as const;
 const states={pending:'Pending',running:'In progress',complete:'Complete',not_needed:'Not needed',unrecorded:'Not recorded'} as const;
 const outcomes={deployed:'Deployed',replaced:'Superseded',rejected:'Correction requested',accepted:'Verified',failed:'Attempt failed',
   completed:'Completed',in_progress:'In progress',awaiting_worker:'Awaiting worker'} as const;
@@ -90,7 +91,7 @@ export function paceText(pace:ReturnType<typeof processingPace>){
 type Health={tone:'success'|'warning'|'danger'|'secondary';text:string};
 export function processingHealth(p:SourceProgress,now=Date.now(),waitingTurn=false):Health{
   if(p.automatedComplete&&p.followUp?.delivery.failed)return {tone:'warning',text:t('Review available · delivery retrying')};
-  if(p.automatedComplete&&p.followUp?.work.length)return {tone:'success',text:t('Review available · background checks')};
+  if(p.automatedComplete&&hasBackgroundWork(p))return {tone:'success',text:t('Review available · background activity')};
   if(p.automatedComplete)return {tone:'success',text:t('Processing complete')};
   const blocking=p.issues.find(issue=>issue.kind==='defect'||issue.kind==='external');
   if(blocking)return {tone:'danger',text:t('Needs attention: {0}',t(blocking.message))};
@@ -126,13 +127,14 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
   if(!d)return <div className="processing-fallback"><SourceCaptureProgress progress={p} kind={kind}/><SourceReviewProgress progress={p}/><SourceActivityProgress progress={p} nextCheckAt={null}/><SourceFollowUp progress={p}/></div>;
   const runElapsed=p.interpretation?.schemaVersion===3?p.interpretation.wallSeconds:p.workflow?.timing?.runRealSeconds;
   const stages=[...d.stages].sort((a,b)=>stageOrder.indexOf(a.key)-stageOrder.indexOf(b.key));
-  const pace=processingPace(p,d.fullyProcessedPages),health=processingHealth(p);
+  const pace=processingPace(p,p.verification.completed),health=processingHealth(p),rechecking=recheckingPages(p);
   const blocking=p.issues.filter(issue=>issue.kind==='defect'||issue.kind==='external');
   const interpretation=p.interpretation;
   const blockers=interpretation?.schemaVersion===3?interpretation.stages.interpretation.blocked+interpretation.stages.reconciliation.blocked:0;
   return <>
     <div className="processing-review-summary" role="group" aria-label={t('Current processing run')}><div>
-      <Text strong>{t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages fully processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
+      <Text strong>{t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
+      {rechecking>0?<Text type="secondary" className="source-progress-line">{t('{0} pages awaiting rechecks',rechecking)}</Text>:null}
       <Text type={health.tone==='secondary'?'secondary':health.tone} className="source-progress-line">{health.text}</Text>
       {!p.automatedComplete?<Text type="secondary" className="source-progress-line">
         {paceText(pace)}
@@ -146,7 +148,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       <li className={`processing-stage processing-stage-${p.automatedComplete?'complete':'pending'}`}>
         <span className="processing-stage-icon" aria-hidden="true">{p.automatedComplete?<Check size={16}/>:stages.length+1}</span>
         <div className="processing-stage-content"><Text strong className="processing-stage-title">{t('Pages ready for review')}</Text>
-          <Text type="secondary" className="processing-state">{t(p.automatedComplete?'Processing complete':'Available so far')}</Text>
+          <Text type="secondary" className="processing-state">{t(p.automatedComplete?'Initial processing complete':'Available so far')}</Text>
           <Text className="processing-page-count">{t('{0} / {1} pages',d.fullyProcessedPages,p.verification.total??'…')}</Text>
           <Text>{t('{0} individual facts',p.facts.ready)}</Text>
         </div>
@@ -164,7 +166,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       <div className="processing-status"><Clock3 size={16} aria-hidden="true"/>
         <div>{d.current.length?d.current.map((work,index)=><Text key={index} className="source-progress-line">
           {t(labels[work.stage])}{work.pageNumber!==null?` · ${t('Page {0}',work.pageNumber)}`:''} · {t('attempt {0}',work.attempt)} · {processingDuration(work.elapsedSeconds)}
-        </Text>):<Text>{sentence(t(p.automatedComplete?(p.followUp?.delivery.pending||p.followUp?.work.length?'Source processing is complete; background activity is listed separately.':'All automated work is complete.'):p.issues.length?p.activity:'Waiting for the next processing slot.'))}</Text>}
+        </Text>):<Text>{sentence(t(p.automatedComplete?(hasBackgroundWork(p)?'Initial processing is complete; background activity continues.':'All automated work is complete.'):p.issues.length?p.activity:'Waiting for the next processing slot.'))}</Text>}
         <Text type="secondary" className="source-progress-line">{t('Last progress: {0}',progressAge(p.lastProgressAt))}</Text></div>
       </div>
       {interpretation?<div className="processing-review-summary" role="group" aria-label={t('Source understanding')}><div>
@@ -204,8 +206,8 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       {p.issues.filter(issue=>issue.kind==='wait').map((issue,index)=><Text key={index} type="secondary" className="source-progress-line">
         {t(issue.stage)}: {t(issue.message)}{issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</Text>)}
     </>},{key:'timing',label:t('Historical timing and page-count details'),children:<>
-      <Paragraph>{t('Pages fully processed have completed all automated checks. Individual facts may become available earlier.')}</Paragraph>
-      <Paragraph>{t('{0} pages fully processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewedByPerson??p.facts.reviewed)}</Paragraph>
+      <Paragraph>{t('Processed pages have finished automated checks at least once. Later rechecks are counted separately. Individual facts may become available earlier.')}</Paragraph>
+      <Paragraph>{t('{0} pages processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewedByPerson??p.facts.reviewed)}</Paragraph>
       {interpretation?<>
         <Paragraph>{t('Source sections and original images are interpreted together. Review pages show the resulting evidence; page layout does not create extra interpretation work.')}</Paragraph>
         <Paragraph>{t('{0} / {1} interpretations passed their first independent review',interpretation.firstPass.accepted,interpretation.firstPass.total)}</Paragraph>

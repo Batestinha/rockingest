@@ -515,8 +515,9 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
   .source-row-summary{grid-template-columns:32px minmax(0,1fr) auto;gap:2px 8px;padding:6px 10px 6px 4px}
   .source-child .source-row-summary{padding-inline-start:12px}
   .source-row-name{grid-column:2/4}
-  .source-row-pages{grid-column:2;grid-row:2;flex-direction:row;align-items:center;gap:8px}
+  .source-row-pages{grid-column:2;grid-row:2;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px}
   .source-row-pages .ant-progress{flex:1;min-width:30px}.source-row-pages .ant-typography{white-space:nowrap}
+  .source-row-pages .source-row-rechecks{flex-basis:100%;white-space:normal}
   .source-row-reviewed{grid-column:2;grid-row:3;flex-wrap:wrap}
   .source-row-automatic{flex-basis:100%}
   .source-row-reviewed:empty{display:none}

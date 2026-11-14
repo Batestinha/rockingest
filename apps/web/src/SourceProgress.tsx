@@ -84,7 +84,7 @@ export function SourceActivityProgress({progress:p,nextCheckAt}:{progress:Source
         Math.floor(wait.capacity.availableMiB),Math.ceil(wait.capacity.requiredMiB))}</Text>:null}
     </div>)}
     {p.linkedSources.total>0?<Text>{t('Linked files fully ingested: {0} / {1}',p.linkedSources.complete,p.linkedSources.total)}</Text>:null}
-    {p.automatedComplete?<Tag color="green">{t('100% ingested · 0 automated work left')}</Tag>:null}
+    {p.automatedComplete?<Tag color="green">{t('Initial processing complete')}</Tag>:null}
     {p.issues.map((issue,index)=><div key={index} className={`source-progress-issue source-progress-issue-${issue.kind}`}>
       <Tag color={issueColors[issue.kind]}>{t(issueLabels[issue.kind])}{issue.count>1?` × ${issue.count}`:''}</Tag>
       <Text className="source-progress-line">{t(issue.stage)}: {t(issue.message)}</Text>

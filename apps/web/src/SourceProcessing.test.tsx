@@ -13,7 +13,7 @@ afterEach(()=>publishPreferences({language:'pt'}));
 
 function timingFixture(){
   const timing={startedAt:'2026-10-15T03:56:54Z',elapsedSeconds:756688,activeSeconds:2931,activeCoverage:'partial'};
-  return {automatedComplete:false,verification:{total:664},facts:{ready:10,reviewed:0},issues:[],lastProgressAt:null,
+  return {automatedComplete:false,verification:{completed:0,total:664},facts:{ready:10,reviewed:0},issues:[],lastProgressAt:null,
     details:{stages:[{key:'verification',state:'pending',completed:0,total:664,timing}],current:[],fullyProcessedPages:0,
       totalTiming:{...timing,startedAt:'2026-10-13T18:44:06Z',elapsedSeconds:876256},reviewTiming:timing,verificationAttempts:2,correctionAttempts:1},
     interpretation:{schemaVersion:3,units:{total:664,started:1,complete:0},findings:{resolved:0,open:0},readyFeatures:0,referenceImages:0,
@@ -37,6 +37,25 @@ it('keeps review available and reports delivery and scoped refinements separatel
   expect(text).not.toContain('All automated work is complete.');
   progress.facts.ready=0;progress.facts.reviewed=10;
   expect(queueSection(progress)).toBe('reviewed');
+});
+
+it.each([
+  ['en','664 / 664 pages processed','662 pages awaiting rechecks','Review available · background activity','Pages with current checks complete'],
+  ['pt','664 / 664 páginas processadas','662 páginas à espera de nova verificação','Revisão disponível · atividade em segundo plano','Páginas com as verificações atuais concluídas'],
+] as const)('retains completed processing while clearly showing reopened checks in %s',(language,completed,rechecks,health,current)=>{
+  publishPreferences({language});
+  const progress=timingFixture();progress.automatedComplete=true;
+  progress.verification.completed=2;
+  progress.details!.fullyProcessedPages=664;
+  progress.details!.stages[0]!.completed=2;
+  progress.details!.stages[0]!.state='pending';
+  progress.facts.pagesReviewed=466;progress.facts.pagesReviewable=506;
+  const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>));
+  expect(text).toContain(completed);expect(text).toContain(rechecks);expect(text).toContain(health);
+  expect(text).toContain(current);expect(text).toContain('2 / 664');
+  expect(text).not.toContain('All automated work is complete.');
+  expect(text).not.toContain('Todo o trabalho automático está concluído.');
+  expect(progress.facts.pagesReviewed).toBe(466);
 });
 
 it.each([
@@ -82,7 +101,7 @@ it('keeps a completed run on its recorded duration',()=>{
 it.each([['en','Improving extraction'],['pt','A melhorar a extração']] as const)('renders parser learning activity in %s', (language,label)=>{
   publishPreferences({language});
   const timing={startedAt:null,elapsedSeconds:40,activeSeconds:40,activeCoverage:'recorded'};
-  const progress={automatedComplete:false,verification:{total:20},facts:{ready:0,reviewed:0},issues:[],lastProgressAt:null,
+  const progress={automatedComplete:false,verification:{completed:0,total:20},facts:{ready:0,reviewed:0},issues:[],lastProgressAt:null,
     details:{stages:[],current:[{stage:'parser_improvement',pageId:null,pageNumber:null,attempt:2,elapsedSeconds:10}],
       fullyProcessedPages:0,totalTiming:timing,reviewTiming:timing,verificationAttempts:0,correctionAttempts:0}} as unknown as SourceProgress;
   const text=renderToStaticMarkup(<SourceProcessing progress={progress} kind="file" onHistory={()=>{}}/>).replace(/<[^>]+>/g,'');
@@ -93,7 +112,7 @@ it('keeps finished originals separate from a technically blocked comparison',()=
   publishPreferences({language:'en'});
   const timing={elapsedSeconds:60,activeSeconds:20,activeCoverage:'complete'};
   const stage={required:1,verified:0,outstanding:1,blocked:1,sourceConflicts:0,superseded:0,startedAt:null,lastProgressAt:null};
-  const progress={automatedComplete:false,verification:{total:20},facts:{ready:10,reviewed:0},issues:[],lastProgressAt:null,
+  const progress={automatedComplete:false,verification:{completed:19,total:20},facts:{ready:10,reviewed:0},issues:[],lastProgressAt:null,
     details:{stages:[],current:[],fullyProcessedPages:19,totalTiming:timing,reviewTiming:timing,verificationAttempts:2,correctionAttempts:1},
     interpretation:{schemaVersion:3,units:{total:21,started:21,complete:20},findings:{resolved:0,open:0},
       readyFeatures:0,referenceImages:0,stages:{interpretation:{...stage,required:20,verified:20,outstanding:0,blocked:0},reconciliation:stage},
@@ -111,7 +130,7 @@ it('reports automatically settled checks as finished work marked for review, not
   publishPreferences({language:'en'});
   const timing={elapsedSeconds:60,activeSeconds:20,activeCoverage:'complete'};
   const stage={required:3,verified:1,settled:2,outstanding:0,blocked:0,sourceConflicts:0,superseded:0,startedAt:null,lastProgressAt:null};
-  const progress={automatedComplete:true,verification:{total:20},facts:{ready:10,reviewed:0},issues:[],lastProgressAt:null,
+  const progress={automatedComplete:true,verification:{completed:20,total:20},facts:{ready:10,reviewed:0},issues:[],lastProgressAt:null,
     details:{stages:[],current:[],fullyProcessedPages:20,totalTiming:timing,reviewTiming:timing,verificationAttempts:2,correctionAttempts:1},
     interpretation:{schemaVersion:3,units:{total:23,started:23,complete:23},findings:{resolved:0,open:4},
       readyFeatures:0,referenceImages:0,stages:{interpretation:{...stage,required:20,verified:19,settled:1},reconciliation:stage},
@@ -129,6 +148,7 @@ function caboFixture(){
   const timing={startedAt:null,elapsedSeconds:60,activeSeconds:20,activeCoverage:'complete'};
   const stage=(key:string,state:string,completed:number,total:number)=>({key,state,completed,total,timing});
   const progress=timingFixture();
+  progress.verification.completed=409;
   progress.facts.ready=18013;progress.lastProgressAt=new Date().toISOString();
   progress.details={...progress.details!,fullyProcessedPages:409,stages:[stage('conversion','complete',664,664),stage('capture','complete',80,80),
     stage('extraction','pending',403,664),stage('verification','pending',409,664)]} as SourceProgress['details'];
@@ -146,7 +166,7 @@ it('answers what is ready, what is left and how fast before the details',()=>{
   publishPreferences({language:'en'});
   const markup=renderToStaticMarkup(<SourceProcessing progress={caboFixture()} kind="web" onHistory={()=>{}}/>);
   const text=visibleText(markup);
-  expect(text).toContain('18,013 facts ready to review · 409 / 664 pages fully processed');
+  expect(text).toContain('18,013 facts ready to review · 409 / 664 pages processed');
   expect(text).toContain('In the last hour: 15 pages verified · 10 reopened for another check · about 2 d 3 h left at this pace');
   expect(text).toContain('Waiting: Waiting for the server CPU to free up');
   // An expected wait is explained once, not raised as a warning box.
