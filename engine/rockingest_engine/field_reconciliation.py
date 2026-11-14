@@ -64,17 +64,25 @@ def reading(db,item,cache):
         for related in kept[ref]['relatedFeatures']:feature(related)
         for subject in kept[ref]['subjectIds']:collect(subject)
     feature(claim.get('featureId'))
-    for entity in list(selected.values()):
-        for item_feature in k.anonymous_identity_features(entity,graph,packet):feature(item_feature['id'])
+    identity_claims={};visited=set()
+    while pending:=set(selected)-visited:
+        for ref in sorted(pending):
+            visited.add(ref);entity=selected[ref]
+            for item_feature in k.anonymous_identity_features(entity,graph,packet):feature(item_feature['id'])
+            for support in k.anonymous_identity_claims(entity,graph,packet):
+                identity_claims[support['id']]=copy.deepcopy(support)
+                collect(support.get('targetId'));feature(support.get('featureId'))
     refs=set(claim['evidence'])
     for entity in selected.values():refs.update(entity['evidence']);refs.update(k.definition_evidence(entity,packet))
     for item_feature in kept.values():refs.add(item_feature['anchorId'])
+    for support in identity_claims.values():refs.update(support['evidence'])
     anchors={a['id']:a for a in packet['anchors']}
     protected=bool(db.execute(f'SELECT ({protected_sql()}) AS protected FROM facts f WHERE id=%s',
                              (item['id'],)).fetchone()['protected'])
     content={'sourceKey':row['source_key'],'subjectKey':item['subject_key'],'field':item['field'],
              'claim':claim,'entities':list(selected.values()),'features':list(kept.values()),
              'anchors':[anchors[ref] for ref in sorted(refs)],'protected':protected}
+    if identity_claims:content['identityClaims']=list(identity_claims.values())
     identity=digest(content)
     snapshot={'factId':str(item['id']),'factSha256':item['fact_sha256'],
               'dependencySha256':item['dependency_sha256'],'interpretationId':str(row['id']),
@@ -185,7 +193,7 @@ def evidence_blob(db,identifier,cache):
 def packet_for(db,version_id,subject,field,records):
     """Read-only builder also used to freeze actual reconciliation bench inputs."""
     readings=sorted({r[0]['id']:r[0] for r in records}.values(),key=lambda r:r['id'])
-    sha=signature(readings);targets={};contexts={};subjects={};features={};renamed=[]
+    sha=signature(readings);targets={};contexts={};subjects={};features={};identity_claims={};renamed=[]
     for index,record in enumerate(readings):
         prefix=f'r{index}:';record=copy.deepcopy(record)
         for entity in record['entities']:
@@ -197,6 +205,11 @@ def packet_for(db,version_id,subject,field,records):
             feature['subjectIds']=[prefix+ref for ref in feature['subjectIds']]
             feature['relatedFeatures']=[prefix+ref for ref in feature['relatedFeatures']]
             features[feature['id']]=feature
+        for support in record.get('identityClaims',[]):
+            support['id']='identity-context:'+prefix+support['id'];support['subjectId']=prefix+support['subjectId']
+            if support.get('targetId'):support['targetId']=prefix+support['targetId']
+            if support.get('featureId'):support['featureId']=prefix+support['featureId']
+            identity_claims[support['id']]=support
         claim=record['claim'];claim['id']=prefix+claim['id'];claim['subjectId']=prefix+claim['subjectId']
         if claim.get('targetId'):claim['targetId']=prefix+claim['targetId']
         if claim.get('featureId'):claim['featureId']=prefix+claim['featureId']
@@ -218,6 +231,7 @@ def packet_for(db,version_id,subject,field,records):
         'readings':renamed,'subjects':list(subjects.values()),'features':list(features.values()),
         'availableContext':[{'id':a['id'],'kind':a['kind'],'pageId':a['pageId']} for a in contexts.values()],
         'contextSources':sorted({snapshot['evidenceBlob'] for _,snapshot,_ in records})}
+    if identity_claims:packet['reconciliation']['identityClaims']=list(identity_claims.values())
     return packet
 
 
@@ -351,6 +365,7 @@ RULE_REASONS={
     'reconciliation_unknown_feature':'Use only the supplied feature IDs.',
     'reconciliation_subject_scope_escape':'Output claims must be about the indicated subject.',
     'reconciliation_identity_context_conflict':'The supplied identities disagree. Use identity_review if they need correction.',
+    'reconciliation_identity_context_mutation':'Give output claims new IDs. The supplied identity claims are read-only context.',
     'reconciliation_unknown_context':'Request only IDs listed in availableContext.',
     'reconciliation_context_request_invalid':'Use contextRequests with evidence_required, and only with that outcome.',
 }
@@ -414,6 +429,8 @@ def proposal_graph(value,packet):
     if set(given)!=wanted or len(given)!=len(wanted):raise ValueError('reconciliation_readings_incomplete')
     claims=value['claims'];ids=[c['id'] for c in claims]
     if len(set(ids))!=len(ids):raise ValueError('reconciliation_duplicate_claim')
+    if set(ids)&{c['id'] for c in context.get('identityClaims',[])}:
+        raise ValueError('reconciliation_identity_context_mutation')
     if value['outcome'] in ('identity_review','evidence_required'):
         if claims:raise ValueError('reconciliation_dependent_work_has_claims')
     elif not claims:raise ValueError('reconciliation_empty_resolution')
@@ -446,6 +463,14 @@ def proposal_graph(value,packet):
     # Identity geometry stays evidence, never an extra published field.
     for item in context['features']:
         if any(ref in chosen and not chosen[ref]['name'] and not chosen[ref]['label'] for ref in item['subjectIds']):feature(item['id'])
+    identity_claims={};visited=set()
+    while pending:=set(chosen)-visited:
+        for ref in sorted(pending):
+            visited.add(ref)
+            for support in context.get('identityClaims',[]):
+                if support['subjectId']!=ref:continue
+                identity_claims[support['id']]=copy.deepcopy(support)
+                entity(support.get('targetId'));feature(support.get('featureId'))
     # Readings have separate local IDs for the same already projected identity.
     # Joining those references is bookkeeping, not a new identity decision. Keep
     # every original citation and the immutable reading payloads for review.
@@ -478,11 +503,15 @@ def proposal_graph(value,packet):
             current[key]=sorted(set(current.get(key,[]))|set(item.get(key,[])))
     projected=copy.deepcopy(claims)
     for claim in projected:claim['subjectId']=aliases[claim['subjectId']]
+    for support in identity_claims.values():
+        support['subjectId']=aliases[support['subjectId']]
+        if support.get('targetId'):support['targetId']=aliases[support['targetId']]
+        projected.append(support)
     for item in kept.values():item['subjectIds']=sorted({aliases[ref] for ref in item['subjectIds']})
     graph={'entities':list(identities.values()),'claims':projected,'features':list(kept.values())}
     scope=validation_packet(graph,packet)
     graph['coverage']=[{'anchorId':anchor,'classification':'represented',
-        'claimIds':[c['id'] for c in claims if anchor in c['evidence']],
+        'claimIds':[c['id'] for c in projected if anchor in c['evidence']],
         'featureIds':[f['id'] for f in kept.values() if f['anchorId']==anchor],
         'reason':'Coverage of the compared field; original interpretations retain whole-source coverage.'}
         for anchor in scope['targets']] if claims else []

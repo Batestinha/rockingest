@@ -156,13 +156,16 @@ systems, rating stars and unknown placeholders. Do not invent a name for an unna
 A pitch drawn without a printed name or number may have empty name and label when its parent route
 and a linked route_line on the target image identify it. The internal record ID is not a printed label.
 Verify actual pitch boundaries from the source; an arbitrary piece of a stroke is not a new pitch.
-An unnamed, unnumbered problem or route may likewise use empty name and label when a
-distinct supported route_line identifies it. Use field=location_description for source-supported
-textual whereabouts without coordinates. Its evidence must identify the containing place or
-approach, not just say that the position is unknown. Preserve broad uncertainty explicitly.
+An unnamed, unnumbered climb may use empty name and label when a distinct supported route_line
+or its own defining textual whereabouts identifies it. Use field=location_description for
+source-supported textual whereabouts without coordinates. Its evidence must identify the containing
+place or approach, not just say that the position is unknown. Preserve broad uncertainty explicitly.
 An actually unnamed physical boulder or cliff may have empty name and label when its own annotation,
-map_marker or rock_photo box/polygon identifies that rock on a defining target image. Never invent a
-rock's name from a page title, or a physical rock merely to group a catalogue's climbs by geographical sector.
+map_marker or rock_photo region identifies it on a defining target image, or a location_description
+claim identifies it in defining target text. A text reading must not invent a name or annotate a
+context-only image to satisfy identity validation. Independently verify that the source establishes
+this physical rock and its whereabouts; a geographical sector alone does not invent one rock for
+its whole catalogue. Retain available photos, lines and maps for their own processing.
 Keep a pitch grade attached to that supported pitch and its evidence, not as an overall route grade.
 A multipitch catalogue Grade cell can contain a sequence such as "6a, V+, IV" or
 "A0/7a, 6a, V+, III, IV". Preserve that complete literal cell as source_attribute with

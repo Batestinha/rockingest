@@ -30,6 +30,39 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_unnamed_rocks_and_climbs_accept_defining_textual_whereabouts_without_inventing_names(self):
+        for kind in ('boulder','cliff','problem','route'):
+            with self.subTest(kind=kind):
+                packet,graph=sample();entity=graph['entities'][0]
+                packet['anchors'][0]['text']='The unnamed rock and its unnamed climb are at the western face beside the stream.'
+                entity.update(kind=kind,name='',label='',definitionEvidence=['t1'])
+                graph['entities']=[entity]
+                graph['claims'][0].update(id='where',subjectId='c',field='location_description',value='At the western face beside the stream')
+                graph['coverage'][0]['claimIds']=['where']
+                self.assertEqual(k.validate(graph,packet),[])
+                original=copy.deepcopy(graph)
+                from rockingest_engine.interpretation_publish import projected_identities
+                row={'id':uid(),'version_id':uid()};first=projected_identities(row,graph,packet)['c']['key']
+                self.assertEqual(projected_identities(row,graph,packet)['c']['key'],first)
+                self.assertNotEqual(projected_identities({**row,'id':uid()},graph,packet)['c']['key'],first)
+                graph['entities'].append({**entity,'id':'other'})
+                graph['claims'].append({**graph['claims'][0],'id':'other-where','subjectId':'other'})
+                other=projected_identities(row,graph,packet)['other']['key']
+                self.assertNotEqual(first,other,'Vague shared whereabouts do not merge two source entries')
+                self.assertEqual(original['entities'][0]['name'],'')
+
+    def test_unnamed_text_identity_rejects_context_only_unlocated_or_other_subject_claims(self):
+        packet,graph=sample();entity=graph['entities'][0]
+        packet['anchors'][0]['text']='The unnamed rock is at the western face beside the stream.'
+        entity.update(name='',label='',definitionEvidence=['t1']);claim=graph['claims'][0]
+        claim.update(subjectId='c',field='location_description',value='At the western face beside the stream')
+        def invalid():return any(f['target']=='entity:c' and f['code']=='invalid_identity' for f in k.validate(graph,packet))
+        self.assertFalse(invalid())
+        for target,field,value in [(claim,'value','unknown'),(claim,'value',None),(claim,'field','description'),
+                                   (claim,'subjectId','3'),(entity,'definitionEvidence',[]),(packet,'targets',[])]:
+            with self.subTest(field=field,value=value):
+                old=target[field];target[field]=value;self.assertTrue(invalid());target[field]=old
+
     def test_climbs_cannot_bypass_their_physical_rock_in_source_interpretations(self):
         parents={'problem':'boulder','route':'cliff','pitch':'route',
                  'boulder':'sector','cliff':'sector'}
@@ -568,8 +601,14 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def tearDown(self):
         with connect() as db: db.execute('UPDATE settings SET paused=false,interpretation_recipe=NULL WHERE id=1')
 
-    def fixture(self,with_topo=False,definition_policy=False,dependency_policy=False):
+    def fixture(self,with_topo=False,definition_policy=False,dependency_policy=False,unnamed_rock=False):
         packet,graph=sample();version,source,unit=uid(),uid(),uid();page=packet['anchors'][0]['pageId']
+        if unnamed_rock:
+            packet['anchors'][0]['text']='A rock beside the western stream. 3. Alicate de Crimpar - 6c+.'
+            graph['entities'][0].update(name='',label='',definitionEvidence=['t1'])
+            graph['claims'].append({**graph['claims'][0],'id':'rock-where','subjectId':'c',
+                                   'field':'location_description','value':'Beside the western stream'})
+            graph['coverage'][0]['claimIds'].append('rock-where')
         sha=blobs.put(packet['anchors'][0]['text'].encode());packet['anchors'][0]['sourceSha256']=sha
         if with_topo:
             image_sha=blobs.put(b'isolated visual fixture')
@@ -1034,6 +1073,24 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(len({r['key'] for r in rocks}),2)
             self.assertTrue(all(r['name']=='Unnamed cliff' and not r['source_label'] for r in rocks))
             self.assertEqual(db.execute("SELECT count(*) n FROM facts WHERE version_id=%s AND subject_kind='cliff' AND field='name'",(row['version_id'],)).fetchone()['n'],0)
+
+    def test_textual_whereabouts_publish_an_unnamed_rock_only_after_native_review(self):
+        identifier,work,packet,graph=self.fixture(definition_policy=True,unnamed_rock=True)
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        with connect() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM interpretation_publications WHERE interpretation_id=%s",(identifier,)).fetchone())
+        review=self.next_work(identifier)
+        self.assertIn('claim:rock-where',review['input']['targets'])
+        self.assertIn('coverage:t1',review['input']['targets'])
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            rocks=db.execute("SELECT key,name,source_label FROM entities WHERE version_id=%s AND kind='boulder'",(row['version_id'],)).fetchall()
+            self.assertEqual(len(rocks),1)
+            self.assertEqual(rocks[0]['name'],'Unnamed boulder')
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND subject_kind='boulder' AND field='name'",(row['version_id'],)).fetchone())
+            self.assertTrue(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND subject_kind='boulder' AND field='location_description' AND ready",(row['version_id'],)).fetchone())
+            self.assertFalse(db.execute('SELECT 1 FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',(row['version_id'],)).fetchone())
 
     def unparented_fixture(self, legacy=False):
         from rockingest_engine import interpretation_publish as publication

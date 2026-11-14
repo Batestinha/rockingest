@@ -22,7 +22,7 @@ DEPENDENCY_POLICY = 'direct-feature-support-v2'
 DEPENDENCY_POLICIES = ('direct-feature-support-v1', DEPENDENCY_POLICY)
 DEFINITION_POLICY = 'subject-definition-evidence-v2'
 DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
-REFERENCE_POLICY = 'entity-reference-spatial-grade-and-physical-ownership-v5'
+REFERENCE_POLICY = 'entity-reference-spatial-grade-and-source-whereabouts-v6'
 COVERAGE_SET_POLICY = 'coverage-record-set-v1'
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
@@ -146,6 +146,24 @@ def anonymous_identity_features(entity,graph,bundle):
     return [f for f in graph['features'] if f['kind'] in ('annotation','map_marker','rock_photo')
             and f['geometry']['type'] in ('box','polygon') and entity['id'] in f['subjectIds']
             and f['anchorId'] in supported]
+
+
+def anonymous_identity_claims(entity, graph, bundle):
+    """A defining text entry can identify an unnamed rock or climb by whereabouts.
+
+    This is structural eligibility only. Publication also requires independent
+    checks for the entity, its location claim, source coverage and dependencies.
+    A copied ancestor name or context-only mention cannot supply this support.
+    """
+    if entity['kind'] not in ('boulder', 'cliff', 'problem', 'route', 'pitch') or entity['name'].strip() or entity['label'].strip():
+        return []
+    if entity['kind'] == 'pitch' and not any(e['id'] == entity['parentId'] and e['kind'] == 'route' for e in graph['entities']):
+        return []
+    text = {a['id'] for a in bundle['anchors'] if a['kind'] == 'text'}
+    defining = text & set(bundle['targets']) & set(definition_evidence(entity, bundle)) & set(entity['evidence'])
+    return [c for c in graph['claims'] if c['subjectId'] == entity['id'] and c['field'] == 'location_description'
+            and isinstance(c['value'], str) and c['value'].strip() and not placeholder(c['value'])
+            and defining & set(c['evidence'])]
 
 
 def apply_patch(graph, patch, revision):
@@ -294,10 +312,12 @@ def validate(graph, bundle):
             issues.append(finding(key,'evidence','unbound_definition',
                 'Definition evidence must be among this subject\'s cited identity evidence.',entity.get('definitionEvidence',[])))
         if (not (entity['name'].strip() or entity['label'].strip())
-                and not anonymous_identity_features(entity,graph,bundle)) or entity['name'] and placeholder(entity['name']):
+                and not anonymous_identity_features(entity,graph,bundle)
+                and not anonymous_identity_claims(entity,graph,bundle)) or entity['name'] and placeholder(entity['name']):
             issues.append(finding(key,'name','invalid_identity',
                 'Use a source name or printed identifier, not a placeholder. An actually unnamed physical boulder or cliff '
-                'requires its own box/polygon on a defining target image; an unnamed pitch requires its route and source line.',entity['evidence']))
+                'needs a defining image region or a source-supported textual whereabouts claim. An unnamed climb needs '
+                'a defining source line or textual whereabouts; a pitch also retains its route.',entity['evidence']))
         if entity['parentId'] is not None and entity['parentId'] not in index['entities']:
             issues.append(finding(key,'parentId','unknown_parent','Include the referenced physical parent.',entity['evidence']))
         visited, current = {entity['id']}, entity['parentId']

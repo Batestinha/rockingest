@@ -43,6 +43,8 @@ The decision must account for every competing reading, preserve genuine qualifie
 and never discard a supported or protected reading to obtain agreement. A reading check validates
 its disposition and referenced output claims. Entity/claim/feature checks validate only this field's
 dependency closure; whole-source coverage belongs to the already checked original interpretations.
+Supplied identityClaims preserve an unnamed rock or climb's defining whereabouts as read-only context.
+Check them and their cited coverage when requested; a field comparison cannot rewrite or republish them.
 Reject unsupported identity changes, omitted qualifications, incorrect fields, and invented values.
 An identity_review or evidence_required decision is a request for automatic dependent work, not
 a factual resolution. No result grants human approval.'''
@@ -53,6 +55,7 @@ Copy inputDigest exactly and provide one disposition for every reading ID. Outpu
 the supplied subject IDs, the indicated field, and original evidence anchor IDs. Reuse supplied
 identity and feature references; do not create new entities or unrelated claims. Represent genuine
 source disagreements explicitly as uncertain claims with supported alternatives. Preserve qualifications.
+Supplied identityClaims are read-only whereabouts evidence for unnamed identities, not output claims.
 Every retained/replaced reading must name its output claim IDs; an unsupported reading needs a
 source-grounded reason. Protected human facts cannot be removed or rewritten. If identities need
 correction, return identity_review with no claims. If necessary original context is missing, return
@@ -271,6 +274,7 @@ def commit(db,unit,result):
 def publish(db,row,comparison,packet,proposal,unit):
     from .interpretation_publish import publish as project,protected_sql
     graph=json.loads(blobs.read(proposal['graph_blob']))
+    value=json.loads(blobs.read(proposal['payload_blob']))
     deps=k.dependencies(graph,packet);checks=statuses(db,row,proposal)
     if not graph['claims'] or not all(checks.get(t)=='accepted' for t in proposal['dependencies']):
         block(db,row,unit,'reconciliation_unverified_resolution');return
@@ -283,7 +287,7 @@ def publish(db,row,comparison,packet,proposal,unit):
     outputs=db.execute('''SELECT DISTINCT f.id,p.target FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         WHERE p.interpretation_id=%s AND f.ready AND NOT f.superseded AND NOT f.removed AND f.field=%s''',
         (row['id'],comparison['field'])).fetchall()
-    if {f['target'] for f in outputs}!={'claim:'+c['id'] for c in graph['claims']}:
+    if {f['target'] for f in outputs}!={'claim:'+c['id'] for c in value['claims']}:
         block(db,row,unit,'reconciliation_publication_incomplete');return
     db.execute(f'''UPDATE facts f SET superseded=true,ready=false WHERE id=ANY(%s::uuid[])
         AND NOT ({protected_sql()})''',(comparison['input_fact_ids'],))
@@ -294,7 +298,6 @@ def publish(db,row,comparison,packet,proposal,unit):
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE f.id=ANY(%s::uuid[])''',(ids,)).fetchall()
     cache={};output_sha=contract.signature([contract.reading(db,f,cache)[0] for f in rows])
     snapshot=[{**item,'supersededByResolution':True} for item in comparison['input_snapshot']]
-    value=json.loads(blobs.read(proposal['payload_blob']))
     db.execute('''UPDATE interpretation_reconciliations SET status='resolved',resolved_at=now(),outcome=%s,
         output_sha256=%s,output_fact_ids=%s,input_snapshot=%s WHERE interpretation_id=%s''',
         (value['outcome'],output_sha,Jsonb(ids),Jsonb(snapshot),row['id']))

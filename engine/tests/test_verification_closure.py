@@ -74,6 +74,32 @@ class VerificationClosureTests(unittest.TestCase):
         graph = self.graph([self.entity('rock')], [self.feature('line', ['rock'])])
         self.assertEqual(verification_closure(graph, self.packet(), lambda _: False), set())
 
+    def test_anonymous_text_identity_requires_independent_location_and_coverage_checks(self):
+        rock=self.entity('rock',anonymous=True);rock.update(evidence=['text'],definitionEvidence=['text'])
+        climb=self.entity('climb','rock');climb['kind']='problem'
+        graph=self.graph([rock,climb],[])
+        graph['claims']=[{'id':'where','subjectId':'rock','field':'location_description','value':'Beside the western stream',
+                         'evidence':['text'],'featureId':None,'targetId':None}]
+        packet={'anchors':[{'id':'text','kind':'text','text':'An unnamed rock beside the western stream.'}], 'targets':['text']}
+        original=copy.deepcopy(graph)
+        all_checks={'entity:rock','entity:climb','claim:where','coverage:text'}
+        self.assertEqual(verification_closure(graph,packet,all_checks.__contains__),{'entity:rock','entity:climb','claim:where'})
+        for missing in ('entity:rock','claim:where','coverage:text'):
+            with self.subTest(missing=missing):
+                checked=all_checks-{missing}
+                self.assertEqual(verification_closure(graph,packet,checked.__contains__),set())
+        self.assertEqual(graph,original)
+        graph['claims'][0]['targetId']='absent'
+        self.assertEqual(verification_closure(graph,packet,all_checks.__contains__),set())
+
+    def test_rejected_whereabouts_does_not_erase_an_independent_verified_image_identity(self):
+        graph=self.graph([self.entity('rock',anonymous=True)],[self.feature('region',['rock'],region=True)])
+        graph['entities'][0]['evidence'].append('text');graph['entities'][0]['definitionEvidence'].append('text')
+        graph['claims']=[{'id':'where','subjectId':'rock','field':'location_description','value':'By the stream',
+                         'evidence':['text'],'featureId':None,'targetId':None}]
+        packet=self.packet();packet['anchors'].append({'id':'text','kind':'text'});packet['targets'].append('text')
+        self.assertEqual(verification_closure(graph,packet,lambda t:t!='claim:where'),{'entity:rock','feature:region'})
+
     def test_long_parent_chain_propagates_rejection_without_python_recursion(self):
         graph = self.graph([self.entity(str(i), str(i-1) if i else None) for i in range(2000)], [])
         self.assertEqual(verification_closure(graph, self.packet(), lambda t: t != 'entity:0'), set())

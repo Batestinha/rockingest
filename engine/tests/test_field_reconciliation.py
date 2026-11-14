@@ -70,11 +70,14 @@ class FieldReconciliationTests(unittest.TestCase):
         self.assertEqual(entities[entity['parentId']]['existingKey'],known['parent_key'])
         self.assertIsNone(next(e for e in context['subjects'] if e['id']==subject)['parentId'])
 
-    def comparison(self,protected=False,extra_context=False):
-        first,work,packet,graph=self.fixture();self.execute(work,graph)
+    def comparison(self,protected=False,extra_context=False,anonymous_rock=False):
+        first,work,packet,graph=self.fixture(unnamed_rock=anonymous_rock)
+        self.execute(work,graph)
         review=self.next_work(first);self.execute(review['id'],self.accepted(review))
         second,page=uid(),uid();other=copy.deepcopy(packet)
-        other['anchors'][0].update(id='t2',pageId=page,text='Boulder C. 3. Alicate de Crimpar - 6b+.')
+        other['anchors'][0].update(id='t2',pageId=page,text=(
+            'A rock beside the western stream. 3. Alicate de Crimpar - 6b+.' if anonymous_rock else
+            'Boulder C. 3. Alicate de Crimpar - 6b+.'))
         sha=blobs.put(other['anchors'][0]['text'].encode());other['anchors'][0]['sourceSha256']=sha
         other.update(targets=['t2'],sourceKey='second-edition')
         if extra_context:
@@ -82,11 +85,18 @@ class FieldReconciliationTests(unittest.TestCase):
             other['anchors'].append({'id':'context-extra','kind':'text','text':extra,'pageId':page,
                                      'sourceSha256':blobs.put(extra.encode())})
         alternate=copy.deepcopy(graph)
-        for entity in alternate['entities']:entity['evidence']=['t2']
+        for entity in alternate['entities']:
+            entity['evidence']=['t2']
+            if 'definitionEvidence' in entity:entity['definitionEvidence']=['t2']
+        for claim in alternate['claims']:claim['evidence']=['t2']
         alternate['claims'][0].update(evidence=['t2'],value='6b+')
         alternate['coverage'][0]['anchorId']='t2'
         with connect() as db:
             root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(first,)).fetchone()
+            if anonymous_rock:
+                from rockingest_engine.interpretation_publish import projected_identities
+                known=projected_identities(root,graph,packet)
+                for entity in alternate['entities']:entity['existingKey']=known[entity['id']]['key']
             version=root['version_id'];capture=add_unit(db,version,'page','second-edition',{})
             db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
             db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,2,%s,%s,%s,%s)',
@@ -151,6 +161,33 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual(len(facts),1);self.assertTrue(facts[0]['uncertain'])
             self.assertFalse(interpretation_reconcile.prepare(db,row['version_id']))
             self.assertTrue(engine.completion(db,row['version_id']))
+
+    def test_comparison_keeps_unnamed_rock_whereabouts_as_checked_read_only_context(self):
+        row,packet=self.comparison(anonymous_rock=True);proposal=self.proposal(packet)
+        context_ids={c['id'] for c in packet['reconciliation']['identityClaims']}
+        self.assertTrue(context_ids)
+        with connect() as db:
+            untouched=db.execute("SELECT id,fact_sha256,ready,superseded FROM facts WHERE version_id=%s AND field<>'grade' ORDER BY id",(row['version_id'],)).fetchall()
+        original=copy.deepcopy(packet)
+        graph=contract.proposal_graph(proposal,packet)
+        self.assertTrue(context_ids&{c['id'] for c in graph['claims']})
+        self.assertEqual(packet,original)
+        forged=copy.deepcopy(proposal);forged['claims'][0]['id']=next(iter(context_ids))
+        for reading in forged['readings']:reading['claimIds']=[forged['claims'][0]['id']]
+        with self.assertRaisesRegex(ValueError,'identity_context_mutation'):
+            contract.proposal_graph(forged,packet)
+        self.execute(self.next_work(str(row['id']))['id'],proposal)
+        work=self.next_work(str(row['id']))
+        identity_targets=['claim:'+id for id in context_ids if 'claim:'+id in work['input']['targets']]
+        self.assertTrue(identity_targets)
+        self.execute(work['id'],self.review(work,targets=[t for t in work['input']['targets'] if t not in identity_targets]))
+        work=self.next_work(str(row['id']));self.assertTrue(set(identity_targets)<=set(work['input']['targets']))
+        self.execute(work['id'],self.review(work))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'complete')
+            self.assertEqual(untouched,db.execute("SELECT id,fact_sha256,ready,superseded FROM facts WHERE version_id=%s AND field<>'grade' ORDER BY id",(row['version_id'],)).fetchall())
+            outputs=db.execute('SELECT f.field FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id WHERE p.interpretation_id=%s',(row['id'],)).fetchall()
+            self.assertEqual([r['field'] for r in outputs],['grade'])
 
     def test_page_handoff_refresh_leaves_reconciliation_review_alone(self):
         # Production 2026-10-25: a reconciliation review (no page revision) went
