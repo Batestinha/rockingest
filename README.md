@@ -5,7 +5,12 @@ Rockexplorer, RockDev and RockDB. RockSuite has no separate repository.
 The [RockSuite climbing model and delivery contract](docs/rocksuite-climb-delivery.md)
 defines the agreed change to producer-owned climb assembly and one-climb imports,
 including the distinction between genuine omissions and unfinished processing.
+**Raw Facts** stay inside Rockingest. It assembles and validates **RockSuite
+Climbs** expressed in the **RockSuite Language** before delivery, with no Raw Fact
+fallback or expectation that Rockexplorer will finish or correct the assembly.
 That delivery migration is not yet implemented.
+
+The deployed legacy workflow is described below:
 
 Rockingest captures uploaded guidebooks and monitored websites, extracts cited
 climbing facts, verifies them and brings them to human review. Processing,
