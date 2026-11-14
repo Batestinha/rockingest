@@ -77,16 +77,20 @@ technical failure into source ambiguity. Return only the required structured pro
 def perform(unit,settings):
     from . import provider
     from .interpretation_budget import exhausted
+    result=provider.retained_response(str(unit['id']),unit['attempt'])
     with connect() as db:
         row,comparison,packet,proposal=context(db,unit)
+        # Re-ingestion can reopen the original readings while this comparison
+        # waits. A new model call cannot resolve an obsolete input snapshot.
+        # Retained paid results still follow their immutable commit path.
+        if result is None and not inputs_current(db,comparison):
+            return {'fieldReconciliation':True,'inputsChanged':True}
         spent=exhausted(db,row,packet)
     data=unit['input'];review=unit['kind']=='review_interpretation' or data.get('responseKind')=='review_interpretation'
     request=native_request(unit,packet,json.loads(blobs.read(proposal['payload_blob'])) if proposal else None,
                            json.loads(blobs.read(proposal['graph_blob'])) if proposal else None)
     payload=request['structuredInput'];schema=request['schema']
-    result=None
     try:
-        result=provider.retained_response(str(unit['id']),unit['attempt'])
         if result is None:
             if spent:return {'fieldReconciliation':True,'budgetExceeded':spent}
             result=provider.invoke(request['task'],request['prompt'],schema,str(unit['id']),
@@ -149,7 +153,7 @@ def commit(db,unit,result):
         result['replayed']=True;return
     if unit['input']['generation']!=comparison['generation']:
         result['superseded']=True;return
-    if not inputs_current(db,comparison):
+    if result.get('inputsChanged') or not inputs_current(db,comparison):
         await_inputs(db,row,unit,comparison);return
     if result.get('budgetExceeded'):
         block(db,row,unit,'interpretation_budget_exhausted',result['budgetExceeded']);return
@@ -317,10 +321,59 @@ def recover(db,unit,code):
 REFRESH_BATCH=16
 
 
+def retire_replaced(db,version_id):
+    """Keep replaced field resolutions as history, never fresh repair work.
+
+    Exact successor receipts must account for an earlier comparison, and none
+    of its outputs may still be live. Preserve graphs, checks, source readings
+    and paid attempts; only retire unstarted work and its obsolete queue root.
+    """
+    from .interpretation import KINDS
+    rows=db.execute('''WITH successors AS MATERIALIZED (
+        SELECT DISTINCT r.subject_key,r.field,saved->>'interpretationId' predecessor
+        FROM interpretation_reconciliations r CROSS JOIN LATERAL jsonb_array_elements(r.input_snapshot) saved
+        WHERE r.version_id=%s AND r.protocol=%s AND r.status='resolved'
+          AND saved->>'supersededByResolution'='true'
+    ) SELECT i.id FROM interpretation_reconciliations r
+        JOIN interpretation_units i ON i.id=r.interpretation_id
+        JOIN successors s ON s.predecessor=i.id::text AND s.subject_key=r.subject_key AND s.field=r.field
+        WHERE r.version_id=%s AND r.protocol=%s AND r.status='resolved' AND i.state<>'excluded'
+          AND jsonb_array_length(r.output_fact_ids)>0
+          AND NOT EXISTS(SELECT 1 FROM facts f
+            WHERE f.id IN (SELECT value::uuid FROM jsonb_array_elements_text(r.output_fact_ids))
+            AND NOT f.superseded AND NOT f.removed)
+          AND NOT EXISTS(SELECT 1 FROM units u LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+            WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL
+            AND (w.status='PENDING' OR EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)))
+        ORDER BY i.ordinal LIMIT %s FOR UPDATE OF i SKIP LOCKED''',
+        (version_id,contract.PROTOCOL,version_id,contract.PROTOCOL,REFRESH_BATCH)).fetchall()
+    for row in rows:
+        pending=db.execute('''SELECT u.id FROM units u WHERE u.input->>'rootId'=%s AND u.receipt IS NULL
+            AND u.kind=ANY(%s) ORDER BY u.ordinal FOR UPDATE OF u''',(str(row['id']),list(KINDS))).fetchall()
+        # Recheck after acquiring the unit lock: an enqueued worker may have
+        # started since the root was selected. Never retire a running paid call.
+        if pending and db.execute('''SELECT 1 FROM units u LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+            WHERE u.id=ANY(%s::uuid[]) AND (w.status='PENDING' OR EXISTS(
+                SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)) LIMIT 1''',
+            ([str(u['id']) for u in pending],)).fetchone():continue
+        if pending:
+            db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+                WHERE id=ANY(%s::uuid[]) AND receipt IS NULL''',
+                (Jsonb({'replacedReconciliation':str(row['id']),'acceptedCoverage':False}),[str(u['id']) for u in pending]))
+        db.execute("UPDATE interpretation_reconciliations SET status='superseded' WHERE interpretation_id=%s",(row['id'],))
+        db.execute("""UPDATE interpretation_units SET state='excluded',technical_blocker=NULL,blocked_at=NULL,
+            completed_at=coalesce(completed_at,now()) WHERE id=%s""",(row['id'],))
+        audit(db,None,'interpretation.reconciliation_retired',row['id'],{
+            'reason':'All outputs replaced by independently resolved successor comparisons',
+            'retiredWorkIds':[str(u['id']) for u in pending],
+            'candidateChanged':False,'nativeChecksChanged':False,'acceptedCoverage':False})
+
+
 def refresh(db,version_id):
     """Dependent identity work and stale source inputs resume through ordinary admission."""
     from .interpretation import graph_for
     from .interpretation_publish import reconcile as reproject
+    retire_replaced(db,version_id)
     rows=db.execute('''SELECT r.* FROM interpretation_reconciliations r JOIN interpretation_units i ON i.id=r.interpretation_id
         WHERE r.version_id=%s AND r.protocol=%s AND (r.status='dependencies'
             OR i.technical_blocker='reconciliation_inputs_changed') ORDER BY i.ordinal LIMIT %s FOR UPDATE OF r''',

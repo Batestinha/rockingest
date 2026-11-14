@@ -537,6 +537,107 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'superseded')
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'excluded')
 
+    def test_stale_comparison_waits_before_purchasing_another_response(self):
+        row,packet=self.comparison();work=self.next_work(str(row['id']))
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            db.execute('UPDATE facts SET removed=true WHERE id=%s',(comparison['input_fact_ids'][0],))
+        with patch('rockingest_engine.provider.invoke',return_value={'output':self.proposal(packet),'provider':{'fixture':True}}) as invoke:
+            result=execution.perform(work,{'configuration':{}})
+        invoke.assert_not_called();self.assertTrue(result['inputsChanged'])
+        with connect() as db:
+            execution.commit(db,work,result)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'waiting_dependencies')
+            self.assertIsNone(db.execute('SELECT active_proposal_id FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['active_proposal_id'])
+
+    def test_stale_comparison_preserves_a_retained_paid_response(self):
+        row,packet=self.comparison();work=self.next_work(str(row['id']))
+        paid={'output':self.proposal(packet),'provider':{'attemptId':'retained-paid-response'}}
+        with connect() as db:
+            comparison=db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()
+            db.execute('UPDATE facts SET removed=true WHERE id=%s',(comparison['input_fact_ids'][0],))
+        with patch('rockingest_engine.provider.retained_response',return_value=paid),patch('rockingest_engine.provider.invoke') as invoke:
+            result=execution.perform(work,{'configuration':{}})
+        invoke.assert_not_called();self.assertEqual(result['provider'],paid['provider'])
+        self.assertEqual(result['value'],paid['output'])
+        with connect() as db:
+            execution.commit(db,work,result)
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['state'],'waiting_dependencies')
+
+    def replaced_comparison(self):
+        """Three original readings, with two independently accepted resolutions."""
+        original,comparison=self.resolved_comparison();version=original['version_id']
+        packet,graph=fixtures.sample();page=uid();root=uid()
+        packet['anchors'][0].update(id='t3',pageId=page,text='Boulder C. 3. Alicate de Crimpar - 7a.')
+        sha=blobs.put(packet['anchors'][0]['text'].encode());packet['anchors'][0]['sourceSha256']=sha
+        packet.update(targets=['t3'],sourceKey='third-edition')
+        for entity in graph['entities']:entity['evidence']=['t3']
+        graph['claims'][0].update(evidence=['t3'],value='7a');graph['coverage'][0]['anchorId']='t3'
+        with connect() as db:
+            capture=add_unit(db,version,'page','third-edition',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,3,%s,%s,%s,%s)',
+                (page,version,capture,'Third edition',packet['anchors'][0]['text'],sha,sha))
+            db.execute('INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal) VALUES(%s,%s,%s,%s,%s,4)',
+                (root,version,'third-edition',blobs.put(canonical(packet)),Jsonb([page])))
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
+            work=engine.work(db,row,'understand',packet)
+        self.execute(work,graph);review=self.next_work(root);self.execute(review['id'],self.accepted(review))
+        with connect() as db:
+            self.assertTrue(contract.prepare(db,version))
+            successor=db.execute("SELECT i.* FROM interpretation_units i JOIN interpretation_reconciliations r ON r.interpretation_id=i.id WHERE r.version_id=%s AND r.status='pending'",(version,)).fetchone()
+            packet=json.loads(blobs.read(successor['evidence_blob']));engine.activate(db,successor)
+        proposal=self.proposal(packet)
+        proposal['claims'][0]['alternatives']=[a for r in packet['reconciliation']['readings']
+            for a in (r['claim']['alternatives'] or [{'value':r['claim']['value'],'evidence':r['claim']['evidence']}])]
+        self.execute(self.next_work(str(successor['id']))['id'],proposal)
+        review=self.next_work(str(successor['id']));self.execute(review['id'],self.review(review))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(successor['id'],)).fetchone()['status'],'resolved')
+            original=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(original['id'],)).fetchone()
+            obsolete=contract.queue(db,original,'repair_interpretation',json.loads(blobs.read(original['evidence_blob'])),cycle='contract-upgrade')
+        return original,successor,obsolete
+
+    def test_replaced_resolution_cannot_reenter_work_after_a_contract_upgrade(self):
+        old,new,work=self.replaced_comparison()
+        with connect() as db:
+            before=db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(old['id'],)).fetchall()
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(old['id'],)).fetchall()
+            facts=self.live(db,old['version_id'])
+            execution.retire_replaced(db,old['version_id'])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(old['id'],)).fetchone()['state'],'excluded')
+            self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(old['id'],)).fetchone()['status'],'superseded')
+            receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(work,)).fetchone()['receipt']
+            self.assertFalse(receipt['acceptedCoverage'])
+            self.assertEqual(before,db.execute('SELECT * FROM interpretation_revisions WHERE interpretation_id=%s ORDER BY id',(old['id'],)).fetchall())
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',(old['id'],)).fetchall())
+            self.assertEqual(facts,self.live(db,old['version_id']))
+            execution.retire_replaced(db,old['version_id']);engine.refresh_contract(db,old['version_id'])
+            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE resource_id=%s AND action='interpretation.reconciliation_retired'",(old['id'],)).fetchone()['n'],1)
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(str(old['id']),)).fetchone())
+
+    def test_reconciliation_retirement_requires_replaced_outputs_and_verified_successor(self):
+        old,new,work=self.replaced_comparison()
+        with connect() as db:
+            db.execute("UPDATE interpretation_reconciliations SET status='pending' WHERE interpretation_id=%s",(new['id'],))
+            execution.retire_replaced(db,old['version_id'])
+            self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(work,)).fetchone()['receipt'])
+            db.execute("UPDATE interpretation_reconciliations SET status='resolved' WHERE interpretation_id=%s",(new['id'],))
+            outputs=db.execute('SELECT output_fact_ids FROM interpretation_reconciliations WHERE interpretation_id=%s',(old['id'],)).fetchone()['output_fact_ids']
+            db.execute('UPDATE facts SET superseded=false,ready=false WHERE id=%s',(outputs[0],))
+            execution.retire_replaced(db,old['version_id'])
+            self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(work,)).fetchone()['receipt'])
+
+    def test_reconciliation_retirement_preserves_already_attempted_work(self):
+        old,new,work=self.replaced_comparison()
+        with connect() as db:
+            db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state)
+                VALUES(%s,%s,0,'fact_correction',%s,'fixture','fixture',1,'{}','fixture','failed')''',(uid(),work,uid()))
+            execution.retire_replaced(db,old['version_id'])
+            self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(work,)).fetchone()['receipt'])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(old['id'],)).fetchone()['state'],'repairing')
+
     def test_budget_exhaustion_settles_automatically_with_unverified_facts_marked(self):
         # Production 2026-10-26..11-01: one exhausted Cabo root stayed blocked
         # and held 38 comparisons; ingestion must never wait for manual input.
