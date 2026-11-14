@@ -12,11 +12,14 @@ candidate is accepted here: independent semantic review still follows your patch
 
 
 def eligible(unit):
-    from .identity_comparisons import POLICY as COMPARISON_POLICY
     data=unit['input']
+    # Explicit re-ingestion instructions are still subject to the application
+    # contract. Buying a review of a known-invalid graph only queues the same
+    # correction behind another whole source rotation. Preserve that request
+    # through correction and independently review the resulting candidate.
+    # Scoped native plans keep their ordered evidence/inspection steps.
     return (unit['kind']=='review_interpretation' and not data.get('scope')
-        and not data.get('repairPlan')
-        and (not data.get('instructions') or data.get('cycle')==COMPARISON_POLICY))
+        and not data.get('repairPlan'))
 
 
 def start(db,row,packet,graph,issues,previous):
@@ -49,8 +52,10 @@ def start(db,row,packet,graph,issues,previous):
                    (row['stagnant_rounds'],row['id']))
     instructions=INSTRUCTIONS
     if previous['input'].get('instructions'):instructions+='\n'+previous['input']['instructions']
+    requested=previous['input'].get('reviewInstructions') or previous['input'].get('instructions')
     work_id=queue_repair(db,row,packet,graph,cycle=POLICY+':'+str(row['revision_id']),
         instructions=instructions,lane=previous['input'].get('lane','recovery'),
+        **({'reviewInstructions':requested} if requested else {}),
         handoffFrom=str(previous['id']),mechanicalPreflightPolicy=POLICY)
     from .interpretation_publish import reconcile
     reconcile(db,row,force=True)

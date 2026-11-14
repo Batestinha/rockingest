@@ -1334,14 +1334,18 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
 
 def queue_repair(db,row,packet,graph,**extra):
     issues=findings(db,row['id'])
+    if extra.get('reviewInstructions') and not extra.get('instructions'):
+        extra['instructions']=extra['reviewInstructions']
     if row['stagnant_rounds']>=2:
         packet=expanded_context(db,row,packet)
         if row['strategy']==0:
             db.execute('UPDATE interpretation_units SET strategy=1,stagnant_rounds=0 WHERE id=%s',(row['id'],))
             row={**row,'strategy':1,'stagnant_rounds':0}
-            extra['instructions']='Reassess the affected dependency cluster using the expanded original-source context; retain unaffected checks.'
+            extra['instructions']='Reassess the affected dependency cluster using the expanded original-source context; retain unaffected checks.\n'+(extra.get('instructions') or '')
         else:
-            queued=work(db,row,'diagnose_interpretation',packet,findings=issues,cycle=extra.get('cycle'))
+            queued=work(db,row,'diagnose_interpretation',packet,findings=issues,cycle=extra.get('cycle'),
+                **({'reviewInstructions':extra['reviewInstructions'],'instructions':extra['instructions']}
+                   if extra.get('reviewInstructions') else {}))
             db.execute("UPDATE interpretation_units SET state='diagnosing',stagnant_rounds=0 WHERE id=%s",(row['id'],))
             return queued
     queued=work(db,row,'repair_interpretation',packet,findings=issues,**extra)
@@ -1449,6 +1453,8 @@ def commit(db,unit,version,result):
         from .image_variants import commit as commit_image_variants
         return commit_image_variants(db,unit,result)
     data=unit['input'];row,packet,previous=request_context(db,unit)
+    review_context=({'reviewInstructions':data['reviewInstructions']} if data.get('reviewInstructions') else {})
+    review_instructions=({'instructions':data['reviewInstructions']} if review_context else {})
     if result.get('contextBlob'):
         packet=json.loads(blobs.read(result['contextBlob']))
         data={**data,'evidenceBlob':result['contextBlob']}
@@ -1496,16 +1502,16 @@ def commit(db,unit,version,result):
         if data.get('repairPlan'):
             step,*rest=data['repairPlan']
             work(db,row,'repair_interpretation',live,findings=issues,instructions=step['instructions'],
-                 scope=step['targets'],evidenceScope=step.get('evidence'),repairPlan=rest,cycle=str(unit['id']))
+                 scope=step['targets'],evidenceScope=step.get('evidence'),repairPlan=rest,cycle=str(unit['id']),**review_context)
             db.execute("UPDATE interpretation_units SET state='repairing' WHERE id=%s",(row['id'],))
         elif issues:
-            queue_repair(db,row,live,previous,cycle=str(unit['id']))
+            queue_repair(db,row,live,previous,cycle=str(unit['id']),**review_context)
         elif deps and all(checks.get(t)=='accepted' for t in deps):
             from .interpretation_publish import reconcile
             reconcile(db,row,force=True)
             finish_verified(db,row)
         else:
-            next_review(db,row,live,previous,cycle=str(unit['id']))
+            next_review(db,row,live,previous,cycle=str(unit['id']),**review_instructions,**review_context)
         result['newAgentResponse']=False
         return
     if result.get('unusableDraft'):
@@ -1554,7 +1560,7 @@ def commit(db,unit,version,result):
              responseSchema=result['responseSchema'],responseKind=result['responseKind'],
              findings=data.get('findings',[]),targets=data.get('targets',[]),
              cycle=str(unit['id']),repairPlan=data.get('repairPlan'),lane=data.get('lane','recovery'),formatFailures=failures,
-             formatAttempts=format_attempts,formatSourceBlob=data.get('formatSourceBlob',result['rawResponseBlob']))
+             formatAttempts=format_attempts,formatSourceBlob=data.get('formatSourceBlob',result['rawResponseBlob']),**review_context)
         return
     if 'graph' in result:
         # A new source comparison registered during this call must survive
@@ -1576,7 +1582,8 @@ def commit(db,unit,version,result):
         result.update(revisionId=revision,graphBlob=blob)
         next_review(db,row,packet,graph,previousChecks=before_checks,
                     previousFindingIds=[f['id'] for f in before_findings],repairPlan=data.get('repairPlan'),
-                    scope=data.get('scope'),evidenceScope=data.get('evidenceScope'),lane=data.get('lane','recovery'))
+                    scope=data.get('scope'),evidenceScope=data.get('evidenceScope'),lane=data.get('lane','recovery'),
+                    **review_instructions,**review_context)
         audit(db,None,'interpretation.revision',row['id'],{'revisionId':revision,'workId':str(unit['id']),
             'patch':result.get('patch'),'validationFindings':len(result['validation']),'recipe':k.RECIPE})
         return
@@ -1597,7 +1604,7 @@ def commit(db,unit,version,result):
         row={**row,'strategy':row['strategy']+1,'stagnant_rounds':0}
         work(db,row,'repair_interpretation',packet,findings=before_findings,recipeId=recipe,
              instructions=diagnosis['instructions']+'\n'+steps[0]['instructions'],
-             repairPlan=steps[1:],scope=steps[0]['targets'],evidenceScope=steps[0]['evidence'],cycle=str(unit['id']))
+             repairPlan=steps[1:],scope=steps[0]['targets'],evidenceScope=steps[0]['evidence'],cycle=str(unit['id']),**review_context)
         db.execute("UPDATE interpretation_units SET state='repairing' WHERE id=%s",(row['id'],))
         return
     assessment=result['assessment'];deps=before_deps
@@ -1660,7 +1667,7 @@ def commit(db,unit,version,result):
     elif data.get('repairPlan'):
         step,*rest=data['repairPlan']
         work(db,row,'repair_interpretation',packet,findings=open_issues,instructions=step['instructions'],
-             scope=step['targets'],evidenceScope=step.get('evidence'),repairPlan=rest,cycle=str(unit['id']))
+             scope=step['targets'],evidenceScope=step.get('evidence'),repairPlan=rest,cycle=str(unit['id']),**review_context)
         db.execute("UPDATE interpretation_units SET state='repairing' WHERE id=%s",(row['id'],))
     elif not open_issues and not structural:
         remaining=sorted(t for t in deps if current.get(t)!='accepted')
@@ -1672,11 +1679,12 @@ def commit(db,unit,version,result):
                          len(data.get('targets',[])),len(given),gain['advanced'])
         work(db,row,'review_interpretation',packet,targets=remaining[:batch],findings=[],
              cycle=str(unit['id']),checkBatchSize=batch,lane=data.get('lane','recovery'),
-             reviewFollowup=followup(data,unit['id'],gain['advanced'],len(given)))
+             reviewFollowup=followup(data,unit['id'],gain['advanced'],len(given)),
+             **review_instructions,**review_context)
     else:
         from .resolution_checks import recover as recover_resolution_checks
         if not recover_resolution_checks(db,row,packet,previous,unit,assessment,open_issues):
-            queue_repair(db,row,packet,previous,cycle=str(unit['id']))
+            queue_repair(db,row,packet,previous,cycle=str(unit['id']),**review_context)
     audit(db,None,'interpretation.review',row['id'],{'workId':str(unit['id']),'revisionId':str(row['revision_id']),
         'checked':len(given),'retainedChecks':sum(v=='accepted' for v in current.values()),'openFindings':len(open_issues),
         'progress':gain,'complete':complete,'recipe':k.RECIPE})
