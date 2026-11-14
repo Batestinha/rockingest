@@ -80,9 +80,12 @@ the source through preparation, extraction, review and its final result.
   up to six pages (6,000 text characters each) and three images for sparse text;
   ambiguous or unmatched content stays Uncategorised. Original evidence and
   provider receipts are retained. Manual saves, including an empty selection,
-  take precedence over automatic results. Existing sources and later monitored
-  versions are not reclassified by this intake step. Renamed or archived choices
-  are checked again before an automatic result is applied.
+  take precedence over automatic results. Existing sources can receive the same
+  durable task through `source_categorization.backfill`, an explicit catch-up
+  limited to 100 sources per call. It skips manual choices, existing assignments
+  and sources with any prior classification task; repeating it is safe. Later
+  monitored versions are not automatically reclassified. Renamed or archived
+  choices are checked again before an automatic result is applied.
   Renaming preserves category IDs and assignments. Archiving prevents new
   assignments while keeping existing ones visible, and can be reversed.
   Each processing tab remembers its own category filter. Counts and filtering

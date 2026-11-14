@@ -1,11 +1,11 @@
-"""One durable, catalogue-driven classification of newly accepted source content."""
+"""One durable, catalogue-driven classification of source content."""
 import json
 
 import jsonschema
 from psycopg.types.json import Jsonb
 
 from . import source_categories
-from .db import audit, connect
+from .db import add_unit, audit, connect, enqueue
 
 KIND = 'categorize_source'
 RECIPE = 'source-categories-v1'
@@ -30,11 +30,42 @@ def finish(db, unit, result):
         WHERE id=%s AND receipt IS NULL''', (Jsonb(result), unit['id']))
 
 
+def backfill(db, *, limit=100, source_ids=None):
+    """Queue a bounded, explicit catch-up for sources predating intake classification.
+
+    Existing jobs (including uncertain results) and human selections are preserved.
+    Native control workers prepare captured evidence; inference keeps its normal
+    admission, provider settings and retries. Calling again creates no duplicate work.
+    """
+    if not 1 <= limit <= 100:
+        raise ValueError('Backfill limit must be between 1 and 100')
+    if source_ids is not None and len(source_ids) > 100:
+        raise ValueError('Backfill accepts at most 100 source identifiers')
+    if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext('rockingest-category-backfill')) AS acquired").fetchone()['acquired']:
+        return []
+    selected = db.execute('''SELECT v.id,v.source_id FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND s.retired_at IS NULL AND NOT s.categories_manual
+        AND (%s::uuid[] IS NULL OR s.id=ANY(%s::uuid[]))
+        AND NOT EXISTS(SELECT 1 FROM source_category_assignments a WHERE a.source_id=s.id)
+        AND NOT EXISTS(SELECT 1 FROM units u JOIN versions prior ON prior.id=u.version_id
+            WHERE prior.source_id=s.id AND u.kind=%s)
+        ORDER BY s.created_at,s.id LIMIT %s FOR NO KEY UPDATE OF v SKIP LOCKED''',
+        (source_ids, source_ids, KIND, limit)).fetchall()
+    queued = []
+    for version in selected:
+        unit_id = add_unit(db, version['id'], KIND, RECIPE, {'recipe': RECIPE})
+        enqueue(db, 'advance_source', f'categorize:prepare:{unit_id}', [str(version['id']), unit_id])
+        item = {'sourceId': str(version['source_id']), 'versionId': str(version['id']), 'unitId': unit_id}
+        audit(db, None, 'source.categories_backfill_queued', version['source_id'], item)
+        queued.append(item)
+    return queued
+
+
 def prepare(db, version_id):
     """Called under source arbitration. Freeze a small input once content exists.
 
-    Only intake creates this unit; upkeep never reclassifies historical sources
-    or repeats classification on every monitor version/catalogue edit.
+    Intake and explicit backfill create this unit; upkeep never repeats
+    classification on every monitor version/catalogue edit.
     """
     unit = db.execute('''SELECT * FROM units WHERE version_id=%s AND kind=%s
         AND receipt IS NULL ORDER BY ordinal LIMIT 1''', (version_id, KIND)).fetchone()
