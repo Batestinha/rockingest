@@ -1,5 +1,8 @@
 import copy
 import json
+import queue
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -1441,6 +1444,44 @@ class InterpretationPersistenceTests(unittest.TestCase):
                 focused=focus_citation(fact['citation'],contexts[key])
                 self.assertEqual(focused['locator']['region'],k.geometry_bounds(fixed['geometry']))
                 self.assertEqual(db.execute('SELECT * FROM facts WHERE id=%s',(key,)).fetchone(),fact)
+
+    def test_claim_recheck_waits_for_source_before_locking_its_interpretation_or_run(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        self.execute(work,graph)
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        started=queue.Queue();outcome=queue.Queue()
+        def recheck():
+            try:
+                with connect() as db:
+                    db.execute("SET LOCAL statement_timeout='10s'")
+                    started.put(db.info.backend_pid)
+                    result=engine.request_claim_recheck(db,identifier,['claim:grade3'],
+                        'Recheck while source maintenance is running.','qa-concurrent-recheck',technical=True)
+                outcome.put(result)
+            except Exception as error:outcome.put(error)
+        worker=threading.Thread(target=recheck)
+        try:
+            with connect() as maintenance:
+                version=maintenance.execute('SELECT version_id FROM interpretation_units WHERE id=%s',
+                                            (identifier,)).fetchone()['version_id']
+                maintenance.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version,))
+                worker.start();pid=started.get(timeout=2)
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline:
+                    blocked=maintenance.execute('SELECT pg_blocking_pids(%s) pids',(pid,)).fetchone()['pids']
+                    if maintenance.info.backend_pid in blocked:break
+                    time.sleep(.02)
+                else:self.fail('Recheck did not wait for the active source transaction')
+                # The source holder can still finish its child work. With the
+                # old lock order both rows were held by the waiting recheck.
+                maintenance.execute('SELECT id FROM interpretation_units WHERE id=%s FOR UPDATE NOWAIT',(identifier,))
+                maintenance.execute('SELECT version_id FROM interpretation_runs WHERE version_id=%s FOR UPDATE NOWAIT',(version,))
+        finally:
+            if worker.ident is not None:worker.join(timeout=15)
+        self.assertFalse(worker.is_alive())
+        result=outcome.get(timeout=1)
+        if isinstance(result,Exception):raise result
+        self.assertEqual(str(self.next_work(identifier)['id']),result)
 
     def test_claim_recheck_is_idempotent_and_cannot_reuse_missing_review_checks(self):
         identifier,work,packet,graph=self.fixture(with_topo=True)
