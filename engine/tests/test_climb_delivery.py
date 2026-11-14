@@ -150,6 +150,62 @@ class ClimbDeliveryTests(unittest.TestCase):
         reviewed.RevisionTests.commit(self,f,prepared,auth)
         return fact
 
+    def test_topo_rejection_queues_bounded_image_repair_and_needs_new_verification(self):
+        from rockingest_engine import topo_cleanup_recovery as recovery
+        f=self.fixture();asset=uid();root=climb_topos.key(asset,[])
+        image=io.BytesIO();Image.new('RGB',(200,200),'gray').save(image,'PNG')
+        blob=blobs.put(image.getvalue())
+        data={'assetId':asset,'originalSha256':blob,'imageBlob':blob,
+              'subjectIds':[f['subject']],'sourcePages':[1],'lines':[]}
+        cleaned={'imageBlob':blob,'imageSha256':blob,'width':200,'height':200,
+                 'lines':[],'attempted':True,'maskOutcome':'INK_REMOVED'}
+        region={'reason':'White endpoint number remains','points':[
+            {'x':.4,'y':.4},{'x':.43,'y':.4},{'x':.43,'y':.43},{'x':.4,'y':.43}]}
+        verdict={'outcome':'UNRESOLVED','reason':'Visible endpoint label remains',
+                 'linesRegistered':True,'rockPhotograph':True,'remainingInk':[region]}
+        values=[{'assetId':asset,'kind':'PHOTO','subjectId':f['subject'],
+                 'sourcePages':[1],'photographEstablished':True,'drawings':[]}]
+        with connect() as db:
+            cleanup=add_unit(db,f['version'],'climb_topo_cleanup',root,data)
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(cleaned),cleanup))
+            verify=add_unit(db,f['version'],'climb_topo_verify',root,
+                            {**data,'cleanupId':cleanup,'result':cleaned,'images':[blob,blob]})
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(verify,)).fetchone()
+            with patch('rockingest_engine.climb_recovery.recheck_photo',side_effect=AssertionError('Ink is not a source interpretation failure')):
+                climb_topos.commit(db,unit,verdict)
+                climb_topos.commit(db,unit,verdict)
+            self.assertEqual(climb_topos.prepared(db,f['version'],values),{})
+            retries=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",
+                               (f['version'],recovery.repair_key(root,1))).fetchall()
+            self.assertEqual(len(retries),1);retry=retries[0]
+            self.assertEqual(retry['input']['imageBlob'],blob)
+            self.assertEqual(retry['input']['previousVerificationId'],str(verify))
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(cleaned),retry['id']))
+            checked=add_unit(db,f['version'],'climb_topo_verify',retry['input_key'],
+                            {**retry['input'],'cleanupId':str(retry['id']),'result':cleaned,'images':[blob,blob]})
+            self.assertEqual(climb_topos.prepared(db,f['version'],values),{},'Cleanup completion is not acceptance')
+            next_unit=db.execute('SELECT * FROM units WHERE id=%s',(checked,)).fetchone()
+            climb_topos.commit(db,next_unit,{**verdict,'outcome':'CLEANED','reason':'All ink removed; rock and lines retained','remainingInk':[]})
+            prepared=climb_topos.prepared(db,f['version'],values)[asset]
+            self.assertEqual(prepared['preparation']['verificationId'],str(checked))
+            self.assertEqual(prepared['preparation']['originalSha256'],blob)
+
+    def test_legacy_unresolved_topo_is_reverified_once_without_overwriting_receipts(self):
+        from rockingest_engine import topo_cleanup_recovery as recovery
+        f=self.fixture();root='legacy-topo-'+uid()
+        verdict={'outcome':'UNRESOLVED','reason':'Printed number remains',
+                 'linesRegistered':True,'rockPhotograph':True}
+        data={'assetId':uid(),'cleanupId':uid(),'result':{'imageBlob':f['sha']}}
+        with connect() as db:
+            identifier=add_unit(db,f['version'],'climb_topo_verify',root,data)
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(verdict),identifier))
+            recovery.recover_legacy(db,f['version'],root);recovery.recover_legacy(db,f['version'],root)
+            old=db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(old['receipt'],verdict)
+            new=db.execute("SELECT input FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
+                           (f['version'],recovery.repair_key(root,'review'))).fetchall()
+            self.assertEqual(len(new),1);self.assertEqual(new[0]['input']['cleanupRootKey'],root)
+
     def candidate(self,f):
         with connect() as db:
             rows=assembly.approved_rows(db,f['version'])

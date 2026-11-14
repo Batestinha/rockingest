@@ -141,6 +141,15 @@ topo information remains an explicit omission; a map or diagram is not a rock
 photograph. Retiring the old standalone topo delivery transport must never retire
 this processing stack: its outputs belong inside the climb delivery.
 
+An independent rejection for leftover ink must return to image cleanup, with
+localized evidence, rather than repeatedly rereading otherwise correct source
+facts. The verifier identifies small polygons around remaining ink, including
+white endpoint centres, numbers and grade labels. At most two corrective passes
+reuse the immutable original with accumulated bounded masks; each output needs
+another independent verification. Oversized masks and an exhausted repair budget
+remain unresolved and block delivery. They never justify automatic acceptance or
+preservation. Wrong crops or mismatched lines return to source interpretation.
+
 ## A sector, an area and a region
 
 - A **sector**, at minimum, is one or more neighbouring climbs, together with

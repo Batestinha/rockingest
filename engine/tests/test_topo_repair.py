@@ -49,6 +49,20 @@ class FindingInk(unittest.TestCase):
     def test_a_black_line_goes_as_a_stroke_rather_than_by_colour(self):
         self.assertIsNotNone(repair.ink_mask(photo((10, 10, 10)), [LINE]))
 
+    def test_white_endpoint_centres_and_black_numbers_are_part_of_the_marker(self):
+        image = photo((40, 190, 80))
+        cv2.circle(image, (100, 350), 9, (255, 255, 255), -1)
+        cv2.circle(image, (100, 350), 9, (40, 190, 80), 3)
+        cv2.putText(image, '1', (96, 354), cv2.FONT_HERSHEY_SIMPLEX, .3, (0, 0, 0), 1)
+        mask = repair.ink_mask(image, [LINE])
+        self.assertTrue(mask[350, 100], 'The original left a white disc and its number behind')
+        self.assertFalse(mask[350, 130], 'Nearby rock must survive')
+
+    def test_a_coloured_loop_mid_route_does_not_erase_the_rock_inside(self):
+        strokes = np.zeros((400, 600), 'uint8')
+        cv2.circle(strokes, (300, 200), 10, 1, 3)
+        self.assertFalse(repair.marker_interiors(strokes > 0, LINE, 21)[200, 300])
+
     def test_moss_beside_a_black_line_is_not_taken_for_its_ink(self):
         # Penha: green moss and blue sky are the most saturated things along a black line.
         image = photo((10, 10, 10))
