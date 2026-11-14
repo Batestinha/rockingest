@@ -132,7 +132,12 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if candidate['errors']==['climb_location_not_established']:
         from .climb_recovery import recheck_whereabouts
         recheck_whereabouts(db,version['id'],candidate)
-    if 'physical_rock_unresolved' in candidate['errors']:
+    if ('physical_rock_unresolved' in candidate['errors']
+            and 'unfinished_subject:'+candidate['subjectId'] not in candidate['errors']):
+        # An in-flight source review already owns this climb. Reopening its
+        # shared ancestor readings now cannot establish its rock and repeatedly
+        # waits on the same source lock for every pending neighbour. Once this
+        # subject settles, a still-missing rock receives normal native recovery.
         from .climb_recovery import recheck_rock
         recheck_rock(db,version['id'],candidate)
     if not candidate['errors']:
