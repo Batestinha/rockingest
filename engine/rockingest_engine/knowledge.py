@@ -140,10 +140,10 @@ def anonymous_identity_features(entity,graph,bundle):
         supported=images&set(bundle['targets'])&set(definition_evidence(entity,bundle))
         return [f for f in graph['features'] if f['kind']=='route_line'
                 and entity['id'] in f['subjectIds'] and f['anchorId'] in supported]
-    if entity['kind']!='boulder' or entity['name'].strip() or entity['label'].strip():return []
+    if entity['kind'] not in ('boulder','cliff') or entity['name'].strip() or entity['label'].strip():return []
     images={a['id'] for a in bundle['anchors'] if a['kind']=='image'}
     supported=images&set(bundle['targets'])&set(definition_evidence(entity,bundle))
-    return [f for f in graph['features'] if f['kind'] in ('annotation','map_marker')
+    return [f for f in graph['features'] if f['kind'] in ('annotation','map_marker','rock_photo')
             and f['geometry']['type'] in ('box','polygon') and entity['id'] in f['subjectIds']
             and f['anchorId'] in supported]
 
@@ -296,7 +296,7 @@ def validate(graph, bundle):
         if (not (entity['name'].strip() or entity['label'].strip())
                 and not anonymous_identity_features(entity,graph,bundle)) or entity['name'] and placeholder(entity['name']):
             issues.append(finding(key,'name','invalid_identity',
-                'Use a source name or printed identifier, not a placeholder. An actually unnamed physical boulder '
+                'Use a source name or printed identifier, not a placeholder. An actually unnamed physical boulder or cliff '
                 'requires its own box/polygon on a defining target image; an unnamed pitch requires its route and source line.',entity['evidence']))
         if entity['parentId'] is not None and entity['parentId'] not in index['entities']:
             issues.append(finding(key,'parentId','unknown_parent','Include the referenced physical parent.',entity['evidence']))
@@ -311,7 +311,7 @@ def validate(graph, bundle):
                        or entity['kind']=='boulder' and parent['kind']=='boulder'
                        or entity['kind']=='pitch' and parent['kind']!='route'):
             issues.append(finding(key,'parentId','invalid_containment','Regions are top-level; areas belong only to regions; sectors belong only to areas. A cliff belongs to its sector, '
-                'a route to its cliff or sector and a pitch to its route; a wall holding routes is a cliff, not an area, place or boulder. '
+                'a route to its cliff and a pitch to its route; a wall holding routes is a cliff, not an area, place or boulder. '
                 'Preserve missing source context without inventing a parent.',entity['evidence']))
         if entity['existingKey'] is not None and entity['existingKey'] not in existing:
             issues.append(finding(key,'existingKey','unknown_existing_identity','Reuse only supplied existing source identities.',entity['evidence']))

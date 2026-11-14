@@ -160,9 +160,9 @@ An unnamed, unnumbered problem or route may likewise use empty name and label wh
 distinct supported route_line identifies it. Use field=location_description for source-supported
 textual whereabouts without coordinates. Its evidence must identify the containing place or
 approach, not just say that the position is unknown. Preserve broad uncertainty explicitly.
-An actually unnamed physical boulder may have empty name and label when its own annotation or map_marker
-box/polygon identifies that rock on a defining target image. Never invent a rock's name from a page title,
-and never invent a physical boulder merely to group a catalogue's problems by geographical sector.
+An actually unnamed physical boulder or cliff may have empty name and label when its own annotation,
+map_marker or rock_photo box/polygon identifies that rock on a defining target image. Never invent a
+rock's name from a page title, or a physical rock merely to group a catalogue's climbs by geographical sector.
 Keep a pitch grade attached to that supported pitch and its evidence, not as an overall route grade.
 A multipitch catalogue Grade cell can contain a sequence such as "6a, V+, IV" or
 "A0/7a, 6a, V+, III, IV". Preserve that complete literal cell as source_attribute with
