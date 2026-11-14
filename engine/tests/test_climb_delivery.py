@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 from rockingest_engine import climb_assembly as assembly, climb_assessment as assessment, climb_assets as assets
 from rockingest_engine import climb_readiness as readiness, fact_revisions, blobs
 from rockingest_engine import climb_reporting
+from rockingest_engine import knowledge
 from rockingest_engine.db import connect, uid, digest, add_unit
 import test_engine as fixtures
 import test_reviewed_delivery as reviewed
@@ -88,6 +89,32 @@ class ClimbDeliveryTests(unittest.TestCase):
             row=db.execute('SELECT * FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()
         self.assertIsNotNone(row)
         return f,version,owner,row
+
+    def test_reviewed_input_keeps_source_subject_and_current_approval_scope(self):
+        f=self.fixture();neighbor=self.fixture(f);unrelated=self.fixture()
+        with connect() as db:
+            rows=assembly.approved_rows(db,f['version'])
+            self.assertEqual({r['payload']['sourceSubjectId'] for r in rows},{f['subject'],neighbor['subject']})
+            self.assertNotIn(unrelated['subject'],{r['payload']['sourceSubjectId'] for r in rows})
+            scoped=assembly.approved_rows(db,f['version'],[f['subject']])
+            self.assertEqual(len(scoped),2)
+            self.assertTrue(all(r['payload']['citation']['sourceText']=='' and r['payload']['citation']['locator']=={} for r in scoped))
+            name=next(r for r in scoped if r['payload']['field']=='name')
+            db.execute("UPDATE deliveries SET state='revoked' WHERE id=%s",(name['request_id'],))
+            self.assertEqual([r['payload']['field'] for r in assembly.approved_rows(db,f['version'],[f['subject']])],['location_description'])
+            db.execute('UPDATE facts SET superseded=true WHERE id=%s',(neighbor['fact']['id'],))
+            self.assertEqual([r['payload']['field'] for r in assembly.approved_rows(db,f['version'],[neighbor['subject']])],['location_description'])
+
+    def test_retained_native_checks_keep_their_original_dependency_policy(self):
+        from test_interpretation_v2 import sample
+        packet,graph=sample();packet['dependencyPolicy']='direct-feature-support-v1'
+        with patch.object(knowledge,'DEPENDENCY_POLICY','direct-feature-support-v1'):
+            original=knowledge.dependencies(graph,packet)
+        self.assertEqual(knowledge.dependencies(graph,packet),original)
+        changed=copy.deepcopy(graph);changed['entities'][0]['name']='A different supported name'
+        self.assertNotEqual(knowledge.dependencies(changed,packet),original)
+        current={**packet,'dependencyPolicy':knowledge.DEPENDENCY_POLICY}
+        self.assertNotEqual(knowledge.dependencies(graph,current),original)
 
     def test_only_valid_climbs_enter_outbox_and_internal_fact_receipts_are_not_imports(self):
         f,version,owner,row=self.ready()

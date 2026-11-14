@@ -25,7 +25,7 @@ BUNDLE = Path(__file__).with_name('assembly') / 'assembler.mjs'
 
 
 def compiler(operation, value):
-    encoded = json.dumps({'operation': operation, 'input': value}, default=str).encode()
+    encoded = json.dumps({'operation': operation, 'input': value}, default=str,ensure_ascii=False,separators=(',',':')).encode()
     if len(encoded) > 64 * 1024 * 1024:
         raise ValueError('climb_assembly_input_bound')
     result = subprocess.run(['node','--max-old-space-size=512',str(BUNDLE)], input=encoded, capture_output=True, timeout=90, check=False)
@@ -60,19 +60,27 @@ def approved_rows(db, version_id, subjects=None):
     """Current reviewed observations, including honest system decisions."""
     rows=[];size=0
     with db.cursor(name='rocksuite_reviewed_input') as cursor:
-        cursor.execute('''SELECT DISTINCT ON(r.observation_id) jsonb_set(jsonb_set(r.payload,'{citation,sourceText}','""'::jsonb),'{citation,locator}','{}'::jsonb) payload,r.id revision_id,r.created_at,
-        d.id decision_id,d.actor_id,d.evidence_sha256,d.request_id,q.authorization_id,q.payload_sha256,
-        q.input ? 'system' automatic,f.subject_key,f.page_id
+        # Correlated fact/revision hashes otherwise estimate one match, making
+        # PostgreSQL repeatedly scan every request for thousands of reviewed
+        # facts. Materialize this source's matches before the indexed lookups.
+        cursor.execute('''WITH reviewed AS MATERIALIZED (
+        SELECT jsonb_set(jsonb_set(r.payload,'{citation,sourceText}','""'::jsonb),'{citation,locator}','{}'::jsonb) payload,
+        r.id revision_id,r.created_at,r.observation_id,r.revision,d.created_at decision_created_at,
+        d.id decision_id,d.actor_id,d.evidence_sha256,d.request_id,f.subject_key,f.page_id
         FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
         JOIN decisions d ON d.fact_id=f.id AND d.fact_sha256=r.sha256 AND d.decision='approved'
-        JOIN decision_requests q ON q.id=d.request_id AND q.state='committed'
         WHERE f.version_id=%s AND NOT f.superseded
-          AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[]))
-          AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')
-        ORDER BY r.observation_id,r.revision DESC,d.created_at DESC LIMIT 100001''', (version_id,subjects,subjects))
+          AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[])))
+        SELECT DISTINCT ON(r.observation_id) r.payload,r.revision_id,r.created_at,r.decision_id,r.actor_id,
+        r.evidence_sha256,r.request_id,q.authorization_id,q.payload_sha256,q.input ? 'system' automatic,r.subject_key,r.page_id
+        FROM reviewed r JOIN decision_requests q ON q.id=r.request_id AND q.state='committed'
+        WHERE NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')
+        ORDER BY r.observation_id,r.revision DESC,r.decision_created_at DESC LIMIT 100001''', (version_id,subjects,subjects))
         while batch:=cursor.fetchmany(128):
-            size+=sum(len(json.dumps(row,default=str).encode()) for row in batch)
-            if size>32*1024*1024:raise ValueError('climb_fact_byte_bound')
+            # Includes approval metadata retained in Python, not just the Raw
+            # Facts sent to the compiler, whose own 64 MiB input gate still applies.
+            size+=sum(len(json.dumps(row,default=str,ensure_ascii=False,separators=(',',':')).encode()) for row in batch)
+            if size>64*1024*1024:raise ValueError('climb_fact_byte_bound')
             rows.extend(batch)
     if len(rows) > 100000:
         raise ValueError('climb_fact_bound')
