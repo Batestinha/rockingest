@@ -110,7 +110,9 @@ def payload_basis(owner,climb_id):
 
 def persist_candidate(db, version, candidate, raw_rows, owner):
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
-    if not processing_gate(db, version['id'], candidate['dependencies']):
+    # A branch already blocked by assembly cannot enter the outbox. Avoid
+    # repeating its full native dependency read for every pending neighbour.
+    if not candidate['errors'] and not processing_gate(db, version['id'], candidate['dependencies']):
         candidate['errors'] = sorted(set([*candidate['errors'], 'required_processing_pending']))
     if candidate['errors']==['climb_location_not_established']:
         from .climb_recovery import recheck_whereabouts
