@@ -147,6 +147,10 @@ systems, rating stars and unknown placeholders. Do not invent a name for an unna
 A pitch drawn without a printed name or number may have empty name and label when its parent route
 and a linked route_line on the target image identify it. The internal record ID is not a printed label.
 Verify actual pitch boundaries from the source; an arbitrary piece of a stroke is not a new pitch.
+An unnamed, unnumbered problem or route may likewise use empty name and label when a
+distinct supported route_line identifies it. Use field=location_description for source-supported
+textual whereabouts without coordinates. Its evidence must identify the containing place or
+approach, not just say that the position is unknown. Preserve broad uncertainty explicitly.
 An actually unnamed physical boulder may have empty name and label when its own annotation or map_marker
 box/polygon identifies that rock on a defining target image. Never invent a rock's name from a page title,
 and never invent a physical boulder merely to group a catalogue's problems by geographical sector.
@@ -228,21 +232,16 @@ route association that the legend does not establish. Independent coverage revie
 cross-source meaning as well as whether the marking was captured.
 Trace visible lines with a modest polyline, not hundreds of prose facts about each piece of ink.
 For an ordinary boulder photograph, map every clearly associated numbered problem to its drawn line.
-A dense multi-pitch wall diagram is a different scope: preserve the complete diagram as ONE topo_reference
-box linked to its supported area/sector/route. Explain in its meaning that detailed paths, pitch grades,
-number badges and other internal markings are retained in the original image, without individual mapping.
-Do not replace line tracing with an exhaustive inventory of annotation boxes, standalone labels or grades.
-Do not reconstruct pitches, belays, crossings, unlabelled strokes or unnamed climbs. The retained diagram
-is the complete deliverable for that image, and its internal markings do not create missing-information
-findings. Its source article and readable route tables remain separate text targets: extract their
-names, grades, warnings and relationships normally. Preserve actual image captions or legends that state
-access restrictions or hazards, without interpreting the individual paths or their labels.
-Independent coverage review must enforce this boundary: do not require further interpretation of the
-dense diagram's internal markings, or retain an exhaustive annotation inventory as a substitute.
-The reference image remains visible for human consultation. This scope is not permission to skip ordinary
-boulder lines, approach paths, boulder maps, written descriptions, route tables, or their relationships.
-It is a declared processing scope, not source ambiguity. A routine boulder photo still requires its
-problem-to-line mappings and printed attributes.
+Preserve a whole topo as a topo_reference and trace every clearly associated climb's
+line, including on a multi-pitch wall. Retain source-supported unnamed climbs, including unlabelled but distinct depicted problems.
+Neither a name nor a number is required; use its exact source feature to establish identity.
+Do not invent climbs, pitches, belays or ambiguous
+associations. Keep actual ambiguity explicit for reconciliation; complexity is not absence.
+Mark each actual photograph of a climb's physical rock with a rock_photo box, linked only to
+supported climb identities. A drawing, sketch or map is a topo_reference, never a rock_photo.
+A photograph can be associated even when the source has no drawn climb line. Retain that
+photograph and the genuine missing line separately. Do not omit climbs without coordinates or names. Retain the source-supported rough whereabouts,
+containing place and sketch associations; do not turn a broad containing place into an exact climb pin.
 Do not guess a line from its endpoint or assign every nearby number to the same rock. Preserve different
 topo editions and their conflicting readings as explicit uncertain alternatives, without a preferred value.
 Attributes extracted from a target image require their featureId. Use features themselves for topo geometry;
@@ -1248,10 +1247,12 @@ def next_review(db, row, packet, graph, **extra):
 
 
 def claim_identity_targets(graph, targets):
-    """Each claim's subject and link target, with their parents up to the root."""
+    """Requested evidence identities and their parents up to the root."""
     entities={e['id']:e for e in graph['entities']}
     pending=[ref for c in graph['claims'] if 'claim:'+c['id'] in targets
              for ref in (c['subjectId'],c['targetId']) if ref]
+    pending.extend(ref for f in graph['features'] if 'feature:'+f['id'] in targets for ref in f['subjectIds'])
+    pending.extend(e['id'] for e in graph['entities'] if 'entity:'+e['id'] in targets)
     closure=set()
     while pending:
         ref=pending.pop()
@@ -1261,7 +1262,7 @@ def claim_identity_targets(graph, targets):
     return {'entity:'+ref for ref in closure}
 
 
-def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False, identity=False):
+def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False, identity=False, include_evidence=False):
     """Reopen disputed claims for native review without authoring replacements.
 
     This technical entry point has no human approval authority. Existing native
@@ -1281,12 +1282,16 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
                   (str(identifier),)).fetchone(): raise ValueError('recheck_work_in_progress')
     graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
     claims={'claim:'+c['id']:c for c in graph['claims']}
-    requested=set(targets)
-    if not request_id or not reason.strip() or not requested or not requested<=claims.keys():
-        raise ValueError('recheck_requires_existing_claims')
     deps,_=check_status(db,row,graph,packet)
-    coverage={'coverage:'+anchor for target in requested for anchor in claims[target]['evidence']
-              if 'coverage:'+anchor in deps}
+    requested=set(targets)
+    if include_evidence:requested.intersection_update(deps)
+    if not request_id or not reason.strip() or not requested or not requested<=(deps.keys() if include_evidence else claims.keys()):
+        raise ValueError('recheck_requires_existing_claims')
+    anchors={anchor for target in requested&claims.keys() for anchor in claims[target]['evidence']}
+    if include_evidence:
+        anchors.update(f['anchorId'] for f in graph['features'] if 'feature:'+f['id'] in requested)
+        anchors.update(anchor for e in graph['entities'] if 'entity:'+e['id'] in requested for anchor in e['evidence'])
+    coverage={'coverage:'+anchor for anchor in anchors if 'coverage:'+anchor in deps}
     identities={t for t in claim_identity_targets(graph,requested) if t in deps} if identity else set()
     required=sorted(requested|coverage|identities)
     for target in required:

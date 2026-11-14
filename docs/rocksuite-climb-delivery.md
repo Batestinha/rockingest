@@ -6,13 +6,13 @@ The shared climbing model is the **RockSuite Language** for describing climbing.
 
 Rockingest owns the conversion of **Raw Facts** into that language and enforces
 the complete delivery contract before anything enters its delivery queue. It
-must never deliver Raw Facts. One climb is the unit of import. A named climb may
+must never deliver Raw Facts. One climb is the unit of import. An unnamed climb with source-supported whereabouts may
 be imported with genuinely missing information; this does not permit unfinished
 ingestion to be declared complete.
 
-This is the agreed replacement contract. The existing fact-delivery,
-Rockexplorer source-projection and separate topo pipelines remain the deployed
-implementation until a versioned migration is implemented and verified.
+The versioned implementation is described below. Deployment is a separate
+cutover: source changes and test results alone do not establish that a running
+application has been upgraded.
 
 ## Official terminology
 
@@ -21,7 +21,7 @@ implementation until a versioned migration is implemented and verified.
 | Raw Facts | Source observations and assertions retained inside Rockingest: extracted text, names, grades, coordinates, relationships, photo associations and line observations. They may be structured, verified or human-approved and still be Raw Facts. |
 | RockSuite Language | The shared vocabulary, entity definitions, attributes, relationships, uncertainty and validity rules used by all four applications. |
 | RockSuite Records | Information assembled into the RockSuite Language, with explicit identities, resolved relationships, available attributes and justified omissions. |
-| RockSuite Climb | One named climb expressed as RockSuite Records, with the supporting context required for its delivery. This is the import unit. |
+| RockSuite Climb | One identified climb, named or unnamed, with source-supported whereabouts, expressed as RockSuite Records, with the supporting context required for its delivery. This is the import unit. |
 
 The conversion is `Raw Facts -> Rockingest assembly and validation -> RockSuite
 Climb -> delivery`. A bag of Raw Facts renamed as a climb is not a RockSuite
@@ -58,7 +58,7 @@ authoritative climbing database or direct writes into another application's data
 
 Rockingest must enforce these invariants before sealing or queueing a delivery:
 
-- Exactly one identified, named RockSuite Climb is the import unit.
+- Exactly one identified RockSuite Climb with at least source-supported whereabouts is the import unit.
 - Every included sector supports a climb; every included area has a sector;
   every included region has an area with that sector and climb beneath it.
 - Only the required, connected context for the climb is emitted. Parent-only
@@ -71,7 +71,7 @@ Rockingest must enforce these invariants before sealing or queueing a delivery:
   contract exclusively. No Raw Fact payload, compatibility path or error fallback
   may bypass assembly and validation.
 
-If the sector is genuinely unknown, the named climb may explicitly carry that
+If the sector is genuinely unknown, the climb may explicitly carry that
 omission. It must not carry a newly created area without a sector. Source hints
 that cannot yet form valid context remain Raw Facts within Rockingest.
 Rockingest also owns the coherent withdrawal or replacement of source context
@@ -86,9 +86,20 @@ their processing queues remain internal to Rockingest.
 
 ## A climb
 
-At minimum, a climb is a **named climbing problem**. Its name must identify the
-climb; a placeholder invented solely to satisfy validation is not evidence of a
-named climb. A boulder, cliff, sector, raw fact or photograph alone is not a climb.
+At minimum, a climb is an **identified climbing problem with at least a vague,
+source-supported notion of where it is**. A name and printed number are optional.
+A numbered entry, a distinct drawn problem or another original source feature may
+establish identity. Missing names remain missing; a display label is not a name.
+A broad containing place, approach description or rough sketch can establish
+whereabouts without pretending to locate the climb precisely. A name alone with
+no location information does not qualify. A boulder, cliff, sector, raw fact or
+photograph alone is not a climb.
+
+Mito Alentejano and the Serra da Estrela / Pedra do Urso posters illustrate this
+minimum: unnamed numbered entries, including entries marked only by a grade,
+project status or “??”, remain valid when their source establishes whereabouts.
+Keep their sketch and approach evidence and the gaps in detail. Do not manufacture
+a rock photograph or geographic precision from a diagram.
 
 A complete climb has all of the following:
 
@@ -117,7 +128,7 @@ genuinely unavailable** from **work that the system still owes**.
 
 | Condition | Delivery treatment |
 | --- | --- |
-| Relevant evidence has been processed and genuinely does not supply an element | A named climb may be imported. Show the missing element, reason, source/version and evidence or assessment that establishes the omission. |
+| Relevant evidence has been processed and genuinely does not supply an element | A climb with at least source-supported whereabouts may be imported. Show the missing element, reason, source/version and evidence or assessment that establishes the omission. |
 | Relevant capture, extraction, reconciliation, review or media processing is unfinished | Keep that climb's import pending. Do not label the information absent. |
 | A technical step failed | Keep the failure and recovery work visible. Do not turn a failure into permission for an incomplete import. |
 | Evidence conflicts or remains unreadable | Keep the unresolved issue explicit. Delivery needs an evidence-backed determination that the information is genuinely unavailable; elapsed time or exhausted retries alone do not establish that. |
@@ -127,8 +138,9 @@ branches must not stop a ready climb. Optional enrichment can continue after
 delivery; its outstanding work remains tracked and is not reported as completed
 ingestion. Information found later updates the existing climb.
 
-Missing ancestry or location must remain explicitly unknown when it is genuinely
-unavailable. Rockingest must not fabricate parents, coordinates, photographs or
+Missing ancestry or a precise/estimated position must remain explicitly unknown
+when genuinely unavailable. Completely unknown whereabouts prevents import;
+this requirement cannot be waived by an absence assessment. Rockingest must not fabricate parents, coordinates, photographs or
 lines to meet the completeness definition. Both applications must make imported
 incomplete climbs discoverable and show what is missing.
 
@@ -137,9 +149,10 @@ incomplete climbs discoverable and show what is missing.
 One accepted import delivers **one identified climb**, accompanied by the known
 information required to represent it:
 
-- Its name and available characterisers.
+- Its source identity, name when available, and available characterisers.
 - Its known sector, area and region, or explicit genuine omissions.
-- Its rock association, photograph, line and location when available.
+- Its supported whereabouts, plus rock association, photograph, line and a
+  precise/estimated position when available.
 - Source evidence, revision lineage, authorisation and omission assessments.
 
 The first climb brings any required parents that do not already exist. Subsequent
@@ -164,8 +177,8 @@ it does not create another climb merely because a different source supplied it.
 Report imported climbs, distinguishing complete and genuinely incomplete climbs.
 Keep pending and failed deliveries separate. Facts, sectors, rocks, photographs,
 topo packages and HTTP batches can have operational counters, but none is an
-import count. A name-only climb accepted under this contract counts as one
-incomplete import, with its genuine omissions visible.
+import count. An unnamed climb with only rough whereabouts counts as one incomplete import,
+with its genuine omissions visible. A name-only unlocated entry remains pending.
 
 The implementation must introduce a versioned climb-delivery envelope and
 receipt, move source assembly out of Rockexplorer, preserve existing aliases and
@@ -177,3 +190,51 @@ repair loop to make those tests pass. Existing fact receipts and pending topo
 packages must not be relabelled as successful climb imports without
 reconciliation. The legacy Raw Fact delivery path must not remain an automatic
 fallback that bypasses the new contract after cutover.
+
+## Versioned implementation
+
+The shared package is `@batestinha/rockexplorer` 1.27.0 (installed under the
+existing `@topomare/rockexplorer` alias by the two applications). Rockingest's
+`packages/climb-assembly` uses the same immutable artifact. The shared schema,
+record reducer and graph validator are the rules; Rockingest owns the code that
+interprets and assembles its observations into those records.
+
+- `engine/rockingest_engine/climb_assembly.py` and `packages/climb-assembly`
+  assemble one climb, resolve permanent aliases, check current dependencies and
+  validate the complete resulting graph before inserting an outbox envelope.
+  Each climb commits independently of failures in another branch.
+- `climb_readiness.py`, `climb_assets.py` and `climb_assessment.py` retain pending
+  work, bind lines to the exact cropped photograph and require independently
+  checked source evidence for omissions. A diagram cannot satisfy the rock-photo
+  requirement. Available source maps remain supporting media.
+- `rocksuite.climb-delivery.v1` and `rocksuite.climb-receipt.v1` replace the live
+  Raw Fact intake. The receiver authenticates the producer seal, actual approval
+  references, retained source versions and staged photo bytes. It commits the
+  supplied records and immutable receipt atomically, with no source projector.
+- Delivery checks for an existing exact receipt before checking whether source
+  evidence is still fresh. A lost acknowledgement therefore recovers the
+  accepted revision. A changed owner graph supersedes pending work and triggers
+  producer assembly before another delivery attempt.
+- The owner's `rocksuite.import-summary.v1` counts distinct active canonical
+  climb identities. Retries, enrichment, parents and photographs add no imports.
+  Merges preserve old receipts while reconciling current identities. Rockingest
+  displays the last canonical reconciliation and separate assembly/delivery
+  failures. Retained legacy fact receipts are not counted as climb imports.
+- Both viewers use the shared missing-information, whereabouts and photo-line presentation.
+  An absent name is explicit, source numbers stay labels, and text-only whereabouts
+  are searchable without creating a false map point.
+  Human corrections and independently supported records survive withdrawal.
+
+Schema changes are Rockexplorer climbing migration 018, Rockingest engine schema
+48, RockDB migration 056 and RockDev migration 413. Deploy the shared owner and
+viewer byte boundary before enabling the producer; install the same package
+bytes in all three consumers. Existing legacy source records, aliases and
+receipts remain history and are reconciled through explicit contribution
+replacement. There is no live Raw Fact, separate topo or parent-only fallback.
+
+Low cliff is retired from the current model. Existing low cliffs are boulders
+with the same identities, associations and history. Current materialisations and
+scanner projections use `BOULDER`; old signed facts, observations and model
+artifacts retain their bytes and are decoded at historical read boundaries.
+New climbing records are always public. Protected source evidence, unpublished
+working media and personal logbook data have their own access rules.

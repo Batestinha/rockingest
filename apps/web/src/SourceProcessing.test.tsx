@@ -32,7 +32,7 @@ it('keeps review available and reports delivery and scoped refinements separatel
   expect(processingHealth(progress,Date.now(),true).text).toBe('Review available · delivery retrying');
   const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="file" onHistory={()=>{}}/>));
   expect(text).toContain('Your facts and review decisions remain available.');
-  expect(text).toContain('4 approved batches waiting for delivery');
+  expect(text).toContain('4 climbs waiting for delivery');
   expect(text).toContain('Checking access and parking');expect(text).toContain('1 pages in scope');
   expect(text).not.toContain('All automated work is complete.');
   progress.facts.ready=0;progress.facts.reviewed=10;

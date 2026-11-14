@@ -1183,5 +1183,19 @@
   "Uncategorised ({0})": "Sem categoria ({0})",
   "Filter by category": "Filtrar por categoria",
   "No sources in this category and processing state": "Não há fontes nesta categoria e estado de processamento",
-  "You can add sources now and assign categories later.": "Pode adicionar fontes agora e atribuir categorias mais tarde."
+  "You can add sources now and assign categories later.": "Pode adicionar fontes agora e atribuir categorias mais tarde.",
+  "{0} climbs waiting for delivery": "{0} escaladas à espera de entrega",
+  "Imported RockSuite climbs are public. Raw Facts remain here for processing and review.": "As escaladas importadas para RockSuite são públicas. Os Factos Brutos ficam aqui para processamento e revisão.",
+  "Approve clean facts automatically": "Aprovar automaticamente factos sem problemas",
+  "Clean facts pass review automatically. Rockingest assembles and delivers climbs after their required processing is complete. Flagged evidence stays here for review.": "Os factos sem problemas passam automaticamente pela revisão. Rockingest organiza e entrega as escaladas quando o processamento necessário termina. As evidências sinalizadas ficam aqui para revisão.",
+  "RockSuite climb imports": "Importações de escaladas RockSuite",
+  "Waiting for owner reconciliation": "À espera de reconciliação com Rockexplorer",
+  "{0} imported climbs · {1} complete · {2} with missing information": "{0} escaladas importadas · {1} completas · {2} com informação em falta",
+  "{0} awaiting assembly · {1} awaiting delivery": "{0} à espera de organização · {1} à espera de entrega",
+  "{0} climbs need processing recovery": "{0} escaladas precisam de recuperação do processamento",
+  "Source relationships need reconciliation": "As relações da fonte precisam de reconciliação",
+  "A source photograph or line is still being prepared": "Uma fotografia ou linha da fonte ainda está a ser preparada",
+  "Checking whether missing information is genuinely absent": "A verificar se a informação em falta está realmente ausente",
+  "Assembly failed validation": "A organização da escalada não passou a validação",
+  "Required evidence is still being processed or reviewed": "As evidências necessárias ainda estão a ser processadas ou revistas"
 }

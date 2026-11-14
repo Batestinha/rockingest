@@ -1,6 +1,6 @@
 import { Alert, App, Button, Card, Checkbox, Empty, Image, Input, Modal, Pagination, Select, Space, Spin, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
-import { ingestApi, type CatalogSearchResult, type ReviewProposal, type SourceDetail, type Visibility, type WorkspaceAccess } from "./api.js";
+import { ingestApi, type CatalogSearchResult, type ReviewProposal, type SourceDetail, type WorkspaceAccess } from "./api.js";
 import { CatalogReferencePicker } from "./CatalogReferencePicker.js";
 import { buildCatalogSelection, catalogMappingRule, supportedEntityType } from "./catalogMapping.js";
 import { proposalBelongsToSource, sourceAllowsCatalogReview, sourceAllowsProposalStamp } from "./catalogReferences.js";
@@ -14,7 +14,8 @@ export function CatalogProposalReview({detail,sourceId,access,reload,onInspectPa
   const [proposals,setProposals]=useState<ReviewProposal[]>([]),[selectedId,setSelectedId]=useState<string>();
   const [page,setPage]=useState(1),[total,setTotal]=useState(0),[refresh,setRefresh]=useState(0);
   const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[checked,setChecked]=useState(false);
-  const [feedback,setFeedback]=useState(""),[visibility,setVisibility]=useState<Visibility>("MEMBERS");
+  const [feedback,setFeedback]=useState("");
+  const visibility="PUBLIC" as const;
   const [parent,setParent]=useState<CatalogSearchResult>(),[target,setTarget]=useState<CatalogSearchResult>();
   const [submittedIds,setSubmittedIds]=useState<Set<string>>(()=>new Set());
   const facts=detail.pages.filter(item=>!pageId||item.id===pageId).flatMap(item=>[...item.facts,...item.unresolvedFacts]);
@@ -34,7 +35,7 @@ export function CatalogProposalReview({detail,sourceId,access,reload,onInspectPa
       .finally(()=>{if(!cancelled)setLoading(false);});
     return()=>{cancelled=true;};
   },[open,detail.source.documentId,detail.cycle?.id,detail.revision,page,refresh,selectedFactId,pageId]);
-  useEffect(()=>{setChecked(false);setFeedback("");setParent(undefined);setTarget(undefined);setVisibility("MEMBERS");setNotice(undefined);},[proposal?.id]);
+  useEffect(()=>{setChecked(false);setFeedback("");setParent(undefined);setTarget(undefined);setNotice(undefined);},[proposal?.id]);
   const current=async(submission=false)=>{
     const latest=await ingestApi.sourceDetail(sourceId,detail.source.documentId??undefined,detail.cycle?.id);
     if(!proposal||!(submission?sourceAllowsCatalogReview(latest):sourceAllowsProposalStamp(latest))||latest.cycle?.id!==detail.cycle?.id||!proposalBelongsToSource(latest,proposal))
@@ -113,8 +114,7 @@ export function CatalogProposalReview({detail,sourceId,access,reload,onInspectPa
               <Typography.Text>The submission receipt records RockDB's response.</Typography.Text></Space>}/>:null}
             {finalized&&!submitted?(rule?<>
               <Typography.Text strong>Prepare RockDB proposal</Typography.Text>
-              <Select aria-label="RockDB proposal visibility" value={visibility} disabled={busy} onChange={setVisibility}
-                options={["MEMBERS","PUBLIC","PRIVATE"].map(value=>({value,label:value.toLowerCase()}))}/>
+              <Typography.Text>Climbing records are public.</Typography.Text>
               <Space wrap><CatalogReferencePicker label="Reviewed candidate" entityType={proposal.candidate.entityType} purpose="parent" onSelect={setParent} disabled={busy||!allowed}/>
                 {parent?<><Typography.Text>{parent.name} · version {parent.version}</Typography.Text><Button disabled={busy} onClick={()=>setParent(undefined)}>Clear parent</Button></>:<Typography.Text>{rule.parentLabel}{rule.parentRequired?" required":" optional"}</Typography.Text>}</Space>
               <Space wrap><CatalogReferencePicker label="Reviewed candidate" entityType={proposal.candidate.entityType} purpose="target" onSelect={setTarget} disabled={busy||!allowed}/>

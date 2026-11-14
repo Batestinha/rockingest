@@ -247,6 +247,9 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind in ('climb_assess', 'climb_verify_absence', 'climb_photo_check'):
+        from .climb_assessment import perform as assess_climb
+        return assess_climb(unit)
     if kind == 'categorize_source':
         from .source_categorization import perform as categorize
         return categorize(unit)
@@ -556,6 +559,9 @@ def schedule_repair(db, unit, data, issues):
 
 
 def commit_result(db, unit, source, version, result):
+    if unit['kind'] in ('climb_assess', 'climb_verify_absence', 'climb_photo_check'):
+        from .climb_assessment import commit as commit_assessment
+        return commit_assessment(db, unit, result)
     if unit['kind'] == 'categorize_source':
         from .source_categorization import commit as commit_categories
         commit_categories(db, unit, result)
@@ -926,6 +932,9 @@ def advance_source_once(version_id,unit_id):
         row=db.execute('SELECT page_ids FROM interpretation_units WHERE id=%s',
                        (interpretation_id,)).fetchone() if interpretation_id else None
         if row:record_pages(db,version_id,row['page_ids'])
+        if unit_id:
+            from .climb_assembly import request
+            request(db,version_id)
         schedule_next(db,version_id)
 
 
@@ -1059,21 +1068,11 @@ def legacy_interpretation_pages(db):
 @DBOS.step(retries_allowed=False)
 def deliver_source_topos():
     """Outside the maintenance transaction, so a slow RockDB holds nothing up."""
-    from .source_topos import deliver_pending
+    from .climb_assets import stage_pending
     try:
-        deliver_pending()
+        stage_pending()
     except Exception as error:
-        print(f'source topo delivery retained for the next pass: {type(error).__name__}', flush=True)
-    from .source_maps import deliver_pending as deliver_source_maps
-    try:
-        deliver_source_maps()
-    except Exception as error:
-        print(f'source map delivery retained for the next pass: {type(error).__name__}', flush=True)
-    from .source_labels import send_labels
-    try:
-        send_labels()
-    except Exception as error:
-        print(f'source labels retained for the next pass: {type(error).__name__}', flush=True)
+        print(f'climb assets retained for the next pass: {type(error).__name__}', flush=True)
 
 
 def _maintenance_step(db, label, step, *args):
@@ -1171,6 +1170,8 @@ WAIT_RETRY_MAX_SECONDS = 30
 def maintain_once():
     with connect(MAINTENANCE_STATEMENT_TIMEOUT_MS) as db:
         from .accounts import backfill_identities, reconcile_connections, route_pending_tasks
+        from .climb_assembly import maintain as maintain_climbs
+        maintain_climbs(db)
         route_pending_tasks(db)
         reconcile_connections(db)
         backfill_identities(db)

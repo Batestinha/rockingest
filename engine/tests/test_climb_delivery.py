@@ -1,0 +1,309 @@
+"""Synthetic source evidence; isolated database and shared assembler, no provider calls."""
+import copy
+import inspect
+import io
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import psycopg
+from PIL import Image
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import climb_assembly as assembly, climb_assessment as assessment, climb_assets as assets
+from rockingest_engine import climb_readiness as readiness, fact_revisions, blobs
+from rockingest_engine import climb_reporting
+from rockingest_engine.db import connect, uid, digest, add_unit
+import test_engine as fixtures
+import test_reviewed_delivery as reviewed
+
+
+class ClimbDeliveryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url=os.environ.get('ENGINE_DATABASE_URL','')
+        if url!='postgres://postgres@127.0.0.1/rockingest_test':
+            raise unittest.SkipTest('Requires the isolated producer database')
+        cls.bundle=patch.object(assembly,'BUNDLE',Path(__file__).parents[2]/'packages/climb-assembly/dist/assembler.mjs')
+        cls.bundle.start()
+        fixtures.PersistenceTests.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        fixtures.PersistenceTests.tearDownClass.__func__(cls)
+        cls.bundle.stop()
+
+    def fixture(self,base=None,*,named=True,located=True):
+        f={**base,'subject':uid()} if base else reviewed.RevisionTests.fixture(self)
+        citation={'sourceDocumentId':f['version'],'pageId':f['page'],'pageNumber':1,'sourceText':'Synthetic named climb',
+                  'imageUrl':None,'locator':{},'evidenceSha256':f['sha']}
+        with connect() as db:
+            if base:
+                db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)',(f['subject'],f['source']))
+                f['observation']=fact_revisions.observation_id(db,f['source'],f['subject'],'name')
+            db.execute("INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation) VALUES(%s,%s,'problem','Synthetic climb','','[]',%s)",
+                (f['subject'],f['version'],Jsonb(citation)))
+            db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(f['subject'],f['subject']))
+        f['fact']=self.add_fact(f,'name' if named else 'subject_kind','Synthetic climb' if named else 'problem')
+        if located:self.add_fact(f,'location_description','Synthetic source places this problem in the western coastal sector')
+        return f
+
+    def add_fact(self,f,field,value):
+        citation={'sourceDocumentId':f['version'],'pageId':f['page'],'pageNumber':1,'sourceText':'Synthetic named climb',
+                  'imageUrl':None,'locator':{},'evidenceSha256':f['sha']}
+        with connect() as db:
+            fact_id=uid()
+            db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,'problem','Synthetic climb',%s,%s,%s,%s,%s,true,'synthetic')''',
+                (fact_id,f['version'],f['page'],f['unit'],f['subject'],field,Jsonb(value),Jsonb(citation),digest(fact_id),f['sha']))
+            observation=f['observation'] if field=='name' else fact_revisions.observation_id(db,f['source'],f['subject'],field+':'+fact_id)
+            fact_revisions.materialize(db,db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone(),subject_id=f['subject'],observation=observation)
+            fact=db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone()
+        prepared,auth=reviewed.RevisionTests.prepare(self,f,fact)
+        reviewed.RevisionTests.commit(self,f,prepared,auth)
+        return fact
+
+    def candidate(self,f):
+        with connect() as db:
+            rows=assembly.approved_rows(db,f['version'])
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+        owner={'sourceId':f['source'],'records':[],'aliases':[],'heads':[],'imports':[]}
+        raw=[{'sequence':i+1,'receivedAt':r['created_at'].isoformat(),'fact':{**r['payload'],'approval':{'kind':'fact_decision'}}} for i,r in enumerate(rows)]
+        candidates=assembly.compiler('assemble',{'sourceId':f['source'],'rows':raw,'snapshot':owner,
+            'settledSubjectIds':[f['subject']],'pendingMediaSubjects':[],'photos':[]})
+        candidate=next(c for c in candidates if c['subjectId']==f['subject'])
+        candidate['evidenceRevisionIds']=sorted(str(r['revision_id']) for r in rows)
+        candidate['mediaSha256']=fact_revisions.wire_digest([])
+        return version,rows,owner,candidate
+
+    def ready(self):
+        f=self.fixture();version,rows,owner,candidate=self.candidate(f)
+        omissions=[{'element':element,'reason':'Synthetic independently verified absence','sourceDocumentId':f['version'],
+            'sourceSha256':f['sha'],'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+        with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+            assembly.persist_candidate(db,version,candidate,rows,owner)
+            row=db.execute('SELECT * FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()
+        self.assertIsNotNone(row)
+        return f,version,owner,row
+
+    def test_only_valid_climbs_enter_outbox_and_internal_fact_receipts_are_not_imports(self):
+        f,version,owner,row=self.ready()
+        self.assertEqual(row['payload']['contract'],'rocksuite.climb-delivery.v1')
+        self.assertNotIn('facts',row['payload'])
+        self.assertEqual(len(row['payload']['records']),1)
+        self.assertEqual(len(row['payload']['records'][0]['fields']['climb']['omissions']),6)
+        malformed={**row['payload'],'idempotencyKey':uid(),'facts':[]}
+        with connect() as db:
+            with self.assertRaises(ValueError):assembly.queue(db,version,malformed,owner)
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE source_id=%s',(f['source'],)).fetchone()['n'],1)
+            self.assertEqual(db.execute('SELECT state FROM deliveries WHERE version_id=%s',(f['version'],)).fetchone()['state'],'reviewed')
+
+    def test_retracting_a_name_does_not_withdraw_an_unnamed_located_climb(self):
+        f=self.fixture();_,rows,_,_=self.candidate(f)
+        for row in rows:
+            if row['payload']['field']=='name':row['payload']['operation']='retract'
+        self.assertEqual(assembly.retracted_climbs(rows),{})
+        for row in rows:row['payload']['operation']='retract'
+        self.assertEqual(set(assembly.retracted_climbs(rows)),{f['subject']})
+
+    def test_unnamed_located_problem_queues_but_name_only_never_does(self):
+        for named,located,expected in [(False,True,True),(True,False,False)]:
+            with self.subTest(named=named,located=located):
+                f=self.fixture(named=named,located=located);version,rows,owner,candidate=self.candidate(f)
+                omissions=[{'element':element,'reason':'Synthetic verified absence','sourceDocumentId':f['version'],
+                    'sourceSha256':f['sha'],'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+                with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+                    assembly.persist_candidate(db,version,candidate,rows,owner)
+                    row=db.execute('SELECT payload FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()
+                    self.assertEqual(row is not None,expected)
+                    status=climb_reporting.summary(db,f['source'],f['version'])
+                    self.assertIsNone(status['imported'])  # No authoritative reconciliation yet.
+                    self.assertEqual(status['pendingAssembly'],0 if expected else 1)
+                    if row:
+                        climb=row['payload']['records'][0]['fields']
+                        self.assertEqual(climb['name'],'')
+                        self.assertIsNone(climb['spatial']['point'])
+                        self.assertIn('name',[o['element'] for o in climb['climb']['omissions']])
+
+    def test_unfinished_required_review_prevents_queueing_without_blocking_another_subject(self):
+        f=self.fixture();version,rows,owner,candidate=self.candidate(f)
+        other=self.fixture(f)
+        with connect() as db:
+            db.execute('UPDATE facts SET ready=false WHERE id=%s',(f['fact']['id'],))
+            self.assertFalse(assembly.processing_gate(db,f['version'],[f['subject']]))
+            self.assertTrue(assembly.processing_gate(db,other['version'],[other['subject']]))
+            assembly.persist_candidate(db,version,candidate,rows,owner)
+            self.assertIsNone(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
+            self.assertEqual(db.execute('SELECT state FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()['state'],'pending')
+
+    def test_sealed_delivery_cannot_be_rewritten_deleted_or_truncated(self):
+        _,_,_,row=self.ready()
+        for sql,params in [
+            ("UPDATE climb_outbox SET payload=payload||'{\"facts\":[]}' WHERE id=%s",(row['id'],)),
+            ('DELETE FROM climb_outbox WHERE id=%s',(row['id'],)),
+            ('TRUNCATE climb_outbox',()),
+        ]:
+            with self.assertRaises(psycopg.Error),connect() as db:db.execute(sql,params)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT payload FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone()['payload'],row['payload'])
+
+    def test_native_discovery_holds_its_page_then_readiness_is_scoped_to_each_climb(self):
+        f=self.fixture();other=self.fixture(f);identifier=uid()
+        with connect() as db:
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'synthetic','active')",(f['version'],))
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,'synthetic',%s,%s,1)''',(identifier,f['version'],blobs.put(b'{}'),Jsonb([f['page']])))
+            self.assertFalse(assembly.processing_gate(db,f['version'],[f['subject']]))
+            db.execute("UPDATE interpretation_units SET revision_id=%s WHERE id=%s",(uid(),identifier))
+            graph={'claims':[],'features':[{'id':'photo','kind':'rock_photo','subjectIds':['one'],'anchorId':'image'}]}
+            checks={'entity:one':'accepted','feature:photo':'accepted','coverage:image':'accepted','entity:two':'pending'}
+            with patch('rockingest_engine.interpretation.graph_for',return_value=graph), \
+                 patch('rockingest_engine.interpretation.check_status',return_value=({},checks)), \
+                 patch('rockingest_engine.interpretation_publish.projected_identities',return_value={'one':{'key':f['subject']},'two':{'key':other['subject']}}):
+                self.assertTrue(assembly.processing_gate(db,f['version'],[f['subject']]))
+                self.assertFalse(assembly.processing_gate(db,f['version'],[other['subject']]))
+                checks['feature:photo']='pending'
+                self.assertFalse(assembly.processing_gate(db,f['version'],[f['subject']]))
+
+    def test_photo_crop_and_both_lines_bind_to_the_exact_rendered_bytes(self):
+        f=self.fixture();output=io.BytesIO()
+        Image.new('RGB',(101,79),(120,130,140)).save(output,'PNG')
+        original=blobs.put(output.getvalue())
+        with connect() as db:
+            db.execute('UPDATE pages SET image_blob=%s WHERE id=%s',(original,f['page']))
+        common={'imageSha256':original,'meaning':'Synthetic original rock photograph'}
+        self.add_fact(f,'rock_photo',{**common,'geometry':{'type':'box','points':[{'x':.13,'y':.17},{'x':.83,'y':.91}]}})
+        for label in ('first','second'):
+            self.add_fact(f,'topo_line',{**common,'label':label,'geometry':{'type':'polyline','points':[{'x':.25,'y':.4},{'x':.7,'y':.8}]}})
+        with connect() as db:
+            attachments=assets.attachments(db,f['version'],True)
+            self.assertEqual(len(attachments),1)
+            attached=attachments[0];self.assertNotIn('unavailable',attached)
+            self.assertEqual(len(attached['drawings']),2)
+            asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',(attached['assetId'],)).fetchone()
+            with Image.open(io.BytesIO(blobs.read(asset['image_blob']))) as photo:
+                self.assertEqual(photo.size,(71,59));self.assertEqual(photo.format,'JPEG')
+            for line in attached['drawings']:
+                self.assertEqual(line['photoId'],attached['assetId']);self.assertEqual(line['photoSha256'],asset['sha256'])
+                self.assertAlmostEqual(line['points'][0]['x'],(.25*101-13)/71)
+                self.assertAlmostEqual(line['points'][0]['y'],(.4*79-13)/59)
+            # The bytes still need a receiver receipt before a climb can promise them.
+            self.assertEqual(assets.photos(db,f['version']),([],[f['subject']]))
+            self.assertEqual(assets.attachments(db,f['version'],True),attachments)
+
+    def test_line_selects_its_photograph_when_a_page_has_two_photographs(self):
+        f=self.fixture();output=io.BytesIO()
+        Image.new('RGB',(100,100),(50,80,100)).save(output,'PNG');original=blobs.put(output.getvalue())
+        with connect() as db:db.execute('UPDATE pages SET image_blob=%s WHERE id=%s',(original,f['page']))
+        common={'imageSha256':original,'meaning':'Two rock photographs on one page'}
+        for corners in [[{'x':.1,'y':.1},{'x':.4,'y':.8}],[{'x':.5,'y':.1},{'x':.9,'y':.9}]]:
+            self.add_fact(f,'rock_photo',{**common,'geometry':{'type':'box','points':corners}})
+        self.add_fact(f,'topo_line',{**common,'geometry':{'type':'polyline','points':[{'x':.6,'y':.4},{'x':.8,'y':.7}]}})
+        with connect() as db:
+            attached=assets.attachments(db,f['version'],True)
+            self.assertEqual(len(attached),2)
+            self.assertTrue(all(not photo.get('unavailable') for photo in attached))
+            line_photo=next(photo for photo in attached if photo['drawings'])
+            self.assertAlmostEqual(line_photo['drawings'][0]['points'][0]['x'],.25)
+            asset=db.execute('SELECT width,height FROM climb_media_assets WHERE asset_id=%s',(line_photo['assetId'],)).fetchone()
+            self.assertEqual((asset['width'],asset['height']),(40,80))
+
+    def test_line_uses_its_physical_rocks_photo_and_never_a_sector_photo(self):
+        photo={'revisionId':uid(),'sourceSubjectId':'rock','field':'rock_photo','value':{'imageSha256':'page',
+            'geometry':{'type':'box','points':[{'x':.2,'y':.1},{'x':.8,'y':.9}]}}}
+        line={'sourceSubjectId':'climb','field':'topo_line','value':{'imageSha256':'page',
+            'geometry':{'type':'polyline','points':[{'x':.3,'y':.4},{'x':.7,'y':.8}]}}}
+        self.assertEqual(assets.associated_photo(line,[photo],{'climb':'rock'},{'rock':'boulder'}),photo)
+        self.assertIsNone(assets.associated_photo(line,[photo],{'climb':'rock'},{'rock':'sector'}))
+
+    def test_absence_requires_closed_capture_and_every_independent_verification(self):
+        f=self.fixture();version,rows,owner,candidate=self.candidate(f);identifier=uid()
+        with connect() as db:
+            self.assertIsNone(assessment.omissions(db,{**version,'capture_closed':False},candidate,identifier))
+            self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchone())
+            self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
+            unit=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchone()
+            result={'assessments':[{'element':element,'status':'ABSENT','reason':'Synthetic original does not supply this element','pageIds':[f['page']]} for element in candidate['missing']]}
+            assessment.commit(db,unit,result)
+            self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
+            verify=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence'",(f['version'],)).fetchone()
+            assessment.commit(db,verify,result)
+            self.assertEqual(len(assessment.omissions(db,version,candidate,identifier)),6)
+
+    def test_present_or_unresolved_evidence_never_becomes_an_omission(self):
+        f=self.fixture();version,rows,owner,candidate=self.candidate(f);identifier=uid()
+        with connect() as db:
+            assessment.omissions(db,version,candidate,identifier)
+            unit=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchone()
+            result={'assessments':[{'element':element,'status':'UNRESOLVED','reason':'Synthetic evidence is unreadable','pageIds':[f['page']]} for element in candidate['missing']]}
+            assessment.commit(db,unit,result)
+            self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
+
+    def test_lost_acknowledgement_is_reconciled_before_freshness_checks(self):
+        f,version,owner,row=self.ready();payload=row['payload']
+        receipt={'schemaVersion':1,'contract':'rocksuite.climb-receipt.v1','id':uid(),
+            **{key:payload[key] for key in ('idempotencyKey','climbId','revisionId','revision','operation')},
+            'payloadSha256':row['payload_sha256'],'complete':False,'receivedAt':'2026-11-14T00:00:00Z','through':'1'}
+        with patch.dict(os.environ,{'ROCKDB_APPROVED_DELIVERY_ORIGIN':'https://synthetic.invalid'}),patch.object(assembly,'token',return_value='synthetic'), \
+                patch.object(assembly,'owner_deliveries_paused',return_value=False),patch.object(assembly,'proof',side_effect=AssertionError('Must reconcile first')), \
+                patch.object(assembly.httpx,'Client') as client:
+            client.return_value.__enter__.return_value.get.return_value=httpx.Response(200,json=receipt)
+            inspect.unwrap(assembly.deliver_once)(str(row['id']),0)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone()['state'],'delivered')
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],1)
+
+    def test_owner_changes_supersede_the_sealed_revision_before_any_post(self):
+        f,version,owner,row=self.ready();compile_original=assembly.compiler
+        def changed(operation,value):
+            if operation=='validateGraph':raise ValueError('climb_assembly_failed')
+            return compile_original(operation,value)
+        with patch.dict(os.environ,{'ROCKDB_APPROVED_DELIVERY_ORIGIN':'https://synthetic.invalid'}),patch.object(assembly,'token',return_value='synthetic'), \
+             patch.object(assembly,'owner_deliveries_paused',return_value=False),patch.object(assembly,'snapshot',return_value=owner), \
+             patch.object(assembly,'compiler',side_effect=changed),patch.object(assembly.httpx,'Client') as client:
+            client.return_value.__enter__.return_value.get.return_value=httpx.Response(404,json={})
+            inspect.unwrap(assembly.deliver_once)(str(row['id']),0)
+            client.return_value.__enter__.return_value.post.assert_not_called()
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state,error_code FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone(),
+                {'state':'superseded','error_code':'climb_owner_changed'})
+
+    def test_bad_branch_does_not_roll_back_an_independent_climb_in_the_same_source(self):
+        f=self.fixture();other=self.fixture(f)
+        version,rows,owner,candidate=self.candidate(other);persist=assembly.persist_candidate
+        def one_branch(db,version,candidate,rows,owner):
+            if candidate['subjectId']==f['subject']:raise ValueError('synthetic_bad_branch')
+            return persist(db,version,candidate,rows,owner)
+        def omissions(db,version,candidate,identifier):
+            return [{'element':element,'reason':'Synthetic independently verified absence','sourceDocumentId':f['version'],
+                'sourceSha256':f['sha'],'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+        with connect() as db:
+            generation=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',(f['version'],)).fetchone()['generation']
+        with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'persist_candidate',side_effect=one_branch), \
+             patch.object(assessment,'omissions',side_effect=omissions):
+            inspect.unwrap(assembly.assemble_once)(f['version'],generation)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],1)
+            failed=db.execute('SELECT state FROM climb_assemblies WHERE version_id=%s AND subject_id=%s',(f['version'],f['subject'])).fetchone()
+            self.assertEqual(failed['state'],'failed')
+            self.assertEqual(db.execute('SELECT state FROM climb_assemblies WHERE version_id=%s AND subject_id=%s',(f['version'],other['subject'])).fetchone()['state'],'ready')
+
+    def test_receipt_cannot_acknowledge_different_bytes(self):
+        f,version,owner,row=self.ready();payload=row['payload']
+        receipt={'schemaVersion':1,'contract':'rocksuite.climb-receipt.v1','id':uid(),
+            **{key:payload[key] for key in ('idempotencyKey','climbId','revisionId','revision','operation')},
+            'payloadSha256':'0'*64,'complete':False,'receivedAt':'2026-11-14T00:00:00Z','through':'1'}
+        with connect() as db:
+            with self.assertRaisesRegex(RuntimeError,'climb_receipt_mismatch'):assembly.accepted(db,row,receipt)
+            self.assertEqual(db.execute('SELECT state FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone()['state'],'pending')
+
+    def test_pending_media_is_not_reported_as_absent(self):
+        f=self.fixture()
+        with connect() as db,patch.object(assets,'attachments',return_value=[{'subjectId':f['subject'],'unavailable':True}]):
+            self.assertEqual(assets.photos(db,f['version']),([],[f['subject']]))
+
+
+if __name__=='__main__':unittest.main()

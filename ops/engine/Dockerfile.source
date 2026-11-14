@@ -7,10 +7,19 @@ COPY engine/requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir -r /app/requirements.txt
 USER 62005:62005
 
+FROM rockingest-node-toolchain AS climb-assembly
+WORKDIR /assembly-input/packages/climb-assembly
+COPY vendor/rockexplorer /assembly-input/vendor/rockexplorer
+COPY packages/climb-assembly/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY packages/climb-assembly/src ./src
+RUN npm run build
+
 FROM engine-dependencies AS engine
 ARG RELEASE_COMMIT
 ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
 COPY engine /app/engine
+COPY --from=climb-assembly /assembly-input/packages/climb-assembly/dist/assembler.mjs /app/engine/rockingest_engine/assembly/assembler.mjs
 COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
 COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
 COPY workers/ingestion/tests /protected-tests

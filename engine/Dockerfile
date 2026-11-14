@@ -1,5 +1,12 @@
 FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef AS clients
 RUN npm install -g @openai/codex@0.159.3 @anthropic-ai/claude-code@2.1.286 @google/gemini-cli@0.62.0 @xai-official/grok@1.0.49
+FROM clients AS climb-assembly
+WORKDIR /assembly-input/packages/climb-assembly
+COPY vendor/rockexplorer /assembly-input/vendor/rockexplorer
+COPY packages/climb-assembly/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY packages/climb-assembly/src ./src
+RUN npm run build
 FROM python@sha256:2fe5997d249a808b8eeea52c58a1dbffbba28754dc11699ef5c029f2d818ce79
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends chromium bubblewrap libseccomp2 ca-certificates tesseract-ocr tesseract-ocr-eng tesseract-ocr-por libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core poppler-utils && rm -rf /var/lib/apt/lists/*
@@ -18,6 +25,7 @@ RUN ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/
 COPY engine/requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY engine /app/engine
+COPY --from=climb-assembly /assembly-input/packages/climb-assembly/dist/assembler.mjs /app/engine/rockingest_engine/assembly/assembler.mjs
 COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
 COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
 COPY packages/core/src/providerRegistry.json /app/providerRegistry.json

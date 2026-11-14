@@ -434,16 +434,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       options={groups.map(item=>({value:item.key,label:groupLabel(item)}))}/>
     <Button aria-label={t('Next page')} title={t('Next page')} icon={<ChevronRight size={18}/>} disabled={!nextGroup||Boolean(reject)} onClick={()=>{if(nextGroup)changePage(nextGroup.key);}}/>
   </nav>;
-  const changeVisibility=async(visibility:string)=>{setBusy(true);
-    try{await ingestApi.sourceFactVisibility(sourceId,visibility as 'MEMBERS'|'PUBLIC');await load();
-      void message.success(t('Visibility for approved facts from this source: {0}.',t(fieldLabel(visibility.toLowerCase()))));}
-    catch(error){setError(errorText(error));}finally{setBusy(false);}};
   const changeAutoPublish=async(enabled:boolean)=>{setBusy(true);
     try{await ingestApi.sourceAutoPublish(sourceId,enabled);await load();}catch(error){setError(errorText(error));}finally{setBusy(false);}};
-  const visibilitySelect=(className:string)=>data?.factVisibility?<Select className={className} aria-label={t('Visibility after approval')} value={data.factVisibility} disabled={!access.review||busy||historical||Boolean(reject)}
-    popupMatchSelectWidth={false} options={['MEMBERS','PUBLIC'].map(value=>({value,label:t(fieldLabel(value.toLowerCase()))}))} onChange={value=>void changeVisibility(value)}/>:null;
   const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t(selected.length===1?'1 fact selected':'{0} facts selected',selected.length)}</Text>
-    {data?.factVisibility?<span className="review-visibility"><Text type="secondary">{t('Visible to')}</Text>{visibilitySelect('review-visibility-select')}</span>:null}
     <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>startReject(selected.map(String))}>{t('Reject selected')}</Button>
     <Button type="primary" icon={<Check size={16}/>} loading={busy} disabled={!access.submit||!selected.length} onClick={()=>void decide('approved')}>{t('Approve and submit')}</Button></div>:null;
   const evidencePane=data?<FactSourceEvidence workspace={data} pageIds={group?.pageIds??[]} subject={activeSubject} fact={activeFact} memory={evidenceMemory.current} compact={narrow} locating={missingEvidence.length>0}
@@ -486,14 +479,10 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {!archiveWorkspace?<WorkingNow sourceId={sourceId}/>:null}
       <Paragraph>{data?.displayName}</Paragraph><Paragraph>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Paragraph>
       <Paragraph>{t('Each subject row contains individual facts, such as a name, grade, access note or topo line.')}</Paragraph>
-      {data?.factVisibility?<Space direction="vertical" className="full-width" style={{marginBottom:16}}>
-        <Text strong>{t('Visibility after approval')}</Text>
-        {visibilitySelect('full-width')}
-        <Text type="secondary">{t('Applies to unapproved and future facts. Existing approvals keep their recorded visibility. Review and approve facts to deliver them to RockDB.')}</Text>
-      </Space>:null}
+      <Paragraph>{t('Imported RockSuite climbs are public. Raw Facts remain here for processing and review.')}</Paragraph>
       {data?.autoPublish!==undefined?<Space direction="vertical" className="full-width" style={{marginBottom:16}}>
-        <Space><Switch aria-label={t('Publish clean facts automatically')} checked={data.autoPublish} disabled={!access.submit||busy||historical} onChange={enabled=>void changeAutoPublish(enabled)}/><Text strong>{t('Publish clean facts automatically')}</Text></Space>
-        <Text type="secondary">{t('Facts that pass every check go to RockDB without review. Flagged places and a small sample stay here for you.')}</Text>
+        <Space><Switch aria-label={t('Approve clean facts automatically')} checked={data.autoPublish} disabled={!access.submit||busy||historical} onChange={enabled=>void changeAutoPublish(enabled)}/><Text strong>{t('Approve clean facts automatically')}</Text></Space>
+        <Text type="secondary">{t('Clean facts pass review automatically. Rockingest assembles and delivers climbs after their required processing is complete. Flagged evidence stays here for review.')}</Text>
       </Space>:null}
       {data?.processing?<Paragraph>{t('Background processing: {0}. You can review ready facts.',t(data.activity))}</Paragraph>:null}
       {data?.versions.length?<Select className="review-version-select" disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{width:'100%',marginBottom:16}} onChange={value=>{setVersion(value);setPageKey(undefined);setActiveRow(undefined);setActive(undefined);setSelected([]);setSection('all');setInformation('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}
@@ -559,7 +548,13 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           {supportingTotal>supportMounted?<div className="review-more-rows"><Button type="text" onClick={()=>setSupport({key:windowKey,open:true,count:supportMounted+ROW_BATCH})}>
             {t('Show more subjects ({0} left on this page)',supportingTotal-supportMounted)}</Button></div>:null}</>:null}
       </section>:null}
-      {data?.deliveries.length?<Collapse ghost items={[{key:'delivery',label:t("Delivery to RockDB"),children:<Space direction="vertical">{data.deliveries.map(item=><div key={item.id}><Tag color={item.state==='delivered'?'green':item.state==='revoked'?'red':'blue'}>{item.state==='delivered'?t("Delivered"):item.state==='revoked'?t("Authorization revoked"):t("Delivery pending")}</Tag><Text type="secondary">{item.state==='waiting'?t("RockIngest will retry automatically."):''}</Text></div>)}</Space>}]} />:null}
+      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical">
+        <Text>{data.climbs.imported===null?t('Waiting for owner reconciliation'):t('{0} imported climbs · {1} complete · {2} with missing information',data.climbs.imported,data.climbs.complete??0,data.climbs.incomplete??0)}</Text>
+        <Text>{t('{0} awaiting assembly · {1} awaiting delivery',data.climbs.pendingAssembly,data.climbs.pendingDelivery)}</Text>
+        {data.climbs.failedAssembly+data.climbs.failedDelivery>0?<Text type="warning">{t('{0} climbs need processing recovery',data.climbs.failedAssembly+data.climbs.failedDelivery)}</Text>:null}
+        <Text type="secondary">{t('One imported climb counts once. Its parents, media, retries and later revisions do not add imports.')}</Text>
+        {data.climbs.issues.map(issue=><div key={issue.climbId}><Text strong>{issue.name}</Text>{' · '}<Text type={issue.state==='failed'?'warning':'secondary'}>{t(issue.reasons.some(r=>r.startsWith('human_relationship_conflict')||r.startsWith('source_parent'))?'Source relationships need reconciliation':issue.reasons.some(r=>r.startsWith('unfinished_media'))?'A source photograph or line is still being prepared':issue.reasons.includes('omission_assessment_pending')?'Checking whether missing information is genuinely absent':issue.state==='failed'?'Assembly failed validation':'Required evidence is still being processed or reviewed')}</Text></div>)}
+      </Space>}]} />:null}
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
         <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}

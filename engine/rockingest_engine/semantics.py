@@ -24,7 +24,7 @@ KINDS = ['region', 'area', 'sector', 'cliff', 'boulder', 'problem', 'route', 'pi
 FIELDS = ['grade_system', 'discipline', 'length', 'gear', 'obligatory_grade', 'aid_grade', 'seriousness', 'pitch_order', 'pitch_count', 'grade', 'description', 'latitude', 'longitude', 'height', 'elevation',
           'bolts', 'access', 'protection', 'first_ascent', 'hazard', 'history', 'status',
           'opened_by', 'opened_at', 'rock_type', 'quality', 'source_attribute',
-          'map_position', 'topo_line', 'visual_description']
+          'map_position', 'topo_line', 'visual_description', 'location_description']
 
 
 def obj(properties):
@@ -122,7 +122,9 @@ For canonical fields sourceField is empty. A source_attribute quote must contain
 both its heading and value. Multiple distinct values of a field are allowed; never
 discard a coordinate format, separate hazard or source qualification to fit one slot.
 An unnamed functional place may use its actual printed heading (such as PARKING)
-as its name. Do not create entities with neither a source name nor a printed label.
+as its name. An unnamed, unlabelled climb may be retained when its own source feature identifies a distinct
+problem. Keep name and label empty and use the original feature as its identity evidence.
+Retain at least its source-supported vague whereabouts; never invent coordinates or parents.
 Historical equipment is not current protection; altitude is
 elevation, not climb height. Keep historical narratives as history of their actual
 named subject with dates/context intact. Do not present historical access as current.
@@ -298,7 +300,7 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
         item = items[ref]
         parent = resolve(item['parentRef']) if item['parentRef'] is not None else None
         name, label, kind = item['name'].strip(), item['label'].strip(), item['kind']
-        if (not name and not label) or (name and placeholder(name)) or len(name) > 500 or len(label) > 80:
+        if (not name and not label and kind not in ('problem','route','pitch')) or (name and placeholder(name)) or len(name) > 500 or len(label) > 80:
             raise ValueError('extraction_invalid_identity')
         source_page = pages.get(item['citation']['pageNumber'])
         if source_page is None:
@@ -315,6 +317,9 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
                        or kind == 'pitch' and parent['kind'] != 'route'):
             raise ValueError('extraction_invalid_containment')
         token = identity(label or name)
+        if not token:
+            token = 'source-feature:' + digest({'pageId':str(source_page['id']),
+                'quote':cite['sourceText'],'region':item['citation'].get('region')})
         if label and kind in ('problem', 'route', 'pitch'):
             token += ':' + identity(name)
         if kind == 'boulder' and not label:
@@ -323,7 +328,7 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
         key = stable_id(str(page['version_id']), 'entity', *path)
         if any(e['key'] == key for e in entities.values()):
             raise ValueError('extraction_duplicate_entity')
-        entity = {'key': key, 'kind': kind, 'name': name or f"{kind.title()} {label}",
+        entity = {'key': key, 'kind': kind, 'name': name or (f"{kind.title()} {label}" if label else ''),
                   'label': label, 'parent_key': parent['key'] if parent else None, 'path': path,
                   'citation': cite, 'page_id': str(source_page['id'])}
         entities[ref] = entity
@@ -342,6 +347,8 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
         # Container identity and relationships remain reviewable even without
         # description/grade facts. They are ordinary approved-delivery facts.
         attributes = []
+        if not item['name'].strip() and not entity['label']:
+            attributes.append(dict(field='subject_kind',value=entity['kind'],quote=item['citation']['quote'],uncertain=False,note=''))
         if item['name'].strip():
             attributes.append(dict(field='name', value=item['name'].strip(), quote=item['citation']['quote'], uncertain=False, note=''))
         if entity['label']:

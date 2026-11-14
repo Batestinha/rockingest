@@ -59,7 +59,7 @@ def maintain(db):
     versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
         JOIN interpretation_runs r ON r.version_id=v.id
         WHERE v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file') AND v.sha256 IS NOT NULL
-          AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked'))
+          AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked','reviewed'))
           AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')''').fetchall()
     # Read moments ago by the positions step of this same catalogue pass.
     tokens = version_tokens(db, [version['id'] for version in versions], reuse=True)

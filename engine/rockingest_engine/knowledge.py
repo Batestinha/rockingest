@@ -18,7 +18,7 @@ from . import spatial
 from .climbing_core import valid_container_parent
 
 RECIPE = 'source-understanding-v3'
-DEPENDENCY_POLICY = 'direct-feature-support-v1'
+DEPENDENCY_POLICY = 'direct-feature-support-v2'
 DEFINITION_POLICY = 'subject-definition-evidence-v2'
 DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
 REFERENCE_POLICY = 'entity-reference-spatial-and-compound-grade-scope-v4'
@@ -50,7 +50,7 @@ CLAIM['properties']['field']['enum'] += [field for field in ('location', 'discip
 CLAIM['properties']['spatial'] = spatial.NULLABLE_RAW_SCHEMA
 CLAIM['properties']['existingObservationId'] = {'type': ['string', 'null']}
 FEATURE = obj({'id': STRING, 'anchorId': STRING,
-               'kind': {'type': 'string','enum': ['route_line','map_marker','access_path','boundary','symbol','legend','annotation','topo_reference']},
+               'kind': {'type': 'string','enum': ['route_line','map_marker','access_path','boundary','symbol','legend','annotation','topo_reference','rock_photo']},
                'label': STRING, 'geometry': GEOMETRY, 'subjectIds': STRINGS,
                'relatedFeatures': STRINGS, 'meaning': STRING})
 COVERAGE = obj({'anchorId': STRING, 'claimIds': STRINGS, 'featureIds': STRINGS,
@@ -134,6 +134,11 @@ def unnamed_pitch_features(entity, graph, bundle):
 def anonymous_identity_features(entity,graph,bundle):
     pitches=unnamed_pitch_features(entity,graph,bundle)
     if pitches:return pitches
+    if entity['kind'] in ('problem','route') and not (entity['name'].strip() or entity['label'].strip()):
+        images={a['id'] for a in bundle['anchors'] if a['kind']=='image'}
+        supported=images&set(bundle['targets'])&set(definition_evidence(entity,bundle))
+        return [f for f in graph['features'] if f['kind']=='route_line'
+                and entity['id'] in f['subjectIds'] and f['anchorId'] in supported]
     if entity['kind']!='boulder' or entity['name'].strip() or entity['label'].strip():return []
     images={a['id'] for a in bundle['anchors'] if a['kind']=='image'}
     supported=images&set(bundle['targets'])&set(definition_evidence(entity,bundle))
@@ -464,10 +469,10 @@ def validate(graph, bundle):
             issues.append(finding(key,'subjectIds','unknown_subject','Include the linked source subjects.',[feature['anchorId']]))
         if set(feature['relatedFeatures'])-set(index['features']):
             issues.append(finding(key,'relatedFeatures','unknown_feature','Include the related line, symbol or legend.',[feature['anchorId']]))
-        if feature['kind']=='topo_reference' and (feature['geometry']['type']!='box'
+        if feature['kind'] in ('topo_reference','rock_photo') and (feature['geometry']['type']!='box'
                 or not feature['subjectIds'] or not feature['meaning'].strip()):
             issues.append(finding(key,'record','invalid_topo_reference',
-                'Retain the diagram as a source-image box, link its supported physical subject, and explain why detailed line mapping is not performed.',
+                'Retain the diagram as a source-image box, link its supported physical subject, and state what the image represents. Rock photographs and diagrams are distinct.',
                 [feature['anchorId']]))
     for coverage in graph['coverage']:
         key = 'coverage:'+coverage['anchorId']

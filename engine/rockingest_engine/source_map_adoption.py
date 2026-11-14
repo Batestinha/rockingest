@@ -476,23 +476,12 @@ def _deliver_locked(plan, expected_sha256, owner_proof, send=None):
         if row['state'] == 'delivered':
             return {'replayed': True, 'mapSetId': str(row['id']), 'delivery': prior['details'] if prior else None}
         _require(row['state'] == 'pending', 'delivery_state_changed')
-    def before_send():
-        # Building the bounded image payload may take time. Recheck immediately
-        # before HTTP; the proof remains an external snapshot, not a live lookup.
-        with connect() as db:
-            checked(db)
-    result = source_maps.send_set(row, send, before_send=before_send)
-    _require(isinstance(result, dict) and type(result.get('sequence')) is int and type(result.get('replayed')) is bool,
-             'delivery_receipt_invalid')
     with connect() as db:
-        fresh = _current_set(db, row['version_id'], row['subject_key'])
-        _require(fresh and str(fresh['id']) == str(row['id']) and fresh['payload'] == row['payload'], 'delivery_state_changed')
-        if fresh['state'] != 'delivered':
-            db.execute("UPDATE source_maps SET state='delivered',delivered_at=now(),error_code=NULL WHERE id=%s", (row['id'],))
-            audit(db, None, ACTION + '.delivered', adoption_id, {'mapSetId': str(row['id']),
-                  'payloadSha256': digest(row['payload']), 'transport': result, 'ownerProofSha256': digest(owner_proof),
-                  'ownerPostVerificationRequired': True})
-    return {'replayed': result['replayed'], 'mapSetId': str(row['id']), 'delivery': result}
+        checked(db)
+        from .climb_assembly import request
+        request(db,row['version_id'])
+        audit(db,None,ACTION+'.assembly_requested',adoption_id,{'mapSetId':str(row['id']),'ownerProofSha256':digest(owner_proof)})
+    return {'replayed':False,'mapSetId':str(row['id']),'delivery':None,'state':'CLIMB_ASSEMBLY_PENDING'}
 
 
 def deliver(plan, expected_sha256, owner_proof, send=None):

@@ -101,7 +101,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       if(path==='/uploads'&&request.method==='POST')body=CreateSourceUploadSchema.parse(body);
       if(path==='/task-routing'&&request.method==='PUT')body=TaskRoutingInputSchema.parse(body);
       if(path.endsWith('/auto-publish'))body=z.object({enabled:z.boolean()}).strict().parse(body);
-      if(path.endsWith('/fact-visibility'))body=z.object({visibility:z.enum(['MEMBERS','PUBLIC'])}).strict().parse(body);
+      if(path.endsWith('/fact-visibility'))return reply.code(410).send({error:'record_visibility_retired',message:'Climbing records are public.'});
       if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
       if(path.startsWith('/source-categories/')&&request.method==='PUT')body=SourceCategoryInputSchema.parse(body);
       if(path.endsWith('/categories')&&request.method==='PUT')body=SourceCategoryAssignmentInputSchema.parse(body);

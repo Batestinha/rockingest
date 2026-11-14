@@ -66,7 +66,7 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
         (version['id'],)).fetchone()
     capture = [unit for unit in units if unit['kind'] in ('page', 'capture')]
     errors = [unit for unit in units if current_unit_issue(unit)]
-    pending_deliveries = db.execute("SELECT count(*) AS n FROM deliveries WHERE version_id=%s AND state NOT IN ('delivered','revoked')", (version['id'],)).fetchone()['n']
+    pending_deliveries = db.execute("SELECT count(*) AS n FROM climb_outbox WHERE version_id=%s AND state NOT IN ('delivered','superseded')", (version['id'],)).fetchone()['n']
     awaiting_source = counts['pending'] if version['sha256'] is None else counts['unverified']
     counts['pending'] -= awaiting_source
     complete = (version.get('review_ready_at') or version['complete_at']) is not None
@@ -192,8 +192,11 @@ def source_fingerprint_parts(db, version_ids):
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE f.ready),count(*) FILTER(WHERE f.superseded),count(*) FILTER(WHERE f.removed),
                 sum(hashtext(f.fact_sha256)::bigint),count(f.inherited_decision_id)) FROM facts f WHERE f.version_id=v.id),
           (SELECT concat_ws('/',count(*),max(d.created_at)) FROM decisions d JOIN decision_requests q ON q.id=d.request_id WHERE q.source_id=v.source_id),
-          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state NOT IN ('delivered','revoked')),count(*) FILTER(WHERE state='revoked'))
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state NOT IN ('delivered','revoked','reviewed')),count(*) FILTER(WHERE state='revoked'))
              FROM deliveries WHERE version_id=v.id),
+          (SELECT concat_ws('/',count(*),max(delivered_at),sum(attempt)) FROM climb_outbox WHERE version_id=v.id),
+          (SELECT checked_at FROM climb_reconciliation WHERE source_id=s.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state<>'ready')) FROM climb_assemblies WHERE version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at))
              FROM interpretation_units i WHERE i.version_id=v.id)) AS fingerprint,
           (SELECT concat_ws('/',sum(u.attempt),count(u.workflow_id),count(u.error_code)) FROM units u WHERE u.version_id=v.id) AS churn
@@ -839,7 +842,9 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
             ancestor = entity['parent_key']
     versions = db.execute('SELECT * FROM versions WHERE source_id=%s ORDER BY number DESC', (source_id,)).fetchall()
     feedback = db.execute('SELECT * FROM feedback WHERE version_id=%s ORDER BY created_at DESC', (version['id'],)).fetchall()
-    deliveries = db.execute('SELECT * FROM deliveries WHERE version_id=%s ORDER BY id', (version['id'],)).fetchall()
+    deliveries = db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state<>'superseded' ORDER BY created_at DESC LIMIT 500", (version['id'],)).fetchall()
+    from .climb_reporting import summary as climb_summary
+    climbs=climb_summary(db,source_id,version['id'])
     ordered_subjects = document_subject_order(subjects, entities, by_id)
     for number, subject in enumerate(ordered_subjects, 1):
         subject['rowNumber'] = number
@@ -892,4 +897,5 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
                           'approvedFacts': db.execute("SELECT count(*) AS n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND d.decision='approved'", (row['id'],)).fetchone()['n']} for row in versions],
             'feedback': [{'id': str(row['id']), 'prompt': row['prompt'], 'state': row['state'], 'summary': row['summary'],
                           'createdAt': iso(row['created_at']), 'targetKeys': row['targets']} for row in feedback],
+            'climbs':climbs,
             'deliveries': [{'id': str(row['id']), 'state': row['state'], 'errorCode': row['error_code'], 'receipt': row['receipt']} for row in deliveries]}

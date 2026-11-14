@@ -16,9 +16,15 @@ FIELDS = frozenset(CLAIMS)
 HIERARCHY = json.loads((DIRECTORY / 'rockexplorer.hierarchy.json').read_text())
 
 
+def current_source_kind(kind):
+    kind=kind.upper()
+    if kind=='LOW_CLIFF':return 'BOULDER'  # Decode retained Raw Facts; never emit the retired kind.
+    return _characteristics()['sourceKindAliases'].get(kind,kind)
+
+
 def valid_container_parent(kind, parent_kind):
     """Use the owner's container levels while retaining absent source context."""
-    kind = kind.upper()
+    kind = current_source_kind(kind)
     if kind not in (*HIERARCHY['containerKinds'], 'CLIFF', 'ROUTE', 'PITCH'):
         return True
     return parent_kind is None or parent_kind.upper() in HIERARCHY['parentKinds'][kind]
@@ -38,7 +44,7 @@ def _characteristics():
 
 def characteristic_applies(subject_kind, key):
     registry = _characteristics()
-    kind = registry['sourceKindAliases'].get(subject_kind.upper(), subject_kind.upper())
+    kind = current_source_kind(subject_kind)
     return kind in registry['definitions'][key]['appliesTo']
 
 
@@ -46,7 +52,7 @@ def validate_claim(subject_kind, field, value):
     if field not in FIELDS:
         return
     registry = _characteristics()
-    kind = registry['sourceKindAliases'].get(subject_kind.upper(), subject_kind.upper())
+    kind = current_source_kind(subject_kind)
     _validator(field).validate(value)
     if field in ('served_by_parking', 'approach_route') and kind != 'SECTOR':
         raise ValueError('Access belongs to a sector')

@@ -14,6 +14,7 @@ export async function buildCatalogProviderTlsApp(options: {
   credentials: { evidenceToken: string; sourceToken: string };
   provider: Pick<RockingestCatalogProvider, "evidence" | "source">;
   approvedProof?:(raw:unknown)=>Promise<unknown>;
+  climbProof?:(raw:unknown)=>Promise<unknown>;
 }) {
   const certificateBytes = await readPrivateRuntimeFile(options.certificateFile, 32 * 1024);
   const keyBytes = await readPrivateRuntimeFile(options.keyFile, 16 * 1024);
@@ -45,6 +46,14 @@ export async function buildCatalogProviderTlsApp(options: {
       if(!body||body.schemaVersion!==version||body.contract!==`rockingest.approval-seal.request.v${version}`)
         return reply.code(400).send({error:'approval_seal_version_mismatch'});
       try{return await options.approvedProof!(request.body);}catch(error){
+        if(error instanceof EvidenceReviewError)return reply.code(error.statusCode).send({error:error.code});throw error;}
+    });
+    if(options.climbProof)app.post('/internal/v1/climb-seal',async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      const supplied=Buffer.from(request.headers.authorization??''),expected=Buffer.from(`Bearer ${options.credentials.evidenceToken}`);
+      if(request.headers.cookie||supplied.length!==expected.length||!timingSafeEqual(supplied,expected))
+        return reply.code(401).send({error:'provider_authentication_required'});
+      try{return await options.climbProof!(request.body);}catch(error){
         if(error instanceof EvidenceReviewError)return reply.code(error.statusCode).send({error:error.code});throw error;}
     });
     return app;

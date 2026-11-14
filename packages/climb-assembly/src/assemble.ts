@@ -1,0 +1,219 @@
+import {z} from 'zod';
+import {RawFactSchema} from './raw-facts.js';
+import {createHash} from 'node:crypto';
+import {sourceSubjectPlace} from '@batestinha/rockexplorer/source-subject';
+import {isClimb} from '@batestinha/rockexplorer/climbing/roped-model';
+import {RecordFieldsSchema,ClimbingRecordSchema,assertClimbingGraph,type RecordFields,type ClimbingRecord} from '@batestinha/rockexplorer/climbing/model';
+import {isClimbSourceContribution,protectedClimbContext,missingClimbElements,hasClimbLocation,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '@batestinha/rockexplorer/climbing/climb-delivery';
+import {canonicalValue,newHumanRecord,replaceRecordReferences,newSourceRecord,contribute,RecordStateSchema,type RecordState} from '@batestinha/rockexplorer/climbing/record-state';
+import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
+import {sourceAccessContributions} from './source-access.js';
+
+import {SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '@batestinha/rockexplorer/climbing/source-claims';
+import {resolveSourceParents} from './source-integrity.js';
+import {sourceClimbName,sourceLocationHint} from './source-location.js';
+
+const sha=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
+const identity=(v:string)=>{const h=sha(v);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
+type Snapshot=z.infer<typeof SnapshotSchema>;
+export type AssemblyInput=z.input<typeof AssemblyInputSchema>;
+export type Candidate={subjectId:string;id:string;records:{id:string;fields:RecordFields;aliases:string[];evidenceIds:string[];replaces:{key:string;revision:number}[]}[];
+  retireLegacyContext:{id:string;key:string;revision:number}[];
+  dependencies:string[];missing:ReturnType<typeof missingClimbElements>;errors:string[];dependencySha256:string};
+
+const SnapshotSchema=z.object({sourceId:z.string().uuid(),aliases:z.array(z.tuple([z.string(),z.string()])).max(250000),
+  records:z.array(z.object({independent:z.boolean()}).passthrough().transform(({independent,...state})=>({...RecordStateSchema.parse(state),independent}))).max(50000),
+  heads:z.array(z.object({climb_id:z.string(),revision:z.coerce.number().int().positive(),revision_id:z.string().uuid(),operation:z.enum(['UPSERT','WITHDRAW']),context_ids:z.array(z.string()).max(256)}).strict()).max(50000),
+  imports:z.array(z.object({id:z.string(),complete:z.boolean()}).strict()).max(50000),
+}).strict();
+const AssemblyInputSchema=z.object({sourceId:z.string().uuid(),rows:z.array(z.object({sequence:z.number().int().positive(),receivedAt:z.string().datetime({offset:true}),fact:RawFactSchema}).strict()).max(100000),
+  snapshot:SnapshotSchema,settledSubjectIds:z.array(z.string().uuid()).max(50000),pendingMediaSubjects:z.array(z.string().uuid()).max(50000),
+  photos:z.array(z.object({subjectId:z.string().uuid(),media:RecordFieldsSchema.shape.media.element,drawing:RecordFieldsSchema.shape.climb.unwrap().shape.drawings.element.nullable()}).strict()).max(100000),
+  sourceLabel:z.object({title:z.string(),url:z.string().nullable(),kind:z.string(),edition:z.string().nullable(),guide:z.string().nullable()}).strict().optional(),
+}).strict();
+
+/** All source interpretation happens here, before the outbox exists. No receiver
+ * repair, invented containers, proximity parenting or parent-only candidate. */
+export function assemble(raw:AssemblyInput):Candidate[]{
+  const input=AssemblyInputSchema.parse(raw);
+  if(input.snapshot.sourceId!==input.sourceId)throw Error('assembly_source_binding');
+  const aliases=new Map(input.snapshot.aliases),settled=new Set(input.settledSubjectIds);
+  const canonical=(subject:string)=>aliases.get('climbing_ingest:'+input.sourceId+':'+subject)??aliases.get(input.sourceId+':'+subject)??
+    identity('climbing-source:climbing_ingest:'+input.sourceId+':'+subject);
+  const representative=new Map<string,string>();
+  for(const id of [...new Set(input.rows.map(r=>r.fact.sourceSubjectId))].sort())if(!representative.has(canonical(id)))representative.set(canonical(id),id);
+  const subjectFor=(id:string)=>representative.get(canonical(id))??id;
+  const groups=new Map<string,CurrentSourceFact[]>();
+  for(const row of input.rows){const id=subjectFor(row.fact.sourceSubjectId),group=groups.get(id)??[];group.push(row);groups.set(id,group);}
+  for(const group of groups.values())group.sort((a,b)=>a.sequence-b.sequence);
+  const scalar=(rows:CurrentSourceFact[])=>sourceScalarFacts(rows).map(f=>{
+    // A permanent owner merge resolves references in this working assembly;
+    // the original observations and their approval hashes stay immutable.
+    if(f.operation!=='upsert'||!f.value||typeof f.value!=='object')return f;
+    const v=f.value as Record<string,unknown>;
+    if(f.field==='subject_relation'&&typeof v.targetSourceSubjectId==='string')return {...f,value:{...v,targetSourceSubjectId:subjectFor(v.targetSourceSubjectId)}};
+    if(f.field==='spatial_observation'&&v.subject){const subject=v.subject as Record<string,unknown>;return {...f,value:{...v,subject:{...subject,
+      ...(typeof subject.parentSourceSubjectId==='string'?{parentSourceSubjectId:subjectFor(subject.parentSourceSubjectId)}:{})}}};}
+    return f;
+  });
+  const subjects=resolveSourceParents([...groups].map(([subjectId,rows])=>({sourceId:input.sourceId,subjectId,facts:scalar(rows)})));
+  const source=new Map(subjects.map(s=>[s.subjectId,sourceSubjectPlace(s.facts)]));
+  const kinds=new Map<string,ReturnType<typeof sourceRecordKind>>();
+  for(const [id,place] of source){try{kinds.set(id,sourceRecordKind(place.subjectKind??''));}catch{/* Non-climbing observations remain internal. */}}
+  const accepted=new Map(input.snapshot.records.map(s=>[s.record.id,s]));
+  const available=(subject:string,kind:string)=>{const r=accepted.get(canonical(subject))?.record;return r?.kind===kind&&r.stage!=='ARCHIVED';};
+  const value=(subject:string,field:string)=>groups.get(subject)?.filter(r=>r.fact.operation==='upsert'&&r.fact.field===field).at(-1)?.fact.value;
+  const replacements=(id:string)=>(accepted.get(id)?.contributions??[]).filter(c=>!c.withdrawn&&isClimbSourceContribution(c.key,input.sourceId,c.fields)&&c.key!=='rocksuite:'+input.sourceId+':'+id).map(c=>({key:c.key,revision:c.revision}));
+  const retained=new Set<string>();
+  // An existing climb or independent human/source record keeps its ancestry.
+  for(const s of input.snapshot.records)if(s.record.stage!=='ARCHIVED'&&(isClimb(s.record.kind)||s.independent)){
+    let current:ClimbingRecord|undefined=s.record;const seen=new Set<string>();
+    while(current&&!seen.has(current.id)){seen.add(current.id);retained.add(current.id);current=current.parentId?accepted.get(current.parentId)?.record:undefined;}
+    for(const id of [s.record.climb?.rockId,s.record.climb?.routeId])if(id)retained.add(id);
+  }
+  const legacy=input.snapshot.records.filter(s=>!retained.has(s.record.id)&&['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(s.record.kind))
+    .flatMap(s=>s.contributions.filter(c=>!c.withdrawn&&!c.key.startsWith('rocksuite:')&&isClimbSourceContribution(c.key,input.sourceId,c.fields))
+      .map(c=>({id:s.record.id,key:c.key,revision:c.revision}))).slice(0,256);
+  const out:Candidate[]=[];
+  for(const [subjectId,kind] of kinds){
+    if(!isClimb(kind))continue;
+    try{
+    const errors:string[]=[],own=groups.get(subjectId)!;
+    if(!own.some(r=>r.fact.operation==='upsert'))continue;
+    const dependencies:string[]=[subjectId],chain:string[]=[];let parent=source.get(subjectId)?.parentId??null;
+    while(parent){
+      if(dependencies.includes(parent)){errors.push('source_parent_cycle');break;}
+      dependencies.push(parent);chain.push(parent);
+      if(!source.has(parent)){errors.push('source_parent_unresolved');break;}
+      parent=source.get(parent)!.parentId;
+    }
+    for(const subject of dependencies){
+      const original=groups.get(subject)??[];
+      const asserted=original.some(r=>r.fact.operation==='upsert'&&(r.fact.field==='subject_relation'&&(r.fact.value as {relation?:string,targetSourceSubjectId?:string})?.relation==='parent'&&(r.fact.value as {targetSourceSubjectId?:string}).targetSourceSubjectId||r.fact.field==='spatial_observation'&&(r.fact.value as {subject?:{parentSourceSubjectId?:string}})?.subject?.parentSourceSubjectId));
+      if(asserted&&!source.get(subject)?.parentId)errors.push('source_parent_conflict:'+subject);
+    }
+    const at=(type:string)=>chain.find(id=>kinds.get(id)===type)??null;
+    const sector=at('SECTOR'),area=sector?at('AREA'):null,region=area?at('REGION'):null;
+    const rock=chain.find(id=>['BOULDER','CLIFF'].includes(kinds.get(id)??''))??null,route=kind==='PITCH'?at('ROUTE'):null;
+    const evidenceSubjects=[...new Set(dependencies.flatMap(id=>(groups.get(id)??[]).map(r=>r.fact.sourceSubjectId)))];
+    for(const id of evidenceSubjects){if(!settled.has(id))errors.push('unfinished_subject:'+id);
+      if(input.pendingMediaSubjects.includes(id))errors.push('unfinished_media:'+id);}
+    const collected=[...new Set([subjectId,...[sector,area,region,rock].filter((id):id is string=>Boolean(id))])];
+    const records=collected.map(subject=>{
+      const recordKind=kinds.get(subject)!,id=canonical(subject),rows=groups.get(subject)!;
+      const parentSubject=subject===subjectId?sector:recordKind==='SECTOR'?area:recordKind==='AREA'?region:recordKind==='REGION'?null:sector;
+      const claim=sourceRecordContribution({key:'rocksuite:'+input.sourceId+':'+id,sourceId:input.sourceId,subjectId:subject,
+        kind:recordKind,parentId:parentSubject?canonical(parentSubject):null,rows,established:true});
+      const fields=claim.fields;
+      const sourceSubjects=[...new Set(rows.map(r=>r.fact.sourceSubjectId))];
+      fields.sources=sourceSubjects.map(subjectId=>({sourceId:input.sourceId,subjectId,...input.sourceLabel}));
+      fields.media=[...new Map(input.photos.filter(p=>sourceSubjects.includes(p.subjectId)).map(p=>[p.media.id,p.media])).values()];
+      if(['SECTOR','AREA','REGION','BOULDER','CLIFF'].includes(recordKind))fields.grouping={membership:'EXPLICIT',nameComponents:[]};
+      return {id,fields,aliases:sourceSubjects.flatMap(id=>['climbing_ingest:'+input.sourceId+':'+id,input.sourceId+':'+id]),evidenceIds:claim.claimIds,replaces:replacements(id)};
+    });
+    const climb=records[0]!,rockRecord=rock?records.find(r=>r.id===canonical(rock)):undefined;
+    climb.fields.name=sourceClimbName(own);
+    // The rock's position is a supported location for a climb on that rock.
+    if(!climb.fields.spatial.point&&rockRecord?.fields.spatial.point&&rockRecord.fields.spatial.precision!=='UNKNOWN')
+      climb.fields.spatial={...rockRecord.fields.spatial,footprint:null};
+    const ownSubjects=new Set(own.map(r=>r.fact.sourceSubjectId)),rockSubjects=new Set((rock?groups.get(rock):[])?.map(r=>r.fact.sourceSubjectId));
+    const photos=input.photos.filter(p=>ownSubjects.has(p.subjectId)||rockSubjects.has(p.subjectId)&&p.media.kind==='PHOTO').map(p=>ownSubjects.has(p.subjectId)?p:{...p,drawing:null});
+    climb.fields.media=[...new Map(photos.map(p=>[p.media.id,p.media])).values()];
+    climb.fields.climb={schemaVersion:1,sectorId:sector?canonical(sector):null,areaId:area?canonical(area):null,regionId:region?canonical(region):null,
+      rockId:rock?canonical(rock):null,routeId:route?canonical(route):null,omissions:[],drawings:photos.flatMap(p=>p.drawing?[p.drawing]:[])};
+    const locationHint=sourceLocationHint([subjectId,...chain].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));
+    if(locationHint){climb.fields.climb.locationHint=locationHint;climb.evidenceIds=[...new Set([...climb.evidenceIds,...locationHint.evidenceIds])];}
+    // Pitches remain individually identified. Their existing route is an association, not another generation.
+    if(route&&!input.snapshot.records.some(s=>s.record.id===canonical(route)&&s.record.stage!=='ARCHIVED'))errors.push('owning_route_not_imported');
+    if(kind==='ROUTE'&&climb.fields.route){
+      const sequence=value(subjectId,'pitch_sequence');
+      const ordered=sequence?SourcePitchSequenceSchema.parse(sequence):null;
+      const count=Number(value(subjectId,'pitch_count'));
+      const pitches=ordered?.pitchSourceSubjectIds??[...kinds].filter(([s,k])=>k==='PITCH'&&source.get(s)?.parentId===subjectId)
+        .map(([s])=>({id:s,order:Number(value(s,'pitch_order'))})).filter(p=>Number.isInteger(p.order)&&p.order>0)
+        .sort((a,b)=>a.order-b.order).map(p=>p.id);
+      const retained=pitches.filter(s=>available(s,'PITCH'));
+      climb.fields.route={...climb.fields.route,pitchIds:retained.map(canonical),
+        pitchSequenceComplete:retained.length===pitches.length&&pitches.length>0&&(ordered?.sequenceComplete??count===pitches.length),
+        statedPitchCount:ordered?.statedPitchCount??(Number.isInteger(count)&&count>0&&count<=100?count:null)};
+    }
+    if(kind==='PROBLEM'&&value(subjectId,VARIANT_OF_FIELD)){
+      const main=VariantOfClaimSchema.parse(value(subjectId,VARIANT_OF_FIELD)).mainSourceSubjectId;
+      if(!available(main,'PROBLEM'))errors.push('variant_identity_pending');
+      else climb.fields.variantOfId=canonical(main);
+    }
+    if(sector){
+      const access=sourceAccessContributions({key:'climbing_ingest:'+input.sourceId+':'+sector,sourceId:input.sourceId,subjectId:sector,
+        sectorId:canonical(sector),parentId:area?canonical(area):null,visibility:'PUBLIC',rows:groups.get(sector)!,
+        identity:key=>aliases.get(key)??identity(key)});
+      for(const a of access)records.push({id:a.id,fields:a.contribution.fields,aliases:a.aliases,evidenceIds:a.contribution.claimIds,replaces:replacements(a.id)});
+    }
+    // Human edits are authoritative. Hold an incompatible source arrangement here,
+    // before the queue, so the receiver is never used to discover or repair it.
+    for(const r of records){const correction=accepted.get(r.id)?.corrections;
+      if(correction&&['parentId','kind','climb'].some(key=>Object.hasOwn(correction,key)&&canonicalValue(correction[key as keyof RecordFields])!==canonicalValue(r.fields[key as keyof RecordFields])))
+        errors.push('human_relationship_conflict:'+r.id);
+    }
+    const record=ClimbingRecordSchema.parse({...climb.fields,id:climb.id,revision:1});
+    if(!hasClimbLocation(record))errors.push('climb_location_not_established');
+    const missing=missingClimbElements(record);
+    const dependencySha256=sha({records,dependencies:evidenceSubjects.map(id=>({id,ready:settled.has(id),revisions:input.rows.filter(r=>r.fact.sourceSubjectId===id).map(r=>r.fact.revisionId)})),photos,retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
+    out.push({subjectId,id:climb.id,records,dependencies:evidenceSubjects,missing,errors:[...new Set(errors)],dependencySha256,
+      retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
+    }catch(error){out.push({subjectId,id:canonical(subjectId),records:[],dependencies:[subjectId],missing:[],retireLegacyContext:[],
+      errors:['assembly_failed:'+(error instanceof Error?error.message:'invalid evidence').slice(0,200)],dependencySha256:sha(groups.get(subjectId))});}
+  }
+  return out;
+}
+
+/** The same shared validator is run before sealing, enqueueing and every send. */
+export function validate(raw:unknown){return RockSuiteClimbDeliverySchema.parse(raw);}
+export function validateReceipt(raw:unknown){return RockSuiteClimbReceiptSchema.parse(raw);}
+
+/** A source withdrawal reuses the accepted revision and permanent alias map. */
+export function withdrawalBase(input:{payload:unknown;snapshot:Snapshot}){
+  const payload=RockSuiteClimbDeliverySchema.parse(input.payload),aliases=new Map(input.snapshot.aliases);
+  const records=payload.records.map(r=>{
+    let state=newHumanRecord({...r.fields,id:r.id,revision:r.revision});
+    for(const [from,to] of aliases)if(from!==to)state=replaceRecordReferences(state,from,to);
+    const id=aliases.get(r.id)??r.id,{revision:_revision,id:_id,...fields}=state.record;
+    const current=input.snapshot.records.find(s=>s.record.id===id);
+    const prior=current?.contributions.find(c=>c.key==='rocksuite:'+payload.sourceId+':'+id);
+    return {...r,id,fields,revision:Math.max(r.revision,prior?.revision??0),
+      replaces:(current?.contributions??[]).filter(c=>!c.withdrawn&&isClimbSourceContribution(c.key,payload.sourceId,c.fields)&&c.key!=='rocksuite:'+payload.sourceId+':'+id)
+        .map(c=>({key:c.key,revision:c.revision}))};
+  });
+  return {...payload,climbId:aliases.get(payload.climbId)??payload.climbId,records:[...new Map(records.map(r=>[r.id,r])).values()],retireLegacyContext:[]};
+}
+
+export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
+  const payload=validate(input.payload),states=new Map(input.snapshot.records.map(s=>[s.record.id,s] as [string,RecordState]));
+  for(const record of payload.records){
+    if(payload.operation==='WITHDRAW'&&record.id!==payload.climbId)continue;
+    let before=states.get(record.id);
+    for(const replacement of record.replaces){const old=before?.contributions.find(c=>c.key===replacement.key);
+      if(!old||!isClimbSourceContribution(old.key,payload.sourceId,old.fields)||old.revision!==replacement.revision&&!old.withdrawn)throw Error('source_context_changed');
+      if(before&&!old.withdrawn)before={...before,contributions:before.contributions.map(c=>c.key===old.key?{...c,revision:c.revision+1,withdrawn:true}:c)};
+    }
+    const claim={key:'rocksuite:'+payload.sourceId+':'+record.id,revision:record.revision,withdrawn:payload.operation==='WITHDRAW',fields:record.fields,claimIds:record.evidenceIds};
+    const old=before?.contributions.find(c=>c.key===claim.key);
+    if(old&&old.revision>claim.revision){
+      if(canonicalValue(old.fields)!==canonicalValue(claim.fields)||old.withdrawn!==claim.withdrawn)throw Error('source_context_changed');
+      continue;
+    }
+    states.set(record.id,before?contribute(before,claim):newSourceRecord(record.id,claim));
+  }
+  const shared=new Set(input.snapshot.heads.filter(h=>h.climb_id!==payload.climbId&&h.operation==='UPSERT').flatMap(h=>h.context_ids));
+  const released=payload.releaseContextIds.filter(id=>!shared.has(id));
+  const protectedIds=protectedClimbContext(states,payload.sourceId,released);
+  const retire=[...payload.retireLegacyContext,...released.filter(id=>!protectedIds.has(id)).flatMap(id=>{
+    const claim=states.get(id)?.contributions.find(c=>c.key==='rocksuite:'+payload.sourceId+':'+id&&!c.withdrawn);
+    return claim?[{id,key:claim.key,revision:claim.revision}]:[];
+  })];
+  for(const r of retire){const before=states.get(r.id),old=before?.contributions.find(c=>c.key===r.key);
+    if(!before||!old||!isClimbSourceContribution(old.key,payload.sourceId,old.fields)||old.revision!==r.revision&&!old.withdrawn)throw Error('source_context_changed');
+    if(!old.withdrawn)states.set(r.id,contribute(before,{...old,revision:old.revision+1,withdrawn:true}));
+  }
+  assertClimbingGraph([...states.values()].map(s=>s.record));
+  return payload;
+}

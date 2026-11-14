@@ -213,11 +213,27 @@ class KnowledgeTests(unittest.TestCase):
             return [f for f in k.validate(k.bind_coverage(graph,packet),packet)
                     if f['target']=='entity:pitch' and f['code']=='invalid_identity']
         self.assertEqual(identity_errors(),[])
-        for change in ({'kind':'route'},{'parentId':'c'},{'definitionEvidence':[]}):
+        for change in ({'parentId':'c'},{'definitionEvidence':[]}):
             original=copy.deepcopy(pitch);pitch.update(change)
             self.assertTrue(identity_errors())
             pitch.clear();pitch.update(original)
         line['subjectIds']=['3']
+        self.assertTrue(identity_errors())
+
+    def test_unnamed_unnumbered_problem_has_feature_identity_without_a_fabricated_name(self):
+        packet,graph=sample()
+        packet['anchors'].append({'id':'image','kind':'image','pageId':uid()})
+        packet['targets'].append('image')
+        problem=graph['entities'][1]
+        problem.update(name='',label='',evidence=['image'],definitionEvidence=['image'])
+        graph['features'].append({'id':'unnamed-line','anchorId':'image','kind':'route_line','label':'',
+            'geometry':{'type':'polyline','points':[{'x':.1,'y':.8},{'x':.2,'y':.2}]},
+            'subjectIds':['3'],'relatedFeatures':[],'meaning':'A distinct problem shown in the source sketch'})
+        def identity_errors():
+            return [f for f in k.validate(k.bind_coverage(graph,packet),packet)
+                if f['target']=='entity:3' and f['code']=='invalid_identity']
+        self.assertEqual(identity_errors(),[])
+        graph['features'][0]['subjectIds']=['c']
         self.assertTrue(identity_errors())
 
     def test_identity_highlight_is_not_a_second_fact_and_partial_names_do_not_match(self):

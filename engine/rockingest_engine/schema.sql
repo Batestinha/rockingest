@@ -941,3 +941,83 @@ ALTER TABLE source_category_assignments ALTER COLUMN assigned_by DROP NOT NULL;
 UPDATE sources s SET categories_manual=true WHERE NOT categories_manual
     AND EXISTS(SELECT 1 FROM source_category_assignments a WHERE a.source_id=s.id AND a.assigned_by IS NOT NULL);
 INSERT INTO engine_schema(version) VALUES(47) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS climb_withdrawal_requests (
+ source_id uuid PRIMARY KEY REFERENCES sources(id),id uuid NOT NULL UNIQUE,actor_id uuid NOT NULL,
+ reason text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Raw Facts remain a review ledger. The only publication queue contains climbs.
+CREATE TABLE IF NOT EXISTS climb_assembly_requests (
+ version_id uuid PRIMARY KEY REFERENCES versions(id),generation bigint NOT NULL DEFAULT 1,queued_generation bigint NOT NULL DEFAULT 0,
+ completed_generation bigint NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS climb_assemblies (
+ id uuid PRIMARY KEY,version_id uuid NOT NULL REFERENCES versions(id),climb_id text NOT NULL,subject_id uuid NOT NULL,
+ dependency_sha256 text NOT NULL,candidate jsonb NOT NULL,state text NOT NULL CHECK(state IN('pending','ready','failed')),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS climb_assemblies_subject ON climb_assemblies(version_id,climb_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS climb_record_revisions (
+ source_id uuid NOT NULL REFERENCES sources(id),record_id text NOT NULL,revision bigint NOT NULL CHECK(revision>0),
+ content_sha256 text NOT NULL,PRIMARY KEY(source_id,record_id)
+);
+CREATE TABLE IF NOT EXISTS climb_outbox (
+ id uuid PRIMARY KEY,assembly_id uuid NOT NULL REFERENCES climb_assemblies(id),source_id uuid NOT NULL REFERENCES sources(id),
+ version_id uuid NOT NULL REFERENCES versions(id),climb_id text NOT NULL,revision bigint NOT NULL CHECK(revision>0),
+ payload jsonb NOT NULL,payload_sha256 text NOT NULL CHECK(payload_sha256~'^[a-f0-9]{64}$'),
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN('pending','waiting','delivered','superseded')),
+ attempt integer NOT NULL DEFAULT 0,error_code text,receipt jsonb,created_at timestamptz NOT NULL DEFAULT now(),delivered_at timestamptz,
+ CHECK(coalesce(payload->>'contract'='rocksuite.climb-delivery.v1' AND payload->>'schemaVersion'='1' AND NOT payload?'facts',false)),
+ CHECK(coalesce(payload->>'climbId'=climb_id AND payload->>'idempotencyKey'=id::text AND payload->>'sourceId'=source_id::text
+  AND payload->>'sourceDocumentId'=version_id::text AND payload->>'revision'=revision::text,false)),
+ CHECK(state<>'delivered' OR coalesce(receipt->>'contract'='rocksuite.climb-receipt.v1' AND receipt->>'idempotencyKey'=id::text
+  AND receipt->>'payloadSha256'=payload_sha256 AND receipt->>'climbId'=climb_id AND receipt->>'revisionId'=payload->>'revisionId',false))
+);
+CREATE OR REPLACE FUNCTION retain_climb_envelope() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP<>'UPDATE' THEN RAISE EXCEPTION 'A sealed RockSuite Climb is immutable'; END IF;
+ IF ROW(NEW.id,NEW.assembly_id,NEW.source_id,NEW.version_id,NEW.climb_id,NEW.revision,NEW.payload,NEW.payload_sha256)
+  IS DISTINCT FROM ROW(OLD.id,OLD.assembly_id,OLD.source_id,OLD.version_id,OLD.climb_id,OLD.revision,OLD.payload,OLD.payload_sha256) THEN
+  RAISE EXCEPTION 'A sealed RockSuite Climb is immutable';
+ END IF;
+ IF OLD.receipt IS NOT NULL AND NEW.receipt IS DISTINCT FROM OLD.receipt THEN RAISE EXCEPTION 'A climb receipt is immutable'; END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS climb_outbox_envelope ON climb_outbox;
+CREATE TRIGGER climb_outbox_envelope BEFORE UPDATE OR DELETE ON climb_outbox FOR EACH ROW EXECUTE FUNCTION retain_climb_envelope();
+DROP TRIGGER IF EXISTS climb_outbox_no_truncate ON climb_outbox;
+CREATE TRIGGER climb_outbox_no_truncate BEFORE TRUNCATE ON climb_outbox FOR EACH STATEMENT EXECUTE FUNCTION retain_climb_envelope();
+CREATE INDEX IF NOT EXISTS climb_outbox_pending ON climb_outbox(source_id,climb_id) WHERE state IN('pending','waiting');
+CREATE TABLE IF NOT EXISTS climb_media_assets (
+ asset_id uuid PRIMARY KEY,version_id uuid NOT NULL REFERENCES versions(id),sha256 text NOT NULL,mime_type text NOT NULL,
+ width integer NOT NULL,height integer NOT NULL,image_blob text NOT NULL,receipt jsonb,retry_at timestamptz,error_code text
+);
+CREATE TABLE IF NOT EXISTS climb_photo_associations (
+ id uuid PRIMARY KEY,revision_id uuid NOT NULL REFERENCES source_fact_revisions(id),asset_id uuid NOT NULL REFERENCES climb_media_assets(asset_id),crop jsonb
+);
+UPDATE deliveries SET state='reviewed',error_code='raw_fact_delivery_retired' WHERE state NOT IN('delivered','revoked','reviewed');
+INSERT INTO climb_assembly_requests(version_id) SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
+ WHERE v.current AND s.retired_at IS NULL AND EXISTS(SELECT 1 FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=v.id AND d.decision='approved')
+ ON CONFLICT DO NOTHING;
+INSERT INTO engine_schema(version) VALUES(48) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS climb_reconciliation (
+ source_id uuid PRIMARY KEY REFERENCES sources(id), inventory jsonb NOT NULL, checked_at timestamptz NOT NULL
+);
+
+-- Public is the only current record setting. Signed historical Raw Facts remain unchanged.
+ALTER TABLE sources ALTER COLUMN fact_visibility SET DEFAULT 'PUBLIC';
+UPDATE sources SET fact_visibility='PUBLIC' WHERE fact_visibility<>'PUBLIC';
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='sources_public_records') THEN
+  ALTER TABLE sources ADD CONSTRAINT sources_public_records CHECK(fact_visibility='PUBLIC');
+ END IF;
+END $$;
+
+-- Current identities use boulders; immutable fact revisions retain their original source wording.
+UPDATE entities SET kind='boulder' WHERE kind='low_cliff';
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='entities_current_kind') THEN
+  ALTER TABLE entities ADD CONSTRAINT entities_current_kind CHECK(kind<>'low_cliff');
+ END IF;
+END $$;

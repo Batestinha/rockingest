@@ -1,0 +1,210 @@
+"""Immutable bytes are staged separately. Only assembled records publish their
+subject associations; no source facts or line packages cross this boundary."""
+import base64
+import hashlib
+import io
+import os
+
+import httpx
+from PIL import Image
+from psycopg.types.json import Jsonb
+
+from . import blobs
+from .db import connect, stable_id, add_unit
+from .delivery import checked_json, token
+from .fact_revisions import wire_digest
+
+
+def asset_id(sha):
+    return stable_id('rocksuite-image', sha)
+
+
+def remember(db, version_id, meta, blob):
+    identifier = asset_id(meta['imageSha256'])
+    db.execute('''INSERT INTO climb_media_assets(asset_id,version_id,sha256,mime_type,width,height,image_blob)
+        VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(asset_id) DO NOTHING''',
+        (identifier, version_id, meta['imageSha256'], meta.get('mimeType', 'image/jpeg'), meta['width'], meta['height'], blob))
+    return identifier
+
+
+def associated_photo(fact, photos, parents=None, kinds=None):
+    if fact['field']=='rock_photo':return fact
+    value=fact['value']
+    subjects={fact['sourceSubjectId']};current=fact['sourceSubjectId'];seen=set()
+    while parents and current in parents and current not in seen:
+        seen.add(current);current=parents[current]
+        if (kinds or {}).get(current) in ('boulder','cliff','low_cliff'):
+            subjects.add(current);break
+        if (kinds or {}).get(current) in ('sector','area','region'):break
+    candidates=[p for p in photos if p['sourceSubjectId'] in subjects
+                and p['value'].get('imageSha256')==value.get('imageSha256')]
+    if fact['field']!='topo_line':return None
+    points=value.get('geometry',{}).get('points') or []
+    matching=[]
+    for photo in candidates:
+        geometry=photo['value'].get('geometry') or {}
+        if geometry.get('type')!='box':continue
+        corners=geometry['points']
+        left,right=min(p['x'] for p in corners),max(p['x'] for p in corners)
+        top,bottom=min(p['y'] for p in corners),max(p['y'] for p in corners)
+        if points and all(left<=p['x']<=right and top<=p['y']<=bottom for p in points):
+            matching.append(((right-left)*(bottom-top),photo['revisionId'],photo))
+    if matching:return min(matching,key=lambda item:item[:2])[2]
+    if candidates:raise ValueError('climb_line_outside_photograph')
+    return None
+
+
+def attachments(db, version_id, plan=False):
+    from .climb_assembly import approved_rows
+    reviewed = approved_rows(db, version_id)
+    result = {};rendered={}
+    active=[r['payload'] for r in reviewed if r['payload']['operation']=='upsert']
+    photos=[f for f in active if f['field']=='rock_photo' and isinstance(f['value'],dict)]
+    parent_claims={};kinds={f['sourceSubjectId']:f['subjectKind'] for f in active}
+    for fact in active:
+        value=fact['value']
+        if not isinstance(value,dict):continue
+        parent=None
+        if fact['field']=='subject_relation' and value.get('relation')=='parent':parent=value.get('targetSourceSubjectId')
+        if fact['field']=='spatial_observation':parent=(value.get('subject') or {}).get('parentSourceSubjectId')
+        if parent:parent_claims.setdefault(fact['sourceSubjectId'],set()).add(parent)
+    # Conflicting parent evidence is held by assembly; it cannot select a photo.
+    parents={subject:next(iter(values)) for subject,values in parent_claims.items() if len(values)==1}
+    for fact in active:
+        try:
+            value=fact['value']
+            if fact['field'] not in ('rock_photo','topo_line','topo_reference') or not isinstance(value,dict):continue
+            established=fact['field']=='rock_photo';reference=fact['field']=='topo_reference'
+            photo=associated_photo(fact,photos,parents,kinds)
+            geometry=(photo or fact)['value'].get('geometry') or {}
+            box=None
+            if (photo or established or reference) and geometry.get('type')=='box':
+                points=geometry['points'];x=min(p['x'] for p in points);y=min(p['y'] for p in points)
+                box=(x,y,max(p['x'] for p in points)-x,max(p['y'] for p in points)-y)
+                if min(x,y)<0 or min(box[2:])<=0 or x+box[2]>1.000001 or y+box[3]>1.000001:raise ValueError('invalid_photo_crop')
+            page=db.execute('SELECT image_blob FROM pages WHERE version_id=%s AND image_blob=%s LIMIT 1',
+                            (version_id,value.get('imageSha256'))).fetchone()
+            if page is None and value.get('featureId'):
+                feature=db.execute('''SELECT f.image_sha256 image_blob FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
+                    WHERE f.id=%s AND f.image_sha256=%s AND i.version_id=%s AND f.ready AND NOT f.superseded''',
+                    (value['featureId'],value.get('imageSha256'),version_id)).fetchone()
+                page=feature
+            key=stable_id('rocksuite-photo-association',fact['revisionId'],photo['revisionId'] if photo else '',wire_digest(box))
+            saved=db.execute('SELECT * FROM climb_photo_associations WHERE id=%s',(key,)).fetchone()
+            if not saved and plan and page:
+                render_key=(page['image_blob'],box)
+                rendered_value=rendered.get(render_key)
+                if rendered_value is None:
+                    applied_crop=None
+                    data=blobs.read(page['image_blob'])
+                    with Image.open(io.BytesIO(data)) as original:
+                        if original.width*original.height>80_000_000:raise ValueError('climb_photo_pixel_bound')
+                        image=original.convert('RGB')
+                        if box:
+                            x,y,w,h=box
+                            left,top,right,bottom=round(x*image.width),round(y*image.height),round((x+w)*image.width),round((y+h)*image.height)
+                            if right<=left or bottom<=top:raise ValueError('climb_photo_crop_empty')
+                            applied_crop=(left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height)
+                            cropped=image.crop((left,top,right,bottom))
+                            image.close();image=cropped
+                        output=io.BytesIO();image.save(output,'JPEG',quality=92);width,height=image.size;image.close()
+                    data=output.getvalue();sha=hashlib.sha256(data).hexdigest()
+                    identifier=remember(db,version_id,{'imageSha256':sha,'width':width,'height':height},blobs.put(data))
+                    rendered_value=(identifier,applied_crop);rendered[render_key]=rendered_value
+                identifier,applied_crop=rendered_value
+                db.execute('INSERT INTO climb_photo_associations(id,revision_id,asset_id,crop) VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING',(key,fact['revisionId'],identifier,Jsonb(applied_crop)))
+                saved={'asset_id':identifier,'crop':applied_crop}
+            if not saved:
+                result[(fact['sourceSubjectId'],key)]={'subjectId':fact['sourceSubjectId'],'assetId':key,'kind':'PHOTO',
+                    'attribution':'','drawing':None,'unavailable':True,'revisionId':fact['revisionId'],
+                    'errorCode':'climb_original_image_unavailable' if not page else 'climb_image_assembly_pending'}
+                continue
+            identifier=str(saved['asset_id']);asset=db.execute('SELECT sha256 FROM climb_media_assets WHERE asset_id=%s',(identifier,)).fetchone()
+            drawing=None
+            if fact['field']=='topo_line':
+                points=value.get('geometry',{}).get('points') or []
+                if len(points)<2:raise ValueError('climb_line_unavailable')
+                if saved['crop']:
+                    x,y,w,h=saved['crop'];points=[{'x':(p['x']-x)/w,'y':(p['y']-y)/h} for p in points]
+                if any(not 0<=p['x']<=1 or not 0<=p['y']<=1 for p in points):raise ValueError('climb_line_outside_photograph')
+                drawing={'photoId':identifier,'photoSha256':asset['sha256'],'points':points,**({'label':value['label']} if value.get('label') else {})}
+            previous=result.get((fact['sourceSubjectId'],identifier))
+            result[(fact['sourceSubjectId'],identifier)]={'subjectId':fact['sourceSubjectId'],'assetId':identifier,
+                'kind':'TOPO' if reference and not photo else 'PHOTO','attribution':value.get('meaning','')[:2000],
+                'drawings':[*((previous or {}).get('drawings') or []),*([drawing] if drawing else [])],
+                'photographEstablished':established or photo is not None or bool((previous or {}).get('photographEstablished'))}
+        except (ValueError,OSError,KeyError,Image.DecompressionBombError) as error:
+            key=stable_id('rocksuite-media-recovery',fact['revisionId'])
+            result[(fact['sourceSubjectId'],key)]={'subjectId':fact['sourceSubjectId'],'assetId':key,'kind':'PHOTO','attribution':'',
+                'drawing':None,'unavailable':True,'revisionId':fact['revisionId'],'errorCode':type(error).__name__+':'+str(error)[:160]}
+    maps=db.execute('''SELECT DISTINCT ON(subject_key) * FROM source_maps WHERE version_id=%s ORDER BY subject_key,revision DESC''',(version_id,)).fetchall()
+    for row in maps:
+        for order,(meta,images) in enumerate(zip(row['payload']['maps'],row['images'],strict=True)):
+            for role,key in [('PAGE','full'),('FIGURE','cropped')]:
+                if not meta[key]:continue
+                identifier=asset_id(meta[key]['imageSha256'])
+                if plan:remember(db,version_id,meta[key],images[key])
+                media_id=stable_id('rocksuite-guide-map',meta['mapId'],role)
+                result[(row['payload']['sourceSubjectId'],media_id)]={'subjectId':row['payload']['sourceSubjectId'],'assetId':identifier,'id':media_id,
+                    'kind':'SOURCE_MAP','attribution':meta['citation'],'drawing':None,'source':{'sourceId':row['payload']['sourceId'],
+                    'sourceDocumentId':str(version_id),'mapId':meta['mapId'],'page':meta['page'],'role':role,'crop':meta['crop'],'order':order}}
+    return list(result.values())
+
+
+def plan(db,version_id):
+    values=attachments(db,version_id,True)
+    for value in values:
+        if value.get('unavailable') and value.get('revisionId'):
+            from .climb_recovery import recheck_attachment
+            recheck_attachment(db,version_id,value['revisionId'],value['errorCode'])
+        if value.get('unavailable') or value['kind']!='PHOTO' or value.get('photographEstablished'):continue
+        asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',(value['assetId'],)).fetchone()
+        add_unit(db,version_id,'climb_photo_check',str(asset['asset_id']),{'assetId':str(asset['asset_id']),
+            'imageSha256':asset['sha256'],'images':[asset['image_blob']]})
+
+
+def stage_pending():
+    with connect() as db:
+        rows=db.execute('''SELECT * FROM climb_media_assets WHERE receipt IS NULL AND (retry_at IS NULL OR retry_at<=now())
+            ORDER BY asset_id LIMIT 3''').fetchall()
+    for row in rows:
+        try:
+            data=blobs.read(row['image_blob'])
+            body={'schemaVersion':1,'contract':'rocksuite.photo-asset.v1','assetId':str(row['asset_id']),'sha256':row['sha256'],
+                'mimeType':row['mime_type'],'width':row['width'],'height':row['height'],'imageBase64':base64.b64encode(data).decode()}
+            with httpx.Client(timeout=120,follow_redirects=False) as client:
+                receipt=checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/assets',
+                    headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},json=body))
+            if any(receipt[k]!=body[k] for k in ('assetId','sha256','mimeType','width','height')) or receipt['byteSize']!=len(data) or \
+                    wire_digest({k:v for k,v in receipt.items() if k!='receiptSha256'})!=receipt['receiptSha256']:
+                raise ValueError('climb_asset_receipt_mismatch')
+            with connect() as db:
+                db.execute('UPDATE climb_media_assets SET receipt=%s,error_code=NULL,retry_at=NULL WHERE asset_id=%s AND receipt IS NULL',(Jsonb(receipt),row['asset_id']))
+                from .climb_assembly import request
+                request(db,row['version_id'])
+        except Exception:
+            with connect() as db:
+                db.execute("UPDATE climb_media_assets SET retry_at=now()+interval '5 minutes',error_code='climb_asset_staging_pending' WHERE asset_id=%s",(row['asset_id'],))
+
+
+def photos(db,version_id):
+    result=[];pending=set()
+    for value in attachments(db,version_id):
+        if value.get('unavailable'):
+            pending.add(value['subjectId']);continue
+        asset=db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(value['assetId'],)).fetchone()
+        kind=value['kind']
+        if kind=='PHOTO' and not value.get('photographEstablished'):
+            check=db.execute("SELECT receipt FROM units WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s",(version_id,value['assetId'])).fetchone()
+            if not check or not check['receipt'] or check['receipt']['photograph'] is None:
+                pending.add(value['subjectId']);continue
+            if not check['receipt']['photograph']:kind='TOPO'
+        if not asset or not asset['receipt']:
+            pending.add(value['subjectId']);continue
+        receipt=asset['receipt']
+        for drawing in value.get('drawings') or [value.get('drawing')]:
+            result.append({'subjectId':value['subjectId'],'drawing':drawing,'media':{
+            'id':value.get('id',value['assetId']),'kind':kind,'assetId':value['assetId'],'revision':1,'problemIds':[],
+            'provider':'CATALOG','sha256':receipt['sha256'],'byteSize':receipt['byteSize'],'mimeType':receipt['mimeType'],
+            'status':'READY','attribution':value['attribution'],**({'source':value['source']} if 'source' in value else {})}})
+    return result,sorted(pending)

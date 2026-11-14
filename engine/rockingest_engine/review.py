@@ -7,21 +7,6 @@ from .intake import fail
 from . import fact_revisions
 
 
-def visibility(db, actor, source_id, scope):
-    if scope not in ('MEMBERS','PUBLIC'):fail('invalid_fact_visibility',400)
-    version=db.execute('SELECT id FROM versions WHERE source_id=%s AND current FOR UPDATE',(source_id,)).fetchone()
-    if not version:fail('source_not_found',404)
-    db.execute('UPDATE sources SET fact_visibility=%s WHERE id=%s',(scope,source_id))
-    db.execute("UPDATE decision_requests SET state='stale' WHERE source_id=%s AND state='prepared' AND payload->>'schemaVersion'='2'",(source_id,))
-    rows=db.execute('''SELECT f.*,r.observation_id,r.payload FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
-        WHERE f.version_id=%s AND NOT f.superseded AND f.inherited_decision_id IS NULL
-        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)''',(version['id'],)).fetchall()
-    for fact in rows:
-        fact_revisions.materialize(db,fact,subject_id=fact['payload']['sourceSubjectId'],observation=str(fact['observation_id']),visibility=scope)
-    audit(db,actor,'source.fact_visibility',source_id,{'visibility':scope,'unapprovedFactsUpdated':len(rows),'approvedFactsChanged':False})
-    return {'visibility':scope,'updatedFacts':len(rows)}
-
-
 def selected_facts(db, source_id, body):
     version = db.execute('SELECT * FROM versions WHERE source_id=%s AND id=%s AND current AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.id=source_id AND s.retired_at IS NOT NULL) FOR UPDATE',
                          (source_id, body['runId'])).fetchone()
@@ -139,9 +124,9 @@ def commit(db, actor, source_id, request_id, authorization):
                     'idempotencyKey': request_id, 'approvingUserId': actor, 'destination': 'rockdb', 'applicationKey': 'climbing-ingest'}
         if not authorization or any(authorization.get(key) != value for key, value in required.items()):
             fail('approval_authorization_mismatch', 403)
-        db.execute('''INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id,workflow_id)
-            VALUES(%s,%s,%s,%s,%s,%s)''', (request_id, version['id'], Jsonb(row['payload']), row['payload_sha256'], authorization['id'], f'deliver:{request_id}:0'))
-        enqueue(db, 'deliver', f'deliver:{request_id}:0', [request_id, 0], queue='delivery')
+        db.execute('''INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id,workflow_id,state)
+            VALUES(%s,%s,%s,%s,%s,%s,'reviewed')''', (request_id, version['id'], Jsonb(row['payload']), row['payload_sha256'], authorization['id'], f'deliver:{request_id}:0'))
+
     for fact, decision, prior_id in selected:
         if row['input']['preconditions'][str(fact['id'])] != prior_id:
             fail('review_decision_changed')
@@ -174,6 +159,8 @@ def commit(db, actor, source_id, request_id, authorization):
     # while holding its lock. Rejections and corrections do create work.
     if len(approved_facts)!=len(selected):
         schedule_next(db, version['id'])
+    from .climb_assembly import request as request_assembly
+    request_assembly(db, version['id'])
     audit(db, actor, 'facts.decided', source_id, {'requestId': request_id, 'count': len(selected), 'payloadSha256': row['payload_sha256']})
     return decision_receipt(db, request_id)
 
