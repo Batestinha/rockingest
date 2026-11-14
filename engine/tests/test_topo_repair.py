@@ -51,11 +51,13 @@ class FindingInk(unittest.TestCase):
 
     def test_white_endpoint_centres_and_black_numbers_are_part_of_the_marker(self):
         image = photo((40, 190, 80))
+        cv2.circle(image, (100, 350), 12, (5, 5, 5), -1)
         cv2.circle(image, (100, 350), 9, (255, 255, 255), -1)
         cv2.circle(image, (100, 350), 9, (40, 190, 80), 3)
         cv2.putText(image, '1', (96, 354), cv2.FONT_HERSHEY_SIMPLEX, .3, (0, 0, 0), 1)
         mask = repair.ink_mask(image, [LINE])
         self.assertTrue(mask[350, 100], 'The original left a white disc and its number behind')
+        self.assertTrue(mask[350, 112], 'Dark marker borders must not seed a new disc during inpainting')
         self.assertFalse(mask[350, 130], 'Nearby rock must survive')
 
     def test_a_coloured_loop_mid_route_does_not_erase_the_rock_inside(self):

@@ -207,7 +207,12 @@ def ink_mask(rgb, lines):
         if colour is not None:
             strokes = marker_interiors(strokes, line, reach)
         mask |= strokes.astype('uint8')
-    return cv2.dilate(mask, np.ones((5, 5), 'uint8'))
+    # A colour threshold omits dark outlines and low-saturation antialiasing.
+    # Leaving those pixels outside the mask lets inpainting copy the marker
+    # back into its centre. Scale this narrow edge margin to the source photo,
+    # bounded to eight pixels on either side rather than widening corridors.
+    edge = max(9, min(17, round(max(h, w) * .006) | 1))
+    return cv2.dilate(mask, np.ones((edge, edge), 'uint8'))
 
 
 def marker_interiors(strokes, line, reach):
@@ -226,7 +231,8 @@ def marker_interiors(strokes, line, reach):
         if entry[3] < 0: continue
         x, y, w, h = cv2.boundingRect(contour)
         area = cv2.contourArea(contour)
-        if not (3 <= w <= reach and 3 <= h <= reach and .5 <= w / h <= 2 and area >= .4 * w * h): continue
+        # The enclosed white part can be a round centre or a narrow numeral.
+        if not (3 <= w <= reach and 3 <= h <= reach and area >= 3): continue
         centre = np.array([x + w / 2, y + h / 2])
         if min(np.linalg.norm(centre - end) for end in (ends[0], ends[-1])) <= reach:
             cv2.drawContours(mask, [contour], -1, 1, -1)
