@@ -1,8 +1,8 @@
 # Rockingest
 
-Rockingest is part of **Rocksuite**, the collective name for Rockingest,
-Rockexplorer, RockDev and RockDB. Rocksuite has no separate repository.
-The [Rocksuite climbing model and delivery contract](docs/rocksuite-climb-delivery.md)
+Rockingest is part of **RockSuite**, the collective name for Rockingest,
+Rockexplorer, RockDev and RockDB. RockSuite has no separate repository.
+The [RockSuite climbing model and delivery contract](docs/rocksuite-climb-delivery.md)
 defines the agreed change to producer-owned climb assembly and one-climb imports,
 including the distinction between genuine omissions and unfinished processing.
 That delivery migration is not yet implemented.

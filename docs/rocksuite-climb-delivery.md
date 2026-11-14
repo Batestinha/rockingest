@@ -1,8 +1,8 @@
-# Rocksuite climbing model and delivery contract
+# RockSuite climbing model and delivery contract
 
-Accepted direction, 2026-11-14. **Rocksuite** is the collective name for
+Accepted direction, 2026-11-14. **RockSuite** is the collective name for
 Rockingest, Rockexplorer, RockDev and RockDB. It has no separate repository.
-The shared climbing model is Rocksuite's language for describing climbing.
+The shared climbing model is RockSuite's language for describing climbing.
 
 Rockingest owns the conversion of raw source facts into that language. One
 climb is the unit of import. A named climb may be imported with genuinely
