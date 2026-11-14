@@ -326,7 +326,7 @@ accepted cleaned photos and separate lines into RockDev’s existing editable Dr
 workflow; native replay and verified drawing revision checks remain mandatory.
 
 Schema changes are Rockexplorer climbing migration 019, Rockingest engine schema
-49, RockDB migration 056 and RockDev migration 414. Deploy the shared owner and
+50, RockDB migration 056 and RockDev migration 414. Deploy the shared owner and
 viewer byte boundary before enabling the producer; install the same package
 bytes in all three consumers. Existing legacy source records, aliases and
 receipts remain history and are reconciled through explicit contribution

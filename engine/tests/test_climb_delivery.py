@@ -61,6 +61,21 @@ class ClimbDeliveryTests(unittest.TestCase):
         f['rock']=rock['subject']
         return f
 
+    def test_operator_rebuild_hold_has_no_invented_user_or_fact_approval(self):
+        from rockingest_engine.source_rebuild import change
+        f=self.fixture();request_id=uid();reason='Explicit operator source rebuild'
+        with connect() as db:
+            before=db.execute('SELECT count(*) n FROM decisions').fetchone()['n']
+            self.assertEqual(change(db,'hold',f['source'],request_id,None,reason),{'held':True,'replay':False})
+            self.assertEqual(change(db,'hold',f['source'],request_id,None,reason),{'held':True,'replay':True})
+            self.assertEqual(change(db,'release',f['source'],request_id,None,reason),{'held':False,'replay':False})
+            self.assertEqual(change(db,'release',f['source'],request_id,None,reason),{'held':False,'replay':True})
+            hold=db.execute('SELECT actor_id,released_at FROM climb_source_rebuilds WHERE id=%s',(request_id,)).fetchone()
+            self.assertIsNone(hold['actor_id']);self.assertIsNotNone(hold['released_at'])
+            audit=db.execute("SELECT actor_id,details FROM audit WHERE action='rocksuite.rebuild.hold' AND details->>'requestId'=%s",(request_id,)).fetchone()
+            self.assertIsNone(audit['actor_id']);self.assertEqual(audit['details']['actorKind'],'operator')
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],before)
+
     def add_fact(self,f,field,value):
         citation={'sourceDocumentId':f['version'],'pageId':f['page'],'pageNumber':1,'sourceText':'Synthetic named climb',
                   'imageUrl':None,'locator':{},'evidenceSha256':f['sha']}
