@@ -54,6 +54,7 @@ def plan(db, version_id, values):
             **({'pdfOriginal': {'blob': version['original_blob'], **group['originalPage']}}
                if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
         recovery.recover_legacy(db, version_id, key(asset_id, group['lines']))
+        recovery.recover_tracing(db, version_id, key(asset_id, group['lines']))
 
 
 def prepared(db, version_id, values):
@@ -100,6 +101,7 @@ def clean(data, model, checkpoint):
     with Image.open(io.BytesIO(rendered)) as shown: width, height = shown.size
     return {'imageBlob': blobs.put(rendered), 'imageSha256': hashlib.sha256(rendered).hexdigest(),
             'width': width, 'height': height, 'lines': lines, 'attempted': attempted,
+            'lineTracingRecipe': repair.LINE_TRACING_RECIPE,
             'maskOutcome': 'PDF_ORIGINAL_EXTRACTED' if embedded is not None else 'INK_REMOVED' if attempted else 'NO_SEPARABLE_INK' if lines else 'NO_DRAWN_LINES'}
 
 
@@ -146,10 +148,13 @@ def work(model, deadline):
                     # Assembly timing must not reorder sources' image work.
                     unit = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
                         JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
+                        LEFT JOIN units photo_root ON photo_root.version_id=u.version_id
+                            AND photo_root.kind='climb_topo_cleanup' AND photo_root.input_key=u.input->>'cleanupRootKey'
                         WHERE u.kind='climb_topo_cleanup' AND u.receipt IS NULL
                         AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
                         AND (u.retry_at IS NULL OR u.retry_at<=now())
-                        ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,u.ordinal LIMIT 1""").fetchone()
+                        ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,
+                            coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 1""").fetchone()
                 if not unit: return
                 def checkpoint():
                     if time.monotonic() >= deadline: raise RepairYielded()
@@ -249,7 +254,7 @@ def commit(db, unit, result):
             if not result['linesRegistered'] or not result['rockPhotograph'] else 'repair_localization_unresolved')
         # Ink removal is technical image work. Only a source association/line
         # failure should send a photograph back through source interpretation.
-        if not result['linesRegistered'] or not result['rockPhotograph']:
+        if (not result['linesRegistered'] or not result['rockPhotograph']) and repair_status != 'queued':
             from .climb_recovery import recheck_photo
             recheck_photo(db, {**unit, 'input': {**data, 'assetId': data['assetId']}}, 'Topo cleanup verification: '+result['reason'])
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=%s,retry_at=NULL WHERE id=%s',

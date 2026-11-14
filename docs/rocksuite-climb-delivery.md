@@ -153,7 +153,14 @@ white endpoint centres, numbers and grade labels. At most two corrective passes
 reuse the immutable original with accumulated bounded masks; each output needs
 another independent verification. Oversized masks and an exhausted repair budget
 remain unresolved and block delivery. They never justify automatic acceptance or
-preservation. Wrong crops or mismatched lines return to source interpretation.
+preservation. A corrected tracing algorithm may retry an older technical line
+failure within the same corrective-pass budget, preserving the source lines
+and requiring a new independent check. A failure with the current tracer, or
+a wrong source crop, returns to source interpretation. The search radius for
+finding ink must not loosen the fidelity of the resulting editable line.
+Within a source, a photograph's corrective passes keep its original queue
+position so that it can finish before later photographs; source-family priority
+still applies.
 
 ## A sector, an area and a region
 

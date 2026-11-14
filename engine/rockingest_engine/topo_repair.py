@@ -34,6 +34,7 @@ STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands o
 PLAIN_DARKEST, PLAIN_DARK_LIMIT, PLAIN_LIGHTEST, PLAIN_LIGHT_LIMIT, PLAIN_STEP = 20, 70, 245, 200, 5  # Brightness bars tried for black and white ink.
 PATH_NARROWING = 4  # How much narrower than the corridor a line's own colour is measured, when the corridor's is not on the line.
 OFF_INK_COST, FOLLOWS_INK_SHARE = 6, 0.25  # A path follows ink unless it must cross a gap, and only counts if it found some.
+LINE_TRACING_RECIPE = 'printed-ink-pixel-v2'
 LEFTOVER_PASSES = 3  # Numerals and specks a first pass leaves behind.
 # A leftover is a speck of the ink's own colour right beside ink the first pass removed. The old
 # looser test (60% of the ink's colour, anywhere near the line) took rock and the model's own fill for
@@ -348,7 +349,11 @@ def follow_ink(rgb, line, reach):
     path.reverse()
     if sum(bool(ink[y, x]) for y, x in path) / len(path) < FOLLOWS_INK_SHARE:
         return line['points']
-    curve = cv2.approxPolyDP(np.array([[x, y] for y, x in path], 'int32').reshape(-1, 1, 2), max(3.0, reach * 0.3), False)
+    # Search reach expresses uncertainty in the initial reading, not permission
+    # to cut corners in the recovered printed line. At guidebook resolution the
+    # previous reach-scaled tolerance erased bends tens of pixels wide.
+    curve = cv2.approxPolyDP(np.array([[x, y] for y, x in path], 'int32').reshape(-1, 1, 2), 1.0, False)
+    if len(curve)>4096:raise ValueError('topo_line_point_bound')
     return [{'x': round(float(x) / max(1, w - 1), 5), 'y': round(float(y) / max(1, h - 1), 5)} for [[x, y]] in curve] if len(curve) >= 2 else line['points']
 
 
