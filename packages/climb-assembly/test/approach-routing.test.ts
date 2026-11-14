@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {canonicalValue} from '@batestinha/rockexplorer/climbing/record-state';
-import {type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection,approachLength,joinApproachCoordinates} from '@batestinha/rockexplorer/climbing/approach-network';
+import {type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,approachLength,joinApproachCoordinates} from '@batestinha/rockexplorer/climbing/approach-network';
 import {type ApproachEvidence} from '@batestinha/rockexplorer/climbing/approach-evidence';
 import {routeApproach} from '../src/approach-routing.js';
 import {emptySourceFields} from '../src/source-record.js';
@@ -45,7 +45,7 @@ describe('Rockingest approach routing',()=>{
   it('retains authored trail metadata and traversal in the separate producer segment',async()=>{
     const f=fixture(),path={schemaVersion:1 as const,segmentId:randomUUID(),revision:2,classification:'UNVERIFIED' as const,
       sources:[{sourceId:'fixture',edition:'1',kind:'SURVEY' as const,permission:'UNKNOWN' as const,recordedAt:'2026-11-14T00:00:00Z'}],
-      evidence:{method:'UNKNOWN' as const,notes:'Source evidence',photoIds:[]},attributes:{highway:'path'},derivedFrom:[]};
+      evidence:{method:'UNKNOWN' as const,notes:'Source evidence',photoIds:[]},attributes:{highway:'path' as const},derivedFrom:[]};
     const section={mode:'FREE' as const,coordinates:[p(0),p(0,20),p(80,20)],path,topology:{nodeIds:[randomUUID(),randomUUID(),randomUUID()]}};
     f.proof.authoredSections=[section];const result=await routeApproach(sign(f));
     expect(result.approach.fields.approachTerminal?.route).toBe('TRAIL');
