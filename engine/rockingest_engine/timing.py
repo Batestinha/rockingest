@@ -15,8 +15,8 @@ current_unit = ContextVar('processing_unit', default=None)
 def stage_for(unit):
     kind, data = unit['kind'], unit['input']
     if kind in ('parser_repair','parser_observe','parser_verify_observation'): return 'parser_improvement'
-    if kind in ('climb_assess','climb_verify_absence','climb_photo_check','categorize_source','understand','map_calibration'): return 'extraction'
-    if kind=='review_interpretation': return 'verification'
+    if kind in ('climb_assess','climb_verify_absence','climb_photo_check','climb_approach_route','climb_access_assess','categorize_source','understand','map_calibration'): return 'extraction'
+    if kind in ('review_interpretation','climb_access_verify','climb_topo_verify'): return 'verification'
     if kind in ('repair_interpretation','diagnose_interpretation','format_interpretation'): return 'correction'
     if kind == 'transcribe':
         return 'ocr'

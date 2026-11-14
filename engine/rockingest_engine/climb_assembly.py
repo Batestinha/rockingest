@@ -124,7 +124,6 @@ def payload_basis(owner,climb_id):
 
 def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
-    identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     # A branch already blocked by assembly cannot enter the outbox. Avoid
     # repeating its full native dependency read for every pending neighbour.
     if not candidate['errors'] and not processing_gate(db, version['id'], candidate['dependencies']):
@@ -143,6 +142,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if not candidate['errors']:
         from .climb_preparation import prepare
         prepare(db,version,candidate,raw_rows)
+    identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     if candidate['missing'] and not candidate['errors']:
         from .climb_assessment import omissions
         assessed = omissions(db, version, candidate, identifier)
@@ -196,7 +196,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
         'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 2, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
-                     'assessmentIds': assessment_ids(records)},
+                     'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in candidate.get('approachRouting', [])})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
         'sources': [{'sourceDocumentId': str(r['id']), 'sha256': r['sha256']} for r in source_rows],
         'releaseContextIds': sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records}),
@@ -409,6 +409,8 @@ def proof(db, body):
     if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise ValueError('climb_evidence_changed')
     if not processing_gate(db, row['version_id'], candidate['candidate']['dependencies']):
         raise ValueError('climb_processing_pending')
+    from .climb_approach_routing import verify_receipts
+    verify_receipts(db, row['version_id'], candidate['candidate'])
     deps=candidate['candidate']['dependencies']
     current = approved_rows(db, row['version_id'],deps)
     if sorted(str(r['revision_id']) for r in current if r['payload']['sourceSubjectId'] in deps)!=candidate['candidate']['evidenceRevisionIds']:

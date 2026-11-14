@@ -256,6 +256,19 @@ measuring distance or ranking alternatives. The immutable Raw Fact retains the
 source's full line. A path entirely inside the sector does not establish a
 parking-to-border connection. Without a known boundary, retain the source path
 and show that the sector-border connection is unverified.
+When a source path ends short of a known border, Rockingest obtains a fresh,
+bounded geographic proof and uses the shared authored-trail/OSM terminal rule.
+It verifies source, request, expiry, proof hash and the complete pinned shard
+selection before calculating. A supported continuation is a separate generated
+segment retaining its path metadata, traversal and network binding; the source
+segment and Raw Fact remain unchanged. A direct free chord cannot complete an
+imported approach. Failed evidence retrieval remains pending, never evidence of
+no path. One durable calculation is shared by climbs using the same approach
+and border, and its receipt binds the assembled delivery before classification.
+The geographic proof establishes geometry, not a terrain survey: whole-route
+steepness and exposure remain unknown for an unassessed continuation, with known
+source-section hazards retained in the reasons. Rockexplorer does not perform
+these import calculations.
 Distance is the measured connected path length when geometry exists,
 otherwise the source-stated metres, otherwise unknown. Display stars are three
 through 500 m, two through 2000 m, and one above; they do not replace metres.
