@@ -31,7 +31,8 @@ class CurrentClimbReadiness(unittest.TestCase):
             CREATE TEMP TABLE deliveries(id uuid,state text);
             CREATE TEMP TABLE interpretation_units(id uuid,version_id uuid,state text,revision_id uuid,evidence_blob text,page_ids jsonb);
             CREATE TEMP TABLE interpretation_publications(interpretation_id uuid,fact_id uuid);
-            CREATE TEMP TABLE interpretation_reconciliations(interpretation_id uuid,subject_key text);
+            CREATE TEMP TABLE interpretation_reconciliations(interpretation_id uuid,subject_key text,
+                protocol text DEFAULT 'native-field-reconciliation-v1',field text DEFAULT 'name');
             CREATE TEMP TABLE units(version_id uuid,kind text,receipt jsonb,input jsonb);
         ''')
         self.version,self.subject,self.page,self.fact,self.root,self.revision=[str(uuid4()) for _ in range(6)]
@@ -84,7 +85,7 @@ class CurrentClimbReadiness(unittest.TestCase):
 
     def test_retired_comparison_does_not_reopen_subject_verification(self):
         self.root_row(revision=self.revision,pages=[])
-        self.db.execute('INSERT INTO interpretation_reconciliations VALUES(%s,%s)',(self.root,self.subject))
+        self.db.execute('INSERT INTO interpretation_reconciliations(interpretation_id,subject_key) VALUES(%s,%s)',(self.root,self.subject))
         self.assertTrue(self.ready())
         self.db.execute("UPDATE interpretation_units SET state='verifying'")
         self.assertFalse(self.ready(),'A current comparison still requires its native checks')
@@ -95,3 +96,22 @@ class CurrentClimbReadiness(unittest.TestCase):
         self.assertFalse(self.ready())
         self.checks['entity:rock']='accepted'
         self.assertTrue(self.ready())
+
+    def test_optional_field_comparison_does_not_reopen_its_read_only_identity_context(self):
+        self.root_row(state='verifying')
+        self.db.execute("INSERT INTO interpretation_reconciliations(interpretation_id,subject_key,field) VALUES(%s,%s,'grade')",(self.root,self.subject))
+        self.assertTrue(self.ready(),'An unstarted optional comparison is not fresh source discovery')
+        self.db.execute('UPDATE interpretation_units SET revision_id=%s',(self.revision,))
+        self.assertTrue(self.ready(),'A grade comparison cannot change its copied subject closure')
+        self.db.execute("UPDATE interpretation_reconciliations SET field='location_description'")
+        self.assertFalse(self.ready(),'Whereabouts are required and retain independent verification')
+        self.db.execute("UPDATE interpretation_reconciliations SET field='grade',protocol=NULL")
+        self.assertFalse(self.ready(),'Only the strict one-field native protocol has this scope')
+
+    def test_optional_comparison_cannot_bypass_requested_source_identity_recheck(self):
+        self.root_row(state='verifying',revision=self.revision)
+        self.db.execute("INSERT INTO interpretation_reconciliations(interpretation_id,subject_key,field) VALUES(%s,%s,'opened_at')",(self.root,self.subject))
+        self.assertTrue(self.ready())
+        self.db.execute("INSERT INTO interpretation_units VALUES(%s,%s,'verifying',%s,'source',%s)",
+            (str(uuid4()),self.version,str(uuid4()),json.dumps([self.page])))
+        self.assertFalse(self.ready(),'The original source must still verify its actual identity change')

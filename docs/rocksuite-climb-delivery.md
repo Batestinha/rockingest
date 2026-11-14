@@ -135,6 +135,10 @@ Reconciliation checks its input readings before purchasing a new call. Reopened
 or changed inputs wait for their source work. A historical comparison whose
 outputs were all replaced by independently resolved successors remains immutable
 provenance; it must not re-enter the repair queue after a contract upgrade.
+An optional one-field comparison (such as grade or opening date) cannot reopen
+the identity and ancestry it copies as read-only context. Its field may be
+enriched after import. Required evidence and any original-source identity
+rechecks it requests still have to pass before that climb can be delivered.
 
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access

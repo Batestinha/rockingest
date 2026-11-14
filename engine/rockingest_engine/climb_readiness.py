@@ -7,6 +7,7 @@ Optional characterisers may continue after import.
 import json
 
 from . import blobs, knowledge
+from .field_reconciliation import PROTOCOL as FIELD_RECONCILIATION
 
 REQUIRED_FIELDS = frozenset(('name', 'source_name', 'parent', 'subject_relation',
     'spatial_observation', 'latitude', 'longitude', 'map_position', 'climbing_problem',
@@ -58,18 +59,25 @@ def settled_subjects(db, version_id, subjects=None):
     for fact in facts:
         if not fact['ready'] or not fact['approved']:
             held.add(keys[fact['subject_key']])
-    units=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND (
+    units=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+        AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id
+          AND r.protocol=%s AND NOT(r.field=ANY(%s))) AND (
         EXISTS(SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
           WHERE p.interpretation_id=i.id AND NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s))
         OR (i.state<>'excluded' AND (
           EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id AND r.subject_key=ANY(%s))
           OR i.page_ids ?| %s::text[]))) LIMIT 10001''',
-        (version_id,list(keys),list(keys),list({str(f['page_id']) for f in facts}))).fetchall()
+        (version_id,FIELD_RECONCILIATION,list(REQUIRED_FIELDS),list(keys),list(keys),
+         list({str(f['page_id']) for f in facts}))).fetchall()
     if len(units)>10000:
         raise ValueError('climb_readiness_bound')
     # Retired page inventories and comparisons remain provenance, not current
     # obligations. A retained live publication still requires its native checks
     # even when its former interpretation root has been excluded.
+    # Native field comparisons publish only their indicated field. Their copied
+    # subject/ancestor closure is read-only context, so an optional grade/date
+    # comparison cannot reopen independently checked identity or parentage.
+    # Any identity recheck it requests still holds through the original source.
     from .interpretation import graph_for,check_status
     from .interpretation_publish import projected_identities, verification_closure
     for unit in units:
