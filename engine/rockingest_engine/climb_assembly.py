@@ -200,7 +200,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         queue(db, version, payload, owner)
     except ValueError as error:
         candidate['errors'].append(str(error))
-        db.execute("UPDATE climb_assemblies SET state='failed',candidate=%s WHERE id=%s",(Jsonb(candidate),identifier))
+        state = 'pending' if str(error) in ('climb_processing_changed','climb_evidence_changed') else 'failed'
+        db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s',(state,Jsonb(candidate),identifier))
 
 
 def queue(db, version, payload, owner=None):
@@ -295,8 +296,12 @@ def assemble(version_id, generation):
                                       **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})})
     with connect() as db:
         db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('climb-assembly:'+version_id,))
-        fresh = db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s', (version_id,)).fetchone()
-        if not fresh or fresh['generation'] != generation:
+        # New source work requests another pass; it does not invalidate every
+        # independent climb in this one. queue() binds each emitted climb to
+        # current reviewed evidence and processing, and delivery checks again.
+        # Only an already completed pass supersedes this in-flight snapshot.
+        fresh = db.execute('SELECT completed_generation FROM climb_assembly_requests WHERE version_id=%s', (version_id,)).fetchone()
+        if not fresh or fresh['completed_generation'] >= generation:
             return
         aliases=dict(owner['aliases'])
         active_climbs={aliases.get('climbing_ingest:'+str(version['source_id'])+':'+r['payload']['sourceSubjectId']) for r in rows
@@ -315,8 +320,8 @@ def assemble(version_id, generation):
         # its ready neighbours, or hold a source-sized write transaction open.
         with connect() as db:
             db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('climb-assembly:'+version_id,))
-            fresh=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',(version_id,)).fetchone()
-            if not fresh or fresh['generation']!=generation:return
+            fresh=db.execute('SELECT completed_generation FROM climb_assembly_requests WHERE version_id=%s',(version_id,)).fetchone()
+            if not fresh or fresh['completed_generation']>=generation:return
             candidate['evidenceRevisionIds']=sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in candidate['dependencies'])
             candidate['mediaSha256']=wire_digest([m for m in media if m['subjectId'] in candidate['dependencies']])
             try:

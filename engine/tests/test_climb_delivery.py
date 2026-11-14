@@ -532,6 +532,48 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(failed['state'],'failed')
             self.assertEqual(db.execute('SELECT state FROM climb_assemblies WHERE version_id=%s AND subject_id=%s',(f['version'],other['subject'])).fetchone()['state'],'ready')
 
+    def test_unrelated_source_progress_does_not_abort_valid_climb_assembly(self):
+        f=self.fixture();other=self.fixture(f)
+        _,_,owner,_=self.candidate(other);compile_original=assembly.compiler;persist_original=assembly.persist_candidate
+        def source_progress():
+            with connect() as db: assembly.request(db,f['version'])
+        def compile_and_progress(operation,value):
+            result=compile_original(operation,value)
+            if operation=='assemble': source_progress()
+            return result
+        def persist_and_progress(db,version,candidate,rows,snapshot):
+            result=persist_original(db,version,candidate,rows,snapshot)
+            assembly.request(db,f['version'])
+            return result
+        def omissions(db,version,candidate,identifier):
+            return [{'element':element,'reason':'Synthetic independently verified absence',
+                     'sourceDocumentId':f['version'],'sourceSha256':f['sha'],
+                     'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+        with connect() as db:
+            generation=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',(f['version'],)).fetchone()['generation']
+        with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'compiler',side_effect=compile_and_progress), \
+             patch.object(assembly,'persist_candidate',side_effect=persist_and_progress),patch.object(assessment,'omissions',side_effect=omissions):
+            assembly.assemble(f['version'],generation)
+        with connect() as db:
+            rows=db.execute('SELECT climb_id FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchall()
+            self.assertEqual(len(rows),2,'An unrelated image/review completion must not require the whole source to become quiet')
+            request=db.execute('SELECT generation,completed_generation FROM climb_assembly_requests WHERE version_id=%s',(f['version'],)).fetchone()
+            self.assertGreater(request['generation'],generation)
+            self.assertEqual(request['completed_generation'],generation,'The newer request must still be processed')
+
+    def test_changed_climb_evidence_stays_pending_until_its_own_fresh_assembly(self):
+        f=self.fixture();version,rows,owner,candidate=self.candidate(f)
+        self.add_fact(f,'location_description','Additional independently approved whereabouts evidence')
+        omissions=[{'element':element,'reason':'Synthetic independently verified absence',
+            'sourceDocumentId':f['version'],'sourceSha256':f['sha'],'assessmentId':uid(),
+            'evidenceSha256':f['sha']} for element in candidate['missing']]
+        with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+            assembly.persist_candidate(db,version,candidate,rows,owner)
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
+            stale=db.execute('SELECT state,candidate FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()
+            self.assertEqual(stale['state'],'pending')
+            self.assertIn('climb_evidence_changed',stale['candidate']['errors'])
+
     def test_receipt_cannot_acknowledge_different_bytes(self):
         f,version,owner,row=self.ready();payload=row['payload']
         receipt={'schemaVersion':1,'contract':'rocksuite.climb-receipt.v1','id':uid(),
