@@ -4,6 +4,7 @@ The Node bundle uses the pinned shared validator and producer-owned interpretati
 code. Raw Facts and their approvals stay internal; only assembled records leave.
 """
 import json
+import logging
 from copy import deepcopy
 import os
 import subprocess
@@ -64,22 +65,31 @@ def approved_rows(db, version_id, subjects=None):
     """Current reviewed observations, including honest system decisions."""
     rows=[];size=0
     with db.cursor(name='rocksuite_reviewed_input') as cursor:
-        # Correlated fact/revision hashes otherwise estimate one match, making
-        # PostgreSQL repeatedly scan every request for thousands of reviewed
-        # facts. Materialize this source's matches before the indexed lookups.
+        # Read indexed decisions within this source before loading payloads.
+        # A batch approval can cover thousands of facts: decode its authorization
+        # once, then fetch only the winning observation revisions. Sorting full
+        # payloads or decoding the same batch input per fact stalls delivery.
         cursor.execute('''WITH reviewed AS MATERIALIZED (
-        SELECT jsonb_set(jsonb_set(r.payload,'{citation,sourceText}','""'::jsonb),'{citation,locator}','{}'::jsonb) payload,
-        r.id revision_id,r.created_at,r.observation_id,r.revision,d.created_at decision_created_at,
-        d.id decision_id,d.actor_id,d.evidence_sha256,d.request_id,f.subject_key,f.page_id
-        FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
-        JOIN decisions d ON d.fact_id=f.id AND d.fact_sha256=r.sha256 AND d.decision='approved'
-        WHERE f.version_id=%s AND NOT f.superseded
-          AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[])))
-        SELECT DISTINCT ON(r.observation_id) r.payload,r.revision_id,r.created_at,r.decision_id,r.actor_id,
-        r.evidence_sha256,r.request_id,q.authorization_id,q.payload_sha256,q.input ? 'system' automatic,r.subject_key,r.page_id
-        FROM reviewed r JOIN decision_requests q ON q.id=r.request_id AND q.state='committed'
-        WHERE NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')
-        ORDER BY r.observation_id,r.revision DESC,r.decision_created_at DESC LIMIT 100001''', (version_id,subjects,subjects))
+         SELECT r.*,f.subject_key,f.page_id FROM facts f JOIN LATERAL (
+          SELECT r.id revision_id,r.created_at,r.observation_id,r.revision,d.created_at decision_created_at,
+            d.id decision_id,d.actor_id,d.evidence_sha256,d.request_id
+          FROM decisions d JOIN source_fact_revisions r ON r.fact_id=d.fact_id AND r.sha256=d.fact_sha256
+          WHERE d.fact_id=f.id AND d.decision='approved'
+            AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[])) OFFSET 0
+         ) r ON true WHERE f.version_id=%s AND NOT f.superseded
+        ), requests AS MATERIALIZED (
+         SELECT q.id,q.authorization_id,q.payload_sha256,q.input ? 'system' automatic
+         FROM (SELECT DISTINCT request_id FROM reviewed) r JOIN decision_requests q ON q.id=r.request_id
+         WHERE q.state='committed'
+         AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')
+        ), accepted AS MATERIALIZED (
+         SELECT DISTINCT ON(r.observation_id) r.revision_id,r.created_at,r.decision_id,r.actor_id,
+         r.evidence_sha256,r.request_id,q.authorization_id,q.payload_sha256,q.automatic,r.subject_key,r.page_id
+         FROM reviewed r JOIN requests q ON q.id=r.request_id
+         ORDER BY r.observation_id,r.revision DESC,r.decision_created_at DESC LIMIT 100001
+        )
+        SELECT jsonb_set(jsonb_set(r.payload,'{citation,sourceText}','""'::jsonb),'{citation,locator}','{}'::jsonb) payload,a.*
+        FROM accepted a JOIN source_fact_revisions r ON r.id=a.revision_id''', (subjects,subjects,version_id))
         while batch:=cursor.fetchmany(128):
             # Includes approval metadata retained in Python, not just the Raw
             # Facts sent to the compiler, whose own 64 MiB input gate still applies.
@@ -253,8 +263,7 @@ def retracted_climbs(rows):
         if values and all(r['payload']['operation']=='retract' for r in values)}
 
 
-@DBOS.step(name='assemble_rocksuite_climbs_once',retries_allowed=True,interval_seconds=30,max_attempts=100000,backoff_rate=1)
-def assemble_once(version_id, generation):
+def assemble(version_id, generation):
     with connect() as db:
         version = db.execute('SELECT * FROM versions WHERE id=%s AND current', (version_id,)).fetchone()
         if not version:
@@ -326,6 +335,26 @@ def assemble_once(version_id, generation):
         db.execute('UPDATE climb_assembly_requests SET completed_generation=greatest(completed_generation,%s) WHERE version_id=%s',(generation,version_id))
 
 
+@DBOS.step(name='assemble_rocksuite_climbs_once',retries_allowed=True,interval_seconds=30,max_attempts=100000,backoff_rate=1)
+def assemble_once(version_id, generation):
+    try:
+        return assemble(version_id, generation)
+    except Exception as error:
+        # The delivery queue is shared by all sources. Leave this failed source
+        # pending and retry as new delayed durable work, releasing the slot for
+        # other sources. Already committed climbs are idempotent on replay.
+        with connect() as db:
+            fresh=db.execute('SELECT generation,completed_generation FROM climb_assembly_requests WHERE version_id=%s',
+                             (version_id,)).fetchone()
+            if fresh and fresh['generation']==generation and fresh['completed_generation']<generation:
+                key=f'assemble-climbs:{version_id}:{generation}:retry:{stable_id(DBOS.workflow_id)}'
+                enqueue(db,'assemble_climbs',key,[version_id,generation],queue='delivery',delay=60)
+                audit(db,None,'rocksuite.assembly.deferred',version_id,
+                      {'generation':generation,'reason':type(error).__name__,'retryWorkflowId':key})
+        logging.getLogger(__name__).warning('Climb assembly %s generation %s deferred: %s',
+                                          version_id,generation,type(error).__name__)
+
+
 def reconcile_inventory(db,version,owner):
     db.execute('''INSERT INTO climb_reconciliation(source_id,inventory,checked_at) VALUES(%s,%s,now())
         ON CONFLICT(source_id) DO UPDATE SET inventory=excluded.inventory,checked_at=excluded.checked_at
@@ -359,7 +388,7 @@ def proof(db, body):
                 raise ValueError('climb_withdrawal_authorization_changed')
         else:
             subject=candidate['candidate']['withdrawalSubjectId']
-            r=retracted_climbs(approved_rows(db,row['version_id'])).get(subject)
+            r=retracted_climbs(approved_rows(db,row['version_id'],[subject])).get(subject)
             if not r or not processing_gate(db,row['version_id'],[subject]) or [str(r['revision_id'])]!=candidate['candidate']['evidenceRevisionIds'] or withdrawal!=dict(kind='CLIMB_RETRACTED',requestId=str(r['request_id']),actorId=str(r['actor_id']),reason=r['payload']['retractionReason']):
                 raise ValueError('climb_evidence_changed')
             from .review import proof as review_proof
@@ -370,9 +399,8 @@ def proof(db, body):
     if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise ValueError('climb_evidence_changed')
     if not processing_gate(db, row['version_id'], candidate['candidate']['dependencies']):
         raise ValueError('climb_processing_pending')
-    current = approved_rows(db, row['version_id'])
-    current_ids = {str(r['revision_id']) for r in current}
     deps=candidate['candidate']['dependencies']
+    current = approved_rows(db, row['version_id'],deps)
     if sorted(str(r['revision_id']) for r in current if r['payload']['sourceSubjectId'] in deps)!=candidate['candidate']['evidenceRevisionIds']:
         raise ValueError('climb_evidence_changed')
     from .climb_assets import photos
