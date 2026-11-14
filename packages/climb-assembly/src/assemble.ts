@@ -12,8 +12,8 @@ import {sourceAccessContributions} from './source-access.js';
 import {SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '@batestinha/rockexplorer/climbing/source-claims';
 import {resolveSourceParents} from './source-integrity.js';
 import {sourceClimbName,sourceLocationHint} from './source-location.js';
-import {approachLength,joinApproachCoordinates} from '@batestinha/rockexplorer/climbing/approach-network';
-import {pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
+import {approachLength,approachMetres,joinApproachCoordinates} from '@batestinha/rockexplorer/climbing/approach-network';
+import {approachSectorArrival} from '@batestinha/rockexplorer/map/approach-clip';
 import {assertImportedBoundaries} from '@batestinha/rockexplorer/climbing/imported-boundaries';
 
 const sha=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
@@ -53,7 +53,8 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
     const parking=r.parkingId?byId.get(r.parkingId)?.spatial.point:null;
     const starts=Boolean(parking&&line&&JSON.stringify(line[0])===JSON.stringify(parking.coordinates));
     connected||=starts;
-    reaches||=Boolean(starts&&line&&sector.spatial.footprint&&pointReachesSector(sector.spatial.footprint,line.at(-1)!));
+    const arrival=line&&sector.spatial.footprint?approachSectorArrival(sector.spatial.footprint,line):undefined;
+    reaches||=Boolean(starts&&line&&arrival&&approachMetres(arrival.coordinate,line.at(-1)!)<=.02);
   }
   const missing=[...(!parkings.length?['parking' as const]:[]),...(!approaches.length?['approach' as const]:[]),
     ...(!connected?['parking_connection' as const]:[]),...(!reaches?['sector_border' as const]:[])];
@@ -179,6 +180,7 @@ export function assemble(raw:AssemblyInput):Candidate[]{
     if(sector){
       const access=sourceAccessContributions({key:'climbing_ingest:'+input.sourceId+':'+sector,sourceId:input.sourceId,subjectId:sector,
         sectorId:canonical(sector),parentId:area?canonical(area):null,visibility:'PUBLIC',rows:groups.get(sector)!,
+        sectorFootprint:records.find(r=>r.id===canonical(sector))?.fields.spatial.footprint??null,
         identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key)});
       for(const a of access){
         const fields=a.contribution.fields,prior=accepted.get(a.id)?.record;

@@ -3,6 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {assemble,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
 import type {SourceProjectionFact} from '../src/raw-facts.js';
 import {newSourceRecord} from '@batestinha/rockexplorer/climbing/record-state';
+import {approachLength} from '@batestinha/rockexplorer/climbing/approach-network';
 
 const fixture=()=>{
   const sourceId=randomUUID(),version=randomUUID(),sha='a'.repeat(64);
@@ -43,6 +44,30 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('measures an approach only to its first source-supported sector border and preserves the Raw Fact',()=>{
+    const f=fixture(),polygon={type:'Polygon',coordinates:[[[-9.001,37.999],[-8.999,37.999],[-8.999,38.001],[-9.001,38.001],[-9.001,37.999]]]};
+    const boundary=f.row('sector','spatial_observation',{schemaVersion:1,contract:'source.spatial-observation.v1',
+      subject:{sourceSubjectId:f.ids.sector,kind:'sector',parentSourceSubjectId:f.ids.area},role:'boundary',
+      raw:{basis:'source_geometry',coordinateText:null,geometryText:null,precisionText:null,uncertaintyText:null,extentText:null,relativeLocation:null,crs:'EPSG:4326',datum:'WGS84',axisOrder:'longitude_latitude'},
+      normalized:{crs:'EPSG:4326',geometry:polygon},sourcePrecision:null,positionalUncertainty:null,extent:polygon,
+      normalization:{recipeVersion:'fixture',software:'fixture',softwareVersion:'1',operation:'Synthetic explicit boundary',grids:[],warnings:[]},
+      unknownReasons:{crs:null,datum:null,axisOrder:null,sourcePrecision:'Not stated',positionalUncertainty:'Not stated',normalization:null,extent:null}});
+    const claim={schemaVersion:1,name:'Coastal path',parking:{name:'Parking',point:[-9.002,38],where:'Synthetic source parking'},directions:'Follow the recorded path',
+      minutes:null,metres:400,steepnessStars:null,safetyStars:null,line:{type:'LineString',coordinates:[[-9.002,38],[-9,38],[-8.998,38]]},lineOrigin:'linked-map'};
+    const original=structuredClone(claim),access=f.row('sector','approach_route',claim);f.input.rows.push(boundary,access);
+    const c=assemble(f.input)[0]!,path=c.records.find(r=>r.fields.kind==='PATH_SEGMENT')!,approach=c.records.find(r=>r.fields.kind==='APPROACH')!;
+    expect(c.errors).toEqual([]);expect(c.access?.complete).toBe(true);
+    expect(path.fields.line!.coordinates).toEqual([[-9.002,38],[-9.001,38]]);
+    expect(c.access!.distances[approach.id]!.metres).toBeCloseTo(approachLength([[-9.002,38],[-9.001,38]]),6);
+    expect(claim).toEqual(original);
+    f.input.rows=f.input.rows.filter(r=>r!==boundary);
+    const unknown=assemble(f.input)[0]!;
+    expect(unknown.records.find(r=>r.fields.kind==='PATH_SEGMENT')!.fields.line).toEqual(claim.line);
+    expect(unknown.access?.complete).toBe(false);expect(unknown.access?.missing).toContain('sector_border');
+    f.input.rows.push(boundary);claim.parking.point=[-9,38];claim.line.coordinates=[[-9,38],[-9.0005,38]];
+    const inside=assemble(f.input)[0]!;
+    expect(inside.access?.complete).toBe(false);expect(inside.access?.missing).toContain('sector_border');
+  });
   it('checks unrelated container boundaries without treating them as source claims',()=>{
     const f=fixture(),p=envelope(assemble(f.input)[0]!,f.input,f.version,f.sha);
     const region=p.records.find(r=>r.fields.kind==='REGION')!;
