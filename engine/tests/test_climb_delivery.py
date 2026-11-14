@@ -79,6 +79,28 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertIsNone(audit['actor_id']);self.assertEqual(audit['details']['actorKind'],'operator')
             self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],before)
 
+    def test_cleanup_follows_source_family_order_not_assembly_enqueue_order(self):
+        oldest=self.fixture();newer=self.fixture();linked=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute("UPDATE sources SET created_at='2000-01-01',auto_publish=true WHERE id=%s",(oldest['source'],))
+            db.execute("UPDATE sources SET created_at='2001-01-01',auto_publish=true WHERE id=%s",(newer['source'],))
+            db.execute("UPDATE sources SET created_at='2002-01-01',parent_id=%s,auto_publish=true WHERE id=%s",(oldest['source'],linked['source']))
+            # The newer source happened to assemble first; the linked file
+            # keeps its older source family's priority, as native review does.
+            add_unit(db,newer['version'],'climb_topo_cleanup','source-order-newer',{'source':'newer'})
+            add_unit(db,linked['version'],'climb_topo_cleanup','source-order-linked',{'source':'linked'})
+        seen=[]
+        def observe(data,*args):
+            from rockingest_engine.topo_repair import RepairYielded
+            seen.append(data['source']);raise RepairYielded()
+        with patch.object(climb_topos,'clean',observe):
+            climb_topos.work('unused-test-model',time.monotonic()+5)
+        self.assertEqual(seen,['linked'])
+        with connect() as db:
+            # These deliberately unfinished synthetic jobs have no image data.
+            db.execute("DELETE FROM units WHERE version_id=ANY(%s::uuid[]) AND kind='climb_topo_cleanup'",([newer['version'],linked['version']],))
+
     def test_cleanup_lock_survives_slow_work_without_an_idle_transaction(self):
         f=self.fixture();asset=uid();key='cleanup-lock-regression'
         data={'assetId':asset,'originalSha256':f['sha'],'imageBlob':f['sha'],
