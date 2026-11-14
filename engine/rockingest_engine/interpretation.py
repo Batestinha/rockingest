@@ -1282,6 +1282,13 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     reviewer would never see the binding it is about, and the same question
     would return unchanged.
     """
+    # Native source maintenance and result publication lock the version first.
+    # Recovery also changes the interpretation and run: locking either child
+    # first would deadlock when maintenance reaches it while recovery reopens
+    # the version. NO KEY UPDATE remains compatible with child FK insertions.
+    parent=db.execute('SELECT version_id FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+    if not parent: raise ValueError('recheck_requires_interpretation')
+    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(parent['version_id'],))
     row=db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',(identifier,)).fetchone()
     if not row or not row['revision_id']: raise ValueError('recheck_requires_interpretation')
     prior=db.execute("""SELECT details FROM audit WHERE action='interpretation.claim_recheck_requested'
