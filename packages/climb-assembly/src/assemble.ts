@@ -13,7 +13,7 @@ import {SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '@
 import {resolveSourceParents} from './source-integrity.js';
 import {sourceClimbName,sourceLocationHint} from './source-location.js';
 import {approachLength,approachMetres,joinApproachCoordinates} from '@batestinha/rockexplorer/climbing/approach-network';
-import {approachSectorArrival} from '@batestinha/rockexplorer/map/approach-clip';
+import {approachSectorArrival,pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
 import {assertImportedBoundaries} from '@batestinha/rockexplorer/climbing/imported-boundaries';
 
 const sha=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
@@ -44,6 +44,7 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
   const parkings=records.filter(r=>r.fields.kind==='PARKING'&&r.fields.spatial.point).map(r=>r.id).sort();
   const approaches=records.filter(r=>r.fields.kind==='APPROACH').sort((a,b)=>a.id.localeCompare(b.id));
   const distances:Record<string,{metres:number|null;basis:'GEOMETRY'|'SOURCE_STATED'|'UNKNOWN'}>={};
+  const routing:Record<string,[number,number]>={};
   let connected=false,reaches=false;
   for(const {id,fields:r} of approaches){
     const parts=r.segmentIds.map(s=>byId.get(s)?.line?.coordinates);
@@ -55,10 +56,12 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
     connected||=starts;
     const arrival=line&&sector.spatial.footprint?approachSectorArrival(sector.spatial.footprint,line):undefined;
     reaches||=Boolean(starts&&line&&arrival&&approachMetres(arrival.coordinate,line.at(-1)!)<=.02);
+    if(starts&&line&&sector.spatial.footprint&&!arrival&&!pointReachesSector(sector.spatial.footprint,line[0]!))
+      routing[id]=line.at(-1)!;
   }
   const missing=[...(!parkings.length?['parking' as const]:[]),...(!approaches.length?['approach' as const]:[]),
     ...(!connected?['parking_connection' as const]:[]),...(!reaches?['sector_border' as const]:[])];
-  return {sectorId,distances,complete:!missing.length,parkingIds:parkings,approachIds:approaches.map(r=>r.id),missing};
+  return {sectorId,distances,routing,complete:!missing.length,parkingIds:parkings,approachIds:approaches.map(r=>r.id),missing};
 }
 
 /** All source interpretation happens here, before the outbox exists. No receiver

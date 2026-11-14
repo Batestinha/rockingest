@@ -247,6 +247,9 @@ def repair_visual_identities(db):
 
 def perform(unit, source, version):
     kind, data = unit['kind'], unit['input']
+    if kind == 'climb_approach_route':
+        from .climb_approach_routing import perform as route_approach
+        return route_approach(unit)
     if kind in ('climb_access_assess', 'climb_access_verify'):
         from .climb_preparation import perform as assess_access
         return assess_access(unit)
@@ -565,6 +568,9 @@ def schedule_repair(db, unit, data, issues):
 
 
 def commit_result(db, unit, source, version, result):
+    if unit['kind'] == 'climb_approach_route':
+        from .climb_approach_routing import commit as commit_approach
+        return commit_approach(db, unit, result)
     if unit['kind'] in ('climb_access_assess', 'climb_access_verify'):
         from .climb_preparation import commit as commit_access
         return commit_access(db,unit,result)

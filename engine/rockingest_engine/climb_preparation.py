@@ -14,6 +14,10 @@ from .fact_revisions import wire_digest
 
 def prepare(db, version, candidate, rows):
     from .climb_assessment import omissions
+    from .climb_approach_routing import prepare as route_approaches
+    route_approaches(db, version, candidate)
+    if candidate['errors']:
+        return
     records = candidate['records']
     for record in records:
         fields = record['fields']
@@ -42,14 +46,15 @@ def prepare(db, version, candidate, rows):
                 continue
             context['guideMaps'] = {'status': 'ABSENT', 'assessment': {k: v for k, v in result[0].items() if k != 'element'}}
         if fields['kind'] == 'SECTOR':
-            context['access'] = {k: v for k, v in candidate['access'].items() if k not in ('sectorId', 'distances')}
+            context['access'] = {k: v for k, v in candidate['access'].items() if k not in ('sectorId', 'distances', 'routing')}
         fields['container'] = context
     approaches = [r for r in records if r['fields']['kind'] == 'APPROACH']
     for record in approaches:
         facts = [r['payload'] for r in rows if str(r['revision_id']) in record['evidenceIds']]
-        key = wire_digest([record['id'], record['evidenceIds'], facts, 'approach-classification-v1'])
+        routing = next((r for r in candidate.get('approachRouting', []) if r['approachId'] == record['id']), None)
+        key = wire_digest([record['id'], record['evidenceIds'], facts, routing, 'approach-classification-v2'])
         data = {'approachId': record['id'], 'evidenceIds': record['evidenceIds'], 'facts': facts,
-                'dependencySha256': key}
+                'routing': routing, 'dependencySha256': key}
         add_unit(db, version['id'], 'climb_access_assess', key, data)
         checked = db.execute("SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_access_verify' AND input_key=%s",
                              (version['id'], key)).fetchone()
@@ -102,9 +107,9 @@ def assessment_ids(records):
     return sorted(result)
 
 
-def schema(evidence):
+def schema(evidence, unassessed_continuation=False):
     def rating(values):
-        return {'type': 'object', 'properties': {'rating': {'enum': values},
+        return {'type': 'object', 'properties': {'rating': {'enum': ['UNKNOWN'] if unassessed_continuation else values},
             'reason': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
             'evidenceIds': {'type': 'array', 'items': {'enum': evidence}, 'minItems': 1, 'uniqueItems': True}},
             'required': ['rating', 'reason', 'evidenceIds'], 'additionalProperties': False}
@@ -127,7 +132,13 @@ Cite exact supplied evidence IDs. Do not invent terrain data. A source-stated ra
 scramble is material evidence. verified=true means the classifications faithfully describe the
 evidence and uncertainty; it never means that walking the route is safe.'''
     if unit['kind'] == 'climb_access_verify': instructions += '\nIndependently check the proposal against the evidence; correct unsupported ratings or set verified=false.'
-    expected = schema(data['evidenceIds'])
+    extended = bool((data.get('routing') or {}).get('unassessedContinuation'))
+    if extended:
+        instructions += '''\nThe producer appended a trail-supported continuation to the sector border.
+The geographic proof establishes path geometry, not steepness or exposure of this new section.
+Both whole-route ratings must be UNKNOWN. Preserve any hazards known from the original
+source section in the reasons; do not imply the continuation is safe or surveyed.'''
+    expected = schema(data['evidenceIds'], extended)
     response = invoke('topo_verification', instructions+'\n'+json.dumps(data, ensure_ascii=False),
                       expected, str(unit['id']), unit['attempt'], settings)
     jsonschema.validate(response['output'], expected)
@@ -137,7 +148,8 @@ evidence and uncertainty; it never means that walking the route is safe.'''
 def commit(db, unit, result):
     from .climb_assembly import request
     data = unit['input']
-    jsonschema.validate({k: result[k] for k in ('verified', 'steepness', 'exposure')}, schema(data['evidenceIds']))
+    jsonschema.validate({k: result[k] for k in ('verified', 'steepness', 'exposure')},
+                        schema(data['evidenceIds'], bool((data.get('routing') or {}).get('unassessedContinuation'))))
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s', (Jsonb(result), unit['id']))
     if unit['kind'] == 'climb_access_assess':
         add_unit(db, unit['version_id'], 'climb_access_verify', unit['input_key'], {**data, 'proposal': result})
