@@ -1,6 +1,7 @@
 """Native repair clears mechanical failures before independent semantic review."""
 import unittest
 from unittest.mock import patch
+from psycopg.types.json import Jsonb
 
 import test_grade_scope as grades
 import test_interpretation_v2 as fixtures
@@ -9,11 +10,12 @@ from rockingest_engine.db import connect,uid
 
 
 class ReviewPreflightTests(unittest.TestCase):
-    def test_scoped_plans_and_explicit_feedback_keep_their_requested_review(self):
+    def test_explicit_instructions_do_not_exempt_a_review_from_preflight(self):
         unit={'kind':'review_interpretation','input':{}}
         self.assertTrue(review_preflight.eligible(unit))
-        for extra in ({'scope':['claim:x']},{'repairPlan':[{'targets':['claim:x']}]},
-                      {'instructions':'An explicit requested recheck','cycle':'feedback'}):
+        self.assertTrue(review_preflight.eligible({**unit,'input':{
+            'instructions':'Re-ingest under the new physical ownership contract','cycle':'request'}}))
+        for extra in ({'scope':['claim:x']},{'repairPlan':[{'targets':['claim:x']}]}):
             self.assertFalse(review_preflight.eligible({**unit,'input':extra}))
         from rockingest_engine.identity_comparisons import POLICY
         self.assertTrue(review_preflight.eligible({**unit,'input':{'instructions':'Compare originals','cycle':POLICY}}))
@@ -99,6 +101,55 @@ class ReviewPreflightPersistenceTests(unittest.TestCase):
             entities=engine.graph_for(db,row)['entities']
             self.assertEqual(next(e['kind'] for e in entities if e['id']=='c'),'cliff')
             self.assertEqual(next(e['parentId'] for e in entities if e['id']=='3'),'c')
+
+    def test_explicit_reingestion_repairs_invalid_ownership_before_buying_review(self):
+        root,initial,packet,graph=self.fixture()
+        graph['entities'][0]['kind']='sector';graph['entities'][1]['kind']='route'
+        self.assertTrue(self.execute(initial,graph)['validation'])
+        original=self.next_work(root)
+        instructions='Re-ingest: recover the physical cliff and preserve the exact source grade.'
+        with connect() as db:
+            db.execute('UPDATE units SET input=%s WHERE id=%s',
+                (Jsonb({**original['input'],'instructions':instructions,'cycle':'explicit-reingest'}),original['id']))
+            revisions=db.execute('SELECT * FROM interpretation_revisions ORDER BY id').fetchall()
+            checks=db.execute('SELECT * FROM interpretation_checks ORDER BY target').fetchall()
+        _,repair=self.admit(root)
+        self.assertEqual(repair['kind'],'repair_interpretation')
+        self.assertIn(instructions,repair['input']['instructions'])
+        self.assertEqual(repair['input']['reviewInstructions'],instructions)
+        with connect() as db:
+            self.assertEqual(revisions,db.execute('SELECT * FROM interpretation_revisions ORDER BY id').fetchall())
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks ORDER BY target').fetchall())
+        delta=self.delta(repair);delta['upsertEntities']=[{**graph['entities'][0],'kind':'cliff'}]
+        self.assertEqual(self.execute(str(repair['id']),delta)['validation'],[])
+        _,review=self.admit(root)
+        self.assertEqual(review['kind'],'review_interpretation')
+        self.assertEqual(review['input']['instructions'],instructions)
+        self.assertTrue(set(original['input']['targets'])<=set(review['input']['targets']))
+        with connect() as db:
+            self.assertFalse(db.execute('SELECT 1 FROM facts WHERE version_id=%s AND ready',(review['version_id'],)).fetchone())
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(root,)).fetchone()['state'],'complete')
+            self.assertEqual(db.execute("SELECT value FROM facts WHERE version_id=%s AND field='grade' AND ready AND NOT superseded",(review['version_id'],)).fetchone()['value'],graph['claims'][0]['value'])
+
+    def test_requested_review_survives_native_diagnosis_escalation(self):
+        root,_=self.invalid();original=self.next_work(root)
+        instructions='Re-ingest against the original source and preserve all supported grades.'
+        with connect() as db:
+            db.execute('UPDATE units SET input=%s WHERE id=%s',
+                (Jsonb({**original['input'],'instructions':instructions,'cycle':'explicit-reingest'}),original['id']))
+            db.execute('UPDATE interpretation_units SET strategy=1,stagnant_rounds=2 WHERE id=%s',(root,))
+        _,diagnosis=self.admit(root)
+        self.assertEqual(diagnosis['kind'],'diagnose_interpretation')
+        self.assertEqual(diagnosis['input']['reviewInstructions'],instructions)
+        self.assertIn(instructions,diagnosis['input']['instructions'])
+        result={'reason':'Separate overview grade from climb grade.','instructions':'Keep the printed source reading.',
+                'steps':[{'targets':['claim:grade3'],'evidence':['t1'],'instructions':'Use source_attribute.'}]}
+        self.execute(str(diagnosis['id']),result)
+        repair=self.next_work(root)
+        self.assertEqual(repair['kind'],'repair_interpretation')
+        self.assertEqual(repair['input']['reviewInstructions'],instructions)
 
     def test_semantic_acceptance_cannot_approve_a_route_directly_under_a_sector(self):
         root,initial,_,graph=self.fixture()

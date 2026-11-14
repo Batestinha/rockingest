@@ -126,6 +126,11 @@ registry is not permission to interpret a new route directly under a sector or
 a problem directly under an area. An invalid candidate enters native correction
 and then independent verification; missing context remains explicit Raw Facts
 until Rockingest has resolved the physical owner needed for delivery.
+Explicit re-ingestion or recheck instructions do not bypass that preflight:
+an unattempted, unscoped review of a structurally invalid candidate goes to
+source-grounded correction first. The original instructions remain attached
+through repair and independent review. Paid attempts remain immutable, and
+scoped native plans retain their ordered evidence and inspection steps.
 
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access
