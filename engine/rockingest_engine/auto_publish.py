@@ -1,17 +1,20 @@
-"""Publish clean facts from reliable sources without waiting for a person.
+"""Approve verified Raw Facts internally for RockSuite Climb assembly.
 
-Clean means current independent checks passed for a fact and its required context. Anything
-flagged keeps the place's details in review. Verified climbs are not withheld for arbitrary manual sampling
-when the source authorizes automatic publication. What a place is called and where it
-belongs always goes through, so nothing below it is left without a parent. A book printing
+Clean means current independent checks passed for a fact and its required context.
+Unrelated optional doubts do not hold independently verified climb requirements.
+Other flagged details remain in review. Verified climbs are not withheld for arbitrary manual sampling
+when the source authorizes automatic publication. Independently settled names and
+parentage can progress while other details are reviewed. A book printing
 that something is unknown is a clear reading, not a doubt. Decisions say "Automatic:" and
 create no human approval. A guidebook PDF is reliable by default; a website needs turning on.
+These decisions do not deliver Raw Facts; only a valid, sealed climb may leave Rockingest.
 """
 import time
 
 from .db import audit
 from .place_positions import BATCH, deliver, version_tokens
 from .publication_readiness import held_subjects_cte
+from .climb_readiness import REQUIRED_FIELDS
 
 REASON = 'clean fact from a reliable source'
 # A source whose facts, decisions, deliveries and units are unchanged since its last check has
@@ -21,6 +24,10 @@ RECHECK_SECONDS = 1800
 _checked = {}
 # What everything else hangs from. A flag on another field of a place never holds these back.
 STRUCTURE_FIELDS = ('name', 'source_name', 'source_label', 'subject_relation', 'map_position', 'spatial_observation')
+# Media and whereabouts are prerequisites, not optional details of a doubtful
+# grade/date. A current native projection proves their own dependency closure.
+# Discipline must also reach the shared record independently of such doubts.
+NATIVE_CLIMB_FIELDS = REQUIRED_FIELDS | {'topo_feature', 'climbing_discipline'}
 
 
 def doubt(fact=''):
@@ -34,6 +41,11 @@ def doubt(fact=''):
 
 def clean_facts(db, version_id, limit=BATCH):
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
+    native_verified = '''EXISTS(SELECT 1 FROM interpretation_publications p
+        JOIN current_native_roots n ON n.id=p.interpretation_id
+        JOIN interpretation_checks c ON c.interpretation_id=p.interpretation_id
+            AND c.target=p.target AND c.dependency_sha256=p.dependency_sha256 AND c.status='accepted'
+        WHERE p.fact_id=f.id)'''
     return db.execute(f'''WITH RECURSIVE {held_subjects_cte('%(version)s')},
         current_native_roots AS MATERIALIZED (
             SELECT i.id FROM interpretation_units i WHERE i.version_id=%(version)s
@@ -51,21 +63,19 @@ def clean_facts(db, version_id, limit=BATCH):
             -- Legacy facts retain the whole-branch hold; stale projections and
             -- reopened checks cannot use the native exception.
             AND (NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key)
-                OR EXISTS(SELECT 1 FROM interpretation_publications p
-                    JOIN current_native_roots n ON n.id=p.interpretation_id
-                    JOIN interpretation_checks c ON c.interpretation_id=p.interpretation_id
-                        AND c.target=p.target AND c.dependency_sha256=p.dependency_sha256 AND c.status='accepted'
-                    WHERE p.fact_id=f.id))
+                OR {native_verified})
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
             AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)
             -- A later approved revision of the same statement means this one has been overtaken.
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions later JOIN decisions d ON d.fact_id=later.fact_id AND d.fact_sha256=later.sha256
                 AND d.decision='approved' WHERE later.observation_id=r.observation_id
                 AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)
-            AND (f.field=ANY(%(structure)s) OR f.subject_key NOT IN (SELECT subject_key FROM flagged))
+            AND (f.field=ANY(%(structure)s) OR f.subject_key NOT IN (SELECT subject_key FROM flagged)
+                OR (f.field=ANY(%(climb_fields)s) AND {native_verified}))
         ORDER BY f.id LIMIT %(limit)s''', {'version': version_id,
                                             'publication_recipe': PUBLICATION_RECIPE, 'readiness_policy': READINESS_POLICY,
-                                            'structure': list(STRUCTURE_FIELDS), 'limit': limit}).fetchall()
+                                            'structure': list(STRUCTURE_FIELDS),
+                                            'climb_fields': sorted(NATIVE_CLIMB_FIELDS), 'limit': limit}).fetchall()
 
 
 def maintain(db):

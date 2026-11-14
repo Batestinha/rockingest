@@ -144,6 +144,12 @@ An optional one-field comparison (such as grade or opening date) cannot reopen
 the identity and ancestry it copies as read-only context. Its field may be
 enriched after import. Required evidence and any original-source identity
 rechecks it requests still have to pass before that climb can be delivered.
+Automatic publication likewise evaluates independently verified climb requirements
+separately from unrelated optional doubts. A doubtful grade or date cannot hold
+a current, verified whereabouts claim, topo, map or discipline. This exception
+requires a current native projection and its accepted dependency-bound check;
+an uncertain requirement, a stale check or a legacy projection stays held.
+It does not resolve the doubtful value or approve a competing grade.
 
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access
