@@ -81,6 +81,63 @@ class ReviewPreflightPersistenceTests(unittest.TestCase):
             self.assertEqual(engine.refresh_pending_handoffs(db,original['version_id'],unit_id=original['id']),{})
             self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(original['id'],)).fetchone(),original)
 
+    def test_direct_sector_route_is_repaired_before_review_and_needs_fresh_acceptance(self):
+        root,initial,packet,graph=self.fixture()
+        graph['entities'][0]['kind']='sector';graph['entities'][1]['kind']='route'
+        self.assertTrue(any(i['code']=='invalid_containment' for i in self.execute(initial,graph)['validation']))
+        _,repair=self.admit(root);self.assertEqual(repair['kind'],'repair_interpretation')
+        delta=self.delta(repair)
+        delta['upsertEntities']=[{**graph['entities'][0],'kind':'cliff'}]
+        self.assertEqual(self.execute(str(repair['id']),delta)['validation'],[])
+        _,review=self.admit(root);self.assertEqual(review['kind'],'review_interpretation')
+        with connect() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND ready",(review['version_id'],)).fetchone())
+        self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
+            self.assertEqual(row['state'],'complete')
+            entities=engine.graph_for(db,row)['entities']
+            self.assertEqual(next(e['kind'] for e in entities if e['id']=='c'),'cliff')
+            self.assertEqual(next(e['parentId'] for e in entities if e['id']=='3'),'c')
+
+    def test_semantic_acceptance_cannot_approve_a_route_directly_under_a_sector(self):
+        root,initial,_,graph=self.fixture()
+        graph['entities'][0]['kind']='sector';graph['entities'][1]['kind']='route'
+        self.execute(initial,graph)
+        review=self.next_work(root);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND subject_kind='route' AND ready",(review['version_id'],)).fetchone())
+            self.assertTrue(db.execute("SELECT 1 FROM interpretation_findings WHERE interpretation_id=%s AND code='invalid_containment' AND state='open'",(root,)).fetchone())
+        self.assertEqual(self.next_work(root)['kind'],'repair_interpretation')
+
+    def test_retained_direct_sector_route_is_reopened_by_contract_adoption(self):
+        root,initial,_,graph=self.fixture()
+        graph['entities'][0]['kind']='sector';graph['entities'][1]['kind']='route'
+        validate=k.validate
+        with patch.object(k,'REFERENCE_POLICY','entity-reference-spatial-and-compound-grade-scope-v4'), \
+                patch.object(k,'validate',side_effect=lambda g,p:[i for i in validate(g,p) if i['code']!='invalid_containment']):
+            self.assertEqual(self.execute(initial,graph)['validation'],[])
+            review=self.next_work(root);self.execute(str(review['id']),self.accepted(review))
+            with connect() as db:
+                engine.refresh_contract(db,review['version_id'])
+                row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
+                self.assertEqual(row['state'],'complete')
+                revisions=db.execute('SELECT * FROM interpretation_revisions ORDER BY id').fetchall()
+                checks=db.execute('SELECT * FROM interpretation_checks ORDER BY target').fetchall()
+        with connect() as db:
+            engine.refresh_contract(db,review['version_id'])
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(root,)).fetchone()
+            self.assertEqual(current['state'],'repairing')
+            self.assertEqual(current['revision_id'],row['revision_id'])
+            self.assertEqual(engine.graph_for(db,current),graph)
+            self.assertEqual(revisions,db.execute('SELECT * FROM interpretation_revisions ORDER BY id').fetchall())
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks ORDER BY target').fetchall())
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND subject_kind='route' AND field='name' AND ready",(review['version_id'],)).fetchone())
+            pending=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(root,)).fetchall()
+            self.assertEqual(len(pending),1);self.assertEqual(pending[0]['kind'],'repair_interpretation')
+            engine.refresh_contract(db,review['version_id'])
+            self.assertEqual(pending,db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(root,)).fetchall())
+
     def test_repeated_invalid_native_patches_use_expanded_context_then_native_diagnosis(self):
         root,_=self.invalid();_,work=self.admit(root)
         with connect() as db:self.assertEqual(db.execute('SELECT stagnant_rounds FROM interpretation_units WHERE id=%s',(root,)).fetchone()['stagnant_rounds'],0)

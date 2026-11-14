@@ -11,9 +11,9 @@ from test_interpretation_v2 import sample, InterpretationPersistenceTests as Hel
 def table_sample(grade='A0/7a, 6a,V+,III, IV', kind='Multipitch'):
     packet, graph = sample()
     packet['anchors'][0]['text'] = (
-        '#: 3 | Sub Sector: Example sector | Route Name: Example | Grade: '
+        '#: 3 | Sub Sector: Example sector | Wall: Example cliff | Route Name: Example | Grade: '
         + grade + ' | Type: ' + kind)
-    graph['entities'][0].update(kind='sector', name='Example sector', label='')
+    graph['entities'][0].update(kind='cliff', name='Example cliff', label='')
     graph['entities'][1].update(kind='route', name='Example')
     graph['claims'][0].update(sourceField='Grade', value=grade)
     return packet, graph
@@ -66,6 +66,7 @@ class GradeScopeTests(unittest.TestCase):
         self.assertFalse(self.defects(packet, graph))
         packet, graph = table_sample()
         graph['entities'][1]['kind'] = 'problem'
+        graph['entities'][0]['kind'] = 'boulder'
         self.assertFalse(self.defects(packet, graph))
 
     def test_context_row_does_not_change_an_unrelated_claims_scope(self):
@@ -110,6 +111,7 @@ class CompoundGradeScopeTests(unittest.TestCase):
         for kind in ('problem', 'pitch'):
             packet, graph = table_sample('6a; 6b', 'Single')
             graph['entities'][1]['kind'] = kind
+            graph['entities'][0]['kind'] = 'boulder' if kind=='problem' else 'route'
             self.assertTrue(self.defects(packet, graph), kind)
 
     def test_attributed_literal_and_explicit_alternatives_are_preserved(self):
