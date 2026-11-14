@@ -51,7 +51,7 @@ def settled_subjects(db, version_id, subjects=None):
         EXISTS(SELECT 1 FROM decisions d JOIN decision_requests q ON q.id=d.request_id
           WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved' AND q.state='committed'
           AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')) approved
-        FROM facts f WHERE f.version_id=%s AND NOT f.superseded AND f.subject_key=ANY(%s)
+        FROM facts f WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s)
         AND f.field=ANY(%s) LIMIT 100001''', (version_id,list(keys),list(REQUIRED_FIELDS))).fetchall()
     if len(facts)>100000:
         raise ValueError('climb_readiness_bound')
@@ -60,12 +60,16 @@ def settled_subjects(db, version_id, subjects=None):
             held.add(keys[fact['subject_key']])
     units=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND (
         EXISTS(SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
-          WHERE p.interpretation_id=i.id AND NOT f.superseded AND f.subject_key=ANY(%s))
-        OR EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id AND r.subject_key=ANY(%s))
-        OR i.page_ids ?| %s::text[]) LIMIT 10001''',
+          WHERE p.interpretation_id=i.id AND NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s))
+        OR (i.state<>'excluded' AND (
+          EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id AND r.subject_key=ANY(%s))
+          OR i.page_ids ?| %s::text[]))) LIMIT 10001''',
         (version_id,list(keys),list(keys),list({str(f['page_id']) for f in facts}))).fetchall()
     if len(units)>10000:
         raise ValueError('climb_readiness_bound')
+    # Retired page inventories and comparisons remain provenance, not current
+    # obligations. A retained live publication still requires its native checks
+    # even when its former interpretation root has been excluded.
     from .interpretation import graph_for,check_status
     from .interpretation_publish import projected_identities, verification_closure
     for unit in units:
@@ -91,7 +95,7 @@ def settled_subjects(db, version_id, subjects=None):
     # interpretation jobs are checked above per target, not by whole-job state.
     pending=db.execute('''SELECT DISTINCT f.subject_key FROM units u JOIN facts f
         ON f.page_id::text=u.input->>'pageId' WHERE u.version_id=%s AND f.version_id=%s
-        AND f.subject_key=ANY(%s) AND NOT f.superseded AND u.receipt IS NULL
+        AND f.subject_key=ANY(%s) AND NOT f.superseded AND NOT f.removed AND u.receipt IS NULL
         AND u.kind=ANY(%s)''',(version_id,version_id,list(keys),
         ['capture','render','render_web','extract','image_regions','map_calibration'])).fetchall()
     held.update(keys[r['subject_key']] for r in pending)
