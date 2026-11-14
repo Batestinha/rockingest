@@ -120,6 +120,12 @@ it may be unnamed. Every imported climb has that physical owner. A missing rock
 identity must be resolved against the source, not replaced by direct sector
 parentage. A pitch also retains its owning-route association and sequence.
 Existing boulder, cliff, route and pitch identities and history survive migration.
+Rockingest's source-interpretation validator enforces these direct parent kinds
+before accepting a native review. Legacy parent compatibility in the shared
+registry is not permission to interpret a new route directly under a sector or
+a problem directly under an area. An invalid candidate enters native correction
+and then independent verification; missing context remains explicit Raw Facts
+until Rockingest has resolved the physical owner needed for delivery.
 
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access

@@ -30,6 +30,20 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_climbs_cannot_bypass_their_physical_rock_in_source_interpretations(self):
+        parents={'problem':'boulder','route':'cliff','pitch':'route',
+                 'boulder':'sector','cliff':'sector'}
+        for kind,required in parents.items():
+            for parent_kind in ('region','area','sector','boulder','cliff','route','pitch','problem'):
+                with self.subTest(kind=kind,parent_kind=parent_kind):
+                    packet,graph=sample()
+                    graph['entities'][0]['kind']=parent_kind
+                    graph['entities'][1]['kind']=kind
+                    invalid=any(i['code']=='invalid_containment' for i in k.validate(graph,packet))
+                    self.assertEqual(invalid,parent_kind!=required)
+            packet,graph=sample();graph['entities'][1].update(kind=kind,parentId=None)
+            self.assertFalse(any(i['code']=='invalid_containment' for i in k.validate(graph,packet)))
+
     def test_containers_use_the_owner_levels_before_publication(self):
         packet,graph=sample()
         for kind,parent_kind in [('sector','sector'),('sector','region'),('area','area'),('region','region')]:
@@ -427,6 +441,7 @@ class KnowledgeTests(unittest.TestCase):
         # Cabo's anchor-safety article describes its area even when the area's
         # formal identification is supplied by another paragraph or page.
         graph['entities'][0]['kind']='area';graph['entities'][0]['definitionEvidence']=[]
+        graph['entities'][1]['parentId']=None
         graph['claims'][0].update(subjectId='c',field='hazard',value='The source warns about anchor failures.')
         self.assertEqual(k.validate(graph,packet),[])
         graph['claims'][0]['evidence']=[]
@@ -1274,8 +1289,8 @@ class InterpretationPersistenceTests(unittest.TestCase):
     def test_unnamed_pitches_keep_distinct_stable_keys_and_require_checked_geometry(self):
         from rockingest_engine.interpretation_publish import publish
         identifier,work,packet,graph=self.fixture(with_topo=True,definition_policy=True)
-        # A route sits under a sector or cliff (owner hierarchy), never under a boulder.
-        graph['entities'][0]['kind']='sector';graph['entities'][1]['kind']='route'
+        # A route belongs to a cliff; each pitch retains its owning route.
+        graph['entities'][0]['kind']='cliff';graph['entities'][1]['kind']='route'
         for ref,feature in zip(('lower','upper'),graph['features']):
             graph['entities'].append({'id':ref,'kind':'pitch','name':'','label':'',
                 'parentId':'3','existingKey':None,'evidence':['i1'],'definitionEvidence':['i1']})

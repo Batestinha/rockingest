@@ -22,7 +22,7 @@ DEPENDENCY_POLICY = 'direct-feature-support-v2'
 DEPENDENCY_POLICIES = ('direct-feature-support-v1', DEPENDENCY_POLICY)
 DEFINITION_POLICY = 'subject-definition-evidence-v2'
 DEFINITION_POLICIES = ('subject-definition-evidence-v1', DEFINITION_POLICY)
-REFERENCE_POLICY = 'entity-reference-spatial-and-compound-grade-scope-v4'
+REFERENCE_POLICY = 'entity-reference-spatial-grade-and-physical-ownership-v5'
 COVERAGE_SET_POLICY = 'coverage-record-set-v1'
 STRINGS = {'type': 'array', 'items': STRING}
 POINT = obj({'x': {'type': 'number'}, 'y': {'type': 'number'}})
@@ -306,12 +306,17 @@ def validate(graph, bundle):
                 issues.append(finding(key,'parentId','containment_cycle','Physical containment must be acyclic.',entity['evidence'])); break
             visited.add(current); current = index['entities'][current]['parentId']
         parent = index['entities'].get(entity['parentId'])
+        # The owner's compatibility registry still reads historical direct
+        # sector/area parents. A newly interpreted source must use the physical
+        # rock relationship required by climb delivery. Unknown context may
+        # remain absent; a known container cannot stand in for the missing rock.
+        physical_parent={'problem':'boulder','route':'cliff','pitch':'route',
+                         'boulder':'sector','cliff':'sector'}.get(entity['kind'])
         if parent and (not valid_container_parent(entity['kind'],parent['kind'])
                        or (entity['kind'] in ('area','sector','boulder','place') and parent['kind'] in ('problem','route','pitch'))
-                       or entity['kind']=='boulder' and parent['kind']=='boulder'
-                       or entity['kind']=='pitch' and parent['kind']!='route'):
-            issues.append(finding(key,'parentId','invalid_containment','Regions are top-level; areas belong only to regions; sectors belong only to areas. A cliff belongs to its sector, '
-                'a route to its cliff and a pitch to its route; a wall holding routes is a cliff, not an area, place or boulder. '
+                       or physical_parent is not None and parent['kind']!=physical_parent):
+            issues.append(finding(key,'parentId','invalid_containment','Regions are top-level; areas belong only to regions; sectors belong only to areas. Boulders and cliffs belong to sectors; '
+                'a problem belongs to its boulder, a route to its cliff and a pitch to its route. A wall holding routes is a cliff, not an area, place or boulder. '
                 'Preserve missing source context without inventing a parent.',entity['evidence']))
         if entity['existingKey'] is not None and entity['existingKey'] not in existing:
             issues.append(finding(key,'existingKey','unknown_existing_identity','Reuse only supplied existing source identities.',entity['evidence']))
