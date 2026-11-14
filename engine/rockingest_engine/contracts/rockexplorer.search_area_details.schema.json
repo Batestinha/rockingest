@@ -1,0 +1,100 @@
+{
+  "type": "object",
+  "properties": {
+    "target": {
+      "type": "string",
+      "enum": [
+        "BOULDER",
+        "CLIFF"
+      ]
+    },
+    "consumption": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "SUCCEEDED"
+            },
+            "placeId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "placeKind": {
+              "type": "string",
+              "enum": [
+                "BOULDER",
+                "CLIFF"
+              ]
+            },
+            "placeIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "minItems": 1,
+              "maxItems": 101
+            },
+            "placeRevision": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "mutationId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "consumedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "outcome",
+            "placeId",
+            "placeKind",
+            "placeRevision",
+            "mutationId",
+            "consumedAt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "BUSTED"
+            },
+            "mutationId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "consumedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "outcome",
+            "mutationId",
+            "consumedAt"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "target"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/search_area_details.schema.json"
+}

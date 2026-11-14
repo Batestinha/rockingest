@@ -28,12 +28,8 @@
     "BOULDER": [
       "SECTOR"
     ],
-    "LOW_CLIFF": [
-      "SECTOR"
-    ],
     "PROBLEM": [
       "BOULDER",
-      "LOW_CLIFF",
       "SECTOR",
       "AREA"
     ],
@@ -45,7 +41,13 @@
       "SECTOR"
     ],
     "PITCH": [
-      "ROUTE"
+      "ROUTE",
+      "CLIFF",
+      "SECTOR"
+    ],
+    "CLIMBING_FACILITY": [
+      "REGION",
+      "AREA"
     ],
     "PARKING": [
       "REGION",

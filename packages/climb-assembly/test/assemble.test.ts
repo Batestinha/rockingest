@@ -127,4 +127,34 @@ describe('producer-owned climb assembly',()=>{
     const f=fixture(),id=randomUUID();f.input.snapshot.aliases=[['climbing_ingest:'+f.input.sourceId+':'+f.ids.climb,id],['climbing_ingest:'+f.input.sourceId+':'+f.ids.neighbour,id]];
     const c=assemble(f.input);expect(c).toHaveLength(1);expect(c[0]!.id).toBe(id);expect(c[0]!.records[0]!.fields.sources).toHaveLength(2);
   });
+  it('contracts parent edges internal to a permanent merge without losing the external ancestry',()=>{
+    const f=fixture(),duplicate=randomUUID(),sectorId=randomUUID();
+    const name=f.row('sector','name','The same sector');name.fact.sourceSubjectId=duplicate;
+    const parent=f.row('sector','subject_relation',{relation:'parent',targetSourceSubjectId:f.ids.area});parent.fact.sourceSubjectId=duplicate;
+    f.input.rows.push(name,parent,f.row('sector','subject_relation',{relation:'parent',targetSourceSubjectId:duplicate}));
+    f.input.snapshot.aliases=[f.ids.sector,duplicate].map(id=>['climbing_ingest:'+f.input.sourceId+':'+id,sectorId]);
+    f.input.settledSubjectIds.push(duplicate);
+    const original=structuredClone(f.input);
+    for(const c of assemble(f.input)){
+      expect(c.errors).toEqual([]);
+      expect(c.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(sectorId);
+      expect(c.records.map(r=>r.fields.kind).sort()).toEqual(['AREA','BOULDER','PROBLEM','REGION','SECTOR']);
+      expect(c.dependencies).toContain(duplicate);
+      expect(()=>validateGraph({payload:envelope(c,f.input,f.version,f.sha),snapshot:f.input.snapshot as never})).not.toThrow();
+    }
+    expect(f.input).toEqual(original);
+    // A real self-parent assertion is not evidence of two identities merging.
+    f.input.rows.push(f.row('sector','subject_relation',{relation:'parent',targetSourceSubjectId:f.ids.sector}));
+    expect(assemble(f.input).every(c=>c.errors.some(e=>e.startsWith('source_parent_conflict:')))).toBe(true);
+  });
+  it('keeps conflicting external parents unresolved after contracting an internal alias edge',()=>{
+    const f=fixture(),duplicate=randomUUID(),sectorId=randomUUID(),otherArea=randomUUID();
+    const name=f.row('sector','name','Same sector');name.fact.sourceSubjectId=duplicate;
+    const area=f.row('area','name','Different area');area.fact.sourceSubjectId=otherArea;
+    const parent=f.row('sector','subject_relation',{relation:'parent',targetSourceSubjectId:otherArea});parent.fact.sourceSubjectId=duplicate;
+    f.input.rows.push(name,area,parent,f.row('sector','subject_relation',{relation:'parent',targetSourceSubjectId:duplicate}));
+    f.input.snapshot.aliases=[f.ids.sector,duplicate].map(id=>['climbing_ingest:'+f.input.sourceId+':'+id,sectorId]);
+    f.input.settledSubjectIds.push(duplicate,otherArea);
+    expect(assemble(f.input).every(c=>c.errors.some(e=>e.startsWith('source_parent_conflict:')))).toBe(true);
+  });
 });

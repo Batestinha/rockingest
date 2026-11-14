@@ -1,0 +1,12 @@
+{
+  "type": "string",
+  "enum": [
+    "POTENTIAL_UNVISITED",
+    "SCOUTED",
+    "DEVELOPMENT_STARTED",
+    "DEVELOPMENT_ADVANCED",
+    "ARCHIVED"
+  ],
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/climbing_place_stage.schema.json"
+}

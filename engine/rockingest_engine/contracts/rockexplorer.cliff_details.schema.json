@@ -32,6 +32,18 @@
     "notes": {
       "type": "string",
       "maxLength": 10000
+    },
+    "routeKinds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "sport",
+          "trad",
+          "multipitch"
+        ]
+      },
+      "maxItems": 3
     }
   },
   "required": [

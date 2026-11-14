@@ -116,6 +116,30 @@
         "additionalProperties": false
       },
       "maxItems": 100
+    },
+    "quickdrawCount": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ropeLengthMetres": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 200
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

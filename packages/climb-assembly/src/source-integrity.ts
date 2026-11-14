@@ -41,10 +41,12 @@ export function sectorHeadings(subjects:readonly SourceSubjectFacts[]):Map<strin
   return over;
 }
 
-export function resolveSourceParents(subjects:readonly SourceSubjectFacts[]):SourceSubjectFacts[]{
+export function resolveSourceParents(subjects:readonly SourceSubjectFacts[],mergedParents:ReadonlySet<SourceSubjectFact>=new Set()):SourceSubjectFacts[]{
   const edges=new Map<string,Set<string>>(),key=(source:string,subject:string)=>source+':'+subject;
   for(const subject of subjects){
-    const active=subject.facts.filter(f=>f.operation==='upsert');
+    // Contracting permanent identities removes only edges between those
+    // identities. Their other facts still establish the surviving subject.
+    const active=subject.facts.filter(f=>f.operation==='upsert'&&!mergedParents.has(f));
     const explicit=active.filter(f=>f.field==='subject_relation'&&(f.value as {relation?:string})?.relation==='parent')
       .map(f=>(f.value as {targetSourceSubjectId:string}).targetSourceSubjectId);
     const embedded=active.filter(f=>f.field==='spatial_observation').map(f=>(f.value as {subject?:{parentSourceSubjectId?:string}})?.subject?.parentSourceSubjectId);

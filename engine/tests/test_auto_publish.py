@@ -84,6 +84,42 @@ class WhatReachesTheCatalogue(unittest.TestCase):
                                  ('checked-climb', 'route', 'description', 'A wall.', False))
         self.assertEqual(released, {('checked-climb', 'name')})
 
+    def test_current_verified_fact_can_progress_while_its_reading_repairs_other_targets(self):
+        from rockingest_engine import interpretation_publish as publication
+        from rockingest_engine.db import audit
+        source, base = self.ready_fact()
+        with connect() as db:
+            subject, root, revision = uid(), uid(), uid()
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)', (subject,source['id']))
+            fact_revisions.materialize(db,base,subject_id=subject,observation=str(
+                fact_revisions.observation_id(db,source['id'],subject,str(base['id']))))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','active') ON CONFLICT DO NOTHING", (base['version_id'],))
+            db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+                VALUES(%s,%s,'fixture:shared-reading',%s,'[]',1,'repairing')""", (root,base['version_id'],'a'*64))
+            db.execute("""INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,%s,'[]')""", (revision,root,base['unit_id'],'b'*64))
+            db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s', (revision,root))
+            db.execute("""INSERT INTO interpretation_publications(interpretation_id,target,dependency_sha256,fact_id,revision_id)
+                VALUES(%s,'claim:verified','c'::text,%s,%s)""", (root,base['id'],revision))
+            db.execute("""INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence)
+                VALUES(%s,'claim:verified','c'::text,%s,%s,'accepted','[]')""", (root,revision,base['unit_id']))
+            eligible=lambda: {str(r['id']) for r in auto_publish.clean_facts(db,base['version_id'])}
+            # An accepted historical check alone cannot bypass a branch hold.
+            self.assertNotIn(str(base['id']),eligible())
+            audit(db,None,'interpretation.projection_updated',root,{'recipe':publication.PUBLICATION_RECIPE,
+                'revisionId':str(revision),'readinessPolicy':publication.READINESS_POLICY,'evidenceSha256':'a'*64})
+            self.assertIn(str(base['id']),eligible())
+            # Freshness and independent acceptance are both still required.
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s', ('d'*64,root))
+            self.assertNotIn(str(base['id']),eligible())
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s', ('a'*64,root))
+            db.execute("UPDATE interpretation_checks SET status='pending' WHERE interpretation_id=%s", (root,))
+            self.assertNotIn(str(base['id']),eligible())
+            db.execute("UPDATE interpretation_checks SET status='accepted' WHERE interpretation_id=%s", (root,))
+            db.execute('UPDATE facts SET ready=false WHERE id=%s', (base['id'],))
+            self.assertNotIn(str(base['id']),eligible())
+            db.rollback()
+
 
 class ReplacedPositions(unittest.TestCase):
     setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))

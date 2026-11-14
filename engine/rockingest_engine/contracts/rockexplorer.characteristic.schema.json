@@ -315,6 +315,103 @@
         "evidence"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "const": "QUALITY"
+        },
+        "valueSchemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "value": {
+          "type": "object",
+          "properties": {
+            "stars": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "outOf": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            }
+          },
+          "required": [
+            "stars"
+          ],
+          "additionalProperties": false
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "key",
+        "valueSchemaVersion",
+        "value",
+        "schemaVersion",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "const": "ROCK_TYPE"
+        },
+        "valueSchemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "value": {
+          "type": "object",
+          "properties": {
+            "printed": {
+              "type": "string",
+              "maxLength": 240
+            },
+            "rockTypeIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "maxItems": 8
+            }
+          },
+          "additionalProperties": false
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "key",
+        "valueSchemaVersion",
+        "value",
+        "schemaVersion",
+        "evidence"
+      ],
+      "additionalProperties": false
     }
   ],
   "$schema": "http://json-schema.org/draft-07/schema#",
