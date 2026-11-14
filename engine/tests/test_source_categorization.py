@@ -229,7 +229,7 @@ class IntakeCategorySchedulingTests(unittest.TestCase):
     def test_backfill_is_bounded_durable_and_idempotent(self):
         with connect() as db:
             sources = [self.legacy_source(db) for _ in range(2)]
-            identifiers = [s['id'] for s, _ in sources]
+            identifiers = [str(s['id']) for s, _ in sources]
             first = automatic.backfill(db, limit=1, source_ids=identifiers)
             second = automatic.backfill(db, limit=1, source_ids=identifiers)
             self.assertEqual(len(first), 1)
