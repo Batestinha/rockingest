@@ -3,30 +3,31 @@
 ## RockSuite and climb delivery
 
 RockSuite is the official collective name for Rockingest, Rockexplorer, RockDev
-and RockDB. There is no RockSuite repository. The shared climbing model is the
-suite's language. Follow the accepted direction in
-`docs/rocksuite-climb-delivery.md`: Rockingest owns raw-fact interpretation and
-climb assembly; one climb is the import unit. Named genuinely incomplete climbs
+and RockDB. There is no RockSuite repository. Use the official distinction:
+**Raw Facts** are Rockingest's internal source observations; the **RockSuite
+Language** is the shared model; **RockSuite Records** express information in that
+model; one **RockSuite Climb** with its context is the import unit. Follow
+`docs/rocksuite-climb-delivery.md`: Rockingest owns Raw Fact interpretation,
+assembly and producer enforcement. It must never deliver Raw Facts or rely on
+Rockexplorer to complete or correct a climb. Named genuinely incomplete climbs
 are allowed with explicit omissions. Pending or failed ingestion is not genuine
 absence. The document distinguishes this required migration from deployed legacy
 fact delivery; do not report the ownership transfer as implemented before cutover.
 
 ## Boundaries
 
-- Rockingest owns immutable capture, extraction, candidates, fact reviews,
-  parser improvement, exact approved-fact delivery, sealed proposals and receipts.
-- Rockexplorer owns canonical climbing records and the semantic definitions
-  used by this producer. Generate structured claims against its pinned schemas;
-  retain source evidence and uncertainty rather than overwriting human corrections.
-  Existing RockDB delivery endpoints remain compatible during the checked core
-  migration. Never add canonical tables, direct
-  Catalog SQL, dual writes, or publication fallback. Preserve strict V1
-  `POST /v1/catalog/proposals`. The separately versioned approved-fact intake
-  at `POST /v1/catalog/approved-deliveries` remains compatible with sealed V1
-  deliveries. V2 approved facts use `POST /v2/catalog/approved-deliveries`.
-  Rockingest is the single source-review and approval surface. RockDB validates,
-  stores and exposes approved source-scoped facts without another source-curation
-  gate; canonical identity matching must not block their availability.
+- Rockingest owns immutable capture, extraction, candidates, Raw Fact review,
+  parser improvement, RockSuite Climb assembly and validation, sealed deliveries
+  and receipts. Queue only valid RockSuite Climbs with connected context; no
+  parent-only or Raw Fact delivery is permitted under the replacement contract.
+- Rockexplorer owns authoritative RockSuite Records and shared model validation.
+  Rockingest enforces the pinned shared rules before delivery, retaining source
+  evidence and uncertainty and preserving human corrections. Never add a second
+  authoritative catalogue, direct Catalog SQL, dual writes or publication fallback.
+  Rockingest remains the single source-review and approval surface.
+- V1 proposals and V1/V2 approved-fact payloads and receipts describe the legacy
+  implementation. Preserve their immutable history during the versioned migration;
+  do not retain a live Raw Fact delivery fallback after the new contract cuts over.
 - Platform alone owns IAM/session/grants. Keep the thin, strict session and
   submission-authorization projections; never copy IAM or accept user identity
   from mutable names/request bodies.
