@@ -4,7 +4,9 @@ import inspect
 import io
 import json
 import os
+import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +18,7 @@ from psycopg.types.json import Jsonb
 from rockingest_engine import climb_assembly as assembly, climb_assessment as assessment, climb_assets as assets
 from rockingest_engine import climb_readiness as readiness, fact_revisions, blobs
 from rockingest_engine import climb_reporting
+from rockingest_engine import climb_topos
 from rockingest_engine import knowledge
 from rockingest_engine.db import connect, uid, digest, add_unit
 import test_engine as fixtures
@@ -75,6 +78,40 @@ class ClimbDeliveryTests(unittest.TestCase):
             audit=db.execute("SELECT actor_id,details FROM audit WHERE action='rocksuite.rebuild.hold' AND details->>'requestId'=%s",(request_id,)).fetchone()
             self.assertIsNone(audit['actor_id']);self.assertEqual(audit['details']['actorKind'],'operator')
             self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],before)
+
+    def test_cleanup_lock_survives_slow_work_without_an_idle_transaction(self):
+        f=self.fixture();asset=uid();key='cleanup-lock-regression'
+        data={'assetId':asset,'originalSha256':f['sha'],'imageBlob':f['sha'],
+              'subjectIds':[f['subject']],'sourcePages':[1],'lines':[]}
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET auto_publish=true WHERE id=%s',(f['source'],))
+            identifier=add_unit(db,f['version'],'climb_topo_cleanup',key,data)
+        calls=0
+        @contextmanager
+        def short_idle_lock():
+            nonlocal calls
+            first=calls==0;calls+=1
+            with connect() as db:
+                if first:
+                    db.execute("SET idle_in_transaction_session_timeout='100ms'");db.commit()
+                try:yield db
+                finally:
+                    if first and not db.closed and not db.broken:
+                        db.rollback();db.autocommit=True
+                        db.execute("SET idle_in_transaction_session_timeout='60s'")
+        def slow_cleanup(*args):
+            time.sleep(.3)
+            with connect() as observer:
+                held=observer.execute("SELECT pg_try_advisory_lock(hashtextextended('climb-topo-cleanup',0)) held").fetchone()['held']
+                self.assertFalse(held,'Slow cleanup lost its lock to the idle-transaction timeout')
+            return {'imageBlob':f['sha'],'imageSha256':f['sha'],'width':10,'height':10,
+                    'lines':[],'attempted':False,'maskOutcome':'NO_DRAWN_LINES'}
+        with patch.object(climb_topos,'connect',short_idle_lock),patch.object(climb_topos,'clean',slow_cleanup):
+            climb_topos.work('unused-test-model',time.monotonic()+5)
+        with connect() as db:
+            self.assertIsNotNone(db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt'])
+            self.assertIsNotNone(db.execute("SELECT id FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",(f['version'],key)).fetchone())
 
     def add_fact(self,f,field,value):
         citation={'sourceDocumentId':f['version'],'pageId':f['page'],'pageNumber':1,'sourceText':'Synthetic named climb',

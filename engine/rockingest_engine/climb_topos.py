@@ -126,6 +126,10 @@ def work(model, deadline):
     """Native timer lane; no provider call or long transaction while inpainting."""
     from .topo_repair import RepairYielded
     with connect() as lock:
+        # This session lock spans slow image processing, not a transaction.
+        # An idle transaction would be killed after 60 seconds, silently
+        # releasing exclusivity while the cleanup worker is still running.
+        lock.autocommit = True
         if not lock.execute("SELECT pg_try_advisory_lock(hashtextextended('climb-topo-cleanup',0)) held").fetchone()['held']: return
         try:
             while time.monotonic() < deadline:
