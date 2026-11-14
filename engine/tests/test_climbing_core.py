@@ -87,7 +87,11 @@ class RopedClaims(unittest.TestCase):
     def test_routes_and_pitches_keep_distinct_hierarchy_and_characteristics(self):
         self.assertTrue(climbing_core.valid_container_parent('route', 'cliff'))
         self.assertTrue(climbing_core.valid_container_parent('pitch', 'route'))
-        self.assertFalse(climbing_core.valid_container_parent('pitch', 'sector'))
+        # Raw Facts retain a source's incomplete pitch context; the climb
+        # delivery separately requires its physical cliff before importing.
+        self.assertTrue(climbing_core.valid_container_parent('pitch', 'sector'))
+        self.assertTrue(climbing_core.valid_container_parent('pitch', 'cliff'))
+        self.assertFalse(climbing_core.valid_container_parent('pitch', 'boulder'))
         self.assertFalse(climbing_core.valid_container_parent('cliff', 'boulder'))
         value = {'schemaVersion': 1, 'key': 'HIGHBALL', 'valueSchemaVersion': 1, 'value': {'heightMetres': 9}, 'evidence': 'printed'}
         with self.assertRaises(ValueError):
