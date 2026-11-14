@@ -1,5 +1,12 @@
 # Rockingest
 
+Rockingest is part of **Rocksuite**, the collective name for Rockingest,
+Rockexplorer, RockDev and RockDB. Rocksuite has no separate repository.
+The [Rocksuite climbing model and delivery contract](docs/rocksuite-climb-delivery.md)
+defines the agreed change to producer-owned climb assembly and one-climb imports,
+including the distinction between genuine omissions and unfinished processing.
+That delivery migration is not yet implemented.
+
 Rockingest captures uploaded guidebooks and monitored websites, extracts cited
 climbing facts, verifies them and brings them to human review. Processing,
 recovery and verified parser improvement run unattended. Once a human approves
@@ -30,15 +37,16 @@ continues. Missing evidence or unfinished processing never counts as completed
 review. Actual human approval remains required; the application never supplies
 it. Approve and submit seals exact values, evidence and the approving Platform
 UUID. A durable delivery queue retries transport independently of the browser,
-rechecking current Platform authority. RockDB owns canonical curation and
-publication. No later technical action is required from the source reviewer.
+rechecking current Platform authority. Rockexplorer owns the shared climbing
+records; RockDB presents them. No later technical action is required from the
+source reviewer.
 
 This is the required product contract. Current implementation gaps and the
 acceptance criteria are recorded in
 [Capture and document review](docs/CAPTURE_AND_DOCUMENT_REVIEW.md#unattended-processing-contract).
 
-RockDB alone owns canonical Catalog state. Rockingest never creates canonical
-tables or writes Catalog SQL. Versioned approved-source intake is distinct from
+Rockexplorer owns authoritative climbing state. Rockingest never creates a second
+authoritative catalogue or writes another application's SQL. Versioned approved-source intake is distinct from
 the preserved strict V1 proposal boundary. Platform alone owns users, sessions,
 roles, grants and exact approved-delivery authorizations.
 
