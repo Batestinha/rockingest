@@ -329,6 +329,9 @@ def retire_replaced(db,version_id):
     and paid attempts; only retire unstarted work and its obsolete queue root.
     """
     from .interpretation import KINDS
+    # Materialize output UUIDs before probing facts by primary key. A correlated
+    # IN subquery made production scan every live fact for each comparison and
+    # time out the source scheduler; the equivalent UUID array stays indexed.
     rows=db.execute('''WITH successors AS MATERIALIZED (
         SELECT DISTINCT r.subject_key,r.field,saved->>'interpretationId' predecessor
         FROM interpretation_reconciliations r CROSS JOIN LATERAL jsonb_array_elements(r.input_snapshot) saved
@@ -340,7 +343,7 @@ def retire_replaced(db,version_id):
         WHERE r.version_id=%s AND r.protocol=%s AND r.status='resolved' AND i.state<>'excluded'
           AND jsonb_array_length(r.output_fact_ids)>0
           AND NOT EXISTS(SELECT 1 FROM facts f
-            WHERE f.id IN (SELECT value::uuid FROM jsonb_array_elements_text(r.output_fact_ids))
+            WHERE f.id=ANY(ARRAY(SELECT value::uuid FROM jsonb_array_elements_text(r.output_fact_ids)))
             AND NOT f.superseded AND NOT f.removed)
           AND NOT EXISTS(SELECT 1 FROM units u LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
             WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL
