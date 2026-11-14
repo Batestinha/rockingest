@@ -63,6 +63,11 @@ Rockingest must enforce these invariants before sealing or queueing a delivery:
   every included region has an area with that sector and climb beneath it.
 - Only the required, connected context for the climb is emitted. Parent-only
   deliveries, disconnected ancestors and empty source containers are forbidden.
+- An independently ready climb can finish while unrelated source work continues.
+  New source work requests another assembly pass; it must not repeatedly discard
+  all valid branches of a pass already running. Each delivered climb is checked
+  against its own current evidence and required processing before enqueueing and
+  before delivery.
 - References are resolved, available photos and lines are correctly associated,
   and estimates and genuine omissions have an evidence-backed basis.
 - Unfinished or failed capture, extraction, reconciliation, review or media work
