@@ -1,5 +1,16 @@
 # Rockingest repository instructions
 
+## Rocksuite and climb delivery
+
+Rocksuite is the official collective name for Rockingest, Rockexplorer, RockDev
+and RockDB. There is no Rocksuite repository. The shared climbing model is the
+suite's language. Follow the accepted direction in
+`docs/rocksuite-climb-delivery.md`: Rockingest owns raw-fact interpretation and
+climb assembly; one climb is the import unit. Named genuinely incomplete climbs
+are allowed with explicit omissions. Pending or failed ingestion is not genuine
+absence. The document distinguishes this required migration from deployed legacy
+fact delivery; do not report the ownership transfer as implemented before cutover.
+
 ## Boundaries
 
 - Rockingest owns immutable capture, extraction, candidates, fact reviews,
