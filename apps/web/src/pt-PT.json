@@ -1,4 +1,5 @@
 {
+  "Processed pages have finished automated checks at least once. Later rechecks are counted separately. Individual facts may become available earlier.": "As páginas processadas concluíram as verificações automáticas pelo menos uma vez. As novas verificações são contadas separadamente. Alguns factos podem ficar disponíveis antes disso.",
   "Extracted facts are ready for a human decision. Background checks may continue; completed processing and review decisions are retained.": "Os factos extraídos estão prontos para uma decisão humana. As verificações podem continuar em segundo plano; o processamento concluído e as decisões de revisão são preservados.",
   "{0} of {1} pages processed": "{0} de {1} páginas processadas",
   "{0} pages processed · {1} facts reviewed by a person": "{0} páginas processadas · {1} factos revistos por uma pessoa",

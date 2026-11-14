@@ -25,6 +25,15 @@ const data=SourceOverviewV2Schema.parse({schemaVersion:2,observedAt:now,host:{st
   {...base,sourceId:id(4),sourceKind:'file',displayName:'Provider-blocked linked topo.pdf',parentSourceId:id(1),nextCheckAt:null,status:'processing',
     progress:{...progress,facts:{ready:0,awaitingVerification:5,reviewed:0},issues:[{kind:'external',stage:'Source verification',code:'agent_auth_unavailable',message:'Provider authentication is unavailable for this task',count:1,retryAt:null}]}}
 ]});
+if(new URLSearchParams(location.search).has('rechecks')){
+  const row=data.items[0]!;
+  const timing={startedAt:now,elapsedSeconds:30,activeSeconds:20,activeCoverage:'recorded' as const};
+  row.progress.details={stages:[],current:[],fullyProcessedPages:121,verificationAttempts:2,correctionAttempts:0,totalTiming:timing,reviewTiming:timing};
+  row.progress.automatedComplete=true;row.processing=false;row.progress.linkedSources={total:0,complete:0};
+  data.items=[row];data.total=1;
+  localStorage.setItem('rockingest.sources.tab','ready_for_review');
+}
+ingestApi.sourceCategories=async()=>({items:[]});
 ingestApi.sourcesOverview=async()=>structuredClone(data);
 ingestApi.removeSource=async(sourceId,input)=>{
   data.items=data.items.filter(row=>row.sourceId!==sourceId);data.total=data.items.length;

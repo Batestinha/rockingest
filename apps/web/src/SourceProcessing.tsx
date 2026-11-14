@@ -206,7 +206,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       {p.issues.filter(issue=>issue.kind==='wait').map((issue,index)=><Text key={index} type="secondary" className="source-progress-line">
         {t(issue.stage)}: {t(issue.message)}{issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</Text>)}
     </>},{key:'timing',label:t('Historical timing and page-count details'),children:<>
-      <Paragraph>{t('Pages fully processed have completed all automated checks. Individual facts may become available earlier.')}</Paragraph>
+      <Paragraph>{t('Processed pages have finished automated checks at least once. Later rechecks are counted separately. Individual facts may become available earlier.')}</Paragraph>
       <Paragraph>{t('{0} pages processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewedByPerson??p.facts.reviewed)}</Paragraph>
       {interpretation?<>
         <Paragraph>{t('Source sections and original images are interpreted together. Review pages show the resulting evidence; page layout does not create extra interpretation work.')}</Paragraph>
