@@ -12,6 +12,10 @@ class ClimbingCoreClaims(unittest.TestCase):
         validate_claim('low_cliff', 'development_stage', 'DEVELOPMENT_ADVANCED')
         with self.assertRaises(Exception):
             validate_claim('low_cliff', 'development_stage', 'DEVELOPED')
+        for kind in ('boulder', 'cliff', 'problem', 'route', 'sector'):
+            with self.assertRaises(Exception):
+                validate_claim(kind, 'development_stage', 'BUSTED')
+        validate_claim('search_area', 'development_stage', 'BUSTED')
 
     def test_generated_owner_files_match_the_pinned_manifest(self):
         root = Path(__file__).parents[1] / 'rockingest_engine' / 'contracts'

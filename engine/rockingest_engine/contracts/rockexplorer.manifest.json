@@ -15,18 +15,26 @@
     "source_variant_of": "rockexplorer.source_variant_of.schema.json"
   },
   "files": {
-    "rockexplorer.roped_climb.schema.json": "b08736b9f76102c0d895ef6c615938aec1541799bf3cffeeca556567bf087327",
+    "rockexplorer.climbing_place_kind.schema.json": "aff3778ff94191694a39fab725d0ffb37e5ae040f8c708422d6ca671164b51a5",
+    "rockexplorer.climbing_place_stage.schema.json": "586e8edb5bc25cdd314e4d76a19c504d7e5f439c06c962fe93f015f9fb966574",
+    "rockexplorer.opportunity_scope.schema.json": "180e448d076f9f910977fb7ceafdbe973e586549070ab07cad7b00ed876e29cb",
+    "rockexplorer.search_area_details.schema.json": "9f91fd30ec0308e6010af5437cb0e78a9ebc1186b99c50997304b39608f0f412",
+    "rockexplorer.discovery_origin.schema.json": "6fd66a79af54190f37a731d6a056da164bac745fcca226cc5db66fd24a9777bf",
+    "rockexplorer.climb_delivery.schema.json": "567949cc2c9a474438dcf0fbd460d123343ba0741c47de86b878cfc32f2f2c23",
+    "rockexplorer.climb_receipt.schema.json": "2dac94be5f9d2b8b10e3638beb7bbf3d8d16d242c8242a0412eea330f398a1a7",
+    "rockexplorer.climbing_facility.schema.json": "34f10dfb5c05b9a23f9c346e27cd50266ff29c74311c2b6a728b9bc093b7895d",
+    "rockexplorer.roped_climb.schema.json": "165d0339530d5033813ba057f840d97d4d0cfdf1ab6cd3cacf1717779762adf7",
     "rockexplorer.pitch_sequence.schema.json": "124bcb632afb9dafe7a3cd2574b25fea57c757a820f9fbd5b811be4013054ebd",
-    "rockexplorer.cliff_details.schema.json": "12963e51949dd1449fff438c4f989d0ff9d493f56ab34ffcd3476a0002435582",
+    "rockexplorer.cliff_details.schema.json": "a4bd9af563e3d83d9cc10648a32bb5286438ed2549c2c56aef055723b4edaff9",
     "rockexplorer.served_by_parking.schema.json": "22e0c259c614e3703d21b0443f2f09a8a41ac59b7df1a2ab78483dcf85194987",
     "rockexplorer.approach_route.schema.json": "8ad725b01de7a94ab5741d561a59b865e25aa9a88564c7afe378a1ca1b3786c6",
-    "rockexplorer.characteristic.schema.json": "eab52c2abe6a511c021120f031310fae65c73f26b43df3b0ffdfbd5efa5e03be",
+    "rockexplorer.characteristic.schema.json": "9b18f608eeaba31a93e1d81c65834d1e6219f971decd3ce2788ce9e24e90aecd",
     "rockexplorer.development_stage.schema.json": "a85071033c2037f721f7ba6551ee3c4866047ab89ad44c83f2f0685433bb6256",
     "source.spatial-observation.v1.schema.json": "4e553357ef7ec6d925b37b4d0e22a11485fac430b1a154928e72f7bb95db67d1",
     "source.subject-relation.v1.schema.json": "6c82c04d217dcf0f7d13834123b67176a3b0905b970da9806858d3b94a510a87",
     "rockexplorer.climbing_discipline.schema.json": "b84253c8ad2a2dcb20d478e06b0b902b98ee528402332c80e6ef146085baa49f",
     "rockexplorer.source_variant_of.schema.json": "c0c60ce18d113ac4ffabca6799115f65e22ae380c304438f196003bdcc16687c",
-    "rockexplorer.characteristics.json": "2395a94c491192227893657da8361c011116f68fd5293c2f167be97fa6361491",
-    "rockexplorer.hierarchy.json": "5901934243f8bd0eb42a71836fcf6a05fb60e93e374ff82d4d09fdf68f83f625"
+    "rockexplorer.characteristics.json": "e359d3f09b5d1e2aeb4257e725e055bab3ed2b3aa7dd3b3400ea627ef48ead0b",
+    "rockexplorer.hierarchy.json": "a06907a41b7549f53f5b83aa40d53aa1b690b8bd6ceaa15c135aa251358c47bd"
   }
 }

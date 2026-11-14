@@ -1,7 +1,7 @@
 """Publish clean facts from reliable sources without waiting for a person.
 
-Clean means every automatic check passed for the whole place. Anything flagged keeps the
-place's details in review. Verified climbs are not withheld for arbitrary manual sampling
+Clean means current independent checks passed for a fact and its required context. Anything
+flagged keeps the place's details in review. Verified climbs are not withheld for arbitrary manual sampling
 when the source authorizes automatic publication. What a place is called and where it
 belongs always goes through, so nothing below it is left without a parent. A book printing
 that something is unknown is a clear reading, not a doubt. Decisions say "Automatic:" and
@@ -33,12 +33,29 @@ def doubt(fact=''):
 
 
 def clean_facts(db, version_id, limit=BATCH):
+    from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     return db.execute(f'''WITH RECURSIVE {held_subjects_cte('%(version)s')},
+        current_native_roots AS MATERIALIZED (
+            SELECT i.id FROM interpretation_units i WHERE i.version_id=%(version)s
+            AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND EXISTS(
+                SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.projection_updated'
+                AND a.details->>'recipe'=%(publication_recipe)s AND a.details->>'revisionId'=i.revision_id::text
+                AND a.details->>'readinessPolicy'=%(readiness_policy)s AND a.details->>'evidenceSha256'=i.evidence_blob)),
         flagged AS (SELECT DISTINCT subject_key FROM facts WHERE version_id=%(version)s AND NOT superseded AND NOT removed
             AND {doubt()})
         SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%(version)s AND NOT f.superseded AND NOT f.removed AND NOT {doubt('f.')}
-            AND NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key)
+            -- Native publication already validates each target's current parent
+            -- and feature closure. A different climb still being repaired in
+            -- the same reading must not withhold this verified shared context.
+            -- Legacy facts retain the whole-branch hold; stale projections and
+            -- reopened checks cannot use the native exception.
+            AND (NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key)
+                OR EXISTS(SELECT 1 FROM interpretation_publications p
+                    JOIN current_native_roots n ON n.id=p.interpretation_id
+                    JOIN interpretation_checks c ON c.interpretation_id=p.interpretation_id
+                        AND c.target=p.target AND c.dependency_sha256=p.dependency_sha256 AND c.status='accepted'
+                    WHERE p.fact_id=f.id))
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
             AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)
             -- A later approved revision of the same statement means this one has been overtaken.
@@ -47,6 +64,7 @@ def clean_facts(db, version_id, limit=BATCH):
                 AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)
             AND (f.field=ANY(%(structure)s) OR f.subject_key NOT IN (SELECT subject_key FROM flagged))
         ORDER BY f.id LIMIT %(limit)s''', {'version': version_id,
+                                            'publication_recipe': PUBLICATION_RECIPE, 'readiness_policy': READINESS_POLICY,
                                             'structure': list(STRUCTURE_FIELDS), 'limit': limit}).fetchall()
 
 

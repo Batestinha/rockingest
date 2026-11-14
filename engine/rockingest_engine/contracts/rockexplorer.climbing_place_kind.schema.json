@@ -1,0 +1,10 @@
+{
+  "type": "string",
+  "enum": [
+    "BOULDER",
+    "CLIFF",
+    "CLIMBING_FACILITY"
+  ],
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/climbing_place_kind.schema.json"
+}

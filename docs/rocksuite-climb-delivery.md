@@ -253,6 +253,12 @@ facts are eligible without an arbitrary manual-review sample. Uncertainty,
 conflicting readings, unresolved findings and unfinished required work still
 block the affected climb; automatic decisions retain their system identity and
 do not manufacture human approval.
+An independently accepted Raw Fact with a current native publication receipt may
+receive that automatic decision while the same reading repairs other targets.
+The accepted target, current evidence and verified parent/feature dependencies
+remain mandatory. A whole-page repair state must not hold otherwise verified
+shared context indefinitely; climb assembly still checks all of that climb's
+required work before delivery.
 
 Missing ancestry or a precise/estimated position must remain explicitly unknown
 when genuinely unavailable. Completely unknown whereabouts prevents import;
@@ -287,6 +293,12 @@ identity, with retained history. Conflicts with existing identity or human edits
 must be reported and resolved without silently replacing human work.
 Further source evidence for an already identified climb updates that climb;
 it does not create another climb merely because a different source supplied it.
+
+Assembly applies the owner's permanent identity merges before resolving ancestry.
+A historical parent link between two identities merged into one record becomes
+internal to that record; it must not become a self-parent conflict. Keep its
+original Raw Fact and approval history, retain all external parent assertions,
+and still block genuine self-parent relationships or conflicting external parents.
 
 ## Reporting and migration
 

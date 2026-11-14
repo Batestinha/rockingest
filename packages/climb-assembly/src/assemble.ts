@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {RawFactSchema} from './raw-facts.js';
 import {createHash} from 'node:crypto';
-import {sourceSubjectPlace} from '@batestinha/rockexplorer/source-subject';
+import {sourceSubjectPlace,type SourceSubjectFact} from '@batestinha/rockexplorer/source-subject';
 import {isClimb} from '@batestinha/rockexplorer/climbing/roped-model';
 import {RecordFieldsSchema,ClimbingRecordSchema,assertClimbingGraph,type RecordFields,type ClimbingRecord} from '@batestinha/rockexplorer/climbing/model';
 import {isClimbSourceContribution,protectedClimbContext,missingClimbElements,hasClimbLocation,validateCurrentClimbDelivery,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '@batestinha/rockexplorer/climbing/climb-delivery';
@@ -75,17 +75,38 @@ export function assemble(raw:AssemblyInput):Candidate[]{
   const groups=new Map<string,CurrentSourceFact[]>();
   for(const row of input.rows){const id=subjectFor(row.fact.sourceSubjectId),group=groups.get(id)??[];group.push(row);groups.set(id,group);}
   for(const group of groups.values())group.sort((a,b)=>a.sequence-b.sequence);
-  const scalar=(rows:CurrentSourceFact[])=>sourceScalarFacts(rows).map(f=>{
+  const mergedParents=new Set<SourceSubjectFact>();
+  const scalar=(rows:CurrentSourceFact[])=>{
+    const originals=new Map(rows.map(row=>[row.sequence,row.fact]));
+    return sourceScalarFacts(rows).map(f=>{
     // A permanent owner merge resolves references in this working assembly;
     // the original observations and their approval hashes stay immutable.
     if(f.operation!=='upsert'||!f.value||typeof f.value!=='object')return f;
     const v=f.value as Record<string,unknown>;
-    if(f.field==='subject_relation'&&typeof v.targetSourceSubjectId==='string')return {...f,value:{...v,targetSourceSubjectId:subjectFor(v.targetSourceSubjectId)}};
-    if(f.field==='spatial_observation'&&v.subject){const subject=v.subject as Record<string,unknown>;return {...f,value:{...v,subject:{...subject,
-      ...(typeof subject.parentSourceSubjectId==='string'?{parentSourceSubjectId:subjectFor(subject.parentSourceSubjectId)}:{})}}};}
+    const original=originals.get(f.sequence)!;
+    const contracted=(target:string)=>target!==original.sourceSubjectId&&subjectFor(target)===subjectFor(original.sourceSubjectId);
+    if(f.field==='subject_relation'&&typeof v.targetSourceSubjectId==='string'){
+      const mapped={...f,value:{...v,targetSourceSubjectId:subjectFor(v.targetSourceSubjectId)}};
+      if(v.relation==='parent'&&contracted(v.targetSourceSubjectId))mergedParents.add(mapped);
+      return mapped;
+    }
+    if(f.field==='spatial_observation'&&v.subject){const subject=v.subject as Record<string,unknown>;
+      const mapped={...f,value:{...v,subject:{...subject,
+        ...(typeof subject.parentSourceSubjectId==='string'?{parentSourceSubjectId:subjectFor(subject.parentSourceSubjectId)}:{})}}};
+      if(typeof subject.parentSourceSubjectId==='string'&&contracted(subject.parentSourceSubjectId))mergedParents.add(mapped);
+      return mapped;
+    }
     return f;
-  });
-  const subjects=resolveSourceParents([...groups].map(([subjectId,rows])=>({sourceId:input.sourceId,subjectId,facts:scalar(rows)})));
+    });
+  };
+  const scalarSubjects=[...groups].map(([subjectId,rows])=>({sourceId:input.sourceId,subjectId,facts:scalar(rows)}));
+  const assertedParents=new Map(scalarSubjects.map(subject=>[subject.subjectId,subject.facts.some(f=>{
+    if(f.operation!=='upsert'||mergedParents.has(f))return false;
+    const v=f.value as {relation?:string;targetSourceSubjectId?:string;subject?:{parentSourceSubjectId?:string}}|null;
+    return Boolean(f.field==='subject_relation'&&v?.relation==='parent'&&v.targetSourceSubjectId||
+      f.field==='spatial_observation'&&v?.subject?.parentSourceSubjectId);
+  })]));
+  const subjects=resolveSourceParents(scalarSubjects,mergedParents);
   const source=new Map(subjects.map(s=>[s.subjectId,sourceSubjectPlace(s.facts)]));
   const kinds=new Map<string,ReturnType<typeof sourceRecordKind>>();
   for(const [id,place] of source){try{kinds.set(id,sourceRecordKind(place.subjectKind??''));}catch{/* Non-climbing observations remain internal. */}}
@@ -117,9 +138,7 @@ export function assemble(raw:AssemblyInput):Candidate[]{
       parent=source.get(parent)!.parentId;
     }
     for(const subject of dependencies){
-      const original=groups.get(subject)??[];
-      const asserted=original.some(r=>r.fact.operation==='upsert'&&(r.fact.field==='subject_relation'&&(r.fact.value as {relation?:string,targetSourceSubjectId?:string})?.relation==='parent'&&(r.fact.value as {targetSourceSubjectId?:string}).targetSourceSubjectId||r.fact.field==='spatial_observation'&&(r.fact.value as {subject?:{parentSourceSubjectId?:string}})?.subject?.parentSourceSubjectId));
-      if(asserted&&!source.get(subject)?.parentId)errors.push('source_parent_conflict:'+subject);
+      if(assertedParents.get(subject)&&!source.get(subject)?.parentId)errors.push('source_parent_conflict:'+subject);
     }
     const at=(type:string)=>chain.find(id=>kinds.get(id)===type)??null;
     const sector=at('SECTOR'),area=sector?at('AREA'):null,region=area?at('REGION'):null;
@@ -223,7 +242,8 @@ export function withdrawalBase(input:{payload:unknown;snapshot:Snapshot}){
   const records=payload.records.map(r=>{
     let state=newHumanRecord({...r.fields,id:r.id,revision:r.revision});
     for(const [from,to] of aliases)if(from!==to)state=replaceRecordReferences(state,from,to);
-    const id=aliases.get(r.id)??r.id,{revision:_revision,id:_id,...fields}=state.record;
+    // Discovery provenance belongs to the owner, including during withdrawals.
+    const id=aliases.get(r.id)??r.id,{revision:_revision,id:_id,discoveryOrigins:_origins,...fields}=state.record;
     const current=input.snapshot.records.find(s=>s.record.id===id);
     const prior=current?.contributions.find(c=>c.key==='rocksuite:'+payload.sourceId+':'+id);
     return {...r,id,fields,revision:Math.max(r.revision,prior?.revision??0),

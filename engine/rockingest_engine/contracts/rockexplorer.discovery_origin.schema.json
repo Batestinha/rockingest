@@ -1,0 +1,87 @@
+{
+  "type": "object",
+  "properties": {
+    "leadId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "leadKind": {
+      "type": "string",
+      "enum": [
+        "SEARCH_AREA",
+        "OPPORTUNITY"
+      ]
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "AREA",
+        "DIRECT"
+      ]
+    },
+    "target": {
+      "type": "string",
+      "enum": [
+        "BOULDER",
+        "CLIFF"
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "const": "SUCCEEDED"
+    },
+    "consumedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sourceOwner": {
+      "type": "string",
+      "enum": [
+        "ROCKEXPLORER",
+        "ROCKDEV"
+      ]
+    },
+    "sourceCandidateId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "pipeline": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "url": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "leadId",
+    "leadKind",
+    "scope",
+    "target",
+    "outcome",
+    "consumedAt",
+    "sourceOwner"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/discovery_origin.schema.json"
+}

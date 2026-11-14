@@ -1,0 +1,176 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "OPEN",
+        "TEMPORARILY_CLOSED",
+        "PLANNED",
+        "CLOSED",
+        "UNKNOWN"
+      ]
+    },
+    "access": {
+      "type": "string",
+      "enum": [
+        "PUBLIC",
+        "BOOKING",
+        "MEMBERSHIP",
+        "PRIVATE",
+        "UNKNOWN"
+      ]
+    },
+    "accessNotes": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "address": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "website": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 2048,
+          "format": "uri"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "openingHours": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "bouldering": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "lead": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "topRope": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "autoBelay": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "boards": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "KILTER",
+          "TENSION",
+          "TENSION_2",
+          "MOON",
+          "QUANTUM",
+          "SPRAY",
+          "OTHER"
+        ]
+      },
+      "maxItems": 7
+    },
+    "verifiedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "format": "uri"
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "url",
+          "checkedAt",
+          "note"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 32
+    },
+    "externalIds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "OSM",
+              "ROCK_CLIMBING_PORTUGAL",
+              "BOARD_DIRECTORY",
+              "OPERATOR",
+              "OTHER"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "source",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 64
+    }
+  },
+  "required": [
+    "status",
+    "access",
+    "accessNotes",
+    "address",
+    "website",
+    "openingHours",
+    "bouldering",
+    "lead",
+    "topRope",
+    "autoBelay",
+    "boards",
+    "verifiedAt",
+    "references",
+    "externalIds"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/climbing_facility.schema.json"
+}

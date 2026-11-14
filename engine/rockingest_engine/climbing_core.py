@@ -30,9 +30,10 @@ def valid_container_parent(kind, parent_kind):
     return parent_kind is None or parent_kind.upper() in HIERARCHY['parentKinds'][kind]
 
 
-@lru_cache(maxsize=len(CLAIMS))
+@lru_cache(maxsize=len(CLAIMS)+1)
 def _validator(field):
-    schema = json.loads((DIRECTORY / CLAIMS[field]).read_text())
+    filename = 'rockexplorer.climbing_place_stage.schema.json' if field == 'climbing_place_stage' else CLAIMS[field]
+    schema = json.loads((DIRECTORY / filename).read_text())
     jsonschema.Draft7Validator.check_schema(schema)
     return jsonschema.Draft7Validator(schema)
 
@@ -53,7 +54,8 @@ def validate_claim(subject_kind, field, value):
         return
     registry = _characteristics()
     kind = current_source_kind(subject_kind)
-    _validator(field).validate(value)
+    # BUSTED is a search outcome, not a stage of an imported climbing place.
+    _validator('climbing_place_stage' if field == 'development_stage' and kind != 'SEARCH_AREA' else field).validate(value)
     if field in ('served_by_parking', 'approach_route') and kind != 'SECTOR':
         raise ValueError('Access belongs to a sector')
     if field == 'roped_climb' and kind not in ('ROUTE', 'PITCH'):

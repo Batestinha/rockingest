@@ -53,7 +53,6 @@
         "AREA",
         "SECTOR",
         "BOULDER",
-        "LOW_CLIFF",
         "CLIFF",
         "ROUTE",
         "PITCH"
@@ -171,6 +170,40 @@
       "presentation": {
         "label": "Traverse",
         "description": "The problem traverses the boulder (a guide's \"trav\")."
+      }
+    },
+    "QUALITY": {
+      "key": "QUALITY",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM",
+        "ROUTE",
+        "PITCH"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Quality",
+        "description": "How good the climb is, in stars on its source's or author's scale; the top of the scale is shown when known."
+      }
+    },
+    "ROCK_TYPE": {
+      "key": "ROCK_TYPE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM",
+        "ROUTE",
+        "PITCH"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Rock type",
+        "description": "The rock the climb is on, in its source's or author's words and the shared rock types they name."
       }
     }
   },

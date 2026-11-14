@@ -1,0 +1,9 @@
+{
+  "type": "string",
+  "enum": [
+    "AREA",
+    "DIRECT"
+  ],
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/opportunity_scope.schema.json"
+}
