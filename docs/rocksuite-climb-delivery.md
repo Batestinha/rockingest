@@ -248,6 +248,12 @@ branches must not stop a ready climb. Optional enrichment can continue after
 delivery; its outstanding work remains tracked and is not reported as completed
 ingestion. Information found later updates the existing climb.
 
+When a source authorizes automatic publication, independently verified clean
+facts are eligible without an arbitrary manual-review sample. Uncertainty,
+conflicting readings, unresolved findings and unfinished required work still
+block the affected climb; automatic decisions retain their system identity and
+do not manufacture human approval.
+
 Missing ancestry or a precise/estimated position must remain explicitly unknown
 when genuinely unavailable. Completely unknown whereabouts prevents import;
 this requirement cannot be waived by an absence assessment. Rockingest must not fabricate parents, coordinates, photographs or

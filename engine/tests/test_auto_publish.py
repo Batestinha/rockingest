@@ -9,11 +9,6 @@ from rockingest_engine.db import connect, uid
 
 
 class AutoPublishRules(unittest.TestCase):
-    def test_a_sample_of_climbs_stays_for_a_person_but_never_the_structure(self):
-        self.assertEqual(auto_publish.SAMPLE_ONE_IN, 20)
-        for kind in ('sector', 'area', 'region', 'place'):
-            self.assertNotIn(kind, auto_publish.SAMPLED_KINDS)
-
     def test_flagged_facts_keep_their_whole_place_in_review(self):
         rule = inspect.getsource(auto_publish.clean_facts)
         for flag in ('subject_key NOT IN', 'structure'):
@@ -71,15 +66,23 @@ class WhatReachesTheCatalogue(unittest.TestCase):
     def test_a_doubtful_name_is_not_released_as_structure(self):
         self.assertEqual(self.released(('s3', 'boulder', 'name', CHOICE, True)), set())
 
-    def test_the_sample_never_holds_back_where_a_boulder_belongs(self):
-        subject = next(f's{n}' for n in range(5000) if self.sampled(f's{n}'))
-        released = self.released((subject, 'boulder', 'subject_relation', {'relation': 'parent'}, False),
-                                 (subject, 'boulder', 'description', 'Tall.', False))
-        self.assertEqual(released, {(subject, 'subject_relation')})
-
-    def sampled(self, key):
+    def test_verified_climbs_and_rocks_are_not_withheld_for_manual_sampling(self):
+        # Exercise a subject the former one-in-twenty policy actually withheld.
         with connect() as db:
-            return db.execute('SELECT abs(hashtext(%s)::bigint)%%%s=0 AS sampled', (key, auto_publish.SAMPLE_ONE_IN)).fetchone()['sampled']
+            subject = db.execute("SELECT 's'||n AS key FROM generate_series(0,5000) n "
+                                 "WHERE abs(hashtext('s'||n)::bigint)%20=0 LIMIT 1").fetchone()['key']
+        for kind in ('boulder', 'problem', 'route', 'pitch'):
+            with self.subTest(kind=kind):
+                released = self.released((subject, kind, 'subject_relation', {'relation': 'parent'}, False),
+                                         (subject, kind, 'description', 'Tall.', False),
+                                         (subject, kind, 'grade', '6a', False))
+                self.assertEqual(released, {(subject, 'subject_relation'), (subject, 'description'), (subject, 'grade')})
+
+    def test_removing_sampling_does_not_publish_a_conflicting_grade(self):
+        released = self.released(('checked-climb', 'route', 'name', 'The climb', False),
+                                 ('checked-climb', 'route', 'grade', CHOICE, True),
+                                 ('checked-climb', 'route', 'description', 'A wall.', False))
+        self.assertEqual(released, {('checked-climb', 'name')})
 
 
 class ReplacedPositions(unittest.TestCase):
