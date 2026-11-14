@@ -127,6 +127,30 @@ class KnowledgeTests(unittest.TestCase):
         region['subjectIds']=['c'];region['kind']='route_line';self.assertTrue(invalid())
         region['kind']='annotation';packet['targets'].remove('photo');self.assertTrue(invalid())
 
+    def test_unnamed_cliff_keeps_its_own_source_image_identity(self):
+        from rockingest_engine.interpretation_publish import projected_identities
+        packet,graph=sample();rock=graph['entities'][0]
+        packet['anchors'].append({'id':'photo','kind':'image','pageId':uid()});packet['targets'].append('photo')
+        rock.update(kind='cliff',name='',label='',evidence=['photo'],definitionEvidence=['photo'])
+        graph['entities'][1]['kind']='route'
+        region={'id':'wall','kind':'rock_photo','anchorId':'photo','label':'',
+                'geometry':{'type':'box','points':[{'x':.1,'y':.1},{'x':.7,'y':.8}]},
+                'subjectIds':['c'],'relatedFeatures':[],'meaning':'The unnamed physical cliff holding this route.'}
+        graph['features'].append(region)
+        def invalid():return any(f['target']=='entity:c' and f['code']=='invalid_identity' for f in k.validate(graph,packet))
+        for kind in ('rock_photo','annotation','map_marker'):
+            with self.subTest(kind=kind):
+                region['kind']=kind;self.assertFalse(invalid())
+        row={'id':uid(),'version_id':uid()}
+        first=projected_identities(row,graph,packet)
+        self.assertEqual(projected_identities(row,graph,packet),first)
+        self.assertEqual(first['3']['parentKey'],first['c']['key'])
+        self.assertNotEqual(projected_identities({**row,'id':uid()},graph,packet)['c']['key'],first['c']['key'])
+        for target,field,value in [(rock,'definitionEvidence',[]),(region,'subjectIds',['3']),
+                                   (region,'kind','route_line'),(packet,'targets',['t1'])]:
+            with self.subTest(field=field,value=value):
+                old=target[field];target[field]=value;self.assertTrue(invalid());target[field]=old
+
     def test_legacy_identity_context_fingerprints_remain_compatible(self):
         packet,graph=sample()
         packet.update(identityContextPolicy='current-source-identities-v1',identityContextSha256='old')
@@ -973,6 +997,28 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(len({r['key'] for r in rocks}),2)
             self.assertTrue(all(r['name']=='Unnamed boulder' and not r['source_label'] for r in rocks))
             self.assertEqual(db.execute("SELECT count(*) n FROM facts WHERE version_id=%s AND field='name'",(row['version_id'],)).fetchone()['n'],0)
+
+    def test_unnamed_cliffs_publish_stable_owners_without_invented_names(self):
+        identifier,work,packet,graph=self.fixture(with_topo=True)
+        graph['entities'] += [{'id':name,'kind':'cliff','name':'','label':'','parentId':None,
+                           'existingKey':None,'evidence':['i1'],'definitionEvidence':['i1']}
+                          for name in ('left','right')]
+        graph['claims'][0].update(evidence=['t1'],featureId=None)
+        graph['features']=[{'id':name,'anchorId':'i1','kind':'rock_photo','label':'',
+            'geometry':{'type':'box','points':[{'x':x,'y':.1},{'x':x+.2,'y':.6}]},
+            'subjectIds':[name],'relatedFeatures':[],'meaning':'A separate unnamed physical cliff.'}
+            for name,x in [('left',.1),('right',.6)]]
+        for coverage in graph['coverage']:
+            coverage['claimIds']=['grade3'] if coverage['anchorId']=='t1' else []
+            coverage['featureIds']=['left','right'] if coverage['anchorId']=='i1' else []
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        review=self.next_work(identifier);self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            rocks=db.execute("SELECT key,name,source_label FROM entities WHERE version_id=%s AND kind='cliff'",(row['version_id'],)).fetchall()
+            self.assertEqual(len({r['key'] for r in rocks}),2)
+            self.assertTrue(all(r['name']=='Unnamed cliff' and not r['source_label'] for r in rocks))
+            self.assertEqual(db.execute("SELECT count(*) n FROM facts WHERE version_id=%s AND subject_kind='cliff' AND field='name'",(row['version_id'],)).fetchone()['n'],0)
 
     def unparented_fixture(self, legacy=False):
         from rockingest_engine import interpretation_publish as publication
