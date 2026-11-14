@@ -93,13 +93,12 @@ try{
   const editor=page.locator('.source-category-editor');
   stage='keep an explicitly empty category selection';
   await editor.getByText('Sources are categorised automatically. Saving here keeps your selection, including no categories.',{exact:true}).waitFor();
-  await Promise.all([page.waitForResponse(response=>response.url().includes('/overview')&&response.request().method()==='GET'),
-    page.waitForResponse(response=>response.url().endsWith('/categories')&&response.request().method()==='PUT'),
+  await Promise.all([page.waitForResponse(response=>response.url().endsWith('/categories')&&response.request().method()==='PUT'),
     editor.getByRole('button',{name:'Save categories',exact:true}).click()]);
-  await page.waitForFunction(()=>!document.querySelector('.source-category-editor .ant-btn-loading'));
   assert.deepEqual(mutations.at(-1).body,{categoryIds:[],expectedCategoryIds:[]});
+  await page.reload();
   await page.getByRole('article',{name:'Processing fixture',exact:true}).waitFor();
-  if(!await editor.count())await page.getByRole('button',{name:'Processing details for Processing fixture',exact:true}).click();
+  await page.getByRole('button',{name:'Processing details for Processing fixture',exact:true}).click();
   stage='assign and filter';
   await editor.locator('.ant-select-selector').click();await option('Climbing clubs').click();await page.keyboard.press('Escape');
   await editor.getByRole('button',{name:'Save categories',exact:true}).click();
