@@ -131,6 +131,10 @@ an unattempted, unscoped review of a structurally invalid candidate goes to
 source-grounded correction first. The original instructions remain attached
 through repair and independent review. Paid attempts remain immutable, and
 scoped native plans retain their ordered evidence and inspection steps.
+Reconciliation checks its input readings before purchasing a new call. Reopened
+or changed inputs wait for their source work. A historical comparison whose
+outputs were all replaced by independently resolved successors remains immutable
+provenance; it must not re-enter the repair queue after a contract upgrade.
 
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access
