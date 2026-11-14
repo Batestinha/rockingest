@@ -120,6 +120,7 @@ class AutomaticCategoryTests(unittest.TestCase):
         self.assertIn(self.category['description'], call.call_args.args[1])
         self.assertIn('Members elect the committee', call.call_args.args[1])
         self.assertNotIn(archived['id'], call.call_args.args[1])
+        self.assertNotIn('uniqueItems', call.call_args.args[2]['properties']['categoryIds'])
         self.assertEqual(result['categoryIds'], [self.category['id']])
         automatic.commit(self.db, unit, result)
         self.assertEqual(self.selected(), [self.category['id']])

@@ -114,9 +114,17 @@ def prepare(db, version_id):
 def response_schema(catalog):
     return {'type': 'object', 'properties': {
         'categoryIds': {'type': 'array', 'items': {'type': 'string', 'enum': [c['id'] for c in catalog]},
-                        'maxItems': source_categories.MAX_ASSIGNMENTS, 'uniqueItems': True},
+                        'maxItems': source_categories.MAX_ASSIGNMENTS},
         'reason': {'type': 'string', 'minLength': 1, 'maxLength': 1000}},
         'required': ['categoryIds', 'reason'], 'additionalProperties': False}
+
+
+def validate_response(result, catalog):
+    # The official subscription client's strict output schema rejects uniqueItems.
+    # Keep this constraint at both local validation boundaries instead.
+    schema = response_schema(catalog)
+    schema['properties']['categoryIds']['uniqueItems'] = True
+    jsonschema.validate(result, schema)
 
 
 def perform(unit):
@@ -135,7 +143,7 @@ def perform(unit):
     response = invoke('topo_extraction', prompt, schema, str(unit['id']), unit['attempt'], settings,
                       image_blobs=data['images'])
     try:
-        jsonschema.validate(response['output'], schema)
+        validate_response(response['output'], data['catalog'])
     except jsonschema.ValidationError:
         return {'status': 'uncategorised', 'categoryIds': [], 'reason': 'invalid_category_response',
                 'provider': response['provider']}
@@ -155,8 +163,7 @@ def commit(db, unit, result):
         return
     # Defend the write boundary too, including replayed/model-produced identifiers.
     try:
-        jsonschema.validate({key: result.get(key) for key in ('categoryIds', 'reason')},
-                            response_schema(unit['input']['catalog']))
+        validate_response({key: result.get(key) for key in ('categoryIds', 'reason')}, unit['input']['catalog'])
     except jsonschema.ValidationError:
         finish(db, unit, {'status': 'uncategorised', 'categoryIds': [], 'reason': 'invalid_category_response'})
         return
