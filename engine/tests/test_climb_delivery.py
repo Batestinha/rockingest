@@ -129,6 +129,62 @@ class ClimbDeliveryTests(unittest.TestCase):
             db.execute('UPDATE facts SET superseded=true WHERE id=%s',(neighbor['fact']['id'],))
             self.assertEqual({r['payload']['field'] for r in assembly.approved_rows(db,f['version'],[neighbor['subject']])},{'location_description','subject_relation'})
 
+    def test_reviewed_input_keeps_batch_authorization_and_latest_approved_revisions(self):
+        from rockingest_engine import place_positions
+        f=self.fixture()
+        with connect() as db:
+            before=assembly.approved_rows(db,f['version'],[f['subject']])
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            facts=db.execute('SELECT * FROM facts WHERE subject_key=%s ORDER BY id',(f['subject'],)).fetchall()
+            updated=[]
+            for fact in facts:
+                revision=db.execute('SELECT observation_id FROM source_fact_revisions WHERE id=%s',
+                                    (fact['delivery_revision_id'],)).fetchone()
+                fact_revisions.materialize(db,fact,subject_id=f['subject'],observation=str(revision['observation_id']),successor=True)
+                updated.append(db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone())
+            # An unapproved successor must not erase the approved predecessor.
+            self.assertEqual(assembly.approved_rows(db,f['version'],[f['subject']]),before)
+            request=place_positions.deliver(db,version,updated,'Synthetic batch approval')
+            rows=assembly.approved_rows(db,f['version'],[f['subject']])
+            self.assertEqual(len(rows),len(before))
+            self.assertEqual({str(r['request_id']) for r in rows},{str(request)})
+            self.assertTrue(all(r['automatic'] for r in rows))
+            self.assertEqual({r['revision_id'] for r in rows},{r['delivery_revision_id'] for r in updated})
+            self.assertEqual(len({r['authorization_id'] for r in rows}),1)
+            db.execute("UPDATE deliveries SET state='revoked' WHERE id=%s",(request,))
+            self.assertEqual(assembly.approved_rows(db,f['version'],[f['subject']]),before)
+
+    def test_failed_source_defers_without_blocking_other_sources_or_claiming_completion(self):
+        f=self.fixture();other=self.fixture()
+        with connect() as db:
+            for version in (f['version'],other['version']):
+                assembly.request(db,version)
+            generation=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',
+                                  (f['version'],)).fetchone()['generation']
+        step=inspect.unwrap(assembly.assemble_once)
+        with patch.object(assembly,'assemble',side_effect=[psycopg.errors.QueryCanceled('synthetic timeout'),None]) as run, \
+             patch.object(assembly,'enqueue') as enqueue:
+            step(f['version'],generation)
+            step(other['version'],1)
+            self.assertEqual(run.call_count,2)
+            self.assertEqual(enqueue.call_count,1)
+            self.assertEqual(enqueue.call_args.args[1],'assemble_climbs')
+            self.assertEqual(enqueue.call_args.args[3],[f['version'],generation])
+            self.assertEqual(enqueue.call_args.kwargs,{'queue':'delivery','delay':60})
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT completed_generation FROM climb_assembly_requests WHERE version_id=%s',
+                                        (f['version'],)).fetchone()['completed_generation'],0)
+            self.assertIsNone(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
+            event=db.execute("SELECT details FROM audit WHERE resource_id=%s AND action='rocksuite.assembly.deferred'",
+                             (f['version'],)).fetchone()
+            self.assertEqual(event['details']['reason'],'QueryCanceled')
+            assembly.request(db,f['version'])
+        # A superseded generation must not schedule a stale retry.
+        with patch.object(assembly,'assemble',side_effect=ValueError('synthetic stale failure')), \
+             patch.object(assembly,'enqueue') as enqueue:
+            step(f['version'],generation)
+            enqueue.assert_not_called()
+
     def test_retained_native_checks_keep_their_original_dependency_policy(self):
         from test_interpretation_v2 import sample
         packet,graph=sample();packet['dependencyPolicy']='direct-feature-support-v1'

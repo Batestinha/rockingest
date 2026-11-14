@@ -320,6 +320,9 @@ interprets and assembles its observations into those records.
   Merges preserve old receipts while reconciling current identities. Rockingest
   displays the last canonical reconciliation and separate assembly/delivery
   failures. Retained legacy fact receipts are not counted as climb imports.
+  An assembly failure remains unfinished work and schedules a durable delayed
+  retry. It releases the shared delivery slot so another source can proceed;
+  it does not mark the failed generation complete or bypass any check.
 - Both viewers use the shared missing-information, whereabouts and photo-line presentation.
   An absent name is explicit, source numbers stay labels, and text-only whereabouts
   are searchable without creating a false map point.
