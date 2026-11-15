@@ -69,6 +69,11 @@ def targets(graph, packet, context):
             if not (item['name'].strip() or item['label'].strip()):
                 pending += ['feature:'+f['id'] for f in k.anonymous_identity_features(item, graph, packet)]
                 pending += ['claim:'+c['id'] for c in k.anonymous_identity_claims(item, graph, packet)]
+                # A malformed defining claim is still required repair work.
+                # Eligibility for acceptance remains with knowledge validation;
+                # hiding its error here would repeatedly review an invalid rock.
+                pending += ['claim:'+c['id'] for c in graph['claims'] if c['subjectId'] == ref
+                            and c['field'] in ('location_description', 'whereabouts', 'source_whereabouts')]
         elif kind == 'claim':
             pending.append('entity:'+item['subjectId'])
             if item.get('targetId'):

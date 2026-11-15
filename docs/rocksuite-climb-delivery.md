@@ -231,6 +231,13 @@ the full revision, and full validation and independent acceptance still apply.
 Already attempted requests keep their original input; only unattempted requests
 can acquire this transport policy through an immutable replacement.
 
+An ordinary climb-scoped review also runs structural preflight before a paid
+semantic review. Known invalid dependencies go to scoped correction first,
+including malformed whereabouts claims proposed to identify an unnamed rock.
+Their presence in repair scope grants no validity or acceptance. Unrelated
+structural findings remain open, and explicit ordered native plans, image
+inspections, human feedback and attempted requests retain their own boundaries.
+
 An independently verified parent target can be published and reused while its
 source graph's other climbs remain pending. Accepting a context does not finish
 the source, approve neighbouring climbs, resolve out-of-scope findings or waive
