@@ -42,7 +42,9 @@ def preparation(db, first, kinds):
     if not rows:return None
     # The verified guide outline is a prerequisite shared by every climb of its
     # source: its reading and independent check run before per-climb work.
-    structure = [r for r in rows if r['kind'] in ('climb_outline_read', 'climb_outline_verify')]
+    # A sector's verified climb inventory settles many climbs at once.
+    structure = [r for r in rows if r['kind'] in ('climb_outline_read', 'climb_outline_verify')] or \
+        [r for r in rows if r['kind'] in ('climb_inventory_verify', 'climb_inventory_read')]
     if structure:
         selected = structure[0]
     else:

@@ -215,6 +215,26 @@ from the verified outline: PRESENT pages are staged as original `SOURCE_MAP`
 media; ABSENT uses the outline verification as its assessment; UNRESOLVED or
 unstaged maps remain explicit blockers and are never omissions.
 
+## Verified sector climb inventory
+
+With an adopted guide outline a source may also opt in to `climb-inventory-v1`
+(`sources.climb_inventory_policy`, `python -m rockingest_engine.climb_inventory --source <id>
+--request <id> [--apply]`). For an outline sector holding a climb reading that still waits for
+native review, Rockingest reads that sector's own climb listing once from its originals: each
+climb the guide prints there with its printed number or label, its name or the absence of one,
+its grade and its rock. Every earlier climb reading of the sector is assigned once: the same climb,
+a duplicate of another reading, not a climb, outside the sector, or unresolved. The reading
+states whether each matched reading's reviewed name, label, grade and rock agree with the guide.
+An independent verification checks the inventory; correction rounds review only what they
+answered and changed, as for the guide outline.
+
+A reading verified as the same climb with matching facts no longer waits for per-page native
+re-reviews: the inventory answered its identity question, its source-evidence requirement is
+verified by the inventory, native work is no longer admitted for it, and its reviewed facts are
+bound to the seal as usual. While a reading still waits for native review, a duplicate, a
+non-climb, a reading outside the sector or a mismatch is an explicit blocker; a natively settled
+reading keeps its settlement. The inventory merges, renames, re-grades or invents nothing.
+
 ## A climb
 
 At minimum, a climb is an **identified climbing problem with at least a vague,

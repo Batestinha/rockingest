@@ -1141,3 +1141,17 @@ CREATE TABLE IF NOT EXISTS guide_outline_map_assets (
  map_id uuid PRIMARY KEY, asset_id uuid NOT NULL REFERENCES climb_media_assets(asset_id)
 );
 INSERT INTO engine_schema(version) VALUES(53) ON CONFLICT DO NOTHING;
+-- 54: verified sector climb inventory. With an adopted guide outline a source opts in;
+-- each outline sector's climbs are read once, independently verified, and settle the
+-- identity of matching readings without per-page re-reviews (climb_inventory.py).
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS climb_inventory_policy text;
+DO $$ BEGIN
+ ALTER TABLE sources ADD CONSTRAINT sources_climb_inventory_policy CHECK (climb_inventory_policy IS NULL OR climb_inventory_policy IN ('climb-inventory-v1'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE TABLE IF NOT EXISTS climb_inventories (
+ version_id uuid NOT NULL REFERENCES versions(id), sector_subject_id uuid NOT NULL, policy text NOT NULL,
+ input_sha256 text NOT NULL, read_unit_id uuid NOT NULL REFERENCES units(id), verify_unit_id uuid NOT NULL REFERENCES units(id),
+ inventory jsonb NOT NULL, inventory_sha256 text NOT NULL, structure jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(version_id, sector_subject_id)
+);
+INSERT INTO engine_schema(version) VALUES(54) ON CONFLICT DO NOTHING;
