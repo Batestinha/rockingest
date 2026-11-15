@@ -32,10 +32,16 @@ If the cited pages cannot establish this scope, return UNRESOLVED and identify t
 pages needed. An empty source_maps table is never evidence of absence.'''
 
 
-def schema(elements, pages):
-    item = {'type': 'object', 'properties': {'element': {'enum': elements},
+def schema(elements, pages, *, local=False):
+    """The provider output schema, or with local=True the full local check.
+
+    The official subscription client's strict output schema rejects uniqueItems
+    and duplicate enum values (every OpenAI attempt failed, 2026-11-14/15), so
+    uniqueness is kept at the local validation boundaries instead."""
+    pages = list(dict.fromkeys(pages))
+    item = {'type': 'object', 'properties': {'element': {'enum': list(dict.fromkeys(elements))},
         'status': {'enum': ['ABSENT', 'PRESENT', 'UNRESOLVED']}, 'reason': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
-        'pageIds': {'type': 'array', 'items': {'enum': pages}, 'minItems': 1, 'uniqueItems': True}},
+        'pageIds': {'type': 'array', 'items': {'enum': pages}, 'minItems': 1, **({'uniqueItems': True} if local else {})}},
         'required': ['element', 'status', 'reason', 'pageIds'], 'additionalProperties': False}
     return {'type': 'object', 'properties': {'assessments': {'type': 'array', 'items': item, 'minItems': len(elements), 'maxItems': len(elements)}},
             'required': ['assessments'], 'additionalProperties': False}
@@ -153,7 +159,11 @@ def perform(unit):
     prompt = instructions+'\n'+json.dumps({k:v for k,v in data.items() if k!='images'}, ensure_ascii=False)
     response = invoke('topo_verification' if unit['kind']=='climb_verify_absence' else 'topo_extraction', prompt, expected,
                       str(unit['id']), unit['attempt'], settings, image_blobs=data['images'])
-    jsonschema.validate(response['output'], expected)
+    for assessment in response['output'].get('assessments') or []:
+        # A page cited twice is one citation.
+        if isinstance(assessment, dict) and isinstance(assessment.get('pageIds'), list):
+            assessment['pageIds'] = list(dict.fromkeys(assessment['pageIds']))
+    jsonschema.validate(response['output'], schema(data['elements'], [p['id'] for p in data['evidence']], local=True))
     if {a['element'] for a in response['output']['assessments']} != set(data['elements']):
         raise ValueError('incomplete_climb_assessment')
     return {**response['output'], 'provider': response['provider']}
@@ -171,7 +181,7 @@ def commit(db, unit, result):
             recheck_photo(db,unit,result['reason'])
         request(db,unit['version_id'],unit_id=unit['id'])
         return
-    jsonschema.validate({'assessments': result['assessments']}, schema(data['elements'], [p['id'] for p in data['evidence']]))
+    jsonschema.validate({'assessments': result['assessments']}, schema(data['elements'], [p['id'] for p in data['evidence']], local=True))
     if {a['element'] for a in result['assessments']} != set(data['elements']):
         raise ValueError('incomplete_climb_assessment')
     absent = all(a['status']=='ABSENT' for a in result['assessments'])
