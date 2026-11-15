@@ -31,6 +31,8 @@ class CurrentClimbReadiness(unittest.TestCase):
             CREATE TEMP TABLE deliveries(id uuid,state text);
             CREATE TEMP TABLE interpretation_units(id uuid,version_id uuid,state text,revision_id uuid,evidence_blob text,page_ids jsonb);
             CREATE TEMP TABLE interpretation_publications(interpretation_id uuid,fact_id uuid);
+            CREATE TEMP TABLE interpretation_projection_heads(interpretation_id uuid PRIMARY KEY,
+                revision_id uuid,evidence_blob text,policy text,active_fact_ids jsonb,pending_fact_ids jsonb,required_targets jsonb);
             CREATE TEMP TABLE interpretation_reconciliations(interpretation_id uuid,subject_key text,
                 protocol text DEFAULT 'native-field-reconciliation-v1',field text DEFAULT 'name');
             CREATE TEMP TABLE units(version_id uuid,kind text,receipt jsonb,input jsonb);
@@ -149,3 +151,24 @@ class CurrentClimbReadiness(unittest.TestCase):
                 'rock':{'key':self.subject},'alias':{'key':self.subject}}):
             settled_subjects(self.db,self.version,[self.subject],pending_work=pending)
         self.assertEqual(pending[self.subject][self.root]['targets'],['entity:alias','entity:rock'])
+
+    def test_removed_observation_waits_for_coverage_even_when_subject_is_gone_from_draft(self):
+        from rockingest_engine.current_publications import POLICY
+        self.root_row(state='verifying',revision=self.revision)
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
+        self.db.execute('INSERT INTO interpretation_projection_heads VALUES(%s,%s,\'fixture\',%s,%s,%s,%s)',
+            (self.root,self.revision,POLICY,json.dumps([self.fact]),json.dumps([self.fact]),json.dumps(['coverage:source'])))
+        self.graph['entities']=[]
+        pending={}
+        with patch('rockingest_engine.interpretation_publish.projected_identities',return_value={}):
+            self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],pending_work=pending))
+        self.assertEqual(pending[self.subject][self.root]['targets'],['coverage:source'])
+
+    def test_retired_projection_does_not_reopen_its_former_subject(self):
+        from rockingest_engine.current_publications import POLICY
+        self.root_row(revision=self.revision)
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
+        self.db.execute("INSERT INTO interpretation_projection_heads VALUES(%s,%s,'fixture',%s,'[]','[]','[]')",
+                        (self.root,self.revision,POLICY))
+        self.assertTrue(self.ready())
+        self.assertEqual(self.db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],1)

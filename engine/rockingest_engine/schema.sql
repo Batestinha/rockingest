@@ -1038,3 +1038,14 @@ INSERT INTO engine_schema(version) VALUES(49) ON CONFLICT DO NOTHING;
 -- maintenance. They do not manufacture a Platform user or approve facts.
 ALTER TABLE climb_source_rebuilds ALTER COLUMN actor_id DROP NOT NULL;
 INSERT INTO engine_schema(version) VALUES(50) ON CONFLICT DO NOTHING;
+
+-- Current native projections are a derived view, separate from immutable
+-- facts, publication receipts and human/system approval history.
+CREATE TABLE IF NOT EXISTS interpretation_projection_heads (
+ interpretation_id uuid PRIMARY KEY REFERENCES interpretation_units(id),
+ revision_id uuid NOT NULL REFERENCES interpretation_revisions(id),
+ evidence_blob text NOT NULL,policy text NOT NULL,
+ active_fact_ids jsonb NOT NULL,pending_fact_ids jsonb NOT NULL,required_targets jsonb NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO engine_schema(version) VALUES(51) ON CONFLICT DO NOTHING;

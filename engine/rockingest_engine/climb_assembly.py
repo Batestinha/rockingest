@@ -63,6 +63,7 @@ def maintain(db):
 
 def approved_rows(db, version_id, subjects=None):
     """Current reviewed observations, including honest system decisions."""
+    from .current_publications import active_sql
     rows=[];size=0
     with db.cursor(name='rocksuite_reviewed_input') as cursor:
         # Read indexed decisions within this source before loading payloads.
@@ -76,7 +77,7 @@ def approved_rows(db, version_id, subjects=None):
           FROM decisions d JOIN source_fact_revisions r ON r.fact_id=d.fact_id AND r.sha256=d.fact_sha256
           WHERE d.fact_id=f.id AND d.decision='approved'
             AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[])) OFFSET 0
-         ) r ON true WHERE f.version_id=%s AND NOT f.superseded
+         ) r ON true WHERE f.version_id=%s AND NOT f.superseded AND '''+active_sql()+'''
         ), requests AS MATERIALIZED (
          SELECT q.id,q.authorization_id,q.payload_sha256,q.input ? 'system' automatic
          FROM (SELECT DISTINCT request_id FROM reviewed) r JOIN decision_requests q ON q.id=r.request_id

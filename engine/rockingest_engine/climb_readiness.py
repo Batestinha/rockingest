@@ -59,6 +59,7 @@ def required_subject_targets(graph, packet, ref):
 
 
 def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
+    from .current_publications import active_sql, POLICY as PROJECTION_POLICY
     bindings = db.execute('''SELECT b.entity_key,b.source_subject_id FROM source_entity_bindings b
         JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s
         AND (%s::uuid[] IS NULL OR b.source_subject_id=ANY(%s::uuid[])) LIMIT 50001''',
@@ -72,7 +73,7 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
           WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved' AND q.state='committed'
           AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')) approved
         FROM facts f WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s)
-        AND f.field=ANY(%s) LIMIT 100001''', (version_id,list(keys),list(REQUIRED_FIELDS))).fetchall()
+        AND f.field=ANY(%s) AND '''+active_sql()+''' LIMIT 100001''', (version_id,list(keys),list(REQUIRED_FIELDS))).fetchall()
     if len(facts)>100000:
         raise ValueError('climb_readiness_bound')
     for fact in facts:
@@ -82,7 +83,8 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
         AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id
           AND r.protocol=%s AND NOT(r.field=ANY(%s))) AND (
         EXISTS(SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
-          WHERE p.interpretation_id=i.id AND NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s))
+          WHERE p.interpretation_id=i.id AND NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s)
+          AND '''+active_sql()+''')
         OR (i.state<>'excluded' AND (
           EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id AND r.subject_key=ANY(%s))
           OR i.page_ids ?| %s::text[]))) LIMIT 10001''',
@@ -105,6 +107,21 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
                 'revisionId': str(unit['revision_id']) if unit['revision_id'] else None,
                 'targets': []})
             entry['targets']=sorted(set(entry['targets'])|set(targets))
+    # A removed requirement needs independently checked source coverage, even
+    # when the new draft no longer mentions its former subject.
+    heads=db.execute('''SELECT h.*,f.subject_key FROM interpretation_projection_heads h
+        JOIN interpretation_units i ON i.id=h.interpretation_id
+        CROSS JOIN LATERAL jsonb_array_elements_text(h.pending_fact_ids) AS pending(id)
+        JOIN facts f ON f.id=pending.id::uuid
+        WHERE i.version_id=%s AND f.version_id=%s AND f.subject_key=ANY(%s)
+        AND h.policy=%s AND h.revision_id=i.revision_id AND h.evidence_blob=i.evidence_blob
+        AND NOT f.superseded AND NOT f.removed LIMIT 100001''',
+        (version_id,version_id,list(keys),PROJECTION_POLICY)).fetchall()
+    if len(heads)>100000:raise ValueError('climb_readiness_bound')
+    for head in heads:
+        subject=keys[head['subject_key']]
+        held.add(subject)
+        pending(subject,{'id':head['interpretation_id'],'revision_id':head['revision_id']},head['required_targets'])
     for unit in units:
         if not unit['revision_id']:
             # Until this page's native inventory exists, unfinished discovery
@@ -133,6 +150,7 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
     pending=db.execute('''SELECT DISTINCT f.subject_key FROM units u JOIN facts f
         ON f.page_id::text=u.input->>'pageId' WHERE u.version_id=%s AND f.version_id=%s
         AND f.subject_key=ANY(%s) AND NOT f.superseded AND NOT f.removed AND u.receipt IS NULL
+        AND '''+active_sql()+'''
         AND u.kind=ANY(%s)''',(version_id,version_id,list(keys),
         ['capture','render','render_web','extract','image_regions','map_calibration'])).fetchall()
     held.update(keys[r['subject_key']] for r in pending)
