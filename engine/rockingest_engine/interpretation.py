@@ -332,8 +332,11 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
     from .field_reconciliation import is_packet,queue
     if is_packet(packet):return queue(db,row,kind,packet,**extra)
     from .climb_context_work import scoped as scoped_climb, active as climb_context_active
+    from .native_review_scope import limit as limit_native_review, boundary as native_review_boundary
     if climb_context_active(extra.get('climbContext')):
         extra=scoped_climb(graph_for(db,row),packet,extra)
+    if kind in ('repair_interpretation','review_interpretation') and native_review_boundary(extra):
+        extra=limit_native_review(graph_for(db,row),packet,extra)
     if kind!='format_interpretation':
         original=packet
         image_scope=extra.get('scope')
@@ -371,6 +374,7 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
             from .interpretation_publish import reconcile
             reconcile(db,row)
     if kind=='review_interpretation':
+        if native_review_boundary(extra):extra=limit_native_review(graph_for(db,row),packet,extra)
         from .review_batches import ordered_targets,ORDER_POLICY
         if not (extra.get('scope') or extra.get('repairPlan') or extra.get('imageInspectionStage')):
             extra={**extra,'targets':ordered_targets(graph_for(db,row),extra.get('targets',[])),
@@ -421,6 +425,8 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
         else:extra['targets']=visible
     if climb_context_active(extra.get('climbContext')):
         extra=scoped_climb(graph_for(db,row),packet,extra)
+    if kind=='review_interpretation' and native_review_boundary(extra):
+        extra=limit_native_review(graph_for(db,row),packet,extra)
     data={'recipe':k.RECIPE,'interpretationId':str(row['id']),'rootId':str(row['id']),
           'lane':'advance' if kind=='understand' else 'recovery',
           'evidenceBlob':blobs.put(canonical(packet)),'revisionId':str(row['revision_id']) if row.get('revision_id') else None,
@@ -1171,6 +1177,11 @@ actionable findings. Do not require every original in one call or treat bounded 
                 'This review covers the requested climb context; other source records retain their pending checks.')
             instruction+='\n'+CLIMB_CONTEXT_GUIDANCE
             payload['climbContext']=data['climbContext']
+        from .native_review_scope import boundary
+        if boundary(data):
+            instruction=instruction.replace('The first review must cover the entire interpretation.',
+                'Review the current native repair step and its physical dependencies; the remaining steps stay pending.')
+            payload['nativeReviewScope']=boundary(data)
         from .claim_meanings import GUIDANCE
         instruction+='\n'+GUIDANCE+'\n'+GEOMETRY_ACCEPTANCE
         from .geometry_review import POLICY as GEOMETRY_REVIEW_POLICY, GUIDANCE as GEOMETRY_REVIEW_GUIDANCE
@@ -1305,7 +1316,9 @@ def next_review(db, row, packet, graph, **extra):
         scope=targets(graph,packet,extra['climbContext'])
         required=[target for target in required if target in scope]
         issues=[issue for issue in issues if issue['target'] in scope or issue['target']=='graph']
-    queued=work(db,row,'review_interpretation',packet,targets=required,findings=issues,**extra)
+    from .native_review_scope import limit as limit_native_review
+    extra=limit_native_review(graph,packet,{**extra,'targets':required,'findings':issues})
+    queued=work(db,row,'review_interpretation',packet,**extra)
     db.execute("""UPDATE interpretation_units SET completed_at=NULL,state=CASE WHEN EXISTS(
         SELECT 1 FROM units WHERE id=%s AND kind='diagnose_interpretation')
         THEN 'diagnosing' ELSE 'verifying' END WHERE id=%s""",(queued,row['id']))
@@ -1464,6 +1477,8 @@ def recover_technical_failure(db, unit, code):
     row,packet,graph=request_context(db,unit)
     from .climb_context_work import carry
     context=carry(unit['input'])
+    from .native_review_scope import carry as carry_native_review
+    context.update(carry_native_review(unit['input']))
     if unit['kind']=='review_interpretation' and len(unit['input'].get('targets',[]))>1:
         batch=max(1,len(unit['input']['targets'])//2)
         work(db,row,'review_interpretation',packet,targets=unit['input']['targets'][:batch],
@@ -1516,6 +1531,7 @@ def commit(db,unit,version,result):
     review_instructions=({'instructions':data['reviewInstructions']} if review_context else {})
     from .climb_context_work import carry as carry_climb_context, pending as context_pending
     review_context.update(carry_climb_context(data))
+    from .native_review_scope import carry as carry_native_review
     if result.get('contextBlob'):
         packet=json.loads(blobs.read(result['contextBlob']))
         data={**data,'evidenceBlob':result['contextBlob']}
@@ -1621,7 +1637,8 @@ def commit(db,unit,version,result):
              responseSchema=result['responseSchema'],responseKind=result['responseKind'],
              findings=data.get('findings',[]),targets=data.get('targets',[]),
              cycle=str(unit['id']),repairPlan=data.get('repairPlan'),lane=data.get('lane','recovery'),formatFailures=failures,
-             formatAttempts=format_attempts,formatSourceBlob=data.get('formatSourceBlob',result['rawResponseBlob']),**review_context)
+             formatAttempts=format_attempts,formatSourceBlob=data.get('formatSourceBlob',result['rawResponseBlob']),
+             **carry_native_review(data),**review_context)
         return
     if 'graph' in result:
         # A new source comparison registered during this call must survive
@@ -1644,6 +1661,7 @@ def commit(db,unit,version,result):
         next_review(db,row,packet,graph,previousChecks=before_checks,
                     previousFindingIds=[f['id'] for f in before_findings],repairPlan=data.get('repairPlan'),
                     scope=data.get('scope'),evidenceScope=data.get('evidenceScope'),lane=data.get('lane','recovery'),
+                    **({'nativeReviewScope':data['nativeReviewScope']} if data.get('nativeReviewScope') else {}),
                     **review_instructions,**review_context)
         audit(db,None,'interpretation.revision',row['id'],{'revisionId':revision,'workId':str(unit['id']),
             'patch':result.get('patch'),'validationFindings':len(result['validation']),'recipe':k.RECIPE})
@@ -1736,7 +1754,10 @@ def commit(db,unit,version,result):
             # This context is verified; ordinary arbitration may select another
             # climb. Never turn that into whole-source acceptance.
             review_context.pop('climbContext',None)
-    if complete:
+    from .native_review_scope import continue_step as continue_native_step
+    if not complete and continue_native_step(db,row,previous,packet,unit,current,open_issues):
+        pass
+    elif complete:
         finish_verified(db,row)
     elif data.get('repairPlan'):
         step,*rest=data['repairPlan']
