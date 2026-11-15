@@ -559,6 +559,7 @@ def seal(row,candidate):
 
 
 def accepted(db,row,receipt):
+    """Record the owner's acceptance; the caller asks for assembly once this has committed."""
     compiler('receipt',receipt)
     if any(receipt[k]!=row['payload'][k] for k in ('idempotencyKey','climbId','revisionId','revision','operation')) or receipt['payloadSha256']!=row['payload_sha256']:
         raise RuntimeError('climb_receipt_mismatch')
@@ -568,7 +569,62 @@ def accepted(db,row,receipt):
         ('imported' if receipt['operation']=='UPSERT' else 'withdrawn',row['source_id'],row['climb_id'],
          'imported' if receipt['operation']=='UPSERT' else 'withdrawn'))
     candidate=db.execute('SELECT subject_id FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()
-    request(db,row['version_id'],subjects=[str(candidate['subject_id'])] if candidate else None)
+    return [str(candidate['subject_id'])] if candidate else None
+
+
+def wake(row, *, subjects=None, climb_id=None):
+    """Ask for assembly after a delivery outcome has committed, in its own transaction.
+
+    The source's assembly request row is shared by all of its work. Waiting for it
+    inside the outcome's transaction once timed out and rolled the outcome back, so a
+    superseded revision stayed waiting with no attempt scheduled and held every later
+    revision of its climb (Cabo da Roca, 2026-11-15). The climb itself is still woken
+    when the shared row stays busy."""
+    try:
+        with connect() as db:
+            db.execute("SET LOCAL statement_timeout='20s'")
+            request(db, row['version_id'], subjects=subjects, climb_id=climb_id)
+    except Exception as error:
+        logging.getLogger(__name__).warning('climb delivery %s wake deferred: %s', row['id'], type(error).__name__)
+        with connect() as db:
+            db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now()
+                WHERE source_id=%s AND (climb_id=%s OR subject_id::text=ANY(%s))''',
+                (row['source_id'], row['climb_id'], list(subjects or [])))
+
+
+# A pending or waiting delivery older than this with no scheduled attempt is resumed.
+RESUME_AFTER_MINUTES = 10
+
+
+def resume_deliveries(db):
+    """Every pending or waiting climb delivery keeps a scheduled attempt.
+
+    A delivery whose own failure handling could not commit ended without a next
+    attempt; its waiting revision then held every later revision of the climb.
+    Resuming repeats only the ordinary delivery: the receipt lookup, freshness
+    checks and seal decide again."""
+    rows = db.execute('''SELECT id,attempt FROM climb_outbox WHERE state IN ('pending','waiting')
+        AND created_at<now()-%s*interval '1 minute' ORDER BY created_at LIMIT 64''', (RESUME_AFTER_MINUTES,)).fetchall()
+    if not rows:
+        return []
+    from .climb_execution import DELIVERY
+    queues = [DELIVERY, 'delivery', 'climbs']
+    active = {w['workflow_uuid'].split(':')[1] for w in db.execute('''SELECT workflow_uuid FROM dbos.workflow_status
+        WHERE queue_name=ANY(%s) AND status IN ('ENQUEUED','PENDING')
+        UNION ALL SELECT workflow_uuid FROM dbos.workflow_status WHERE status='DELAYED' AND queue_name=ANY(%s)''',
+        (queues, queues)).fetchall() if w['workflow_uuid'].startswith('deliver-climb:')}
+    resumed = []
+    for row in rows:
+        if str(row['id']) in active:
+            continue
+        key = f"deliver-climb:{row['id']}:{row['attempt']}:resumed:{int(time.time())//(RESUME_AFTER_MINUTES*60)}"
+        if db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', (key,)).fetchone():
+            continue
+        enqueue(db, 'deliver_climb', key, [str(row['id']), row['attempt']], queue=DELIVERY)
+        resumed.append(str(row['id']))
+    if resumed:
+        audit(db, None, 'rocksuite.climb_delivery.resumed', None, {'deliveries': resumed, 'reason': 'no_scheduled_attempt'})
+    return resumed
 
 
 @DBOS.step(name='deliver_rocksuite_climb_once')
@@ -587,7 +643,8 @@ def deliver_once(delivery_id, attempt):
             response=client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/climb-deliveries/'+delivery_id+'/receipt',
                 params={'payloadSha256':row['payload_sha256']},headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
         if response.is_success:
-            with connect() as db:accepted(db,row,checked_json(response))
+            with connect() as db:subjects=accepted(db,row,checked_json(response))
+            wake(row,subjects=subjects)
             return
         if response.status_code!=404:raise RuntimeError('climb_receipt_lookup_pending')
         compiler('validate', row['payload'])
@@ -616,15 +673,17 @@ def deliver_once(delivery_id, attempt):
             if response.status_code==409 and len(response.content)<65536 and response.json().get('error') in ('climb_revision_conflict','SOURCE_REVISION_CONFLICT','DELIVERY_CONFLICT','climb_context_withdrawal_required'):
                 raise RuntimeError('climb_owner_changed')
             receipt=checked_json(response)
-        with connect() as db:accepted(db,row,receipt)
+        with connect() as db:subjects=accepted(db,row,receipt)
+        wake(row,subjects=subjects)
         return
     except Exception as error:
         code = str(error) if isinstance(error, (ValueError, RuntimeError)) else 'climb_service_unavailable'
-        with connect() as db:
-            if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb'):
+        if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb'):
+            with connect() as db:
                 db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
-                request(db, row['version_id'],climb_id=row['climb_id'])
-                return
+            wake(row,climb_id=row['climb_id'])
+            return
+        with connect() as db:
             db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s", (attempt+1, code[:200], delivery_id))
             enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='climb-delivery', delay=retry_delay(code, attempt))
 

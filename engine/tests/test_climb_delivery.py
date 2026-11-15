@@ -627,6 +627,48 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state,error_code FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone(),
                 {'state':'superseded','error_code':'climb_owner_changed'})
 
+    def test_a_superseded_revision_commits_even_when_the_source_request_row_is_busy(self):
+        # Cabo da Roca 2026-11-15: waiting for the source's shared assembly request row inside the
+        # outcome's transaction timed out, rolled the supersession back and left no next attempt.
+        from rockingest_engine import climb_work as work
+        f,version,owner,row=self.ready();compile_original=assembly.compiler
+        with connect() as db:
+            work.discover(db,f['version'])
+            db.execute('UPDATE climb_work SET climb_id=%s WHERE subject_id=%s',(row['climb_id'],f['subject']))
+            before=db.execute('SELECT generation FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()['generation']
+        def changed(operation,value):
+            if operation=='validateGraph':raise ValueError('climb_assembly_failed')
+            return compile_original(operation,value)
+        busy=psycopg.errors.QueryCanceled('canceling statement due to statement timeout')
+        with patch.dict(os.environ,{'ROCKDB_APPROVED_DELIVERY_ORIGIN':'https://synthetic.invalid'}),patch.object(assembly,'token',return_value='synthetic'), \
+             patch.object(assembly,'owner_deliveries_paused',return_value=False),patch.object(assembly,'snapshot',return_value=owner), \
+             patch.object(assembly,'compiler',side_effect=changed),patch.object(assembly,'request',side_effect=busy), \
+             patch.object(assembly.httpx,'Client') as client,self.assertLogs(assembly.__name__,'WARNING'):
+            client.return_value.__enter__.return_value.get.return_value=httpx.Response(404,json={})
+            inspect.unwrap(assembly.deliver_once)(str(row['id']),0)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone()['state'],'superseded')
+            self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()['generation'],
+                             before+1,'the climb is woken without the shared row')
+
+    def test_a_waiting_delivery_without_a_scheduled_attempt_is_resumed_once(self):
+        f,version,owner,row=self.ready();key='deliver-climb:'+str(row['id'])+':0'
+        with connect() as db:
+            self.assertNotIn(str(row['id']),assembly.resume_deliveries(db),'a scheduled delivery is left alone')
+            # Its last attempt ended without scheduling another (the failure handling could not commit).
+            db.execute("UPDATE climb_outbox SET state='waiting',attempt=6,error_code='climb_processing_pending' WHERE id=%s",(row['id'],))
+            db.execute("UPDATE dbos.workflow_status SET status='ERROR' WHERE workflow_uuid=%s",(key,))
+            self.assertNotIn(str(row['id']),assembly.resume_deliveries(db),'a recent delivery is still being handled')
+            db.execute("UPDATE climb_outbox SET created_at=now()-interval '1 hour' WHERE id=%s",(row['id'],))
+            self.assertIn(str(row['id']),assembly.resume_deliveries(db))
+            resumed=db.execute("SELECT queue_name,status FROM dbos.workflow_status WHERE workflow_uuid LIKE %s",
+                               ('deliver-climb:'+str(row['id'])+':6:resumed:%',)).fetchall()
+            self.assertEqual(resumed,[{'queue_name':'climb-delivery','status':'ENQUEUED'}])
+            self.assertNotIn(str(row['id']),assembly.resume_deliveries(db),'resumed once')
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE action='rocksuite.climb_delivery.resumed' AND details->'deliveries' ? %s",
+                                       (str(row['id']),)).fetchone())
+            db.rollback()
+
     def test_bad_branch_does_not_roll_back_an_independent_climb_in_the_same_source(self):
         f=self.fixture();other=self.fixture(f)
         version,rows,owner,candidate=self.candidate(other);persist=assembly.persist_candidate
