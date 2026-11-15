@@ -17,7 +17,7 @@ def _data(legacy):
 def _node(id, kind, parent, name=None, maps='ABSENT'):
     return {'id': id, 'kind': kind, 'name': name or id.title(), 'aliases': [], 'parentId': parent,
             'evidence': [{'pageNumber': 1, 'quote': (name or id) + ' printed in the guide'}],
-            'whereabouts': None, 'pageNumbers': [1],
+            'whereabouts': None,
             'guideMaps': {'status': maps, 'pageNumbers': [1] if maps == 'PRESENT' else [],
                           'reason': 'The guide prints no map of this place'}}
 
