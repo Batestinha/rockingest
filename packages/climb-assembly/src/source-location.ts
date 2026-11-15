@@ -3,6 +3,18 @@ import type {CurrentSourceFact} from './source-record.js';
 import {sourceScalarFacts} from './source-record.js';
 import {unsupportedSourceGuess} from './source-integrity.js';
 
+/** A qualified source statement remains qualified in the shared language.
+ * This adapter never chooses a competing reading or upgrades it to a point. */
+function whereabouts(value:unknown):string|undefined{
+  if(typeof value==='string')return value.trim()||undefined;
+  if(!value||typeof value!=='object')return undefined;
+  const statement=value as {type?:unknown;value?:unknown;alternatives?:unknown;explanation?:unknown};
+  if(statement.type!=='source_alternatives'||typeof statement.value!=='string'||!statement.value.trim()||
+    !Array.isArray(statement.alternatives)||statement.alternatives.length||
+    typeof statement.explanation!=='string'||!statement.explanation.trim())return undefined;
+  return statement.value.trim()+'\n'+statement.explanation.trim();
+}
+
 /** Printed numbers and filler such as ?? identify source entries, not names. */
 export function sourceClimbName(rows:readonly CurrentSourceFact[]):string{
   const name=sourceScalarFacts(rows).filter(f=>f.operation==='upsert'&&['name','source_name'].includes(f.field)&&typeof f.value==='string')
@@ -18,10 +30,11 @@ export function sourceLocationHint(branch:readonly {kind:string;rows:readonly Cu
   const names:string[]=[];
   for(const [index,subject] of branch.entries()){
     const rows=subject.rows.filter(r=>r.fact.operation==='upsert'&&!unsupportedSourceGuess(r));
-    const description=rows.filter(r=>['location_description','whereabouts','source_whereabouts'].includes(r.fact.field)&&typeof r.fact.value==='string'&&r.fact.value.trim()).at(-1);
+    const description=rows.filter(r=>['location_description','whereabouts','source_whereabouts'].includes(r.fact.field))
+      .map(row=>({row,text:whereabouts(row.fact.value)})).filter(item=>item.text&&item.text.length<=4000).at(-1);
     if(description){
       for(const row of rows)evidenceIds.add(row.fact.revisionId);
-      return {description:String(description.fact.value).trim().slice(0,4000),evidenceIds:[...evidenceIds]};
+      return {description:description.text!,evidenceIds:[...evidenceIds]};
     }
     for(const row of rows)if(['subject_relation','spatial_observation'].includes(row.fact.field))evidenceIds.add(row.fact.revisionId);
     if(index&&['SECTOR','AREA','REGION'].includes(subject.kind)){

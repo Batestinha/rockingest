@@ -28,6 +28,7 @@ STRUCTURE_FIELDS = ('name', 'source_name', 'source_label', 'subject_relation', '
 # grade/date. A current native projection proves their own dependency closure.
 # Discipline must also reach the shared record independently of such doubts.
 NATIVE_CLIMB_FIELDS = REQUIRED_FIELDS | {'topo_feature', 'climbing_discipline'}
+QUALIFIED_WHEREABOUTS_POLICY = 'verified-qualified-whereabouts-v1'
 
 
 def doubt(fact=''):
@@ -37,6 +38,22 @@ def doubt(fact=''):
     return f"""(NOT {fact}ready OR coalesce({fact}verification_note,'') LIKE 'Open review finding%%'
         OR (({fact}uncertain OR {alternatives}) AND NOT ({alternatives}
             AND {fact}value->'value'='null'::jsonb AND coalesce({fact}value->'alternatives','[]'::jsonb)='[]'::jsonb)))"""
+
+
+def qualified_whereabouts(fact='f.'):
+    """A verified textual whereabouts can honestly lack an exact position.
+
+    This predicate alone grants no approval: clean_facts also requires current
+    independent native acceptance and its verified dependency closure. Competing
+    readings, coordinates and other scalar attributes keep the ordinary gate.
+    The immutable value and its complete explanation remain attached.
+    """
+    return f"""({fact}ready AND coalesce({fact}verification_note,'') NOT LIKE 'Open review finding%%'
+        AND {fact}field IN ('location_description','whereabouts','source_whereabouts')
+        AND {fact}value->>'type'='source_alternatives'
+        AND jsonb_typeof({fact}value->'value')='string' AND btrim({fact}value->>'value')<>''
+        AND {fact}value->'alternatives'='[]'::jsonb
+        AND jsonb_typeof({fact}value->'explanation')='string' AND btrim({fact}value->>'explanation')<>'')"""
 
 
 def clean_facts(db, version_id, limit=BATCH):
@@ -57,7 +74,8 @@ def clean_facts(db, version_id, limit=BATCH):
         flagged AS (SELECT DISTINCT subject_key FROM facts flagged_fact WHERE version_id=%(version)s AND NOT superseded AND NOT removed
             AND {doubt()} AND {active_sql('flagged_fact')})
         SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
-        WHERE f.version_id=%(version)s AND NOT f.superseded AND NOT f.removed AND NOT {doubt('f.')}
+        WHERE f.version_id=%(version)s AND NOT f.superseded AND NOT f.removed
+            AND (NOT {doubt('f.')} OR ({qualified_whereabouts()} AND {native_verified}))
             AND {active_sql()}
             -- Native publication already validates each target's current parent
             -- and feature closure. A different climb still being repaired in
