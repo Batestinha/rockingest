@@ -109,6 +109,8 @@ class OneSourceNeverStopsThePass(unittest.TestCase):
             def fetchall(self): return self.rows
         class Db:
             def execute(self, sql, *args): return Result([{'id': 'a'}, {'id': 'b'}])
+            def commit(self): pass
+            def rollback(self): pass
             def transaction(self):
                 class Scope:
                     def __enter__(self): return self

@@ -9,6 +9,41 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_positioning_releases_completed_source_before_reading_another_guide(self):
+        from rockingest_engine import place_positions as positions,climb_work as work
+        sources=[self.fixture(),self.fixture()]
+        versions=sorted(f['version'] for f in sources);visited=[]
+        with connect() as db:
+            for f in sources:work.discover(db,f['version'])
+        def process(db,version,paused):
+            key=str(version['id']);visited.append(key)
+            if key==versions[1]:
+                with connect() as reader:
+                    reader.execute("SET LOCAL lock_timeout='100ms'")
+                    reader.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE NOWAIT',(versions[0],))
+                    ready=reader.execute('SELECT generation FROM climb_work WHERE version_id=%s FOR UPDATE NOWAIT',(versions[0],)).fetchone()
+                    self.assertEqual(ready['generation'],2,'The earlier source must already be committed')
+            db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(key,))
+            db.execute('UPDATE climb_work SET generation=generation+1 WHERE version_id=%s',(key,))
+            if key==versions[1]:raise ValueError('Synthetic second-source failure')
+        with connect() as db:
+            class SelectedSources:
+                def execute(self,sql,args=None):
+                    if 'SELECT v.*,r.state AS interpretation_state' in sql:
+                        sql+=' AND v.id=ANY(%s::uuid[]) ORDER BY v.id';args=(versions,)
+                    return db.execute(sql,args)
+                def transaction(self):return db.transaction()
+                def commit(self):return db.commit()
+                def rollback(self):return db.rollback()
+            with patch.dict(positions._positions_checked,{},clear=True),patch.object(positions,'version_tokens',return_value={}),\
+                    patch.object(positions,'_human_digest',return_value='unchanged'),\
+                    patch.object(positions,'_schedule_version',side_effect=process),\
+                    patch.object(positions,'_schedule_settled_version',side_effect=process),\
+                    self.assertLogs(positions.__name__,'ERROR'):
+                positions.schedule(SelectedSources())
+            self.assertEqual(visited,versions)
+            self.assertEqual([db.execute('SELECT generation FROM climb_work WHERE version_id=%s',(v,)).fetchone()['generation'] for v in versions],[2,1])
+
     def test_progress_names_admitted_climbs_without_claiming_work_as_imports(self):
         from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_reporting
         f=self.fixture();other=self.fixture(f)

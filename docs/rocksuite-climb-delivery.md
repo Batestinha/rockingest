@@ -120,6 +120,10 @@ use the climb queue. Media staging has its own bounded queue, so an upload canno
 hold completion. None waits behind retained source-wide assembly jobs. Prepared
 work keeps the existing provider admission limits,
 source ordering, pause controls and paid-call fences.
+Positioning maintenance commits each source before reading the next guide's
+maps. A completed source's publication and climb-work locks must not remain
+held throughout a catalogue-wide pass; a later source failure cannot roll back
+that committed progress.
 For sources authorizing automatic publication, completion applies the existing
 independent-check and review rules to the climb and its asserted ancestors.
 Those verified facts do not wait for a source-wide catalogue pass. Active human
