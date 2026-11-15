@@ -22,6 +22,10 @@ or ?? is an identity label, not a name. For location assess the precise/estimate
 whereabouts description or rough sketch can remain available even when that position is absent.
 No notion of location at all cannot qualify for delivery. Grade and other optional characterisers are not
 completeness requirements. Assess only this climb and its relevant ancestry. Return JSON.'''
+RULES += ''' An original marked capture="web-text" is the complete text capture of a web page; that web page's
+pictures were captured as separate originals with their own page numbers. Its lack of a page image is not missing or
+unreadable evidence. A link to an online map, file or website that this source capture does not contain is not part of
+the source: name it in the reason, but it neither makes the information PRESENT nor requires more pages.'''
 RULES += ''' For a container assessment, guidebook_map means every original guidebook map
 covering this named sector, area or region, including relevant overview maps on other pages.
 If the cited pages cannot establish this scope, return UNRESOLVED and identify the additional

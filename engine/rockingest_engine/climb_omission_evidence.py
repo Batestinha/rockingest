@@ -62,7 +62,7 @@ def questions(db, version, candidate):
         groups.setdefault(key,[]).append(element)
     all_pages=sorted({p for ids,_ in groups for p in ids})
     if len(all_pages)>2048:raise ValueError('climb_omission_evidence_bound')
-    pages={str(r['id']):r for r in db.execute('''SELECT id,number,sha256,image_blob,text,title
+    pages={str(r['id']):r for r in db.execute('''SELECT id,number,sha256,image_blob,text,title,url
         FROM pages WHERE id=ANY(%s::uuid[]) ORDER BY number,id''',(all_pages,)).fetchall()}
     result=[]
     for (ids,related),elements in groups.items():
@@ -95,11 +95,17 @@ def evidence(pages):
     originals=[{'id':str(p['id']),'number':p['number'],'sha256':p['sha256'],
         'imageSha256':p['image_blob'],'title':p['title'],'text':p['text'],
         **{k:p[k] for k in ('textStart','textEnd','textLength') if k in p},
+        # A web page's text capture has no page image by design: its pictures
+        # are separate originals. Say so, rather than leave a missing image.
+        **({'capture':'web-text'} if p.get('url') and not p['image_blob'] else {}),
         'image':images.index(p['image_blob'])+1 if p['image_blob'] else None} for p in pages]
     return originals,images
 
 
 def manifest(pages):
+    # The web-text marker is part of the question: only questions citing a web
+    # page's text capture change identity; scanned-guide questions are unchanged.
     return [{'id':str(p['id']),'number':p['number'],'title':p['title'],'sha256':p['sha256'],
         'imageSha256':p['image_blob'],'textSha256':wire_digest(p['text'] or ''),
-        'textLength':len(p['text'] or '')} for p in pages]
+        'textLength':len(p['text'] or ''),
+        **({'capture':'web-text'} if p.get('url') and not p['image_blob'] else {})} for p in pages]

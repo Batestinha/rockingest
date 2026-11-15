@@ -1122,3 +1122,22 @@ DROP TRIGGER IF EXISTS climb_requirement_input ON climb_requirements;
 CREATE TRIGGER climb_requirement_input BEFORE UPDATE OR DELETE ON climb_requirements
  FOR EACH ROW EXECUTE FUNCTION retain_climb_requirement_input();
 INSERT INTO engine_schema(version) VALUES(52) ON CONFLICT DO NOTHING;
+-- 53: verified guide outline. A source opts in; its verified outline is the only
+-- container ancestry for RockSuite climb assembly (guide_outline.py).
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS structure_policy text;
+DO $$ BEGIN
+ ALTER TABLE sources ADD CONSTRAINT sources_structure_policy CHECK (structure_policy IS NULL OR structure_policy IN ('guide-outline-v1'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE TABLE IF NOT EXISTS guide_outlines (
+ version_id uuid PRIMARY KEY REFERENCES versions(id), policy text NOT NULL, input_sha256 text NOT NULL,
+ read_unit_id uuid NOT NULL REFERENCES units(id), verify_unit_id uuid NOT NULL REFERENCES units(id),
+ outline jsonb NOT NULL, outline_sha256 text NOT NULL, structure jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS guide_outline_nodes (
+ entity_key text PRIMARY KEY REFERENCES entities(key), version_id uuid NOT NULL REFERENCES versions(id),
+ node_id text NOT NULL, subject_id uuid NOT NULL, UNIQUE(version_id,node_id)
+);
+CREATE TABLE IF NOT EXISTS guide_outline_map_assets (
+ map_id uuid PRIMARY KEY, asset_id uuid NOT NULL REFERENCES climb_media_assets(asset_id)
+);
+INSERT INTO engine_schema(version) VALUES(53) ON CONFLICT DO NOTHING;

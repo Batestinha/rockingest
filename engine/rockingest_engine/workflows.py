@@ -250,6 +250,9 @@ def perform(unit, source, version):
     if kind == 'climb_approach_route':
         from .climb_approach_routing import perform as route_approach
         return route_approach(unit)
+    if kind in ('climb_outline_read', 'climb_outline_verify'):
+        from .guide_outline import perform as read_outline
+        return read_outline(unit)
     if kind in ('climb_access_assess', 'climb_access_verify'):
         from .climb_preparation import perform as assess_access
         return assess_access(unit)
@@ -571,6 +574,9 @@ def commit_result(db, unit, source, version, result):
     if unit['kind'] == 'climb_approach_route':
         from .climb_approach_routing import commit as commit_approach
         return commit_approach(db, unit, result)
+    if unit['kind'] in ('climb_outline_read', 'climb_outline_verify'):
+        from .guide_outline import commit as commit_outline
+        return commit_outline(db, unit, result)
     if unit['kind'] in ('climb_access_assess', 'climb_access_verify'):
         from .climb_preparation import commit as commit_access
         return commit_access(db,unit,result)
