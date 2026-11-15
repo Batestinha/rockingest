@@ -130,9 +130,20 @@ def settlement_subjects(candidate):
     """Dependencies whose own source review must be settled before delivery.
 
     Readings the verified guide outline assigned to a place contribute only
-    their reviewed facts: the outline answered their identity question."""
-    exempt = set(candidate.get('outlineSubjects') or [])
+    their reviewed facts: the outline answered their identity question. A climb
+    reading the verified sector inventory matched is settled by that inventory."""
+    exempt = set(candidate.get('outlineSubjects') or []) | set(candidate.get('inventorySubjects') or [])
     return [d for d in candidate['dependencies'] if d not in exempt]
+
+
+def inventory_current(db, version_id, candidate):
+    """Every sector inventory decision a candidate relied on still holds."""
+    from .climb_inventory import adopted, decision
+    for subject, proof in (candidate.get('climbInventory') or {}).items():
+        row = adopted(db, version_id, proof['sector'])
+        if not row or decision(row['structure'], subject) != ('settled', proof['verificationId']):
+            return False
+    return True
 
 
 def bound_rows(db, version_id, candidate):
@@ -262,7 +273,8 @@ def queue(db, version, payload, owner=None):
         raise ValueError('climb_assembly_binding')
     if payload['operation']=='UPSERT':
         candidate=assembly['candidate'];dependencies=candidate['dependencies']
-        if not processing_gate(db,version['id'],settlement_subjects(candidate)):raise ValueError('climb_processing_changed')
+        if not processing_gate(db,version['id'],settlement_subjects(candidate)) or not inventory_current(db,version['id'],candidate):
+            raise ValueError('climb_processing_changed')
         if sorted(str(r['revision_id']) for r in bound_rows(db,version['id'],candidate)
                   if r['payload']['sourceSubjectId'] in dependencies)!=candidate['evidenceRevisionIds']:
             raise ValueError('climb_evidence_changed')
@@ -478,6 +490,8 @@ def proof(db, body):
     if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise ValueError('climb_evidence_changed')
     if not processing_gate(db, row['version_id'], settlement_subjects(candidate['candidate'])):
         raise ValueError('climb_processing_pending')
+    if not inventory_current(db, row['version_id'], candidate['candidate']):
+        raise ValueError('climb_evidence_changed')
     from .climb_approach_routing import verify_receipts
     verify_receipts(db, row['version_id'], candidate['candidate'])
     deps=candidate['candidate']['dependencies']

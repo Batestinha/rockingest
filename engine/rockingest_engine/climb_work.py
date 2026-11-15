@@ -282,6 +282,30 @@ def media(db, version, subjects, structure=None, *, plan=False, evidence=()):
     return result, pending
 
 
+def inventory_decision(db, version, structure, climb, chain, candidate, *, settled):
+    """What the verified sector inventory decides for one climb reading.
+
+    None when the source has no inventory or it does not decide; a blocker code for a
+    reading the inventory found is not a climb of its own (a duplicate, a non-climb, one
+    outside the sector or one whose reviewed facts disagree with the guide); otherwise the
+    inventory proof for a matching reading, which then needs no native re-review. A climb
+    already settled natively keeps that settlement and neither waits for nor is held by
+    its sector's inventory; a held reading still settles natively later."""
+    if not structure or settled:
+        return None
+    from . import climb_inventory
+    if not climb_inventory.enabled(db, version['id']):
+        return None
+    sector = climb_inventory.climb_sector(structure, chain.get(climb, ()))
+    if not sector:
+        return None
+    adopted = climb_inventory.ensure(db, version, structure, sector, candidate)
+    decided = climb_inventory.decision(adopted, climb) if adopted else None
+    if decided is None or isinstance(decided, str):
+        return decided
+    return {'sector': sector, 'verificationId': decided[1]}
+
+
 def outline_structure(db, version):
     """The verified outline used by assembly, when the source opted in."""
     from . import guide_outline
@@ -311,18 +335,23 @@ def maintain(db):
         db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
 
 
-def source_requirements(db, job, subjects, rows, settled, pending, obligations):
+def source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=None):
+    inventory = inventory or {}
     result = []
     for subject in subjects:
         evidence = sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId']==subject)
+        # A reading the verified sector inventory settled owes no native re-review.
         inputs = {'subjectId':subject, 'evidenceRevisionIds':evidence,
-                  'native':{root:{target:item['sha256'] for target,item in targets.items()}
-                      for root,targets in obligations.get(subject,{}).items()}}
+                  'native':{} if subject in inventory else {root:{target:item['sha256'] for target,item in targets.items()}
+                      for root,targets in obligations.get(subject,{}).items()},
+                  **({'climbInventory':inventory[subject]} if subject in inventory else {})}
         requirement = requirements.require(db, job['version_id'], 'subject:'+subject, 'source-evidence', inputs)
         if subject in settled and evidence:
             requirements.finish(db, requirement['id'], 'verified', receipt={'evidenceRevisionIds':evidence,
-                'nativeRequirementsSettled':True})
+                **({'climbInventory':inventory[subject]} if subject in inventory else {'nativeRequirementsSettled':True})})
         result.append(requirement)
+        if subject in inventory:
+            continue
         for root, targets in obligations.get(subject, {}).items():
             for target, item in targets.items():
                 requirement = requirements.require(db, job['version_id'], 'native:'+root+':'+target, 'native',
@@ -487,15 +516,27 @@ def complete(work_id, generation):
             from .guide_outline import parent_overrides
             overrides = {k:v for k,v in parent_overrides(structure, chain).items() if k in subjects}
         pending = {}; obligations = {}
-        settled = sorted(settled_subjects(db, version['id'], subjects, pending_work=pending,obligations=obligations))
+        native_settled = sorted(settled_subjects(db, version['id'], subjects, pending_work=pending,obligations=obligations))
+        settled, inventory = native_settled, {}
+        decided = inventory_decision(db, version, structure, str(job['subject_id']), chain,
+                                     {'_workId': work_id, '_generation': generation}, settled=str(job['subject_id']) in settled)
+        if isinstance(decided, str):
+            # The verified sector inventory says this reading is not a climb of its own.
+            db.execute('''UPDATE climb_work SET state='blocked',blocker=%s,
+                completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',
+                (Jsonb([decided]), generation, work_id))
+            return
+        if decided:
+            inventory = {str(job['subject_id']): decided}
+            settled = sorted(set(settled) | set(inventory))
         from .climb_discovery import obligations as original_obligations
         original_obligations(db,job,pending,obligations)
-        source_requirements(db, job, subjects, rows, settled, pending, obligations)
+        source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=inventory)
         # Resolving a shared requirement can wake another climb. Release those
         # row locks before native recovery takes its version -> root locks.
         db.commit()
         ensure_native(db,version['id'],{'id':job['climb_id'] or str(job['id']),
-            'requiredWork':pending_climb_work(subjects,pending,{})})
+            'requiredWork':pending_climb_work([s for s in subjects if s not in inventory],pending,{})})
         if not any(r['payload']['sourceSubjectId']==str(job['subject_id']) and r['payload']['operation']=='upsert' for r in rows):
             review=assembly.retracted_climbs(rows).get(str(job['subject_id']))
             if review and assembly.processing_gate(db,version['id'],[str(job['subject_id'])]):
@@ -533,8 +574,9 @@ def complete(work_id, generation):
     candidate.update(_workId=work_id,_generation=generation,
         evidenceRevisionIds=sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in candidate['dependencies']),
         mediaSha256=wire_digest([m for m in climb_media if m['subjectId'] in candidate['dependencies']]),
-        requiredWork=pending_climb_work(candidate['dependencies'], pending, {}),
-        **({'outlineEvidence':evidence,'outlineAccess':access} if evidence or access else {}))
+        requiredWork=pending_climb_work([d for d in candidate['dependencies'] if d not in inventory], pending, {}),
+        **({'outlineEvidence':evidence,'outlineAccess':access} if evidence or access else {}),
+        **({'climbInventory':inventory,'inventorySubjects':sorted(inventory)} if inventory else {}))
     with connect() as db:
         # DBOS serializes the durable invocation. Native planning above and
         # recovery below take the native version lock before any requirement
@@ -546,7 +588,7 @@ def complete(work_id, generation):
         fresh_settled=sorted(settled_subjects(db,version['id'],subjects))
         fresh_media,fresh_pending=media(db,version,media_subjects,structure,evidence=evidence)
         if (sorted(str(r['revision_id']) for r in fresh_rows)!=sorted(str(r['revision_id']) for r in rows)
-                or fresh_settled!=settled or wire_digest([fresh_media,fresh_pending])!=wire_digest([climb_media,pending_media])):
+                or fresh_settled!=native_settled or wire_digest([fresh_media,fresh_pending])!=wire_digest([climb_media,pending_media])):
             # The completion event may have committed just before these new
             # dependency edges became visible. Reconcile that bounded race;
             # waiting for another source event could strand this climb forever.

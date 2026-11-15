@@ -1,0 +1,167 @@
+"""The verified sector climb inventory settles matching readings; isolated PostgreSQL only."""
+import unittest
+from unittest.mock import patch
+
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import climb_assembly as assembly, climb_assessment as assessment, climb_work as work
+from rockingest_engine import climb_inventory as inventory, fact_revisions, guide_outline as outline
+from rockingest_engine.db import connect, digest, uid
+import test_guide_outline as outline_tests
+
+
+def _climb(id, rock, name='Synthetic climb'):
+    return {'id': id, 'rockId': rock, 'kind': 'PROBLEM', 'label': None, 'name': name, 'grade': None,
+            'evidence': [{'pageNumber': 1, 'quote': name}]}
+
+
+def _reading(subject, disposition, climb=None, facts='NOT_APPLICABLE'):
+    return {'subjectId': subject, 'disposition': disposition, 'climbId': climb, 'facts': facts, 'reason': 'Synthetic'}
+
+
+class ClimbInventoryRulesTests(unittest.TestCase):
+    def test_a_reading_belongs_to_the_one_sector_its_parents_reach(self):
+        region, area, sector, other, cliff = uid(), uid(), uid(), uid(), uid()
+        structure = {'nodes': {region: {'kind': 'REGION', 'parentSubjectId': None}, area: {'kind': 'AREA', 'parentSubjectId': region},
+                               sector: {'kind': 'SECTOR', 'parentSubjectId': area}, other: {'kind': 'SECTOR', 'parentSubjectId': area},
+                               cliff: {'kind': 'CLIFF', 'parentSubjectId': sector}},
+                     'legacy': {'cliff-reading': cliff, 'area-reading': area, 'rejected': None}, 'legacyRocks': {'rock': other}}
+        self.assertEqual(inventory.climb_sector(structure, {'cliff-reading'}), sector)
+        self.assertEqual(inventory.climb_sector(structure, {'cliff-reading', 'area-reading'}), sector)
+        self.assertEqual(inventory.climb_sector(structure, {'rock'}), other)
+        self.assertIsNone(inventory.climb_sector(structure, {'cliff-reading', 'rock'}), 'two sectors decide nothing')
+        self.assertIsNone(inventory.climb_sector(structure, {'rejected', 'unknown'}))
+
+    def test_structure_rules_hold_one_primary_reading_per_climb(self):
+        data = {'pages': [{'pageNumber': 1}], 'rocks': [{'id': 'r1'}], 'readings': [{'subjectId': 'a'}, {'subjectId': 'b'}, {'subjectId': 'c'}]}
+        good = {'climbs': [_climb('c1', 'r1')], 'readings': [_reading('a', 'SAME_CLIMB', 'c1', 'MATCH'),
+                _reading('b', 'DUPLICATE', 'c1'), _reading('c', 'NOT_A_CLIMB')], 'summary': ''}
+        self.assertEqual(inventory.structural_errors(data, good), [])
+        bad = {'climbs': [_climb('c1', 'r9'), _climb('c2', None)], 'readings': [_reading('a', 'SAME_CLIMB', 'c1', 'MATCH'),
+               _reading('b', 'SAME_CLIMB', 'c1', 'NOT_APPLICABLE'), _reading('c', 'DUPLICATE', 'c2')], 'summary': ''}
+        errors = ' '.join(inventory.structural_errors(data, bad))
+        for expected in ('rockId must be a supplied rock', 'only SAME_CLIMB states MATCH', 'only one reading is SAME_CLIMB',
+                         "a DUPLICATE needs the climb's SAME_CLIMB reading"):
+            self.assertIn(expected, errors)
+        self.assertIn('every reading must be assigned', ' '.join(inventory.structural_errors(data, {**good, 'readings': good['readings'][:2]})))
+
+    def test_decisions_settle_only_matching_readings(self):
+        structure = {'verificationId': 'v1', 'readings': {'a': {'disposition': 'SAME_CLIMB', 'climbId': 'c1', 'facts': 'MATCH'},
+            'b': {'disposition': 'DUPLICATE', 'climbId': 'c1', 'facts': 'NOT_APPLICABLE'},
+            'c': {'disposition': 'SAME_CLIMB', 'climbId': 'c2', 'facts': 'MISMATCH'},
+            'd': {'disposition': 'UNRESOLVED', 'climbId': None, 'facts': 'NOT_APPLICABLE'},
+            'e': {'disposition': 'OUTSIDE_SECTOR', 'climbId': None, 'facts': 'NOT_APPLICABLE'}}}
+        self.assertEqual(inventory.decision(structure, 'a'), ('settled', 'v1'))
+        self.assertEqual(inventory.decision(structure, 'b'), 'climb_inventory_duplicate')
+        self.assertEqual(inventory.decision(structure, 'c'), 'climb_inventory_mismatch')
+        self.assertEqual(inventory.decision(structure, 'e'), 'climb_inventory_outside_sector')
+        self.assertIsNone(inventory.decision(structure, 'd'))
+        self.assertIsNone(inventory.decision(structure, 'unlisted'))
+
+    def test_patches_and_correction_scope(self):
+        previous = {'climbs': [_climb('c1', 'r1'), _climb('c2', 'r1')], 'readings': [_reading('a', 'SAME_CLIMB', 'c1', 'MATCH'),
+                    _reading('b', 'SAME_CLIMB', 'c2', 'MATCH'), _reading('c', 'UNRESOLVED')], 'summary': 'old'}
+        patch = {'changedClimbs': [_climb('c1', 'r1', 'Renamed')], 'removedClimbIds': ['c2'],
+                 'changedReadings': [_reading('b', 'DUPLICATE', 'c1')], 'summary': ''}
+        merged = inventory.merge(previous, patch)
+        self.assertEqual([c['id'] for c in merged['climbs']], ['c1'])
+        self.assertEqual(merged['climbs'][0]['name'], 'Renamed')
+        self.assertEqual([r['disposition'] for r in merged['readings']], ['SAME_CLIMB', 'DUPLICATE', 'UNRESOLVED'])
+        scope = inventory.scope({'answeredFindings': [{'target': 'reading:c'}], 'patch': patch}, merged)
+        self.assertEqual(scope, {'climbs': ['c1', 'c2'], 'readings': ['a', 'b', 'c']})
+        self.assertFalse(inventory.in_scope({'target': 'climb:c9'}, scope))
+        leave = {'target': 'reading:a', 'problem': 'Cannot tell which climb', 'resolution': 'UNRESOLVE_READING'}
+        self.assertEqual(inventory.unresolve(merged, [leave])['readings'][0]['disposition'], 'UNRESOLVED')
+        self.assertIsNone(inventory.unresolve(merged, [{**leave, 'resolution': 'CORRECT'}]))
+
+
+class ClimbInventoryTests(outline_tests.GuideOutlineTests):
+    def pending_fact(self, f, field, value):
+        """A required fact still under review keeps its reading unsettled."""
+        citation = {'sourceDocumentId': f['version'], 'pageId': f['page'], 'pageNumber': 1, 'sourceText': 'Synthetic named climb',
+                    'imageUrl': None, 'locator': {}, 'evidenceSha256': f['sha']}
+        with connect() as db:
+            fact_id = uid()
+            db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+                fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,'problem','Synthetic climb',%s,%s,%s,%s,%s,true,'synthetic')''',
+                (fact_id, f['version'], f['page'], f['unit'], f['subject'], field, Jsonb(value), Jsonb(citation), digest(fact_id), f['sha']))
+            observation = fact_revisions.observation_id(db, f['source'], f['subject'], field + ':' + fact_id)
+            fact_revisions.materialize(db, db.execute('SELECT * FROM facts WHERE id=%s', (fact_id,)).fetchone(),
+                                       subject_id=f['subject'], observation=observation)
+
+    def test_verified_inventory_settles_a_matching_reading_and_holds_its_duplicate(self):
+        f = self.fixture()
+        twin = self.fixture(f)
+        _, _, owner, _ = self.candidate(f)
+        sector = self.legacy(f, 'sector', 'Praia do Exemplo')
+        for climb in (f, twin):
+            self.relation({**f, 'subject': climb['rock'], 'subject_kind': 'boulder'}, sector)
+            self.pending_fact(climb, 'source_name', 'A reading still under native review')
+        with connect() as db:
+            # No automatic review: the pending facts stay under review.
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s,auto_publish=false WHERE id=%s',
+                       (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            jobs = [db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (c['subject'],)).fetchone()['id'] for c in (f, twin)]
+        self.complete(jobs[0], owner)
+        self.adopt_single_sector(f, [
+            {'subjectId': sector['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'sector'},
+            {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'},
+            {'subjectId': twin['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}])
+        state = self.complete(jobs[0], owner)
+        self.assertIn('unfinished_subject:' + f['subject'], state['blocker'], 'unsettled before the inventory')
+        with connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone(),
+                              'no inventory before the source opts in')
+            self.assertEqual(inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)['to'], inventory.POLICY)
+        state = self.complete(jobs[0], owner)
+        self.assertIn('unfinished_subject:' + f['subject'], state['blocker'])
+        with connect() as db:
+            read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone()
+            data = read['input']['inventoryInput']
+            self.assertEqual({r['subjectId'] for r in data['readings']}, {f['subject'], twin['subject']})
+            self.assertEqual({r['id'] for r in data['rocks']}, {f['rock'], twin['rock']})
+            self.assertTrue(db.execute(f"SELECT {work.preparation_sql('u')} ok FROM units u WHERE u.id=%s", (read['id'],)).fetchone()['ok'],
+                            'the waiting climb makes its sector inventory dispatchable')
+            proposal = {'climbs': [_climb('c1', f['rock'])], 'readings': [_reading(f['subject'], 'SAME_CLIMB', 'c1', 'MATCH'),
+                        _reading(twin['subject'], 'DUPLICATE', 'c1')], 'summary': 'One problem printed twice'}
+            inventory.commit(db, read, {**proposal, 'provider': {}})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.VERIFY)).fetchone()
+            inventory.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+            sector_subject = read['input']['sectorSubjectId']
+            self.assertIsNotNone(inventory.adopted(db, f['version'], sector_subject))
+        self.assertEqual(self.complete(jobs[1], owner)['blocker'], ['climb_inventory_duplicate'])
+        self.complete(jobs[0], owner)
+        with connect() as db:
+            for unit in db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'", (f['version'],)).fetchall():
+                answer = {'assessments': [{'element': unit['input']['elements'][0], 'status': 'ABSENT',
+                    'reason': 'Isolated synthetic original omits this element', 'pageIds': [f['page']]}]}
+                assessment.commit(db, unit, answer)
+                check = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                                   (f['version'], unit['input_key'])).fetchone()
+                assessment.commit(db, check, answer)
+        state = self.complete(jobs[0], owner)
+        with connect() as db:
+            rows = db.execute('SELECT * FROM climb_outbox WHERE version_id=%s', (f['version'],)).fetchall()
+            self.assertEqual(len(rows), 1, state['blocker'])
+            candidate = db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s', (rows[0]['assembly_id'],)).fetchone()['candidate']
+            self.assertEqual(candidate['inventorySubjects'], [f['subject']])
+            self.assertEqual(candidate['climbInventory'][f['subject']]['verificationId'], str(verify['id']))
+            receipt = db.execute('''SELECT receipt FROM climb_requirements WHERE version_id=%s AND resource_key=%s AND receipt IS NOT NULL
+                ORDER BY created_at DESC LIMIT 1''', (f['version'], 'subject:' + f['subject'])).fetchone()['receipt']
+            self.assertEqual(receipt['climbInventory']['verificationId'], str(verify['id']))
+            db.commit(); db.execute('SET TRANSACTION READ ONLY')
+            with patch.object(assembly, 'snapshot', return_value=owner):
+                proof = assembly.proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1',
+                                            'idempotencyKey': str(rows[0]['id']), 'payloadSha256': rows[0]['payload_sha256']})
+            self.assertEqual(proof['payloadSha256'], rows[0]['payload_sha256'])
+
+
+def load_tests(loader, tests, pattern):
+    """Only this module's own tests; the inherited outline and delivery suites run in their modules."""
+    suite = unittest.TestSuite()
+    for case in (ClimbInventoryRulesTests, ClimbInventoryTests):
+        for name in sorted(vars(case)):
+            if name.startswith('test_'):
+                suite.addTest(case(name))
+    return suite

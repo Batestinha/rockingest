@@ -253,6 +253,9 @@ def perform(unit, source, version):
     if kind in ('climb_outline_read', 'climb_outline_verify'):
         from .guide_outline import perform as read_outline
         return read_outline(unit)
+    if kind in ('climb_inventory_read', 'climb_inventory_verify'):
+        from .climb_inventory import perform as read_inventory
+        return read_inventory(unit)
     if kind in ('climb_access_assess', 'climb_access_verify'):
         from .climb_preparation import perform as assess_access
         return assess_access(unit)
@@ -577,6 +580,9 @@ def commit_result(db, unit, source, version, result):
     if unit['kind'] in ('climb_outline_read', 'climb_outline_verify'):
         from .guide_outline import commit as commit_outline
         return commit_outline(db, unit, result)
+    if unit['kind'] in ('climb_inventory_read', 'climb_inventory_verify'):
+        from .climb_inventory import commit as commit_inventory
+        return commit_inventory(db, unit, result)
     if unit['kind'] in ('climb_access_assess', 'climb_access_verify'):
         from .climb_preparation import commit as commit_access
         return commit_access(db,unit,result)
