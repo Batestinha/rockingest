@@ -293,7 +293,10 @@ traces actual ink in small crops of those regions. Rectangles never authorize
 pixel removal. Every crop needs a completed native response; their bound union
 retains the existing per-polygon and total-mask limits. The full repaired photo
 still needs an independent verdict. Failed monolithic localization retains its
-paid partial reply and moves once to these smaller tasks.
+paid partial reply and moves once to these smaller tasks. A completed legacy
+localization whose mask was rejected also moves once to region localization,
+retaining its native answer and rejection unchanged. The rejected polygons
+never become cleanup permission, and this consumes no additional repair budget.
 A timed-out legacy verifier's partial reply is retained as
 unverified context for the smaller review, never replayed indefinitely as if it
 could become a completed answer. This changes neither provider assignments nor
@@ -306,6 +309,11 @@ failure within the same corrective-pass budget, preserving the source lines
 and requiring a new independent check. A failure with the current tracer, or
 a wrong source crop, returns to source interpretation. The search radius for
 finding ink must not loosen the fidelity of the resulting editable line.
+An assembly request delayed in the queue consumes the current source progress
+when it starts. New work arriving during that pass remains a subsequent request;
+it must not require the whole guidebook to become quiet before any climb can
+progress. Each climb still needs current evidence at sealing and delivery.
+
 Within a source, a photograph's corrective passes keep its original queue
 position so that it can finish before later photographs; source-family priority
 still applies.
