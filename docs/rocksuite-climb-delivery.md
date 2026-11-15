@@ -219,6 +219,18 @@ feature introduced by the repair. A removed required record still needs review
 of its original source coverage. The full originals and candidate remain
 available as evidence; scope never hides a contradiction affecting the climb.
 
+Diagnosis obeys the same selected climb boundary as repair and review. New
+climb-context requests carry a versioned transport view containing the climb,
+its dependency closure and complete original passages, including qualifications,
+requested comparisons and attached original photographs. A whole-original
+coverage check includes all records represented on that original. Other records
+and originals remain discoverable by stable ID; an index is not source evidence.
+Global defects or unresolved graph references retain the full input. This view
+does not replace the retained graph or packet: corrections apply as patches to
+the full revision, and full validation and independent acceptance still apply.
+Already attempted requests keep their original input; only unattempted requests
+can acquire this transport policy through an immutable replacement.
+
 An independently verified parent target can be published and reused while its
 source graph's other climbs remain pending. Accepting a context does not finish
 the source, approve neighbouring climbs, resolve out-of-scope findings or waive
