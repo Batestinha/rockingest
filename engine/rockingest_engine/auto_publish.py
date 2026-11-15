@@ -56,6 +56,19 @@ def qualified_whereabouts(fact='f.'):
         AND jsonb_typeof({fact}value->'explanation')='string' AND btrim({fact}value->>'explanation')<>'')"""
 
 
+def settled_readings_sql(version):
+    """SQL: entity keys of readings a verified outline or sector inventory settled."""
+    return f"""SELECT b.entity_key subject_key FROM guide_outlines o
+            CROSS JOIN LATERAL (SELECT key FROM jsonb_each_text(o.structure->'legacy') WHERE value IS NOT NULL
+                UNION SELECT key FROM jsonb_object_keys(o.structure->'legacyRocks') key) a(subject)
+            JOIN source_entity_bindings b ON b.source_subject_id::text=a.subject
+            WHERE o.version_id={version}
+        UNION SELECT b.entity_key FROM climb_inventories i
+            CROSS JOIN LATERAL jsonb_each(i.structure->'readings') r(subject,entry)
+            JOIN source_entity_bindings b ON b.source_subject_id::text=r.subject
+            WHERE i.version_id={version} AND r.entry->>'disposition'='SAME_CLIMB' AND r.entry->>'facts'='MATCH'"""
+
+
 def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     from .current_publications import active_sql
@@ -93,16 +106,21 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             JOIN interpretation_checks c ON c.interpretation_id=p.interpretation_id
                 AND c.target=p.target AND c.dependency_sha256=p.dependency_sha256 AND c.status='accepted'),
         flagged AS (SELECT DISTINCT subject_key FROM facts flagged_fact WHERE version_id=%(version)s AND NOT superseded AND NOT removed
-            AND {doubt()} AND {active_sql('flagged_fact')})
+            AND {doubt()} AND {active_sql('flagged_fact')}),
+        -- A reading the verified guide outline assigned to a place or rock, or the
+        -- verified sector inventory matched as one climb, has its identity question
+        -- answered: pending native re-reviews no longer hold its clear facts.
+        settled_readings AS MATERIALIZED ({settled_readings_sql('%(version)s')})
         SELECT f.* FROM candidates f LEFT JOIN native_verified n ON n.fact_id=f.id
+            LEFT JOIN settled_readings s ON s.subject_key=f.subject_key
         WHERE (NOT {doubt('f.')} OR n.fact_id IS NOT NULL)
             -- CASE makes the existing native exception operational: a verified
             -- candidate need not first expand the entire source's legacy holds.
             -- The fallback retains those holds for every unverified/legacy fact.
-            AND CASE WHEN n.fact_id IS NOT NULL THEN true ELSE
+            AND CASE WHEN n.fact_id IS NOT NULL OR s.subject_key IS NOT NULL THEN true ELSE
                 NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key) END
             AND CASE WHEN f.field=ANY(%(structure)s) THEN true
-                WHEN f.field=ANY(%(climb_fields)s) AND n.fact_id IS NOT NULL THEN true
+                WHEN f.field=ANY(%(climb_fields)s) AND (n.fact_id IS NOT NULL OR s.subject_key IS NOT NULL) THEN true
                 ELSE f.subject_key NOT IN (SELECT subject_key FROM flagged) END
         ORDER BY f.id LIMIT %(limit)s''', {'version': version_id,
                                             'publication_recipe': PUBLICATION_RECIPE, 'readiness_policy': READINESS_POLICY,

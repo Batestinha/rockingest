@@ -46,8 +46,46 @@ class RetiredReviewerTests(delivery_tests.ClimbDeliveryTests):
             db.rollback()
 
 
+class SettledReadingReviewTests(delivery_tests.ClimbDeliveryTests):
+    def unreviewed(self, db, f, field, value, *, ready=True, uncertain=False):
+        from rockingest_engine import fact_revisions
+        from rockingest_engine.db import digest
+        citation = {'sourceDocumentId': f['version'], 'pageId': f['page'], 'pageNumber': 1, 'sourceText': 'Synthetic named climb',
+                    'imageUrl': None, 'locator': {}, 'evidenceSha256': f['sha']}
+        fact_id = uid()
+        db.execute("""INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+            fact_sha256,evidence_sha256,ready,uncertain,recipe) VALUES(%s,%s,%s,%s,%s,'problem','Synthetic climb',%s,%s,%s,%s,%s,%s,%s,'synthetic')""",
+            (fact_id, f['version'], f['page'], f['unit'], f['subject'], field, Jsonb(value), Jsonb(citation), digest(fact_id), f['sha'], ready, uncertain))
+        observation = fact_revisions.observation_id(db, f['source'], f['subject'], field + ':' + fact_id)
+        fact_revisions.materialize(db, db.execute('SELECT * FROM facts WHERE id=%s', (fact_id,)).fetchone(),
+                                   subject_id=f['subject'], observation=observation)
+        return fact_id
+
+    def test_a_verified_inventory_match_is_not_held_by_pending_native_review(self):
+        from rockingest_engine.db import add_unit
+        f = self.fixture()
+        with connect() as db:
+            # A climb field: other flagged details of a subject stay in review by the existing rule.
+            clear = self.unreviewed(db, f, 'topo_feature', {'kind': 'route_line', 'label': '1'})
+            doubtful = self.unreviewed(db, f, 'history', 'A doubtful reading', uncertain=True)
+            self.unreviewed(db, f, 'source_name', 'Still being read', ready=False)  # holds the subject
+            ids = lambda: {str(x['id']) for x in auto_publish.clean_facts(db, f['version'], subjects=[f['subject']])}
+            self.assertNotIn(clear, ids(), 'pending native work holds the subject')
+            read = add_unit(db, f['version'], 'climb_inventory_read', 'synthetic-read', {'sectorSubjectId': uid()})
+            check = add_unit(db, f['version'], 'climb_inventory_verify', 'synthetic-check', {'sectorSubjectId': uid()})
+            structure = {'verificationId': str(check), 'readings': {f['subject']: {'disposition': 'SAME_CLIMB', 'climbId': 'c1', 'facts': 'MATCH'}}}
+            db.execute("""INSERT INTO climb_inventories(version_id,sector_subject_id,policy,input_sha256,read_unit_id,verify_unit_id,
+                inventory,inventory_sha256,structure) VALUES(%s,%s,'climb-inventory-v1','x',%s,%s,'{}','x',%s)""",
+                (f['version'], uid(), read, check, Jsonb(structure)))
+            settled = ids()
+            self.assertIn(clear, settled, 'the verified inventory answered its identity question')
+            self.assertNotIn(doubtful, settled, 'a doubtful reading still needs review')
+            db.rollback()
+
+
 def load_tests(loader, tests, pattern):
     """Only this module's own test; the inherited delivery suite runs in its module."""
     suite = unittest.TestSuite()
     suite.addTest(RetiredReviewerTests('test_a_retired_reviewers_approvals_are_replaced_by_the_sources_own_review'))
+    suite.addTest(SettledReadingReviewTests('test_a_verified_inventory_match_is_not_held_by_pending_native_review'))
     return suite
