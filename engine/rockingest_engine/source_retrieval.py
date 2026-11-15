@@ -96,13 +96,14 @@ def requested_references(findings=(), evidence_scope=None):
     """Read exact lookup IDs from native work, without interpreting its claims.
 
     A verifier can name a missing passage in its reason/resolution even though
-    it cannot cite that absent passage in evidence. Resolve only those opaque
-    text IDs against this version's actual captured anchors below.
+    it cannot cite that absent passage or image in evidence. Resolve only those
+    opaque IDs against this version's actual captured anchors below. A request
+    supplies lookup intent, never source truth or permission to widen scope.
     """
     refs=set(evidence_scope or ())
     for finding in findings:
         refs.update(finding.get('evidence',[]))
-        refs.update(re.findall(r'\bt[0-9a-f]{15}\b',
+        refs.update(re.findall(r'\b[ti][0-9a-f]{15}\b',
             finding.get('reason','')+' '+finding.get('resolution','')))
     return refs
 
@@ -246,7 +247,7 @@ def required_image_references(packet,graph,obligations,findings=(),evidence_scop
         for ref in refs:groups.setdefault(ref,set()).add(target)
     for finding in findings:
         if finding['target'] in selected or finding['target']=='graph':
-            for ref in finding.get('evidence',[]):groups.setdefault(ref,set()).add(finding['target'])
+            for ref in requested_references([finding]):groups.setdefault(ref,set()).add(finding['target'])
     return groups
 
 

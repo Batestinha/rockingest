@@ -266,6 +266,13 @@ requests stay intact, and missing checks continue the current step before the
 plan advances. Image inspection retains the step boundary. An unattempted
 legacy review with an accidentally expanded target list may be replaced by a
 bounded request; its paid history, source graph and native plan stay immutable.
+An independent finding can request a missing original by its exact captured
+text or image anchor ID in its reason or resolution. Rockingest resolves that
+request within the same source version and the current target's scope; it must
+not repeat a review while silently ignoring the requested photograph. Requested
+images remain read-only context within the existing attachment limit, with any
+deferred originals explicit. Retrieval never establishes a relationship or
+accepts the finding's proposed correction.
 
 When switching climbs, prefer neighbours: the same cliff or boulder, then the
 same sector, area and region, using available source positions within those

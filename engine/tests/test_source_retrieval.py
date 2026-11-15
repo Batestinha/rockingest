@@ -9,6 +9,39 @@ def anchor(identifier,text,kind='text'):
 
 
 class OriginalSourceRetrievalTests(unittest.TestCase):
+    def test_native_resolution_retrieves_the_requested_original_image_for_its_target(self):
+        packet,graph=self.identity_case();packet['identities']=[]
+        missing='ie69d7cbf8992569'
+        original={**anchor(missing,'','image'),'imageSha256':'a'*64}
+        findings=[{'target':'entity:climb','evidence':['target'],
+                   'reason':'The defining original is still absent.',
+                   'resolution':'Inspect original '+missing+' before assigning the physical boulder.'},
+                  {'target':'entity:other','evidence':[],
+                   'reason':'Unrelated original i111111111111111','resolution':''}]
+        before=copy.deepcopy((packet,graph,findings))
+        refs=source_retrieval.image_references(packet,graph,['entity:climb'],findings)
+        self.assertIn(missing,refs,'A native request for an absent original must reach image lookup')
+        self.assertNotIn('i111111111111111',refs)
+        result=source_retrieval.identity_images(packet,[original],graph,['entity:climb'],findings)
+        self.assertIn(original,result['anchors'])
+        self.assertEqual(result['identityImageAttachments'],[missing])
+        self.assertEqual(result['targets'],packet['targets'])
+        self.assertEqual((packet,graph,findings),before)
+
+    def test_requested_images_keep_the_original_budget_and_exact_identifier_boundary(self):
+        packet,graph=self.identity_case();packet['identities']=[]
+        ids=['i'+str(n)*15 for n in range(6)]
+        pool=[{**anchor(ref,'','image'),'imageSha256':str(n)*64} for n,ref in enumerate(ids)]
+        findings=[{'target':'entity:climb','evidence':[],
+                   'reason':'Missing originals '+', '.join(ids),
+                   'resolution':'Invalid IDs xi777777777777777 and i8888888888888888 are not lookups.'}]
+        refs=source_retrieval.requested_references(findings)
+        self.assertEqual(refs,set(ids))
+        result=source_retrieval.identity_images(packet,pool,graph,['entity:climb'],findings)
+        self.assertEqual(len(result['identityImageAttachments']),4)
+        self.assertEqual(result['identityImageContext']['requiredDeferred'],ids[4:])
+        self.assertEqual(result['targets'],packet['targets'])
+
     def test_native_finding_can_request_an_absent_original_in_its_resolution(self):
         refs=source_retrieval.requested_references([{
             'evidence':['t111111111111111'],
