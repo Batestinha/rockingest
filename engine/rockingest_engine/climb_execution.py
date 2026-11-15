@@ -8,6 +8,9 @@ from .db import connect,enqueue,stable_id,audit
 QUEUE='climbs'
 CONTROL='climb-control'
 MEDIA='climb-media'
+# A sealed climb's delivery is one short owner request: it must not wait behind
+# dozens of completions in the climb queue (Cabo, 2026-11-15: behind 66).
+DELIVERY='climb-delivery'
 NAME='maintain_climbs'
 
 
@@ -15,12 +18,13 @@ def start(db):
     # Move only unclaimed deterministic climb workflows. DBOS claims rows under
     # the same row lock; a running invocation stays with its current executor.
     # Preserve its ID, inputs, delay, attempts and all step receipts.
-    moved=db.execute('''UPDATE dbos.workflow_status SET queue_name=%s
-        WHERE queue_name='delivery' AND status IN ('ENQUEUED','DELAYED')
-        AND name IN ('complete_climb','deliver_climb','reconcile_climb_inventory')
-        RETURNING workflow_uuid''',(QUEUE,)).fetchall()
-    if moved:audit(db,None,'rocksuite.climb_queue_migrated',None,
-        {'queue':QUEUE,'workflowIds':[r['workflow_uuid'] for r in moved],'inputsChanged':False})
+    for queue,names,sources in [(DELIVERY,('deliver_climb',),('delivery',QUEUE)),
+                                (QUEUE,('complete_climb','reconcile_climb_inventory'),('delivery',))]:
+        moved=db.execute('''UPDATE dbos.workflow_status SET queue_name=%s
+            WHERE queue_name=ANY(%s) AND status IN ('ENQUEUED','DELAYED') AND name=ANY(%s)
+            RETURNING workflow_uuid''',(queue,list(sources),list(names))).fetchall()
+        if moved:audit(db,None,'rocksuite.climb_queue_migrated',None,
+            {'queue':queue,'workflowIds':[r['workflow_uuid'] for r in moved],'inputsChanged':False})
     if not db.execute('''SELECT 1 FROM dbos.workflow_status WHERE name=%s
         AND status IN ('ENQUEUED','PENDING','DELAYED') LIMIT 1''',(NAME,)).fetchone():
         enqueue(db,NAME,NAME+':'+str(time.time_ns()),[],queue=CONTROL)

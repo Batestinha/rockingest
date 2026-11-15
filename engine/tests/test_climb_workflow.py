@@ -83,10 +83,15 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             enqueue(db,'assemble_climbs',legacy,[f['version'],1],queue='delivery')
             retained='retained-complete-'+uid()
             enqueue(db,'complete_climb',retained,[uid(),2],queue='delivery',delay=300)
+            waiting='waiting-delivery-'+uid()
+            enqueue(db,'deliver_climb',waiting,[uid(),0],queue=execution.QUEUE)
             before=db.execute('SELECT * FROM dbos.workflow_status WHERE workflow_uuid=%s',(retained,)).fetchone()
             execution.start(db);execution.start(db)
             after=db.execute('SELECT * FROM dbos.workflow_status WHERE workflow_uuid=%s',(retained,)).fetchone()
             self.assertEqual(after,{**before,'queue_name':execution.QUEUE})
+            # A delivery waiting behind climb completions moves to its own lane.
+            self.assertEqual(db.execute('SELECT queue_name FROM dbos.workflow_status WHERE workflow_uuid=%s',(waiting,)).fetchone()['queue_name'],
+                             execution.DELIVERY)
             self.assertEqual(db.execute('SELECT queue_name FROM dbos.workflow_status WHERE workflow_uuid=%s',(legacy,)).fetchone()['queue_name'],'delivery')
             control=db.execute("SELECT * FROM dbos.workflow_status WHERE name='maintain_climbs' AND status='ENQUEUED'").fetchall()
             self.assertEqual(len(control),1)
