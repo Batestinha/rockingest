@@ -8,10 +8,27 @@ from psycopg.types.json import Jsonb
 import test_engine as fixtures
 import test_interpretation_v2 as interpretations
 from rockingest_engine import blobs, interpretation as engine, knowledge as k, review_batches as batches
-from rockingest_engine.db import canonical, connect, uid
+from rockingest_engine.db import add_unit, canonical, connect, uid
 
 
 class ReviewBatchTests(unittest.TestCase):
+    def test_climb_dependencies_precede_optional_attributes_without_dropping_checks(self):
+        graph = {'entities': [{'id':'rock','parentId':'sector'}, {'id':'sector','parentId':None},
+                              {'id':'climb','parentId':'rock'}],
+                 'claims': [{'id':'grade','field':'grade'}, {'id':'where','field':'location_description'},
+                            {'id':'style','field':'discipline'}]}
+        targets = ['claim:grade','coverage:source','entity:climb','entity:rock','entity:sector',
+                   'claim:where','claim:style','feature:photo','feature:line']
+        before = list(targets)
+        ordered = batches.ordered_targets(graph, targets)
+        self.assertEqual(ordered[:3], ['entity:sector','entity:rock','entity:climb'])
+        self.assertLess(ordered.index('claim:where'), ordered.index('claim:grade'))
+        self.assertLess(ordered.index('claim:style'), ordered.index('claim:grade'))
+        self.assertLess(ordered.index('feature:line'), ordered.index('claim:grade'))
+        self.assertLess(ordered.index('coverage:source'), ordered.index('claim:grade'))
+        self.assertCountEqual(ordered, targets)
+        self.assertEqual(targets, before)
+
     def test_successful_116_check_handoff_does_not_keep_stale_five_check_cap(self):
         self.assertEqual(batches.batch_size(19, 5, 116, 116, True), 19)
 
@@ -96,6 +113,51 @@ class ReviewBatchPersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s', (root['version_id'],)).fetchone()['n'], 0)
             self.assertEqual(batches.refresh(db, root['version_id']), 0)
             db.rollback()
+
+    def test_new_review_checks_physical_identity_before_optional_grade(self):
+        with connect() as db:
+            root, _, _, graph, packet, deps = self.queued_remainder(db)
+            before = db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s', (root['id'],)).fetchall()
+            identifier = engine.work(db, root, 'review_interpretation', packet, _prepared_handoff=packet,
+                                     targets=sorted(deps), cycle=uid())
+            data = db.execute('SELECT input FROM units WHERE id=%s', (identifier,)).fetchone()['input']
+            self.assertEqual(data['targets'][:2], ['entity:c','entity:3'])
+            self.assertCountEqual(data['targets'], deps)
+            self.assertEqual(engine.graph_for(db, root), graph)
+            self.assertEqual(db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s', (root['id'],)).fetchall(), before)
+            db.rollback()
+
+    def test_admission_reorders_only_unpaid_unscoped_requests_without_granting_checks(self):
+        for mode in ('unstarted','paid','plan'):
+            with self.subTest(mode=mode), connect() as db:
+                root, _, pending, graph, packet, deps = self.queued_remainder(db)
+                original = db.execute('SELECT input FROM units WHERE id=%s', (pending,)).fetchone()['input']
+                data = {**original, 'targets':sorted(deps), 'cycle':uid()}
+                data.pop('reviewOrderingPolicy', None)
+                if mode == 'plan':data.update(scope=sorted(deps), repairPlan=[])
+                legacy = add_unit(db, root['version_id'], 'review_interpretation', uid(), data)
+                if mode == 'paid':
+                    db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                        settings_revision,reasoning_settings,prompt_sha256,state)
+                        VALUES(%s,%s,0,'fixture',%s,'fixture','fixture',1,'{}',%s,'succeeded')''',
+                               (uid(),legacy,uid(),'a'*64))
+                before = db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s', (root['id'],)).fetchall()
+                with patch.object(engine,'handoff_context',side_effect=lambda db,row,packet,**kw:packet):
+                    replacements = engine.refresh_pending_handoffs(db, root['version_id'], legacy)
+                saved = db.execute('SELECT * FROM units WHERE id=%s', (legacy,)).fetchone()
+                self.assertEqual(saved['input'], data)
+                if mode == 'unstarted':
+                    replacement = db.execute('SELECT input FROM units WHERE id=%s', (replacements[str(legacy)],)).fetchone()['input']
+                    self.assertEqual(replacement['targets'][:2], ['entity:c','entity:3'])
+                    self.assertCountEqual(replacement['targets'], data['targets'])
+                    self.assertFalse(saved['receipt']['acceptedCoverage'])
+                else:
+                    self.assertEqual(replacements, {})
+                    self.assertIsNone(saved['receipt'])
+                self.assertEqual(engine.graph_for(db, root), graph)
+                self.assertEqual(db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s', (root['id'],)).fetchall(), before)
+                self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s', (root['version_id'],)).fetchone()['n'], 0)
+                db.rollback()
 
     def test_dispatched_attempted_and_executed_requests_are_not_rewritten(self):
         for mode in ('dispatched', 'attempted', 'executed', 'native_attempt'):

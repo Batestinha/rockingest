@@ -353,6 +353,10 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
             from .interpretation_publish import reconcile
             reconcile(db,row)
     if kind=='review_interpretation':
+        from .review_batches import ordered_targets,ORDER_POLICY
+        if not (extra.get('scope') or extra.get('repairPlan') or extra.get('imageInspectionStage')):
+            extra={**extra,'targets':ordered_targets(graph_for(db,row),extra.get('targets',[])),
+                   'reviewOrderingPolicy':ORDER_POLICY}
         from .geometry_review import batch as geometry_batch
         extra=geometry_batch(graph_for(db,row),packet,extra)
         from .image_inspections import prepare as prepare_inspection
@@ -721,7 +725,12 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         from .comparison_corrections import eligible as correction_first,start as start_comparison_correction
         convert=correction_first(unit,refreshed,graph,findings(db,row['id']))
         inspect=planned_verification_targets(db,unit,row,graph,refreshed,evidence_scope)
-        if refreshed==packet and not convert and not mechanical and not restored and not inspect:continue
+        from .review_batches import ordered_targets
+        data=unit['input']
+        reorder=(unit['kind']=='review_interpretation'
+            and not (data.get('scope') or data.get('repairPlan') or data.get('imageInspectionStage'))
+            and ordered_targets(graph,data.get('targets',[]))!=data.get('targets',[]))
+        if refreshed==packet and not convert and not mechanical and not restored and not inspect and not reorder:continue
         extra={key:value for key,value in unit['input'].items() if key not in
                ('recipe','interpretationId','rootId','evidenceBlob','revisionId','strategy')}
         if evidence_scope is not None:extra['evidenceScope']=evidence_scope
@@ -755,6 +764,7 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
               {'previousWorkId':str(unit['id']),'workId':str(replacement),
                'previousEvidenceBlob':unit['input']['evidenceBlob'],
                'evidenceBlob':blobs.put(canonical(refreshed)),
+               'reviewOrderChanged':reorder,
                'candidateChanged':False,'nativeChecksChanged':False})
     return replacements
 
@@ -1064,6 +1074,13 @@ Resolve each supplied open finding explicitly. A removed unsupported record can 
 supported information cannot. Preserve genuine source alternatives. Do not request a universal ground truth
 from conflicting source editions. A coverage check tests completeness of the whole anchor, including absent
 claims/features. A completed check is not human approval. Return only checks, findings and dispositions.'''
+        from .review_batches import ORDER_POLICY
+        if data.get('reviewOrderingPolicy')==ORDER_POLICY:
+            instruction+='''\nProcess requiredChecks in the supplied order: the identities and evidence
+needed for complete climb imports precede optional characterisers. Inspect every
+requested target; if this response cannot contain all checks, return the checks
+actually completed in this order. Unreturned checks remain pending. Never accept
+a dependency without inspecting it, and do not remove evidence or targets to finish sooner.'''
         instruction+='''\nCheck definitionEvidence against the source's role. Overview lists identify linked
 climbs; their printed grades belong in the summary reference, not standalone climb attributes. Detailed
 catalogue rows define climbs and support their individual attributes. Judge the local region, not the
@@ -1673,7 +1690,8 @@ def commit(db,unit,version,result):
              scope=step['targets'],evidenceScope=step.get('evidence'),repairPlan=rest,cycle=str(unit['id']),**review_context)
         db.execute("UPDATE interpretation_units SET state='repairing' WHERE id=%s",(row['id'],))
     elif not open_issues and not structural:
-        remaining=sorted(t for t in deps if current.get(t)!='accepted')
+        from .review_batches import ordered_targets
+        remaining=ordered_targets(previous,(t for t in deps if current.get(t)!='accepted'))
         # First request reviews the whole graph. If output capacity prevents a
         # complete receipt, retain every accepted check and request only the
         # remainder; repeated incomplete replies reduce review batch size.

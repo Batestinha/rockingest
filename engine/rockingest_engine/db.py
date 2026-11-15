@@ -274,12 +274,15 @@ def schedule_next(db, version_id):
                                 WHEN input->>'evidenceScope'='photo' THEN 4 ELSE 5 END,ordinal LIMIT 1''',
                          (version_id, kinds, fresh_due)).fetchone()
         if row:
+            from .climb_work_order import preparation,record_admission
+            row=preparation(db,row,kinds)
             if queue=='extract':
                 from .source_inference_order import blocked
                 if blocked(db,row):continue
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue)
+            record_admission(db,row)
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
     if v2:
         capture_remaining=db.execute('''SELECT count(*) n FROM units WHERE version_id=%s AND kind=ANY(%s)

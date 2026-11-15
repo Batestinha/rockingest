@@ -285,7 +285,8 @@ def assemble(version_id, generation):
         if not fresh or fresh['generation']!=generation:return
         rows = approved_rows(db, version_id)
         from .climb_readiness import settled_subjects
-        settled = sorted(settled_subjects(db, version_id))
+        pending_work = {}
+        settled = sorted(settled_subjects(db, version_id, pending_work=pending_work))
         from .climb_assets import photos,plan
         plan(db,version_id)
         media,pending_media = photos(db, version_id)
@@ -299,6 +300,12 @@ def assemble(version_id, generation):
     candidates = compiler('assemble', {'sourceId': str(version['source_id']), 'rows': raw, 'snapshot': owner,
                                       'settledSubjectIds': settled, 'photos': media, 'pendingMediaSubjects':pending_media,
                                       **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})})
+    asserted_parents={}
+    for row in rows:
+        fact=row['payload'];value=fact['value']
+        if (fact['operation']=='upsert' and fact['field']=='subject_relation' and isinstance(value,dict)
+                and value.get('relation')=='parent' and value.get('targetSourceSubjectId')):
+            asserted_parents.setdefault(fact['sourceSubjectId'],set()).add(value['targetSourceSubjectId'])
     with connect() as db:
         db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('climb-assembly:'+version_id,))
         # New source work requests another pass; it does not invalidate every
@@ -329,6 +336,10 @@ def assemble(version_id, generation):
             if not fresh or fresh['completed_generation']>=generation:return
             candidate['evidenceRevisionIds']=sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in candidate['dependencies'])
             candidate['mediaSha256']=wire_digest([m for m in media if m['subjectId'] in candidate['dependencies']])
+            # Reuse the exact readiness computation as a scheduling projection.
+            # Context-only mentions cannot claim to unblock their whole area.
+            from .climb_readiness import pending_climb_work
+            candidate['requiredWork']=pending_climb_work(candidate['dependencies'],pending_work,asserted_parents)
             try:
                 with db.transaction():persist_candidate(db,version,candidate,rows,owner)
             except (ValueError,KeyError) as error:

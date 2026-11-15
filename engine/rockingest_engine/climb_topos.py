@@ -155,6 +155,10 @@ def work(model, deadline):
                         AND (u.retry_at IS NULL OR u.retry_at<=now())
                         ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,
                             coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 1""").fetchone()
+                    from .climb_work_order import preparation,record_admission
+                    unit = preparation(db, unit, ['climb_topo_cleanup'])
+                    if unit:
+                        record_admission(db, unit)
                 if not unit: return
                 def checkpoint():
                     if time.monotonic() >= deadline: raise RepairYielded()
