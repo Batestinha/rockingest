@@ -47,11 +47,13 @@ def recover(db, version_id, root):
         AND input_key=ANY(%s)
         ORDER BY ordinal DESC LIMIT 1 FOR UPDATE SKIP LOCKED""",
         (version_id, keys(root))).fetchone()
-    if not unit or unit['receipt']:
+    if not unit:
         return
     if active(unit['input']):
         from .topo_ink_regions import recover as recover_ink
         recover_ink(db, unit)
+        return
+    if unit['receipt']:
         return
     if db.execute("SELECT 1 FROM agent_attempts WHERE unit_id=%s AND state='running'", (unit['id'],)).fetchone():
         return

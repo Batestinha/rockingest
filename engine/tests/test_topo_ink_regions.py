@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from PIL import Image
+from psycopg.types.json import Jsonb
 
 from rockingest_engine import blobs, climb_topos, climb_topo_review as steps
 from rockingest_engine import topo_ink_regions as regions, topo_cleanup_recovery as recovery
@@ -68,6 +69,57 @@ class InkRegionTests(unittest.TestCase):
             self.assertNotIn('remainingInk',native.call_args.args[2]['properties'])
             self.assertEqual(native.call_args.kwargs['image_blobs'],unit['input']['images'])
             self.assertNotIn('quality_first',native.call_args.kwargs)
+
+    def test_rejected_legacy_mask_gets_fresh_region_work_without_changing_its_receipt(self):
+        f,unit,values=self.fixture(staged=True)
+        with connect() as db:
+            old=self.legacy_localization(db,unit)
+            proposal=self.ink()
+            proposal['remainingInk'][0]['points']=[{'x':.2,'y':.2},{'x':.8,'y':.2},
+                                                   {'x':.8,'y':.8},{'x':.2,'y':.8}]
+            climb_topos.commit(db,old,proposal)
+            previous=db.execute('SELECT * FROM units WHERE id=%s',(old['id'],)).fetchone()
+            self.assertEqual(previous['receipt']['repairStatus'],'mask_rejected')
+            climb_topos.plan(db,f['version'],values)
+            plan=db.execute("SELECT * FROM units WHERE version_id=%s AND input_key=%s",(
+                f['version'],regions.keys(unit['input_key'])[0])).fetchone()
+            self.assertIsNotNone(plan,'A rejected localization needs different, smaller work')
+            self.assertEqual(regions.parent(db,plan)['id'],unit['id'])
+            self.assertNotIn('repairRegions',plan['input'])
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(old['id'],)).fetchone(),previous)
+            climb_topos.plan(db,f['version'],values)
+            self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_verify'",(f['version'],)).fetchone()['n'],3)
+            self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",(f['version'],)).fetchone()['n'],1)
+            self.assertEqual(climb_topos.prepared(db,f['version'],values),{})
+            proposal=self.boxes();proposal['regions']=proposal['regions'][1:]
+            climb_topos.commit(db,plan,proposal)
+            part_id=db.execute('SELECT receipt FROM units WHERE id=%s',(plan['id'],)).fetchone()['receipt']['parts'][0]
+            part=db.execute('SELECT * FROM units WHERE id=%s',(part_id,)).fetchone()
+            climb_topos.commit(db,part,self.ink())
+            joined=db.execute("SELECT * FROM units WHERE version_id=%s AND input_key=%s",(
+                f['version'],regions.keys(unit['input_key'])[1])).fetchone()
+            climb_topos.commit(db,joined,regions.combine(db,joined))
+            retry=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",(
+                f['version'],recovery.repair_key(unit['input_key'],1))).fetchone()
+            self.assertEqual(retry['input']['repairRound'],1)
+            self.assertEqual(len(retry['input']['repairRegions']),1)
+            self.assertLess(retry['input']['repairRegions'][0]['points'][1]['x'],.2)
+            self.assertEqual(climb_topos.prepared(db,f['version'],values),{})
+
+    def test_exhausted_cleanup_budget_does_not_start_futile_localization(self):
+        f,unit,values=self.fixture(staged=True)
+        with connect() as db:
+            data={**unit['input'],'repairRound':recovery.MAX_ROUNDS}
+            db.execute('UPDATE units SET input=%s WHERE id=%s',(Jsonb(data),unit['id']))
+            unit={**unit,'input':data}
+            old=self.legacy_localization(db,unit)
+            climb_topos.commit(db,old,self.ink())
+            before=db.execute('SELECT * FROM units WHERE id=%s',(old['id'],)).fetchone()
+            self.assertEqual(before['receipt']['repairStatus'],'budget_exhausted')
+            climb_topos.plan(db,f['version'],values)
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(old['id'],)).fetchone(),before)
+            self.assertIsNone(db.execute("SELECT id FROM units WHERE version_id=%s AND input_key=%s",(
+                f['version'],regions.keys(unit['input_key'])[0])).fetchone())
 
     def test_every_crop_must_finish_before_its_bound_union_can_request_cleanup(self):
         f,unit,values=self.fixture(staged=True)

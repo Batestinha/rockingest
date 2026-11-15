@@ -282,8 +282,14 @@ def assemble(version_id, generation):
             reconcile_inventory(db,version,owner)
             db.execute('UPDATE climb_assembly_requests SET completed_generation=greatest(completed_generation,%s) WHERE version_id=%s',(generation,version_id))
             return
-        fresh=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',(version_id,)).fetchone()
-        if not fresh or fresh['generation']!=generation:return
+        fresh=db.execute('SELECT generation,completed_generation FROM climb_assembly_requests WHERE version_id=%s',(version_id,)).fetchone()
+        if not fresh or generation>fresh['generation'] or fresh['completed_generation']>=fresh['generation']:
+            return
+        # Queue delay must not require an actively ingested source to become
+        # quiet. Start with the current request and current source evidence;
+        # later events remain a new pass, and each climb is still rechecked
+        # against its exact dependencies before sealing and delivery.
+        generation=fresh['generation']
         rows = approved_rows(db, version_id)
         from .climb_readiness import settled_subjects
         pending_work = {}

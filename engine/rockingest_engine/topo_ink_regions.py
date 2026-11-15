@@ -46,10 +46,33 @@ def data_for(data, previous=None):
     return {**data, KEY: step}
 
 
+def rejected_mask(unit):
+    receipt = unit['receipt'] or {}
+    return (unit['input'][KEY]['stage'] == 'ink'
+            and receipt.get('outcome') == 'UNRESOLVED'
+            and receipt.get('repairStatus') == 'mask_rejected'
+            and receipt.get('linesRegistered') is True
+            and receipt.get('rockPhotograph') is True
+            and unit['input'].get('repairRound', 0) < recovery.MAX_ROUNDS)
+
+
 def recover(db, unit):
-    """A paid partial is retained; a different, smaller task must finish."""
+    """Retain failed localization; a different, smaller task must finish."""
     data = unit['input']
-    if data[KEY]['stage'] != 'ink' or unit['receipt']:
+    if data[KEY]['stage'] != 'ink':
+        return
+    if unit['receipt']:
+        if not rejected_mask(unit):
+            return
+        # The completed native result and its rejection remain immutable.
+        # A rectangle plan locates fresh work; none of the rejected polygons
+        # is copied into its mask or treated as permission to remove pixels.
+        from .fact_revisions import wire_digest
+        identifier = add_unit(db, unit['version_id'], 'climb_topo_verify',
+            keys(data[KEY]['baseKey'])[0], data_for(data, unit['id']))
+        audit(db, None, 'topo.ink_localization_replanned', unit['id'], {
+            'workId': str(identifier), 'retainedReceiptSha256': wire_digest(unit['receipt']),
+            'reason': 'mask_rejected', 'policy': POLICY, 'acceptedCoverage': False})
         return
     if unit['workflow_id'] and not unit['workflow_id'].startswith('retry:'):
         return
@@ -129,7 +152,12 @@ def parent(db, unit):
         previous = db.execute('SELECT * FROM units WHERE id=%s AND version_id=%s',
                               (expected, unit['version_id'])).fetchone()
         if (not previous or not same_cleanup(previous['input'], data)
-                or not previous['receipt'] or previous['receipt'].get('replannedInkLocalization') != plan_id):
+                or not previous['receipt'] or previous['input'][KEY].get('reviewId') != step['reviewId']):
+            raise ValueError('topo_ink_recovery_binding')
+        retained = previous['receipt']
+        if (retained.get('replannedInkLocalization') != plan_id
+                and not (rejected_mask(previous)
+                         and retained.get('localization', {}).get('reviewId') == step['reviewId'])):
             raise ValueError('topo_ink_recovery_binding')
     return review
 

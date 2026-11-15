@@ -31,7 +31,9 @@ class ClimbDeliveryTests(unittest.TestCase):
         url=os.environ.get('ENGINE_DATABASE_URL','')
         if url!='postgres://postgres@127.0.0.1/rockingest_test':
             raise unittest.SkipTest('Requires the isolated producer database')
-        cls.bundle=patch.object(assembly,'BUNDLE',Path(__file__).parents[2]/'packages/climb-assembly/dist/assembler.mjs')
+        bundle=os.environ.get('ROCKINGEST_ASSEMBLY_TEST_BUNDLE')
+        cls.bundle=patch.object(assembly,'BUNDLE',Path(bundle) if bundle else
+                               Path(__file__).parents[2]/'packages/climb-assembly/dist/assembler.mjs')
         cls.bundle.start()
         fixtures.PersistenceTests.setUpClass.__func__(cls)
 
@@ -672,6 +674,33 @@ class ClimbDeliveryTests(unittest.TestCase):
             stale=db.execute('SELECT state,candidate FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()
             self.assertEqual(stale['state'],'pending')
             self.assertIn('climb_evidence_changed',stale['candidate']['errors'])
+
+    def test_queued_assembly_consumes_current_progress_without_waiting_for_a_quiet_source(self):
+        f=self.fixture();_,_,owner,_=self.candidate(f)
+        with connect() as db:
+            queued=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',(f['version'],)).fetchone()['generation']
+        # Real newly approved evidence lands while this assembly waits behind
+        # another source. It must appear in the delivered revision.
+        self.add_fact(f,'description','Fresh independently approved source description')
+        with connect() as db:
+            current=db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s',(f['version'],)).fetchone()['generation']
+            self.assertGreater(current,queued)
+        def omissions(db,version,candidate,identifier):
+            return [{'element':element,'reason':'Synthetic independently verified absence',
+                'sourceDocumentId':f['version'],'sourceSha256':f['sha'],
+                'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+        with patch.object(assembly,'snapshot',return_value=owner),patch.object(assessment,'omissions',side_effect=omissions):
+            assembly.assemble(f['version'],queued)
+        with connect() as db:
+            deliveries=db.execute('SELECT payload FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchall()
+            self.assertEqual(len(deliveries),1,'An older queued request must assemble current evidence')
+            record=deliveries[0]['payload']['records'][0]['fields']
+            self.assertEqual(record['description'],'Fresh independently approved source description')
+            self.assertEqual(db.execute('SELECT completed_generation FROM climb_assembly_requests WHERE version_id=%s',(f['version'],)).fetchone()['completed_generation'],current)
+        # Already covered queued requests do no further source/media work.
+        with patch.object(assembly,'approved_rows',side_effect=AssertionError('Already assembled')):
+            assembly.assemble(f['version'],current)
+            assembly.assemble(f['version'],queued)
 
     def test_receipt_cannot_acknowledge_different_bytes(self):
         f,version,owner,row=self.ready();payload=row['payload']
