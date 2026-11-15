@@ -216,33 +216,13 @@ def preparation_token(db, version_id):
         FROM versions v WHERE v.id=%s""", (version_id,)).fetchone()['token']
 
 
-def schedule_next(db, version_id):
-    # A source contributes at most one eligible unit to each resource queue.
-    # The next unit joins its tail after the previous receipt has committed.
-    # Child inserts already hold FK key-share locks. NO KEY UPDATE still
-    # serializes source arbitration, without making concurrent insertions
-    # deadlock while both try to upgrade those locks to FOR UPDATE.
-    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
-    from .source_categorization import prepare as prepare_categories
-    prepare_categories(db, version_id)
+def dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
+    """Dispatch existing prepared units; no capture, interpretation or refresh."""
+    if climbs_only and db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:return
     capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
-    # Packaging a large website is filesystem work, not a database commit.
-    # Persist the final capture before scheduling a separately recoverable seal.
-    if db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
-        WHERE v.id=%s AND s.kind='web' AND v.sha256 IS NULL
-        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id
-            AND u.kind=ANY(%s) AND u.receipt IS NULL)''', (version_id, capture_kinds)).fetchone():
-        add_unit(db, version_id, 'seal_source', 'original-v1', {})
-    from .web_documents import prepare
-    document_complete=prepare(db,version_id)
-    if document_complete is False and not db.execute('SELECT current FROM versions WHERE id=%s',(version_id,)).fetchone()['current']:
-        return  # A forward reconstruction has already scheduled its successor.
-    from .web_order import pending as order_pending
-    ordering=order_pending(db,version_id)
-    from .interpretation import enabled as v2_enabled
-    v2=v2_enabled(db)
     for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document', 'climb_approach_route']),
                          ('extract', ['climb_assess', 'climb_verify_absence', 'climb_photo_check', 'climb_access_assess', 'climb_access_verify', 'climb_topo_verify', 'categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
+        if climbs_only:kinds=[k for k in kinds if k.startswith('climb_')]
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]
         if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
@@ -284,6 +264,34 @@ def schedule_next(db, version_id):
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue)
             record_admission(db,row)
+
+
+def schedule_next(db, version_id):
+    # A source contributes at most one eligible unit to each resource queue.
+    # The next unit joins its tail after the previous receipt has committed.
+    # Child inserts already hold FK key-share locks. NO KEY UPDATE still
+    # serializes source arbitration, without making concurrent insertions
+    # deadlock while both try to upgrade those locks to FOR UPDATE.
+    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
+    from .source_categorization import prepare as prepare_categories
+    prepare_categories(db, version_id)
+    capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
+    # Packaging a large website is filesystem work, not a database commit.
+    # Persist the final capture before scheduling a separately recoverable seal.
+    if db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.id=%s AND s.kind='web' AND v.sha256 IS NULL
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id
+            AND u.kind=ANY(%s) AND u.receipt IS NULL)''', (version_id, capture_kinds)).fetchone():
+        add_unit(db, version_id, 'seal_source', 'original-v1', {})
+    from .web_documents import prepare
+    document_complete=prepare(db,version_id)
+    if document_complete is False and not db.execute('SELECT current FROM versions WHERE id=%s',(version_id,)).fetchone()['current']:
+        return  # A forward reconstruction has already scheduled its successor.
+    from .web_order import pending as order_pending
+    ordering=order_pending(db,version_id)
+    from .interpretation import enabled as v2_enabled
+    v2=v2_enabled(db)
+    dispatch_units(db,version_id,v2=v2,ordering=ordering)
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
     if v2:
         capture_remaining=db.execute('''SELECT count(*) n FROM units WHERE version_id=%s AND kind=ANY(%s)

@@ -197,7 +197,7 @@ def maintain(db):
             jsonb_array_length(w.blocker),w.last_progress_at,w.id LIMIT 4 FOR UPDATE OF w SKIP LOCKED''', (POLICY,)).fetchall()
     for row in rows:
         key = f"complete-climb:{row['id']}:{row['generation']}"
-        enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='delivery')
+        enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
         db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
 
 

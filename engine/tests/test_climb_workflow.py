@@ -9,6 +9,60 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_climb_execution_starts_despite_pending_source_maintenance_and_legacy_backlog(self):
+        from rockingest_engine import climb_execution as execution,climb_work as work
+        from rockingest_engine.db import enqueue
+        f=self.fixture()
+        with connect() as db:
+            # Other test fixtures share this disposable database. Only this
+            # transaction's source participates, and the change is rolled back.
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            enqueue(db,'maintain','blocked-maintenance-'+uid(),[])
+            legacy='legacy-assembly-'+uid()
+            enqueue(db,'assemble_climbs',legacy,[f['version'],1],queue='delivery')
+            retained='retained-complete-'+uid()
+            enqueue(db,'complete_climb',retained,[uid(),2],queue='delivery',delay=300)
+            before=db.execute('SELECT * FROM dbos.workflow_status WHERE workflow_uuid=%s',(retained,)).fetchone()
+            execution.start(db);execution.start(db)
+            after=db.execute('SELECT * FROM dbos.workflow_status WHERE workflow_uuid=%s',(retained,)).fetchone()
+            self.assertEqual(after,{**before,'queue_name':execution.QUEUE})
+            self.assertEqual(db.execute('SELECT queue_name FROM dbos.workflow_status WHERE workflow_uuid=%s',(legacy,)).fetchone()['queue_name'],'delivery')
+            control=db.execute("SELECT * FROM dbos.workflow_status WHERE name='maintain_climbs' AND status='ENQUEUED'").fetchall()
+            self.assertEqual(len(control),1)
+            self.assertEqual(control[0]['queue_name'],execution.CONTROL)
+            work.discover(db,f['version']);work.maintain(db)
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            queued=db.execute('SELECT queue_name FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                (f"complete-climb:{job['id']}:{job['generation']}",)).fetchone()
+            self.assertEqual(queued['queue_name'],execution.QUEUE)
+            self.assertEqual(job['queued_generation'],job['generation'])
+            self.assertNotEqual(queued['queue_name'],'delivery')
+            db.rollback()
+        self.assertNotIn('catalogue_upkeep',[name for name,_ in execution.stages()])
+
+    def test_prepared_climb_requirements_dispatch_without_source_reinterpretation(self):
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import add_unit,dispatch_units
+        f=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            unit=add_unit(db,f['version'],'climb_assess','independent-preparation',{'subjectIds':[f['subject']]})
+            requirement=requirements.require(db,f['version'],'test:missing-name','absence',{'subjectId':f['subject']})
+            db.execute('UPDATE climb_requirements SET work_ids=%s WHERE id=%s',([unit],requirement['id']))
+            requirements.attach(db,job['id'],job['generation'],[requirement])
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+            with patch('rockingest_engine.interpretation.prepare',side_effect=AssertionError('Source-wide work must not run')):
+                with patch('rockingest_engine.source_inference_order.blocked',return_value=False):
+                    dispatch_units(db,f['version'],v2=True,ordering=False,climbs_only=True)
+            row=db.execute('''SELECT w.queue_name FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                WHERE u.id=%s''',(unit,)).fetchone()
+            self.assertEqual(row['queue_name'],'inference')
+
     def test_rollout_is_readonly_until_applied_and_cannot_manufacture_acceptance(self):
         from rockingest_engine.climb_workflow_rollout import change
         f=self.fixture();request='isolated-workflow-rollout'
