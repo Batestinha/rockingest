@@ -180,7 +180,7 @@ Scheduling prefers finishing a runnable climb's required dependencies. It must
 never reserve an idle worker for a blocked, running, locked or delayed climb:
 other ready work uses that capacity. Compare estimated remaining work to finish
 one climb first. A draft with an unidentified physical rock, unknown whereabouts
-or an unresolved source parent still owes discovery: its short error list hides
+or an unresolved or conflicting source parent still owes discovery: its short error list hides
 dependencies and cannot establish a cheaper completion cost. Prefer runnable
 checks for already established contexts; discovery uses available slots when
 those contexts cannot run. Genuinely assessed omissions and unnamed climbs do

@@ -10,7 +10,8 @@ from statistics import median
 
 POLICY = 'runnable-climb-dependencies-v1'
 RANKING = 'climb-completion-cost-v2'
-DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established', 'source_parent_unresolved'}
+DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established',
+                    'source_parent_unresolved', 'source_parent_conflict'}
 MAX_CLIMBS = 10000
 ACTION = 'rocksuite.climb_work_scheduled'
 

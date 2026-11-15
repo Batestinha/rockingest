@@ -244,7 +244,8 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
 
     def test_unknown_physical_context_is_discovery_not_a_small_completed_inventory(self):
         self.assembly(); candidate = self.candidate(targets=['entity:rock'])
-        for error in ('physical_rock_unresolved', 'climb_location_not_established', 'source_parent_unresolved'):
+        for error in ('physical_rock_unresolved', 'climb_location_not_established',
+                      'source_parent_unresolved', 'source_parent_conflict:sector'):
             self.db.execute("UPDATE climb_assemblies SET candidate=jsonb_set(candidate,'{errors}',%s)",
                             (Jsonb([error]),))
             order.annotate(self.db, [candidate])
