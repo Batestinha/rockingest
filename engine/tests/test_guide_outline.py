@@ -23,6 +23,18 @@ def _node(id, kind, parent, name=None, maps='ABSENT'):
 
 
 class GuideOutlineRulesTests(unittest.TestCase):
+    def test_correction_patch_replaces_adds_and_removes_without_touching_the_rest(self):
+        previous = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a'), _node('x', 'SECTOR', 'a')],
+                    'legacy': [{'subjectId': 'l1', 'disposition': 'SAME_PLACE', 'nodeId': 's', 'reason': 'x'},
+                               {'subjectId': 'l2', 'disposition': 'SAME_PLACE', 'nodeId': 'x', 'reason': 'x'}], 'summary': 'old'}
+        patch = {'changedNodes': [{**_node('s', 'SECTOR', 'a', 'Renamed')}, _node('c', 'CLIFF', 's')], 'removedNodeIds': ['x'],
+                 'changedLegacy': [{'subjectId': 'l2', 'disposition': 'SAME_PLACE', 'nodeId': 'c', 'reason': 'a rock'}], 'summary': ''}
+        merged = outline.merge(previous, patch)
+        self.assertEqual([n['id'] for n in merged['nodes']], ['r', 'a', 's', 'c'])
+        self.assertEqual(next(n for n in merged['nodes'] if n['id'] == 's')['name'], 'Renamed')
+        self.assertEqual([a['nodeId'] for a in merged['legacy']], ['s', 'c'])
+        self.assertEqual(merged['summary'], 'old')
+
     def test_structure_rules_reject_wrong_levels_empty_containers_and_unassigned_readings(self):
         legacy = [{'subjectId': uid(), 'kind': 'sector'}, {'subjectId': uid(), 'kind': 'boulder'}]
         good = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a')],
@@ -275,8 +287,10 @@ class GuideOutlineTests(ClimbDeliveryTests):
             second = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key LIKE %s',
                                 (f['version'], outline.READ, '%:1')).fetchone()
             self.assertTrue(any('must be inside a AREA' in x['problem'] for x in second['input']['findings']))
-            valid = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a')], 'legacy': legacy, 'summary': ''}
-            outline.commit(db, second, {**valid, 'provider': {}})
+            # A correction is a patch: replace the sector, add its area, keep the rest.
+            patch = {'changedNodes': [_node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a')], 'removedNodeIds': [],
+                     'changedLegacy': [], 'summary': 'Added the area'}
+            outline.commit(db, second, {**patch, 'provider': {}})
             verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
                                 (f['version'], outline.VERIFY, str(second['id']))).fetchone()
             finding = {'target': 'node:a', 'problem': 'The guide names this area differently', 'correction': 'Use the printed name'}
@@ -285,7 +299,10 @@ class GuideOutlineTests(ClimbDeliveryTests):
             third = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key LIKE %s',
                                (f['version'], outline.READ, '%:2')).fetchone()
             self.assertEqual(third['input']['findings'], [finding])
-            self.assertEqual(third['input']['previous']['nodes'][1]['id'], 'a')
+            merged = third['input']['previous']
+            self.assertEqual([n['id'] for n in merged['nodes']], ['r', 's', 'a'])
+            self.assertEqual({n['id']: n['parentId'] for n in merged['nodes']}, {'r': None, 'a': 'r', 's': 'a'})
+            self.assertEqual(merged['legacy'], legacy)
 
     def test_opt_in_is_read_only_until_applied_and_authors_nothing(self):
         f = self.fixture()
