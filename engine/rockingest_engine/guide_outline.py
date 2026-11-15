@@ -83,6 +83,7 @@ was read and the parents it was given. Assign EACH of them exactly once:
   list as its own node (for example a numbered boulder of a boulder field). It stays its own rock inside that sector.
 - NOT_A_PLACE: the reading is a heading, a document title, a route-table label or another non-place (nodeId null).
 - OUTSIDE_GUIDE: the reading is a place outside this guide's coverage, such as places named in old logbook photos (nodeId null).
+Keep every quote and reason short (a few words to one sentence): the whole outline must fit one reply.
 Give a short reason for every assignment. Return JSON only.'''
 
 VERIFY_RULES = '''You independently VERIFY a proposed place outline of one climbing guide against the guide's originals.
@@ -186,31 +187,31 @@ def inputs(db, version):
 
 
 def proposal_schema():
+    # Bounded output: a whole guide's outline must fit one quality-first reply.
     citation = {'type': 'object', 'properties': {'pageNumber': {'type': 'integer', 'minimum': 0},
-        'quote': {'type': 'string', 'minLength': 1, 'maxLength': 400}},
+        'quote': {'type': 'string', 'minLength': 1, 'maxLength': 200}},
         'required': ['pageNumber', 'quote'], 'additionalProperties': False}
     node = {'type': 'object', 'properties': {
         'id': {'type': 'string', 'pattern': '^[a-z0-9][a-z0-9-]{0,63}$'},
         'kind': {'enum': list(PLACE_KINDS)},
         'name': {'type': ['string', 'null'], 'maxLength': 240},
-        'aliases': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 240}, 'maxItems': 12},
+        'aliases': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 240}, 'maxItems': 6},
         'parentId': {'type': ['string', 'null']},
-        'evidence': {'type': 'array', 'items': citation, 'minItems': 1, 'maxItems': 6},
+        'evidence': {'type': 'array', 'items': citation, 'minItems': 1, 'maxItems': 2},
         'whereabouts': {'anyOf': [{'type': 'null'}, citation]},
         'guideMaps': {'type': 'object', 'properties': {'status': {'enum': ['PRESENT', 'ABSENT', 'UNRESOLVED']},
             'pageNumbers': {'type': 'array', 'items': {'type': 'integer', 'minimum': 0}, 'maxItems': 24},
-            'reason': {'type': 'string', 'minLength': 1, 'maxLength': 2000}},
-            'required': ['status', 'pageNumbers', 'reason'], 'additionalProperties': False},
-        'pageNumbers': {'type': 'array', 'items': {'type': 'integer', 'minimum': 0}, 'maxItems': 400}},
-        'required': ['id', 'kind', 'name', 'aliases', 'parentId', 'evidence', 'whereabouts', 'guideMaps', 'pageNumbers'],
+            'reason': {'type': 'string', 'minLength': 1, 'maxLength': 300}},
+            'required': ['status', 'pageNumbers', 'reason'], 'additionalProperties': False}},
+        'required': ['id', 'kind', 'name', 'aliases', 'parentId', 'evidence', 'whereabouts', 'guideMaps'],
         'additionalProperties': False}
     legacy = {'type': 'object', 'properties': {'subjectId': {'type': 'string', 'minLength': 36, 'maxLength': 36},
         'disposition': {'enum': list(DISPOSITIONS)}, 'nodeId': {'type': ['string', 'null']},
-        'reason': {'type': 'string', 'minLength': 1, 'maxLength': 600}},
+        'reason': {'type': 'string', 'minLength': 1, 'maxLength': 160}},
         'required': ['subjectId', 'disposition', 'nodeId', 'reason'], 'additionalProperties': False}
     return {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': node, 'minItems': 1, 'maxItems': 600},
         'legacy': {'type': 'array', 'items': legacy, 'maxItems': 5000},
-        'summary': {'type': 'string', 'maxLength': 4000}},
+        'summary': {'type': 'string', 'maxLength': 1500}},
         'required': ['nodes', 'legacy', 'summary'], 'additionalProperties': False}
 
 
@@ -465,7 +466,7 @@ def adopt(db, version, read_unit_id, verify_unit_id, proposal, input_sha):
         e = entities[node['id']]
         structure['nodes'][e['subject']] = {'nodeId': node['id'], 'kind': node['kind'], 'name': node['name'],
             'parentSubjectId': entities[node['parentId']]['subject'] if node['parentId'] else None,
-            'guideMaps': node['guideMaps'], 'pageNumbers': node['pageNumbers']}
+            'guideMaps': node['guideMaps']}
     for assignment in proposal['legacy']:
         if assignment['disposition'] == 'INSIDE':
             structure['legacyRocks'][assignment['subjectId']] = entities[assignment['nodeId']]['subject']
