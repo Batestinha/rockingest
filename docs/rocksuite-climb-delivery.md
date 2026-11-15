@@ -64,6 +64,12 @@ Rockingest must enforce these invariants before sealing or queueing a delivery:
 - Only the required, connected context for the climb is emitted. Parent-only
   deliveries, disconnected ancestors and empty source containers are forbidden.
 - An independently ready climb can finish while unrelated source work continues.
+  Native field comparisons retain copied identities, photographs and geometry
+  as read-only context. They cannot discover climbs or create a new obligation
+  to verify that copied source context. The defining originals still own those
+  checks; comparisons of required fields still gate those fields, and optional
+  comparisons remain enrichment work. Existing mistaken discovery origins are
+  retained as history, with affected climbs re-evaluated once on policy upgrade.
   Discovery and completion are separate durable workflows. A change wakes the
   climbs that depend on it; it does not request another source-wide assembly.
   Each delivered climb is checked

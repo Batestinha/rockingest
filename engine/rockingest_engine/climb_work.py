@@ -71,7 +71,9 @@ def eligible_units(db, units):
     if len(rows)>100000:raise ValueError('climb_scheduling_requirement_bound')
     roots=set();assets=set();work=set()
     claimed={str(r['root_id']) for r in db.execute('''SELECT DISTINCT o.root_id FROM climb_work_origins o
-        JOIN climb_work w ON w.id=o.work_id WHERE w.version_id=ANY(%s::uuid[])''',(list(modes),))}
+        JOIN climb_work w ON w.id=o.work_id WHERE w.version_id=ANY(%s::uuid[])
+        AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=o.root_id
+            AND r.protocol='native-field-reconciliation-v1')''',(list(modes),))}
     for row in rows:
         version=str(row['version_id']); data=row['input']
         if data.get('rootId'):roots.add((version,data['rootId']))
