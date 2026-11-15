@@ -144,6 +144,13 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
                      or target.startswith(('entity:','feature:')) and target not in verified}
             if missing:
                 held.add(subject)
+                # A checked child can still be held by an unchecked physical
+                # ancestor. Expose that actual work, not only the blocked child.
+                # This is a scheduling hint; the readiness gate above is unchanged.
+                from .climb_context_work import targets as context_targets
+                closure=context_targets(graph,packet,{'targets':sorted(missing)})
+                missing.update(t for t in closure if checks.get(t)!='accepted'
+                               or t.startswith(('entity:','feature:')) and t not in verified)
                 pending(subject,unit,missing)
     # Capture/render/extraction for these pages is a prerequisite. Native
     # interpretation jobs are checked above per target, not by whole-job state.

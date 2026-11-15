@@ -142,7 +142,8 @@ Explicit re-ingestion or recheck instructions do not bypass that preflight:
 an unattempted, unscoped review of a structurally invalid candidate goes to
 source-grounded correction first. The original instructions remain attached
 through repair and independent review. Paid attempts remain immutable, and
-scoped native plans retain their ordered evidence and inspection steps.
+scoped native plans retain their ordered evidence and inspection steps, including
+when an unstarted plan is checkpointed for required climb dependencies below.
 Reconciliation checks its input readings before purchasing a new call. Reopened
 or changed inputs wait for their source work. A historical comparison whose
 outputs were all replaced by independently resolved successors remains immutable
@@ -227,12 +228,26 @@ native inspection/repair plans keep their exact scope and evidence. New ordinary
 requests may be replaced with an immutable climb-context request and a technical
 replacement receipt, which grants no accepted coverage.
 
+An accepted child held by an unverified ancestor exposes that ancestor's missing
+checks in its required work. An unattempted, unreserved native repair-plan step
+for an unrelated branch may checkpoint at this boundary. Rockingest retains the
+entire original request, scope, evidence, instructions and remaining ordered
+steps, then issues a separate immutable request for the selected climb context.
+Only independent acceptance of that context and its physical dependencies
+releases the checkpoint. The original plan resumes on the current graph revision
+with its original intent and remaining steps. This never resets a budget, edits
+a paid request, authors source facts, grants approval, or finishes the source.
+Human feedback, active/paid steps, image inspections and comparisons cannot yield
+through this mechanism. A pending or rejected context keeps the checkpoint.
+
 An assembly finding about a climb's missing rock or whereabouts creates a
 climb-scoped native recheck. An unstarted ordinary page-wide review may yield
 to that required work; the old request remains immutable with a replacement
 receipt. Other unchecked records remain pending and return to ordinary
 arbitration after the context is resolved. Paid work, reserved workflows,
-explicit native plans and human feedback tasks cannot be replaced. Existing
+explicit native plans and human feedback tasks cannot be replaced by this recheck.
+The scheduler's separate checkpoint mechanism retains an unstarted plan as
+described above. Existing
 reading instructions are retained through the climb correction and the later
 page remainder. This handoff
 does not change the candidate, accept evidence or renew the provider budget.

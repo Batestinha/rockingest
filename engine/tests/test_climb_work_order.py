@@ -278,6 +278,32 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
         order.annotate(self.db, [candidate])
         self.assertNotIn('climb_work', candidate)
 
+    def test_unstarted_native_plan_can_checkpoint_for_a_required_climb_dependency(self):
+        self.assembly()
+        candidate=self.candidate(scope=['entity:unrelated'],repairPlan=[{
+            'targets':['entity:later'],'evidence':['original'],'instructions':'Inspect the later original.'}])
+        candidate['kind']='repair_interpretation'
+        before=copy.deepcopy(candidate['input'])
+        order.annotate(self.db,[candidate])
+        self.assertIn('climb_work',candidate)
+        self.assertTrue(candidate['climb_work']['one']['nativePlanCheckpoint'])
+        self.assertEqual(order.choose([candidate])['climb_focus']['climbId'],'one')
+        self.assertEqual(candidate['input'],before,'Queue hints cannot edit the saved native plan')
+
+    def test_paid_plan_or_human_feedback_cannot_gain_checkpoint_priority(self):
+        self.assembly()
+        for held in ('paid','feedback','running','climb'):
+            candidate=self.candidate(scope=['entity:unrelated'],repairPlan=[])
+            candidate['kind']='repair_interpretation'
+            if held=='paid':
+                self.db.execute('INSERT INTO agent_attempts VALUES(%s,now(),now(),NULL)',(candidate['id'],))
+            elif held=='feedback':candidate['input']['feedbackId']='human'
+            elif held=='running':candidate['workflow_id']='reserved'
+            else:candidate['input']['climbContext']={'policy':'climb-context-work-v1','climbId':'other',
+                'rootId':self.root,'targets':['entity:unrelated']}
+            order.annotate(self.db,[candidate])
+            self.assertNotIn('climb_work',candidate,held)
+
     def test_verified_requirements_do_not_promote_an_optional_review(self):
         self.assembly(); self.publication(ready=True)
         candidate = self.candidate(targets=['claim:grade'])
