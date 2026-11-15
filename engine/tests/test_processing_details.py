@@ -67,6 +67,36 @@ class ProcessingDetailsTests(unittest.TestCase):
             self.assertEqual(details['fullyProcessedPages'], 0)
             self.assertIsNone(details['totalTiming']['activeSeconds'])
 
+    def test_new_work_between_progress_reads_does_not_hide_the_source_row(self):
+        source=self.source();now=datetime.now(timezone.utc)
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE source_id=%s AND current',(source['id'],)).fetchone()
+            source=db.execute('SELECT * FROM sources WHERE id=%s',(source['id'],)).fetchone()
+            work=add_unit(db,version['id'],'repair_interpretation',uid(),{})
+            db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state,created_at)
+                VALUES(%s,%s,0,'fact_correction',%s,'test','test',1,'{}',%s,'running',%s)''',
+                (uid(),work,uid(),'a'*64,now-timedelta(seconds=10)))
+            db.execute('''INSERT INTO execution_spans(id,unit_id,version_id,attempt,stage,started_at,
+                heartbeat_at,outcome) VALUES(%s,%s,%s,0,'correction',%s,%s,'running')''',
+                (uid(),work,version['id'],now-timedelta(seconds=10),now))
+            class EarlierUnitsSnapshot:
+                def execute(self,query,params=None):
+                    result=db.execute(query,params)
+                    if 'u.receipt IS NOT NULL AS done' not in query:return result
+                    rows=[r for r in result.fetchall() if str(r['id'])!=str(work)]
+                    class EarlierRows:
+                        def fetchall(self):return rows
+                    return EarlierRows()
+            with patch.object(processing,'datetime',wraps=datetime) as clock:
+                clock.now.return_value=now
+                row=views.source_row(EarlierUnitsSnapshot(),source,version,processing_details=True)
+            details=row['progress']['details']
+            self.assertEqual(details['correctionAttempts'],1)
+            self.assertEqual(details['current'],[{'stage':'correction','pageId':None,'pageNumber':None,
+                                                'attempt':1,'elapsedSeconds':10}])
+            self.assertEqual(details['reviewTiming']['activeSeconds'],10)
+
     def test_history_preserves_owned_referenced_and_container_page_locations(self):
         source = self.source()
         with connect() as db:

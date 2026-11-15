@@ -71,7 +71,10 @@ def details(db, source, version, progress, *, page_stages):
         groups[stage].append(unit)
     historical = []
     for attempt in attempts:
-        if attempt['attempt'] == by_unit[str(attempt['unit_id'])]['attempt']:
+        observed=by_unit.get(str(attempt['unit_id']))
+        # Work can be admitted between these read-committed queries. Its actual
+        # attempt still supplies timing; a newer unit is not a missing source.
+        if observed and attempt['attempt'] == observed['attempt']:
             continue
         unit = {'id': attempt['unit_id'], 'attempt': attempt['attempt'],
                 'started_ms': attempt['created_at'].timestamp()*1000, 'completed_at': attempt['finished_at']}
@@ -129,8 +132,8 @@ def details(db, source, version, progress, *, page_stages):
     page_map = {str(p['id']): p for p in pages}
     current = []
     for span in active:
-        unit = by_unit[str(span['unit_id'])]
-        page = page_map.get(unit['page_id'])
+        unit = by_unit.get(str(span['unit_id']),{})
+        page = page_map.get(unit.get('page_id'))
         current.append({'stage': span['stage'], 'pageId': str(page['id']) if page else None,
                         'pageNumber': page['number'] if page else None, 'attempt': span['attempt']+1,
                         'elapsedSeconds': elapsed(span['started_at'], now)})
