@@ -76,12 +76,38 @@ class ClimbWorkOrderTests(unittest.TestCase):
             row['climb_anchor'] = {'climbId': 'done', 'areaId': 'area', 'point': [-9.50, 38.79]}
         self.assertIs(order.choose([far, near]), near)
 
-    def test_shared_parent_or_topo_can_be_more_efficient_than_one_neighbours_work(self):
+    def test_shared_parent_or_topo_can_finish_several_climbs_at_the_same_cost(self):
         neighbour = work('neighbour', 'one', rockId='rock')
         neighbour['climb_anchor'] = {'climbId': 'done', 'rockId': 'rock'}
-        shared = work('shared', 'many-0', 4, 20)
-        shared['climb_work'] = {f'many-{i}': {'climbId': f'many-{i}', 'blockers': 4} for i in range(8)}
+        shared = work('shared', 'many-0', 1, 20)
+        shared['climb_work'] = {f'many-{i}': {'climbId': f'many-{i}', 'blockers': 1} for i in range(8)}
         self.assertIs(order.choose([neighbour, shared]), shared)
+
+    def test_broad_unfinished_guidebook_cannot_continually_overtake_a_finishable_climb(self):
+        close = work('close', 'one', 1, 100)
+        broad = work('broad', 'many-0', 4, 1)
+        broad['climb_work'] = {f'many-{i}': {'climbId': f'many-{i}', 'blockers': 4} for i in range(100)}
+        for candidate in (close, broad):
+            candidate['climb_anchor'] = {'climbId': 'many-0'}
+        self.assertIs(order.choose([broad, close]), close,
+                      'An endless supply of broad partial progress must not postpone the first completed climb')
+
+    def test_immutable_scope_cannot_claim_a_whole_shared_roots_completion_cost(self):
+        close = work('close', 'neighbour', 1, 100)
+        partial = work('partial', 'one', 1, 1)
+        needed = ['entity:rock', 'entity:sector', 'feature:photo', 'coverage:image']
+        partial['climb_work'] = {str(i): {'climbId': str(i), 'blockers': 1,
+                                        'requiredTargets': needed} for i in range(20)}
+        partial['input'].update(scope=['entity:rock'], climbContext={'climbId': '0'})
+        self.assertIs(order.choose([partial, close]), close)
+
+    def test_scoped_work_retains_its_actual_climb_when_another_neighbour_has_priority(self):
+        scoped = work('scoped', 'one', 2)
+        scoped['climb_work']['other'] = {'climbId': 'other', 'blockers': 1}
+        scoped['input']['climbContext'] = {'climbId': 'one'}
+        scoped['climb_anchor'] = {'climbId': 'other'}
+        self.assertIs(order.choose([scoped]), scoped)
+        self.assertEqual(scoped['climb_focus']['climbId'], 'one')
 
     def test_a_shorter_ready_job_may_take_precedence_using_actual_turn_duration(self):
         neighbour = work('slow', 'one', rockId='rock')
@@ -185,6 +211,13 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
         self.assertEqual(candidate['input'], before)
         self.db.execute("UPDATE climb_assemblies SET state='ready'")
         candidate.pop('climb_work');candidate.pop('climb_anchor')
+        order.annotate(self.db, [candidate])
+        self.assertNotIn('climb_work', candidate)
+
+    def test_scoped_repair_cannot_take_an_unrelated_dependencies_priority(self):
+        self.assembly()
+        candidate = self.candidate(scope=['entity:unrelated'])
+        candidate['kind'] = 'repair_interpretation'
         order.annotate(self.db, [candidate])
         self.assertNotIn('climb_work', candidate)
 
