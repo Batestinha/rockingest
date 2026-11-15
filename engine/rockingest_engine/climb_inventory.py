@@ -27,7 +27,8 @@ import json
 import jsonschema
 from psycopg.types.json import Jsonb
 
-from .db import add_unit, audit, connect
+from . import fact_revisions
+from .db import add_unit, audit, connect, stable_id
 from .fact_revisions import wire_digest
 
 POLICY = 'climb-inventory-v1'
@@ -40,6 +41,10 @@ DISPOSITIONS = ('SAME_CLIMB', 'DUPLICATE', 'NOT_A_CLIMB', 'OUTSIDE_SECTOR', 'UNR
 CLIMB_KINDS = ('route', 'problem', 'pitch')
 TEXT_PAGE_FULL = 8000
 INPUT_CHARACTERS = 320000
+NOTE = 'Automatic: the independently verified sector climb inventory'
+REASON = 'the independently verified sector climb inventory'
+# Printed values the verified inventory states for a climb, by the reading's Raw Fact field.
+CORRECTABLE = (('grade', 'grade'), ('name', 'name'), ('label', 'source_label'))
 BLOCKERS = {'DUPLICATE': 'climb_inventory_duplicate', 'NOT_A_CLIMB': 'climb_inventory_not_a_climb',
             'OUTSIDE_SECTOR': 'climb_inventory_outside_sector'}
 
@@ -530,6 +535,96 @@ def adopt(db, version, sector, read_unit_id, verify_unit_id, proposal, input_sha
         requirements.finish(db, row['id'], 'verified', receipt={'inventorySha256': sha, 'verificationId': str(verify_unit_id)})
     audit(db, None, 'climb_inventory.adopted', version['id'], {'sector': str(sector), 'climbs': len(proposal['climbs']),
           'readings': len(proposal['readings']), 'inventorySha256': sha})
+    apply_corrections(db, version, adopted(db, version['id'], sector))
+
+
+def _same(a, b):
+    return ' '.join(str(a).split()) == ' '.join(str(b).split()) if a is not None and b is not None else a is b
+
+
+def corrections(db, row):
+    """Printed values the verified inventory states where a matched reading differs.
+
+    Only a reading on the same rock qualifies, and only for its grade, name and
+    printed label: the guide's printed value is published as the climb's value. A
+    value the guide does not print is never removed; such a reading stays held."""
+    data = db.execute('SELECT input FROM units WHERE id=%s', (row['read_unit_id'],)).fetchone()['input']['inventoryInput']
+    readings = {r['subjectId']: r for r in data['readings']}
+    climbs = {c['id']: c for c in row['inventory']['climbs']}
+    result = {}
+    for entry in row['inventory']['readings']:
+        climb, reading = climbs.get(entry['climbId']), readings.get(entry['subjectId'])
+        if entry['disposition'] != 'SAME_CLIMB' or entry['facts'] != 'MISMATCH' or not climb or not reading:
+            continue
+        if (climb['rockId'] or None) != (reading.get('rockId') or None):
+            continue
+        fields = {}
+        for key, field in CORRECTABLE:
+            verified, read = climb.get(key), reading.get(key)
+            if verified is None and read is not None:
+                fields = None; break
+            if verified is not None and not _same(verified, read):
+                fields[field] = verified
+        if fields:
+            result[entry['subjectId']] = {'fields': fields, 'evidence': climb['evidence'][0]}
+    return result
+
+
+def _fact(db, version, entity, field, value, citation, unit_id, visibility):
+    identifier = stable_id(version['id'], entity['key'], POLICY, 'correction', field)
+    found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+    if found:
+        return found
+    db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+        fact_sha256,evidence_sha256,uncertain,verification_note,ready,recipe)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,%s,true,%s)''',
+        (identifier, version['id'], citation['pageId'], unit_id, entity['key'], entity['kind'], entity['name'], field,
+         Jsonb(value), Jsonb(citation), stable_id(identifier, 'draft').replace('-', '') * 2, citation['evidenceSha256'], NOTE, POLICY))
+    fact = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+    subject = fact_revisions.bind_subject(db, str(version['source_id']), entity)
+    observation = fact_revisions.observation_id(db, str(version['source_id']), subject, POLICY + ':correction:' + field)
+    fact_revisions.materialize(db, fact, subject_id=subject, observation=str(observation), visibility=visibility)
+    return db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
+
+
+def apply_corrections(db, version, row):
+    """Publish the verified printed values for matched readings that differ, as system facts."""
+    from .place_positions import deliver
+    if not row:
+        return []
+    planned = corrections(db, row)
+    structure = row['structure']
+    done = [s for s in planned if structure['readings'].get(s, {}).get('facts') != 'MATCH']
+    if not done:
+        return []
+    visibility = db.execute('SELECT fact_visibility FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['fact_visibility']
+    facts = []
+    for subject in done:
+        entity = db.execute('''SELECT e.* FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+            WHERE b.source_subject_id=%s AND e.version_id=%s''', (subject, version['id'])).fetchone()
+        evidence = planned[subject]['evidence']
+        page = db.execute('SELECT id,number,url FROM pages WHERE version_id=%s AND number=%s', (version['id'], evidence['pageNumber'])).fetchone()
+        if not entity or not page:
+            continue
+        quote = evidence['quote']
+        target = 'inventory:' + str(row['sector_subject_id']) + ':' + subject
+        citation = {'sourceDocumentId': str(version['id']), 'pageId': str(page['id']), 'pageNumber': page['number'],
+                    'sourceText': quote[:16000], 'imageUrl': None,
+                    'locator': {'target': target, 'sourceUrl': page['url'], 'policy': POLICY},
+                    'evidenceSha256': wire_digest({'policy': POLICY, 'page': str(page['id']), 'quote': quote, 'target': target})}
+        for field, value in sorted(planned[subject]['fields'].items()):
+            facts.append(_fact(db, version, entity, field, value, citation, row['verify_unit_id'], visibility))
+        structure['readings'][subject] = {**structure['readings'][subject], 'facts': 'MATCH',
+                                          'corrected': sorted(planned[subject]['fields'])}
+    fresh = [f for f in facts if not db.execute('SELECT 1 FROM decisions WHERE fact_id=%s AND fact_sha256=%s',
+                                                (f['id'], f['fact_sha256'])).fetchone()]
+    if fresh:
+        deliver(db, version, fresh, REASON)
+    db.execute('UPDATE climb_inventories SET structure=%s WHERE version_id=%s AND sector_subject_id=%s',
+               (Jsonb(structure), version['id'], row['sector_subject_id']))
+    audit(db, None, 'climb_inventory.corrected', version['id'], {'sector': str(row['sector_subject_id']),
+          'readings': sorted(done), 'facts': len(facts)})
+    return sorted(done)
 
 
 def decision(structure, subject):
@@ -544,6 +639,16 @@ def decision(structure, subject):
     if entry['disposition'] == 'SAME_CLIMB':
         return ('settled', structure['verificationId']) if entry['facts'] == 'MATCH' else 'climb_inventory_mismatch'
     return BLOCKERS[entry['disposition']]
+
+
+def correct_adopted(db, version_id, *, apply=False):
+    """Apply verified printed values to every adopted inventory of a version; read-only unless apply."""
+    version = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
+    result = {}
+    for row in db.execute('SELECT * FROM climb_inventories WHERE version_id=%s ORDER BY sector_subject_id', (version_id,)).fetchall():
+        planned = corrections(db, row)
+        result[str(row['sector_subject_id'])] = apply_corrections(db, version, row) if apply else sorted(planned)
+    return result
 
 
 def change(db, source_id, request_id, *, apply=False):
@@ -570,9 +675,14 @@ def main():
     parser.add_argument('--source', required=True, type=UUID)
     parser.add_argument('--request', required=True)
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--corrections', action='store_true', help='apply verified printed values of adopted inventories')
     args = parser.parse_args()
     with connect() as db:
-        print(json.dumps(change(db, args.source, args.request, apply=args.apply), default=str))
+        if args.corrections:
+            version = db.execute('SELECT id FROM versions WHERE source_id=%s AND current', (args.source,)).fetchone()
+            print(json.dumps(correct_adopted(db, version['id'], apply=args.apply), default=str))
+        else:
+            print(json.dumps(change(db, args.source, args.request, apply=args.apply), default=str))
 
 
 if __name__ == '__main__':
