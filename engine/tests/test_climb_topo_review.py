@@ -58,6 +58,17 @@ class TopoReviewStepsTests(unittest.TestCase):
         return {'outcome': outcome, 'reason': 'Synthetic visible white label remains' if outcome == 'UNRESOLVED' else 'Synthetic clean result',
                 'linesRegistered': True, 'rockPhotograph': True, 'provider': {'attemptId': uid()}}
 
+    def legacy_localization(self, db, unit):
+        """Retain the deployed v1 ink shape while new work uses small regions."""
+        data=unit['input'];result=self.verdict()
+        identifier=add_unit(db,unit['version_id'],'climb_topo_verify',
+            steps.step_key(data[steps.KEY]['baseKey'],'ink'),{**data,steps.KEY:{
+                'policy':steps.POLICY,'stage':'ink','rootKey':data[steps.KEY]['rootKey'],
+                'baseKey':data[steps.KEY]['baseKey'],'reviewId':str(unit['id']),'finding':result['reason']}})
+        with patch.object(steps,'localize',return_value=str(identifier)):
+            climb_topos.commit(db,unit,result)
+        return db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+
     def test_partial_legacy_verification_becomes_one_real_native_step_not_endless_replay(self):
         f, unit, values = self.fixture(); attempt = self.incomplete(unit)
         with connect() as db:
@@ -91,9 +102,7 @@ class TopoReviewStepsTests(unittest.TestCase):
     def test_localization_then_cleanup_still_requires_a_new_independent_verdict(self):
         f, unit, values = self.fixture(staged=True)
         with connect() as db:
-            climb_topos.commit(db, unit, self.verdict())
-            parent = db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']
-            local = db.execute('SELECT * FROM units WHERE id=%s', (parent['localizationId'],)).fetchone()
+            local = self.legacy_localization(db,unit)
             self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
             self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'", (f['version'],)).fetchone()['n'], 1)
             region = {'reason': 'Synthetic white number', 'points': [
@@ -134,9 +143,7 @@ class TopoReviewStepsTests(unittest.TestCase):
     def test_localization_cannot_accept_a_photo_or_borrow_another_cleanup(self):
         _, unit, _ = self.fixture(staged=True)
         with connect() as db:
-            climb_topos.commit(db, unit, self.verdict())
-            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']
-            local = db.execute('SELECT * FROM units WHERE id=%s', (receipt['localizationId'],)).fetchone()
+            local = self.legacy_localization(db,unit)
             with self.assertRaises(jsonschema.ValidationError):
                 steps.resolve(db, local, self.verdict('CLEANED'))
             forged = copy.deepcopy(local); forged['input']['cleanupId'] = uid()
@@ -146,9 +153,7 @@ class TopoReviewStepsTests(unittest.TestCase):
     def test_an_empty_localization_does_not_accept_or_start_another_cleanup(self):
         f, unit, values = self.fixture(staged=True)
         with connect() as db:
-            climb_topos.commit(db, unit, self.verdict())
-            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']
-            local = db.execute('SELECT * FROM units WHERE id=%s', (receipt['localizationId'],)).fetchone()
+            local = self.legacy_localization(db,unit)
             climb_topos.commit(db, local, {'remainingInk': [], 'reason': 'No safe mask found', 'provider': {'attemptId': uid()}})
             self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
             self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'", (f['version'],)).fetchone()['n'], 1)

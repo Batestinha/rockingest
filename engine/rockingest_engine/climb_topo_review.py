@@ -30,8 +30,10 @@ def step_key(base, stage):
 
 
 def keys(root):
+    from .topo_ink_regions import keys as region_keys
     bases = recovery.verification_keys(root)
-    return [*bases, *(step_key(base, stage) for base in bases for stage in ('review', 'ink'))]
+    return [*bases, *(step_key(base, stage) for base in bases for stage in ('review', 'ink')),
+            *(key for base in bases for key in region_keys(base))]
 
 
 def input_for(data, root, base=None):
@@ -45,7 +47,11 @@ def recover(db, version_id, root):
         AND input_key=ANY(%s)
         ORDER BY ordinal DESC LIMIT 1 FOR UPDATE SKIP LOCKED""",
         (version_id, keys(root))).fetchone()
-    if not unit or unit['receipt'] or active(unit['input']):
+    if not unit or unit['receipt']:
+        return
+    if active(unit['input']):
+        from .topo_ink_regions import recover as recover_ink
+        recover_ink(db, unit)
         return
     if db.execute("SELECT 1 FROM agent_attempts WHERE unit_id=%s AND state='running'", (unit['id'],)).fetchone():
         return
@@ -74,6 +80,9 @@ def perform(unit, settings):
     from .climb_topos import VERIFY_SCHEMA
     from .provider import invoke
     data = unit['input']; stage = data[KEY]['stage']
+    from . import topo_ink_regions
+    if topo_ink_regions.active(data):
+        return topo_ink_regions.perform(unit, settings)
     if stage == 'review':
         schema = {**VERIFY_SCHEMA, 'properties': {
             key: value for key, value in VERIFY_SCHEMA['properties'].items() if key != 'remainingInk'}}
@@ -123,6 +132,9 @@ result must still pass a new independent review before publication.'''
 def resolve(db, unit, result):
     """Localization can only propose repair, using a bound completed verdict."""
     data = unit['input']; step = data[KEY]
+    from . import topo_ink_regions
+    if topo_ink_regions.active(data):
+        return topo_ink_regions.resolve(db, unit, result)
     if step['stage'] == 'review':
         from .climb_topos import VERIFY_SCHEMA
         schema = {**VERIFY_SCHEMA, 'properties': {
@@ -152,9 +164,10 @@ def localize(db, unit, result):
     if (data[KEY]['stage'] != 'review' or result['outcome'] != 'UNRESOLVED'
             or not result['linesRegistered'] or not result['rockPhotograph']):
         return None
+    from .topo_ink_regions import data_for, keys as region_keys
     identifier = add_unit(db, unit['version_id'], 'climb_topo_verify',
-        step_key(data[KEY]['baseKey'], 'ink'), {**data, KEY: {
+        region_keys(data[KEY]['baseKey'])[0], data_for({**data, KEY: {
             'policy': POLICY, 'stage': 'ink', 'rootKey': data[KEY]['rootKey'],
             'baseKey': data[KEY]['baseKey'],
-            'reviewId': str(unit['id']), 'finding': result['reason']}})
+            'reviewId': str(unit['id']), 'finding': result['reason']}}))
     return str(identifier)

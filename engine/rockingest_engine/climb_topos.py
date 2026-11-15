@@ -239,6 +239,10 @@ def commit(db, unit, result):
     from .climb_assets import remember
     from .climb_assembly import request
     from . import climb_topo_review
+    from . import topo_ink_regions
+    if (topo_ink_regions.active(unit['input'])
+            and unit['input']['topoVerification']['stage'] in ('ink_regions', 'ink_region')):
+        return topo_ink_regions.commit(db, unit, result)
     if climb_topo_review.active(unit['input']):
         result = climb_topo_review.resolve(db, unit, result)
     jsonschema.validate({k: result[k] for k in VERIFY_SCHEMA['properties'] if k in result}, VERIFY_SCHEMA)

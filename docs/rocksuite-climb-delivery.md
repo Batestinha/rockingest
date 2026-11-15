@@ -288,7 +288,13 @@ facts. Verification first returns the completed photo/line/cleanup verdict.
 When correctly registered lines and an actual rock photo still have removable
 ink, a separate native localization identifies small polygons around it,
 including white endpoint centres, numbers and grade labels. Localization cannot
-accept a photo. A timed-out legacy verifier's partial reply is retained as
+accept a photo. It first identifies bounding rectangles as work locations, then
+traces actual ink in small crops of those regions. Rectangles never authorize
+pixel removal. Every crop needs a completed native response; their bound union
+retains the existing per-polygon and total-mask limits. The full repaired photo
+still needs an independent verdict. Failed monolithic localization retains its
+paid partial reply and moves once to these smaller tasks.
+A timed-out legacy verifier's partial reply is retained as
 unverified context for the smaller review, never replayed indefinitely as if it
 could become a completed answer. This changes neither provider assignments nor
 the call limit. At most two corrective passes
