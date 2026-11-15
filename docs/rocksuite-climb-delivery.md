@@ -196,9 +196,13 @@ parent indefinitely. A rejected review's necessary correction is a new phase,
 and a technical failure before any native call is not semantic non-progress.
 Durable retry waits remain enforced. Source order, retained paid
 results, independent verification and immutable requests remain enforced.
-Before a native call, a busy source lock defers admission without consuming
-semantic allowance or recording an unproductive model turn. The exact budget,
-source revision and accepted checks remain unchanged while waiting.
+Before a native call, budget admission locks only the selected interpretation.
+Maintenance or another climb holding the whole-source scheduling lock cannot
+block that independent native work. A busy interpretation lock still defers
+admission without consuming semantic allowance or recording an unproductive
+model turn. The exact budget, source revision and accepted checks remain
+unchanged while waiting. Source/settings eligibility is rechecked at provider
+admission; result publication retains source-before-interpretation locking.
 Provider admission respects that scheduler's choice. A recently retried or
 merely queued request cannot reserve an idle account while it has no executing
 worker. FIFO order applies among live contenders, with the original timestamp

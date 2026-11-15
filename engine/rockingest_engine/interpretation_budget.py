@@ -64,7 +64,7 @@ def checkpoint(db, row, deps, checks):
 
 
 def allowance(db, row, packet, graph):
-    """Caller holds the source and interpretation locks, in that order."""
+    """Caller holds the interpretation lock; only this root's budget is written."""
     from .db import audit
     from .interpretation import check_status
     deps, checks = check_status(db, row, graph, packet)
@@ -118,12 +118,12 @@ def exhausted(db, row, packet, *, unit=None, graph=None):
     from .db import audit
     from .interpretation import graph_for
     from .inference_admission import Deferred
-    if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
-                      (row['version_id'],)).fetchone():
-        # Maintenance may own this source for longer than a statement budget.
-        # No native call has started: release this slot as a wait, not a failed
-        # semantic turn which then loses its climb scheduling preference.
-        raise Deferred('inference_source_busy')
+    # The budget belongs to this interpretation, not the guidebook. Source
+    # maintenance and another climb's handoff may keep the version mutex busy
+    # continuously. They cannot block this root's already selected native work.
+    # Take no version lock after this root lock: allowance only writes its own
+    # budget and audit. Provider admission rechecks source/settings eligibility,
+    # and result publication retains the version-before-root locking order.
     current = db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE SKIP LOCKED', (row['id'],)).fetchone()
     if current is None:
         raise Deferred('inference_source_busy')
