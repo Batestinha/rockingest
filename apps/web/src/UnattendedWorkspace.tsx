@@ -20,6 +20,7 @@ import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './Sourc
 import {queuePages,queueSection,reviewedPages,recheckingPages,type QueueSection,processingOrder,queueMoving,waitingItsTurn} from './sourceQueue.js';
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
+import {ClimbImports} from './ClimbImports.js';
 import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCategoryEditor,categoryFilterKey,savedCategoryFilter} from './SourceCategories.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
@@ -548,13 +549,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           {supportingTotal>supportMounted?<div className="review-more-rows"><Button type="text" onClick={()=>setSupport({key:windowKey,open:true,count:supportMounted+ROW_BATCH})}>
             {t('Show more subjects ({0} left on this page)',supportingTotal-supportMounted)}</Button></div>:null}</>:null}
       </section>:null}
-      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical">
-        <Text>{data.climbs.imported===null?t('Waiting for owner reconciliation'):t('{0} imported climbs · {1} complete · {2} with missing information',data.climbs.imported,data.climbs.complete??0,data.climbs.incomplete??0)}</Text>
-        <Text>{t('{0} awaiting assembly · {1} awaiting delivery',data.climbs.pendingAssembly,data.climbs.pendingDelivery)}</Text>
-        {data.climbs.failedAssembly+data.climbs.failedDelivery>0?<Text type="warning">{t('{0} climbs need processing recovery',data.climbs.failedAssembly+data.climbs.failedDelivery)}</Text>:null}
-        <Text type="secondary">{t('One imported climb counts once. Its parents, media, retries and later revisions do not add imports.')}</Text>
-        {data.climbs.issues.map(issue=><div key={issue.climbId}><Text strong>{issue.name}</Text>{' · '}<Text type={issue.state==='failed'?'warning':'secondary'}>{t(issue.reasons.some(r=>r.startsWith('human_relationship_conflict')||r.startsWith('source_parent'))?'Source relationships need reconciliation':issue.reasons.some(r=>r.startsWith('unfinished_media'))?'A source photograph or line is still being prepared':issue.reasons.includes('omission_assessment_pending')?'Checking whether missing information is genuinely absent':issue.state==='failed'?'Assembly failed validation':'Required evidence is still being processed or reviewed')}</Text></div>)}
-      </Space>}]} />:null}
+      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<ClimbImports climbs={data.climbs}/>}]} />:null}
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
         <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}

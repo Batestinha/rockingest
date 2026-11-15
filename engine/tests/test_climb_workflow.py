@@ -9,6 +9,26 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_progress_names_admitted_climbs_without_claiming_work_as_imports(self):
+        from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_reporting
+        f=self.fixture();other=self.fixture(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,climb_rollout_subjects=%s WHERE id=%s',
+                (work.POLICY,[f['subject']],f['source']))
+            db.execute("UPDATE entities SET name='',source_label='11' WHERE key=%s",(f['subject'],))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            requirement=requirements.require(db,f['version'],'native:test','native',{'rootId':uid(),'target':'entity:test'})
+            requirements.attach(db,job['id'],job['generation'],[requirement])
+            db.execute("UPDATE climb_work SET state='blocked',queued_generation=generation,last_progress_at=now()-interval '1 hour' WHERE id=%s",(job['id'],))
+            status=climb_reporting.summary(db,f['source'],f['version'])
+            self.assertIsNone(status['imported'])
+            self.assertEqual(status['pendingAssembly'],2)
+            self.assertEqual(status['issues'][0]['name'],'Unnamed climb · 11')
+            self.assertIn('workflow_stage:blocked',status['issues'][0]['reasons'])
+            self.assertIn('native:1',status['issues'][0]['reasons'])
+            self.assertEqual(status['issues'][1]['name'],'Synthetic climb')
+
     def test_climb_execution_starts_despite_pending_source_maintenance_and_legacy_backlog(self):
         from rockingest_engine import climb_execution as execution,climb_work as work
         from rockingest_engine.db import enqueue

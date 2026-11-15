@@ -145,8 +145,11 @@ approved facts, native activity and cleaned images are never reported as imports
 
 Activation is explicit per source during rollout. An optional list of source
 subjects bounds the initial cohort; it confers no approval or weaker validation.
-The first real climb must be accepted and visible in both clients before widening
-that cohort. Retained native requests keep their inputs, receipts, provider choices
+The first real climb must be accepted and visible in both clients before a broad
+rollout. While it waits, the bounded cohort may include neighbouring climbs when
+they can advance independently or reuse shared preparation efficiently. A wait
+on one climb must not force useful neighbouring work to idle. Retained native
+requests keep their inputs, receipts, provider choices
 and budgets. Source recapture and destructive resets are not rollout steps.
 Use the qualified engine's `python -m rockingest_engine.climb_workflow_rollout`
 with the exact source and current version, a stable request ID and either
