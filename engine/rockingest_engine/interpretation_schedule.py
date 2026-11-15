@@ -254,6 +254,8 @@ def schedule(db):
             selected=db.execute('SELECT * FROM units WHERE id=%s',(replacement,)).fetchone()
             selected.update(hints)
         from .climb_context_work import admit as admit_climb_context
+        from .native_review_scope import admit as admit_native_review
+        selected=admit_native_review(db,selected)
         selected=admit_climb_context(db,selected)
         closing_review=closing_review and selected['kind']=='review_interpretation'
         key=f"unit:{selected['id']}:{selected['attempt']}"

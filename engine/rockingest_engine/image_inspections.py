@@ -163,8 +163,11 @@ def commit(db, row, packet, graph, unit, result):
     deps, checks = engine.check_status(db, row, graph, packet)
     from .climb_context_work import carry
     context = carry(unit['input'])
+    from .native_review_scope import carry as carry_native_review
+    context.update(carry_native_review(unit['input']))
     if issues:
-        engine.queue_repair(db, row, packet, graph, cycle=str(unit['id']), **context)
+        engine.queue_repair(db, row, packet, graph, cycle=str(unit['id']),
+                           repairPlan=unit['input'].get('repairPlan'), **context)
     else:
         engine.work(db, row, 'review_interpretation', packet,
             targets=sorted({t for t in deps if checks.get(t) != 'accepted'}|

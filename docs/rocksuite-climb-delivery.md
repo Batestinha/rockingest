@@ -203,6 +203,15 @@ native inspection/repair plans keep their exact scope and evidence. New ordinary
 requests may be replaced with an immutable climb-context request and a technical
 replacement receipt, which grants no accepted coverage.
 
+Existing native multi-step repairs obey the same bounded-review rule. Each
+step's review checks that step and its physical dependencies, including a new
+parent introduced by its correction. It must not expand to every unchecked
+record on the page. The remaining ordered steps and their original evidence
+requests stay intact, and missing checks continue the current step before the
+plan advances. Image inspection retains the step boundary. An unattempted
+legacy review with an accidentally expanded target list may be replaced by a
+bounded request; its paid history, source graph and native plan stay immutable.
+
 When switching climbs, prefer neighbours: the same cliff or boulder, then the
 same sector, area and region, using available source positions within those
 groups. The last admitted climb retains this preference across restarts; it
