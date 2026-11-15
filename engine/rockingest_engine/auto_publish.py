@@ -56,7 +56,7 @@ def qualified_whereabouts(fact='f.'):
         AND jsonb_typeof({fact}value->'explanation')='string' AND btrim({fact}value->>'explanation')<>'')"""
 
 
-def clean_facts(db, version_id, limit=BATCH):
+def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     from .current_publications import active_sql
     return db.execute(f'''WITH RECURSIVE {held_subjects_cte('%(version)s')},
@@ -64,6 +64,8 @@ def clean_facts(db, version_id, limit=BATCH):
             SELECT f.id FROM facts f WHERE f.version_id=%(version)s
             AND NOT f.superseded AND NOT f.removed AND f.ready
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
+            AND (%(subjects)s::uuid[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
+                WHERE b.entity_key=f.subject_key AND b.source_subject_id=ANY(%(subjects)s::uuid[])))
             AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)),
         candidates AS MATERIALIZED (
         SELECT f.* FROM unreviewed u JOIN facts f ON f.id=u.id
@@ -103,7 +105,35 @@ def clean_facts(db, version_id, limit=BATCH):
         ORDER BY f.id LIMIT %(limit)s''', {'version': version_id,
                                             'publication_recipe': PUBLICATION_RECIPE, 'readiness_policy': READINESS_POLICY,
                                             'structure': list(STRUCTURE_FIELDS),
-                                            'climb_fields': sorted(NATIVE_CLIMB_FIELDS), 'limit': limit}).fetchall()
+                                            'climb_fields': sorted(NATIVE_CLIMB_FIELDS), 'limit': limit,
+                                            'subjects':subjects}).fetchall()
+
+
+def review_context(db,version,subjects):
+    """Apply existing automatic review authority to one climb's exact context.
+
+    The source-wide upkeep loop can be busy with another source. Independent
+    native checks still decide eligibility; this adds no acceptance exception.
+    An active human review, source hold or pause retains its existing authority.
+    """
+    if not subjects:return False
+    eligible=db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.id=%s AND v.current AND s.retired_at IS NULL
+        AND s.climb_workflow='requirements-v1' AND coalesce(s.auto_publish,s.kind='file')
+        AND v.sha256 IS NOT NULL AND NOT (SELECT paused FROM settings WHERE id=1)
+        AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')
+        AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked','reviewed'))
+        AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)''',
+        (version['id'],)).fetchone()
+    if not eligible or not clean_facts(db,version['id'],limit=1,subjects=subjects):return False
+    if not db.execute('SELECT id FROM versions WHERE id=%s AND current FOR NO KEY UPDATE SKIP LOCKED',(version['id'],)).fetchone():
+        raise ValueError('climb_review_source_busy')
+    facts=clean_facts(db,version['id'],subjects=subjects)
+    request=deliver(db,version,facts,REASON)
+    if request:
+        audit(db,None,'facts.auto_published',version['source_id'],{'requestId':request,'count':len(facts),
+            'scope':'climb-context','subjectIds':sorted(subjects)})
+    return bool(request)
 
 
 def maintain(db):
