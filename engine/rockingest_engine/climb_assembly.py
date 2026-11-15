@@ -78,8 +78,11 @@ def maintain(db):
 
 
 def approved_rows(db, version_id, subjects=None):
-    """Current reviewed observations, including honest system decisions."""
+    """Current reviewed observations, including honest system decisions.
+
+    An approval by a reviewer whose authority ended is history, not a current approval."""
     from .current_publications import active_sql
+    from .retired_reviewers import lapsed
     rows=[];size=0
     with db.cursor(name='rocksuite_reviewed_input') as cursor:
         # Read indexed decisions within this source before loading payloads.
@@ -91,7 +94,7 @@ def approved_rows(db, version_id, subjects=None):
           SELECT r.id revision_id,r.created_at,r.observation_id,r.revision,d.created_at decision_created_at,
             d.id decision_id,d.actor_id,d.evidence_sha256,d.request_id
           FROM decisions d JOIN source_fact_revisions r ON r.fact_id=d.fact_id AND r.sha256=d.fact_sha256
-          WHERE d.fact_id=f.id AND d.decision='approved'
+          WHERE d.fact_id=f.id AND d.decision='approved' AND NOT '''+lapsed('d')+'''
             AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[])) OFFSET 0
          ) r ON true WHERE f.version_id=%s AND NOT f.superseded
          AND (%s::text[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b

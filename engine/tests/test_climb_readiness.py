@@ -27,8 +27,8 @@ class CurrentClimbReadiness(unittest.TestCase):
             CREATE TEMP TABLE source_entity_bindings(entity_key text,source_subject_id uuid);
             CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,page_id uuid,field text,
                 fact_sha256 text,ready boolean DEFAULT true,superseded boolean DEFAULT false,removed boolean DEFAULT false);
-            CREATE TEMP TABLE decisions(fact_id uuid,fact_sha256 text,decision text,request_id uuid);
-            CREATE TEMP TABLE decision_requests(id uuid,state text);
+            CREATE TEMP TABLE decisions(fact_id uuid,fact_sha256 text,decision text,request_id uuid,actor_id uuid);
+            CREATE TEMP TABLE decision_requests(id uuid,state text,input jsonb DEFAULT '{}');
             CREATE TEMP TABLE deliveries(id uuid,state text);
             CREATE TEMP TABLE interpretation_units(id uuid,version_id uuid,state text,revision_id uuid,evidence_blob text,page_ids jsonb);
             CREATE TEMP TABLE interpretation_publications(interpretation_id uuid,fact_id uuid);
