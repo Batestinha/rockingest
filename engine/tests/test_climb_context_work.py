@@ -1,0 +1,250 @@
+"""One climb's native work stays scoped across correction and review."""
+import copy
+import json
+import unittest
+from unittest.mock import MagicMock, patch
+
+from rockingest_engine import interpretation as engine, knowledge as k
+from test_interpretation_v2 import sample
+
+POLICY = 'climb-context-work-v1'
+
+
+def fixture():
+    packet, graph = sample()
+    graph['entities'] += [
+        {**graph['entities'][0], 'id': 'other-rock', 'name': 'Other rock', 'label': 'D'},
+        {**graph['entities'][1], 'id': 'other-climb', 'name': 'Other climb', 'label': '7', 'parentId': 'other-rock'},
+    ]
+    context = {'policy': POLICY, 'climbId': 'climb', 'rootId': 'root',
+               'originRevisionId': 'first', 'targets': ['entity:3']}
+    return packet, graph, context
+
+
+class ContextReviewRegression(unittest.TestCase):
+    def queued(self, packet, graph, context):
+        db = MagicMock()
+        row = {'id': 'root', 'revision_id': 'current', 'version_id': 'version'}
+        deps = k.dependencies(graph, packet)
+        with patch('rockingest_engine.source_retrieval.from_source', return_value=packet), \
+                patch.object(engine, 'check_status', return_value=(deps, {})), \
+                patch.object(engine, 'findings', return_value=[]), \
+                patch.object(engine.blobs, 'put', return_value='blob'), \
+                patch.object(engine, 'work', return_value='work') as work, \
+                patch('rockingest_engine.interpretation_publish.reconcile'):
+            engine.next_review(db, row, packet, graph, climbContext=context)
+        return work.call_args.kwargs
+
+    def test_corrected_climb_does_not_reopen_the_whole_source_for_review(self):
+        packet, graph, context = fixture()
+        queued = self.queued(packet, graph, context)
+        self.assertEqual(set(queued['targets']), {'entity:3', 'entity:c'})
+        self.assertEqual(queued['climbContext']['climbId'], 'climb')
+
+    def test_new_parent_is_verified_without_adding_unrelated_climbs(self):
+        packet, graph, context = fixture()
+        graph['entities'].append({**graph['entities'][0], 'id': 'sector', 'kind': 'sector',
+                                  'name': 'Sector', 'label': '', 'parentId': None})
+        graph['entities'][0]['parentId'] = 'sector'
+        queued = self.queued(packet, graph, context)
+        self.assertEqual(set(queued['targets']), {'entity:3', 'entity:c', 'entity:sector'})
+
+    def test_removed_required_target_still_requires_source_coverage(self):
+        packet, graph, context = fixture()
+        context['evidence'] = ['t1']
+        graph['entities'] = [e for e in graph['entities'] if e['id'] != '3']
+        graph['claims'] = []
+        graph['coverage'][0]['claimIds'] = []
+        queued = self.queued(packet, graph, context)
+        self.assertEqual(set(queued['targets']), {'coverage:t1'})
+
+
+class ContextScopeTests(unittest.TestCase):
+    def test_anonymous_identity_keeps_its_whereabouts_and_coverage(self):
+        from rockingest_engine.climb_context_work import targets
+        packet, graph, context = fixture()
+        graph['entities'][1].update(name='', label='', definitionEvidence=['t1'])
+        graph['claims'][0].update(id='where', field='location_description', value='At the west face beside the stream')
+        graph['coverage'][0]['claimIds'] = ['where']
+        self.assertEqual(targets(graph, packet, context),
+                         {'entity:3', 'entity:c', 'claim:where', 'coverage:t1'})
+
+    def test_context_version_ignores_other_climbs_but_tracks_its_parent(self):
+        from rockingest_engine.climb_context_work import manifest
+        packet, graph, context = fixture()
+        original = copy.deepcopy(graph)
+        first = manifest(graph, packet, context)
+        graph['entities'][3]['name'] = 'A changed neighbour'
+        self.assertEqual(manifest(graph, packet, context), first)
+        graph['entities'][0]['name'] = 'Changed parent'
+        self.assertNotEqual(manifest(graph, packet, context), first)
+        self.assertEqual(original['entities'][3]['name'], 'Other climb')
+
+    def test_related_line_dependencies_remain_in_scope(self):
+        from rockingest_engine.climb_context_work import targets
+        packet, graph, context = fixture()
+        graph['features'] = [dict(id='line', kind='route_line', anchorId='t1', label='3',
+            geometry={'type': 'polyline', 'points': []}, subjectIds=['3'], relatedFeatures=['belay'], meaning='line'),
+            dict(id='belay', kind='annotation', anchorId='t1', label='', geometry={'type': 'point','points': []},
+                 subjectIds=['c'], relatedFeatures=[], meaning='belay')]
+        context['targets'] = ['feature:line']
+        self.assertEqual(targets(graph, packet, context), {'feature:line', 'feature:belay', 'entity:3', 'entity:c'})
+
+    def test_coverage_does_not_accept_or_expand_every_other_record(self):
+        from rockingest_engine.climb_context_work import targets
+        packet, graph, context = fixture()
+        context['targets'] = ['coverage:t1']
+        self.assertEqual(targets(graph, packet, context), {'coverage:t1'})
+
+    def test_handoff_cannot_add_unrelated_renewed_checks_to_the_context(self):
+        from rockingest_engine.climb_context_work import scoped
+        packet, graph, context = fixture()
+        original = {'climbContext': context, 'targets': list(k.dependencies(graph, packet)),
+                    'findings': [{'target': 'entity:other-climb'}, {'target': 'entity:c'}, {'target': 'graph'}]}
+        before = copy.deepcopy(original)
+        result = scoped(graph, packet, original)
+        self.assertEqual(set(result['targets']), {'entity:3', 'entity:c'})
+        self.assertEqual(result['findings'], [{'target': 'entity:c'}, {'target': 'graph'}])
+        self.assertEqual(original, before, 'The previous immutable request stays exact')
+
+    def test_paid_requests_and_explicit_native_plans_are_never_replaced(self):
+        from rockingest_engine.climb_context_work import admit
+        for held in ({'scope': ['entity:3']}, {'repairPlan': [{'targets': ['entity:3']}]},
+                     {'feedbackId': 'human'}, {'imageInspectionStage': {'stage': 'inspection'}},
+                     {'reconciliationProtocol': 'native'}, {'imageVariantComparison': True}, {}):
+            with self.subTest(held=held):
+                unit = {'id': 'unit', 'kind': 'review_interpretation', 'input': {
+                    'revisionId': 'current', **held}, 'climb_focus': {'climbId': 'climb',
+                    'requiredTargets': ['entity:3'], 'requiredRevisionId': 'current'}}
+                before = copy.deepcopy(unit)
+                db = MagicMock()
+                db.execute.return_value.fetchone.return_value = {'paid': True}
+                self.assertIs(admit(db, unit), unit)
+                self.assertEqual(unit, before)
+                self.assertFalse(any('UPDATE' in call.args[0] or 'INSERT' in call.args[0]
+                                     for call in db.execute.call_args_list))
+
+    def test_no_scope_conveys_native_acceptance(self):
+        from rockingest_engine.climb_context_work import manifest, targets
+        from rockingest_engine.interpretation_publish import verification_closure
+        packet, graph, context = fixture()
+        required = targets(graph, packet, context)
+        self.assertEqual(verification_closure(graph, packet, lambda t: t == 'entity:3'), set(),
+                         'An accepted child with an unverified parent is still blocked')
+        verified = verification_closure(graph, packet, required.__contains__)
+        self.assertEqual(verified, {'entity:3', 'entity:c'})
+        self.assertNotIn('accepted', json.dumps(manifest(graph, packet, context)))
+
+    def test_only_finished_context_can_yield_to_other_source_work(self):
+        from rockingest_engine.climb_context_work import pending
+        packet, graph, context = fixture()
+        data = {'climbContext': context}
+        self.assertTrue(pending(graph, packet, data, {'entity:3': 'accepted'}, []))
+        checked = {'entity:3': 'accepted', 'entity:c': 'accepted'}
+        self.assertTrue(pending(graph, packet, data, checked, [{'target': 'entity:c'}]))
+        self.assertTrue(pending(graph, packet, data, checked, [{'target': 'graph'}]))
+        self.assertFalse(pending(graph, packet, data, checked, [{'target': 'entity:other-climb'}]))
+
+    def test_native_image_observations_keep_context_without_authored_checks(self):
+        from rockingest_engine import image_inspections
+        packet, graph, context = fixture()
+        for rejected in (False, True):
+            with self.subTest(rejected=rejected):
+                db = MagicMock()
+                row = {'id': 'root', 'revision_id': 'revision'}
+                unit = {'id': 'unit', 'input': {'climbContext': context,
+                    image_inspections.STAGE: {'dependencies': {'entity:c': 'hash'}}}}
+                result = {'imageInspection': {'checks': [{'target': 'entity:c',
+                    'status': 'rejected' if rejected else 'accepted', 'reason': 'Synthetic observation'}], 'findings': []}}
+                with patch.object(engine, 'save_findings'), patch.object(engine, 'findings', return_value=[]), \
+                        patch.object(engine, 'check_status', return_value=(k.dependencies(graph, packet), {})), \
+                        patch.object(engine, 'work') as work, patch.object(engine, 'queue_repair') as repair:
+                    image_inspections.commit(db, row, packet, graph, unit, result)
+                queued = repair if rejected else work
+                self.assertEqual(queued.call_args.kwargs['climbContext'], context)
+                self.assertFalse(result['acceptedCoverage'])
+                self.assertFalse(result['nativeChecksAuthored'])
+
+    def test_diagnosis_after_stagnation_retains_climb_boundary(self):
+        packet, graph, context = fixture()
+        row = {'id': 'root', 'stagnant_rounds': 2, 'strategy': 1}
+        with patch.object(engine, 'findings', return_value=[{'target': 'entity:c'}]), \
+                patch.object(engine, 'expanded_context', return_value=packet), patch.object(engine, 'work') as work:
+            engine.queue_repair(MagicMock(), row, packet, graph, climbContext=context, cycle='unit')
+        self.assertEqual(work.call_args.args[2], 'diagnose_interpretation')
+        self.assertEqual(work.call_args.kwargs['climbContext'], context)
+
+    def test_efficiency_counts_the_selected_context_not_every_climb_on_a_page(self):
+        from rockingest_engine.climb_work_order import choose
+        from test_climb_work_order import work
+        near = work('near', 'one', rockId='near-rock')
+        near['climb_anchor'] = {'climbId': 'previous', 'rockId': 'near-rock'}
+        large = work('whole-page', 'many-0', 4)
+        large['climb_work'] = {f'many-{i}': {'climbId': f'many-{i}', 'blockers': 4,
+                                            'requiredTargets': [f'entity:rock-{i}']} for i in range(8)}
+        self.assertIs(choose([near, large]), near, 'Eight unrelated scopes do not make one request eight times as productive')
+        for info in large['climb_work'].values():
+            info['requiredTargets'] = ['entity:shared-parent']
+        self.assertIs(choose([near, large]), large, 'A shared required parent really does help all eight climbs')
+
+
+class ContextNativePersistence(unittest.TestCase):
+    def setUp(self):
+        from test_interpretation_v2 import InterpretationPersistenceTests
+        InterpretationPersistenceTests.setUp(self)
+
+    def tearDown(self):
+        from test_interpretation_v2 import InterpretationPersistenceTests
+        InterpretationPersistenceTests.tearDown(self)
+
+    @classmethod
+    def setUpClass(cls):
+        from test_engine import PersistenceTests
+        PersistenceTests.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        from test_engine import PersistenceTests
+        PersistenceTests.tearDownClass.__func__(cls)
+
+    def fixture(self):
+        from test_interpretation_v2 import InterpretationPersistenceTests
+        return InterpretationPersistenceTests.fixture(self)
+
+    def test_selected_context_publishes_only_checked_targets_without_finishing_source(self):
+        from rockingest_engine.climb_context_work import admit
+        from rockingest_engine.db import connect
+        identifier, work_id, packet, graph = self.fixture()
+        with connect() as db:
+            original = db.execute('SELECT * FROM units WHERE id=%s', (work_id,)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (original['version_id'],)).fetchone()
+            # Synthetic native proposal; no provider invocation or paid input.
+            with patch.object(engine, 'handoff_context', side_effect=lambda db, row, packet, **kw: packet):
+                engine.commit(db, original, version, {'graph': graph, 'validation': k.validate(graph, packet)})
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            general = db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND kind='review_interpretation' ORDER BY ordinal DESC LIMIT 1", (identifier,)).fetchone()
+            general['climb_focus'] = {'climbId': 'fixture-climb', 'requiredTargets': ['entity:3'],
+                                      'requiredRevisionId': str(row['revision_id'])}
+            before_input = copy.deepcopy(general['input'])
+            with patch.object(engine, 'handoff_context', side_effect=lambda db, row, packet, **kw: packet):
+                selected = admit(db, general)
+            self.assertNotEqual(selected['id'], general['id'])
+            self.assertEqual(set(selected['input']['targets']), {'entity:3', 'entity:c'})
+            saved = db.execute('SELECT input,receipt FROM units WHERE id=%s', (general['id'],)).fetchone()
+            self.assertEqual(saved['input'], before_input)
+            self.assertFalse(saved['receipt']['acceptedCoverage'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM interpretation_checks WHERE interpretation_id=%s', (identifier,)).fetchone()['n'], 0)
+            assessment = {'checks': [{'target': target, 'status': 'accepted', 'reason': 'Synthetic original supports this target'}
+                                     for target in selected['input']['targets']], 'findings': [], 'dispositions': []}
+            with patch.object(engine, 'handoff_context', side_effect=lambda db, row, packet, **kw: packet):
+                engine.commit(db, selected, version, {'assessment': assessment})
+            self.assertEqual({r['target'] for r in db.execute('SELECT target FROM interpretation_checks WHERE interpretation_id=%s', (identifier,)).fetchall()}, {'entity:3', 'entity:c'})
+            self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()['state'], 'complete')
+            self.assertTrue(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='name' AND ready", (version['id'],)).fetchone())
+            self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready", (version['id'],)).fetchone())
+            self.assertFalse(db.execute('SELECT 1 FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s', (version['id'],)).fetchone())
+            db.rollback()
+
+
+if __name__ == '__main__':
+    unittest.main()

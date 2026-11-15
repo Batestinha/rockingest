@@ -161,13 +161,15 @@ def commit(db, row, packet, graph, unit, result):
     engine.save_findings(db, row, row['revision_id'], issues, 'semantic')
     active = engine.findings(db, row['id'])
     deps, checks = engine.check_status(db, row, graph, packet)
+    from .climb_context_work import carry
+    context = carry(unit['input'])
     if issues:
-        engine.queue_repair(db, row, packet, graph, cycle=str(unit['id']))
+        engine.queue_repair(db, row, packet, graph, cycle=str(unit['id']), **context)
     else:
         engine.work(db, row, 'review_interpretation', packet,
             targets=sorted({t for t in deps if checks.get(t) != 'accepted'}|
                            {f['target'] for f in active if f['target'] in deps}), findings=active,
             cycle=str(unit['id']), repairPlan=unit['input'].get('repairPlan'),
-            _native_inspection=(unit, result))
+            _native_inspection=(unit, result), **context)
         db.execute("UPDATE interpretation_units SET state='verifying',completed_at=NULL WHERE id=%s", (row['id'],))
     result.update(acceptedCoverage=False, nativeChecksAuthored=False, published=0)

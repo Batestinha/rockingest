@@ -253,7 +253,9 @@ def schedule(db):
             hints={key:selected[key] for key in ('climb_work','climb_focus','climb_anchor') if key in selected}
             selected=db.execute('SELECT * FROM units WHERE id=%s',(replacement,)).fetchone()
             selected.update(hints)
-            closing_review=closing_review and selected['kind']=='review_interpretation'
+        from .climb_context_work import admit as admit_climb_context
+        selected=admit_climb_context(db,selected)
+        closing_review=closing_review and selected['kind']=='review_interpretation'
         key=f"unit:{selected['id']}:{selected['attempt']}"
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,selected['id']))
         enqueue(db,'unit',key,[str(selected['id']),selected['attempt']],queue=QUEUE)
