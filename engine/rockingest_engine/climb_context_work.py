@@ -83,8 +83,9 @@ def targets(graph, packet, context):
             if item['field'] in ('location_description', 'whereabouts', 'source_whereabouts'):
                 pending += ['coverage:'+a for a in set(item['evidence']) & set(packet['targets'])]
         elif kind == 'feature':
-            pending += ['entity:'+s for s in item['subjectIds']]
-            pending += ['feature:'+f for f in item['relatedFeatures']]
+            subjects,features=k.feature_requirements(item,index)
+            pending += ['entity:'+s for s in subjects]
+            pending += ['feature:'+f for f in features]
             if item['kind'] in ('symbol', 'legend'):
                 pending.append('coverage:'+item['anchorId'])
     return result

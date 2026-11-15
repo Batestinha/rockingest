@@ -15,6 +15,23 @@ def summary(db, source_id, version_id):
         count(DISTINCT climb_id) FILTER(WHERE error_code IS NOT NULL) failed FROM climb_outbox
         WHERE version_id=%s AND state IN('pending','waiting')''',(version_id,)).fetchone()
     states={r['state']:r['n'] for r in assemblies}
+    from .climb_work import enabled
+    if enabled(db,version_id):
+        work_states={r['state']:r['n'] for r in db.execute('''SELECT state,count(*) n FROM climb_work
+            WHERE version_id=%s GROUP BY state''',(version_id,))}
+        states={'pending':sum(work_states.get(s,0) for s in ('pending','running','waiting','blocked')),
+                'failed':work_states.get('failed',0)}
+        issues=db.execute('''SELECT coalesce(w.climb_id,w.id::text) climb_id,
+            coalesce(nullif(a.candidate#>>'{records,0,fields,name}',''),'Source climb awaiting evidence') name,
+            CASE WHEN w.state='failed' THEN 'failed' ELSE 'pending' END state,
+            w.blocker||jsonb_build_array('workflow_stage:'||w.state)||coalesce((
+                SELECT jsonb_agg(kind||':'||n) FROM (SELECT r.kind,count(*) n
+                FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+                WHERE d.work_id=w.id AND d.generation=greatest(w.completed_generation,w.queued_generation)
+                AND r.state NOT IN ('verified','absent') GROUP BY r.kind ORDER BY r.kind) needs),'[]'::jsonb) reasons
+            FROM climb_work w LEFT JOIN climb_assemblies a ON a.id=w.assembly_id
+            WHERE w.version_id=%s AND w.state IN ('pending','running','waiting','blocked','failed')
+            ORDER BY w.last_progress_at DESC,w.id LIMIT 25''',(version_id,)).fetchall()
     imported={r['id']:r['complete'] for r in owner['inventory']} if owner else None
     return {'imported':len(imported) if imported is not None else None,
         'complete':sum(imported.values()) if imported is not None else None,

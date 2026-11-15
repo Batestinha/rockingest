@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
-import {assemble,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
+import {assemble,assembleClimb,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
 import type {SourceProjectionFact} from '../src/raw-facts.js';
 import {newSourceRecord} from '@batestinha/rockexplorer/climbing/record-state';
 import {approachLength} from '@batestinha/rockexplorer/climbing/approach-network';
@@ -45,6 +45,17 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('assembles one requested climb while an unrelated variant is malformed',()=>{
+    const f=fixture();
+    f.input.rows.push(f.row('neighbour','source_variant_of',{}));
+    const before=structuredClone(f.input);
+    const selected=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    expect(selected.subjectId).toBe(f.ids.climb);
+    expect(selected.errors.some(e=>e.startsWith('assembly_failed:'))).toBe(false);
+    expect(selected.dependencies).not.toContain(f.ids.neighbour);
+    expect(assemble(f.input).find(c=>c.subjectId===f.ids.neighbour)!.errors.some(e=>e.startsWith('assembly_failed:'))).toBe(true);
+    expect(f.input).toEqual(before);
+  });
   it('uses Early for source records without established development and rejects retired Potential claims',()=>{
     const f=fixture(),rows=f.input.rows.filter(r=>r.fact.sourceSubjectId===f.ids.climb);
     const input={key:'fixture',sourceId:f.input.sourceId,subjectId:f.ids.climb,kind:'PROBLEM' as const,

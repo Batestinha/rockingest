@@ -160,7 +160,9 @@ def commit(db, actor, source_id, request_id, authorization):
     if len(approved_facts)!=len(selected):
         schedule_next(db, version['id'])
     from .climb_assembly import request as request_assembly
-    request_assembly(db, version['id'])
+    subjects=[str(r['source_subject_id']) for r in db.execute('''SELECT DISTINCT source_subject_id
+        FROM source_entity_bindings WHERE entity_key=ANY(%s)''',([f['subject_key'] for f,_,_ in selected],))]
+    request_assembly(db, version['id'],subjects=subjects)
     audit(db, actor, 'facts.decided', source_id, {'requestId': request_id, 'count': len(selected), 'payloadSha256': row['payload_sha256']})
     return decision_receipt(db, request_id)
 

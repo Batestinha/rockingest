@@ -366,6 +366,8 @@ def build(db, version, planned):
             db.execute("""INSERT INTO source_maps(id,version_id,subject_key,revision,content_sha256,payload,images)
                 VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                        (stable_id(version['id'], 'source-maps', key, str(revision)), version['id'], key, revision, content, Jsonb(payload), Jsonb(images)))
+            from .climb_assembly import request
+            request(db,version['id'],subjects=[payload['sourceSubjectId']])
             made += 1
     finally:
         if render_cache.get('full') is not None:

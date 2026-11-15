@@ -58,7 +58,7 @@ def required_subject_targets(graph, packet, ref):
     return required
 
 
-def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
+def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obligations=None):
     from .current_publications import active_sql, POLICY as PROJECTION_POLICY
     bindings = db.execute('''SELECT b.entity_key,b.source_subject_id FROM source_entity_bindings b
         JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s
@@ -142,10 +142,22 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
         owners={ref:keys[p['key']] for ref,p in projected.items() if p['key'] in keys}
         required_by={ref:required_subject_targets(graph,packet,ref) for ref in owners}
         if not any(required_by.values()):continue
-        _,checks=check_status(db,unit,graph,packet)
+        hashes,checks=check_status(db,unit,graph,packet)
         verified=verification_closure(graph,packet,lambda target:checks.get(target)=='accepted')
         for ref,required in required_by.items():
             subject=owners[ref]
+            from .climb_context_work import targets as context_targets
+            closure=context_targets(graph,packet,{'targets':sorted(required)}) if required else set()
+            if obligations is not None:
+                proofs={r['target']:r for r in db.execute('''SELECT target,dependency_sha256,work_id,evidence
+                    FROM interpretation_checks WHERE interpretation_id=%s AND target=ANY(%s)
+                    AND status='accepted' ''',(unit['id'],sorted(closure))).fetchall()
+                    if hashes.get(r['target'])==r['dependency_sha256']}
+                obligations.setdefault(subject,{})[str(unit['id'])]={t:{
+                    'sha256':hashes[t], 'verified':checks.get(t)=='accepted' and (
+                        not t.startswith(('entity:','feature:')) or t in verified),
+                    'proof':{'workId':str(proofs[t]['work_id']),'dependencySha256':hashes[t]}
+                        if t in proofs else None} for t in closure if t in hashes}
             missing={target for target in required if checks.get(target)!='accepted'
                      or target.startswith(('entity:','feature:')) and target not in verified}
             if missing:
@@ -153,7 +165,6 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
                 # A checked child can still be held by an unchecked physical
                 # ancestor. Expose that actual work, not only the blocked child.
                 # This is a scheduling hint; the readiness gate above is unchanged.
-                from .climb_context_work import targets as context_targets
                 closure=context_targets(graph,packet,{'targets':sorted(missing)})
                 missing.update(t for t in closure if checks.get(t)!='accepted'
                                or t.startswith(('entity:','feature:')) and t not in verified)

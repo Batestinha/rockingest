@@ -54,9 +54,9 @@ def associated_photo(fact, photos, parents=None, kinds=None):
     return None
 
 
-def attachments(db, version_id, plan=False):
+def attachments(db, version_id, plan=False, *, subjects=None):
     from .climb_assembly import approved_rows
-    reviewed = approved_rows(db, version_id)
+    reviewed = approved_rows(db, version_id, subjects)
     result = {};rendered={}
     active=[r['payload'] for r in reviewed if r['payload']['operation']=='upsert']
     photos=[f for f in active if f['field']=='rock_photo' and isinstance(f['value'],dict)]
@@ -139,7 +139,9 @@ def attachments(db, version_id, plan=False):
             key=stable_id('rocksuite-media-recovery',fact['revisionId'])
             result[(fact['sourceSubjectId'],key)]={'subjectId':fact['sourceSubjectId'],'assetId':key,'kind':'PHOTO','attribution':'',
                 'drawing':None,'unavailable':True,'revisionId':fact['revisionId'],'errorCode':type(error).__name__+':'+str(error)[:160]}
-    maps=db.execute('''SELECT DISTINCT ON(subject_key) * FROM source_maps WHERE version_id=%s ORDER BY subject_key,revision DESC''',(version_id,)).fetchall()
+    maps=db.execute('''SELECT DISTINCT ON(subject_key) * FROM source_maps WHERE version_id=%s
+        AND (%s::text[] IS NULL OR payload->>'sourceSubjectId'=ANY(%s::text[]))
+        ORDER BY subject_key,revision DESC''',(version_id,subjects,subjects)).fetchall()
     for row in maps:
         for order,(meta,images) in enumerate(zip(row['payload']['maps'],row['images'],strict=True)):
             for role,key in [('PAGE','full'),('FIGURE','cropped')]:
@@ -154,8 +156,8 @@ def attachments(db, version_id, plan=False):
     return list(result.values())
 
 
-def plan(db,version_id):
-    values=attachments(db,version_id,True)
+def plan(db,version_id, *, subjects=None, job=None):
+    values=attachments(db,version_id,True,subjects=subjects)
     for value in values:
         if value.get('unavailable') and value.get('revisionId'):
             from .climb_recovery import recheck_attachment
@@ -166,6 +168,23 @@ def plan(db,version_id):
             'imageSha256':asset['sha256'],'images':[asset['image_blob']]})
     from .climb_topos import plan as plan_topos
     plan_topos(db,version_id,values)
+    if job:
+        from . import climb_requirements as requirements
+        from .climb_topos import groups,prepared
+        ready=prepared(db,version_id,values)
+        candidate={'_workId':job['id'],'_generation':job['generation']}
+        for asset,group in groups(values).items():
+            proof=ready.get(asset)
+            requirements.unit(db,version_id,candidate,'photo:'+asset,'photo-preparation',
+                {'assetId':asset,'lines':group['lines']},[],
+                {'preparation':proof['preparation']} if proof else None)
+        staged={v['assetId'] for v in values if not v.get('unavailable')}
+        staged.update(p['assetId'] for p in ready.values())
+        for asset in sorted(staged):
+            row=db.execute('SELECT sha256,receipt FROM climb_media_assets WHERE asset_id=%s',(asset,)).fetchone()
+            if row:
+                requirements.unit(db,version_id,candidate,'asset:'+asset,'media-staging',
+                    {'assetId':asset,'sha256':row['sha256']},[],row['receipt'])
 
 
 def stage_pending():
@@ -184,17 +203,17 @@ def stage_pending():
                     wire_digest({k:v for k,v in receipt.items() if k!='receiptSha256'})!=receipt['receiptSha256']:
                 raise ValueError('climb_asset_receipt_mismatch')
             with connect() as db:
-                db.execute('UPDATE climb_media_assets SET receipt=%s,error_code=NULL,retry_at=NULL WHERE asset_id=%s AND receipt IS NULL',(Jsonb(receipt),row['asset_id']))
+                saved=db.execute('UPDATE climb_media_assets SET receipt=%s,error_code=NULL,retry_at=NULL WHERE asset_id=%s AND receipt IS NULL RETURNING asset_id',(Jsonb(receipt),row['asset_id'])).fetchone()
                 from .climb_assembly import request
-                request(db,row['version_id'])
+                if saved:request(db,row['version_id'],asset_id=row['asset_id'])
         except Exception:
             with connect() as db:
                 db.execute("UPDATE climb_media_assets SET retry_at=now()+interval '5 minutes',error_code='climb_asset_staging_pending' WHERE asset_id=%s",(row['asset_id'],))
 
 
-def photos(db,version_id):
+def photos(db,version_id, *, subjects=None):
     result=[];pending=set()
-    values=attachments(db,version_id)
+    values=attachments(db,version_id,subjects=subjects)
     from .climb_topos import prepared
     topoes=prepared(db,version_id,values)
     for value in values:

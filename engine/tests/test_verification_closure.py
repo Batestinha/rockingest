@@ -74,6 +74,22 @@ class VerificationClosureTests(unittest.TestCase):
         graph = self.graph([self.entity('rock')], [self.feature('line', ['rock'])])
         self.assertEqual(verification_closure(graph, self.packet(), lambda _: False), set())
 
+    def test_shared_photograph_does_not_wait_for_a_neighbouring_climb(self):
+        from rockingest_engine.climb_context_work import targets
+        rock=self.entity('rock');rock['kind']='boulder'
+        first=self.entity('first','rock');first['kind']='problem'
+        second=self.entity('second','rock');second['kind']='problem'
+        graph=self.graph([rock,first,second],[
+            self.feature('photo',['rock','first','second'],['line-first','line-second'],region=True,kind='rock_photo'),
+            self.feature('line-first',['first'],['photo']),
+            self.feature('line-second',['second'],['photo'])])
+        accepted={'entity:rock','entity:first','feature:photo','feature:line-first'}
+        self.assertEqual(verification_closure(graph,self.packet(),accepted.__contains__),accepted)
+        self.assertEqual(targets(graph,self.packet(),{'targets':['feature:line-first']}),accepted)
+        self.assertNotIn('entity:second',verification_closure(graph,self.packet(),accepted.__contains__))
+        self.assertNotIn('feature:line-first',verification_closure(graph,self.packet(),
+            (accepted-{'feature:photo'}).__contains__))
+
     def test_anonymous_text_identity_requires_independent_location_and_coverage_checks(self):
         rock=self.entity('rock',anonymous=True);rock.update(evidence=['text'],definitionEvidence=['text'])
         climb=self.entity('climb','rock');climb['kind']='problem'

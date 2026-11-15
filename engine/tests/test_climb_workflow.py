@@ -1,0 +1,206 @@
+"""Climb progress survives unrelated work; isolated PostgreSQL only."""
+import copy
+from unittest.mock import patch
+
+from rockingest_engine import climb_assessment as assessment
+from rockingest_engine.db import connect, uid
+from psycopg.types.json import Jsonb
+from test_climb_delivery import ClimbDeliveryTests
+
+
+class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_rollout_is_readonly_until_applied_and_cannot_manufacture_acceptance(self):
+        from rockingest_engine.climb_workflow_rollout import change
+        f=self.fixture();request='isolated-workflow-rollout'
+        with connect() as db:
+            before=db.execute('SELECT count(*) n FROM decisions').fetchone()['n']
+            db.commit();db.execute('SET TRANSACTION READ ONLY')
+            proposal=change(db,f['source'],f['version'],[f['subject']],request)
+            self.assertTrue(proposal['changed']);self.assertFalse(proposal['applied'])
+            db.rollback()
+            applied=change(db,f['source'],f['version'],[f['subject']],request,apply=True)
+            self.assertTrue(applied['applied'])
+            self.assertFalse(change(db,f['source'],f['version'],[f['subject']],request,apply=True)['changed'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],before)
+            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='rocksuite.climb_workflow_changed' AND resource_id=%s",(f['source'],)).fetchone()['n'],1)
+            self.assertFalse(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
+
+    def test_input_change_before_new_edges_commit_retries_only_that_climb(self):
+        from rockingest_engine import climb_work as work,climb_assembly as assembly
+        f=self.fixture();_,_,owner,_=self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+        compiler=assembly.compiler
+        def concurrent_input(operation,value):
+            result=compiler(operation,value)
+            if operation=='assembleClimb':self.add_fact(f,'description','Additional independently approved synthetic description')
+            return result
+        with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'compiler',side_effect=concurrent_input):
+            work.complete(str(job['id']),1)
+        with connect() as db:
+            current=db.execute('SELECT * FROM climb_work WHERE id=%s',(job['id'],)).fetchone()
+            self.assertEqual(current['blocker'],['inputs_changed_during_completion'])
+            self.assertGreater(current['generation'],current['completed_generation'])
+            self.assertFalse(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
+
+    def test_accepted_main_problem_wakes_its_variant_but_not_an_unrelated_climb(self):
+        from rockingest_engine import climb_work as work
+        f=self.fixture();main=self.fixture(f);unrelated=self.fixture(f)
+        self.add_fact(f,'source_variant_of',{'schemaVersion':1,'mainSourceSubjectId':main['subject'],
+            'qualifier':'Sit start','printed':'Synthetic source relationship'})
+        version,rows,owner,candidate=self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            work.owner_references(db,job,rows,owner)
+            db.execute('UPDATE climb_work SET completed_generation=generation,queued_generation=generation WHERE version_id=%s',(f['version'],))
+            work.changed(db,f['version'],subjects=[main['subject']])
+            generations={str(r['subject_id']):r['generation'] for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            self.assertEqual(generations[f['subject']],2)
+            self.assertEqual(generations[unrelated['subject']],1)
+
+    def test_verified_shared_photo_is_reused_for_one_climb_and_new_lines_keep_its_cleaned_bytes(self):
+        from rockingest_engine import climb_topos as topos,climb_assets as assets
+        from rockingest_engine.db import add_unit
+        f=self.fixture();neighbour=self.fixture(f)
+        lines=[{'subjectId':subject,'points':[{'x':.1,'y':.2},{'x':.3,'y':.4}],'label':str(i)}
+            for i,subject in enumerate((f['subject'],neighbour['subject']))]
+        with connect() as db:
+            asset=assets.remember(db,f['version'],{'imageSha256':f['sha'],'width':200,'height':300},f['sha'])
+            verification=add_unit(db,f['version'],'climb_topo_verify','checked-shared-photo',{
+                'assetId':asset,'originalSha256':f['sha'],'lines':lines})
+            receipt={'assetId':asset,'lines':lines,'preparation':{'originalSha256':f['sha'],'verificationId':verification}}
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(receipt),verification))
+            value={'assetId':asset,'kind':'PHOTO','photographEstablished':True,'subjectId':f['subject'],
+                'sourcePages':[1],'drawings':[{'points':lines[0]['points'],'label':lines[0]['label']}]}
+            topos.plan(db,f['version'],[value])
+            self.assertEqual(topos.prepared(db,f['version'],[value])[asset],receipt)
+            self.assertFalse(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",(f['version'],)).fetchone())
+            changed=copy.deepcopy(value);changed['drawings'][0]['points'][0]['x']=.2
+            topos.plan(db,f['version'],[changed])
+            new=db.execute("SELECT input FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",(f['version'],)).fetchone()
+            self.assertEqual(new['input']['reusePreparationId'],verification)
+            self.assertNotIn(asset,topos.prepared(db,f['version'],[changed]),'A new line still needs its own independent verification')
+
+    def test_one_climb_queues_while_neighbour_is_unfinished_and_survives_restart(self):
+        from rockingest_engine import climb_work as work, climb_assembly as assembly
+        f=self.fixture(); neighbour=self.fixture(f,located=False)
+        _,_,owner,_=self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+        with patch.object(assembly,'snapshot',return_value=owner):
+            work.complete(str(job['id']),1)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
+            units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchall()
+            self.assertEqual(len(units),6)
+            for unit in units:
+                proposal={'assessments':[{'element':unit['input']['elements'][0],'status':'ABSENT',
+                    'reason':'Isolated synthetic original omits this element','pageIds':[f['page']]}]}
+                assessment.commit(db,unit,proposal)
+                verification=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                    (f['version'],unit['input_key'])).fetchone()
+                assessment.commit(db,verification,proposal)
+            generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+        with patch.object(assembly,'snapshot',return_value=owner):
+            work.complete(str(job['id']),generation)
+            # Recovered durable invocation cannot create another delivery.
+            work.complete(str(job['id']),generation)
+        with connect() as db:
+            outbox=db.execute('SELECT * FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchall()
+            self.assertEqual(len(outbox),1)
+            row=outbox[0]
+            self.assertEqual(db.execute('SELECT state FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['state'],'queued')
+            self.assertEqual(db.execute('SELECT state FROM climb_work WHERE subject_id=%s',(neighbour['subject'],)).fetchone()['state'],'pending')
+            before=db.execute('SELECT count(*) n FROM units').fetchone()['n']
+            # The complete receiver-facing proof must work in a read-only DB
+            # transaction, not merely a patched add_unit call.
+            db.commit();db.execute('SET TRANSACTION READ ONLY')
+            with patch.object(assembly,'snapshot',return_value=owner):
+                proof=assembly.proof(db,{'schemaVersion':1,'contract':'rocksuite.climb-seal.request.v1',
+                    'idempotencyKey':str(row['id']),'payloadSha256':row['payload_sha256']})
+            self.assertEqual(proof['payloadSha256'],row['payload_sha256'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM units').fetchone()['n'],before)
+
+    def test_source_ticks_and_duplicate_events_cannot_requeue_all_climbs(self):
+        from rockingest_engine import climb_work as work, climb_assembly as assembly
+        from rockingest_engine.db import add_unit
+        f=self.fixture();other=self.fixture(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            assembly.request(db,f['version'])
+            unit=add_unit(db,f['version'],'climb_assess','event-test',{'subjectIds':[f['subject']]})
+            assembly.request(db,f['version'],unit_id=unit)
+            assembly.request(db,f['version'],unit_id=unit)
+            generations={str(r['subject_id']):r['generation'] for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            self.assertEqual(generations,{f['subject']:2,other['subject']:1})
+
+    def test_unchanged_absence_question_survives_new_assembly(self):
+        f = self.fixture(named=False)
+        version, rows, owner, candidate = self.candidate(f)
+        candidate['missing'] = ['name']
+        with connect() as db:
+            assessment.omissions(db, version, candidate, uid())
+            first = db.execute("SELECT id,input FROM units WHERE version_id=%s AND kind='climb_assess'",
+                               (f['version'],)).fetchall()
+            changed = copy.deepcopy(candidate)
+            changed['dependencySha256'] = 'f' * 64
+            assessment.omissions(db, version, changed, uid())
+            after = db.execute("SELECT id,input FROM units WHERE version_id=%s AND kind='climb_assess'",
+                               (f['version'],)).fetchall()
+        self.assertTrue(first)
+        self.assertEqual(first, after, 'A different assembly must not buy another unchanged absence review')
+
+    def test_reading_omission_proofs_cannot_schedule_work(self):
+        f = self.fixture(named=False)
+        version, rows, owner, candidate = self.candidate(f)
+        with connect() as db, patch.object(assessment, 'add_unit', side_effect=AssertionError('A seal is read-only')):
+            self.assertIsNone(assessment.omissions(db, version, candidate, uid(), plan=False))
+
+    def test_shared_requirement_has_one_identity_and_wakes_only_its_consumers(self):
+        from rockingest_engine import climb_requirements as requirements
+        f = self.fixture()
+        jobs = [uid(), uid(), uid()]
+        with connect() as db:
+            for job in jobs:
+                db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,completed_generation)
+                    VALUES(%s,%s,%s,%s,1)''', (job, f['source'], f['version'], uid()))
+            inputs = {'originalSha256': f['sha'], 'target': 'sector-definition'}
+            first = requirements.require(db, f['version'], 'shared-sector', 'identity', inputs)
+            again = requirements.require(db, f['version'], 'shared-sector', 'identity', inputs)
+            self.assertEqual(first['id'], again['id'])
+            requirements.attach(db, jobs[0], 1, [first])
+            requirements.attach(db, jobs[1], 1, [again])
+            proof = {'independentVerificationId': uid(), 'inputSha256': first['input_sha256']}
+            requirements.finish(db, first['id'], 'verified', receipt=proof)
+            requirements.finish(db, first['id'], 'verified', receipt=proof)
+            rows = {str(r['id']): r['generation'] for r in db.execute(
+                'SELECT id,generation FROM climb_work WHERE id=ANY(%s::uuid[])', (jobs,))}
+            self.assertEqual([rows[j] for j in jobs], [2, 2, 1])
+            changed = requirements.require(db, f['version'], 'shared-sector', 'identity',
+                {**inputs, 'originalSha256': 'e' * 64})
+            self.assertNotEqual(changed['id'], first['id'])
+            self.assertEqual(changed['state'], 'pending')
+            self.assertEqual(requirements.proofs(db, [first['id']])[0]['state'], 'verified')
+            with self.assertRaisesRegex(ValueError, 'requirements_pending'):
+                requirements.proofs(db, [changed['id']])
+
+    def test_requirement_cannot_treat_failure_as_verified_absence(self):
+        from rockingest_engine import climb_requirements as requirements
+        f = self.fixture()
+        with connect() as db:
+            requirement = requirements.require(db, f['version'], 'photo', 'preparation', {'sha256': f['sha']})
+            requirements.finish(db, requirement['id'], 'failed', reason='image_unreadable')
+            with self.assertRaisesRegex(ValueError, 'requirement_proof_required'):
+                requirements.finish(db, requirement['id'], 'absent')
+            with self.assertRaisesRegex(ValueError, 'requirements_pending'):
+                requirements.proofs(db, [requirement['id']])

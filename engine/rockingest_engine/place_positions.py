@@ -1273,7 +1273,7 @@ def deliver(db, version, facts, reason):
             (stable_id(request_id, str(fact['id'])), request_id, fact['id'], actor, fact['fact_sha256'], fact['evidence_sha256'],
              Jsonb(item['value']), 'Automatic: ' + reason))
     from .climb_assembly import request as request_assembly
-    request_assembly(db, version['id'])
+    request_assembly(db, version['id'],subjects=sorted({item['sourceSubjectId'] for item in items}))
     audit(db, None, 'facts.system_reviewed', version['source_id'], {'requestId': request_id, 'count': len(facts), 'reason': reason,
                                                                      'humanApprovalCreated': False})
     return request_id

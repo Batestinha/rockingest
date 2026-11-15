@@ -41,6 +41,8 @@ def prepare(db, version, candidate):
         id = add_unit(db, version['id'], 'climb_approach_route', key, data)
         row = db.execute('SELECT receipt FROM units WHERE id=%s', (id,)).fetchone()
         receipt = row['receipt'] if row else None
+        from .climb_requirements import unit as requirement
+        requirement(db,version['id'],candidate,'approach:'+approach_id,'approach-routing',data,[id],receipt)
         if not receipt:
             candidate['errors'].append('approach_routing_pending:'+approach_id)
             continue
@@ -101,7 +103,7 @@ def commit(db, unit, result):
         raise ValueError('approach_routing_receipt_mismatch')
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
                (Jsonb(result), unit['id']))
-    request(db, unit['version_id'])
+    request(db, unit['version_id'],unit_id=unit['id'])
     enqueue(db, 'advance_source', 'approach-routing:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
 
 

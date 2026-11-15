@@ -39,7 +39,8 @@ def prepare(db, version, candidate, rows):
             dependency = wire_digest([record['id'], revisions, 'guidebook-map-v1'])
             assessment_id = stable_id(version['id'], record['id'], dependency, 'container-map-v1')
             target = {'id': record['id'], 'records': [record], 'dependencies': subjects,
-                      'missing': ['guidebook_map'], 'dependencySha256': dependency}
+                      'missing': ['guidebook_map'], 'dependencySha256': dependency,
+                      **{k:candidate[k] for k in ('_workId','_generation') if k in candidate}}
             result = omissions(db, version, target, assessment_id)
             if result is None:
                 candidate['errors'].append('container_map_assessment_pending:'+record['id'])
@@ -55,9 +56,14 @@ def prepare(db, version, candidate, rows):
         key = wire_digest([record['id'], record['evidenceIds'], facts, routing, 'approach-classification-v2'])
         data = {'approachId': record['id'], 'evidenceIds': record['evidenceIds'], 'facts': facts,
                 'routing': routing, 'dependencySha256': key}
-        add_unit(db, version['id'], 'climb_access_assess', key, data)
+        work_id=add_unit(db, version['id'], 'climb_access_assess', key, data)
         checked = db.execute("SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_access_verify' AND input_key=%s",
                              (version['id'], key)).fetchone()
+        from .climb_requirements import unit as requirement
+        requirement(db,version['id'],candidate,'approach:'+record['id'],'approach-classification',data,
+            [work_id,*([checked['id']] if checked else [])],
+            {'verificationId':str(checked['id']),'result':checked['receipt']}
+                if checked and checked['receipt'] and checked['receipt'].get('verified') else None)
         if not checked or not checked['receipt'] or not checked['receipt'].get('verified'):
             candidate['errors'].append('approach_classification_pending:'+record['id'])
             continue
@@ -157,5 +163,5 @@ def commit(db, unit, result):
         from .climb_recovery import recheck_attachment
         for revision in data['evidenceIds']:
             recheck_attachment(db, unit['version_id'], revision, 'Approach classification needs source correction: '+json.dumps(result, ensure_ascii=False))
-    request(db, unit['version_id'])
+    request(db, unit['version_id'],unit_id=unit['id'])
     enqueue(db, 'advance_source', 'approach-assessment:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])

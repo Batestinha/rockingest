@@ -1049,3 +1049,76 @@ CREATE TABLE IF NOT EXISTS interpretation_projection_heads (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO engine_schema(version) VALUES(51) ON CONFLICT DO NOTHING;
+
+-- A durable climb, not a mutable page graph or assembly hash, owns completion.
+-- Activation is explicit per source; old receipts remain immutable history.
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS climb_workflow text
+ NOT NULL DEFAULT 'legacy' CHECK(climb_workflow IN ('legacy','requirements-v1'));
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS climb_rollout_subjects uuid[];
+CREATE TABLE IF NOT EXISTS climb_work (
+ id uuid PRIMARY KEY, source_id uuid NOT NULL REFERENCES sources(id),
+ version_id uuid NOT NULL REFERENCES versions(id), subject_id uuid NOT NULL,
+ climb_id text, state text NOT NULL DEFAULT 'pending'
+ CHECK(state IN ('pending','running','waiting','blocked','failed','ready','queued','imported','withdrawn','superseded')),
+ generation bigint NOT NULL DEFAULT 1, queued_generation bigint NOT NULL DEFAULT 0,
+ completed_generation bigint NOT NULL DEFAULT 0, input_sha256 text,
+ assembly_id uuid REFERENCES climb_assemblies(id), blocker jsonb NOT NULL DEFAULT '[]',
+ neighbourhood jsonb NOT NULL DEFAULT '{}', last_progress_at timestamptz NOT NULL DEFAULT now(),
+ retry_at timestamptz, attempts integer NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(source_id,subject_id)
+);
+CREATE INDEX IF NOT EXISTS climb_work_due ON climb_work(version_id,generation)
+ WHERE generation>queued_generation;
+ALTER TABLE climb_work ADD COLUMN IF NOT EXISTS retry_at timestamptz;
+ALTER TABLE climb_work ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS climb_requirements (
+ id uuid PRIMARY KEY, version_id uuid NOT NULL REFERENCES versions(id),
+ resource_key text NOT NULL, kind text NOT NULL, input_sha256 text NOT NULL,
+ input jsonb NOT NULL, state text NOT NULL DEFAULT 'pending'
+ CHECK(state IN ('pending','running','waiting','verified','absent','blocked','failed')),
+ receipt jsonb, work_ids uuid[] NOT NULL DEFAULT '{}', reason text,
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(version_id,resource_key,kind,input_sha256),
+ CHECK(state NOT IN ('verified','absent') OR receipt IS NOT NULL)
+);
+CREATE TABLE IF NOT EXISTS climb_dependencies (
+ work_id uuid NOT NULL REFERENCES climb_work(id), generation bigint NOT NULL,
+ requirement_id uuid NOT NULL REFERENCES climb_requirements(id),
+ blocking boolean NOT NULL DEFAULT true,
+ PRIMARY KEY(work_id,generation,requirement_id)
+);
+CREATE INDEX IF NOT EXISTS climb_dependencies_reverse ON climb_dependencies(requirement_id,work_id);
+CREATE TABLE IF NOT EXISTS climb_work_events (
+ version_id uuid NOT NULL REFERENCES versions(id), event_key text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(version_id,event_key)
+);
+CREATE TABLE IF NOT EXISTS climb_work_origins (
+ root_id uuid NOT NULL REFERENCES interpretation_units(id), local_id text NOT NULL,
+ work_id uuid NOT NULL REFERENCES climb_work(id), input_sha256 text NOT NULL,
+ PRIMARY KEY(root_id,local_id)
+);
+CREATE INDEX IF NOT EXISTS climb_work_origins_work ON climb_work_origins(work_id);
+CREATE TABLE IF NOT EXISTS climb_discovery_heads (
+ root_id uuid PRIMARY KEY REFERENCES interpretation_units(id), revision_id uuid NOT NULL,
+ policy text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE climb_reconciliation ADD COLUMN IF NOT EXISTS owner_basis jsonb;
+CREATE INDEX IF NOT EXISTS climb_requirements_work_ids ON climb_requirements USING gin(work_ids);
+CREATE INDEX IF NOT EXISTS climb_requirements_root ON climb_requirements(version_id,(input->>'rootId'));
+CREATE INDEX IF NOT EXISTS climb_requirements_subject ON climb_requirements(version_id,(input->>'subjectId'));
+CREATE OR REPLACE FUNCTION retain_climb_requirement_input() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP<>'UPDATE' OR ROW(NEW.id,NEW.version_id,NEW.resource_key,NEW.kind,NEW.input_sha256,NEW.input)
+  IS DISTINCT FROM ROW(OLD.id,OLD.version_id,OLD.resource_key,OLD.kind,OLD.input_sha256,OLD.input) THEN
+  RAISE EXCEPTION 'Climb requirement inputs are immutable';
+ END IF;
+ IF OLD.receipt IS NOT NULL AND NEW.receipt IS DISTINCT FROM OLD.receipt THEN
+  RAISE EXCEPTION 'A verified requirement receipt is immutable';
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS climb_requirement_input ON climb_requirements;
+CREATE TRIGGER climb_requirement_input BEFORE UPDATE OR DELETE ON climb_requirements
+ FOR EACH ROW EXECUTE FUNCTION retain_climb_requirement_input();
+INSERT INTO engine_schema(version) VALUES(52) ON CONFLICT DO NOTHING;

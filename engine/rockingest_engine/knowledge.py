@@ -667,6 +667,21 @@ def identity_support(item):
             if key not in ('anchorId','sourceBlock','sourcePart')}}
 
 
+def feature_requirements(item, index):
+    """A photo/map is a shared resource; its child associations verify separately.
+
+    Lines still depend on their climb and photograph. The reverse photograph
+    -> every neighbouring line/climb edge made one rejected neighbour withhold
+    every independently checked association on the same image.
+    """
+    subjects=item['subjectIds']; related=item['relatedFeatures']
+    if item['kind'] in ('rock_photo','map_figure'):
+        subjects=[s for s in subjects if index['entities'].get(s,{}).get('kind') not in ('problem','route','pitch')]
+        child_kinds=('route_line','map_marker')
+        related=[f for f in related if index['features'].get(f,{}).get('kind') not in child_kinds]
+    return subjects,related
+
+
 def dependencies(graph, bundle):
     from .claim_meanings import dependencies as field_dependencies
     from .feature_context import legend_dependencies

@@ -200,6 +200,8 @@ def schedule(db):
             AND c.roots ? (u.input->>'rootId'))
         AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
+    from .climb_work import eligible_units
+    candidates=eligible_units(db,candidates)
     for candidate in candidates:
         candidate['queue_position']=(float(candidate['family_added_seconds']),float(candidate['source_added_seconds']),str(candidate['version_id']))
     from .climb_work_order import annotate as climb_dependencies
