@@ -107,6 +107,18 @@ def annotate(db, units):
                 continue
             related[info['climbId']] = {**info, 'requiredTargets': pending['targets'],
                                       'requiredRevisionId': pending['revisionId']}
+        from .climb_context_work import active as context_active
+        context = data.get('climbContext')
+        if context_active(context) and context.get('rootId') == data.get('rootId'):
+            # A correction changes its graph revision before the next assembly
+            # pass can refresh hints. Its immutable selected context still owns
+            # the follow-up work. Retain that association only while the climb
+            # remains pending; this does not revive completed-climb priority.
+            info = by_record.get((version, context['climbId']), {}).get(context['climbId'])
+            if info and context['climbId'] not in related:
+                related[context['climbId']] = {**info,
+                    'requiredTargets': sorted(targets or set(context['targets'])),
+                    'requiredRevisionId': data.get('revisionId')}
         # Access calculations carry the exact source records, not a native root.
         for record in [data.get('approach'), data.get('sector'), data.get('parking')]:
             if record:
