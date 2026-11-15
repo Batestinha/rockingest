@@ -6,13 +6,30 @@ from .db import stable_id
 from .fact_revisions import wire_digest
 from .climb_readiness import required_subject_targets
 from .climb_context_work import targets as closure
+from .field_reconciliation import PROTOCOL as COMPARISON, is_packet
 
-POLICY='climb-entry-discovery-v1'
+POLICY='climb-entry-discovery-v2'
+
+
+def remember(db,row):
+    db.execute('''INSERT INTO climb_discovery_heads(root_id,revision_id,policy) VALUES(%s,%s,%s)
+        ON CONFLICT(root_id) DO UPDATE SET revision_id=excluded.revision_id,policy=excluded.policy,updated_at=now()
+        WHERE ROW(climb_discovery_heads.revision_id,climb_discovery_heads.policy)
+            IS DISTINCT FROM ROW(excluded.revision_id,excluded.policy)''',(row['id'],row['revision_id'],POLICY))
 
 
 def register(db,row,graph,packet):
     from .climb_work import enabled
     if not enabled(db,row['version_id']):return
+    if is_packet(packet):
+        # A field comparison copies existing identities/photos as read-only
+        # context. It cannot discover a new climb or reopen source coverage.
+        previous=db.execute('SELECT policy FROM climb_discovery_heads WHERE root_id=%s',(row['id'],)).fetchone()
+        if not previous or previous['policy']!=POLICY:
+            db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now()
+                WHERE EXISTS(SELECT 1 FROM climb_work_origins o WHERE o.work_id=w.id AND o.root_id=%s)''',(row['id'],))
+        remember(db,row)
+        return
     from .interpretation_publish import projected_identities,caption_mention
     source=db.execute('SELECT source_id FROM versions WHERE id=%s',(row['version_id'],)).fetchone()['source_id']
     projected=projected_identities(row,graph,packet);hashes=k.dependencies(graph,packet)
@@ -46,10 +63,7 @@ def register(db,row,graph,packet):
                     AND climb_id IS NULL AND NOT EXISTS(SELECT 1 FROM source_entity_bindings b WHERE b.source_subject_id=w.subject_id)
                     AND NOT EXISTS(SELECT 1 FROM climb_work_origins o WHERE o.work_id=w.id)''',
                     (Jsonb(['source_identity_revised:'+work_id]),previous['work_id']))
-    db.execute('''INSERT INTO climb_discovery_heads(root_id,revision_id,policy) VALUES(%s,%s,%s)
-        ON CONFLICT(root_id) DO UPDATE SET revision_id=excluded.revision_id,policy=excluded.policy,updated_at=now()
-        WHERE ROW(climb_discovery_heads.revision_id,climb_discovery_heads.policy)
-            IS DISTINCT FROM ROW(excluded.revision_id,excluded.policy)''',(row['id'],row['revision_id'],POLICY))
+    remember(db,row)
 
 
 def maintain(db):
@@ -59,7 +73,10 @@ def maintain(db):
         WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
         AND i.revision_id IS NOT NULL AND i.state<>'excluded'
         AND (h.revision_id IS DISTINCT FROM i.revision_id OR h.policy IS DISTINCT FROM %s)
-        ORDER BY i.ordinal LIMIT 4''',(POLICY,)).fetchall()
+        ORDER BY EXISTS(SELECT 1 FROM climb_work_origins o JOIN climb_work w ON w.id=o.work_id
+            JOIN interpretation_reconciliations r ON r.interpretation_id=o.root_id AND r.protocol=%s
+            WHERE o.root_id=i.id AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))) DESC,
+            i.ordinal LIMIT 4''',(POLICY,COMPARISON)).fetchall()
     for row in roots:register(db,row,graph_for(db,row),json.loads(blobs.read(row['evidence_blob'])))
 
 
@@ -69,7 +86,9 @@ def obligations(db,job,pending,needed):
     from .interpretation_publish import verification_closure
     rows=db.execute('''SELECT i.*,o.local_id FROM climb_work_origins o
         JOIN interpretation_units i ON i.id=o.root_id WHERE o.work_id=%s
-        AND i.version_id=%s AND i.state<>'excluded' LIMIT 257''',(job['id'],job['version_id'])).fetchall()
+        AND i.version_id=%s AND i.state<>'excluded'
+        AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id AND r.protocol=%s)
+        LIMIT 257''',(job['id'],job['version_id'],COMPARISON)).fetchall()
     if len(rows)>256:raise ValueError('climb_origin_bound')
     for row in rows:
         graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
