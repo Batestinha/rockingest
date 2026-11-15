@@ -23,8 +23,12 @@ class ClimbRecoveryTests(unittest.TestCase):
     next_work=NativeFixture.next_work
     accepted=NativeFixture.accepted
 
-    def source(self):
+    def source(self,optional=False):
         root,work,packet,graph=self.fixture()
+        if optional:
+            graph['claims'].append({**graph['claims'][0],'id':'rock_note','subjectId':'c',
+                                   'field':'description','value':'Boulder C'})
+            graph['coverage'][0]['claimIds'].append('rock_note')
         self.execute(work,graph)
         review=self.next_work(root);self.execute(str(review['id']),self.accepted(review))
         with connect() as db:
@@ -102,7 +106,7 @@ class ClimbRecoveryTests(unittest.TestCase):
 
     def test_changed_climb_evidence_creates_a_new_recovery_request(self):
         row,_,_,candidate=self.source();requests=[]
-        with connect() as db,patch.object(climb_recovery,'recheck',side_effect=lambda *a:requests.append(a[-1])):
+        with connect() as db,patch.object(climb_recovery,'recheck',side_effect=lambda *a,**kw:requests.append(a[-1])):
             climb_recovery.recheck_rock(db,row['version_id'],candidate)
             old=engine.graph_for
             def changed(*args):
@@ -113,3 +117,72 @@ class ClimbRecoveryTests(unittest.TestCase):
                 climb_recovery.recheck_rock(db,row['version_id'],candidate)
         self.assertEqual(len(requests),2)
         self.assertNotEqual(*requests,'Changed source evidence must receive a fresh native review')
+
+    def queued_review(self,row,packet,**extra):
+        with connect() as db:
+            return engine.work(db,row,'review_interpretation',packet,
+                               targets=extra.pop('targets',['claim:grade3']),findings=[],cycle=uid(),**extra)
+
+    def test_required_recovery_replaces_unstarted_page_review_without_waiting_for_page_completion(self):
+        row,packet,graph,candidate=self.source(optional=True)
+        with connect() as db:
+            db.execute("UPDATE interpretation_checks SET status='pending' WHERE interpretation_id=%s AND target='claim:rock_note'",(row['id'],))
+        instruction='Retain every supported source detail during this new reading.'
+        queued=self.queued_review(row,packet,targets=['claim:rock_note'],instructions=instruction)
+        with connect() as db:
+            before=db.execute('SELECT * FROM units WHERE id=%s',(queued,)).fetchone()
+            graph=engine.graph_for(db,row)
+            climb_recovery.recheck_rock(db,row['version_id'],candidate)
+            old=db.execute('SELECT * FROM units WHERE id=%s',(queued,)).fetchone()
+            self.assertIsNotNone(old['receipt'],'Unstarted page review must yield to required climb work')
+            self.assertEqual(old['input'],before['input'],'Historical requests remain immutable')
+            self.assertFalse(old['receipt']['acceptedCoverage'])
+            recovery=db.execute('SELECT * FROM units WHERE id=%s',
+                                (old['receipt']['replacedByClimbRecovery'],)).fetchone()
+            self.assertEqual(recovery['input']['climbContext']['climbId'],candidate['id'])
+            self.assertIn('entity:3',recovery['input']['targets'])
+            self.assertIn('physical rock',recovery['input']['instructions'])
+            self.assertTrue(recovery['input']['instructions'].startswith(instruction))
+            self.assertEqual(recovery['input']['reviewInstructions'],instruction)
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual(current['budget_from'],row['budget_from'])
+            self.assertEqual(current['revision_id'],row['revision_id'])
+            self.assertEqual(engine.graph_for(db,current),graph)
+            self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",
+                                        (str(row['id']),)).fetchone()['n'],1)
+        self.assertNotIn('claim:rock_note',recovery['input']['targets'])
+        self.execute(str(recovery['id']),self.accepted(recovery))
+        remaining=self.next_work(str(row['id']))
+        self.assertIsNotNone(remaining,'The optional page work still owes an independent review')
+        self.assertIn('claim:rock_note',remaining['input']['targets'])
+        self.assertNotIn('climbContext',remaining['input'],'The completed climb scope must not hide remaining work')
+        self.assertEqual(remaining['input']['instructions'],instruction)
+
+    def test_required_recovery_always_keeps_its_climb_context(self):
+        row,_,_,candidate=self.source()
+        with connect() as db:climb_recovery.recheck_whereabouts(db,row['version_id'],candidate)
+        pending=self.next_work(str(row['id']))
+        self.assertIsNotNone(pending['input'].get('climbContext'))
+        self.assertEqual(pending['input']['climbContext']['climbId'],candidate['id'])
+
+    def test_required_recovery_preserves_inflight_or_explicitly_scoped_work(self):
+        for mode in ('inflight','plan','feedback','attempted'):
+            with self.subTest(mode=mode):
+                row,packet,_,candidate=self.source()
+                extra=({'scope':['claim:grade3'],'repairPlan':[]} if mode=='plan' else
+                       {'feedbackId':uid(),'instructions':'Review human feedback'} if mode=='feedback' else {})
+                queued=self.queued_review(row,packet,**extra)
+                with connect() as db:
+                    if mode=='inflight':db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',('reserved-work',queued))
+                    if mode=='attempted':
+                        db.execute("""INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                            settings_revision,reasoning_settings,prompt_sha256,state,selection)
+                            VALUES(%s,%s,0,'fact_verification',%s,'openai','fixture',1,'{}',%s,'succeeded','{}')""",
+                            (uid(),queued,uid(),'a'*64))
+                    before=db.execute('SELECT * FROM units WHERE id=%s',(queued,)).fetchone()
+                    checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',
+                                      (row['id'],)).fetchall()
+                    climb_recovery.recheck_rock(db,row['version_id'],candidate)
+                    self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(queued,)).fetchone(),before)
+                    self.assertEqual(db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',
+                                               (row['id'],)).fetchall(),checks)

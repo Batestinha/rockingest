@@ -1343,7 +1343,7 @@ def claim_identity_targets(graph, targets):
     return {'entity:'+ref for ref in closure}
 
 
-def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False, identity=False, include_evidence=False):
+def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False, identity=False, include_evidence=False, climb_id=None):
     """Reopen disputed claims for native review without authoring replacements.
 
     This technical entry point has no human approval authority. Existing native
@@ -1366,8 +1366,24 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     prior=db.execute("""SELECT details FROM audit WHERE action='interpretation.claim_recheck_requested'
         AND resource_id=%s AND details->>'requestId'=%s ORDER BY id LIMIT 1""",(identifier,request_id)).fetchone()
     if prior: return prior['details']['workId']
-    if db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",
-                  (str(identifier),)).fetchone(): raise ValueError('recheck_work_in_progress')
+    pending=db.execute("""SELECT u.*,EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id) attempted
+        FROM units u WHERE input->>'interpretationId'=%s AND receipt IS NULL FOR UPDATE OF u""",
+        (str(identifier),)).fetchall()
+    if pending:
+        # A required climb correction must not wait for an unrelated whole-page
+        # review. Only untouched ordinary requests may yield. Explicit native
+        # plans, human feedback, paid inputs and reserved workflows retain
+        # their ownership; a subsequent assembly pass will retry normally.
+        replaceable=lambda u:(u['kind'] in ('review_interpretation','repair_interpretation')
+            and not u['workflow_id'] and not u['attempted']
+            and not any(u['input'].get(key) for key in ('scope','climbContext','repairPlan',
+                'feedbackId','imageInspectionStage','nativeReviewScope','planInspectionPolicy',
+                'imageVariantComparison','reconciliationProtocol','recipeId','formatSourceBlob'))
+            and u['input'].get('repairPlan') is None
+            and u['input'].get('evidenceScope') is None
+            and u['input'].get('revisionId')==str(row['revision_id']))
+        if not (technical and climb_id and all(replaceable(u) for u in pending)):
+            raise ValueError('recheck_work_in_progress')
     graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
     claims={'claim:'+c['id']:c for c in graph['claims']}
     deps,_=check_status(db,row,graph,packet)
@@ -1389,8 +1405,23 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     withheld=db.execute(f'''UPDATE facts f SET ready=false WHERE ready AND NOT ({protected_sql()})
         AND id IN (SELECT fact_id FROM interpretation_publications WHERE interpretation_id=%s
                    AND target=ANY(%s)) RETURNING id''',(identifier,sorted(requested))).fetchall()
+    context={}
+    if technical and climb_id:
+        from .climb_context_work import POLICY,evidence
+        selected={'policy':POLICY,'climbId':climb_id,'rootId':str(identifier),
+                  'originRevisionId':str(row['revision_id']),'targets':required}
+        selected['evidence']=evidence(graph,selected)
+        context={'climbContext':selected}
+    retained_instructions=list(dict.fromkeys(text for u in sorted(pending,key=lambda u:u['ordinal'])
+        for key in ('instructions','reviewInstructions') if (text:=u['input'].get(key))))
+    instructions='\n\n'.join([*retained_instructions,reason])
+    if retained_instructions:context['reviewInstructions']='\n\n'.join(retained_instructions)
     work_id=work(db,row,'review_interpretation',packet,targets=required,findings=findings(db,identifier),
-                 instructions=reason,cycle=request_id)
+                 instructions=instructions,cycle=request_id,**context)
+    for previous in pending:
+        db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+            WHERE id=%s AND receipt IS NULL''',(Jsonb({'replacedByClimbRecovery':str(work_id),
+                'requestId':request_id,'acceptedCoverage':False}),previous['id']))
     # Human feedback is new work. Automatic dependency recovery retains the
     # original budget and cannot mint another allowance by requesting a recheck.
     db.execute("""UPDATE interpretation_units SET state='verifying',completed_at=NULL,
@@ -1400,7 +1431,8 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(row['version_id'],))
     audit(db,None,'interpretation.claim_recheck_requested',identifier,
           {'requestId':request_id,'workId':str(work_id),'targets':required,'reason':reason,
-           'withheldFacts':[str(f['id']) for f in withheld],'candidateChanged':False,'technical':technical})
+           'withheldFacts':[str(f['id']) for f in withheld],'candidateChanged':False,'technical':technical,
+           'climbId':climb_id,'replacedUnstartedWork':[str(u['id']) for u in pending]})
     return str(work_id)
 
 

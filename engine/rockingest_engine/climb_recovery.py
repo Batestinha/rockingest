@@ -5,11 +5,11 @@ from . import blobs,knowledge
 from .db import audit,stable_id
 
 
-def recheck(db,identifier,targets,reason,request_id):
+def recheck(db,identifier,targets,reason,request_id,*,climb_id=None):
     from .interpretation import request_claim_recheck
     try:
         return request_claim_recheck(db,identifier,targets,reason,request_id,
-            technical=True,identity=True,include_evidence=True)
+            technical=True,identity=True,include_evidence=True,climb_id=climb_id)
     except ValueError as error:
         code=str(error)
         if code not in ('recheck_work_in_progress','recheck_requires_interpretation','recheck_requires_existing_claims'):
@@ -61,7 +61,7 @@ def recheck_climb(db,version_id,candidate,reason,kind):
                             row['interpretation_id'],[(target,deps[target]) for target in targets])
         recheck(db,row['interpretation_id'],targets,
             'Assembly finding for source climb '+candidate['subjectId']+' at native targets '
-            +', '.join(targets)+': '+reason,request_id)
+            +', '.join(targets)+': '+reason,request_id,climb_id=candidate['id'])
 
 
 def recheck_whereabouts(db,version_id,candidate):

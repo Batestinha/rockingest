@@ -203,6 +203,16 @@ native inspection/repair plans keep their exact scope and evidence. New ordinary
 requests may be replaced with an immutable climb-context request and a technical
 replacement receipt, which grants no accepted coverage.
 
+An assembly finding about a climb's missing rock or whereabouts creates a
+climb-scoped native recheck. An unstarted ordinary page-wide review may yield
+to that required work; the old request remains immutable with a replacement
+receipt. Other unchecked records remain pending and return to ordinary
+arbitration after the context is resolved. Paid work, reserved workflows,
+explicit native plans and human feedback tasks cannot be replaced. Existing
+reading instructions are retained through the climb correction and the later
+page remainder. This handoff
+does not change the candidate, accept evidence or renew the provider budget.
+
 After a completed correction, one runnable independent review receives the
 finishing allowance before new climb hints are considered. Other workers remain
 available for efficient work elsewhere. The corrected climb keeps its scheduling
