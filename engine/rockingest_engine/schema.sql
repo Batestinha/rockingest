@@ -1164,3 +1164,11 @@ CREATE TABLE IF NOT EXISTS climb_seal_checks (
  dependency_sha256 text NOT NULL, checked_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO engine_schema(version) VALUES(55) ON CONFLICT DO NOTHING;
+-- 56: reviewers whose review authority ended (for example a retired machine-path
+-- cohort). Their approvals are history, not current approvals; the source's own
+-- automatic review may approve the same facts again (retired_reviewers.py).
+CREATE TABLE IF NOT EXISTS retired_reviewers (
+ user_id uuid PRIMARY KEY, reason text NOT NULL, evidence jsonb NOT NULL, request_id text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO engine_schema(version) VALUES(56) ON CONFLICT DO NOTHING;

@@ -60,6 +60,7 @@ def required_subject_targets(graph, packet, ref):
 
 def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obligations=None):
     from .current_publications import active_sql, POLICY as PROJECTION_POLICY
+    from .retired_reviewers import lapsed
     bindings = db.execute('''SELECT b.entity_key,b.source_subject_id FROM source_entity_bindings b
         JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s
         AND (%s::uuid[] IS NULL OR b.source_subject_id=ANY(%s::uuid[])) LIMIT 50001''',
@@ -71,6 +72,7 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
     facts=db.execute('''SELECT f.id,f.subject_key,f.page_id,f.ready,f.field,
         EXISTS(SELECT 1 FROM decisions d JOIN decision_requests q ON q.id=d.request_id
           WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved' AND q.state='committed'
+          AND NOT '''+lapsed('d')+'''
           AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')) approved
         FROM facts f WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s)
         AND f.field=ANY(%s) AND '''+active_sql()+''' LIMIT 100001''', (version_id,list(keys),list(REQUIRED_FIELDS))).fetchall()

@@ -59,6 +59,7 @@ def qualified_whereabouts(fact='f.'):
 def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     from .current_publications import active_sql
+    from .retired_reviewers import lapsed
     return db.execute(f'''WITH RECURSIVE {held_subjects_cte('%(version)s')},
         unreviewed AS MATERIALIZED (
             SELECT f.id FROM facts f WHERE f.version_id=%(version)s
@@ -66,7 +67,8 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
             AND (%(subjects)s::uuid[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
                 WHERE b.entity_key=f.subject_key AND b.source_subject_id=ANY(%(subjects)s::uuid[])))
-            AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)),
+            -- Only approvals by a reviewer whose authority ended: the source's own review decides again.
+            AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND NOT {lapsed('d')})),
         candidates AS MATERIALIZED (
         SELECT f.* FROM unreviewed u JOIN facts f ON f.id=u.id
             JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
@@ -74,7 +76,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             AND {active_sql()}
             -- A later approved revision of the same statement means this one has been overtaken.
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions later JOIN decisions d ON d.fact_id=later.fact_id AND d.fact_sha256=later.sha256
-                AND d.decision='approved' WHERE later.observation_id=r.observation_id
+                AND d.decision='approved' AND NOT {lapsed('d')} WHERE later.observation_id=r.observation_id
                 AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)),
         current_native_roots AS MATERIALIZED (
             SELECT i.id FROM interpretation_units i WHERE i.version_id=%(version)s
