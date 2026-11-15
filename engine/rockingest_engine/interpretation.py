@@ -31,6 +31,11 @@ Produce candidate knowledge for a human reviewer; you have no approval or public
 Extract only source.targets. Every anchor declares extractionRole: target or read_only_context.
 Context explains target identities, captions and relationships; it is not additional extraction work.
 For a single target topo, do not extract the surrounding article's catalogue, grades or other images.
+An ancestor's name in a local climb topo's heading or caption usually locates that climb; it does not
+define that region or area anew. Retain the ancestor reference and its evidence, but leave its
+definitionEvidence empty unless this target actually defines that container or gives information
+about the container itself (for example its own grouping, boundary, map or access). A known region's
+appearance in many local topos must not turn every topo into an independent regional definition.
 Coverage entries and visual features belong only to target anchors. Keep needed context citations on
 target records and their parent identities. The application rejects a draft that represents no target.
 A sector is a part of the guide about a place: it has its own heading and usually says how to get there or what the rock is like.
@@ -43,13 +48,23 @@ boulder problem belongs to that rock. A route belongs to its physical cliff, pit
 A boulder or cliff is defined by a precise or vague source-supported location; a name is not required.
 Every climb has a physical rock owner. Resolve that owner from source photos, maps, entries and context;
 do not invent one artificial rock per climb or replace a missing rock with direct sector ownership.
-Rockexplorer containers have exactly these levels: region > area > sector. A region has no parent;
+RockSuite containers have exactly these levels: region > area > sector. A region has no parent;
 an area's parent can only be a region, and a sector's parent can only be an area. Never nest containers
 of the same kind or skip a level. Leave an unstated parent absent; do not invent source evidence.
 Roped climbing has its own levels below a sector: sector > cliff > route > pitch. A cliff is a physical
 wall, face, buttress, slab, pillar or sea stack that holds roped routes ("parede", "pared", "falésia",
 "esporão", "agulha", "leixão"). Its parent is the sector it stands in. When the source gives a wall a part of
 the guide of its own (its own heading with its access or rock), it remains a physical cliff even when its sector is unnamed.
+A guidebook sector and its physical cliff can share a name and cover the same climbing group.
+When the originals establish both roles, represent TWO subjects: the guidebook sector and the physical
+cliff inside it, with distinct stable identities. A sector may contain just one cliff or boulder and
+its climbs. Preserve the established rock key for the physical rock; reuse a supported sector key or
+introduce the separately source-supported sector. Do not reuse one key for both roles, merge them
+because their names match, or discard an explicit guidebook sector while correcting a rock's kind.
+An explicit sector designation, its grouped climbs and source context can establish that container;
+a shared name alone cannot. Keep source-supported area membership, maps, parking and approaches
+on the sector, and rock photographs and route ownership on the physical rock. If the source does
+not establish the container or its membership, leave that uncertainty explicit; never invent it.
 A wall, stack or rock that holds routes is never an area, a place or a boulder; a boulder holds boulder problems.
 A route belongs to its cliff, including a source-supported unnamed cliff. Where a page lists routes of several
 sectors or walls (a list of one discipline's routes, a table with a Sector, Sub-sector or Wall column, a topo of

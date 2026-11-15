@@ -30,6 +30,32 @@ def sample():
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_named_guidebook_sector_and_its_rock_keep_distinct_identities_and_verification(self):
+        from rockingest_engine.interpretation_publish import projected_identities,verification_closure
+        packet,graph=sample();rock_key=uid()
+        packet['anchors'][0]['text']='Synthetic guide: sector Needle is in North area of Coast region. The sector contains the Needle cliff and its route Ascent, 6c+.'
+        base=graph['entities'][0]
+        graph['entities']=[{**base,'id':ref,'kind':kind,'name':name,'label':'','parentId':parent,
+                           'existingKey':rock_key if ref=='rock' else None,'definitionEvidence':['t1']}
+                          for ref,kind,name,parent in [('region','region','Coast',None),
+                            ('area','area','North','region'),('sector','sector','Needle','area'),
+                            ('rock','cliff','Needle','sector'),('climb','route','Ascent','rock')]]
+        graph['claims'][0]['subjectId']='climb'
+        packet['identities']=[{'key':rock_key,'kind':'cliff','name':'Needle','label':'','parent_key':None,
+                               'citation':{'pageId':packet['anchors'][0]['pageId'],'pageNumber':1,'anchorId':'t1'}}]
+        self.assertEqual(k.validate(graph,packet),[])
+        projected=projected_identities({'id':uid(),'version_id':uid()},graph,packet)
+        self.assertEqual(projected['rock']['key'],rock_key,'The physical rock keeps its established identity')
+        self.assertNotEqual(projected['sector']['key'],rock_key)
+        self.assertEqual(projected['rock']['parentKey'],projected['sector']['key'])
+        self.assertEqual(projected['climb']['parentKey'],rock_key)
+        verified=verification_closure(graph,packet,lambda target:target!='entity:sector')
+        self.assertFalse({'entity:sector','entity:rock','entity:climb'}&verified,
+                         'An unverified guidebook group cannot confer verified ancestry on its rock or climbs')
+        graph['entities'][2]['existingKey']=rock_key
+        self.assertIn('duplicate_existing_identity',{f['code'] for f in k.validate(graph,packet)},
+                      'The guidebook sector cannot take the physical rock identity')
+
     def test_unnamed_rocks_and_climbs_accept_defining_textual_whereabouts_without_inventing_names(self):
         for kind in ('boulder','cliff','problem','route'):
             with self.subTest(kind=kind):

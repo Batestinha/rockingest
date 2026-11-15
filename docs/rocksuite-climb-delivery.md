@@ -125,6 +125,13 @@ photos or drawn lines still require their normal processing and absence assessme
 A missing rock identity must be resolved against the source, not replaced by direct sector
 parentage. A pitch also retains its owning-route association and sequence.
 Existing boulder, cliff, route and pitch identities and history survive migration.
+A guidebook sector may contain a single cliff or boulder and share its name.
+When the source establishes both the group and its physical rock, Rockingest
+represents them as distinct subjects and records: sector -> cliff/boulder ->
+climb. The existing rock identity remains attached to the rock. Correcting a
+rock's kind must not discard an independently supported guidebook container,
+its membership, maps or access information. A common name or location alone
+does not establish that extra container or authorize merging the two roles.
 Rockingest's source-interpretation validator enforces these direct parent kinds
 before accepting a native review. Legacy parent compatibility in the shared
 registry is not permission to interpret a new route directly under a sector or
@@ -144,6 +151,12 @@ An optional one-field comparison (such as grade or opening date) cannot reopen
 the identity and ancestry it copies as read-only context. Its field may be
 enriched after import. Required evidence and any original-source identity
 rechecks it requests still have to pass before that climb can be delivered.
+A region or area name in a local topo's heading normally locates that topo's
+climbs; it does not independently define the container. Rockingest retains the
+reference and original evidence without assigning definition scope unless the
+target actually defines the container or describes its own grouping, boundary,
+map or access. That reference still needs verification for the local climb which
+uses it, but must not reopen every other climb in the named region.
 Automatic publication likewise evaluates independently verified climb requirements
 separately from unrelated optional doubts. A doubtful grade or date cannot hold
 a current, verified whereabouts claim, topo, map or discipline. This exception
