@@ -186,8 +186,15 @@ def roster(rows):
 
 
 def inputs(db, version_id):
+    from .current_publications import active_sql
+    # A marker discovers an original to inspect; it does not establish map
+    # ownership or georeferencing. Requiring an earlier calibration here loses
+    # regional maps and sketches that have no readable geographic coordinates.
     rows = db.execute("""SELECT p.id,p.number,p.sha256,p.image_blob,p.width,p.height,
-        coalesce((c.calibration->>'isMap')::boolean,false) AS is_map
+        (coalesce((c.calibration->>'isMap')::boolean,false) OR EXISTS(
+            SELECT 1 FROM facts f WHERE f.version_id=p.version_id AND f.page_id=p.id
+            AND f.field='map_position' AND NOT f.superseded AND NOT f.removed
+            AND """+active_sql()+""")) AS is_map
         FROM pages p LEFT JOIN source_map_calibrations c ON c.page_id=p.id
         WHERE p.version_id=%s ORDER BY p.number""", (version_id,)).fetchall()
     pages = {row['number']: {k: str(v) if k == 'id' else v for k, v in row.items() if k != 'is_map'}

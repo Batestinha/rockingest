@@ -1412,6 +1412,9 @@ def _schedule_settled_version(db, version, paused):
     """
     from . import linked_maps
     from .publication_readiness import settled_subjects
+    # Original map ownership is independent of positioning every climb. A
+    # connected climb needs its guide maps before the whole source can finish.
+    _schedule_map_inventory(db,version,paused)
     wanted = None if paused else linked_maps.due(db, version['id'])
     if wanted:
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
@@ -1443,6 +1446,15 @@ def calibration_pages(db, version_id):
         AND NOT (c.status='fitted' AND NOT c.calibration ? 'sketchFit' AND jsonb_array_length(coalesce(c.calibration->'controls','[]'::jsonb))>=1
                  AND coalesce((c.detail->>'residualMetres')::float8,0)<=%s)''',
         (version_id, CALIBRATION_VERSION, INCONSISTENT_METRES)).fetchall()
+
+
+def _schedule_map_inventory(db,version,paused):
+    from . import source_map_figures
+    for wanted in [] if paused else source_map_figures.due(db,version):
+        unit=add_unit(db,version['id'],'map_calibration',wanted['key'],wanted['input'])
+        workflow=f'map-calibration:{unit}:0'
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(workflow,unit))
+        enqueue(db,'unit',workflow,[str(unit),0],queue='inference')
 
 
 def _schedule_version(db, version, paused):
@@ -1516,12 +1528,7 @@ def _schedule_version(db, version, paused):
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
         enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
     problem_homes.apply(db, version)
-    from . import source_map_figures
-    for wanted in [] if paused else source_map_figures.due(db, version):
-        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+    _schedule_map_inventory(db,version,paused)
     linked = linked_maps.apply(db, version)
     stored = derive(db, version, preferred=linked) + linked
     keep_marked_boulders(db, version)

@@ -1,7 +1,7 @@
 import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -98,6 +98,7 @@ class SettledMapEvidence(unittest.TestCase):
     def test_branch_pass_uses_native_delivery_and_does_not_run_whole_source_repairs(self):
         version={'id':'v','source_id':'s'};eligible=frozenset({'cliff','sector'})
         with patch('rockingest_engine.publication_readiness.settled_subjects',return_value=eligible), \
+             patch('rockingest_engine.source_map_figures.due',return_value=[]), \
              patch.object(linked_maps,'due',return_value=None), \
              patch.object(linked_maps,'apply',return_value=['linked']) as linked, \
              patch.object(place_positions,'dispatch_ready_calibrations'), \
@@ -112,3 +113,27 @@ class SettledMapEvidence(unittest.TestCase):
         retract.assert_called_once_with(None,version,['linked'],eligible_subjects=eligible)
         pending.assert_called_once_with(None,'v',eligible_subjects=eligible)
         deliver.assert_called_once_with(None,version,[{'id':'position'}],'calculated map positions')
+
+    def test_original_maps_start_before_any_climb_branch_settles(self):
+        version={'id':'v','source_id':'s'};db=Mock()
+        wanted={'key':'bounded-original-inventory','input':{'stage':'source_map_inventory',
+                'targetPdfPage':8,'executionScope':{'configured':'retained'}}}
+        with patch('rockingest_engine.publication_readiness.settled_subjects',return_value=frozenset()), \
+             patch('rockingest_engine.source_map_figures.due',return_value=[wanted]), \
+             patch.object(linked_maps,'due',return_value=None), \
+             patch.object(place_positions,'dispatch_ready_calibrations'), \
+             patch.object(place_positions,'add_unit',return_value='map-work') as add, \
+             patch.object(place_positions,'enqueue') as enqueue, \
+             patch.object(place_positions,'derive') as derive:
+            place_positions._schedule_settled_version(db,version,False)
+        add.assert_called_once_with(db,'v','map_calibration',wanted['key'],wanted['input'])
+        enqueue.assert_called_once_with(db,'unit','map-calibration:map-work:0',['map-work',0],queue='inference')
+        derive.assert_not_called()
+
+    def test_paused_source_does_not_admit_original_map_work(self):
+        with patch('rockingest_engine.publication_readiness.settled_subjects',return_value=frozenset()), \
+             patch('rockingest_engine.source_map_figures.due') as due, \
+             patch.object(place_positions,'dispatch_ready_calibrations'), \
+             patch.object(place_positions,'add_unit') as add:
+            place_positions._schedule_settled_version(Mock(),{'id':'v'},True)
+        due.assert_not_called();add.assert_not_called()
