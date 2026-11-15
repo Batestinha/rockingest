@@ -120,9 +120,7 @@ class ProgressBudgetTests(TestCase):
             row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
             self.assertEqual(budget.used(db, row), 1)
 
-    def test_source_lock_contention_defers_without_spending_or_failing_native_work(self):
-        from rockingest_engine.inference_admission import Deferred
-        from rockingest_engine.recovery import execution_wait
+    def test_other_source_work_cannot_block_a_roots_available_native_budget(self):
         identifier, work, packet, _ = self.fresh()
         self.decision(identifier, packet)
         with connect() as owner:
@@ -130,13 +128,39 @@ class ProgressBudgetTests(TestCase):
             before = owner.execute('SELECT * FROM interpretation_budgets WHERE interpretation_id=%s', (identifier,)).fetchone()
             owner.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (row['version_id'],))
             with connect(statement_timeout_ms=150) as contender:
+                self.assertIsNone(budget.exhausted(contender, row, packet, unit={'kind': 'review_interpretation'}))
+            self.assertEqual(owner.execute('SELECT * FROM interpretation_budgets WHERE interpretation_id=%s', (identifier,)).fetchone(), before)
+            self.assertEqual(budget.used(owner, row), 0)
+
+    def test_other_source_work_cannot_bypass_an_exhausted_native_budget(self):
+        identifier, work, packet, _ = self.fresh()
+        self.spend(work, 20)
+        expected = self.decision(identifier, packet, 'review_interpretation')
+        self.assertIsNotNone(expected)
+        with connect() as owner:
+            row = owner.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            owner.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (row['version_id'],))
+            with connect(statement_timeout_ms=150) as contender:
+                self.assertEqual(budget.exhausted(contender, row, packet, unit={'kind': 'review_interpretation'}), expected)
+            self.assertEqual(budget.used(owner, row), 20)
+
+    def test_interpretation_lock_contention_defers_without_spending_or_failing_native_work(self):
+        from rockingest_engine.inference_admission import Deferred
+        from rockingest_engine.recovery import execution_wait
+        identifier, work, packet, _ = self.fresh()
+        self.decision(identifier, packet)
+        with connect() as owner:
+            row = owner.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            before = owner.execute('SELECT * FROM interpretation_budgets WHERE interpretation_id=%s', (identifier,)).fetchone()
+            owner.execute('SELECT id FROM interpretation_units WHERE id=%s FOR UPDATE', (identifier,))
+            with connect(statement_timeout_ms=150) as contender:
                 try:
                     budget.exhausted(contender, row, packet, unit={'kind': 'review_interpretation'})
                 except Exception as error:
-                    self.assertIsInstance(error, Deferred, 'A source lock is a wait, not a database execution failure')
+                    self.assertIsInstance(error, Deferred, 'A root lock is a wait, not a database execution failure')
                     self.assertTrue(execution_wait(str(error)))
                 else:
-                    self.fail('A locked source cannot admit a native call')
+                    self.fail('A locked interpretation cannot admit a native call')
             after = owner.execute('SELECT * FROM interpretation_budgets WHERE interpretation_id=%s', (identifier,)).fetchone()
             self.assertEqual(after, before)
             self.assertEqual(budget.used(owner, row), 0)
