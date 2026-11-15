@@ -235,6 +235,17 @@ bound to the seal as usual. While a reading still waits for native review, a dup
 non-climb, a reading outside the sector or a mismatch is an explicit blocker; a natively settled
 reading keeps its settlement. The inventory merges, renames, re-grades or invents nothing.
 
+Every climb is owned by a cliff or boulder. A matched climb whose own reading and the verified
+outline place it only in its sector, and whose inventory names no rock for it, gets one more
+verified reading of that sector: the rock the guide places each such climb on. That rock is a
+known rock of the sector, offered with its kind, printed name and the guide's own words locating
+it. Or it is a new rock the guide names or locates that no reading holds yet, which needs its
+printed name or the guide's quoted whereabouts. Or it is none. An independent check verifies the
+placement, with bounded correction rounds. New rocks are published as system-derived facts of
+the sector (their parent and whereabouts, a name only when printed). Each placed climb is then
+owned by its rock, a new rock owing no per-page native review. The seal re-checks the placement
+it used, and a climb the guide places on no rock remains blocked.
+
 ## A climb
 
 At minimum, a climb is an **identified climbing problem with at least a vague,

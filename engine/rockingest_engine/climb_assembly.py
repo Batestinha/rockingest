@@ -140,11 +140,21 @@ def settlement_subjects(candidate):
 
 
 def inventory_current(db, version_id, candidate):
-    """Every sector inventory decision a candidate relied on still holds."""
-    from .climb_inventory import adopted, decision
+    """Every sector inventory decision and rock placement a candidate relied on still holds."""
+    from .climb_inventory import adopted, decision, current_placement
     for subject, proof in (candidate.get('climbInventory') or {}).items():
         row = adopted(db, version_id, proof['sector'])
+        if proof.get('rock'):
+            rocks = (row['structure'].get('rocks') or {}) if row else {}
+            if rocks.get('verificationId') != proof['verificationId'] or subject not in (rocks.get('rocks') or {}):
+                return False
+            continue
         if not row or decision(row['structure'], subject) != ('settled', proof['verificationId']):
+            return False
+    placed = candidate.get('rockPlacement')
+    if placed:
+        row = adopted(db, version_id, placed['sector'])
+        if not row or current_placement(row, placed['climb']) != (placed['rockId'], placed['verificationId']):
             return False
     return True
 

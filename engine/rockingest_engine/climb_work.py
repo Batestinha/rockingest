@@ -306,6 +306,14 @@ def inventory_decision(db, version, structure, climb, chain, candidate, *, settl
     return {'sector': sector, 'verificationId': decided[1]}
 
 
+def rock_placement(db, version, structure, climb, chain, candidate):
+    """The verified sector inventory's rock for a climb whose own reading places it on none."""
+    if not structure:
+        return None
+    from . import climb_inventory
+    return climb_inventory.placement(db, version, structure, climb, chain, candidate)
+
+
 def outline_structure(db, version):
     """The verified outline used by assembly, when the source opted in."""
     from . import guide_outline
@@ -511,11 +519,23 @@ def complete(work_id, generation):
             db.commit()
             chain = {}
             subjects,rows=context(db,version['id'],job['subject_id'],structure,chain)
+        # A climb read only in its sector is on the rock the verified sector inventory places it on.
+        placed = rock_placement(db, version, structure, str(job['subject_id']), chain,
+                                {'_workId': work_id, '_generation': generation})
+        if placed:
+            structure = placed['structure']
+            more, more_rows = context(db, version['id'], placed['rockId'], structure, chain)
+            known = {str(r['revision_id']) for r in rows}
+            rows = sorted([*rows, *(r for r in more_rows if str(r['revision_id']) not in known)],
+                          key=lambda r: (r['created_at'], str(r['revision_id'])))
+            subjects = sorted(set(subjects) | set(more))
         overrides = {}
         evidence_rows, evidence, access = outline_evidence(db, version['id'], structure, subjects)
         if structure:
             from .guide_outline import parent_overrides
             overrides = {k:v for k,v in parent_overrides(structure, chain).items() if k in subjects}
+        if placed:
+            overrides[str(job['subject_id'])] = placed['rockId']
         pending = {}; obligations = {}
         native_settled = sorted(settled_subjects(db, version['id'], subjects, pending_work=pending,obligations=obligations))
         settled, inventory = native_settled, {}
@@ -529,7 +549,10 @@ def complete(work_id, generation):
             return
         if decided:
             inventory = {str(job['subject_id']): decided}
-            settled = sorted(set(settled) | set(inventory))
+        if placed and placed['new']:
+            # The new rock is the inventory's own verified statement; no native review covers it.
+            inventory[placed['rockId']] = {'sector': placed['sector'], 'verificationId': placed['verificationId'], 'rock': True}
+        settled = sorted(set(settled) | set(inventory))
         from .climb_discovery import obligations as original_obligations
         original_obligations(db,job,pending,obligations)
         source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=inventory)
@@ -577,7 +600,9 @@ def complete(work_id, generation):
         mediaSha256=wire_digest([m for m in climb_media if m['subjectId'] in candidate['dependencies']]),
         requiredWork=pending_climb_work([d for d in candidate['dependencies'] if d not in inventory], pending, {}),
         **({'outlineEvidence':evidence,'outlineAccess':access} if evidence or access else {}),
-        **({'climbInventory':inventory,'inventorySubjects':sorted(inventory)} if inventory else {}))
+        **({'climbInventory':inventory,'inventorySubjects':sorted(inventory)} if inventory else {}),
+        **({'rockPlacement':{'climb':str(job['subject_id']),'rockId':placed['rockId'],'sector':placed['sector'],
+                             'verificationId':placed['verificationId']}} if placed else {}))
     with connect() as db:
         # DBOS serializes the durable invocation. Native planning above and
         # recovery below take the native version lock before any requirement

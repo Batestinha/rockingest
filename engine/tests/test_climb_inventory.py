@@ -240,10 +240,109 @@ class ClimbInventoryCorrectionTests(ClimbInventoryTests):
                              'corrections apply once')
 
 
+def _rock(id, name=None, where='the block left of the path'):
+    return {'id': id, 'kind': 'BOULDER', 'name': name, 'evidence': [{'pageNumber': 1, 'quote': 'Synthetic named climb'}],
+            'whereabouts': {'pageNumber': 1, 'quote': where} if where else None}
+
+
+class ClimbInventoryRockRulesTests(unittest.TestCase):
+    def test_new_rocks_are_located_used_and_never_a_supplied_rock_again(self):
+        data = {'pages': [{'pageNumber': 1}], 'rocks': [{'id': 'known', 'name': 'Bloco Grande'}],
+                'climbs': [{'id': 'c1'}, {'id': 'c2'}, {'id': 'c3'}]}
+        good = {'rocks': [_rock('r1')], 'assignments': [{'climbId': 'c1', 'rockId': 'r1', 'reason': 'x'},
+                {'climbId': 'c2', 'rockId': 'known', 'reason': 'x'}, {'climbId': 'c3', 'rockId': None, 'reason': 'x'}], 'summary': ''}
+        self.assertEqual(inventory.rock_errors(data, good), [])
+        bad = {'rocks': [_rock('r1', where=None), _rock('r2', 'bloco  grande'), _rock('r3')],
+               'assignments': [{'climbId': 'c1', 'rockId': 'r1', 'reason': 'x'}, {'climbId': 'c2', 'rockId': 'r2', 'reason': 'x'},
+                               {'climbId': 'c2', 'rockId': 'r9', 'reason': 'x'}], 'summary': ''}
+        errors = ' '.join(inventory.rock_errors(data, bad))
+        for expected in ("an unnamed rock needs the guide's whereabouts", 'is a supplied rock', 'no climb is on it',
+                         'every supplied climb must be assigned exactly once', 'rockId must be a supplied rock, a new rock or null'):
+            self.assertIn(expected, errors)
+
+    def test_a_placement_comes_from_the_inventory_or_its_verified_rock_reading(self):
+        row = {'structure': {'verificationId': 'v1', 'readings': {'a': {'disposition': 'SAME_CLIMB', 'climbId': 'c1'},
+               'b': {'disposition': 'SAME_CLIMB', 'climbId': 'c2'}, 'd': {'disposition': 'DUPLICATE', 'climbId': 'c1'}},
+               'climbs': {'c1': {'rockId': 'known'}, 'c2': {'rockId': None}}}}
+        self.assertEqual(inventory.current_placement(row, 'a'), ('known', 'v1'))
+        self.assertEqual(inventory.current_placement(row, 'b'), (None, None), 'its rock reading is still pending')
+        self.assertEqual(inventory.current_placement(row, 'd'), (None, None))
+        row['structure']['rocks'] = {'verificationId': 'v2', 'rocks': {'new': {}}, 'assignments': {'c2': 'new'}}
+        self.assertEqual(inventory.current_placement(row, 'b'), ('new', 'v2'))
+
+
+class ClimbInventoryRockTests(ClimbInventoryTests):
+    def test_a_climb_read_only_in_its_sector_is_owned_by_the_rock_the_inventory_verifies(self):
+        # Cabo da Roca 2026-11-15: 133 climb readings stated only their sector and never had a rock.
+        f = self.fixture()
+        _, _, owner, _ = self.candidate(f)
+        sector = self.legacy(f, 'sector', 'Praia do Exemplo')
+        self.relation(f, sector)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s,auto_publish=false WHERE id=%s',
+                       (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            job = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['id']
+        self.complete(job, owner)
+        # The outline states no rock in the sector: the climb's earlier rock reading is not one.
+        self.adopt_single_sector(f, [
+            {'subjectId': sector['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'sector'},
+            {'subjectId': f['rock'], 'disposition': 'NOT_A_PLACE', 'nodeId': None, 'reason': 'not a rock of the guide'}])
+        with connect() as db:
+            inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)
+        self.complete(job, owner)
+        with connect() as db:
+            read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone()
+            sector_subject = read['input']['sectorSubjectId']
+            proposal = {'climbs': [_climb('c1', None)], 'readings': [_reading(f['subject'], 'SAME_CLIMB', 'c1', 'MATCH')],
+                        'summary': 'One problem, no rock supplied'}
+            inventory.commit(db, read, {**proposal, 'provider': {}})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.VERIFY)).fetchone()
+            inventory.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+        state = self.complete(job, owner)
+        self.assertIn('physical_rock_unresolved', state['blocker'])
+        with connect() as db:
+            rocks = db.execute("SELECT * FROM units WHERE version_id=%s AND kind=%s AND input->>'stage'='rocks'",
+                               (f['version'], inventory.READ)).fetchone()
+            self.assertIsNotNone(rocks, 'the inventory plans the rock reading of its matched climb')
+            self.assertEqual([c['id'] for c in rocks['input']['rocksInput']['climbs']], ['c1'])
+            self.assertEqual(rocks['input']['rocksInput']['rocks'], [], 'a reading the outline rejected is not offered as a rock')
+            self.assertTrue(db.execute(f"SELECT {work.preparation_sql('u')} ok FROM units u WHERE u.id=%s", (rocks['id'],)).fetchone()['ok'])
+            answer = {'rocks': [_rock('r1')], 'assignments': [{'climbId': 'c1', 'rockId': 'r1', 'reason': 'Printed under the block'}],
+                      'summary': 'One unnamed block'}
+            inventory.commit(db, rocks, {**answer, 'provider': {}})
+            check = db.execute("SELECT * FROM units WHERE version_id=%s AND kind=%s AND input->>'stage'='rocks'",
+                               (f['version'], inventory.VERIFY)).fetchone()
+            inventory.commit(db, check, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+            row = inventory.adopted(db, f['version'], sector_subject)
+            rock = next(iter(row['structure']['rocks']['rocks']))
+            self.assertEqual(row['structure']['rocks']['assignments'], {'c1': rock})
+            self.assertEqual(inventory.current_placement(row, f['subject']), (rock, str(check['id'])))
+            facts = {r['field']: r['value'] for r in db.execute('''SELECT f.field,f.value FROM facts f
+                JOIN source_entity_bindings b ON b.entity_key=f.subject_key JOIN decisions d ON d.fact_id=f.id AND d.decision='approved'
+                WHERE b.source_subject_id=%s''', (rock,)).fetchall()}
+            self.assertEqual(facts['subject_relation']['targetSourceSubjectId'], sector_subject)
+            self.assertEqual(facts['location_description'], 'the block left of the path')
+            self.assertNotIn('name', facts, 'an unnamed rock gets no invented name')
+        state = self.complete(job, owner)
+        self.assertNotIn('physical_rock_unresolved', state['blocker'] or [])
+        with connect() as db:
+            candidate = db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s', (state['assembly_id'],)).fetchone()['candidate']
+            kinds = {r['fields']['kind'] for r in candidate['records']}
+            self.assertIn('BOULDER', kinds)
+            self.assertIn(rock, candidate['dependencies'])
+            self.assertEqual(candidate['rockPlacement']['rockId'], rock)
+            self.assertIn(rock, candidate['inventorySubjects'], 'the new rock owes no native review')
+            self.assertTrue(assembly.inventory_current(db, f['version'], candidate))
+            self.assertFalse(assembly.inventory_current(db, f['version'], {**candidate, 'rockPlacement':
+                             {**candidate['rockPlacement'], 'verificationId': uid()}}), 'a changed placement is not sealed')
+
+
 def load_tests(loader, tests, pattern):
     """Only this module's own tests; the inherited outline and delivery suites run in their modules."""
     suite = unittest.TestSuite()
-    for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests, ClimbInventoryCorrectionTests, RequirementWorkIdTests):
+    for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests, ClimbInventoryCorrectionTests, RequirementWorkIdTests,
+                 ClimbInventoryRockRulesTests, ClimbInventoryRockTests):
         for name in sorted(vars(case)):
             if name.startswith('test_'):
                 suite.addTest(case(name))
