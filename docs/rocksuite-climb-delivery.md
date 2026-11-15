@@ -345,8 +345,15 @@ another independent verification. Oversized masks and an exhausted repair budget
 remain unresolved and block delivery. They never justify automatic acceptance or
 preservation. A corrected tracing algorithm may retry an older technical line
 failure within the same corrective-pass budget, preserving the source lines
-and requiring a new independent check. A failure with the current tracer, or
-a wrong source crop, returns to source interpretation. The search radius for
+and requiring a new independent check. When the current computational tracer
+changes reviewed source lines and independent verification rejects their
+registration, Rockingest may pair the exact retained cleaned photograph with
+those exact source lines once per photo/line revision. This technical recovery
+retains the failed trace and verdict, binds their immutable receipts, and needs
+a new independent full-photo check. It repaints no pixels and does not renew the
+corrective-pass budget. Subsequent ink cleanup preserves these source lines.
+If the restored source lines also fail, or the source crop is wrong, correction
+returns to source interpretation. The search radius for
 finding ink must not loosen the fidelity of the resulting editable line.
 Native ink masks include a bounded four-to-eight-pixel source-image margin for
 antialiased label edges; the existing per-polygon and total-mask limits remain.
