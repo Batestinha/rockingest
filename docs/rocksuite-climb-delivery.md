@@ -284,8 +284,14 @@ this processing stack: its outputs belong inside the climb delivery.
 
 An independent rejection for leftover ink must return to image cleanup, with
 localized evidence, rather than repeatedly rereading otherwise correct source
-facts. The verifier identifies small polygons around remaining ink, including
-white endpoint centres, numbers and grade labels. At most two corrective passes
+facts. Verification first returns the completed photo/line/cleanup verdict.
+When correctly registered lines and an actual rock photo still have removable
+ink, a separate native localization identifies small polygons around it,
+including white endpoint centres, numbers and grade labels. Localization cannot
+accept a photo. A timed-out legacy verifier's partial reply is retained as
+unverified context for the smaller review, never replayed indefinitely as if it
+could become a completed answer. This changes neither provider assignments nor
+the call limit. At most two corrective passes
 reuse the immutable original with accumulated bounded masks; each output needs
 another independent verification. Oversized masks and an exhausted repair budget
 remain unresolved and block delivery. They never justify automatic acceptance or

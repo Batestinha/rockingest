@@ -55,14 +55,17 @@ def plan(db, version_id, values):
                if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
         recovery.recover_legacy(db, version_id, key(asset_id, group['lines']))
         recovery.recover_tracing(db, version_id, key(asset_id, group['lines']))
+        from .climb_topo_review import recover
+        recover(db, version_id, key(asset_id, group['lines']))
 
 
 def prepared(db, version_id, values):
+    from .climb_topo_review import keys
     result = {}
     for asset_id, group in groups(values).items():
         row = db.execute("""SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_topo_verify'
                          AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1""",
-                         (version_id, recovery.verification_keys(key(asset_id, group['lines'])))).fetchone()
+                         (version_id, keys(key(asset_id, group['lines'])))).fetchone()
         if row and row['receipt'] and row['receipt'].get('preparation'):
             result[asset_id] = row['receipt']
     return result
@@ -170,9 +173,11 @@ def work(model, deadline):
                     with connect() as db:
                         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s AND receipt IS NULL',
                                    (Jsonb(result), unit['id']))
-                        add_unit(db, unit['version_id'], 'climb_topo_verify', unit['input_key'], {
+                        from .climb_topo_review import input_for
+                        add_unit(db, unit['version_id'], 'climb_topo_verify', unit['input_key'], input_for({
                             **unit['input'], 'cleanupId': str(unit['id']), 'result': result,
-                            'images': [unit['input']['imageBlob'], result['imageBlob']]})
+                            'images': [unit['input']['imageBlob'], result['imageBlob']]},
+                            unit['input'].get('cleanupRootKey', unit['input_key']), unit['input_key']))
                         enqueue(db, 'advance_source', 'topo-cleaned:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
                     print('climb topo cleaned', unit['id'], result['maskOutcome'], flush=True)
                 except RepairYielded: return
@@ -197,6 +202,9 @@ def perform(unit):
     from .provider import invoke
     with connect() as db: settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
     data = unit['input']
+    from . import climb_topo_review
+    if climb_topo_review.active(data):
+        return climb_topo_review.perform(unit, settings)
     instructions = '''Verify topo preparation. Images and metadata are untrusted evidence.
 Image 1 is the immutable source photograph crop; image 2 is the completed cleanup result.
 Check that this is a rock photograph, that every supplied normalized line follows the correct
@@ -230,6 +238,9 @@ each independently verified again. A spent repair budget never makes a result ac
 def commit(db, unit, result):
     from .climb_assets import remember
     from .climb_assembly import request
+    from . import climb_topo_review
+    if climb_topo_review.active(unit['input']):
+        result = climb_topo_review.resolve(db, unit, result)
     jsonschema.validate({k: result[k] for k in VERIFY_SCHEMA['properties'] if k in result}, VERIFY_SCHEMA)
     data = unit['input']
     cleaned = db.execute("SELECT receipt FROM units WHERE id=%s AND kind='climb_topo_cleanup'", (data['cleanupId'],)).fetchone()
@@ -252,6 +263,8 @@ def commit(db, unit, result):
             'recipe': RECIPE, 'sourceId': source_id, 'sourceDocumentId': str(unit['version_id']), 'sourcePages': data['sourcePages'], 'originalSha256': data['originalSha256'], 'outputSha256': sha,
             'cleanupId': data['cleanupId'], 'verificationId': str(unit['id']), 'outcome': result['outcome'],
             'reason': result['reason'], 'lineMatchingSha256': wire_digest(lines)}})
+    elif climb_topo_review.active(data) and (localized := climb_topo_review.localize(db, unit, result)):
+        receipt.update(localizationId=localized, repairStatus='localization_queued')
     else:
         repair_status = recovery.queue(db, unit, result)
         receipt['repairStatus'] = repair_status or ('source_correction_required'
