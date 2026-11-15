@@ -875,6 +875,9 @@ def attempt_unit(unit_id, attempt):
                     commit_result(db, unit, source, version, result)
         if os.environ.get('ENGINE_FAILPOINT') == 'after_receipt':
             os._exit(92)
+        if unit['kind'].startswith('climb_'):
+            from .climb_execution import hand_off
+            hand_off(unit['version_id'])
         return {'committed': True}
     except Exception as error:
         # Record only an allowlisted code, never provider credentials or page text.

@@ -78,8 +78,14 @@ def options(configuration, request, limited):
     choices = ordered_choices(policy, request['work_id'])
     if not choices:
         return []
-    start = 0 if request['quality_first'] or primary_count(policy) > 1 else (
-        request['attempt'] + request['route_offset']) % len(choices)
+    if request['quality_first']:
+        start = 0
+    elif primary_count(policy) > 1:
+        # Equal primaries are shared out by work item, not rotated by attempt;
+        # a route offset still moves past the routes that left it unanswered.
+        start = request['route_offset'] % len(choices)
+    else:
+        start = (request['attempt'] + request['route_offset']) % len(choices)
     choices = subscriptions_first(choices[start:] + choices[:start])
     probe = request.get('health_probe')
     rested = {r['key'] for r in limited if r['key'].startswith('route:') and r.get('seconds', 0) > 0}
