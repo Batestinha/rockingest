@@ -50,12 +50,20 @@ def omissions(db, version, candidate, assembly_id=None, *, plan=True):
     questions = original.questions(db, version, candidate)
     if not questions:
         return [] if not candidate['missing'] else None
+    from .climb_work import outline_structure
+    structure = outline_structure(db, version)
+    if structure:
+        # A verified outline sector shares one location question among its climbs.
+        questions = [original.shared_location(db, version, structure, candidate) or q
+                     if q['elements'] == ['location'] else q for q in questions]
     complete = []
     waiting = False
     for question in questions:
         element = question['elements'][0]
         fields = candidate['records'][0]['fields']
-        identity = {'id': candidate['id'], 'kind': fields['kind'],
+        shared = question.get('shared')
+        identity = {'id': shared['id'], 'kind': 'SECTOR', 'name': shared['name'],
+                    'scope': 'every climb and rock of this sector'} if shared else {'id': candidate['id'], 'kind': fields['kind'],
                     'name':fields.get('name',''), 'printedLabel': fields.get('printedLabel'),
                     'whereabouts':((fields.get('climb') or fields.get('rock') or {}).get('locationHint') or {}).get('description'),
                     'context':[{'id':r['id'],'kind':r['fields']['kind'],'name':r['fields'].get('name',''),
@@ -68,12 +76,13 @@ def omissions(db, version, candidate, assembly_id=None, *, plan=True):
         verified = []
         for index, pages in enumerate(original.batches(question['pages'])):
             evidence, images = original.evidence(pages)
-            key = stable_id(original.POLICY, version['id'], candidate['id'], element, dependency, index)
+            key = stable_id(original.POLICY, version['id'], shared['id'] if shared else candidate['id'], element, dependency, index)
             data = {'questionPolicy': original.POLICY, 'questionId': key,
                 'dependencySha256': dependency, 'subjectIds': question['subjectIds'],
                 'climb': identity, 'elements': [element], 'evidence': evidence, 'images': images,
                 'scopeManifest': basis['originals'], 'sourceCaptureClosed': True,
-                'assessmentScope': 'Assess this question against this complete original evidence slice. '
+                'assessmentScope': original.SHARED_LOCATION_SCOPE if shared else
+                    'Assess this question against this complete original evidence slice. '
                     'Other slices in scopeManifest are assessed separately. Identify any additional original '
                     'needed outside that manifest. Uninspected or unreadable evidence is UNRESOLVED, not ABSENT.'}
             inputs = {'question': basis, 'slice': wire_digest(evidence)}

@@ -39,12 +39,19 @@ def prepare(db, version, candidate, rows):
             from .guide_outline import container_maps
             # With an adopted outline every delivered container is an outline place.
             stated = container_maps(outline, record, version) or 'container_outside_outline:' + record['id']
-        if isinstance(stated, str):
+        unresolved = isinstance(stated, str) and stated.startswith('container_outline_maps_unresolved:')
+        if isinstance(stated, str) and not unresolved:
             # The verified outline owns this container's map statement; pending
-            # map staging or an unresolved statement is never an absence.
+            # map staging is never an absence.
             candidate['errors'].append(stated)
             continue
-        if stated:
+        if unresolved:
+            # The outline could not settle this container's maps. Ask the targeted
+            # question over every original of the places it holds, images included.
+            from .climb_omission_evidence import sector_members
+            node = next(s['subjectId'] for s in fields['sources'] if s['subjectId'] in outline['nodes'])
+            subjects = sorted(sector_members(db, version, outline, node))
+        if isinstance(stated, dict):
             context['guideMaps'] = stated
         elif maps:
             context['guideMaps'] = {'status': 'PRESENT', 'mapIds': maps}
