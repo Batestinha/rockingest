@@ -328,7 +328,13 @@ An accepted child held by an unverified ancestor exposes that ancestor's missing
 checks in its required work. A registered parent's cited defining original is
 also required work before that original emits its first fact. Context-only
 mentions and retired readings cannot claim that priority. A dangling published
-parent reference returns to native review of the child relationship. Shared
+parent reference returns to native review of the child relationship.
+Conflicting direct parent statements also return to targeted native review,
+even when each proposed parent has defining facts. The review receives the
+competing source relationships; neither assembly nor name matching selects a
+winner. Region definitions receive the same source comparison as areas and
+sectors. Unchanged conflicts reuse their recovery request, while changed
+competing evidence requires a new comparison. Shared
 original definition anchors retrieve possible parent identities, including when
 the reference has no existing key. These are fallible comparison hints, never
 proof of identity or permission to manufacture a parent. The native reviewer

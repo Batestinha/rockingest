@@ -211,6 +211,61 @@ class ClimbRecoveryTests(unittest.TestCase):
         self.assertEqual(resumed['input']['instructions'],before['input']['instructions'])
         self.assertNotIn('climbContext',resumed['input'])
 
+    def test_conflicting_available_parents_request_only_child_relationship_reviews(self):
+        import json
+        from rockingest_engine.db import add_unit
+        row,packet,graph,candidate=self.source()
+        other=uid();packet=copy.deepcopy(packet);graph=copy.deepcopy(graph)
+        with connect() as db:
+            key=db.execute('SELECT entity_key FROM source_entity_bindings WHERE source_subject_id=%s',
+                (candidate['subjectId'],)).fetchone()['entity_key']
+            graph['entities'][1]['existingKey']=key
+            graph['entities'][0].update(name='Boulder D',label='D')
+            page=uid();packet['anchors'][0].update(id='t2',pageId=page)
+            packet['anchors'][0]['text']=packet['anchors'][0]['text'].replace('Boulder C','Boulder D')
+            packet['anchors'][0]['sourceSha256']=blobs.put(packet['anchors'][0]['text'].encode())
+            graph=json.loads(json.dumps(graph).replace('"t1"','"t2"'))
+            capture=add_unit(db,row['version_id'],'page','competing-parent-original',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            anchor=packet['anchors'][0]
+            db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,2,%s,%s,%s,%s)',
+                (page,row['version_id'],capture,'Second physical parent reading',anchor['text'],anchor['sourceSha256'],anchor['sourceSha256']))
+            packet['targets']=['t2']
+            packet['identities']=engine.identities(db,row['version_id'],packet)
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,%s,%s,%s,2)''',
+                (other,row['version_id'],'competing-parent-'+other,blobs.put(canonical(packet)),Jsonb([page])))
+            second=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(other,)).fetchone()
+            work=engine.work(db,second,'understand',packet)
+        self.assertEqual(self.execute(work,graph)['validation'],[])
+        for _ in range(4):
+            review=self.next_work(other)
+            if not review:break
+            self.assertEqual(review['kind'],'review_interpretation')
+            self.execute(str(review['id']),self.accepted(review))
+        with connect() as db:
+            raw=db.execute('''SELECT r.id revision_id,r.payload FROM source_fact_revisions r
+                JOIN facts f ON f.delivery_revision_id=r.id WHERE f.version_id=%s AND f.ready
+                AND NOT f.superseded AND NOT f.removed''',(row['version_id'],)).fetchall()
+            parents={r['payload']['value']['targetSourceSubjectId'] for r in raw
+                if r['payload']['sourceSubjectId']==candidate['subjectId'] and r['payload']['field']=='subject_relation'
+                and r['payload']['value'].get('relation')=='parent'}
+            self.assertEqual(len(parents),2)
+            self.assertTrue(parents<={r['payload']['sourceSubjectId'] for r in raw})
+            candidate['errors']=['source_parent_conflict:'+candidate['subjectId']]
+            before=db.execute('SELECT * FROM interpretation_checks ORDER BY interpretation_id,target,dependency_sha256').fetchall()
+            with patch.object(climb_recovery,'recheck') as request:
+                climb_recovery.recheck_ancestry(db,row['version_id'],candidate,raw)
+                self.assertEqual({str(c.args[1]) for c in request.call_args_list},{str(row['id']),other})
+                for call in request.call_args_list:
+                    self.assertEqual(call.args[2],['entity:3'])
+                    for parent in parents:self.assertIn(parent,call.args[3])
+                    self.assertEqual(call.kwargs['climb_id'],candidate['id'])
+                ids={str(c.args[1]):c.args[-1] for c in request.call_args_list}
+                request.reset_mock();candidate['dependencySha256']=digest('Unrelated media progress')
+                climb_recovery.recheck_ancestry(db,row['version_id'],candidate,list(reversed(raw)))
+                self.assertEqual({str(c.args[1]):c.args[-1] for c in request.call_args_list},ids)
+            self.assertEqual(before,db.execute('SELECT * FROM interpretation_checks ORDER BY interpretation_id,target,dependency_sha256').fetchall())
     def test_required_recovery_preserves_inflight_or_explicitly_scoped_work(self):
         for mode in ('inflight','scope','feedback','attempted'):
             with self.subTest(mode=mode):

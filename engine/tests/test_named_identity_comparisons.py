@@ -127,6 +127,54 @@ class NamedPlaceComparisonTests(unittest.TestCase):
             self.assertEqual(revisions,db.execute('SELECT * FROM interpretation_revisions ORDER BY id').fetchall())
             self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks ORDER BY interpretation_id,target,dependency_sha256').fetchall())
 
+    def test_region_definitions_receive_native_comparison_without_an_automatic_merge(self):
+        first,unused,packet,graph=self.fixture(definition_policy=True)
+        text='Synthetic Coast. Coastal climbing region.'
+        sha=blobs.put(text.encode());packet['anchors'][0].update(text=text,sourceSha256=sha)
+        graph['entities']=[{**graph['entities'][0],'kind':'region','name':'Synthetic Coast','label':'',
+            'definitionEvidence':['t1']}]
+        graph['claims']=[{**graph['claims'][0],'subjectId':'c','field':'description','value':'Coastal climbing region'}]
+        graph['coverage'][0]['claimIds']=[graph['claims'][0]['id']]
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(first,)).fetchone()
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(unused,))
+            db.execute('UPDATE pages SET text=%s,blob=%s,sha256=%s WHERE id=%s',(text,sha,sha,packet['anchors'][0]['pageId']))
+            db.execute('UPDATE versions SET sha256=%s,original_blob=%s WHERE id=%s',(sha,sha,row['version_id']))
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',(blobs.put(canonical(packet)),first))
+            work=engine.work(db,row,'understand',packet,cycle='region-source-fixture')
+        self.assertEqual(self.execute(work,graph)['validation'],[]);self.finish_reviews(first)
+        second=uid()
+        with connect() as db:
+            for anchor in packet['anchors']:
+                db.execute('INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data) VALUES(%s,%s,%s,%s,%s,%s)',
+                    (anchor['id'],first,anchor['pageId'],digest(anchor),anchor['kind'],Jsonb(anchor)))
+            other=copy.deepcopy(packet);other['sourceKey']='second-region-definition';page=uid()
+            second_text='B. '+text;second_sha=blobs.put(second_text.encode())
+            other['anchors'][0].update(id='t2',pageId=page,text=second_text,sourceSha256=second_sha);other['targets']=['t2']
+            capture=add_unit(db,row['version_id'],'page',other['sourceKey'],{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(capture,))
+            db.execute('INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256) VALUES(%s,%s,%s,2,%s,%s,%s,%s)',
+                (page,row['version_id'],capture,'Second regional definition',second_text,second_sha,second_sha))
+            db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,%s,%s,%s,2)''',
+                (second,row['version_id'],other['sourceKey'],blobs.put(canonical(other)),Jsonb([page])))
+            current=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
+            work=engine.work(db,current,'understand',other)
+        other_graph=json.loads(json.dumps(graph).replace('"t1"','"t2"'))
+        other_graph['entities'][0]['label']='B'
+        self.assertEqual(self.execute(work,other_graph)['validation'],[]);self.finish_reviews(second)
+        with connect() as db:
+            before=db.execute('SELECT key FROM entities WHERE version_id=%s ORDER BY key',(row['version_id'],)).fetchall()
+            found=named_places.candidates(db,row['version_id'])
+            self.assertEqual(set(found),{second})
+            self.assertEqual(found[second]['entity:c'][0]['kind'],'region')
+            self.assertEqual(comparisons.refresh(db,row['version_id']),1)
+            self.assertEqual(before,db.execute('SELECT key FROM entities WHERE version_id=%s ORDER BY key',(row['version_id'],)).fetchall())
+            queued=db.execute("SELECT input FROM units WHERE input->>'rootId'=%s AND receipt IS NULL",(second,)).fetchone()
+            supplied=json.loads(blobs.read(queued['input']['evidenceBlob']))
+            self.assertEqual(supplied['identityComparisons']['questions'][0]['target'],'entity:c')
+            self.assertTrue(any(text in a.get('text','') for a in supplied['anchors']))
+
     def test_source_proven_distinction_is_not_repeated_on_the_next_preparation(self):
         _,second,version,_,_=self.pair()
         with connect() as db:self.assertEqual(comparisons.refresh(db,version),1)
