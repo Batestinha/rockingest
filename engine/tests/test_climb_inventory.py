@@ -75,6 +75,24 @@ class ClimbInventoryRulesTests(unittest.TestCase):
         self.assertIsNone(inventory.unresolve(merged, [{**leave, 'resolution': 'CORRECT'}]))
 
 
+class ClimbInventoryRepeatTests(unittest.TestCase):
+    def test_a_finding_the_reader_cannot_fix_leaves_only_its_climb_unresolved(self):
+        proposal = {'climbs': [_climb('c1', 'r1'), _climb('c2', 'r1')], 'readings': [_reading('a', 'SAME_CLIMB', 'c1', 'MATCH'),
+                    _reading('b', 'DUPLICATE', 'c1'), _reading('c', 'SAME_CLIMB', 'c2', 'MATCH')], 'summary': ''}
+        stubborn = {'target': 'climb:c1', 'problem': 'The grade is still truncated', 'resolution': 'CORRECT'}
+        answered = {'answeredFindings': [stubborn], 'patch': {}}
+        settled = inventory.settle_repeats(proposal, [stubborn], answered, 3)
+        self.assertEqual([c['id'] for c in settled['climbs']], ['c2'])
+        self.assertEqual([r['disposition'] for r in settled['readings']], ['UNRESOLVED', 'UNRESOLVED', 'SAME_CLIMB'])
+        self.assertEqual(inventory.structural_errors({'pages': [{'pageNumber': 1}], 'rocks': [{'id': 'r1'}],
+            'readings': [{'subjectId': s} for s in 'abc']}, settled), [])
+        self.assertIsNone(inventory.settle_repeats(proposal, [stubborn], answered, 2), 'earlier rounds still correct')
+        fresh = {**stubborn, 'target': 'climb:c2'}
+        self.assertIsNone(inventory.settle_repeats(proposal, [stubborn, fresh], answered, 4), 'a new finding is corrected')
+        self.assertIsNone(inventory.settle_repeats(proposal, [{**stubborn, 'target': 'inventory'}],
+                                                   {'answeredFindings': [{'target': 'inventory'}]}, 4))
+
+
 class ClimbInventoryTests(outline_tests.GuideOutlineTests):
     def pending_fact(self, f, field, value):
         """A required fact still under review keeps its reading unsettled."""
@@ -162,7 +180,7 @@ class ClimbInventoryTests(outline_tests.GuideOutlineTests):
 def load_tests(loader, tests, pattern):
     """Only this module's own tests; the inherited outline and delivery suites run in their modules."""
     suite = unittest.TestSuite()
-    for case in (ClimbInventoryRulesTests, ClimbInventoryTests):
+    for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests):
         for name in sorted(vars(case)):
             if name.startswith('test_'):
                 suite.addTest(case(name))

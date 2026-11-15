@@ -6,7 +6,7 @@ local validation rule.
 """
 import unittest
 
-from rockingest_engine import climb_assessment, climb_preparation, guide_outline
+from rockingest_engine import climb_assessment, climb_inventory, climb_preparation, guide_outline
 
 
 def nodes(value):
@@ -38,5 +38,6 @@ class ProviderSchemaTests(unittest.TestCase):
             self.assertTrue(any(n.get('uniqueItems') for n in nodes(climb_preparation.schema(['e1'], continuation, local=True))))
 
     def test_guide_outline_schemas_are_strict(self):
-        for schema in (guide_outline.proposal_schema(), guide_outline.patch_schema(), guide_outline.verdict_schema()):
+        for schema in (guide_outline.proposal_schema(), guide_outline.patch_schema(), guide_outline.verdict_schema(),
+                       climb_inventory.proposal_schema(), climb_inventory.patch_schema(), climb_inventory.verdict_schema()):
             self.assertStrict(schema)
