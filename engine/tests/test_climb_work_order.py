@@ -21,6 +21,50 @@ def work(id, climb, blockers=1, ordinal=1, **place):
 
 
 class ClimbWorkOrderTests(unittest.TestCase):
+    def test_rejected_review_does_not_block_its_necessary_repair(self):
+        repair = work('parent', 'ready', 1); repair['kind'] = 'repair_interpretation'
+        other = work('other', 'different', 3)
+        history = {('source', 'parent'): {'kind': 'review_interpretation', 'outcome': 'completed',
+                                         'advanced': False, 'seconds': 28, 'started': 10}}
+        self.assertIs(order.choose([repair, other], history), repair)
+
+    def test_preprovider_technical_failure_does_not_blacklist_shared_parent(self):
+        repair = work('parent', 'ready', 1); repair['kind'] = 'repair_interpretation'
+        other = work('other', 'different', 3)
+        history = {('source', 'parent'): {'kind': 'repair_interpretation', 'outcome': 'failed',
+                                         'advanced': None, 'seconds': None, 'started': 10}}
+        self.assertIs(order.choose([repair, other], history), repair,
+                      'A database lock failure before any native call is not semantic non-progress')
+
+    def test_unproductive_native_retry_yields_one_turn_not_forever(self):
+        retry = work('retry', 'ready', 1); other = work('other', 'different', 3)
+        history = {('source', 'retry'): {'kind': retry['kind'], 'outcome': 'completed',
+                   'advanced': False, 'seconds': 1, 'started': 10},
+                   ('source', 'other'): {'kind': other['kind'], 'outcome': 'completed',
+                   'advanced': True, 'seconds': 30, 'started': 9}}
+        self.assertIs(order.choose([retry, other], history), other)
+        history['source', 'other']['started'] = 11
+        self.assertIs(order.choose([retry, other], history), retry,
+                      'A shared parent cannot stay excluded forever after yielding actual work')
+
+    def test_established_context_finishes_before_apparently_cheap_undiscovered_dependencies(self):
+        established = work('known-checks', 'ready', 11, 100)
+        discovery = work('missing-rock', 'unknown', 3, 1, discoveryPending=True)
+        discovery['climb_anchor'] = {'climbId': 'unknown'}
+        self.assertIs(order.choose([discovery, established]), established,
+                      'Missing rock and whereabouts hide work; three errors do not mean three finishing checks')
+        self.assertIs(order.choose([discovery]), discovery,
+                      'Discovery keeps moving whenever established contexts cannot use the slot')
+
+    def test_shared_work_selects_a_known_climb_before_its_undiscovered_neighbour(self):
+        shared = work('shared', 'unknown', 3, discoveryPending=True)
+        shared['climb_work']['ready'] = {'climbId': 'ready', 'blockers': 11, 'requiredTargets': ['entity:rock']}
+        shared['climb_anchor'] = {'climbId': 'unknown'}
+        self.assertEqual(order.choose([shared])['climb_focus']['climbId'], 'ready')
+        shared['input']['climbContext'] = {'climbId': 'unknown'}
+        self.assertEqual(order.choose([shared])['climb_focus']['climbId'], 'unknown',
+                         'An existing immutable context still owns its actual work')
+
     def test_one_finishing_review_cannot_be_overtaken_by_new_climb_hints(self):
         closing = work('closing', 'one', 4, 100)
         closing['review_after_correction'] = True
@@ -197,6 +241,18 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
                 self.assertNotIn('climb_work', fresh)
         self.assertEqual(self.db.execute('SELECT count(*) n FROM facts').fetchone()['n'], 1)
         self.assertEqual(self.db.execute('SELECT count(*) n FROM audit').fetchone()['n'], 0)
+
+    def test_unknown_physical_context_is_discovery_not_a_small_completed_inventory(self):
+        self.assembly(); candidate = self.candidate(targets=['entity:rock'])
+        for error in ('physical_rock_unresolved', 'climb_location_not_established', 'source_parent_unresolved'):
+            self.db.execute("UPDATE climb_assemblies SET candidate=jsonb_set(candidate,'{errors}',%s)",
+                            (Jsonb([error]),))
+            order.annotate(self.db, [candidate])
+            self.assertTrue(candidate['climb_work']['one'].get('discoveryPending'), error)
+        self.db.execute("UPDATE climb_assemblies SET candidate=jsonb_set(candidate,'{errors}',%s)",
+                        (Jsonb(['unfinished_subject:'+self.subject]),))
+        order.annotate(self.db, [candidate])
+        self.assertFalse(candidate['climb_work']['one']['discoveryPending'])
 
     def test_selected_context_keeps_its_climb_across_correction_revisions(self):
         self.assembly(rockId='rock', sectorId='sector')
