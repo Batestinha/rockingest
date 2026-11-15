@@ -35,7 +35,7 @@ POLICY = 'guide-outline-v1'
 READ = 'climb_outline_read'
 VERIFY = 'climb_outline_verify'
 KINDS = (READ, VERIFY)
-MAX_ROUNDS = 10
+MAX_ROUNDS = 12
 MAP_IMAGES = 8
 REQUIREMENT = 'guide-outline'
 NOTE = 'Automatic: the independently verified guide outline'
@@ -115,7 +115,9 @@ Check every node and every legacy assignment:
 - whereabouts quotes and guideMaps statuses are supported (an ABSENT map needs a sufficient basis);
 - every legacy reading is assigned once and correctly.
 Return verified=true only when you find no problem. Otherwise list each problem as a finding with its exact target
-("node:<id>", "legacy:<subjectId>" or "outline") and the correction the originals support.
+("node:<id>", "legacy:<subjectId>" or "outline") and the correction the originals support. Set its resolution to
+UNRESOLVE_READING only when the correction is to assign that legacy reading UNRESOLVED (nodeId null) because the
+originals cannot identify it; otherwise CORRECT.
 Reader rules:
 '''
 
@@ -259,8 +261,9 @@ def merge(previous, patch):
 def verdict_schema():
     finding = {'type': 'object', 'properties': {'target': {'type': 'string', 'minLength': 1, 'maxLength': 200},
         'problem': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
-        'correction': {'type': 'string', 'minLength': 1, 'maxLength': 2000}},
-        'required': ['target', 'problem', 'correction'], 'additionalProperties': False}
+        'correction': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
+        'resolution': {'enum': ['UNRESOLVE_READING', 'CORRECT']}},
+        'required': ['target', 'problem', 'correction', 'resolution'], 'additionalProperties': False}
     return {'type': 'object', 'properties': {'verified': {'type': 'boolean'},
         'findings': {'type': 'array', 'items': finding, 'maxItems': 200},
         'summary': {'type': 'string', 'maxLength': 4000}},
@@ -329,6 +332,75 @@ def structural_errors(data, proposal):
     return errors
 
 
+CORRECTION_SCOPE = '''CORRECTION ROUND. An earlier independent review of this outline already checked every statement;
+the statements it did not report are settled. The reader answered that review's findings (correction.answeredFindings)
+with a patch (correction.patch: complete changed or added nodes, removed node ids and changed legacy assignments), already
+applied to the proposal. Verify ONLY: (1) that each answered finding is resolved by the corrected outline, and (2) that
+each statement the patch changed, added or removed is supported by the originals and follows the reader rules, including
+its consequences for the parents, children and legacy readings of changed or removed nodes (correction.scope lists these
+targets). Do not report any other statement.
+'''
+
+
+def scope(correction, proposal):
+    """Targets a correction round may review: answered findings, the patch and their neighbours."""
+    patch = correction['patch']
+    changed = {n['id'] for n in patch['changedNodes']} | set(patch['removedNodeIds'])
+    nodes, legacy = set(), set()
+    for finding in correction['answeredFindings']:
+        kind, _, target = finding['target'].partition(':')
+        (nodes if kind == 'node' else legacy if kind == 'legacy' else set()).add(target)
+    nodes |= changed
+    by_id = {n['id']: n for n in proposal['nodes']}
+    for node in patch['changedNodes']:
+        if node['parentId']:
+            nodes.add(node['parentId'])
+    nodes |= {n['id'] for n in proposal['nodes'] if n['parentId'] in changed}
+    legacy |= {a['subjectId'] for a in patch['changedLegacy']}
+    legacy |= {a['subjectId'] for a in proposal['legacy'] if a['nodeId'] in changed}
+    return {'nodes': sorted(n for n in nodes if n in by_id or n in changed), 'legacy': sorted(legacy)}
+
+
+def in_scope(finding, targets):
+    kind, _, target = finding['target'].partition(':')
+    if kind == 'node':
+        return target in targets['nodes']
+    if kind == 'legacy':
+        return target in targets['legacy']
+    return True
+
+
+def correction(db, data):
+    """The answered findings and patch of the reading a correction-round verification checks."""
+    if not data['round']:
+        return None
+    read = db.execute('SELECT input,receipt FROM units WHERE id=%s', (data['readUnitId'],)).fetchone()
+    if not read or not read['input'].get('findings') or 'changedNodes' not in (read['receipt'] or {}):
+        return None
+    patch = {k: read['receipt'][k] for k in ('changedNodes', 'removedNodeIds', 'changedLegacy')}
+    result = {'answeredFindings': read['input']['findings'], 'patch': patch}
+    return {**result, 'scope': scope(result, data['proposal'])}
+
+
+def unresolve(proposal, findings):
+    """Apply findings whose only correction is to leave an earlier reading UNRESOLVED.
+
+    Leaving a reading unresolved asserts nothing: its climbs keep waiting on an
+    explicit blocker. Returns None unless every finding is such a correction."""
+    targets = {}
+    for finding in findings:
+        kind, _, subject = finding['target'].partition(':')
+        if kind != 'legacy' or finding.get('resolution') != 'UNRESOLVE_READING':
+            return None
+        targets[subject] = finding
+    assignments = {a['subjectId'] for a in proposal['legacy']}
+    if not targets or set(targets) - assignments:
+        return None
+    legacy = [{**a, 'disposition': 'UNRESOLVED', 'nodeId': None, 'reason': targets[a['subjectId']]['problem'][:160]}
+              if a['subjectId'] in targets else a for a in proposal['legacy']]
+    return {**proposal, 'legacy': legacy}
+
+
 def perform(unit):
     from .provider import invoke
     with connect() as db:
@@ -355,9 +427,11 @@ def perform(unit):
         task = 'topo_verification'
     else:
         expected = verdict_schema()
-        prompt = VERIFY_RULES + RULES + '\n' + json.dumps({'guide': data['outlineInput'], 'proposal': data['proposal'],
-                                                           'deterministicChecks': data.get('structuralErrors', [])},
-                                                          ensure_ascii=False)
+        with connect() as db:
+            answered = correction(db, data)
+        body = {'guide': data['outlineInput'], 'proposal': data['proposal'],
+                'deterministicChecks': data.get('structuralErrors', []), **({'correction': answered} if answered else {})}
+        prompt = (CORRECTION_SCOPE if answered else '') + VERIFY_RULES + RULES + '\n' + json.dumps(body, ensure_ascii=False)
         task = 'topo_verification'
     result = invoke(task, prompt, expected, str(unit['id']), unit['attempt'], settings, quality_first=True,
                     **({'image_blobs': images} if images else {}))
@@ -430,14 +504,28 @@ def commit(db, unit, result):
             requirements.finish(db, requirement(db, version)['id'], 'blocked', reason='guide_outline_unverified')
     else:
         errors = data.get('structuralErrors', [])
-        verified = result['verified'] and not result['findings'] and not errors
-        audit(db, None, 'guide_outline.verified' if verified else 'guide_outline.rejected', unit['id'],
-              {'round': data['round'], 'findings': result['findings'][:100], 'structuralErrors': errors[:50]})
-        if verified:
-            adopt(db, version, data['readUnitId'], unit['id'], data['proposal'], data['inputSha256'])
+        answered = correction(db, data)
+        findings = result['findings']
+        if not result['verified'] and not findings:
+            findings = [{'target': 'outline', 'problem': 'The review rejected the outline without stating a finding.',
+                         'correction': 'Review every statement again and state each problem.', 'resolution': 'CORRECT'}]
+        # A correction round reviews only what it answered and changed; other
+        # statements were already settled by an earlier independent review.
+        advisory = [f for f in findings if answered and not in_scope(f, answered['scope'])]
+        findings = [f for f in findings if f not in advisory]
+        applied = None if errors or not findings else unresolve(data['proposal'], findings)
+        if applied is not None and structural_errors(data['outlineInput'], applied):
+            applied = None
+        verified = not findings and not errors
+        audit(db, None, 'guide_outline.verified' if verified or applied else 'guide_outline.rejected', unit['id'],
+              {'round': data['round'], 'findings': findings[:100], 'advisory': advisory[:100],
+               'appliedUnresolved': bool(applied), 'structuralErrors': errors[:50]})
+        if verified or applied:
+            adopt(db, version, data['readUnitId'], unit['id'], applied or data['proposal'], data['inputSha256'],
+                  review={'advisory': advisory[:200], 'appliedUnresolved': findings if applied else []})
         elif data['round'] + 1 < MAX_ROUNDS:
             findings = [*({'target': 'outline', 'problem': e, 'correction': 'Satisfy this rule.'} for e in errors),
-                        *result['findings']]
+                        *findings]
             add_unit(db, unit['version_id'], READ, data['inputSha256'] + ':' + str(data['round'] + 1),
                      {'policy': POLICY, 'round': data['round'] + 1, 'outlineInput': data['outlineInput'],
                       'inputSha256': data['inputSha256'], 'previous': data['proposal'], 'findings': findings})
@@ -473,7 +561,7 @@ def _fact(db, version, entity, field, value, citation, unit_id, visibility, orig
     return db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
 
 
-def adopt(db, version, read_unit_id, verify_unit_id, proposal, input_sha):
+def adopt(db, version, read_unit_id, verify_unit_id, proposal, input_sha, review=None):
     """Publish the verified outline as system-derived Raw Facts and its structure."""
     from .place_positions import deliver
     from . import climb_requirements as requirements
@@ -516,7 +604,8 @@ def adopt(db, version, read_unit_id, verify_unit_id, proposal, input_sha):
                                  _citation(version['id'], pages[where['pageNumber']], where['quote'], 'outline:' + node['id'] + ':whereabouts'),
                                  verify_unit_id, visibility, 'whereabouts'))
     structure = {'policy': POLICY, 'nodes': {}, 'legacy': {}, 'legacyRocks': {},
-                 'verificationId': str(verify_unit_id), 'outlineSha256': wire_digest(proposal)}
+                 'verificationId': str(verify_unit_id), 'outlineSha256': wire_digest(proposal),
+                 'review': review or {'advisory': [], 'appliedUnresolved': []}}
     for node in proposal['nodes']:
         e = entities[node['id']]
         structure['nodes'][e['subject']] = {'nodeId': node['id'], 'kind': node['kind'], 'name': node['name'],
@@ -584,8 +673,11 @@ def parent_overrides(structure, chain_parents):
             continue
         if any(m in rocks for m in mapped):
             # A climb on a known rock keeps that rock; container readings above it are context.
+            # A rock the outline lists beside an earlier rock reading is two rock statements:
+            # the climb keeps its explicit conflict rather than a guessed rock.
             rock = [m for m in mapped if m in rocks]
-            if len(rock) == 1:
+            listed = [m for m in mapped if m in nodes and nodes[m].get('kind') in ('CLIFF', 'BOULDER')]
+            if len(rock) == 1 and not listed:
                 result[subject] = rock[0]
             continue
         winners = [m for m in mapped if all(o == m or o in ancestors(m) for o in mapped)]

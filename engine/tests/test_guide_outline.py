@@ -35,6 +35,36 @@ class GuideOutlineRulesTests(unittest.TestCase):
         self.assertEqual([a['nodeId'] for a in merged['legacy']], ['s', 'c'])
         self.assertEqual(merged['summary'], 'old')
 
+    def test_correction_round_reviews_only_what_it_answered_and_changed(self):
+        proposal = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a'),
+                              _node('t', 'SECTOR', 'a'), _node('c', 'CLIFF', 's')],
+                    'legacy': [{'subjectId': 'l1', 'disposition': 'SAME_PLACE', 'nodeId': 's', 'reason': 'x'},
+                               {'subjectId': 'l2', 'disposition': 'SAME_PLACE', 'nodeId': 't', 'reason': 'x'},
+                               {'subjectId': 'l3', 'disposition': 'UNRESOLVED', 'nodeId': None, 'reason': 'x'}], 'summary': ''}
+        answered = {'answeredFindings': [{'target': 'legacy:l3', 'problem': 'p', 'correction': 'c'}],
+                    'patch': {'changedNodes': [_node('s', 'SECTOR', 'a', 'Renamed')], 'removedNodeIds': [], 'changedLegacy': []}}
+        scope = outline.scope(answered, proposal)
+        # The changed sector, its parent and its rock; its readings and the answered reading.
+        self.assertEqual(scope, {'nodes': ['a', 'c', 's'], 'legacy': ['l1', 'l3']})
+        self.assertTrue(outline.in_scope({'target': 'node:c'}, scope))
+        self.assertTrue(outline.in_scope({'target': 'outline'}, scope))
+        self.assertFalse(outline.in_scope({'target': 'node:t'}, scope))
+        self.assertFalse(outline.in_scope({'target': 'legacy:l2'}, scope))
+
+    def test_only_unresolve_findings_apply_without_another_reading(self):
+        proposal = {'nodes': [_node('r', 'REGION', None)],
+                    'legacy': [{'subjectId': 'l1', 'disposition': 'SAME_PLACE', 'nodeId': 'r', 'reason': 'x'},
+                               {'subjectId': 'l2', 'disposition': 'SAME_PLACE', 'nodeId': 'r', 'reason': 'x'}], 'summary': ''}
+        leave = {'target': 'legacy:l1', 'problem': 'No page identifies this reading', 'correction': 'UNRESOLVED',
+                 'resolution': 'UNRESOLVE_READING'}
+        applied = outline.unresolve(proposal, [leave])
+        self.assertEqual([(a['subjectId'], a['disposition'], a['nodeId']) for a in applied['legacy']],
+                         [('l1', 'UNRESOLVED', None), ('l2', 'SAME_PLACE', 'r')])
+        self.assertIsNone(outline.unresolve(proposal, [leave, {**leave, 'target': 'node:r', 'resolution': 'CORRECT'}]))
+        self.assertIsNone(outline.unresolve(proposal, [{**leave, 'resolution': 'CORRECT'}]))
+        self.assertIsNone(outline.unresolve(proposal, [{**leave, 'target': 'legacy:unknown'}]))
+        self.assertIsNone(outline.unresolve(proposal, []))
+
     def test_structure_rules_reject_wrong_levels_empty_containers_and_unassigned_readings(self):
         legacy = [{'subjectId': uid(), 'kind': 'sector'}, {'subjectId': uid(), 'kind': 'boulder'}]
         good = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a')],
@@ -72,6 +102,12 @@ class GuideOutlineRulesTests(unittest.TestCase):
             climb: {twin, heading, rejected},  # duplicate spelling and its area: the sector is more specific
             lost: {reading, other}})           # two different sectors stay unresolved
         self.assertEqual(result, {rock: sector, climb: sector})
+        # A climb read both on an outline cliff and on an earlier rock reading keeps its explicit conflict.
+        cliff, cliff_reading, on_both = uid(), uid(), uid()
+        nodes[cliff] = {'parentSubjectId': sector, 'kind': 'CLIFF'}
+        structure['legacy'][cliff_reading] = cliff
+        self.assertNotIn(on_both, outline.parent_overrides(structure, {on_both: {cliff_reading, rock}}))
+        self.assertEqual(outline.parent_overrides(structure, {on_both: {cliff_reading, heading}})[on_both], cliff)
 
     def test_container_map_statement_is_the_verified_outline_or_an_explicit_blocker(self):
         version = {'id': uid(), 'source_id': uid(), 'sha256': 'a' * 64}
@@ -124,6 +160,8 @@ class GuideOutlineTests(ClimbDeliveryTests):
         twin = self.legacy(f, 'sector', 'Praia Exemplo')
         heading = self.legacy(f, 'area', 'Cabo Exemplo')
         self.relation(rock, sector); self.relation(rock, heading); self.relation(twin, heading)
+        # The outline replaces the reading's identity, not what the guide says about the place.
+        self.add_fact(twin, 'description', 'Sector notes from the guide')
         with connect() as db:
             db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s,auto_publish=true WHERE id=%s',
                        (work.POLICY, outline.POLICY, f['source']))
@@ -186,9 +224,18 @@ class GuideOutlineTests(ClimbDeliveryTests):
                 self.assertEqual(maps['status'], 'ABSENT')
                 self.assertEqual(maps['assessment']['assessmentId'], str(verify['id']))
                 self.assertIn(str(verify['id']), payload['assembly']['assessmentIds'])
-            # Neither competing legacy container reading was delivered.
+            # Neither competing legacy container reading was delivered: their evidence is the outline sector's.
             names = {r['fields']['name'] for r in payload['records']}
             self.assertNotIn('Praia Exemplo', names)
+            self.assertIn('Sector notes from the guide', records['SECTOR']['fields']['description'])
+            # A reading with only a name and parent contributes nothing; the one with notes is cited, never aliased.
+            sources = {s['subjectId'] for s in records['SECTOR']['fields']['sources']}
+            self.assertIn(twin['subject'], sources)
+            self.assertNotIn(sector['subject'], sources)
+            for reading in (sector, twin, heading):
+                self.assertFalse(any(a.endswith(':' + reading['subject']) for r in payload['records'] for a in r['aliases']))
+            candidate = db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s', (rows[0]['assembly_id'],)).fetchone()['candidate']
+            self.assertEqual(candidate['outlineSubjects'], [twin['subject']])
             before = db.execute('SELECT count(*) n FROM units').fetchone()['n']
             db.commit(); db.execute('SET TRANSACTION READ ONLY')
             with patch.object(assembly, 'snapshot', return_value=owner):
@@ -273,6 +320,45 @@ class GuideOutlineTests(ClimbDeliveryTests):
                 AND input->'elements'->>0='guidebook_map' ''', (f['version'],)).fetchone()
             self.assertIsNotNone(unit)
             self.assertIn(f['rock'], unit['input']['subjectIds'], 'the sector question covers the places it holds')
+
+    def test_correction_round_adopts_when_only_unchanged_statements_are_disputed(self):
+        f = self.fixture()
+        _, _, owner, _ = self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s WHERE id=%s', (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            job = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['id']
+        self.complete(job, owner)
+        with connect() as db:
+            read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], outline.READ)).fetchone()
+            legacy = [{'subjectId': p['subjectId'], 'disposition': 'INSIDE', 'nodeId': 's', 'reason': 'rock'}
+                      for p in read['input']['outlineInput']['legacyPlaces']]
+            proposal = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a'), _node('t', 'SECTOR', 'a')],
+                        'legacy': legacy, 'summary': ''}
+            outline.commit(db, read, {**proposal, 'provider': {}})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], outline.VERIFY)).fetchone()
+            finding = {'target': 'node:a', 'problem': 'The guide names this area differently', 'correction': 'Use the printed name',
+                       'resolution': 'CORRECT'}
+            outline.commit(db, verify, {'verified': False, 'findings': [finding], 'summary': 'Rejected', 'provider': {}})
+            second = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key LIKE %s',
+                                (f['version'], outline.READ, '%:1')).fetchone()
+            outline.commit(db, second, {'changedNodes': [_node('a', 'AREA', 'r', 'Printed Area')], 'removedNodeIds': [],
+                                        'changedLegacy': [], 'summary': 'Renamed', 'provider': {}})
+            recheck = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
+                                 (f['version'], outline.VERIFY, str(second['id']))).fetchone()
+            answered = outline.correction(db, recheck['input'])
+            self.assertEqual(answered['answeredFindings'], [finding])
+            # A new reviewer disputes a reading the correction never touched: recorded, not another round.
+            self.assertTrue(legacy)
+            fresh = {'target': 'legacy:' + legacy[0]['subjectId'], 'problem': 'This could be another rock',
+                     'correction': 'Keep it as its own rock', 'resolution': 'CORRECT'}
+            outline.commit(db, recheck, {'verified': False, 'findings': [fresh], 'summary': 'One doubt', 'provider': {}})
+            adopted = outline.adopted(db, f['version'])
+            self.assertIsNotNone(adopted)
+            self.assertEqual(adopted['structure']['review']['advisory'], [fresh])
+            self.assertIn('Printed Area', [n['name'] for n in adopted['outline']['nodes']])
+            self.assertIsNone(db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s AND input_key LIKE %s',
+                                         (f['version'], outline.READ, '%:2')).fetchone())
 
     def test_rejected_or_invalid_outline_is_corrected_not_adopted(self):
         f = self.fixture()

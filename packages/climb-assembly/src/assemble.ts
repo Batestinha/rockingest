@@ -23,7 +23,9 @@ export type AssemblyInput=z.input<typeof AssemblyInputSchema>;
 export type Candidate={subjectId:string;id:string;records:{id:string;fields:RecordFields;aliases:string[];evidenceIds:string[];replaces:{key:string;revision:number}[]}[];
   retireLegacyContext:{id:string;key:string;revision:number}[];
   access?:ReturnType<typeof accessPreparation>;
-  dependencies:string[];missing:ReturnType<typeof missingClimbElements>;errors:string[];dependencySha256:string};
+  dependencies:string[];missing:ReturnType<typeof missingClimbElements>;errors:string[];dependencySha256:string;
+  /** Dependencies that contribute only evidence the verified guide outline assigned to a place (guide-outline-v1). */
+  outlineSubjects?:string[]};
 
 const SnapshotSchema=z.object({sourceId:z.string().uuid(),aliases:z.array(z.tuple([z.string(),z.string()])).max(250000),
   boundaryRecords:z.array(ClimbingRecordSchema).max(50000),
@@ -37,7 +39,15 @@ const AssemblyInputSchema=z.object({sourceId:z.string().uuid(),rows:z.array(z.ob
   sourceLabel:z.object({title:z.string(),url:z.string().nullable(),kind:z.string(),edition:z.string().nullable(),guide:z.string().nullable()}).strict().optional(),
   /** Container placement from the source's independently verified guide outline (guide-outline-v1). */
   parentOverrides:z.record(z.string().uuid(),z.string().uuid()).optional(),
+  /** An earlier reading the verified outline identified as one of its places: reading subject -> place subject.
+   * The reading contributes its reviewed evidence to that place; the outline alone states its name and parent. */
+  outlineEvidence:z.record(z.string().uuid(),z.string().uuid()).optional(),
+  /** Access a reading states about a rock or sector, by the outline sector holding it: reading subject -> sector subject. */
+  outlineAccess:z.record(z.string().uuid(),z.string().uuid()).optional(),
 }).strict();
+/** Facts the verified outline owns for its places. */
+const OUTLINE_STRUCTURE=new Set(['name','source_name','subject_relation']);
+const ACCESS_FIELDS=new Set(['served_by_parking','approach_route']);
 
 /** Producer-owned measurements and access completeness. No invented connector
  * turns an incomplete source approach into a complete one. */
@@ -77,8 +87,24 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   const representative=new Map<string,string>();
   for(const id of [...new Set(input.rows.map(r=>r.fact.sourceSubjectId))].sort())if(!representative.has(canonical(id)))representative.set(canonical(id),id);
   const subjectFor=(id:string)=>representative.get(canonical(id))??id;
-  const groups=new Map<string,CurrentSourceFact[]>();
-  for(const row of input.rows){const id=subjectFor(row.fact.sourceSubjectId),group=groups.get(id)??[];group.push(row);groups.set(id,group);}
+  // The verified guide outline owns its places' identity, names and parents. An earlier reading of one of
+  // its places contributes the rest of its reviewed evidence to that place, and access stated on a rock
+  // belongs to the sector that holds it. Such evidence never claims the reading's identity (no alias).
+  const outline=new Map(Object.entries(input.outlineEvidence??{})),outlineAccess=new Map(Object.entries(input.outlineAccess??{}));
+  const ownKind=new Map<string,string>();
+  for(const row of input.rows)if(!outline.has(row.fact.sourceSubjectId))ownKind.set(subjectFor(row.fact.sourceSubjectId),row.fact.subjectKind);
+  const groups=new Map<string,CurrentSourceFact[]>(),identityRows=new Set<string>(),placeEvidence=new Set<string>(),accessRows=new Set<string>();
+  for(const original of input.rows){
+    const subject=original.fact.sourceSubjectId,place=outline.get(subject),sector=outlineAccess.get(subject);
+    let id:string,row=original;
+    if(sector&&ACCESS_FIELDS.has(row.fact.field)&&sector!==place){id=subjectFor(sector);accessRows.add(row.fact.revisionId);}
+    else if(place){if(OUTLINE_STRUCTURE.has(row.fact.field))continue;id=subjectFor(place);placeEvidence.add(row.fact.revisionId);}
+    else{id=subjectFor(subject);identityRows.add(subject);}
+    const kind=ownKind.get(id);
+    if(id!==subjectFor(subject)&&kind&&kind!==row.fact.subjectKind)row={...row,fact:{...row.fact,subjectKind:kind}};
+    const group=groups.get(id)??[];group.push(row);groups.set(id,group);
+  }
+  const outlineSourced=(subject:string)=>!identityRows.has(subject)&&(outline.has(subject)||outlineAccess.has(subject));
   for(const group of groups.values())group.sort((a,b)=>a.sequence-b.sequence);
   const mergedParents=new Set<SourceSubjectFact>();
   const scalar=(rows:CurrentSourceFact[])=>{
@@ -90,6 +116,11 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const v=f.value as Record<string,unknown>;
     const original=originals.get(f.sequence)!;
     const contracted=(target:string)=>target!==original.sourceSubjectId&&subjectFor(target)===subjectFor(original.sourceSubjectId);
+    if(outline.has(original.sourceSubjectId)&&f.field==='spatial_observation'&&v.subject){
+      // Where an outline place sits is the outline's statement; the reading keeps only its geometry.
+      const {parentSourceSubjectId:_parent,...subject}=v.subject as Record<string,unknown>;
+      return {...f,value:{...v,subject}};
+    }
     if(f.field==='subject_relation'&&typeof v.targetSourceSubjectId==='string'){
       const mapped={...f,value:{...v,targetSourceSubjectId:subjectFor(v.targetSourceSubjectId)}};
       if(v.relation==='parent'&&contracted(v.targetSourceSubjectId))mergedParents.add(mapped);
@@ -160,7 +191,9 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const rock=chain.find(id=>['BOULDER','CLIFF'].includes(kinds.get(id)??''))??null,route=kind==='PITCH'?at('ROUTE'):null;
     if(!rock)errors.push('physical_rock_unresolved');
     const evidenceSubjects=[...new Set(dependencies.flatMap(id=>(groups.get(id)??[]).map(r=>r.fact.sourceSubjectId)))];
-    for(const id of evidenceSubjects){if(!settled.has(id))errors.push('unfinished_subject:'+id);
+    // An outline-assigned reading's identity question is settled by the verified outline; only its
+    // reviewed facts are used, and its media must still be ready.
+    for(const id of evidenceSubjects){if(!settled.has(id)&&!outlineSourced(id))errors.push('unfinished_subject:'+id);
       if(input.pendingMediaSubjects.includes(id))errors.push('unfinished_media:'+id);}
     const collected=[...new Set([subjectId,...[sector,area,region,rock].filter((id):id is string=>Boolean(id))])];
     const records=collected.map(subject=>{
@@ -169,16 +202,21 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       const claim=sourceRecordContribution({key:'rocksuite:'+input.sourceId+':'+id,sourceId:input.sourceId,subjectId:subject,
         kind:recordKind,parentId:parentSubject?canonical(parentSubject):null,rows,established:true});
       const fields=claim.fields;
-      const sourceSubjects=[...new Set(rows.map(r=>r.fact.sourceSubjectId))];
+      const identitySubjects=[...new Set(rows.filter(r=>!placeEvidence.has(r.fact.revisionId)&&!accessRows.has(r.fact.revisionId))
+        .map(r=>r.fact.sourceSubjectId))];
+      const evidence=[...new Set(rows.filter(r=>placeEvidence.has(r.fact.revisionId)).map(r=>r.fact.sourceSubjectId))].filter(s=>!identitySubjects.includes(s));
+      const sourceSubjects=[...identitySubjects,...evidence];
       fields.sources=sourceSubjects.map(subjectId=>({sourceId:input.sourceId,subjectId,...input.sourceLabel}));
-      fields.media=[...new Map(input.photos.filter(p=>sourceSubjects.includes(p.subjectId)).map(p=>[p.media.id,p.media])).values()];
+      // The outline states its places' guide maps; an earlier reading's map assignment is not repeated.
+      fields.media=[...new Map(input.photos.filter(p=>identitySubjects.includes(p.subjectId)||evidence.includes(p.subjectId)&&p.media.kind!=='SOURCE_MAP')
+        .map(p=>[p.media.id,p.media])).values()];
       if(['SECTOR','AREA','REGION','BOULDER','CLIFF'].includes(recordKind))fields.grouping={membership:'EXPLICIT',nameComponents:[]};
       if(['BOULDER','CLIFF'].includes(recordKind)){
         const hint=sourceLocationHint([subject,...chain.slice(chain.indexOf(subject)+1)].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));
         fields.rock={schemaVersion:1,...(hint?{locationHint:hint}:{})};
         if(hint)claim.claimIds=[...new Set([...claim.claimIds,...hint.evidenceIds])];
       }
-      return {id,fields,aliases:sourceSubjects.flatMap(id=>['climbing_ingest:'+input.sourceId+':'+id,input.sourceId+':'+id]),evidenceIds:claim.claimIds,replaces:replacements(id)};
+      return {id,fields,aliases:identitySubjects.flatMap(id=>['climbing_ingest:'+input.sourceId+':'+id,input.sourceId+':'+id]),evidenceIds:claim.claimIds,replaces:replacements(id)};
     });
     const climb=records[0]!,rockRecord=rock?records.find(r=>r.id===canonical(rock)):undefined;
     climb.fields.name=sourceClimbName(own);
@@ -239,8 +277,9 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const missing=missingClimbElements(record);
     const access=sector?accessPreparation(records,canonical(sector)):undefined;
     const dependencySha256=sha({records,access,dependencies:evidenceSubjects.map(id=>({id,ready:settled.has(id),revisions:input.rows.filter(r=>r.fact.sourceSubjectId===id).map(r=>r.fact.revisionId)})),photos,retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
+    const outlineSubjects=evidenceSubjects.filter(outlineSourced).sort();
     out.push({subjectId,id:climb.id,records,...(access?{access}:{}),dependencies:evidenceSubjects,missing,errors:[...new Set(errors)],dependencySha256,
-      retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
+      retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id)),...(outlineSubjects.length?{outlineSubjects}:{})});
     }catch(error){out.push({subjectId,id:canonical(subjectId),records:[],dependencies:[subjectId],missing:[],retireLegacyContext:[],
       errors:['assembly_failed:'+(error instanceof Error?error.message:'invalid evidence').slice(0,200)],dependencySha256:sha(groups.get(subjectId))});}
   }

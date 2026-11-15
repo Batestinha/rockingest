@@ -60,6 +60,8 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   subjectParking?:(subjectId:string)=>string|undefined}){
   const result:{id:string;contribution:Contribution;aliases:string[]}[]=[];
   const candidates=input.segments??[];
+  /** Approach statements already made in this call, by their exact content. */
+  const statements=new Map<string,{contribution:Contribution}>();
   const radius=input.snapRadiusMetres??DEFAULT_APPROACH_SNAP_RADIUS_METRES;
   /** A new stretch routed over the OSM network the way the editor routes a drawing. Only a stretch
    * that actually follows a mapped path retains sections; the plain line is otherwise unchanged. */
@@ -104,7 +106,20 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
     };
     if(fact.field==='served_by_parking')parking(ServedByParkingClaimSchema.parse(fact.value).parking);
     else{
-      const claim=ApproachClaimSchema.parse(fact.value),value=fields('APPROACH',claim.name??'Approach');
+      const claim=ApproachClaimSchema.parse(fact.value);
+      // The same statement read twice (on another page, or by another reading of the same place) is one
+      // approach: the same name, directions, times, line, parking and ratings. Similar statements stay distinct.
+      const same=canonicalHash([plain(claim.name??null),plain(claim.directions??null),claim.minutes??null,claim.metres??null,
+        claim.lineOrigin??null,claim.line?.coordinates??null,claim.parking?[plain(claim.parking.name),plain(claim.parking.where??null),
+        claim.parking.point??null,claim.parking.sourceSubjectId??null]:null,claim.steepnessStars??null,claim.safetyStars??null]);
+      const stated=statements.get(same);
+      if(stated){
+        const c=stated.contribution;
+        if(!c.claimIds.includes(fact.revisionId))c.claimIds=[...c.claimIds,fact.revisionId].sort();
+        c.revision=Math.max(c.revision,sequence);
+        continue;
+      }
+      const value=fields('APPROACH',claim.name??'Approach');
       value.parentId=input.parentId;value.sectorId=input.sectorId;value.description=claim.directions??'';
       value.sourceAccess={minutes:claim.minutes,metres:claim.metres,lineOrigin:claim.lineOrigin};
       value.parkingId=claim.parking?parking(claim.parking):null;
@@ -124,7 +139,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       }
       if(claim.steepnessStars)value.characteristics.push({key:'APPROACH_STEEPNESS',valueSchemaVersion:1,value:{stars:claim.steepnessStars}});
       if(claim.safetyStars)value.characteristics.push({key:'APPROACH_SAFETY',valueSchemaVersion:1,value:{stars:claim.safetyStars}});
-      put('approach',value);
+      put('approach',value);statements.set(same,result.at(-1)!);
     }
   }
   return result;

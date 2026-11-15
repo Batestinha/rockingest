@@ -126,6 +126,23 @@ def processing_gate(db, version_id, subjects):
     return set(subjects)<=settled_subjects(db,version_id,subjects)
 
 
+def settlement_subjects(candidate):
+    """Dependencies whose own source review must be settled before delivery.
+
+    Readings the verified guide outline assigned to a place contribute only
+    their reviewed facts: the outline answered their identity question."""
+    exempt = set(candidate.get('outlineSubjects') or [])
+    return [d for d in candidate['dependencies'] if d not in exempt]
+
+
+def bound_rows(db, version_id, candidate):
+    """Current reviewed rows of a candidate's dependencies, selected as its assembly used them."""
+    from .climb_work import outline_rows
+    outlined = set(candidate.get('outlineSubjects') or [])
+    return [*approved_rows(db, version_id, [d for d in candidate['dependencies'] if d not in outlined]),
+            *outline_rows(db, version_id, outlined, candidate.get('outlineEvidence') or {}, candidate.get('outlineAccess') or {})]
+
+
 def snapshot(source_id):
     with httpx.Client(timeout=30, follow_redirects=False) as client:
         response = client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + '/v1/climbing/sources/' + source_id + '/assembly-snapshot',
@@ -146,7 +163,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
     # A branch already blocked by assembly cannot enter the outbox. Avoid
     # repeating its full native dependency read for every pending neighbour.
-    if not candidate['errors'] and not processing_gate(db, version['id'], candidate['dependencies']):
+    if not candidate['errors'] and not processing_gate(db, version['id'], settlement_subjects(candidate)):
         candidate['errors'] = sorted(set([*candidate['errors'], 'required_processing_pending']))
     if candidate['errors']==['climb_location_not_established']:
         from .climb_recovery import recheck_whereabouts
@@ -245,8 +262,9 @@ def queue(db, version, payload, owner=None):
         raise ValueError('climb_assembly_binding')
     if payload['operation']=='UPSERT':
         candidate=assembly['candidate'];dependencies=candidate['dependencies']
-        if not processing_gate(db,version['id'],dependencies):raise ValueError('climb_processing_changed')
-        if sorted(str(r['revision_id']) for r in approved_rows(db,version['id'],dependencies))!=candidate['evidenceRevisionIds']:
+        if not processing_gate(db,version['id'],settlement_subjects(candidate)):raise ValueError('climb_processing_changed')
+        if sorted(str(r['revision_id']) for r in bound_rows(db,version['id'],candidate)
+                  if r['payload']['sourceSubjectId'] in dependencies)!=candidate['evidenceRevisionIds']:
             raise ValueError('climb_evidence_changed')
     db.execute('''INSERT INTO climb_outbox(id,assembly_id,source_id,version_id,climb_id,revision,payload,payload_sha256)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s)''', (payload['idempotencyKey'], payload['assembly']['id'], version['source_id'], version['id'],
@@ -458,17 +476,20 @@ def proof(db, body):
         return seal(row,candidate)
     if source_rebuild_held(db,row['source_id']):raise ValueError('climb_source_rebuild_held')
     if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise ValueError('climb_evidence_changed')
-    if not processing_gate(db, row['version_id'], candidate['candidate']['dependencies']):
+    if not processing_gate(db, row['version_id'], settlement_subjects(candidate['candidate'])):
         raise ValueError('climb_processing_pending')
     from .climb_approach_routing import verify_receipts
     verify_receipts(db, row['version_id'], candidate['candidate'])
     deps=candidate['candidate']['dependencies']
-    current = approved_rows(db, row['version_id'],deps)
+    from .climb_work import media as climb_media,outline_structure
+    outlined=set(candidate['candidate'].get('outlineSubjects') or [])
+    evidence=candidate['candidate'].get('outlineEvidence') or {}
+    current = bound_rows(db, row['version_id'], candidate['candidate'])
     if sorted(str(r['revision_id']) for r in current if r['payload']['sourceSubjectId'] in deps)!=candidate['candidate']['evidenceRevisionIds']:
         raise ValueError('climb_evidence_changed')
-    from .climb_work import media as climb_media,outline_structure
     version_row=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
-    media,pending=climb_media(db,version_row,deps,outline_structure(db,version_row))
+    media,pending=climb_media(db,version_row,[d for d in deps if d not in outlined or d in evidence],
+                              outline_structure(db,version_row),evidence=evidence)
     if set(pending)&set(deps) or wire_digest([m for m in media if m['subjectId'] in deps])!=candidate['candidate']['mediaSha256']:
         raise ValueError('climb_evidence_changed')
     if candidate['candidate']['missing']:
