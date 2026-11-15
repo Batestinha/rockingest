@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 52
+SCHEMA_VERSION = 53
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -221,7 +221,7 @@ def dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
     if climbs_only and db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:return
     capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
     for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document', 'climb_approach_route']),
-                         ('extract', ['climb_assess', 'climb_verify_absence', 'climb_photo_check', 'climb_access_assess', 'climb_access_verify', 'climb_topo_verify', 'categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
+                         ('extract', ['climb_outline_read', 'climb_outline_verify', 'climb_assess', 'climb_verify_absence', 'climb_photo_check', 'climb_access_assess', 'climb_access_verify', 'climb_topo_verify', 'categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
         if climbs_only:kinds=[k for k in kinds if k.startswith('climb_')]
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]
         if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]

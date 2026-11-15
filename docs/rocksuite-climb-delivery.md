@@ -176,6 +176,33 @@ accompany a RockSuite Climb as provenance. They do not constitute a Raw Fact
 delivery or ask the receiver to interpret source material. Raw Fact rows and
 their processing queues remain internal to Rockingest.
 
+## Verified guide outline
+
+A source may opt in to `guide-outline-v1` (`sources.structure_policy`), using
+`python -m rockingest_engine.guide_outline --source <id> --version <id> --request <id>`
+(read-only proposal by default; `--apply` records the policy and wakes the admitted climbs).
+Rockingest then reads the guide's own place structure once from its structural
+originals (navigation and index pages, headings, document titles, area and sector
+lists and the guide-map inventory) and has it independently verified. Only the
+verified outline supplies container ancestry: region > area > sector, and the
+named subdivisions that are physical rocks. It also assigns every earlier
+container or rock reading of the source exactly once: the same place, a rock
+inside a sector, not a place, or outside the guide. A climb keeps its own
+evidence and rock; its earlier container readings are replaced by their outline
+places and are neither assembled nor delivered.
+
+The outline is one shared climb requirement. A climb waits for it with the
+explicit blocker `guide_outline_pending`; when it is verified every waiting
+climb wakes. A proposal failing the deterministic structure rules goes straight
+to correction without an independent review; a rejected review returns its
+findings to a new reading; after three rounds the requirement is blocked as
+`guide_outline_unverified`, never adopted. The verified outline is published as
+system-derived Raw Facts with automatic approvals, so the existing seal, approval
+and receiver checks apply unchanged. Each container's guide-map statement comes
+from the verified outline: PRESENT pages are staged as original `SOURCE_MAP`
+media; ABSENT uses the outline verification as its assessment; UNRESOLVED or
+unstaged maps remain explicit blockers and are never omissions.
+
 ## A climb
 
 At minimum, a climb is an **identified climbing problem with at least a vague,

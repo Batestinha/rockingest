@@ -35,6 +35,8 @@ const AssemblyInputSchema=z.object({sourceId:z.string().uuid(),rows:z.array(z.ob
   snapshot:SnapshotSchema,settledSubjectIds:z.array(z.string().uuid()).max(50000),pendingMediaSubjects:z.array(z.string().uuid()).max(50000),
   photos:z.array(z.object({subjectId:z.string().uuid(),media:RecordFieldsSchema.shape.media.element,drawing:RecordFieldsSchema.shape.climb.unwrap().shape.drawings.element.nullable()}).strict()).max(100000),
   sourceLabel:z.object({title:z.string(),url:z.string().nullable(),kind:z.string(),edition:z.string().nullable(),guide:z.string().nullable()}).strict().optional(),
+  /** Container placement from the source's independently verified guide outline (guide-outline-v1). */
+  parentOverrides:z.record(z.string().uuid(),z.string().uuid()).optional(),
 }).strict();
 
 /** Producer-owned measurements and access completeness. No invented connector
@@ -109,7 +111,16 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     return Boolean(f.field==='subject_relation'&&v?.relation==='parent'&&v.targetSourceSubjectId||
       f.field==='spatial_observation'&&v?.subject?.parentSourceSubjectId);
   })]));
-  const subjects=resolveSourceParents(scalarSubjects,mergedParents);
+  // A verified guide outline states where a rock or climb's container is. Earlier
+  // container readings then do not compete with it; the outline itself was read
+  // and independently checked against the guide's originals before adoption.
+  const overrides=new Map(Object.entries(input.parentOverrides??{}).map(([subject,parent])=>[subjectFor(subject),subjectFor(parent)]));
+  const subjects=resolveSourceParents(scalarSubjects,mergedParents).map(subject=>{
+    const parent=overrides.get(subject.subjectId);
+    if(parent===undefined||parent===subject.subjectId)return subject;
+    return {...subject,facts:subject.facts.map(f=>f.field==='subject_relation'&&(f.value as {relation?:string})?.relation==='parent'?
+      {...f,value:{relation:'parent',targetSourceSubjectId:parent}}:f)};
+  });
   const source=new Map(subjects.map(s=>[s.subjectId,sourceSubjectPlace(s.facts)]));
   const kinds=new Map<string,ReturnType<typeof sourceRecordKind>>();
   for(const [id,place] of source){try{kinds.set(id,sourceRecordKind(place.subjectKind??''));}catch{/* Non-climbing observations remain internal. */}}

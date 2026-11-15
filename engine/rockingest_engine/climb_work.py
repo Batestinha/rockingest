@@ -142,16 +142,38 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
         (version_id, asset, sorted(related), climb, sorted(related), root, asset, unit_id))
 
 
-def context(db, version_id, subject_id):
+def context(db, version_id, subject_id, structure=None, chain_parents=None):
     """Retrieve asserted ancestors, including competing/unpublished parents.
 
     This is retrieval, not parent selection: the producer must still settle the
     relationships and the assembler rejects unresolved competing branches.
+    With a verified guide outline, container readings are replaced by their
+    outline places and the outline's own ancestry is followed instead; readings
+    the outline rejected are not retrieved. ``chain_parents`` receives each
+    retrieved subject's asserted parents for the outline's parent overrides.
     """
     from .climb_assembly import approved_rows
     seen = set()
     pending = {str(subject_id)}
     collected = {}
+    legacy = (structure or {}).get('legacy', {})
+    rocks = (structure or {}).get('legacyRocks', {})
+
+    def mapped(subject, parents):
+        if chain_parents is not None:
+            chain_parents.setdefault(subject, set()).update(parents)
+        if structure is None:
+            return parents
+        if subject in rocks:
+            return {rocks[subject]}
+        result = set()
+        for parent in parents:
+            if parent in legacy:
+                if legacy[parent]:
+                    result.add(legacy[parent])
+            else:
+                result.add(parent)
+        return result
     while pending:
         batch = sorted(pending-seen)
         if not batch:
@@ -162,7 +184,7 @@ def context(db, version_id, subject_id):
         rows = approved_rows(db, version_id, batch)
         for row in rows:
             collected[str(row['revision_id'])] = row
-        parents = set()
+        asserted = {}
         for row in rows:
             fact = row['payload']; value = fact['value']
             if fact['operation']!='upsert' or not isinstance(value, dict):
@@ -174,13 +196,39 @@ def context(db, version_id, subject_id):
             else:
                 parent = None
             if parent:
-                parents.add(parent)
-        for row in db.execute('''SELECT parent.source_subject_id FROM source_entity_bindings b
+                asserted.setdefault(fact['sourceSubjectId'], set()).add(parent)
+        for row in db.execute('''SELECT b.source_subject_id child,parent.source_subject_id FROM source_entity_bindings b
             JOIN entities e ON e.key=b.entity_key JOIN source_entity_bindings parent ON parent.entity_key=e.parent_key
             WHERE e.version_id=%s AND b.source_subject_id=ANY(%s::uuid[])''', (version_id, batch)):
-            parents.add(str(row['source_subject_id']))
+            asserted.setdefault(str(row['child']), set()).add(str(row['source_subject_id']))
+        parents = set()
+        for child, values in asserted.items():
+            parents |= mapped(child, values)
         pending = parents-seen
     return sorted(seen), sorted(collected.values(), key=lambda r:(r['created_at'],str(r['revision_id'])))
+
+
+def media(db, version, subjects, structure=None, *, plan=False):
+    """One climb's media, including original guide maps of its outline places.
+
+    Completion, its race check and the seal all use this same computation.
+    """
+    from . import climb_assets as assets
+    result, pending = assets.photos(db, version['id'], subjects=subjects)
+    if structure:
+        from .guide_outline import map_media
+        maps, waiting = map_media(db, version, structure, subjects, plan=plan)
+        result = [*result, *maps]; pending = sorted(set(pending) | set(waiting))
+    return result, pending
+
+
+def outline_structure(db, version):
+    """The verified outline used by assembly, when the source opted in."""
+    from . import guide_outline
+    if not guide_outline.enabled(db, version['id']):
+        return None
+    row = guide_outline.adopted(db, version['id'])
+    return row['structure'] if row else None
 
 
 def maintain(db):
@@ -356,11 +404,27 @@ def complete(work_id, generation):
         db.execute("UPDATE climb_work SET state='running',updated_at=now() WHERE id=%s", (work_id,))
         db.commit()
         job = {**job,'generation':generation}
-        subjects, rows = context(db, version['id'], job['subject_id'])
+        from . import guide_outline
+        structure = None
+        if guide_outline.enabled(db, version['id']):
+            structure = guide_outline.ensure(db, version, {'_workId': work_id, '_generation': generation})
+            if structure is None:
+                # The shared outline requirement wakes this climb when it is verified.
+                db.execute('''UPDATE climb_work SET state='waiting',blocker='["guide_outline_pending"]',
+                    completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',(generation,work_id))
+                return
+            db.commit()
+        chain = {}
+        subjects, rows = context(db, version['id'], job['subject_id'], structure, chain)
         from .auto_publish import review_context
         if review_context(db,version,subjects):
             db.commit()
-            subjects,rows=context(db,version['id'],job['subject_id'])
+            chain = {}
+            subjects,rows=context(db,version['id'],job['subject_id'],structure,chain)
+        overrides = {}
+        if structure:
+            from .guide_outline import parent_overrides
+            overrides = {k:v for k,v in parent_overrides(structure, chain).items() if k in subjects}
         pending = {}; obligations = {}
         settled = sorted(settled_subjects(db, version['id'], subjects, pending_work=pending,obligations=obligations))
         from .climb_discovery import obligations as original_obligations
@@ -390,7 +454,7 @@ def complete(work_id, generation):
                 completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',(generation,work_id))
             return
         assets.plan(db, version['id'], subjects=subjects, job=job)
-        media, pending_media = assets.photos(db, version['id'], subjects=subjects)
+        climb_media, pending_media = media(db, version, subjects, structure, plan=True)
         from .source_labels import labels
         label = next((s for s in labels(db) if s['sourceId']==str(version['source_id'])), None)
     owner = assembly.snapshot(str(version['source_id']))
@@ -398,11 +462,12 @@ def complete(work_id, generation):
         'approval':{'kind':'system_derivation' if r['automatic'] else 'fact_decision'}}} for i,r in enumerate(rows)]
     candidate = assembly.compiler('assembleClimb', {'climbSubjectId':str(job['subject_id']),
         'sourceId':str(version['source_id']),'rows':raw,'snapshot':owner,'settledSubjectIds':settled,
-        'photos':media,'pendingMediaSubjects':pending_media,
+        'photos':climb_media,'pendingMediaSubjects':pending_media,
+        **({'parentOverrides':overrides} if overrides else {}),
         **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})})
     candidate.update(_workId=work_id,_generation=generation,
         evidenceRevisionIds=sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in candidate['dependencies']),
-        mediaSha256=wire_digest([m for m in media if m['subjectId'] in candidate['dependencies']]),
+        mediaSha256=wire_digest([m for m in climb_media if m['subjectId'] in candidate['dependencies']]),
         requiredWork=pending_climb_work(candidate['dependencies'], pending, {}))
     with connect() as db:
         # DBOS serializes the durable invocation. Native planning above and
@@ -412,9 +477,9 @@ def complete(work_id, generation):
         db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version['id'],))
         fresh_rows=assembly.approved_rows(db,version['id'],subjects)
         fresh_settled=sorted(settled_subjects(db,version['id'],subjects))
-        fresh_media,fresh_pending=assets.photos(db,version['id'],subjects=subjects)
+        fresh_media,fresh_pending=media(db,version,subjects,structure)
         if (sorted(str(r['revision_id']) for r in fresh_rows)!=sorted(str(r['revision_id']) for r in rows)
-                or fresh_settled!=settled or wire_digest([fresh_media,fresh_pending])!=wire_digest([media,pending_media])):
+                or fresh_settled!=settled or wire_digest([fresh_media,fresh_pending])!=wire_digest([climb_media,pending_media])):
             # The completion event may have committed just before these new
             # dependency edges became visible. Reconcile that bounded race;
             # waiting for another source event could strand this climb forever.

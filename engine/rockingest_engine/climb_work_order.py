@@ -40,8 +40,14 @@ def preparation(db, first, kinds):
     from .climb_work import eligible_units
     rows=eligible_units(db,rows)
     if not rows:return None
-    if len(rows)<=256:annotate(db, rows)
-    selected = choose(rows) or next((r for r in rows if r['id']==first['id']),rows[0])
+    # The verified guide outline is a prerequisite shared by every climb of its
+    # source: its reading and independent check run before per-climb work.
+    structure = [r for r in rows if r['kind'] in ('climb_outline_read', 'climb_outline_verify')]
+    if structure:
+        selected = structure[0]
+    else:
+        if len(rows)<=256:annotate(db, rows)
+        selected = choose(rows) or next((r for r in rows if r['id']==first['id']),rows[0])
     # Callers executing cleanup need the exact original input, not the hints.
     full = db.execute('SELECT * FROM units WHERE id=%s', (selected['id'],)).fetchone()
     full.update({key: selected[key] for key in ('climb_work', 'climb_focus', 'climb_anchor') if key in selected})

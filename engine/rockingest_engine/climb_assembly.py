@@ -466,8 +466,9 @@ def proof(db, body):
     current = approved_rows(db, row['version_id'],deps)
     if sorted(str(r['revision_id']) for r in current if r['payload']['sourceSubjectId'] in deps)!=candidate['candidate']['evidenceRevisionIds']:
         raise ValueError('climb_evidence_changed')
-    from .climb_assets import photos
-    media,pending=photos(db,row['version_id'],subjects=deps)
+    from .climb_work import media as climb_media,outline_structure
+    version_row=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
+    media,pending=climb_media(db,version_row,deps,outline_structure(db,version_row))
     if set(pending)&set(deps) or wire_digest([m for m in media if m['subjectId'] in deps])!=candidate['candidate']['mediaSha256']:
         raise ValueError('climb_evidence_changed')
     if candidate['candidate']['missing']:

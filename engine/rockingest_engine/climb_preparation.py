@@ -19,6 +19,8 @@ def prepare(db, version, candidate, rows):
     if candidate['errors']:
         return
     records = candidate['records']
+    from .climb_work import outline_structure
+    outline = outline_structure(db, version)
     for record in records:
         fields = record['fields']
         if fields['kind'] not in ('SECTOR', 'AREA', 'REGION'):
@@ -32,7 +34,19 @@ def prepare(db, version, candidate, rows):
         context = {'schemaVersion': 1, 'neighbourEvidenceIds': evidence,
                    'boundary': {'basis': 'GUIDEBOOK' if fields['spatial']['footprint'] else 'UNKNOWN',
                                 'evidenceIds': fields['spatial']['evidenceIds'] if fields['spatial']['footprint'] else []}}
-        if maps:
+        stated = None
+        if outline:
+            from .guide_outline import container_maps
+            # With an adopted outline every delivered container is an outline place.
+            stated = container_maps(outline, record, version) or 'container_outside_outline:' + record['id']
+        if isinstance(stated, str):
+            # The verified outline owns this container's map statement; pending
+            # map staging or an unresolved statement is never an absence.
+            candidate['errors'].append(stated)
+            continue
+        if stated:
+            context['guideMaps'] = stated
+        elif maps:
             context['guideMaps'] = {'status': 'PRESENT', 'mapIds': maps}
         else:
             revisions = sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in subjects)
