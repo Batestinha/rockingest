@@ -184,6 +184,25 @@ measured native turns and current assembly blockers; they are scheduling hints,
 not evidence or permission to omit work. An unproductive turn loses this
 preference and returns to ordinary fair scheduling. Source order, retained paid
 results, independent verification and immutable requests remain enforced.
+The native work boundary is a **climb context**: one climb's current required
+source targets and their physical dependencies. It is versioned by those exact
+dependency hashes, not the completion state of the whole guide or the revision
+of an unrelated branch. Selecting a climb must select the actual work scope,
+not merely give a whole-guide job higher queue priority. Repair and its next
+independent review retain that context, including any new parent or supporting
+feature introduced by the repair. A removed required record still needs review
+of its original source coverage. The full originals and candidate remain
+available as evidence; scope never hides a contradiction affecting the climb.
+
+An independently verified parent target can be published and reused while its
+source graph's other climbs remain pending. Accepting a context does not finish
+the source, approve neighbouring climbs, resolve out-of-scope findings or waive
+map, media, boundary and access work. Exact checks and approvals retain their
+normal authority. Already attempted requests, human feedback and explicit
+native inspection/repair plans keep their exact scope and evidence. New ordinary
+requests may be replaced with an immutable climb-context request and a technical
+replacement receipt, which grants no accepted coverage.
+
 When switching climbs, prefer neighbours: the same cliff or boulder, then the
 same sector, area and region, using available source positions within those
 groups. The last admitted climb retains this preference across restarts; it

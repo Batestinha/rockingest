@@ -28,7 +28,7 @@ class DispatchContextTests(unittest.TestCase):
 
     def test_only_selected_inputs_are_refreshed_once_before_dispatch(self):
         cases=[self.pending() for _ in range(3)];calls=[]
-        def refreshed(db,row,packet,identity_scope=None):
+        def refreshed(db,row,packet,identity_scope=None,evidence_scope=None):
             calls.append(str(row['id']))
             return {**packet,'dispatchFixtureGeneration':'new source context'}
         with connect() as db:
@@ -57,7 +57,7 @@ class DispatchContextTests(unittest.TestCase):
             held.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(blocked[1]['version_id'],))
             with connect() as db:
                 db.execute('UPDATE settings SET paused=false WHERE id=1')
-                with patch.object(engine,'handoff_context',side_effect=lambda db,row,packet,identity_scope=None:packet) as refresh,patch.object(scheduler,'admission_reason',return_value=None):
+                with patch.object(engine,'handoff_context',side_effect=lambda db,row,packet,identity_scope=None,evidence_scope=None:packet) as refresh,patch.object(scheduler,'admission_reason',return_value=None):
                     scheduler.schedule(db)
                 self.assertEqual(refresh.call_count,2)
                 self.assertNotIn(blocked[0],[str(c.args[1]['id']) for c in refresh.call_args_list])

@@ -331,6 +331,9 @@ def findings(db, identifier):
 def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=None, **extra):
     from .field_reconciliation import is_packet,queue
     if is_packet(packet):return queue(db,row,kind,packet,**extra)
+    from .climb_context_work import scoped as scoped_climb, active as climb_context_active
+    if climb_context_active(extra.get('climbContext')):
+        extra=scoped_climb(graph_for(db,row),packet,extra)
     if kind!='format_interpretation':
         original=packet
         image_scope=extra.get('scope')
@@ -396,7 +399,8 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
         extra['instructions']=(extra.get('instructions') or '')+'\nGroup the supplied identityImageContext obligations into source-coherent steps. '
         extra['instructions']+='Each step may require at most four distinct original context images; use their exact target/anchor IDs. '
         extra['instructions']+='Do not discard a supported identity because its original is deferred from this bounded call.'
-    if kind=='review_interpretation' and extra.get('evidenceScope') is not None and extra.get('scope'):
+    if (kind=='review_interpretation' and extra.get('evidenceScope') is not None and extra.get('scope')
+            and not climb_context_active(extra.get('climbContext'))):
         # A native plan explicitly requested this new source comparison. A
         # previous unchanged value check cannot replace that independent review.
         valid=set(k.dependencies(graph_for(db,row),packet))
@@ -415,6 +419,8 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
             extra['instructions']=(extra.get('instructions') or '')+'\nThe current step has no reviewable targets within its available originals. Replan all remaining source-coherent steps within the original-image budget.'
             db.execute("UPDATE interpretation_units SET state='diagnosing',completed_at=NULL WHERE id=%s",(row['id'],))
         else:extra['targets']=visible
+    if climb_context_active(extra.get('climbContext')):
+        extra=scoped_climb(graph_for(db,row),packet,extra)
     data={'recipe':k.RECIPE,'interpretationId':str(row['id']),'rootId':str(row['id']),
           'lane':'advance' if kind=='understand' else 'recovery',
           'evidenceBlob':blobs.put(canonical(packet)),'revisionId':str(row['revision_id']) if row.get('revision_id') else None,
@@ -1159,6 +1165,12 @@ originals and material relationships are accounted for; do not merely endorse ea
 Only this final review can accept the whole record. Reject concrete errors or contradictions with
 actionable findings. Do not require every original in one call or treat bounded delivery as ambiguity.'''
     if kind!='format_interpretation':
+        from .climb_context_work import active as climb_context_active, GUIDANCE as CLIMB_CONTEXT_GUIDANCE
+        if climb_context_active(data.get('climbContext')):
+            instruction=instruction.replace('The first review must cover the entire interpretation.',
+                'This review covers the requested climb context; other source records retain their pending checks.')
+            instruction+='\n'+CLIMB_CONTEXT_GUIDANCE
+            payload['climbContext']=data['climbContext']
         from .claim_meanings import GUIDANCE
         instruction+='\n'+GUIDANCE+'\n'+GEOMETRY_ACCEPTANCE
         from .geometry_review import POLICY as GEOMETRY_REVIEW_POLICY, GUIDANCE as GEOMETRY_REVIEW_GUIDANCE
@@ -1288,6 +1300,11 @@ def next_review(db, row, packet, graph, **extra):
     # A finding on a formerly accepted record invalidates that check even if
     # the object bytes did not change (e.g. new contradictory source evidence).
     required=sorted(set(required)|{f['target'] for f in issues if f['target'] in deps})
+    from .climb_context_work import active,targets
+    if active(extra.get('climbContext')):
+        scope=targets(graph,packet,extra['climbContext'])
+        required=[target for target in required if target in scope]
+        issues=[issue for issue in issues if issue['target'] in scope or issue['target']=='graph']
     queued=work(db,row,'review_interpretation',packet,targets=required,findings=issues,**extra)
     db.execute("""UPDATE interpretation_units SET completed_at=NULL,state=CASE WHEN EXISTS(
         SELECT 1 FROM units WHERE id=%s AND kind='diagnose_interpretation')
@@ -1385,9 +1402,7 @@ def queue_repair(db,row,packet,graph,**extra):
             row={**row,'strategy':1,'stagnant_rounds':0}
             extra['instructions']='Reassess the affected dependency cluster using the expanded original-source context; retain unaffected checks.\n'+(extra.get('instructions') or '')
         else:
-            queued=work(db,row,'diagnose_interpretation',packet,findings=issues,cycle=extra.get('cycle'),
-                **({'reviewInstructions':extra['reviewInstructions'],'instructions':extra['instructions']}
-                   if extra.get('reviewInstructions') else {}))
+            queued=work(db,row,'diagnose_interpretation',packet,findings=issues,**extra)
             db.execute("UPDATE interpretation_units SET state='diagnosing',stagnant_rounds=0 WHERE id=%s",(row['id'],))
             return queued
     queued=work(db,row,'repair_interpretation',packet,findings=issues,**extra)
@@ -1447,11 +1462,13 @@ def recover_technical_failure(db, unit, code):
     if unit['kind'] not in KINDS or not should_replan(unit, code):
         return False
     row,packet,graph=request_context(db,unit)
+    from .climb_context_work import carry
+    context=carry(unit['input'])
     if unit['kind']=='review_interpretation' and len(unit['input'].get('targets',[]))>1:
         batch=max(1,len(unit['input']['targets'])//2)
         work(db,row,'review_interpretation',packet,targets=unit['input']['targets'][:batch],
              findings=findings(db,row['id']),cycle=str(unit['id']),checkBatchSize=batch,
-             repairPlan=unit['input'].get('repairPlan'))
+             repairPlan=unit['input'].get('repairPlan'),**context)
     else:
         if not row['revision_id']:
             # An empty draft records missing work, never inferred knowledge.
@@ -1465,7 +1482,7 @@ def recover_technical_failure(db, unit, code):
             'Repeated bounded calls ended without a usable completion: '+code,packet['targets'],
             'Plan smaller coherent source groups or dependency checks and reuse all retained records. A timeout is not source ambiguity.')
         save_findings(db,row,row['revision_id'],[issue],'technical')
-        work(db,row,'diagnose_interpretation',packet,findings=findings(db,row['id']),cycle=str(unit['id']))
+        work(db,row,'diagnose_interpretation',packet,findings=findings(db,row['id']),cycle=str(unit['id']),**context)
         db.execute("UPDATE interpretation_units SET state='diagnosing' WHERE id=%s",(row['id'],))
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
         (Jsonb({'replannedAfter':code,'acceptedCoverage':False,'retainedAttempts':True}),unit['id']))
@@ -1497,6 +1514,8 @@ def commit(db,unit,version,result):
     data=unit['input'];row,packet,previous=request_context(db,unit)
     review_context=({'reviewInstructions':data['reviewInstructions']} if data.get('reviewInstructions') else {})
     review_instructions=({'instructions':data['reviewInstructions']} if review_context else {})
+    from .climb_context_work import carry as carry_climb_context, pending as context_pending
+    review_context.update(carry_climb_context(data))
     if result.get('contextBlob'):
         packet=json.loads(blobs.read(result['contextBlob']))
         data={**data,'evidenceBlob':result['contextBlob']}
@@ -1672,10 +1691,14 @@ def commit(db,unit,version,result):
     structurally_blocked={f['target'] for f in structural}
     continuing={k.finding_id(row['id'],f) for f in new_findings}
     prior={f['id']:f for f in before_findings}
+    from .climb_context_work import active as context_active,targets as context_targets
+    disposition_scope=(context_targets(previous,packet,data['climbContext'])|set(data['climbContext']['targets'])
+                       if context_active(data.get('climbContext')) else None)
     for disposition in assessment['dispositions']:
         old=prior.get(disposition['id'])
         if not old or disposition['id'] in continuing or old['origin']=='structural': continue
         target=old['target']
+        if disposition_scope is not None and target not in disposition_scope:continue
         if disposition['status'] in ('resolved','not_applicable') and target not in structurally_blocked and (
                 target not in deps or given.get(target,{}).get('status')=='accepted'):
             db.execute('''UPDATE interpretation_findings SET state=%s,resolved_revision_id=%s,
@@ -1704,6 +1727,15 @@ def commit(db,unit,version,result):
     result['published']=publish(db,row,previous,packet,current,deps,unit['id'],blocked)
     result['progress']=gain
     complete=not data.get('repairPlan') and not open_issues and bool(deps) and all(current.get(t)=='accepted' for t in deps)
+    if context_active(data.get('climbContext')) and not data.get('repairPlan'):
+        if context_pending(previous,packet,data,current,open_issues):
+            scope=context_targets(previous,packet,data['climbContext'])
+            open_issues=[f for f in open_issues if f['target'] in scope or f['target']=='graph']
+            structural=[f for f in structural if f['target'] in scope or f['target']=='graph']
+        else:
+            # This context is verified; ordinary arbitration may select another
+            # climb. Never turn that into whole-source acceptance.
+            review_context.pop('climbContext',None)
     if complete:
         finish_verified(db,row)
     elif data.get('repairPlan'):
@@ -1714,6 +1746,9 @@ def commit(db,unit,version,result):
     elif not open_issues and not structural:
         from .review_batches import ordered_targets
         remaining=ordered_targets(previous,(t for t in deps if current.get(t)!='accepted'))
+        if review_context.get('climbContext'):
+            scope=context_targets(previous,packet,review_context['climbContext'])
+            remaining=[t for t in remaining if t in scope]
         # First request reviews the whole graph. If output capacity prevents a
         # complete receipt, retain every accepted check and request only the
         # remainder; repeated incomplete replies reduce review batch size.

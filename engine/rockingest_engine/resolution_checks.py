@@ -43,9 +43,10 @@ def recover(db, row, packet, graph, review, assessment, issues, *, replaced=None
         evidence.update(refs)
     marker = {'policy': POLICY, 'reviewWorkId': str(review['id']),
               'findingIds': sorted(f['id'] for f in issues), 'requiredChecks': required}
+    from .climb_context_work import carry
     identifier = engine.work(db, row, 'review_interpretation', packet,
         targets=required, scope=required, evidenceScope=sorted(evidence), findings=issues,
-        cycle=str(review['id']), **{MARKER: marker},
+        cycle=str(review['id']), **{MARKER: marker}, **carry(review['input']),
         instructions='The retained native reviewer resolved these findings but omitted their target checks. '
         'Independently inspect the CURRENT candidate and supplied original evidence; return the required '
         'checks and explicit finding dispositions. Prior resolution text is not accepted proof. '

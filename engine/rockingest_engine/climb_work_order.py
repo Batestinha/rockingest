@@ -105,7 +105,8 @@ def annotate(db, units):
             # one step before that exact dependency can be reviewed again.
             if unit['kind'] == 'review_interpretation' and targets and not targets.intersection(pending['targets']):
                 continue
-            related[info['climbId']] = info
+            related[info['climbId']] = {**info, 'requiredTargets': pending['targets'],
+                                      'requiredRevisionId': pending['revisionId']}
         # Access calculations carry the exact source records, not a native root.
         for record in [data.get('approach'), data.get('sector'), data.get('parking')]:
             if record:
@@ -171,9 +172,18 @@ def choose(candidates, history=None):
     def seconds(c):
         old = previous(c)
         return max(1, old.get('seconds') or default_seconds)
-    def benefit(c):
-        return sum(1 / max(1, info['blockers']) for info in c['climb_work'].values()) / seconds(c)
     anchor = next((c.get('climb_anchor') for c in eligible if c.get('climb_anchor')), None)
+    def context(c):
+        return min(c['climb_work'].values(),
+                   key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))
+    def benefit(c):
+        # The admitted request now covers one climb context, not every target
+        # anywhere on a shared page. Count only work that this scope can help.
+        selected = set(context(c).get('requiredTargets', []))
+        def fraction(info):
+            needed = set(info.get('requiredTargets', []))
+            return len(selected & needed) / len(needed) if selected and needed else 1
+        return sum(fraction(info) / max(1, info['blockers']) for info in c['climb_work'].values()) / seconds(c)
     focus = min((info for c in eligible for info in c['climb_work'].values()),
                 key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))['climbId']
     def order(c):
@@ -182,6 +192,5 @@ def choose(candidates, history=None):
     focused = min((c for c in eligible if focus in c['climb_work']), key=order)
     efficient = min(eligible, key=order)
     selected = efficient if benefit(efficient) > benefit(focused) else focused
-    selected['climb_focus'] = min(selected['climb_work'].values(),
-        key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))
+    selected['climb_focus'] = context(selected)
     return selected
