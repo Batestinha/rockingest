@@ -132,6 +132,10 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if candidate['errors']==['climb_location_not_established']:
         from .climb_recovery import recheck_whereabouts
         recheck_whereabouts(db,version['id'],candidate)
+    if ('source_parent_unresolved' in candidate['errors']
+            and 'unfinished_subject:'+candidate['subjectId'] not in candidate['errors']):
+        from .climb_recovery import recheck_ancestry
+        recheck_ancestry(db,version['id'],candidate,raw_rows)
     if ('physical_rock_unresolved' in candidate['errors']
             and 'unfinished_subject:'+candidate['subjectId'] not in candidate['errors']):
         # An in-flight source review already owns this climb. Reopening its

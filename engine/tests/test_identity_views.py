@@ -236,3 +236,31 @@ class IndependentIdentityViewTests(unittest.TestCase):
         with connect() as db:
             row,packet,_=self.context(db,root)
             self.assertEqual(engine.handoff_context(db,row,packet)['identities'],[])
+
+    def test_keyless_context_parent_retrieves_foreign_defining_original_without_accepting_it(self):
+        from rockingest_engine.identity_views import pending_definitions
+        first,second,version,key=self.views()
+        with connect() as db:
+            row,packet,graph=self.context(db,second)
+            original,original_packet,_=self.context(db,first)
+            packet['anchors'].append(copy.deepcopy(original_packet['anchors'][0]))
+            graph=copy.deepcopy(graph)
+            graph['entities']=[{**graph['entities'][0],'existingKey':None,
+                               'evidence':['t1'],'definitionEvidence':['t1']}]
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id IN (%s,%s) ORDER BY interpretation_id,target,dependency_sha256',
+                              (first,second)).fetchall()
+            hints,origins=pending_definitions(db,row,packet,{},graph,[])
+            self.assertIn(key,hints,'A context-only parent can discover its defining reading before knowing its key')
+            self.assertEqual(hints[key]['citation']['anchorId'],'t1')
+            self.assertEqual(origins[key]['interpretationId'],first)
+            graph['entities'] += [{**graph['entities'][0],'id':'unrelated-'+str(n),
+                'evidence':['000-unrelated-'+str(n)],'definitionEvidence':['000-unrelated-'+str(n)]}
+                for n in range(80)]
+            selected,_=pending_definitions(db,row,packet,{},graph,[],targets=['entity:'+graph['entities'][0]['id']])
+            self.assertIn(key,selected,'Other page entries cannot crowd the selected parent out of bounded retrieval')
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id IN (%s,%s) ORDER BY interpretation_id,target,dependency_sha256',
+                                             (first,second)).fetchall())
+            graph['entities']=graph['entities'][:1]
+            graph['entities'][0].update(evidence=['not-the-same-original'],definitionEvidence=['not-the-same-original'])
+            self.assertEqual(pending_definitions(db,row,packet,{},graph,[]),({},{}),
+                             'The same display name alone cannot establish a source identity candidate')

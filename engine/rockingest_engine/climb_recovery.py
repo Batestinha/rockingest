@@ -80,6 +80,46 @@ def recheck_rock(db,version_id,candidate):
         'A source-supported rock identity and whereabouts must be established before delivery.','rock')
 
 
+def recheck_ancestry(db,version_id,candidate,raw_rows):
+    """A dangling parent reference owes native identity/definition recovery.
+
+    Target only the published child relationship. The source reviewer must
+    resolve it against defining originals; this function creates no parents.
+    """
+    from .current_publications import active_sql
+    from .interpretation import graph_for
+    available={r['payload']['sourceSubjectId'] for r in raw_rows if r['payload']['operation']=='upsert'}
+    affected=[]
+    for row in raw_rows:
+        fact=row['payload'];value=fact['value']
+        if fact['sourceSubjectId'] not in candidate['dependencies'] or fact['operation']!='upsert' or not isinstance(value,dict):continue
+        parent=(value.get('targetSourceSubjectId') if fact['field']=='subject_relation' and value.get('relation')=='parent'
+                else (value.get('subject') or {}).get('parentSourceSubjectId') if fact['field']=='spatial_observation' else None)
+        if parent and parent not in available:affected.append(str(row['revision_id']))
+    if not affected:return
+    rows=db.execute('''SELECT p.interpretation_id,array_agg(DISTINCT p.target) targets
+        FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
+        JOIN interpretation_publications p ON p.fact_id=f.id
+        WHERE r.id=ANY(%s::uuid[]) AND f.version_id=%s AND NOT f.superseded AND NOT f.removed
+        AND '''+active_sql()+''' GROUP BY p.interpretation_id''',(affected,version_id)).fetchall()
+    for row in rows:
+        source=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['interpretation_id'],)).fetchone()
+        if not source or not source['revision_id']:continue
+        graph=graph_for(db,source);packet=json.loads(blobs.read(source['evidence_blob']))
+        deps=knowledge.dependencies(graph,packet);targets=sorted(set(row['targets'])&deps.keys())
+        if not targets:continue
+        request_id=stable_id('climb-missing-parent-definition-v1',version_id,row['interpretation_id'],
+                            [(target,deps[target]) for target in targets])
+        recheck(db,row['interpretation_id'],targets,
+            'A published parent reference has no current defining source facts for RockSuite assembly. '
+            'Inspect the cited original definitions and compare their registered source identities. '
+            'Reuse the actual source-defined parent key when the originals establish the same place; '
+            'a read-only context mention alone cannot create a new area or region. '
+            'Do not invent an intermediate container or remove a supported parent to pass this check. '
+            'Keep genuine missing ancestry explicit and unfinished defining-source work pending.',
+            request_id,climb_id=candidate['id'])
+
+
 def recheck_photo(db,unit,reason):
     targets=db.execute('''SELECT p.interpretation_id,array_agg(DISTINCT p.target) targets
         FROM climb_photo_associations a JOIN source_fact_revisions r ON r.id=a.revision_id

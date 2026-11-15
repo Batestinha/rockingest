@@ -165,11 +165,57 @@ class ClimbRecoveryTests(unittest.TestCase):
         self.assertIsNotNone(pending['input'].get('climbContext'))
         self.assertEqual(pending['input']['climbContext']['climbId'],candidate['id'])
 
+    def test_missing_parent_requests_only_its_current_child_definition_and_reuses_evidence_key(self):
+        row,packet,graph,candidate=self.source()
+        ancestor,subject=self.ancestor(row,packet,graph);candidate['dependencies'].append(subject)
+        with connect() as db,patch.object(climb_recovery,'recheck') as request:
+            raw=db.execute('''SELECT r.id revision_id,r.payload FROM source_fact_revisions r
+                JOIN facts f ON f.delivery_revision_id=r.id
+                JOIN interpretation_publications p ON p.fact_id=f.id
+                WHERE p.interpretation_id=%s AND p.target='entity:3' ''',(row['id'],)).fetchall()
+            self.assertTrue(raw)
+            climb_recovery.recheck_ancestry(db,row['version_id'],candidate,raw)
+            self.assertEqual(request.call_count,1)
+            call=request.call_args
+            self.assertEqual(str(call.args[1]),str(row['id']))
+            self.assertEqual(call.args[2],['entity:3'])
+            self.assertEqual(call.kwargs['climb_id'],candidate['id'])
+            candidate['dependencySha256']=digest('Unrelated parent progress')
+            climb_recovery.recheck_ancestry(db,row['version_id'],candidate,raw)
+            self.assertEqual(request.call_args.args[-1],call.args[-1])
+            request.reset_mock()
+            db.execute("UPDATE interpretation_projection_heads SET active_fact_ids='[]' WHERE interpretation_id=%s",(row['id'],))
+            climb_recovery.recheck_ancestry(db,row['version_id'],candidate,raw)
+            request.assert_not_called()
+
+    def test_required_parent_recovery_checkpoints_and_resumes_an_unattempted_native_plan(self):
+        from rockingest_engine.climb_plan_checkpoint import KEY,POLICY
+        row,packet,_,candidate=self.source()
+        queued=self.queued_review(row,packet,scope=['claim:grade3'],repairPlan=[],
+                                  instructions='Review the remaining source grade.')
+        with connect() as db:
+            before=db.execute('SELECT * FROM units WHERE id=%s',(queued,)).fetchone()
+            climb_recovery.recheck_rock(db,row['version_id'],candidate)
+            old=db.execute('SELECT * FROM units WHERE id=%s',(queued,)).fetchone()
+            self.assertEqual(old['input'],before['input'])
+            self.assertEqual(old['receipt']['checkpointedForClimb'],candidate['id'])
+            recovery=db.execute('SELECT * FROM units WHERE id=%s',(old['receipt']['replacedByClimbRecovery'],)).fetchone()
+            self.assertEqual(recovery['input'][KEY],{'policy':POLICY,'workId':str(queued)})
+            self.assertNotIn('Review the remaining source grade.',recovery['input']['instructions'])
+            self.assertEqual(db.execute('SELECT budget_from FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['budget_from'],row['budget_from'])
+        self.execute(str(recovery['id']),self.accepted(recovery))
+        resumed=self.next_work(str(row['id']))
+        self.assertEqual(resumed['input']['resumedPlanFrom'],str(queued))
+        self.assertEqual(resumed['input']['scope'],before['input']['scope'])
+        self.assertEqual(resumed['input']['repairPlan'],before['input']['repairPlan'])
+        self.assertEqual(resumed['input']['instructions'],before['input']['instructions'])
+        self.assertNotIn('climbContext',resumed['input'])
+
     def test_required_recovery_preserves_inflight_or_explicitly_scoped_work(self):
-        for mode in ('inflight','plan','feedback','attempted'):
+        for mode in ('inflight','scope','feedback','attempted'):
             with self.subTest(mode=mode):
                 row,packet,_,candidate=self.source()
-                extra=({'scope':['claim:grade3'],'repairPlan':[]} if mode=='plan' else
+                extra=({'scope':['claim:grade3']} if mode=='scope' else
                        {'feedbackId':uid(),'instructions':'Review human feedback'} if mode=='feedback' else {})
                 queued=self.queued_review(row,packet,**extra)
                 with connect() as db:
