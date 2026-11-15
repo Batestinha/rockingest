@@ -187,15 +187,27 @@ lists and the guide-map inventory) and has it independently verified. Only the
 verified outline supplies container ancestry: region > area > sector, and the
 named subdivisions that are physical rocks. It also assigns every earlier
 container or rock reading of the source exactly once: the same place, a rock
-inside a sector, not a place, or outside the guide. A climb keeps its own
-evidence and rock; its earlier container readings are replaced by their outline
-places and are neither assembled nor delivered.
+inside a sector, not a place, outside the guide, or unresolved. A climb keeps its
+own evidence and rock. An earlier reading of one of its places is never assembled
+or delivered as its own record: it contributes its reviewed facts, except its name
+and parent, to that outline place, for every climb of the place. The place cites
+the reading as a source but never claims its identity. Access stated about a rock
+belongs to the outline sector holding that rock; an identical approach statement
+read twice is one approach. Because the outline answered such a reading's identity
+question, the reading's own review need not be settled before delivery; its
+reviewed facts are bound to the seal like any other evidence and its media must be
+ready.
 
 The outline is one shared climb requirement. A climb waits for it with the
 explicit blocker `guide_outline_pending`; when it is verified every waiting
 climb wakes. A proposal failing the deterministic structure rules goes straight
 to correction without an independent review; a rejected review returns its
-findings to a new reading; after three rounds the requirement is blocked as
+findings to a new reading, which answers them with a patch. The review of a
+correction round checks only the findings it answered and the statements its patch
+changed (with their parents, children and readings); other disputes are kept as
+advisories with the adopted outline, so independent reviewers cannot flip settled
+judgment calls back and forth. Findings that only leave a reading unresolved are
+applied without another reading. After twelve rounds the requirement is blocked as
 `guide_outline_unverified`, never adopted. The verified outline is published as
 system-derived Raw Facts with automatic approvals, so the existing seal, approval
 and receiver checks apply unchanged. Each container's guide-map statement comes

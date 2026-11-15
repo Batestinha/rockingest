@@ -208,13 +208,73 @@ def context(db, version_id, subject_id, structure=None, chain_parents=None):
     return sorted(seen), sorted(collected.values(), key=lambda r:(r['created_at'],str(r['revision_id'])))
 
 
-def media(db, version, subjects, structure=None, *, plan=False):
+ACCESS_FIELDS = ('served_by_parking', 'approach_route')
+# The verified outline alone states its places' names and parents.
+OUTLINE_STRUCTURE = ('name', 'source_name', 'subject_relation')
+
+
+def outline_rows(db, version_id, readings, evidence, access):
+    """Reviewed facts of outline-assigned readings, as assembly uses them.
+
+    A reading the outline identified as one of the climb's places contributes
+    every reviewed fact except its name and parent; a reading that only states
+    access for one of the climb's sectors contributes only that access.
+    Completion, its race check and the seal all use this same selection.
+    """
+    from .climb_assembly import approved_rows
+    readings = sorted(set(readings) & (set(evidence) | set(access)))
+    rows = []
+    for row in approved_rows(db, version_id, readings) if readings else []:
+        fact = row['payload']
+        if fact['sourceSubjectId'] in evidence:
+            if fact['field'] in OUTLINE_STRUCTURE:
+                continue
+        elif fact['field'] not in ACCESS_FIELDS:
+            continue
+        rows.append(row)
+    return rows
+
+
+def outline_evidence(db, version_id, structure, subjects):
+    """Evidence the verified outline assigns to the places of one climb.
+
+    Every earlier reading the outline identified as one of these places
+    contributes its reviewed evidence to that place, so every climb of a place
+    delivers the same place evidence. Access stated about a rock belongs to the
+    outline sector holding that rock. Returns the extra rows, reading -> place
+    and reading -> sector maps for the assembler.
+    """
+    if not structure:
+        return [], {}, {}
+    nodes, legacy, rocks = structure['nodes'], structure['legacy'], structure.get('legacyRocks', {})
+    reached = {s for s in subjects if s in nodes}
+    evidence = {reading: place for reading, place in legacy.items() if place in reached}
+    sectors = {s for s in reached if nodes[s]['kind'] == 'SECTOR'}
+    access = {}
+    for reading, place in legacy.items():
+        node = nodes.get(place) if place else None
+        if place in sectors:
+            access[reading] = place
+        elif node and node['kind'] in ('CLIFF', 'BOULDER') and node['parentSubjectId'] in sectors:
+            access[reading] = node['parentSubjectId']
+    for rock, sector in rocks.items():
+        if sector in sectors:
+            access[rock] = sector
+    extra = (set(evidence) | set(access)) - set(subjects)
+    return outline_rows(db, version_id, extra, evidence, access), evidence, access
+
+
+def media(db, version, subjects, structure=None, *, plan=False, evidence=()):
     """One climb's media, including original guide maps of its outline places.
 
-    Completion, its race check and the seal all use this same computation.
+    Completion, its race check and the seal all use this same computation. The
+    outline states its places' guide maps: an outline-assigned reading's earlier
+    map assignments are not repeated.
     """
     from . import climb_assets as assets
     result, pending = assets.photos(db, version['id'], subjects=subjects)
+    if evidence:
+        result = [m for m in result if not (m['subjectId'] in evidence and m['media']['kind'] == 'SOURCE_MAP')]
     if structure:
         from .guide_outline import map_media
         maps, waiting = map_media(db, version, structure, subjects, plan=plan)
@@ -422,6 +482,7 @@ def complete(work_id, generation):
             chain = {}
             subjects,rows=context(db,version['id'],job['subject_id'],structure,chain)
         overrides = {}
+        evidence_rows, evidence, access = outline_evidence(db, version['id'], structure, subjects)
         if structure:
             from .guide_outline import parent_overrides
             overrides = {k:v for k,v in parent_overrides(structure, chain).items() if k in subjects}
@@ -453,8 +514,10 @@ def complete(work_id, generation):
             db.execute('''UPDATE climb_work SET state='waiting',blocker='["source_definition_pending"]',
                 completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',(generation,work_id))
             return
-        assets.plan(db, version['id'], subjects=subjects, job=job)
-        climb_media, pending_media = media(db, version, subjects, structure, plan=True)
+        rows = sorted([*rows, *evidence_rows], key=lambda r: (r['created_at'], str(r['revision_id'])))
+        media_subjects = sorted(set(subjects) | set(evidence))
+        assets.plan(db, version['id'], subjects=media_subjects, job=job)
+        climb_media, pending_media = media(db, version, media_subjects, structure, plan=True, evidence=evidence)
         from .source_labels import labels
         label = next((s for s in labels(db) if s['sourceId']==str(version['source_id'])), None)
     owner = assembly.snapshot(str(version['source_id']))
@@ -464,20 +527,24 @@ def complete(work_id, generation):
         'sourceId':str(version['source_id']),'rows':raw,'snapshot':owner,'settledSubjectIds':settled,
         'photos':climb_media,'pendingMediaSubjects':pending_media,
         **({'parentOverrides':overrides} if overrides else {}),
+        **({'outlineEvidence':evidence} if evidence else {}),
+        **({'outlineAccess':access} if access else {}),
         **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})})
     candidate.update(_workId=work_id,_generation=generation,
         evidenceRevisionIds=sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in candidate['dependencies']),
         mediaSha256=wire_digest([m for m in climb_media if m['subjectId'] in candidate['dependencies']]),
-        requiredWork=pending_climb_work(candidate['dependencies'], pending, {}))
+        requiredWork=pending_climb_work(candidate['dependencies'], pending, {}),
+        **({'outlineEvidence':evidence,'outlineAccess':access} if evidence or access else {}))
     with connect() as db:
         # DBOS serializes the durable invocation. Native planning above and
         # recovery below take the native version lock before any requirement
         # completion can wake and lock another climb. This transaction only
         # prepares one climb; the owner HTTP request already finished above.
         db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version['id'],))
-        fresh_rows=assembly.approved_rows(db,version['id'],subjects)
+        fresh_rows=[*assembly.approved_rows(db,version['id'],subjects),
+                    *outline_evidence(db,version['id'],structure,subjects)[0]]
         fresh_settled=sorted(settled_subjects(db,version['id'],subjects))
-        fresh_media,fresh_pending=media(db,version,subjects,structure)
+        fresh_media,fresh_pending=media(db,version,media_subjects,structure,evidence=evidence)
         if (sorted(str(r['revision_id']) for r in fresh_rows)!=sorted(str(r['revision_id']) for r in rows)
                 or fresh_settled!=settled or wire_digest([fresh_media,fresh_pending])!=wire_digest([climb_media,pending_media])):
             # The completion event may have committed just before these new

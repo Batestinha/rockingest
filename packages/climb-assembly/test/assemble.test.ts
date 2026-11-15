@@ -180,4 +180,40 @@ describe('producer-owned climb assembly',()=>{
     f.input.settledSubjectIds.push(duplicate,otherArea);
     expect(assemble(f.input).every(c=>c.errors.some(e=>e.startsWith('source_parent_conflict:')))).toBe(true);
   });
+  it('gives an outline place its readings\' evidence and its rocks\' access, never their names, parents or identity',()=>{
+    const f=fixture(),reading=randomUUID();
+    const as=(subject:string,kind:string,r:ReturnType<typeof f.row>)=>({...r,fact:{...r.fact,sourceSubjectId:subject,subjectKind:kind}});
+    const claim={schemaVersion:1,name:null,parking:{name:'Parking',point:null,where:'Near the lighthouse'},directions:'Walk down the coastal path',
+      minutes:null,metres:null,steepnessStars:null,safetyStars:null,line:null,lineOrigin:null};
+    f.input.rows.push(
+      // An earlier reading of the outline sector, at the wrong level and under another parent.
+      as(reading,'area',f.row('sector','name','Old reading name')),
+      as(reading,'area',f.row('sector','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:f.ids.region})),
+      as(reading,'area',f.row('sector','description','Sector notes from the guide')),
+      as(reading,'area',f.row('sector','approach_route',claim)),
+      // The same approach read again on the sector's own page, and another approach stated on its rock.
+      f.row('sector','approach_route',structuredClone(claim)),
+      f.row('rock','approach_route',{...claim,directions:'Abseil from the top'}));
+    const input={...f.input,climbSubjectId:f.ids.climb,outlineEvidence:{[reading]:f.ids.sector},outlineAccess:{[f.ids.rock]:f.ids.sector}};
+    const c=assembleClimb(input);
+    expect(c.errors).toEqual([]);
+    const sector=c.records.find(r=>r.fields.kind==='SECTOR')!,rock=c.records.find(r=>r.fields.kind==='BOULDER')!;
+    expect(sector.fields.name).toBe('sector');
+    expect(sector.fields.description).toContain('Sector notes from the guide');
+    expect(sector.fields.parentId).toBe(c.records.find(r=>r.fields.kind==='AREA')!.id);
+    expect(sector.fields.sources.map(s=>s.subjectId)).toEqual([f.ids.sector,reading]);
+    expect(sector.aliases.some(a=>a.endsWith(':'+reading)||a.endsWith(':'+f.ids.rock))).toBe(false);
+    expect(rock.aliases.some(a=>a.endsWith(':'+f.ids.rock))).toBe(true);
+    const approaches=c.records.filter(r=>r.fields.kind==='APPROACH');
+    expect(approaches.map(a=>a.fields.description).sort()).toEqual(['Abseil from the top','Walk down the coastal path']);
+    expect(approaches.every(a=>a.fields.sectorId===sector.id)).toBe(true);
+    expect(approaches.find(a=>a.fields.description==='Walk down the coastal path')!.evidenceIds).toHaveLength(2);
+    expect(c.records.filter(r=>r.fields.kind==='PARKING')).toHaveLength(1);
+    // The outline answered the reading's identity question: its own review need not be settled.
+    expect(c.outlineSubjects).toEqual([reading]);
+    expect(c.dependencies).toContain(reading);
+    const unsettled=assembleClimb({...input,settledSubjectIds:input.settledSubjectIds.filter(id=>id!==f.ids.rock)});
+    expect(unsettled.errors).toEqual(['unfinished_subject:'+f.ids.rock]);
+    expect(assembleClimb({...input,pendingMediaSubjects:[reading]}).errors).toEqual(['unfinished_media:'+reading]);
+  });
 });
