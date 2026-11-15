@@ -35,7 +35,7 @@ POLICY = 'guide-outline-v1'
 READ = 'climb_outline_read'
 VERIFY = 'climb_outline_verify'
 KINDS = (READ, VERIFY)
-MAX_ROUNDS = 8
+MAX_ROUNDS = 10
 MAP_IMAGES = 8
 REQUIREMENT = 'guide-outline'
 NOTE = 'Automatic: the independently verified guide outline'
@@ -43,7 +43,7 @@ REASON = 'the independently verified guide outline'
 PLACE_KINDS = ('REGION', 'AREA', 'SECTOR', 'CLIFF', 'BOULDER')
 PARENT_KIND = {'REGION': None, 'AREA': 'REGION', 'SECTOR': 'AREA', 'CLIFF': 'SECTOR', 'BOULDER': 'SECTOR'}
 LEGACY_KINDS = ('region', 'area', 'sector', 'cliff', 'boulder', 'low_cliff')
-DISPOSITIONS = ('SAME_PLACE', 'INSIDE', 'NOT_A_PLACE', 'OUTSIDE_GUIDE')
+DISPOSITIONS = ('SAME_PLACE', 'INSIDE', 'NOT_A_PLACE', 'OUTSIDE_GUIDE', 'UNRESOLVED')
 ROCK_KINDS = ('cliff', 'boulder', 'low_cliff')
 # Input bounds: structural originals only, never a whole guide's route tables.
 TEXT_PAGE_FULL = 4500
@@ -87,6 +87,8 @@ was read and the parents it was given. Assign EACH of them exactly once:
   list as its own node (for example a numbered boulder of a boulder field). It stays its own rock inside that sector.
 - NOT_A_PLACE: the reading is a heading, a document title, a route-table label or another non-place (nodeId null).
 - OUTSIDE_GUIDE: the reading is a place outside this guide's coverage, such as places named in old logbook photos (nodeId null).
+- UNRESOLVED: the supplied originals cannot establish what this reading is, for example it has no pages and no parents and
+  its name belongs to several places. Do not guess a place or call it a non-place (nodeId null).
 Keep every quote and reason short (a few words to one sentence): the whole outline must fit one reply.
 Give a short reason for every assignment. Return JSON only.'''
 
@@ -103,7 +105,8 @@ captures, its document titles and the guide-map inventory with the attached imag
 page-number order); other page images are not supplied by design. Judge each statement against this evidence. Do not
 reject the outline only because other images are not attached: a statement that would need them must be stated as
 UNRESOLVED by the reader, and you report a finding only for a statement the supplied evidence contradicts or does not
-support. Do not report findings about guideMaps of BOULDER or CLIFF nodes. A container map statement the evidence cannot
+support. UNRESOLVED is the correct assignment for an earlier reading the originals cannot identify; do not report it.
+Do not report findings about guideMaps of BOULDER or CLIFF nodes. A container map statement the evidence cannot
 settle may stay UNRESOLVED: report a map finding only when PRESENT or ABSENT is contradicted or unsupported.
 Check every node and every legacy assignment:
 - each node exists in the guide as a container of climbing or as one physical rock, with the stated kind and parent,
@@ -519,6 +522,7 @@ def adopt(db, version, read_unit_id, verify_unit_id, proposal, input_sha):
         structure['nodes'][e['subject']] = {'nodeId': node['id'], 'kind': node['kind'], 'name': node['name'],
             'parentSubjectId': entities[node['parentId']]['subject'] if node['parentId'] else None,
             'guideMaps': node['guideMaps']}
+    structure['unresolved'] = sorted(a['subjectId'] for a in proposal['legacy'] if a['disposition'] == 'UNRESOLVED')
     for assignment in proposal['legacy']:
         if assignment['disposition'] == 'INSIDE':
             structure['legacyRocks'][assignment['subjectId']] = entities[assignment['nodeId']]['subject']

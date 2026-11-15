@@ -49,6 +49,12 @@ class GuideOutlineRulesTests(unittest.TestCase):
         self.assertTrue(any('empty area' in e for e in outline.structural_errors(_data(legacy), empty)))
         missing = {**good, 'legacy': good['legacy'][:1]}
         self.assertTrue(any('assigned exactly once' in e for e in outline.structural_errors(_data(legacy), missing)))
+        unresolved = {**good, 'legacy': [good['legacy'][0], {'subjectId': legacy[1]['subjectId'], 'disposition': 'UNRESOLVED',
+                                                              'nodeId': None, 'reason': 'no provenance'}]}
+        self.assertEqual(outline.structural_errors(_data(legacy), unresolved), [])
+        guessed = {**good, 'legacy': [good['legacy'][0], {'subjectId': legacy[1]['subjectId'], 'disposition': 'UNRESOLVED',
+                                                           'nodeId': 's', 'reason': 'guess'}]}
+        self.assertTrue(outline.structural_errors(_data(legacy), guessed), 'an unresolved reading names no place')
         inside_sector = {**good, 'legacy': [good['legacy'][0], {**good['legacy'][1], 'subjectId': legacy[0]['subjectId']}]}
         self.assertTrue(outline.structural_errors(_data(legacy), inside_sector))
         foreign_page = {**good, 'nodes': [{**good['nodes'][0], 'evidence': [{'pageNumber': 99, 'quote': 'x'}]}, *good['nodes'][1:]]}
