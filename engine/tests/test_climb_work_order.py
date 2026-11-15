@@ -244,8 +244,7 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
 
     def test_unknown_physical_context_is_discovery_not_a_small_completed_inventory(self):
         self.assembly(); candidate = self.candidate(targets=['entity:rock'])
-        for error in ('physical_rock_unresolved', 'climb_location_not_established',
-                      'source_parent_unresolved', 'source_parent_conflict:sector'):
+        for error in ('physical_rock_unresolved', 'climb_location_not_established'):
             self.db.execute("UPDATE climb_assemblies SET candidate=jsonb_set(candidate,'{errors}',%s)",
                             (Jsonb([error]),))
             order.annotate(self.db, [candidate])
@@ -254,6 +253,21 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
                         (Jsonb(['unfinished_subject:'+self.subject]),))
         order.annotate(self.db, [candidate])
         self.assertFalse(candidate['climb_work']['one']['discoveryPending'])
+
+    def test_known_rock_parent_repair_can_finish_before_a_larger_established_branch(self):
+        self.assembly(rockId='known-rock',sectorId='known-sector')
+        for error in ('source_parent_unresolved','source_parent_conflict:sector'):
+            with self.subTest(error=error):
+                self.db.execute("UPDATE climb_assemblies SET candidate=jsonb_set(candidate,'{errors}',%s)",
+                                (Jsonb([error]),))
+                repair=self.candidate(targets=['entity:rock'])
+                before=copy.deepcopy(repair['input'])
+                order.annotate(self.db,[repair])
+                larger=work('large-cliff','other',10)
+                self.assertIs(order.choose([larger,repair]),repair,
+                              'An explicit ancestry repair must compete by actual remaining work')
+                self.assertEqual(repair['input'],before)
+                self.assertEqual(self.db.execute('SELECT count(*) n FROM audit').fetchone()['n'],0)
 
     def test_selected_context_keeps_its_climb_across_correction_revisions(self):
         self.assembly(rockId='rock', sectorId='sector')

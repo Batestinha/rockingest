@@ -9,9 +9,11 @@ from math import cos, radians
 from statistics import median
 
 POLICY = 'runnable-climb-dependencies-v1'
-RANKING = 'climb-completion-cost-v3'
-DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established',
-                    'source_parent_unresolved', 'source_parent_conflict'}
+RANKING = 'climb-completion-cost-v4'
+# Unknown physical rock/whereabouts hide the work inventory. A known rock's
+# unresolved ancestry is explicit repair work and competes by completion cost;
+# it must not always lose to a much larger, enumerated source branch.
+DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established'}
 MAX_CLIMBS = 10000
 ACTION = 'rocksuite.climb_work_scheduled'
 
