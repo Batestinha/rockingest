@@ -61,8 +61,10 @@ Rules (standing decisions of the RockSuite owner):
   document titles such as "Area / Sector", and the guide's own map inventory. Cite exact page numbers and short quotes.
 - Translate the guide's nesting generally, never by special case. A REGION is the whole place the guide describes.
   An AREA holds sectors. A SECTOR holds rocks and their climbs. A BOULDER or CLIFF is one physical rock.
-- When a guide sector is subdivided into groups that each hold several rocks (a four-level guide: area > group > sectors),
-  the group becomes an AREA beside the outer area, under the region, and its subdivisions become its SECTORS.
+- A named group inside a guide sector that itself holds several rocks (a boulder field, a set of walls) becomes its own
+  SECTOR beside that guide sector, in the same AREA: "sector X fits into sector Y" means X fits inside the area of Y.
+- Only when a guide group holds several SECTORS (a four-level guide: area > group > sectors) does that group become an
+  AREA beside its outer area, under the region, with those sectors as its SECTORS.
 - When a named subdivision of a sector describes one physical rock face or rock (a wall, slab, pillar, tower, block,
   boulder, "placa", "parede", "pilar", "penedo", "calhau", "bloco"...), it is a CLIFF or BOULDER in that sector, not a sector.
   A subdivision with the same name as its sector and no separate rocks is that sector, not another level.
@@ -74,7 +76,8 @@ Rules (standing decisions of the RockSuite owner):
 - guideMaps: PRESENT with the page numbers of original guide map figures covering this place (use the map inventory,
   the attached images of its inspected pages, in page-number order, and document titles), ABSENT when the supplied originals and map inventory show no original guide map of this place
   (explain why the evidence is sufficient), or UNRESOLVED when the supplied originals cannot establish it.
-  An external link (for example to an online map) is not a captured map figure.
+  An external link (for example to an online map) is not a captured map figure. guideMaps is assessed only for REGION,
+  AREA and SECTOR nodes: for BOULDER and CLIFF nodes always return UNRESOLVED, no pages, reason "Not assessed for rocks".
 
 Earlier readings: "legacyPlaces" lists every earlier reading of a container or rock in this source, with the pages where it
 was read and the parents it was given. Assign EACH of them exactly once:
@@ -100,7 +103,9 @@ captures, its document titles and the guide-map inventory with the attached imag
 page-number order); other page images are not supplied by design. Judge each statement against this evidence. Do not
 reject the outline only because other images are not attached: a statement that would need them must be stated as
 UNRESOLVED by the reader, and you report a finding only for a statement the supplied evidence contradicts or does not
-support. Check every node and every legacy assignment:
+support. Do not report findings about guideMaps of BOULDER or CLIFF nodes. A container map statement the evidence cannot
+settle may stay UNRESOLVED: report a map finding only when PRESENT or ABSENT is contradicted or unsupported.
+Check every node and every legacy assignment:
 - each node exists in the guide as a container of climbing or as one physical rock, with the stated kind and parent,
   supported by the cited pages and quotes, and the levels follow the rules given to the reader (repeated below);
 - no place is missing or duplicated, no place was invented, no parent was guessed;
