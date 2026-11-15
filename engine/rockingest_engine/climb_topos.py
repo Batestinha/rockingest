@@ -18,6 +18,7 @@ from . import blobs
 from .db import add_unit, connect, enqueue
 from .fact_revisions import wire_digest
 from . import topo_cleanup_recovery as recovery
+from . import topo_line_registration as registration
 
 RECIPE = 'topo-cleanup-v1'
 
@@ -53,6 +54,8 @@ def plan(db, version_id, values):
             'subjectIds': group['subjects'], 'sourcePages': group['pages'], 'lines': group['lines'],
             **({'pdfOriginal': {'blob': version['original_blob'], **group['originalPage']}}
                if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
+        if registration.recover(db, version_id, key(asset_id, group['lines'])):
+            continue
         recovery.recover_legacy(db, version_id, key(asset_id, group['lines']))
         recovery.recover_mask(db, version_id, key(asset_id, group['lines']))
         recovery.recover_tracing(db, version_id, key(asset_id, group['lines']))
@@ -95,7 +98,8 @@ def clean(data, model, checkpoint):
         attempted = True
     elif attempted:
         reach = max(repair.CORRIDOR_SMALLEST, round(max(rgb.shape[:2]) * repair.CORRIDOR_SHARE))
-        for line in lines: line['points'] = repair.follow_ink(rgb, line, reach)
+        if data.get('lineRegistrationPolicy') != registration.POLICY:
+            for line in lines: line['points'] = repair.follow_ink(rgb, line, reach)
         session = repair._session(model)
         fixed = repair.paint_out(session, rgb, mask, checkpoint)
         fixed = repair.clear_leftovers(session, rgb, fixed, mask, lines, checkpoint)
@@ -105,7 +109,7 @@ def clean(data, model, checkpoint):
     with Image.open(io.BytesIO(rendered)) as shown: width, height = shown.size
     return {'imageBlob': blobs.put(rendered), 'imageSha256': hashlib.sha256(rendered).hexdigest(),
             'width': width, 'height': height, 'lines': lines, 'attempted': attempted,
-            'lineTracingRecipe': repair.LINE_TRACING_RECIPE,
+            'lineTracingRecipe': registration.POLICY if data.get('lineRegistrationPolicy') == registration.POLICY else repair.LINE_TRACING_RECIPE,
             **({'repairMaskRecipe': recovery.MASK_RECIPE} if data.get('repairRegions') else {}),
             'maskOutcome': 'PDF_ORIGINAL_EXTRACTED' if embedded is not None else 'INK_REMOVED' if attempted else 'NO_SEPARABLE_INK' if lines else 'NO_DRAWN_LINES'}
 
@@ -170,7 +174,11 @@ def work(model, deadline):
                     with connect() as db:
                         if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: raise RepairYielded()
                 try:
-                    result = clean(unit['input'], model, checkpoint)
+                    if unit['input'].get('sourceLineRegistration'):
+                        with connect() as db:
+                            result = registration.result(db, unit)
+                    else:
+                        result = clean(unit['input'], model, checkpoint)
                     checkpoint()
                     with connect() as db:
                         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s AND receipt IS NULL',
@@ -272,7 +280,7 @@ def commit(db, unit, result):
     elif climb_topo_review.active(data) and (localized := climb_topo_review.localize(db, unit, result)):
         receipt.update(localizationId=localized, repairStatus='localization_queued')
     else:
-        repair_status = recovery.queue(db, unit, result)
+        repair_status = registration.queue(db, unit, result) or recovery.queue(db, unit, result)
         receipt['repairStatus'] = repair_status or ('source_correction_required'
             if not result['linesRegistered'] or not result['rockPhotograph'] else 'repair_localization_unresolved')
         # Ink removal is technical image work. Only a source association/line

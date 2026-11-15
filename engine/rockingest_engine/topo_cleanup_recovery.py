@@ -32,8 +32,9 @@ def repair_key(root, number):
 
 
 def verification_keys(root):
+    from .topo_line_registration import key as registration_key
     return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + 1)],
-            *[mask_key(root, n) for n in range(1, MAX_ROUNDS + 1)]]
+            *[mask_key(root, n) for n in range(1, MAX_ROUNDS + 1)], registration_key(root)]
 
 
 def mask_key(root, number):
@@ -100,7 +101,7 @@ def recover_mask(db, version_id, root):
     except (ValueError, jsonschema.ValidationError):
         return
     next_data = {k: copy.deepcopy(v) for k, v in data.items()
-                 if k not in ('result', 'cleanupId', 'images', 'topoVerification')}
+                 if k not in ('result', 'cleanupId', 'images', 'topoVerification', 'sourceLineRegistration')}
     next_data.update(cleanupRootKey=root, repairMaskRecipe=MASK_RECIPE,
                      repairReason='mask_margin_recipe_changed', previousVerificationId=str(row['id']))
     add_unit(db, version_id, 'climb_topo_cleanup', key, next_data)
@@ -112,7 +113,9 @@ def queue(db, unit, result):
     number = data.get('repairRound', 0)
     regions = result.get('remainingInk', [])
     from .topo_repair import LINE_TRACING_RECIPE
+    from .topo_line_registration import POLICY as REGISTRATION_POLICY
     retrace = (result['rockPhotograph'] and not result['linesRegistered']
+               and data.get('lineRegistrationPolicy') != REGISTRATION_POLICY
                and data['result'].get('lineTracingRecipe') != LINE_TRACING_RECIPE)
     if not result['rockPhotograph'] or not retrace and (not regions or not result['linesRegistered']):
         return None
@@ -126,7 +129,8 @@ def queue(db, unit, result):
     except (ValueError, jsonschema.ValidationError):
         return 'mask_rejected'
     root = data.get('cleanupRootKey', unit['input_key'])
-    next_data = {k: copy.deepcopy(v) for k, v in data.items() if k not in ('result', 'cleanupId', 'images', 'topoVerification')}
+    next_data = {k: copy.deepcopy(v) for k, v in data.items()
+                 if k not in ('result', 'cleanupId', 'images', 'topoVerification', 'sourceLineRegistration')}
     next_data.update({'cleanupRootKey': root, 'repairRecipe': RECIPE,
                      'repairRound': number + 1, 'repairRegions': accumulated,
                      'repairReason': 'line_tracing_recipe_changed' if retrace else 'remaining_ink',
