@@ -1,0 +1,187 @@
+"""Finish runnable climbs, sharing useful work without waiting for a favourite.
+
+These are scheduling hints from existing assembly failures and source bindings.
+They confer no verification, approval or delivery authority, and never rewrite
+a unit's input. Missing/oversized hints leave ordinary queue arbitration intact.
+"""
+from collections import defaultdict
+from math import cos, radians
+from statistics import median
+
+POLICY = 'runnable-climb-dependencies-v1'
+MAX_CLIMBS = 10000
+ACTION = 'rocksuite.climb_work_scheduled'
+
+
+def preparation(db, first, kinds):
+    """Use the same preference in independent media/access resource lanes.
+
+    Capture and source categorisation retain their existing prerequisite order.
+    Read only small routing hints for a bounded ready queue, never photo bytes,
+    proofs or geometry. A large queue retains its existing fair order.
+    """
+    if not first or not first['kind'].startswith('climb_'):
+        return first
+    rows = db.execute('''SELECT id,version_id,kind,ordinal,attempt,
+        jsonb_build_object('subjectIds',coalesce(input->'subjectIds','[]'::jsonb),
+          'approachId',coalesce(input->'approachId',input#>'{approach,id}'),
+          'climb',jsonb_build_object('id',input#>'{climb,id}')) input
+        FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
+        AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())
+        ORDER BY ordinal LIMIT 257''',
+        (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
+    if len(rows) > 256:
+        return first
+    annotate(db, rows)
+    selected = choose(rows)
+    if not selected:
+        return first
+    # Callers executing cleanup need the exact original input, not the hints.
+    full = db.execute('SELECT * FROM units WHERE id=%s', (selected['id'],)).fetchone()
+    full.update({key: selected[key] for key in ('climb_work', 'climb_focus', 'climb_anchor') if key in selected})
+    return full
+
+
+def annotate(db, units):
+    """Attach bounded, read-only hints to in-memory candidates, not stored units."""
+    if not units:
+        return
+    versions = sorted({str(u['version_id']) for u in units})
+    rows = db.execute('''SELECT version_id,climb_id,state,candidate->'dependencies' dependencies,
+        candidate->'errors' errors,candidate->'requiredWork' required_work,
+        jsonb_build_object('rockId',candidate#>'{records,0,fields,climb,rockId}',
+            'sectorId',candidate#>'{records,0,fields,climb,sectorId}',
+            'areaId',candidate#>'{records,0,fields,climb,areaId}',
+            'regionId',candidate#>'{records,0,fields,climb,regionId}') neighbourhood,
+        (SELECT r#>'{fields,spatial,point,coordinates}'
+            FROM jsonb_array_elements(candidate->'records') r
+            WHERE r#>'{fields,spatial,point,coordinates}' IS NOT NULL
+            ORDER BY CASE r#>>'{fields,kind}' WHEN 'PROBLEM' THEN 0 WHEN 'ROUTE' THEN 0
+                WHEN 'PITCH' THEN 0 WHEN 'BOULDER' THEN 1 WHEN 'CLIFF' THEN 1
+                WHEN 'SECTOR' THEN 2 WHEN 'AREA' THEN 3 ELSE 4 END LIMIT 1) point
+        FROM (
+          SELECT DISTINCT ON(version_id,climb_id) version_id,climb_id,state,candidate,created_at,id
+          FROM climb_assemblies WHERE version_id=ANY(%s::uuid[])
+          ORDER BY version_id,climb_id,created_at DESC,id DESC
+        ) latest LIMIT %s''', (versions, MAX_CLIMBS + 1)).fetchall()
+    if not rows or len(rows) > MAX_CLIMBS:
+        return
+    anchors = {str(row['resource_id']): row['details']['focus'] for row in db.execute('''
+        SELECT DISTINCT ON(resource_id) resource_id,details FROM audit
+        WHERE resource_id=ANY(%s::uuid[]) AND action=%s AND details->>'policy'=%s
+        ORDER BY resource_id,created_at DESC,id DESC''', (versions, ACTION, POLICY)).fetchall()}
+    by_subject = defaultdict(dict)
+    by_record = defaultdict(dict)
+    by_root = defaultdict(list)
+    for row in rows:
+        if row['state'] == 'ready' or not row['errors']:
+            continue
+        version = str(row['version_id'])
+        info = {'climbId': row['climb_id'],
+                'blockers': max(len(set(row['errors'])), len(row['required_work'] or {})),
+                **row['neighbourhood'], 'point': row['point']}
+        for root, work in (row['required_work'] or {}).items():
+            by_root[version, root].append((info, work))
+        for subject in row['dependencies'] or []:
+            by_subject[version, subject][row['climb_id']] = info
+        by_record[version, row['climb_id']][row['climb_id']] = info
+        for error in row['errors']:
+            _, _, record = error.partition(':')
+            if record:
+                by_record[version, record][row['climb_id']] = info
+    if not by_subject and not by_record:
+        return
+    for unit in units:
+        data = unit['input']
+        version = str(unit['version_id'])
+        subjects = set(data.get('subjectIds') or [])
+        targets = set(data.get('targets') or []) | set(data.get('scope') or [])
+        related = {}
+        for info, pending in by_root.get((version, data.get('rootId')), []):
+            if pending['revisionId'] != data.get('revisionId'):
+                continue
+            # A partial review containing only optional checks cannot take a
+            # required dependency's priority. Repairs/plans may need more than
+            # one step before that exact dependency can be reviewed again.
+            if unit['kind'] == 'review_interpretation' and targets and not targets.intersection(pending['targets']):
+                continue
+            related[info['climbId']] = info
+        # Access calculations carry the exact source records, not a native root.
+        for record in [data.get('approach'), data.get('sector'), data.get('parking')]:
+            if record:
+                subjects.update(s['subjectId'] for s in record.get('fields', {}).get('sources', []))
+        for subject in subjects:
+            related.update(by_subject.get((version, subject), {}))
+        for record in (data.get('approachId'), (data.get('climb') or {}).get('id')):
+            if record:
+                related.update(by_record.get((version, record), {}))
+        if related:
+            unit['climb_work'] = related
+            unit['climb_anchor'] = anchors.get(version)
+
+
+def proximity(info, anchor):
+    """Existing source hierarchy first; approximate positions only break ties."""
+    if not anchor:
+        return 5, float('inf')
+    group = next((i for i, key in enumerate(('climbId', 'rockId', 'sectorId', 'areaId', 'regionId'))
+                  if info.get(key) and info[key] == anchor.get(key)), 5)
+    a, b = info.get('point'), anchor.get('point')
+    distance = float('inf')
+    if a and b and len(a) == len(b) == 2:
+        # A local distance proxy is sufficient for queue order, never geometry.
+        distance = ((a[0] - b[0]) * cos(radians((a[1] + b[1]) / 2))) ** 2 + (a[1] - b[1]) ** 2
+    return group, distance
+
+
+def record_admission(db, unit):
+    """Retain the geographic focus across restarts without mutating paid inputs."""
+    if not unit.get('climb_focus'):
+        return
+    from .db import audit
+    audit(db, None, ACTION, unit['version_id'], {
+        'policy': POLICY, 'workId': str(unit['id']), 'focus': unit['climb_focus'],
+        'affectedClimbs': len(unit['climb_work']), 'acceptedCoverage': False})
+
+
+def choose(candidates, history=None):
+    """Prefer the closest runnable climb, unless another job buys more progress.
+
+    One required blocker is a larger fraction of a nearly finished climb. A
+    shared parent/map/topo contributes that fraction to each affected climb.
+    Compare this benefit per measured native-turn second; without history all
+    jobs use the same estimate. This is a queue heuristic, never a completeness
+    claim. Callers have already excluded running, locked and future-retry work.
+    """
+    history = history or {}
+    eligible = [c for c in candidates if c.get('climb_work')]
+    if not eligible:
+        return None
+    def previous(c):
+        return history.get((str(c['version_id']), c['input'].get('rootId')), {})
+    # An unproductive turn must not keep winning the same dependency preference.
+    # Ordinary fairness still owns it if there is no more productive work ready.
+    useful = [c for c in eligible if previous(c).get('advanced') is not False
+              and previous(c).get('outcome') != 'failed']
+    if not useful:
+        return None
+    eligible = useful
+    durations = [h['seconds'] for h in history.values() if (h.get('seconds') or 0) > 0]
+    default_seconds = median(durations) if durations else 60
+    def seconds(c):
+        old = previous(c)
+        return max(1, old.get('seconds') or default_seconds)
+    def benefit(c):
+        return sum(1 / max(1, info['blockers']) for info in c['climb_work'].values()) / seconds(c)
+    anchor = next((c.get('climb_anchor') for c in eligible if c.get('climb_anchor')), None)
+    focus = min((info for c in eligible for info in c['climb_work'].values()),
+                key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))['climbId']
+    def order(c):
+        return (-benefit(c), not (c.get('review_after_correction') or c.get('review_after_partial')),
+                c.get('ordinal', 0), str(c['id']))
+    focused = min((c for c in eligible if focus in c['climb_work']), key=order)
+    efficient = min(eligible, key=order)
+    selected = efficient if benefit(efficient) > benefit(focused) else focused
+    selected['climb_focus'] = min(selected['climb_work'].values(),
+        key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))
+    return selected

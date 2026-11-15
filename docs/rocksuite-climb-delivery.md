@@ -150,6 +150,26 @@ a current, verified whereabouts claim, topo, map or discipline. This exception
 requires a current native projection and its accepted dependency-bound check;
 an uncertain requirement, a stale check or a legacy projection stays held.
 It does not resolve the doubtful value or approve a competing grade.
+Ordinary native review requests check physical identities and their parent
+dependencies, required whereabouts and media, and source coverage before
+optional attributes. Partial reviews select their next batch in that order;
+alphabetical claim IDs must not push a shared parent behind dozens of optional
+checks. Every check remains required. Explicit native plans and already paid
+attempts retain their exact scope and input, and reordering grants no approval.
+Scheduling prefers finishing a runnable climb's required dependencies. It must
+never reserve an idle worker for a blocked, running, locked or delayed climb:
+other ready work uses that capacity. A shared parent, map or topo may take
+precedence when it advances more climbs per estimated work time. Estimates use
+measured native turns and current assembly blockers; they are scheduling hints,
+not evidence or permission to omit work. An unproductive turn loses this
+preference and returns to ordinary fair scheduling. Source order, retained paid
+results, independent verification and immutable requests remain enforced.
+When switching climbs, prefer neighbours: the same cliff or boulder, then the
+same sector, area and region, using available source positions within those
+groups. The last admitted climb retains this preference across restarts; it
+does not reserve capacity. More efficient shared work or a shorter ready path
+to another climb can take precedence. Queue hints never change guidebook
+boundaries or establish a location that the source has not supplied.
 
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access

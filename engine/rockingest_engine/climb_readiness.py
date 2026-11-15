@@ -16,6 +16,25 @@ REQUIRED_FIELDS = frozenset(('name', 'source_name', 'parent', 'subject_relation'
 REQUIRED_FEATURES = frozenset(('rock_photo','route_line','topo_reference','map_marker','map_figure'))
 
 
+def pending_climb_work(subjects, pending_work, asserted_parents):
+    """Scheduling includes unresolved parent branches without choosing one.
+
+    Assembly cannot select a direct parent while its competing ancestry is
+    unresolved. Those parents' own missing native checks are still useful work
+    for this climb. This closure changes no record, relationship or approval.
+    """
+    seen=set();todo=list(subjects);result={}
+    while todo:
+        subject=todo.pop()
+        if subject in seen:continue
+        seen.add(subject)
+        for root,work in pending_work.get(subject,{}).items():
+            entry=result.setdefault(root,{'revisionId':work['revisionId'],'targets':[]})
+            entry['targets']=sorted(set(entry['targets'])|set(work['targets']))
+        todo.extend(asserted_parents.get(subject,()))
+    return result
+
+
 def required_subject_targets(graph, packet, ref):
     """A reading owns its definitions and observations, not its context mentions.
 
@@ -39,7 +58,7 @@ def required_subject_targets(graph, packet, ref):
     return required
 
 
-def settled_subjects(db, version_id, subjects=None):
+def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
     bindings = db.execute('''SELECT b.entity_key,b.source_subject_id FROM source_entity_bindings b
         JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s
         AND (%s::uuid[] IS NULL OR b.source_subject_id=ANY(%s::uuid[])) LIMIT 50001''',
@@ -80,11 +99,19 @@ def settled_subjects(db, version_id, subjects=None):
     # Any identity recheck it requests still holds through the original source.
     from .interpretation import graph_for,check_status
     from .interpretation_publish import projected_identities, verification_closure
+    def pending(subject, unit, targets):
+        if pending_work is not None:
+            entry=pending_work.setdefault(subject, {}).setdefault(str(unit['id']), {
+                'revisionId': str(unit['revision_id']) if unit['revision_id'] else None,
+                'targets': []})
+            entry['targets']=sorted(set(entry['targets'])|set(targets))
     for unit in units:
         if not unit['revision_id']:
             # Until this page's native inventory exists, unfinished discovery
             # cannot be mistaken for absent photo, line or ancestry evidence.
-            held.update(keys[f['subject_key']] for f in facts if str(f['page_id']) in unit['page_ids'])
+            unknown={keys[f['subject_key']] for f in facts if str(f['page_id']) in unit['page_ids']}
+            held.update(unknown)
+            for subject in unknown:pending(subject,unit,[])
             continue
         graph=graph_for(db,unit)
         packet=json.loads(blobs.read(unit['evidence_blob']))
@@ -96,9 +123,11 @@ def settled_subjects(db, version_id, subjects=None):
         verified=verification_closure(graph,packet,lambda target:checks.get(target)=='accepted')
         for ref,required in required_by.items():
             subject=owners[ref]
-            if any(checks.get(target)!='accepted' or target.startswith(('entity:','feature:')) and target not in verified
-                   for target in required):
+            missing={target for target in required if checks.get(target)!='accepted'
+                     or target.startswith(('entity:','feature:')) and target not in verified}
+            if missing:
                 held.add(subject)
+                pending(subject,unit,missing)
     # Capture/render/extraction for these pages is a prerequisite. Native
     # interpretation jobs are checked above per target, not by whole-job state.
     pending=db.execute('''SELECT DISTINCT f.subject_key FROM units u JOIN facts f

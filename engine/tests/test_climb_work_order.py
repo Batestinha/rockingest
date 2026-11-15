@@ -1,0 +1,233 @@
+"""Scheduling synthetic climb dependencies never creates source authority."""
+import copy
+import json
+import os
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import climb_work_order as order, interpretation_schedule as scheduler
+
+
+def work(id, climb, blockers=1, ordinal=1, **place):
+    return {'id': id, 'version_id': 'source', 'kind': 'review_interpretation', 'ordinal': ordinal,
+            'input': {'rootId': id, 'lane': 'recovery', 'targets': ['entity:rock']},
+            'climb_work': {climb: {'climbId': climb, 'blockers': blockers, **place}}}
+
+
+class ClimbWorkOrderTests(unittest.TestCase):
+    def test_unresolved_parent_branches_keep_their_needed_checks_in_the_climbs_work(self):
+        from rockingest_engine.climb_readiness import pending_climb_work
+        pending={'area-a':{'read-area':{'revisionId':'revision','targets':['entity:area']}},
+                 'region':{'read-area':{'revisionId':'revision','targets':['entity:region']}}}
+        parents={'sector':{'area-a','area-b'},'area-a':{'region'},'area-b':{'region'},'region':{'sector'}}
+        before=copy.deepcopy(parents)
+        actual=pending_climb_work(['sector'],pending,parents)
+        self.assertEqual(actual,{'read-area':{'revisionId':'revision','targets':['entity:area','entity:region']}})
+        self.assertEqual(parents,before,'A scheduling closure cannot resolve or rewrite source parents')
+
+    def test_finish_a_runnable_climb_before_rotating_to_many_incomplete_pages(self):
+        close = work('close', 'climb-a', 1, 20)
+        far = work('far', 'climb-b', 5, 1)
+        self.assertIs(scheduler.choose([far, close], {}), close)
+
+    def test_a_waiting_climb_never_reserves_the_free_slot(self):
+        available = work('ready', 'next', sectorId='near')
+        available['climb_anchor'] = {'climbId': 'running-or-delayed', 'sectorId': 'near'}
+        self.assertIs(order.choose([available]), available)
+        self.assertIsNone(order.choose([]))
+
+    def test_switching_prefers_same_rock_then_sector_then_area(self):
+        anchor = {'climbId': 'done', 'rockId': 'rock', 'sectorId': 'sector', 'areaId': 'area'}
+        same_rock = work('rock', 'z-rock', rockId='rock', sectorId='sector', areaId='area', ordinal=9)
+        same_sector = work('sector', 'y-sector', rockId='other', sectorId='sector', areaId='area', ordinal=5)
+        same_area = work('area', 'a-area', sectorId='other', areaId='area', ordinal=1)
+        rows = [same_area, same_sector, same_rock]
+        for row in rows:
+            row['climb_anchor'] = anchor
+        self.assertIs(order.choose(rows), same_rock)
+        self.assertIs(order.choose(rows[:2]), same_sector)
+
+    def test_available_source_positions_prefer_nearby_sectors_within_the_area(self):
+        near = work('near', 'z', areaId='area', point=[-9.49, 38.79], ordinal=10)
+        far = work('far', 'a', areaId='area', point=[-9.30, 38.79], ordinal=1)
+        for row in (near, far):
+            row['climb_anchor'] = {'climbId': 'done', 'areaId': 'area', 'point': [-9.50, 38.79]}
+        self.assertIs(order.choose([far, near]), near)
+
+    def test_shared_parent_or_topo_can_be_more_efficient_than_one_neighbours_work(self):
+        neighbour = work('neighbour', 'one', rockId='rock')
+        neighbour['climb_anchor'] = {'climbId': 'done', 'rockId': 'rock'}
+        shared = work('shared', 'many-0', 4, 20)
+        shared['climb_work'] = {f'many-{i}': {'climbId': f'many-{i}', 'blockers': 4} for i in range(8)}
+        self.assertIs(order.choose([neighbour, shared]), shared)
+
+    def test_a_shorter_ready_job_may_take_precedence_using_actual_turn_duration(self):
+        neighbour = work('slow', 'one', rockId='rock')
+        neighbour['climb_anchor'] = {'climbId': 'done', 'rockId': 'rock'}
+        faster = work('fast', 'two', 2, 20)
+        history = {('source', 'slow'): {'seconds': 120}, ('source', 'fast'): {'seconds': 10}}
+        self.assertIs(order.choose([neighbour, faster], history), faster)
+
+    def test_unproductive_turn_loses_preference_without_losing_fair_fallback(self):
+        stuck = work('stuck', 'one', 1)
+        next_climb = work('next', 'two', 3)
+        history = {('source', 'stuck'): {'advanced': False, 'seconds': 1}}
+        self.assertIs(order.choose([stuck, next_climb], history), next_climb)
+        self.assertIsNone(order.choose([stuck], history))
+        self.assertIs(scheduler.choose([stuck], {}, history=history), stuck)
+
+    def test_original_inputs_source_order_and_paid_replays_are_preserved(self):
+        first = work('first', 'one', 4)
+        later = work('later', 'two', 1)
+        first['queue_position'], later['queue_position'] = (1,), (2,)
+        before = [copy.deepcopy(c['input']) for c in (first, later)]
+        self.assertIs(scheduler.choose([later, first], {}), first)
+        later['retained_result_retry'] = True
+        self.assertIs(scheduler.choose([first, later], {}), later)
+        self.assertEqual([c['input'] for c in (first, later)], before)
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class ClimbWorkPersistenceTests(unittest.TestCase):
+    def setUp(self):
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.assertEqual(url.path, '/rockingest_test')
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute("SET statement_timeout='5s'")
+        self.db.execute('''
+            CREATE TEMP TABLE climb_assemblies(id uuid,version_id uuid,climb_id text,state text,
+                candidate jsonb,created_at timestamptz DEFAULT now());
+            CREATE TEMP TABLE units(id uuid,version_id uuid,kind text,ordinal bigint,attempt integer DEFAULT 0,
+                input jsonb,receipt jsonb,workflow_id text,retry_at timestamptz);
+            CREATE TEMP TABLE facts(id uuid,field text,subject_key text,ready boolean DEFAULT false,
+                superseded boolean DEFAULT false,removed boolean DEFAULT false);
+            CREATE TEMP TABLE interpretation_publications(interpretation_id uuid,fact_id uuid,target text);
+            CREATE TEMP TABLE source_entity_bindings(entity_key text,source_subject_id uuid);
+            CREATE TEMP TABLE interpretation_reconciliations(interpretation_id uuid,field text);
+            CREATE TEMP TABLE audit(id bigserial,actor_id uuid,action text,resource_id uuid,details jsonb,
+                created_at timestamptz DEFAULT now());
+            CREATE TEMP TABLE execution_spans(id uuid,unit_id uuid,version_id uuid,outcome text,
+                started_at timestamptz,finished_at timestamptz,heartbeat_at timestamptz);
+            CREATE TEMP TABLE agent_attempts(unit_id uuid,created_at timestamptz,finished_at timestamptz,reused_from_id uuid);
+        ''')
+        self.version, self.root, self.subject, self.revision = [str(uuid4()) for _ in range(4)]
+
+    def assembly(self, climb='one', subject=None, blockers=1, **place):
+        record = {'id': climb, 'fields': {'kind': 'PROBLEM', 'climb': place,
+                                         'spatial': {'point': {'coordinates': [-9.5, 38.8]}}}}
+        data = {'dependencies': [subject or self.subject], 'errors': [f'pending:{i}' for i in range(blockers)],
+                'records': [record], 'requiredWork': {self.root: {
+                    'revisionId': self.revision, 'targets': ['entity:rock']}}}
+        self.db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,state,candidate) VALUES(%s,%s,%s,'pending',%s)",
+                        (str(uuid4()), self.version, climb, Jsonb(data)))
+
+    def publication(self, field='name', ready=False):
+        fact = str(uuid4())
+        self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)', (fact, self.subject))
+        self.db.execute('INSERT INTO facts(id,field,subject_key,ready) VALUES(%s,%s,%s,%s)', (fact, field, fact, ready))
+        self.db.execute("INSERT INTO interpretation_publications VALUES(%s,%s,'entity:rock')", (self.root, fact))
+        return fact
+
+    def candidate(self, **data):
+        return {'id': str(uuid4()), 'version_id': self.version, 'kind': 'review_interpretation', 'ordinal': 1,
+                'input': {'rootId': self.root, 'revisionId': self.revision, **data}}
+
+    def test_only_current_required_dependencies_gain_priority_and_inputs_are_unchanged(self):
+        self.assembly(rockId='rock', sectorId='sector')
+        fact = self.publication()
+        candidate = self.candidate(targets=['entity:rock'])
+        before = copy.deepcopy(candidate['input'])
+        order.annotate(self.db, [candidate])
+        self.assertEqual(candidate['climb_work']['one']['rockId'], 'rock')
+        self.assertEqual(candidate['input'], before)
+        for change in ({'revisionId': str(uuid4())}, {'rootId': str(uuid4())}, {'targets': ['claim:grade']}):
+            with self.subTest(change=change):
+                fresh = self.candidate(**{'targets': ['entity:rock'], **change})
+                order.annotate(self.db, [fresh])
+                self.assertNotIn('climb_work', fresh)
+        self.assertEqual(self.db.execute('SELECT count(*) n FROM facts').fetchone()['n'], 1)
+        self.assertEqual(self.db.execute('SELECT count(*) n FROM audit').fetchone()['n'], 0)
+
+    def test_verified_requirements_do_not_promote_an_optional_review(self):
+        self.assembly(); self.publication(ready=True)
+        candidate = self.candidate(targets=['claim:grade'])
+        order.annotate(self.db, [candidate])
+        self.assertNotIn('climb_work', candidate)
+        candidate = self.candidate(targets=['entity:rock'])
+        order.annotate(self.db, [candidate])
+        self.assertIn('climb_work', candidate, 'An explicit current identity recheck still matters')
+        self.db.execute("UPDATE climb_assemblies SET candidate=jsonb_set(candidate,'{requiredWork}','{}'::jsonb)")
+        candidate = self.candidate(targets=['entity:rock'])
+        order.annotate(self.db, [candidate])
+        self.assertNotIn('climb_work', candidate, 'A context mention is absent from actual readiness obligations')
+
+    def test_completed_latest_assembly_does_not_retain_older_pending_priority(self):
+        self.assembly()
+        row = self.db.execute('SELECT * FROM climb_assemblies').fetchone()
+        self.db.execute("INSERT INTO climb_assemblies VALUES(%s,%s,%s,'ready',%s,now()+interval '1 second')",
+                        (str(uuid4()), self.version, 'one', Jsonb(row['candidate'])))
+        candidate = self.candidate(targets=['entity:rock'])
+        order.annotate(self.db, [candidate])
+        self.assertNotIn('climb_work', candidate)
+
+    def test_admitted_neighbourhood_survives_reloading_without_accepting_anything(self):
+        self.assembly(rockId='rock', sectorId='sector'); self.publication()
+        first = self.candidate(targets=['entity:rock'])
+        order.annotate(self.db, [first]); selected = order.choose([first])
+        order.record_admission(self.db, selected)
+        next_unit = self.candidate(targets=['entity:rock'])
+        order.annotate(self.db, [next_unit])
+        self.assertEqual(next_unit['climb_anchor']['climbId'], 'one')
+        self.assertEqual(next_unit['climb_anchor']['sectorId'], 'sector')
+        receipt = self.db.execute('SELECT details FROM audit').fetchone()['details']
+        self.assertFalse(receipt['acceptedCoverage'])
+        self.assertFalse(self.db.execute('SELECT ready FROM facts').fetchone()['ready'])
+
+    def test_media_lane_uses_ready_dependencies_and_skips_running_or_delayed_neighbours(self):
+        near_subject, other_subject = str(uuid4()), str(uuid4())
+        self.assembly('near', near_subject, sectorId='sector')
+        self.assembly('other', other_subject, sectorId='distant')
+        ids = [str(uuid4()) for _ in range(2)]
+        for index, subject in enumerate((other_subject, near_subject)):
+            self.db.execute("INSERT INTO units(id,version_id,kind,ordinal,input) VALUES(%s,%s,'climb_topo_verify',%s,%s)",
+                            (ids[index], self.version, index, Jsonb({'subjectIds': [subject], 'images': ['unchanged']})))
+        self.db.execute('INSERT INTO audit(action,resource_id,details) VALUES(%s,%s,%s)',
+                        (order.ACTION, self.version, Jsonb({'policy': order.POLICY, 'focus': {'climbId': 'done', 'sectorId': 'sector'}})))
+        first = self.db.execute('SELECT * FROM units WHERE id=%s', (ids[0],)).fetchone()
+        chosen = order.preparation(self.db, first, ['climb_topo_verify'])
+        self.assertEqual(str(chosen['id']), ids[1])
+        self.assertEqual(chosen['input']['images'], ['unchanged'])
+        for condition in ("retry_at=now()+interval '1 hour'", "workflow_id='running'"):
+            self.db.execute('UPDATE units SET retry_at=NULL,workflow_id=NULL')
+            self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (ids[1],))
+            self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), ids[0])
+        self.assertTrue(all(r['receipt'] is None for r in self.db.execute('SELECT receipt FROM units').fetchall()))
+
+    def test_oversized_hint_inventory_falls_back_without_dropping_or_editing_work(self):
+        self.assembly(); self.publication()
+        candidate = self.candidate(targets=['entity:rock'])
+        before = copy.deepcopy(candidate)
+        with patch.object(order, 'MAX_CLIMBS', 0):
+            order.annotate(self.db, [candidate])
+        self.assertEqual(candidate, before)
+
+    def test_cost_estimate_uses_paid_native_time_not_the_short_commit_replay(self):
+        candidate=self.candidate(targets=['entity:rock'])
+        self.db.execute("INSERT INTO units(id,version_id,kind,ordinal,input,receipt) VALUES(%s,%s,'review_interpretation',1,%s,%s)",
+                        (candidate['id'],self.version,Jsonb(candidate['input']),Jsonb({'progress':{'advanced':True}})))
+        for start,end in ((23,1),(1,0)):
+            self.db.execute("INSERT INTO execution_spans VALUES(%s,%s,%s,'completed',now()-%s*interval '1 second',now()-%s*interval '1 second',now())",
+                            (str(uuid4()),candidate['id'],self.version,start,end))
+        self.db.execute("INSERT INTO agent_attempts VALUES(%s,now()-interval '23 seconds',now()-interval '1 second',NULL)",(candidate['id'],))
+        self.db.execute("INSERT INTO agent_attempts VALUES(%s,now()-interval '1 second',now(),%s)",(candidate['id'],str(uuid4())))
+        actual=scheduler.served_history(self.db,[candidate])[(self.version,self.root)]
+        self.assertEqual(actual['seconds'],22)
+        self.assertTrue(actual['advanced'])

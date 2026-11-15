@@ -30,7 +30,10 @@ def served_history(db,candidates, *, exclude_units=()):
     roots=sorted({c['input']['rootId'] for c in candidates})
     rows=db.execute('''SELECT DISTINCT ON(s.version_id,u.input->>'rootId')
         s.version_id,u.input->>'rootId' AS root,u.kind,s.outcome,u.id AS unit_id,
-        extract(epoch FROM s.started_at) AS last_started_seconds
+        extract(epoch FROM s.started_at) AS last_started_seconds,
+        (SELECT sum(extract(epoch FROM (a.finished_at-a.created_at))) FROM agent_attempts a
+         WHERE a.unit_id=u.id AND a.reused_from_id IS NULL AND a.finished_at IS NOT NULL) AS seconds,
+        u.receipt#>'{progress,advanced}' AS advanced
         FROM execution_spans s JOIN units u ON u.id=s.unit_id
         WHERE u.kind=ANY(%s) AND s.version_id=ANY(%s::uuid[])
         AND s.outcome<>'waiting'
@@ -40,7 +43,8 @@ def served_history(db,candidates, *, exclude_units=()):
         (list(KINDS),versions,roots,list(exclude_units))).fetchall()
     return {(str(r['version_id']),r['root']):{
         'started':float(r['last_started_seconds']),'kind':r['kind'],'outcome':r['outcome'],
-        'unit_id':str(r['unit_id'])} for r in rows}
+        'unit_id':str(r['unit_id']),'seconds':float(r['seconds']) if r['seconds'] is not None else None,
+        'advanced':r['advanced']} for r in rows}
 
 
 def served_turns(db,candidates):
@@ -67,7 +71,7 @@ def first_in_queue(candidates):
 
 
 def choose(candidates, costs, last_served=None, *, finish_reviews=False,
-           groups=None,occupied_families=()):
+           groups=None,occupied_families=(),history=None):
     if not candidates: return None
     # Finish a retained paid response after a technical commit failure before
     # another full root rotation. Only its first replay qualifies; another
@@ -75,6 +79,9 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
     replays=[c for c in candidates if c.get('retained_result_retry',False)]
     if replays:return min(replays,key=lambda c:c['ordinal'])
     candidates=first_in_queue(candidates)
+    from .climb_work_order import choose as ready_climb
+    focused=ready_climb(candidates,history)
+    if focused:return focused
     last_served=last_served or {}
     # Equal entitlement for new coverage and recovery; an empty lane lends its
     # allocation. Charge actual active seconds, not queue entries or descendants.
@@ -186,6 +193,8 @@ def schedule(db):
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
     for candidate in candidates:
         candidate['queue_position']=(float(candidate['family_added_seconds']),float(candidate['source_added_seconds']),str(candidate['version_id']))
+    from .climb_work_order import annotate as climb_dependencies
+    climb_dependencies(db,first_in_queue(candidates))
     reviews=[r for r in running if r['kind']=='review_interpretation']
     history_inputs=candidates+[{'version_id':r['version_id'],'input':{'rootId':r['root']}} for r in reviews]
     # Inspect the stage before each in-flight review. Its own current span
@@ -225,7 +234,7 @@ def schedule(db):
         eligible=[c for c in candidates if c['input']['rootId'] not in occupied
                   and str(c['version_id']) not in deferred_versions]
         selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied,
-                        groups=groups,occupied_families=occupied_families)
+                        groups=groups,occupied_families=occupied_families,history=history)
         if not selected:break
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         # Preparation and human review lock the source before its records.
@@ -241,11 +250,15 @@ def schedule(db):
         replacements=refresh_pending_handoffs(db,selected['version_id'],selected['id'])
         replacement=replacements.get(str(selected['id']))
         if replacement:
+            hints={key:selected[key] for key in ('climb_work','climb_focus','climb_anchor') if key in selected}
             selected=db.execute('SELECT * FROM units WHERE id=%s',(replacement,)).fetchone()
+            selected.update(hints)
             closing_review=closing_review and selected['kind']=='review_interpretation'
         key=f"unit:{selected['id']}:{selected['attempt']}"
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,selected['id']))
         enqueue(db,'unit',key,[str(selected['id']),selected['attempt']],queue=QUEUE)
+        from .climb_work_order import record_admission
+        record_admission(db,selected)
         occupied.update(selected['input'].get('imageVariantRoots',[selected['input']['rootId']]))
         review_occupied=review_occupied or closing_review
         reserved+=1

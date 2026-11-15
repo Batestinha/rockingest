@@ -115,3 +115,37 @@ class CurrentClimbReadiness(unittest.TestCase):
         self.db.execute("INSERT INTO interpretation_units VALUES(%s,%s,'verifying',%s,'source',%s)",
             (str(uuid4()),self.version,str(uuid4()),json.dumps([self.page])))
         self.assertFalse(self.ready(),'The original source must still verify its actual identity change')
+
+    def test_scheduling_hints_use_exact_missing_checks_without_altering_readiness(self):
+        self.root_row(state='verifying',revision=self.revision)
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
+        pending={}
+        self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],pending_work=pending))
+        self.assertEqual(pending,{self.subject:{self.root:{'revisionId':self.revision,'targets':['entity:rock']}}})
+        self.checks['entity:rock']='accepted'
+        pending={}
+        self.assertIn(self.subject,settled_subjects(self.db,self.version,[self.subject],pending_work=pending))
+        self.assertEqual(pending,{})
+
+    def test_context_mentions_and_optional_comparisons_do_not_claim_shared_climb_priority(self):
+        self.root_row(state='verifying',revision=self.revision)
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
+        self.graph['entities'][0]['definitionEvidence']=[]
+        pending={}
+        settled_subjects(self.db,self.version,[self.subject],pending_work=pending)
+        self.assertEqual(pending,{})
+        self.graph['entities'][0]['definitionEvidence']=['source']
+        self.db.execute("INSERT INTO interpretation_reconciliations(interpretation_id,subject_key,field) VALUES(%s,%s,'grade')",(self.root,self.subject))
+        pending={}
+        settled_subjects(self.db,self.version,[self.subject],pending_work=pending)
+        self.assertEqual(pending,{})
+
+    def test_multiple_local_references_to_one_subject_keep_every_missing_target(self):
+        self.root_row(state='verifying',revision=self.revision)
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
+        self.graph['entities'].append({**self.graph['entities'][0],'id':'alias'})
+        pending={}
+        with patch('rockingest_engine.interpretation_publish.projected_identities',return_value={
+                'rock':{'key':self.subject},'alias':{'key':self.subject}}):
+            settled_subjects(self.db,self.version,[self.subject],pending_work=pending)
+        self.assertEqual(pending[self.subject][self.root]['targets'],['entity:alias','entity:rock'])

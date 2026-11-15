@@ -6,6 +6,40 @@ from psycopg.types.json import Jsonb
 from .db import audit
 
 POLICY = 'native-review-continuation-v1'
+ORDER_POLICY = 'climb-dependency-review-order-v1'
+
+
+def ordered_targets(graph, targets):
+    """Put physical identities and required evidence before optional attributes.
+
+    This orders work only. Every target remains pending until its own native
+    check passes. Explicit native plans retain their supplied order elsewhere.
+    """
+    from .climb_readiness import REQUIRED_FIELDS
+    entities = {e['id']: e for e in graph['entities']}
+    claims = {c['id']: c for c in graph['claims']}
+    required = REQUIRED_FIELDS | {'location', 'discipline'}
+    depths = {}
+
+    def depth(ref):
+        if ref not in depths:
+            seen = set()
+            parent = entities.get(ref, {}).get('parentId')
+            while parent in entities and parent not in seen:
+                seen.add(parent)
+                parent = entities[parent].get('parentId')
+            depths[ref] = len(seen)
+        return depths[ref]
+
+    def score(target):
+        kind, _, ref = target.partition(':')
+        if kind == 'entity':
+            return 0, depth(ref), target
+        if kind == 'claim' and claims.get(ref, {}).get('field') in required:
+            return 1, 0, target
+        return {'feature': 2, 'coverage': 3, 'claim': 4}.get(kind, 5), 0, target
+
+    return sorted(set(targets), key=score)
 
 
 def batch_size(remaining, previous, requested, checked, advanced):
@@ -81,7 +115,7 @@ def refresh(db, version_id):
         deps, checks = engine.check_status(db, row, graph, packet)
         if any(checks.get(target) == 'rejected' for target in deps):
             continue
-        remaining = sorted(target for target in deps if checks.get(target) != 'accepted')
+        remaining = ordered_targets(graph, (target for target in deps if checks.get(target) != 'accepted'))
         requested = set(unit['prior_input'].get('targets', []))
         checked = len({check['target'] for check in
                        unit['prior_receipt'].get('assessment', {}).get('checks', [])
