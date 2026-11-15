@@ -1388,6 +1388,7 @@ def schedule(db):
                     dispatch_ready_calibrations(db, version['id'], paused)
             except Exception:
                 logging.getLogger(__name__).exception('calibration dispatch failed for source version %s', version['id'])
+            db.commit()
             continue
         # One source's trouble is that source's: the other sources carry on and this one is tried again next pass.
         try:
@@ -1396,9 +1397,14 @@ def schedule(db):
                     _schedule_version(db, version, paused)
                 else:
                     _schedule_settled_version(db, version, paused)
+            # Position publication wakes dependent climbs and locks their work
+            # rows. Release this source before reading another guide's maps;
+            # those reads can take minutes and otherwise starve completion.
+            db.commit()
             # The token from before this pass: its own writes bring one more pass, which then writes nothing.
             _positions_checked[key] = (time.monotonic(), tokens.get(key), paused, human)
         except Exception:
+            db.rollback()
             _positions_checked.pop(key, None)
             logging.getLogger(__name__).exception('positions pass failed for source version %s', version['id'])
 
