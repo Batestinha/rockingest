@@ -249,9 +249,10 @@ def proposal_schema():
         'id': {'type': 'string', 'pattern': '^[a-z0-9][a-z0-9-]{0,31}$'},
         'rockId': {'type': ['string', 'null']},
         'kind': {'enum': ['ROUTE', 'PROBLEM', 'PITCH']},
-        'label': {'type': ['string', 'null'], 'maxLength': 40},
+        'label': {'type': ['string', 'null'], 'maxLength': 80},
         'name': {'type': ['string', 'null'], 'maxLength': 240},
-        'grade': {'type': ['string', 'null'], 'maxLength': 60},
+        # A multipitch route prints every pitch and its alternatives (Cabo: 6a/A1 (6b) ... III).
+        'grade': {'type': ['string', 'null'], 'maxLength': 400},
         'evidence': {'type': 'array', 'items': citation, 'minItems': 1, 'maxItems': 2}},
         'required': ['id', 'rockId', 'kind', 'label', 'name', 'grade', 'evidence'], 'additionalProperties': False}
     reading = {'type': 'object', 'properties': {'subjectId': {'type': 'string', 'minLength': 36, 'maxLength': 36},
@@ -356,6 +357,27 @@ def correction(db, data):
     patch = {k: read['receipt'][k] for k in ('changedClimbs', 'removedClimbIds', 'changedReadings')}
     result = {'answeredFindings': read['input']['findings'], 'patch': patch}
     return {**result, 'scope': scope(result, data['proposal'])}
+
+
+def settle_repeats(proposal, findings, answered, round_number):
+    """Leave climbs a correction could not fix unresolved, so the rest is adopted.
+
+    From the third correction on, when every remaining finding repeats a target the
+    reader already answered, those climbs' readings become UNRESOLVED (they keep
+    waiting for native review) and the verified rest of the sector is adopted. One
+    stubborn statement then no longer blocks a whole sector (Cabo, 2026-11-15:
+    one truncated grade, six rounds). Returns None when this does not apply."""
+    if not answered or round_number < 3 or not findings:
+        return None
+    previous = {f['target'] for f in answered['answeredFindings']}
+    if any(f['target'] not in previous or f['target'] == 'inventory' for f in findings):
+        return None
+    climbs = {f['target'].partition(':')[2] for f in findings if f['target'].startswith('climb:')}
+    readings = {f['target'].partition(':')[2] for f in findings if f['target'].startswith('reading:')}
+    reason = 'A correction could not settle this climb: ' + findings[0]['problem']
+    return {**proposal, 'climbs': [c for c in proposal['climbs'] if c['id'] not in climbs],
+            'readings': [{**r, 'disposition': 'UNRESOLVED', 'climbId': None, 'facts': 'NOT_APPLICABLE', 'reason': reason[:200]}
+                         if r['climbId'] in climbs or r['subjectId'] in readings else r for r in proposal['readings']]}
 
 
 def unresolve(proposal, findings):
@@ -470,6 +492,8 @@ def commit(db, unit, result):
         advisory = [f for f in findings if answered and not in_scope(f, answered['scope'])]
         findings = [f for f in findings if f not in advisory]
         applied = unresolve(data['proposal'], findings) if findings else None
+        if applied is None:
+            applied = settle_repeats(data['proposal'], findings, answered, data['round'])
         if applied is not None and structural_errors(data['inventoryInput'], applied):
             applied = None
         verified = not findings
