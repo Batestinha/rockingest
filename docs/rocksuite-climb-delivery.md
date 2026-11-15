@@ -179,13 +179,22 @@ attempts retain their exact scope and input, and reordering grants no approval.
 Scheduling prefers finishing a runnable climb's required dependencies. It must
 never reserve an idle worker for a blocked, running, locked or delayed climb:
 other ready work uses that capacity. Compare estimated remaining work to finish
-one climb first. Summed fractional progress across a large unfinished guidebook
+one climb first. A draft with an unidentified physical rock, unknown whereabouts
+or an unresolved source parent still owes discovery: its short error list hides
+dependencies and cannot establish a cheaper completion cost. Prefer runnable
+checks for already established contexts; discovery uses available slots when
+those contexts cannot run. Genuinely assessed omissions and unnamed climbs do
+not receive a penalty. An existing immutable scope retains its own climb.
+Summed fractional progress across a large unfinished guidebook
 must not continually overtake a finishable climb. A shared parent, map or topo
 breaks ties when it helps more climbs at the same estimated completion cost.
 Estimates use measured native turns, current assembly blockers and the fraction
 of required targets covered by the actual immutable scope; they are scheduling hints,
-not evidence or permission to omit work. An unproductive turn loses this
-preference and returns to ordinary fair scheduling. Source order, retained paid
+not evidence or permission to omit work. An unproductive retry yields its
+preference until another actual native turn runs; it cannot blacklist a shared
+parent indefinitely. A rejected review's necessary correction is a new phase,
+and a technical failure before any native call is not semantic non-progress.
+Durable retry waits remain enforced. Source order, retained paid
 results, independent verification and immutable requests remain enforced.
 Before a native call, a busy source lock defers admission without consuming
 semantic allowance or recording an unproductive model turn. The exact budget,

@@ -9,7 +9,8 @@ from math import cos, radians
 from statistics import median
 
 POLICY = 'runnable-climb-dependencies-v1'
-RANKING = 'climb-completion-cost-v1'
+RANKING = 'climb-completion-cost-v2'
+DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established', 'source_parent_unresolved'}
 MAX_CLIMBS = 10000
 ACTION = 'rocksuite.climb_work_scheduled'
 
@@ -80,6 +81,7 @@ def annotate(db, units):
         version = str(row['version_id'])
         info = {'climbId': row['climb_id'],
                 'blockers': max(len(set(row['errors'])), len(row['required_work'] or {})),
+                'discoveryPending': any(e.split(':', 1)[0] in DISCOVERY_ERRORS for e in row['errors']),
                 **row['neighbourhood'], 'point': row['point']}
         for root, work in (row['required_work'] or {}).items():
             by_root[version, root].append((info, work))
@@ -173,10 +175,27 @@ def choose(candidates, history=None):
         return None
     def previous(c):
         return history.get((str(c['version_id']), c['input'].get('rootId')), {})
-    # An unproductive turn must not keep winning the same dependency preference.
-    # Ordinary fairness still owns it if there is no more productive work ready.
-    useful = [c for c in eligible if previous(c).get('advanced') is not False
-              and previous(c).get('outcome') != 'failed']
+    def should_yield(c):
+        old = previous(c)
+        if old.get('kind') not in (None, c['kind']):
+            # A rejected review requires a correction. That next phase is not
+            # a retry of the review which found the defect.
+            return False
+        if old.get('advanced') is not False and old.get('outcome') != 'failed':
+            return False
+        if old.get('outcome') == 'failed' and 'seconds' in old and old['seconds'] is None:
+            # Retained pre-provider database failures spent no native turn.
+            # Durable retry eligibility already enforces their technical wait.
+            return False
+        started = old.get('started')
+        yielded = started is not None and any(
+            version == str(c['version_id']) and root != c['input'].get('rootId')
+            and h.get('outcome') in ('completed', 'failed') and (h.get('seconds') or 0) > 0
+            and h.get('started', 0) > started for (version, root), h in history.items())
+        return not yielded
+    # Yield one real turn after an unproductive retry, never blacklist a
+    # required parent indefinitely while other hinted work remains available.
+    useful = [c for c in eligible if not should_yield(c)]
     if not useful:
         return None
     eligible = useful
@@ -194,7 +213,15 @@ def choose(candidates, history=None):
             # neighbour's full repair just because both mention the same root.
             return c['climb_work'][retained['climbId']]
         return min(c['climb_work'].values(),
-                   key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))
+                   key=lambda info: (info.get('discoveryPending', False), proximity(info, anchor),
+                                     info['blockers'], info['climbId']))
+    # A missing rock/location hides its ancestry and source obligations. Its
+    # short error list is not an estimate of all work needed to finish it.
+    # Finish enumerated contexts first; when those cannot run, discovery uses
+    # the slot normally. A genuinely assessed omission is not a discovery error.
+    established = [c for c in eligible if not context(c).get('discoveryPending', False)]
+    if established:
+        eligible = established
     def selected_targets(c):
         return set(c['input'].get('scope') or context(c).get('requiredTargets', []))
     def fraction(c, info):
