@@ -197,8 +197,18 @@ def proof(db, body):
                 request['payload'] != payload or request['payload_sha256'] != row['payload_sha256'] or \
                 request['authorization_id'] != row['authorization_id']:
             fail('approval_seal_invalid')
-    for fact in payload['facts']:
-        approved = db.execute('SELECT * FROM decisions WHERE id=%s', (fact['approval']['id'],)).fetchone()
+    # One read per table, not three per fact: a climb seal checks every approval
+    # it cites, and a batch approval can hold hundreds of facts (Cabo, 2026-11-15:
+    # 24 approvals took 9 s of a seal the owner allows 10 s).
+    facts = payload['facts']
+    decisions = {str(r['id']): r for r in db.execute('SELECT * FROM decisions WHERE id=ANY(%s::uuid[])',
+                                                       (sorted({f['approval']['id'] for f in facts}),)).fetchall()}
+    revisions = {str(r['id']): r for r in db.execute('SELECT * FROM source_fact_revisions WHERE id=ANY(%s::uuid[])',
+                                                       (sorted({f['revisionId'] for f in facts}),)).fetchall()} if v2 else {}
+    pages = {str(r['id']): r for r in db.execute('SELECT id,version_id FROM pages WHERE id=ANY(%s::uuid[])',
+                                                   (sorted({f['citation']['pageId'] for f in facts}),)).fetchall()}
+    for fact in facts:
+        approved = decisions.get(str(fact['approval']['id']))
         # Old automatic withdrawal receipts retained the previous candidate's
         # value. The exact immutable revision below still has to prove the null
         # retraction, hash and citation, bound to this same machine request.
@@ -209,12 +219,11 @@ def proof(db, body):
                 approved['evidence_sha256'] != fact['citation']['evidenceSha256']:
             fail('approval_seal_invalid')
         if v2:
-            revision=db.execute('SELECT * FROM source_fact_revisions WHERE id=%s AND fact_id=%s',
-                (fact['revisionId'],approved['fact_id'])).fetchone()
-            if not revision or revision['sha256']!=fact['factSha256'] or revision['payload']!={
+            revision=revisions.get(str(fact['revisionId']))
+            if not revision or revision['fact_id']!=approved['fact_id'] or revision['sha256']!=fact['factSha256'] or revision['payload']!={
                     key:value for key,value in fact.items() if key not in ('approval','factSha256')}:
                 fail('approval_seal_invalid')
-        page = db.execute('SELECT version_id FROM pages WHERE id=%s', (fact['citation']['pageId'],)).fetchone()
+        page = pages.get(str(fact['citation']['pageId']))
         if not page or str(page['version_id']) != fact['citation']['sourceDocumentId']:
             fail('approval_seal_invalid')
     ids = {payload['sourceDocumentId'], *[fact['citation']['sourceDocumentId'] for fact in payload['facts']]}

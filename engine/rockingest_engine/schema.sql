@@ -1155,3 +1155,12 @@ CREATE TABLE IF NOT EXISTS climb_inventories (
  PRIMARY KEY(version_id, sector_subject_id)
 );
 INSERT INTO engine_schema(version) VALUES(54) ON CONFLICT DO NOTHING;
+-- 55: a delivery's full producer verification, taken just before it posts the
+-- climb. The owner's seal request for that same payload and dependency state
+-- within the seal lifetime returns at once instead of repeating it past the
+-- owner's 10 s budget (climb_assembly.proof).
+CREATE TABLE IF NOT EXISTS climb_seal_checks (
+ outbox_id uuid PRIMARY KEY REFERENCES climb_outbox(id), payload_sha256 text NOT NULL,
+ dependency_sha256 text NOT NULL, checked_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO engine_schema(version) VALUES(55) ON CONFLICT DO NOTHING;

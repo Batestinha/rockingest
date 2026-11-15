@@ -243,6 +243,20 @@ class GuideOutlineTests(ClimbDeliveryTests):
                                             'idempotencyKey': str(rows[0]['id']), 'payloadSha256': rows[0]['payload_sha256']})
             self.assertEqual(proof['payloadSha256'], rows[0]['payload_sha256'])
             self.assertEqual(db.execute('SELECT count(*) n FROM units').fetchone()['n'], before)
+        body = {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1',
+                'idempotencyKey': str(rows[0]['id']), 'payloadSha256': rows[0]['payload_sha256']}
+        with connect() as db:
+            # The delivery's own full check, just before it posts, answers the owner's seal request at once.
+            dependency = db.execute('SELECT dependency_sha256 FROM climb_assemblies WHERE id=%s', (rows[0]['assembly_id'],)).fetchone()
+            db.execute('INSERT INTO climb_seal_checks(outbox_id,payload_sha256,dependency_sha256) VALUES(%s,%s,%s)',
+                       (rows[0]['id'], rows[0]['payload_sha256'], dependency['dependency_sha256']))
+            with patch.object(assembly, 'snapshot', side_effect=AssertionError('the owner is not asked again')):
+                self.assertEqual(assembly.proof(db, body)['payloadSha256'], rows[0]['payload_sha256'])
+            db.execute("UPDATE climb_seal_checks SET checked_at=now()-interval '10 minutes' WHERE outbox_id=%s", (rows[0]['id'],))
+            with patch.object(assembly, 'snapshot', return_value=owner) as asked:
+                self.assertEqual(assembly.proof(db, body)['payloadSha256'], rows[0]['payload_sha256'])
+            self.assertTrue(asked.called, 'an old check is verified again in full')
+            db.rollback()
 
     def adopt_single_sector(self, f, legacy_assignments, sector_maps='ABSENT'):
         with connect() as db:

@@ -459,12 +459,29 @@ def assemble_workflow(version_id: str, generation: int):
     assemble_once(version_id, generation)
 
 
-def proof(db, body):
+SEAL_CHECK_SECONDS = 120
+
+
+def proof(db, body, *, recent=True):
+    """The producer seal for one queued climb delivery, after verifying it again.
+
+    The delivery verifies everything just before posting and records that check;
+    the owner's seal request for the same payload and dependency state within the
+    seal lifetime then returns at once (``recent``). Repeating the full proof there
+    exceeded the owner's 10 s budget (Cabo, 2026-11-15: 15 s for 24 approvals)."""
     if set(body) != {'schemaVersion', 'contract', 'idempotencyKey', 'payloadSha256'} or body['contract'] != 'rocksuite.climb-seal.request.v1' or body['schemaVersion'] != 1:
         raise ValueError('invalid_climb_seal_request')
     row = db.execute('SELECT * FROM climb_outbox WHERE id=%s AND payload_sha256=%s', (body['idempotencyKey'], body['payloadSha256'])).fetchone()
     if not row or row['state'] == 'superseded' or wire_digest(row['payload']) != row['payload_sha256']:
         raise ValueError('climb_seal_unavailable')
+    if recent and row['payload']['operation'] == 'UPSERT':
+        candidate = db.execute('SELECT * FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
+        checked = candidate and candidate['state'] == 'ready' and db.execute('''SELECT 1 FROM climb_seal_checks
+            WHERE outbox_id=%s AND payload_sha256=%s AND dependency_sha256=%s
+            AND checked_at>now()-%s*interval '1 second' ''',
+            (row['id'], row['payload_sha256'], candidate['dependency_sha256'], SEAL_CHECK_SECONDS)).fetchone()
+        if checked:
+            return seal(row, candidate)
     owner=snapshot(str(row['source_id']))
     try:compiler('validateGraph',{'payload':row['payload'],'snapshot':owner})
     except ValueError as error:
@@ -572,7 +589,15 @@ def deliver_once(delivery_id, attempt):
         if response.status_code!=404:raise RuntimeError('climb_receipt_lookup_pending')
         compiler('validate', row['payload'])
         with connect() as db:
-            proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1', 'idempotencyKey': delivery_id, 'payloadSha256': row['payload_sha256']})
+            proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1', 'idempotencyKey': delivery_id, 'payloadSha256': row['payload_sha256']},
+                  recent=False)
+            if row['payload']['operation'] == 'UPSERT':
+                # The owner asks for this seal while handling the post below.
+                dependency = db.execute('SELECT dependency_sha256 FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
+                db.execute('''INSERT INTO climb_seal_checks(outbox_id,payload_sha256,dependency_sha256) VALUES(%s,%s,%s)
+                    ON CONFLICT(outbox_id) DO UPDATE SET payload_sha256=excluded.payload_sha256,
+                    dependency_sha256=excluded.dependency_sha256,checked_at=now()''',
+                    (delivery_id, row['payload_sha256'], dependency['dependency_sha256']))
             ids = [s['sourceDocumentId'] for s in row['payload']['sources']]
             missing = db.execute('''SELECT v.* FROM versions v WHERE id=ANY(%s::uuid[])
                 AND NOT EXISTS(SELECT 1 FROM source_copy_receipts r WHERE r.version_id=v.id) ORDER BY id LIMIT 1''', (ids,)).fetchone()
