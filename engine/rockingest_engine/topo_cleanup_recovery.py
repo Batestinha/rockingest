@@ -74,7 +74,7 @@ def queue(db, unit, result):
     except (ValueError, jsonschema.ValidationError):
         return 'mask_rejected'
     root = data.get('cleanupRootKey', unit['input_key'])
-    next_data = {k: copy.deepcopy(v) for k, v in data.items() if k not in ('result', 'cleanupId', 'images')}
+    next_data = {k: copy.deepcopy(v) for k, v in data.items() if k not in ('result', 'cleanupId', 'images', 'topoVerification')}
     next_data.update({'cleanupRootKey': root, 'repairRecipe': RECIPE,
                      'repairRound': number + 1, 'repairRegions': accumulated,
                      'repairReason': 'line_tracing_recipe_changed' if retrace else 'remaining_ink',
@@ -107,7 +107,8 @@ def recover_legacy(db, version_id, root):
     """
     row = db.execute("SELECT input,receipt FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
                      (version_id, root)).fetchone()
-    if not row or not row['receipt'] or row['receipt'].get('repairRecipe') or row['receipt'].get('preparation'):
+    if (not row or not row['receipt'] or row['receipt'].get('repairRecipe')
+            or row['receipt'].get('preparation') or row['receipt'].get('replannedTopoVerification')):
         return
     add_unit(db, version_id, 'climb_topo_verify', repair_key(root, 'review'),
              {**row['input'], 'cleanupRootKey': root, 'repairRecipe': RECIPE})
