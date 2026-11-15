@@ -12,9 +12,11 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
     def test_positioning_releases_completed_source_before_reading_another_guide(self):
         from rockingest_engine import place_positions as positions,climb_work as work
         sources=[self.fixture(),self.fixture()]
-        versions=sorted(f['version'] for f in sources);visited=[]
+        versions=sorted(f['version'] for f in sources);visited=[];released=[]
         with connect() as db:
-            for f in sources:work.discover(db,f['version'])
+            for f in sources:
+                db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'synthetic','active')",(f['version'],))
+                work.discover(db,f['version'])
         def process(db,version,paused):
             key=str(version['id']);visited.append(key)
             if key==versions[1]:
@@ -23,6 +25,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                     reader.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE NOWAIT',(versions[0],))
                     ready=reader.execute('SELECT generation FROM climb_work WHERE version_id=%s FOR UPDATE NOWAIT',(versions[0],)).fetchone()
                     self.assertEqual(ready['generation'],2,'The earlier source must already be committed')
+                released.append(key)
             db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(key,))
             db.execute('UPDATE climb_work SET generation=generation+1 WHERE version_id=%s',(key,))
             if key==versions[1]:raise ValueError('Synthetic second-source failure')
@@ -42,6 +45,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                     self.assertLogs(positions.__name__,'ERROR'):
                 positions.schedule(SelectedSources())
             self.assertEqual(visited,versions)
+            self.assertEqual(released,[versions[1]],'The other connection must acquire both locks before the second source runs')
             self.assertEqual([db.execute('SELECT generation FROM climb_work WHERE version_id=%s',(v,)).fetchone()['generation'] for v in versions],[2,1])
 
     def test_progress_names_admitted_climbs_without_claiming_work_as_imports(self):
