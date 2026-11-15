@@ -9,7 +9,7 @@ from math import cos, radians
 from statistics import median
 
 POLICY = 'runnable-climb-dependencies-v1'
-RANKING = 'climb-completion-cost-v2'
+RANKING = 'climb-completion-cost-v3'
 DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established',
                     'source_parent_unresolved', 'source_parent_conflict'}
 MAX_CLIMBS = 10000
@@ -95,6 +95,10 @@ def annotate(db, units):
                 by_record[version, record][row['climb_id']] = info
     if not by_subject and not by_record:
         return
+    from .climb_plan_checkpoint import eligible as checkpoint_eligible
+    planned=[str(u['id']) for u in units if checkpoint_eligible(u)]
+    attempted={str(r['unit_id']) for r in db.execute('''SELECT DISTINCT unit_id
+        FROM agent_attempts WHERE unit_id=ANY(%s::uuid[])''',(planned,)).fetchall()} if planned else set()
     for unit in units:
         data = unit['input']
         version = str(unit['version_id'])
@@ -105,12 +109,15 @@ def annotate(db, units):
             if pending['revisionId'] != data.get('revisionId'):
                 continue
             # A partial review containing only optional checks cannot take a
-            # required dependency's priority. Repairs/plans may need more than
-            # one step before that exact dependency can be reviewed again.
+            # required dependency's priority. An unspent native plan can gain
+            # it only by checkpointing for that exact dependency at admission.
+            checkpoint=False
             if (unit['kind'] == 'review_interpretation' or data.get('scope')) and targets and not targets.intersection(pending['targets']):
-                continue
+                checkpoint=checkpoint_eligible(unit) and str(unit['id']) not in attempted
+                if not checkpoint:continue
             related[info['climbId']] = {**info, 'requiredTargets': pending['targets'],
-                                      'requiredRevisionId': pending['revisionId']}
+                                      'requiredRevisionId': pending['revisionId'],
+                                      **({'nativePlanCheckpoint':True} if checkpoint else {})}
         from .climb_context_work import active as context_active
         context = data.get('climbContext')
         if context_active(context) and context.get('rootId') == data.get('rootId'):
@@ -224,6 +231,8 @@ def choose(candidates, history=None):
     if established:
         eligible = established
     def selected_targets(c):
+        if context(c).get('nativePlanCheckpoint'):
+            return set(context(c)['requiredTargets'])
         return set(c['input'].get('scope') or context(c).get('requiredTargets', []))
     def fraction(c, info):
         selected = selected_targets(c)

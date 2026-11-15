@@ -27,7 +27,8 @@ def active(context):
 
 
 def carry(data):
-    return {'climbContext': data['climbContext']} if active(data.get('climbContext')) else {}
+    from .climb_plan_checkpoint import carry as carry_checkpoint
+    return {'climbContext': data['climbContext'], **carry_checkpoint(data)} if active(data.get('climbContext')) else {}
 
 
 def pending(graph, packet, data, checks, issues):
@@ -119,19 +120,23 @@ def scoped(graph, packet, extra):
 
 
 def admit(db, unit):
-    """Replace only an unspent ordinary request selected for a ready climb.
+    """Select required work at an unspent request boundary.
 
-    Paid inputs, human feedback, explicit native plans and image inspections
-    keep their exact requests. The replacement has no fact/approval authority.
+    Paid inputs, human feedback and image inspections keep their requests.
+    An unspent native plan can checkpoint for a different required dependency;
+    its exact intent resumes after that context passes independent review.
     """
     data = unit['input']
     focus = unit.get('climb_focus') or {}
+    from .climb_plan_checkpoint import eligible, KEY, POLICY as CHECKPOINT_POLICY
+    checkpoint = focus.get('nativePlanCheckpoint') and eligible(unit)
+    protected = ('imageVariantComparison', 'reconciliationProtocol', 'feedbackId',
+                 'imageInspectionStage', 'planInspectionPolicy', 'formatSourceBlob')
     if (unit['kind'] not in ('review_interpretation', 'repair_interpretation')
             or not focus.get('requiredTargets') or active(data.get('climbContext'))
-            or any(data.get(key) for key in ('scope', 'repairPlan', 'imageVariantComparison',
-                'reconciliationProtocol', 'feedbackId', 'imageInspectionStage', 'recipeId',
-                'planInspectionPolicy', 'formatSourceBlob'))
-            or data.get('evidenceScope') is not None
+            or any(data.get(key) for key in protected)
+            or not checkpoint and (data.get('scope') or data.get('repairPlan')
+                                   or data.get('recipeId') or data.get('evidenceScope') is not None)
             or focus.get('requiredRevisionId') != data.get('revisionId')
             or db.execute('SELECT 1 FROM agent_attempts WHERE unit_id=%s LIMIT 1', (unit['id'],)).fetchone()):
         return unit
@@ -153,6 +158,8 @@ def admit(db, unit):
         return unit
     extra = {key: value for key, value in data.items() if key not in
              ('recipe', 'interpretationId', 'rootId', 'evidenceBlob', 'revisionId', 'strategy')}
+    if checkpoint:
+        extra = {KEY: {'policy': CHECKPOINT_POLICY, 'workId': str(unit['id'])}}
     extra.update(climbContext=context, contextFrom=str(unit['id']), findings=issues)
     selected_issues = [f for f in issues if f['target'] in scope]
     mechanical = [f for f in k.validate(graph, packet) if f['target'] in scope]
@@ -166,7 +173,8 @@ def admit(db, unit):
         return unit
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE id=%s AND receipt IS NULL''',
-        (Jsonb({'replacedByClimbContext': str(replacement), 'policy': POLICY, 'acceptedCoverage': False}), unit['id']))
+        (Jsonb({'replacedByClimbContext': str(replacement), 'policy': POLICY, 'acceptedCoverage': False,
+                **({'checkpointedForClimb': focus['climbId']} if checkpoint else {})}), unit['id']))
     result = db.execute('SELECT * FROM units WHERE id=%s', (replacement,)).fetchone()
     db.execute('UPDATE interpretation_units SET state=%s,completed_at=NULL WHERE id=%s',
                ('diagnosing' if result['kind'] == 'diagnose_interpretation' else

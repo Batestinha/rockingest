@@ -185,7 +185,8 @@ class ContextScopeTests(unittest.TestCase):
         self.assertIs(choose([near, large]), near, 'Eight unrelated scopes do not make one request eight times as productive')
         for info in large['climb_work'].values():
             info['requiredTargets'] = ['entity:shared-parent']
-        self.assertIs(choose([near, large]), large, 'A shared required parent really does help all eight climbs')
+            info['blockers'] = 1
+        self.assertIs(choose([near, large]), large, 'At equal completion cost a shared required parent helps all eight climbs')
 
 
 class ContextNativePersistence(unittest.TestCase):
@@ -243,6 +244,62 @@ class ContextNativePersistence(unittest.TestCase):
             self.assertTrue(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='name' AND ready", (version['id'],)).fetchone())
             self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready", (version['id'],)).fetchone())
             self.assertFalse(db.execute('SELECT 1 FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s', (version['id'],)).fetchone())
+            db.rollback()
+
+    def test_native_plan_resumes_after_required_context_review_with_fresh_revision(self):
+        from rockingest_engine.climb_context_work import admit
+        from rockingest_engine.db import connect
+        identifier,work_id,packet,graph=self.fixture()
+        with connect() as db, patch.object(engine,'handoff_context',side_effect=lambda db,row,packet,**kw:packet):
+            original=db.execute('SELECT * FROM units WHERE id=%s',(work_id,)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(original['version_id'],)).fetchone()
+            engine.commit(db,original,version,{'graph':graph,'validation':k.validate(graph,packet)})
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            issue=k.finding('entity:c','name','identity','Synthetic name needs source review',['t1'],
+                            'Check the original boulder heading.')
+            engine.save_findings(db,row,row['revision_id'],[issue],'semantic')
+            plan=[{'targets':['coverage:t1'],'evidence':['t1'],'instructions':'Inspect the remaining source coverage.'}]
+            planned=engine.work(db,row,'repair_interpretation',packet,scope=['claim:grade3'],
+                evidenceScope=['t1'],repairPlan=plan,instructions='Check the printed grade.',cycle='saved-plan')
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(planned,)).fetchone()
+            saved_input=copy.deepcopy(unit['input'])
+            unit['climb_focus']={'climbId':'fixture-climb','requiredTargets':['entity:3'],
+                'requiredRevisionId':str(row['revision_id']),'nativePlanCheckpoint':True}
+            selected=admit(db,unit)
+            self.assertNotEqual(selected['id'],unit['id'],'An unrelated native plan must be resumable at an unspent boundary')
+            self.assertEqual(selected['kind'],'repair_interpretation')
+            self.assertEqual(set(selected['input']['scope']),{'entity:3','entity:c'})
+            self.assertNotIn('repairPlan',selected['input'])
+            self.assertNotIn('Check the printed grade.',selected['input'].get('instructions',''))
+            saved=db.execute('SELECT input,receipt FROM units WHERE id=%s',(planned,)).fetchone()
+            self.assertEqual(saved['input'],saved_input)
+            self.assertFalse(saved['receipt']['acceptedCoverage'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM interpretation_checks WHERE interpretation_id=%s',
+                                       (identifier,)).fetchone()['n'],0)
+            # Synthetic native correction, followed by its independent review.
+            engine.commit(db,selected,version,{'graph':graph,'validation':k.validate(graph,packet)})
+            review=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND kind='review_interpretation' ORDER BY ordinal DESC LIMIT 1",(identifier,)).fetchone()
+            self.assertEqual(review['input']['climbPlanCheckpoint']['workId'],str(planned))
+            self.assertNotEqual(review['input']['revisionId'],saved_input['revisionId'])
+            issues=engine.findings(db,identifier)
+            assessment={'checks':[{'target':target,'status':'accepted','reason':'Synthetic original supports the identity'}
+                                   for target in review['input']['targets']], 'findings':[],
+                'dispositions':[{'id':f['id'],'status':'resolved','reason':'Synthetic source review confirms the correction'}
+                                for f in issues if f['target']=='entity:c']}
+            engine.commit(db,review,version,{'assessment':assessment})
+            resumed=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s ORDER BY ordinal DESC LIMIT 1",(identifier,)).fetchone()
+            self.assertEqual(resumed['kind'],'repair_interpretation')
+            for key in ('scope','evidenceScope','repairPlan','instructions'):
+                self.assertEqual(resumed['input'][key],saved_input[key],key)
+            self.assertEqual(resumed['input']['revisionId'],review['input']['revisionId'])
+            self.assertNotIn('climbContext',resumed['input'])
+            self.assertNotIn('climbPlanCheckpoint',resumed['input'])
+            self.assertNotEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'complete')
+            self.assertFalse(db.execute('SELECT 1 FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',
+                                       (version['id'],)).fetchone())
+            self.assertEqual(db.execute('SELECT input FROM units WHERE id=%s',(planned,)).fetchone()['input'],saved_input)
+            self.assertEqual(db.execute('SELECT budget_from FROM interpretation_units WHERE id=%s',
+                                       (identifier,)).fetchone()['budget_from'],row['budget_from'])
             db.rollback()
 
 

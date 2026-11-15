@@ -142,6 +142,19 @@ class CurrentClimbReadiness(unittest.TestCase):
         settled_subjects(self.db,self.version,[self.subject],pending_work=pending)
         self.assertEqual(pending,{})
 
+    def test_accepted_child_exposes_its_actual_unverified_parent_as_required_work(self):
+        self.root_row(state='verifying',revision=self.revision)
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
+        self.graph['entities'][0]['parentId']='sector'
+        self.graph['entities'].append({**self.graph['entities'][0], 'id':'sector',
+            'kind':'sector','name':'Sector','parentId':None})
+        self.checks.update({'entity:rock':'accepted','entity:sector':'rejected'})
+        pending={}
+        self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],pending_work=pending))
+        self.assertEqual(pending[self.subject][self.root]['targets'],['entity:rock','entity:sector'],
+                         'Scheduling must expose the parent which actually prevents verified ancestry')
+        self.assertEqual(self.checks,{'entity:rock':'accepted','entity:sector':'rejected'})
+
     def test_multiple_local_references_to_one_subject_keep_every_missing_target(self):
         self.root_row(state='verifying',revision=self.revision)
         self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))

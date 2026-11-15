@@ -1608,7 +1608,10 @@ def commit(db,unit,version,result):
         deps,checks=check_status(db,row,previous,live)
         save_findings(db,row,row['revision_id'],k.validate(previous,live),'structural')
         issues=findings(db,row['id'])
-        if data.get('repairPlan'):
+        from .climb_plan_checkpoint import resume as resume_native_plan
+        if resume_native_plan(db,row,previous,live,unit,checks,issues):
+            pass
+        elif data.get('repairPlan'):
             step,*rest=data['repairPlan']
             work(db,row,'repair_interpretation',live,findings=issues,instructions=step['instructions'],
                  scope=step['targets'],evidenceScope=step.get('evidence'),repairPlan=rest,cycle=str(unit['id']),**review_context)
@@ -1777,6 +1780,9 @@ def commit(db,unit,version,result):
     result['published']=publish(db,row,previous,packet,current,deps,unit['id'],blocked)
     result['progress']=gain
     complete=not data.get('repairPlan') and not open_issues and bool(deps) and all(current.get(t)=='accepted' for t in deps)
+    from .climb_plan_checkpoint import resume as resume_native_plan
+    if resume_native_plan(db,row,previous,packet,unit,current,open_issues):
+        return
     if context_active(data.get('climbContext')) and not data.get('repairPlan'):
         if context_pending(previous,packet,data,current,open_issues):
             scope=context_targets(previous,packet,data['climbContext'])
