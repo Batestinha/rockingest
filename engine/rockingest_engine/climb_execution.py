@@ -48,6 +48,25 @@ def preparation(db):
         db.commit()
 
 
+def hand_off(version_id):
+    """Start a source's next prepared climb call as soon as one has committed.
+
+    A source's climb calls run one at a time, and the next one was admitted only
+    by the next maintenance pass or source advance (Cabo da Roca, 2026-11-15:
+    15-60 s between calls of 10-30 s, so the slot stood idle about half of the
+    time). The ordinary dispatcher keeps its order and fences; a source locked
+    elsewhere waits for the next pass as before."""
+    from .db import dispatch_units
+    try:
+        with connect() as db:
+            if db.execute('''SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
+                WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
+                FOR NO KEY UPDATE OF v SKIP LOCKED''', (version_id,)).fetchone():
+                dispatch_units(db, version_id, v2=True, ordering=False, climbs_only=True)
+    except Exception as error:
+        logging.getLogger(__name__).warning('climb hand-off for %s deferred: %s', version_id, type(error).__name__)
+
+
 def stages():
     from .climb_assembly import maintain
     from .interpretation_schedule import schedule

@@ -60,6 +60,61 @@ class ConnectionHealthTests(unittest.TestCase):
             self.assertEqual(provider.invoke('topo_verification',job,{},job,8,settings)['provider']['provider'],'xai')
             self.assertEqual(native.call_count,4)
 
+    def test_equal_primaries_take_a_route_offset_but_not_an_attempt(self):
+        # With equal primaries a work item always started on its own primary.
+        from rockingest_engine import provider_admission as admission
+        from climbing_ingest_worker.task_routing import ordered_choices
+        names=('openai','anthropic','xai')
+        accounts=[{'id':uid(),'enabled':True,'provider':name,'access_type':'subscription',
+                   'credential_file':'/private/fixture-'+name,'capabilities':{'testedModels':['fixture']}} for name in names]
+        choices=[{'provider':name,'accessType':'subscription','model':'fixture','reasoningSettings':{}} for name in names]
+        policy={'primary':choices[0],'fallbacks':choices[1:],'primaryCount':2}
+        config={'connections':accounts,'routing':{'tasks':{'topo_verification':policy}}}
+        request={'work_id':uid(),'task':'topo_verification','attempt':0,'route_offset':0,'quality_first':False,'needs_vision':False}
+        own=[choice['provider'] for choice in ordered_choices(policy,request['work_id'])]
+        order=lambda **values:[account['provider'] for account,_ in admission.options(config,{**request,**values},[])]
+        self.assertEqual(order(),own)
+        self.assertEqual(order(attempt=3),own,'equal primaries are shared out by work item, not by attempt')
+        self.assertEqual(order(route_offset=1),own[1:]+own[:1])
+        self.assertEqual(order(route_offset=1,quality_first=True),own)
+
+    def test_a_route_that_left_the_work_unanswered_is_not_retried_first(self):
+        # Cabo da Roca 2026-11-15: an OpenAI timeout left an ink-region part only an
+        # incomplete reply; every retry started on the same route and replayed it.
+        accounts=[{'id':uid(),'enabled':True,'provider':name,'access_type':'api',
+                   'credential_file':'/private/fixture','capabilities':{'testedModels':['fixture-'+name]}}
+                  for name in ('openai','anthropic','xai')]
+        choices=[{'provider':a['provider'],'accessType':'api','model':'fixture-'+a['provider'],
+                  'reasoningSettings':{}} for a in accounts]
+        policy={'primary':choices[0],'fallbacks':choices[1:],'primaryCount':2}
+        config={'connections':accounts,'routing':{'tasks':{'topo_verification':policy}}}
+        settings={'revision':1,'configuration':config}
+        with connect() as db:
+            db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(config),))
+        from climbing_ingest_worker.task_routing import ordered_choices
+        job=uid();own=[choice['provider'] for choice in ordered_choices(policy,job)]
+        with patch.object(provider,'native_api',return_value=('{"ok":true}',{})) as native:
+            self.assertEqual(provider.invoke('topo_verification','fixture',{},job,0,settings)['provider']['provider'],own[0])
+            with connect() as db:
+                # The call ran out of time: its reply is retained as incomplete evidence.
+                db.execute("UPDATE agent_attempts SET state='partial',output_blob=NULL,error_code='agent_timeout' WHERE unit_id=%s",(job,))
+                self.assertEqual(provider.retry_route_offset(db,'topo_verification',job,settings),1)
+            retry=provider.invoke('topo_verification','fixture',{},job,1,settings)
+        self.assertEqual(retry['provider']['provider'],own[1])
+        self.assertEqual(native.call_count,2,'a real call on the next route, not the retained reply')
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM agent_attempts WHERE unit_id=%s AND attempt=0',(job,)).fetchone()['state'],
+                             'partial','the incomplete reply stays as evidence')
+            self.assertEqual(provider.retry_route_offset(db,'runtime_review',job,settings),0,'a task without equal primaries')
+        # An unparsable reply is replayed the same way; the next call moves on too.
+        job=uid();own=[choice['provider'] for choice in ordered_choices(policy,job)]
+        with patch.object(provider,'native_api',return_value=('not json',{})):
+            with self.assertRaisesRegex(RuntimeError,'provider_output_invalid_json'):
+                provider.invoke('topo_verification','unparsable',{},job,0,settings)
+        with patch.object(provider,'native_api',return_value=('{"ok":true}',{})) as native:
+            retry=provider.invoke('topo_verification','unparsable',{},job,1,settings)
+        self.assertEqual((retry['provider']['provider'],native.call_count),(own[1],1))
+
     def test_credential_replacement_and_later_failure_fence_old_results(self):
         account,config = self.configuration(); old=copy.deepcopy(account)
         with connect() as db:

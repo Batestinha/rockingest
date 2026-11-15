@@ -205,6 +205,37 @@ def prepare_call_directory(directory, connection, prompt, *, image_blob=None, im
     return images, prompt
 
 
+# A call that ended with these left its work item without an answer. Its reply
+# (incomplete or unparsable) is replayed for the same request on the same route.
+UNANSWERED = ('agent_timeout', 'agent_incomplete_output', 'agent_output_too_large', 'agent_provider_cutoff',
+              'provider_output_incomplete', 'provider_output_invalid_json')
+
+
+def retry_route_offset(db, task, job_id, settings):
+    """Where a work item's next call starts among its task's equal primaries.
+
+    An incomplete reply is kept as evidence and replayed for the same request on
+    the same route instead of paying for it again, so a retry on that route can
+    never finish. With equal primaries a work item always started on its own
+    primary (Cabo da Roca, 2026-11-15: ink-region parts replayed one OpenAI
+    timeout for ten hours and held their topos). The next call therefore starts
+    at the route after the one whose own last real call went unanswered. A
+    single primary already moves on with each attempt."""
+    from climbing_ingest_worker.task_routing import ordered_choices, primary_count
+    policy = (((settings.get('configuration') or {}).get('routing') or {}).get('tasks') or {}).get(task)
+    if not policy or primary_count(policy) < 2:
+        return 0
+    last = db.execute('''SELECT provider,model FROM agent_attempts WHERE unit_id=%s::uuid AND reused_from_id IS NULL
+        AND (state='partial' OR state='failed' AND error_code=ANY(%s)) ORDER BY created_at DESC LIMIT 1''',
+        (str(job_id), list(UNANSWERED))).fetchone()
+    if not last:
+        return 0
+    for index, choice in enumerate(ordered_choices(policy, job_id)):
+        if (choice['provider'], choice['model']) == (last['provider'], last['model']):
+            return index + 1
+    return 0
+
+
 def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None, execution_scope=None):
     # Session lock only; no transaction/source lock is held across inference.
     # Duplicate DBOS deliveries and different jobs with identical inputs share
@@ -297,6 +328,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             raise RuntimeError('provider_scope_interrupted')
         if restored is None:
             from .provider_admission import reserve
+            if not route_offset and execution_scope is None and health_probe is None and not quality_first:
+                route_offset = retry_route_offset(db, task, job_id, settings)
             connection, choice, revision = admission.enter_context(reserve(admission_session,
                 task, job_id, attempt, settings, needs_vision=bool(image_blob or image_blobs),
                 quality_first=quality_first, route_offset=route_offset, health_probe=health_probe,
