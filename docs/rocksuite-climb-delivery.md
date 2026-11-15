@@ -511,10 +511,19 @@ delivery; its outstanding work remains tracked and is not reported as completed
 ingestion. Information found later updates the existing climb.
 
 When a source authorizes automatic publication, independently verified clean
-facts are eligible without an arbitrary manual-review sample. Uncertainty,
+facts are eligible without an arbitrary manual-review sample. Unresolved uncertainty,
 conflicting readings, unresolved findings and unfinished required work still
 block the affected climb; automatic decisions retain their system identity and
 do not manufacture human approval.
+Independently verified textual whereabouts may describe a known containing place
+while explicitly leaving the rock's exact position unknown. That qualification
+is not an unresolved reading. The producer may automatically approve this exact
+source statement only with current independent acceptance, verified dependencies,
+no competing alternatives and a nonempty explanation. It retains the immutable
+uncertainty and includes the complete statement and explanation in the climb's
+and rock's location hint, without creating coordinates or claiming precise location.
+Conflicting places, unreviewed statements and uncertain names, grades or coordinates
+receive no exception. Missing exact location still needs its own absence assessment.
 An independently accepted Raw Fact with a current native publication receipt may
 receive that automatic decision while the same reading repairs other targets.
 The accepted target, current evidence and verified parent/feature dependencies
