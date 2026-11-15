@@ -75,6 +75,24 @@ class ClimbInventoryRulesTests(unittest.TestCase):
         self.assertIsNone(inventory.unresolve(merged, [{**leave, 'resolution': 'CORRECT'}]))
 
 
+class RequirementWorkIdTests(outline_tests.GuideOutlineTests):
+    def test_a_requirement_joins_new_and_stored_unit_ids(self):
+        from uuid import UUID
+        from rockingest_engine import climb_requirements as requirements
+        from rockingest_engine.db import add_unit
+        f = self.fixture()
+        with connect() as db:
+            new = add_unit(db, f['version'], 'climb_access_assess', 'synthetic-' + uid(), {})
+            stored = db.execute('SELECT id FROM units WHERE id=%s', (new,)).fetchone()['id']
+            other = add_unit(db, f['version'], 'climb_access_verify', 'synthetic-' + uid(), {})
+            # The approach classification joined a new unit id (text) with a verification read back (UUID).
+            row = requirements.require(db, f['version'], 'approach:synthetic', 'approach-classification', {'a': 1},
+                                       work_ids=[str(other), stored])
+            self.assertEqual(sorted(str(w) for w in row['work_ids']), sorted([str(other), str(stored)]))
+            self.assertIsInstance(row['work_ids'][0], UUID)
+            db.rollback()
+
+
 class ClimbInventoryRepeatTests(unittest.TestCase):
     def test_a_finding_the_reader_cannot_fix_leaves_only_its_climb_unresolved(self):
         proposal = {'climbs': [_climb('c1', 'r1'), _climb('c2', 'r1')], 'readings': [_reading('a', 'SAME_CLIMB', 'c1', 'MATCH'),
@@ -225,7 +243,7 @@ class ClimbInventoryCorrectionTests(ClimbInventoryTests):
 def load_tests(loader, tests, pattern):
     """Only this module's own tests; the inherited outline and delivery suites run in their modules."""
     suite = unittest.TestSuite()
-    for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests, ClimbInventoryCorrectionTests):
+    for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests, ClimbInventoryCorrectionTests, RequirementWorkIdTests):
         for name in sorted(vars(case)):
             if name.startswith('test_'):
                 suite.addTest(case(name))

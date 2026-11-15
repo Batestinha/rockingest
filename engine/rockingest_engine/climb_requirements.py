@@ -15,8 +15,10 @@ SATISFIED = frozenset(('verified', 'absent'))
 def require(db, version_id, resource, kind, inputs, *, work_ids=()):
     fingerprint = wire_digest({'policy': POLICY, 'kind': kind, 'input': inputs})
     identifier = stable_id(POLICY, version_id, resource, kind, fingerprint)
+    # A freshly added unit's id is text; one read back from the database is a UUID.
+    work_ids = [str(work) for work in work_ids]
     db.execute('''INSERT INTO climb_requirements(id,version_id,resource_key,kind,input_sha256,input,work_ids)
-        VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING''',
+        VALUES(%s,%s,%s,%s,%s,%s,%s::uuid[]) ON CONFLICT(id) DO NOTHING''',
         (identifier, version_id, resource, kind, fingerprint, Jsonb(inputs), list(work_ids)))
     if work_ids:
         db.execute('''UPDATE climb_requirements SET work_ids=(
