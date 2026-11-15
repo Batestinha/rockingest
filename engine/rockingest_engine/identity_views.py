@@ -132,10 +132,11 @@ def independent(db, row, packet, current, keys):
         for item in bundle.get('identities',[]):
             key=item['key']
             if key not in unresolved or item.get('citation',{}).get('anchorId') in own:continue
-            # Reference-only hints can predate a defining publication. Retain
-            # their actual external source reading, never overwrite a changed
-            # foreign name/type/label with a convenient historical suggestion.
-            if any(item.get(field)!=current[key].get(field) for field in ('kind','name','label')):continue
+            # No current foreign definition was found above. The aggregate's
+            # name/type/label can therefore be this consumer's own publication,
+            # just like its parent and locator. It cannot invalidate the actual
+            # external reading retained here. A changed foreign definition
+            # takes precedence through ``definitions``, never through this index.
             if not item.get('citation',{}).get('anchorId'):continue
             views[key]=item;unresolved.remove(key)
     retain(packet)
@@ -177,4 +178,10 @@ def independent(db, row, packet, current, keys):
     by_key=resolve(parents,sector_headings(db,row['version_id']))
     for key,view in views.items():
         result[key]={**view,'parent_key':by_key.get(key)}
+    # A foreign feature/reference proves that a key is used, not that the
+    # mutable index's fields came from that foreign source. With no external
+    # view, leave a gap for pending_definitions() to retrieve from the current
+    # foreign graph and originals. Never return the consumer's own fallback.
+    for key in unresolved:
+        result.pop(key,None)
     return result

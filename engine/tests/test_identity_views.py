@@ -160,6 +160,48 @@ class IndependentIdentityViewTests(unittest.TestCase):
             after=engine.handoff_context(db,row,before)
             self.assertEqual(next(i for i in before['identities'] if i['key']==key),next(i for i in after['identities'] if i['key']==key))
 
+    def test_reference_only_hint_ignores_names_and_parents_published_by_its_consumer(self):
+        first,second,version,key=self.views()
+        with connect() as db:
+            row,packet,graph=self.context(db,second);before=engine.handoff_context(db,row,packet)
+            foreign=next(i for i in before['identities'] if i['key']==key)
+            # Foreign topo references remain, but there is no independently
+            # published definition. The next index value belongs to this
+            # consumer, as happened on the Cova da Estreita photo review.
+            db.execute('''UPDATE facts f SET superseded=true FROM interpretation_publications p
+                WHERE p.fact_id=f.id AND p.interpretation_id=%s AND f.subject_key=%s
+                AND f.field IN ('name','source_label')''',(first,key))
+            checks=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(second,)).fetchall()
+            own=self.echo(db,second,key)
+            db.execute("UPDATE entities SET name='Consumer corrected spelling',kind='cliff' WHERE key=%s",(key,))
+            after=engine.handoff_context(db,row,before)
+            self.assertEqual(next(i for i in after['identities'] if i['key']==key),foreign)
+            self.assertNotEqual(foreign['parent_key'],own['parent_key'])
+            self.assertEqual(k.dependencies(graph,before),k.dependencies(graph,after))
+            self.assertEqual(engine.handoff_context(db,row,after),after)
+            self.assertEqual(checks,db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target,dependency_sha256',(second,)).fetchall())
+
+    def test_missing_foreign_hint_uses_current_foreign_originals_instead_of_own_index(self):
+        first,second,version,key=self.views()
+        with connect() as db:
+            row,packet,graph=self.context(db,second)
+            db.execute('''UPDATE facts f SET superseded=true FROM interpretation_publications p
+                WHERE p.fact_id=f.id AND p.interpretation_id=%s AND f.subject_key=%s
+                AND f.field IN ('name','source_label')''',(first,key))
+            own=self.echo(db,second,key)
+            db.execute("UPDATE entities SET name='Consumer corrected spelling' WHERE key=%s",(key,))
+            # Provider calls in this fixture are mocked, so there is no paid
+            # historical response from which to reconstruct a reference hint.
+            self.assertFalse(db.execute('SELECT 1 FROM agent_attempts a JOIN units u ON u.id=a.unit_id WHERE u.version_id=%s',(version,)).fetchone())
+            packet={**packet,'identities':[]}
+            after=engine.handoff_context(db,row,packet)
+            hint=next(i for i in after['identities'] if i['key']==key)
+            self.assertEqual(hint['name'],'Boulder C')
+            self.assertEqual(hint['citation']['anchorId'],'t1')
+            self.assertIsNone(hint['parent_key'])
+            self.assertNotEqual(own['parent_key'],hint['parent_key'])
+            self.assertEqual(after['pendingIdentityContext']['sources'][key]['interpretationId'],first)
+
     def test_self_derived_packet_recovers_reference_hint_from_actual_paid_input(self):
         first,second,version,key=self.views()
         with connect() as db:
