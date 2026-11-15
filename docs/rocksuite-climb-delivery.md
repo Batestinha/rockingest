@@ -203,6 +203,12 @@ native inspection/repair plans keep their exact scope and evidence. New ordinary
 requests may be replaced with an immutable climb-context request and a technical
 replacement receipt, which grants no accepted coverage.
 
+After a completed correction, one runnable independent review receives the
+finishing allowance before new climb hints are considered. Other workers remain
+available for efficient work elsewhere. The corrected climb keeps its scheduling
+association across graph revisions while the next assembly snapshot catches up;
+this association grants no readiness or publication authority.
+
 Existing native multi-step repairs obey the same bounded-review rule. Each
 step's review checks that step and its physical dependencies, including a new
 parent introduced by its correction. It must not expand to every unchecked

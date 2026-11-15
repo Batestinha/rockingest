@@ -21,6 +21,22 @@ def work(id, climb, blockers=1, ordinal=1, **place):
 
 
 class ClimbWorkOrderTests(unittest.TestCase):
+    def test_one_finishing_review_cannot_be_overtaken_by_new_climb_hints(self):
+        closing = work('closing', 'one', 4, 100)
+        closing['review_after_correction'] = True
+        shared = work('shared', 'many', 1, 1)
+        shared['climb_work'] = {f'many-{i}': {'climbId': f'many-{i}', 'blockers': 1} for i in range(30)}
+        self.assertIs(scheduler.choose([shared, closing], {}, finish_reviews=True), closing)
+        self.assertIs(scheduler.choose([shared, closing], {}, finish_reviews=False), shared,
+                      'An occupied finishing-review slot leaves the other slot available for efficient work')
+
+    def test_finishing_review_without_fresh_assembly_hints_still_gets_its_allowance(self):
+        closing = work('closing', 'one', 4, 100)
+        closing.pop('climb_work')
+        closing['review_after_correction'] = True
+        other = work('other', 'two')
+        self.assertIs(scheduler.choose([other, closing], {}, finish_reviews=True), closing)
+
     def test_unresolved_parent_branches_keep_their_needed_checks_in_the_climbs_work(self):
         from rockingest_engine.climb_readiness import pending_climb_work
         pending={'area-a':{'read-area':{'revisionId':'revision','targets':['entity:area']}},
@@ -155,6 +171,22 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
                 self.assertNotIn('climb_work', fresh)
         self.assertEqual(self.db.execute('SELECT count(*) n FROM facts').fetchone()['n'], 1)
         self.assertEqual(self.db.execute('SELECT count(*) n FROM audit').fetchone()['n'], 0)
+
+    def test_selected_context_keeps_its_climb_across_correction_revisions(self):
+        self.assembly(rockId='rock', sectorId='sector')
+        candidate = self.candidate(revisionId=str(uuid4()), targets=['entity:rock'],
+            climbContext={'policy': 'climb-context-work-v1', 'rootId': self.root,
+                          'climbId': 'one', 'targets': ['entity:rock']})
+        before = copy.deepcopy(candidate['input'])
+        order.annotate(self.db, [candidate])
+        self.assertIn('climb_work', candidate)
+        self.assertEqual(candidate['climb_work']['one']['requiredRevisionId'], candidate['input']['revisionId'])
+        self.assertEqual(candidate['climb_work']['one']['sectorId'], 'sector')
+        self.assertEqual(candidate['input'], before)
+        self.db.execute("UPDATE climb_assemblies SET state='ready'")
+        candidate.pop('climb_work');candidate.pop('climb_anchor')
+        order.annotate(self.db, [candidate])
+        self.assertNotIn('climb_work', candidate)
 
     def test_verified_requirements_do_not_promote_an_optional_review(self):
         self.assembly(); self.publication(ready=True)

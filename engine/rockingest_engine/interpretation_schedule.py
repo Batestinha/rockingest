@@ -80,6 +80,15 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
     if replays:return min(replays,key=lambda c:c['ordinal'])
     candidates=first_in_queue(candidates)
     from .climb_work_order import choose as ready_climb
+    if finish_reviews:
+        closing=[c for c in candidates if c['kind']=='review_interpretation'
+                 and (c.get('review_after_correction') or c.get('review_after_partial'))]
+        if closing:
+            # The bounded finishing allowance must precede the climb heuristic.
+            # Otherwise any newly hinted repair can indefinitely overtake the
+            # independent review of a correction that just finished. At most
+            # one slot receives this allowance; the other stays available.
+            candidates=closing
     focused=ready_climb(candidates,history)
     if focused:return focused
     last_served=last_served or {}
