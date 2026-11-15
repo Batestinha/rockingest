@@ -22,16 +22,26 @@ def summary(db, source_id, version_id):
         states={'pending':sum(work_states.get(s,0) for s in ('pending','running','waiting','blocked')),
                 'failed':work_states.get('failed',0)}
         issues=db.execute('''SELECT coalesce(w.climb_id,w.id::text) climb_id,
-            coalesce(nullif(a.candidate#>>'{records,0,fields,name}',''),'Source climb awaiting evidence') name,
+            coalesce(nullif(a.candidate#>>'{records,0,fields,name}',''),
+                CASE WHEN a.candidate#>'{records,0}' IS NOT NULL THEN
+                    'Unnamed climb'||coalesce(' · '||nullif(a.candidate#>>'{records,0,fields,printedLabel}',''),'')
+                WHEN entry.name IS NULL THEN 'Source climb awaiting evidence'
+                ELSE coalesce(nullif(entry.name,''),'Unnamed climb'||coalesce(' · '||nullif(entry.source_label,''),'')) END,
+                'Source climb awaiting evidence') name,
             CASE WHEN w.state='failed' THEN 'failed' ELSE 'pending' END state,
             w.blocker||jsonb_build_array('workflow_stage:'||w.state)||coalesce((
                 SELECT jsonb_agg(kind||':'||n) FROM (SELECT r.kind,count(*) n
                 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
                 WHERE d.work_id=w.id AND d.generation=greatest(w.completed_generation,w.queued_generation)
                 AND r.state NOT IN ('verified','absent') GROUP BY r.kind ORDER BY r.kind) needs),'[]'::jsonb) reasons
-            FROM climb_work w LEFT JOIN climb_assemblies a ON a.id=w.assembly_id
+            FROM climb_work w JOIN sources s ON s.id=w.source_id
+            LEFT JOIN climb_assemblies a ON a.id=w.assembly_id
+            LEFT JOIN LATERAL (SELECT e.name,e.source_label FROM source_entity_bindings b
+                JOIN entities e ON e.key=b.entity_key WHERE b.source_subject_id=w.subject_id
+                AND e.version_id=w.version_id ORDER BY e.key LIMIT 1) entry ON true
             WHERE w.version_id=%s AND w.state IN ('pending','running','waiting','blocked','failed')
-            ORDER BY w.last_progress_at DESC,w.id LIMIT 25''',(version_id,)).fetchall()
+            ORDER BY CASE WHEN s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects) THEN 0 ELSE 1 END,
+                w.last_progress_at DESC,w.id LIMIT 25''',(version_id,)).fetchall()
     imported={r['id']:r['complete'] for r in owner['inventory']} if owner else None
     return {'imported':len(imported) if imported is not None else None,
         'complete':sum(imported.values()) if imported is not None else None,

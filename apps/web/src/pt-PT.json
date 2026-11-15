@@ -1206,5 +1206,21 @@
   "A source photograph or line is still being prepared": "Uma fotografia ou linha da fonte ainda está a ser preparada",
   "Checking whether missing information is genuinely absent": "A verificar se a informação em falta está realmente ausente",
   "Assembly failed validation": "A organização da escalada não passou a validação",
-  "Required evidence is still being processed or reviewed": "As evidências necessárias ainda estão a ser processadas ou revistas"
+  "Required evidence is still being processed or reviewed": "As evidências necessárias ainda estão a ser processadas ou revistas",
+  "Waiting to start": "À espera de iniciar",
+  "Assembling climb": "A organizar a escalada",
+  "Waiting for required work": "À espera do trabalho necessário",
+  "Required work is unfinished": "O trabalho necessário está por concluir",
+  "Processing needs recovery": "O processamento precisa de recuperação",
+  "Source interpretation checks": "Verificações da interpretação da fonte",
+  "Source reading": "Leitura da fonte",
+  "Accepted record reconciliation": "Reconciliação dos registos aceites",
+  "Photo cleanup and line verification": "Limpeza da fotografia e verificação das linhas",
+  "Media transfer": "Transferência de conteúdos",
+  "Approach classification": "Classificação das aproximações",
+  "Missing information checks": "Verificações da informação em falta",
+  "{0}: {1}": "{0}: {1}",
+  "Only accepted climbs count as imported. Unfinished checks do not count as missing information.": "Só as escaladas aceites contam como importadas. As verificações por concluir não contam como informação em falta.",
+  "Source climb awaiting evidence": "Escalada da fonte à espera de evidências",
+  "Unnamed climb": "Escalada sem nome"
 }
