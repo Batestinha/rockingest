@@ -18,13 +18,30 @@ def eligible(unit):
     # correction behind another whole source rotation. Preserve that request
     # through correction and independently review the resulting candidate.
     # Scoped native plans keep their ordered evidence/inspection steps.
-    return (unit['kind']=='review_interpretation' and not data.get('scope')
-        and not data.get('repairPlan'))
+    if unit['kind']!='review_interpretation':return False
+    if not data.get('scope'):return not data.get('repairPlan')
+    from .climb_context_work import active
+    return (active(data.get('climbContext')) and not isinstance(data.get('repairPlan'),list)
+        and not any(data.get(key) for key in ('feedbackId','imageInspectionStage','planInspectionPolicy',
+            'nativeReviewScope','reconciliationProtocol','imageVariantComparison','formatSourceBlob')))
+
+
+def findings(unit,graph,packet):
+    issues=k.validate(graph,packet)
+    from .climb_context_work import active,targets
+    if active(unit['input'].get('climbContext')):
+        scope=targets(graph,packet,unit['input']['climbContext'])
+        issues=[f for f in issues if f['target'] in scope or f['target']=='graph']
+    return issues
 
 
 def start(db,row,packet,graph,issues,previous):
     from .interpretation import save_findings,queue_repair
-    save_findings(db,row,row['revision_id'],issues,'structural')
+    from .climb_context_work import active,carry
+    scoped=active(previous['input'].get('climbContext'))
+    # Structural reconciliation must retain unrelated failures even when this
+    # request corrects only the selected climb's actual dependency closure.
+    save_findings(db,row,row['revision_id'],k.validate(graph,packet) if scoped else issues,'structural')
     db.execute('UPDATE interpretation_units SET evidence_blob=%s,completed_at=NULL WHERE id=%s',
                (blobs.put(canonical(packet)),row['id']))
     # A paid native patch which still fails its own validation has not repaired
@@ -37,7 +54,7 @@ def start(db,row,packet,graph,issues,previous):
     failed_patch=(native and native['input'].get('responseKind',native['kind'])=='repair_interpretation'
         and bool({key(f) for f in native['validation']}&{key(f) for f in issues}))
     mechanical_progress=(failed_patch and native['parent_graph'] and bool(
-        {key(f) for f in k.validate(json.loads(blobs.read(native['parent_graph'])),packet)}
+        {key(f) for f in findings(previous,json.loads(blobs.read(native['parent_graph'])),packet)}
         -{key(f) for f in issues}))
     charged=db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
         AND action='interpretation.mechanical_review_preflight'
@@ -56,7 +73,7 @@ def start(db,row,packet,graph,issues,previous):
     work_id=queue_repair(db,row,packet,graph,cycle=POLICY+':'+str(row['revision_id']),
         instructions=instructions,lane=previous['input'].get('lane','recovery'),
         **({'reviewInstructions':requested} if requested else {}),
-        handoffFrom=str(previous['id']),mechanicalPreflightPolicy=POLICY)
+        handoffFrom=str(previous['id']),mechanicalPreflightPolicy=POLICY,**carry(previous['input']))
     from .interpretation_publish import reconcile
     reconcile(db,row,force=True)
     audit(db,None,'interpretation.mechanical_review_preflight',row['id'],{

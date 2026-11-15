@@ -756,8 +756,8 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         evidence_scope=planned_evidence(db,unit)
         restored=evidence_scope is not None and unit['input'].get('evidenceScope')!=evidence_scope
         refreshed=handoff_context(db,row,packet,identity_scope=image_scope,evidence_scope=evidence_scope)
-        from .review_preflight import eligible as mechanical_review,start as repair_before_review
-        mechanical=k.validate(graph,refreshed) if mechanical_review(unit) else []
+        from .review_preflight import eligible as mechanical_review,start as repair_before_review,findings as preflight_findings
+        mechanical=preflight_findings(unit,graph,refreshed) if mechanical_review(unit) else []
         from .comparison_corrections import eligible as correction_first,start as start_comparison_correction
         convert=correction_first(unit,refreshed,graph,findings(db,row['id']))
         inspect=planned_verification_targets(db,unit,row,graph,refreshed,evidence_scope)
