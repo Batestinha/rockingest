@@ -117,6 +117,115 @@ class SupportScopePersistenceTests(unittest.TestCase):
     next_work=Helpers.next_work
     accepted=Helpers.accepted
     pair=Helpers.pair
+    finish_reviews=Helpers.finish_reviews
+
+    def retired_alternative(self):
+        _,identifier,_,_,_=self.pair()
+        self.finish_reviews(identifier)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            graph=engine.graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
+            # This source reading must have no earlier narrower acceptance.
+            # Its first native check sees the unused alternative below.
+            graph=copy.deepcopy(graph);graph['entities'][0]['name']='Synthetic inspected rock'
+            packet=copy.deepcopy(packet)
+            cited=next(a for a in packet['anchors'] if a['id']=='t2')
+            cited['text']+=' Synthetic inspected rock.'
+            cited['sourceSha256']=blobs.put(cited['text'].encode())
+            row=self.append_revision(db,row,graph)
+            key=graph['entities'][0]['existingKey']
+            alternative={**next(i for i in packet['identities'] if i['key']==key),'key':uid(),
+                         'name':graph['entities'][0]['name']}
+            wide={**packet,'identities':[*packet['identities'],alternative]}
+            row={**row,'evidence_blob':blobs.put(canonical(wide))}
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
+                (row['evidence_blob'],row['id']))
+            with patch.object(engine,'handoff_context',return_value=wide):
+                work=engine.work(db,row,'review_interpretation',wide,_prepared_handoff=wide,
+                    targets=['entity:c','entity:3'],cycle='synthetic-unused-alternative')
+            review=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+        with patch.object(engine,'handoff_context',return_value=wide):
+            self.execute(work,self.accepted(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            graph=engine.graph_for(db,row)
+            wide=json.loads(blobs.read(review['input']['evidenceBlob']))
+            checked=engine.check_status(db,row,graph,wide)[1]
+            self.assertEqual(checked.get('entity:c'),'accepted',{'checks':checked,
+                'findings':engine.findings(db,row['id']),'requested':review['input'].get('targets')})
+        narrow={**wide,'identities':[i for i in wide['identities'] if i['key']!=alternative['key']]}
+        return row,graph,wide,narrow,work
+
+    def test_retired_unused_identity_preserves_the_actual_stronger_native_check(self):
+        row,graph,before,after,work=self.retired_alternative()
+        with connect() as db:
+            original=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+            revision=db.execute('SELECT * FROM interpretation_revisions WHERE id=%s',(row['revision_id'],)).fetchone()
+            self.assertNotEqual(k.dependencies(graph,before)['entity:c'],k.dependencies(graph,after)['entity:c'])
+            proofs=scope.proof_sources(db,row,graph,before,after)
+            self.assertIn('entity:c',proofs)
+            self.assertTrue(proofs['entity:c']['retiredIdentityKeys'])
+            self.assertFalse(any(t.startswith('coverage:') for t in proofs))
+            old=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s AND target=%s AND dependency_sha256=%s',
+                (row['id'],'entity:c',proofs['entity:c']['oldDependency'])).fetchone()
+            self.assertIn('entity:c',scope.adopt(db,row,graph,before,after))
+            new=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s AND target=%s AND dependency_sha256=%s',
+                (row['id'],'entity:c',proofs['entity:c']['newDependency'])).fetchone()
+            for field in ('revision_id','work_id','status','evidence'):self.assertEqual(old[field],new[field],field)
+            self.assertEqual(engine.check_status(db,row,graph,after)[1]['entity:c'],'accepted')
+            self.assertEqual(scope.adopt(db,row,graph,before,after),set())
+            self.assertEqual(original,db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone())
+            self.assertEqual(revision,db.execute('SELECT * FROM interpretation_revisions WHERE id=%s',(row['revision_id'],)).fetchone())
+
+    def test_identity_narrowing_cannot_hide_changed_keys_relationships_originals_or_suggestions(self):
+        row,graph,before,after,_=self.retired_alternative()
+        with connect() as db:
+            for field,value in [('name','Different rock'),('parentId',None),('existingKey','unverified-key')]:
+                changed=copy.deepcopy(graph);changed['entities'][0][field]=value
+                self.assertNotIn('entity:c',scope.proof_sources(db,row,changed,before,after),field)
+            for field,value in [('name','Different suggestion'),('parent_key','other-parent'),('citation',{'pageId':'other-original','pageNumber':99})]:
+                changed=copy.deepcopy(after);key=graph['entities'][0]['existingKey']
+                next(i for i in changed['identities'] if i['key']==key)[field]=value
+                self.assertNotIn('entity:c',scope.proof_sources(db,row,graph,before,changed),field)
+            changed=copy.deepcopy(after);changed['identities'].append({**changed['identities'][0],'key':uid(),'name':graph['entities'][0]['name']})
+            self.assertNotIn('entity:c',scope.proof_sources(db,row,graph,before,changed))
+            changed=copy.deepcopy(after)
+            next(a for a in changed['anchors'] if a['id']=='t2')['text']+=' A new original qualification.'
+            self.assertNotIn('entity:c',scope.proof_sources(db,row,graph,before,changed))
+            changed=copy.deepcopy(after);changed['identities']=[i for i in changed['identities'] if i['key']!=graph['entities'][0]['existingKey']]
+            self.assertNotIn('entity:c',scope.proof_sources(db,row,graph,before,changed),'The selected identity cannot be retired')
+
+    def test_identity_narrowing_requires_native_receipt_and_yields_to_later_challenges(self):
+        from rockingest_engine.db import add_unit
+        row,graph,before,after,work=self.retired_alternative()
+        with connect() as db:
+            self.assertIn('entity:c',scope.proof_sources(db,row,graph,before,after))
+            for block in ('receipt','rejected','pending','finding','graph'):
+                db.execute('SAVEPOINT challenge')
+                if block=='receipt':
+                    db.execute("UPDATE units SET receipt=jsonb_set(receipt,'{assessment,checks}','[]') WHERE id=%s",(work,))
+                elif block in ('finding','graph'):
+                    engine.save_findings(db,row,row['revision_id'],[k.finding('graph' if block=='graph' else 'entity:c',
+                        'record','source_contradiction','Synthetic new source contradiction.')],'structural')
+                else:
+                    newer=add_unit(db,row['version_id'],'review_interpretation','synthetic-later-identity:'+block,{})
+                    db.execute('INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence) VALUES(%s,%s,%s,%s,%s,%s,%s)',
+                        (row['id'],'entity:c','f'*64,row['revision_id'],newer,block,Jsonb({})))
+                self.assertNotIn('entity:c',scope.proof_sources(db,row,graph,before,after),block)
+                db.execute('ROLLBACK TO SAVEPOINT challenge');db.execute('RELEASE SAVEPOINT challenge')
+
+    def test_climb_recovery_reuses_retained_identity_without_source_wide_upkeep(self):
+        from rockingest_engine import climb_work
+        from rockingest_engine.db import add_unit
+        row,graph,before,after,_=self.retired_alternative()
+        with connect() as db:
+            db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',(blobs.put(canonical(after)),row['id']))
+            pending=add_unit(db,row['version_id'],'repair_interpretation','synthetic-pending-climb',{'rootId':str(row['id'])})
+            untouched=db.execute('SELECT * FROM units WHERE id=%s',(pending,)).fetchone()
+            climb_work.ensure_native(db,row['version_id'],{'id':uid(),'requiredWork':{
+                str(row['id']):{'revisionId':str(row['revision_id']),'targets':['entity:c']}}})
+            self.assertEqual(engine.check_status(db,row,graph,after)[1]['entity:c'],'accepted')
+            self.assertEqual(untouched,db.execute('SELECT * FROM units WHERE id=%s',(pending,)).fetchone())
 
     def legacy(self):
         with patch.object(scope,'pin',side_effect=lambda p:p):
@@ -142,12 +251,13 @@ class SupportScopePersistenceTests(unittest.TestCase):
             proof=scope.proof_sources(db,row,graph,before,after)
             self.assertIn('claim:grade3',proof)
             self.assertFalse(any(t.startswith(('entity:','coverage:')) for t in proof))
+            coverage_before=engine.check_status(db,row,graph,after)[1].get('coverage:t2')
             reused=scope.adopt(db,row,graph,before,after)
             self.assertEqual(reused,set(proof))
             deps,checks=engine.check_status(db,row,graph,after)
             self.assertEqual(checks['claim:grade3'],'accepted')
             self.assertNotEqual(checks.get('entity:c'),'accepted')
-            self.assertNotEqual(checks.get('coverage:t2'),'accepted')
+            self.assertEqual(checks.get('coverage:t2'),coverage_before,'Coverage keeps its own previous native status')
             for target,p in proof.items():
                 old=next(c for c in old_checks if c['target']==target and c['dependency_sha256']==p['oldDependency'])
                 new=db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s AND target=%s AND dependency_sha256=%s',(identifier,target,p['newDependency'])).fetchone()
