@@ -41,6 +41,7 @@ def doubt(fact=''):
 
 def clean_facts(db, version_id, limit=BATCH):
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
+    from .current_publications import active_sql
     native_verified = '''EXISTS(SELECT 1 FROM interpretation_publications p
         JOIN current_native_roots n ON n.id=p.interpretation_id
         JOIN interpretation_checks c ON c.interpretation_id=p.interpretation_id
@@ -53,10 +54,11 @@ def clean_facts(db, version_id, limit=BATCH):
                 SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.projection_updated'
                 AND a.details->>'recipe'=%(publication_recipe)s AND a.details->>'revisionId'=i.revision_id::text
                 AND a.details->>'readinessPolicy'=%(readiness_policy)s AND a.details->>'evidenceSha256'=i.evidence_blob)),
-        flagged AS (SELECT DISTINCT subject_key FROM facts WHERE version_id=%(version)s AND NOT superseded AND NOT removed
-            AND {doubt()})
+        flagged AS (SELECT DISTINCT subject_key FROM facts flagged_fact WHERE version_id=%(version)s AND NOT superseded AND NOT removed
+            AND {doubt()} AND {active_sql('flagged_fact')})
         SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE f.version_id=%(version)s AND NOT f.superseded AND NOT f.removed AND NOT {doubt('f.')}
+            AND {active_sql()}
             -- Native publication already validates each target's current parent
             -- and feature closure. A different climb still being repaired in
             -- the same reading must not withhold this verified shared context.

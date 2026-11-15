@@ -171,6 +171,16 @@ does not reserve capacity. More efficient shared work or a shorter ready path
 to another climb can take precedence. Queue hints never change guidebook
 boundaries or establish a location that the source has not supplied.
 
+An approval is an immutable historical decision, not a permanent instruction
+to project that reading into every later climb. Rockingest retains a separate
+current native projection. An independently checked replacement supersedes
+the former projection of that exact target, including a parent or photograph
+which the corrected reading no longer asserts. Removing a target requires
+independent verification of the current reading and source coverage; unfinished
+removal checks remain attached to the affected climb. Facts, citations, human
+corrections, checks and approval history are preserved. Neither a draft change
+nor a budget-settled uncertainty grants retirement authority.
+
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access
 information, photographs, lines and other characteristics through later revisions.

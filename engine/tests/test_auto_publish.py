@@ -32,7 +32,7 @@ class WhatReachesTheCatalogue(unittest.TestCase):
     source = fixtures.PersistenceTests.source
     ready_fact = fixtures.PersistenceTests.ready_fact
 
-    def released(self, *facts, native=False, fresh=True, accepted=True):
+    def released(self, *facts, native=False, fresh=True, accepted=True, retired=False):
         """Fields released for each (subject, kind, field, value, uncertain) of an invented place."""
         source, base = self.ready_fact()
         with connect() as db:
@@ -67,6 +67,12 @@ class WhatReachesTheCatalogue(unittest.TestCase):
                         VALUES(%s,%s,'c',%s,%s)""", (root,target,identifier,revision))
                     db.execute("""INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence)
                         VALUES(%s,%s,'c',%s,%s,%s,'[]')""", (root,target,revision,base['unit_id'],'accepted' if accepted else 'pending'))
+            if retired:
+                self.assertTrue(native)
+                from rockingest_engine.current_publications import POLICY
+                db.execute("""INSERT INTO interpretation_projection_heads(interpretation_id,revision_id,evidence_blob,
+                    policy,active_fact_ids,pending_fact_ids,required_targets) VALUES(%s,%s,%s,%s,'[]','[]','[]')""",
+                    (root,revision,'a'*64,POLICY))
             rows = auto_publish.clean_facts(db, base['version_id'])
             db.rollback()
         return {(row['subject_key'], row['field']) for row in rows if row['subject_key'] != base['subject_key']}
@@ -128,6 +134,10 @@ class WhatReachesTheCatalogue(unittest.TestCase):
     def test_native_requirement_with_its_own_doubt_remains_unpublished(self):
         self.assertEqual(self.released(('rock', 'cliff', 'location_description', CHOICE, True),
                                       native=True), set())
+
+    def test_historical_native_acceptance_cannot_republish_a_retired_projection(self):
+        self.assertEqual(self.released(('rock', 'cliff', 'location_description', 'Beside the stream', False),
+                                      native=True,retired=True),set())
 
     def test_current_verified_fact_can_progress_while_its_reading_repairs_other_targets(self):
         from rockingest_engine import interpretation_publish as publication

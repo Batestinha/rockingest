@@ -324,7 +324,7 @@ class RevisionTests(unittest.TestCase):
     def test_exact_single_approval_idempotency_and_v2_seal(self):
         f=self.fixture();fact=self.candidate(f);prepared,auth=self.prepare(f,fact)
         payload=prepared['payload'];self.assertEqual(payload['schemaVersion'],2)
-        self.assertEqual(payload['facts'][0]['visibility'],'MEMBERS')
+        self.assertEqual(payload['facts'][0]['visibility'],'PUBLIC')
         with connect() as db:self.assertIsNone(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s',(fact['id'],)).fetchone())
         receipt=self.commit(f,prepared,auth);self.assertEqual(receipt,self.commit(f,prepared,auth))
         with connect() as db:
@@ -393,15 +393,14 @@ class RevisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'field_changed'):
             with connect() as db:revisions.materialize(db,{**fact,'field':'hazard'},subject_id=f['subject'],observation=f['observation'])
 
-    def test_visibility_changes_refresh_only_unapproved_exact_payloads(self):
+    def test_public_revisions_offer_no_visibility_change_and_preserve_approval(self):
         f=self.fixture();first=self.candidate(f);p1,a1=self.prepare(f,first);self.commit(f,p1,a1)
+        with connect() as db:old=revisions.exact_revision(db,first)
         second=self.candidate(f)
         with connect() as db:
-            old=revisions.exact_revision(db,first)
-            result=review.visibility(db,ACTOR,f['source'],'MEMBERS')
+            self.assertFalse(hasattr(review,'visibility'))
             fresh=db.execute('SELECT * FROM facts WHERE id=%s',(second['id'],)).fetchone()
-            self.assertEqual(result['updatedFacts'],1)
-            self.assertEqual(revisions.exact_revision(db,fresh)['payload']['visibility'],'MEMBERS')
+            self.assertEqual(revisions.exact_revision(db,fresh)['payload']['visibility'],'PUBLIC')
             self.assertEqual(revisions.exact_revision(db,first),old)
 
     def test_complete_version_withdrawal_seals_both_original_and_current_documents(self):

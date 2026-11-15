@@ -11,10 +11,10 @@ from . import fact_revisions, spatial
 IDENTITY_RECIPE = 'source-scoped-unparented-climbs-v1'
 AREA_NUMBER_RECIPE = 'source-scoped-area-numbered-climbs-v1'
 PUBLICATION_RECIPE = 'source-block-presentation-v4'
-# v3: a chapter heading that only joins other sectors' names stands over them.
-PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v3'
+# v4: use current verified projections, retaining former readings as history.
+PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v4'
 SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v2'
-READINESS_POLICY = 'current-native-dependencies-v3'
+READINESS_POLICY = 'current-native-dependencies-v4'
 
 
 def caption_field(field):
@@ -155,6 +155,7 @@ def refresh_parent_projections(db,version_id,keys):
     keys=sorted(set(keys))
     if not keys:return
     from .parent_claims import resolve
+    from .current_publications import active_sql
     # Resolve the two wire forms separately. An OR containing a correlated
     # binding lookup makes PostgreSQL compare every fact with every entity on
     # large guides, holding the source lock throughout the repeated scans.
@@ -163,7 +164,7 @@ def refresh_parent_projections(db,version_id,keys):
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         JOIN interpretation_units i ON i.id=p.interpretation_id
         WHERE f.version_id=%s AND f.ready
-        AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
+        AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded' AND '''+active_sql()+'''
         AND f.field IN ('parent','subject_relation') AND p.target LIKE 'entity:%%'
     ), parents AS MATERIALIZED (SELECT key FROM entities WHERE version_id=%s), relations AS (
         SELECT f.subject_key,parent.key AS parent_key FROM asserted f
@@ -350,6 +351,7 @@ def verification_closure(graph,packet,accepted):
 
 def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     version_id=row['version_id'];index=k.index_graph(graph)
+    strict_blocked=set(blocked)
     from .field_reconciliation import is_packet
     field_scope=packet['reconciliation']['field'] if is_packet(packet) else None
     context_claims={c['id'] for c in packet.get('reconciliation',{}).get('identityClaims',[])}
@@ -564,7 +566,25 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             db.execute(f'UPDATE facts f SET superseded=true,ready=false WHERE id=%s AND NOT ({protected_sql()})',(saved['id'],))
     db.execute('''UPDATE topo_features SET superseded=true,ready=false WHERE interpretation_id=%s
         AND NOT(id=ANY(%s::uuid[])) AND NOT superseded''',(row['id'],current_features))
-    if not field_scope:refresh_parent_projections(db,version_id,[item['key'] for item in entities.values()])
+    # Approval history is immutable, but it is not the current projection. An
+    # independently checked new parent/identity must not keep its old parent
+    # merely because that former reading once received an approval.
+    strict=lambda target: checks.get(target)=='accepted' and target not in strict_blocked and 'graph' not in strict_blocked
+    strict_closure=verification_closure(graph,packet,strict)
+    strict_targets=set(strict_closure)
+    for item in graph['claims']:
+        target='claim:'+item['id']
+        if (strict(target) and 'entity:'+item['subjectId'] in strict_closure
+                and (not item['targetId'] or 'entity:'+item['targetId'] in strict_closure)
+                and (not item['featureId'] or 'feature:'+item['featureId'] in strict_closure)):
+            strict_targets.add(target)
+    from .current_publications import advance
+    retired_subjects=advance(db,row,{str(identifier) for identifier in emitted_ids},strict_targets,deps,checks,strict_blocked,
+            {'coverage:'+anchor for anchor in packet['targets']})
+    if not field_scope:refresh_parent_projections(db,version_id,[*(item['key'] for item in entities.values()),*retired_subjects])
+    if retired_subjects:
+        from .climb_assembly import request
+        request(db,version_id)
     audit(db,None,'interpretation.projection_updated',row['id'],
           {'recipe':PUBLICATION_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
            'readinessPolicy':READINESS_POLICY,'evidenceSha256':row['evidence_blob'],
