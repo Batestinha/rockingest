@@ -96,7 +96,36 @@ class IndependentIdentityViewTests(unittest.TestCase):
         db.execute('''INSERT INTO interpretation_publications(interpretation_id,target,dependency_sha256,fact_id,revision_id)
             SELECT interpretation_id,target,dependency_sha256,%s,revision_id FROM interpretation_publications
             WHERE interpretation_id=%s AND target='entity:c' LIMIT 1''',(identifier,first))
+        # This synthetic foreign publication is part of the current fixture.
+        db.execute('UPDATE interpretation_projection_heads SET active_fact_ids=active_fact_ids||%s WHERE interpretation_id=%s',
+                   (Jsonb([identifier]),first))
         return identifier,parent
+
+    def test_retired_foreign_parent_cannot_return_as_independent_review_context(self):
+        first,second,_,key=self.views()
+        with connect() as db:
+            relation,parent=self.foreign_parent(db,first,second,key)
+            row,packet,graph=self.context(db,second);before=engine.handoff_context(db,row,packet)
+            self.assertEqual(next(i for i in before['identities'] if i['key']==key)['parent_key'],parent)
+            fact=db.execute('SELECT * FROM facts WHERE id=%s',(relation,)).fetchone()
+            db.execute('UPDATE interpretation_projection_heads SET active_fact_ids=active_fact_ids-%s::text WHERE interpretation_id=%s',
+                       (relation,first))
+            after=engine.handoff_context(db,row,before)
+            self.assertIsNone(next(i for i in after['identities'] if i['key']==key)['parent_key'])
+            self.assertNotEqual(k.dependencies(graph,before)['entity:c'],k.dependencies(graph,after)['entity:c'])
+            self.assertEqual(fact,db.execute('SELECT * FROM facts WHERE id=%s',(relation,)).fetchone())
+
+    def test_retired_native_definitions_are_not_offered_as_current_identity_candidates(self):
+        root,work,packet,graph=self.fixture()
+        self.execute(work,graph);self.finish_reviews(root)
+        with connect() as db:
+            row,packet,_=self.context(db,root)
+            before=engine.identities(db,row['version_id'],packet)
+            self.assertTrue(before)
+            facts=db.execute('SELECT * FROM facts WHERE version_id=%s ORDER BY id',(row['version_id'],)).fetchall()
+            db.execute("UPDATE interpretation_projection_heads SET active_fact_ids='[]' WHERE interpretation_id=%s",(root,))
+            self.assertEqual(engine.identities(db,row['version_id'],packet),[])
+            self.assertEqual(facts,db.execute('SELECT * FROM facts WHERE version_id=%s ORDER BY id',(row['version_id'],)).fetchall())
 
     def test_foreign_parent_uses_its_actual_source_key_despite_binding_aliases(self):
         first,second,version,key=self.views()

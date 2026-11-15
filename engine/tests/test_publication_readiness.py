@@ -26,6 +26,7 @@ class SubjectReadiness(unittest.TestCase):
             CREATE TEMP TABLE entities(key text,version_id uuid,parent_key text);
             CREATE TEMP TABLE interpretation_units(id uuid,version_id uuid,state text);
             CREATE TEMP TABLE interpretation_publications(fact_id uuid,interpretation_id uuid);
+            CREATE TEMP TABLE interpretation_projection_heads(interpretation_id uuid,active_fact_ids jsonb);
             CREATE TEMP TABLE interpretation_reconciliations(interpretation_id uuid,version_id uuid,subject_key text);
             CREATE TEMP TABLE interpretation_findings(interpretation_id uuid,code text,state text,details jsonb);
             CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,page_id uuid,superseded boolean DEFAULT false,removed boolean DEFAULT false,ready boolean DEFAULT true);
@@ -70,6 +71,16 @@ class SubjectReadiness(unittest.TestCase):
         self.db.execute("INSERT INTO units VALUES(%s,'map_calibration',NULL,%s)",
                         (self.version,json.dumps({'pageId': self.page})))
         self.assertEqual(self.ready(), {'region','sector','neighbour','other-route'})
+
+    def test_retired_native_fact_does_not_hold_its_former_branch(self):
+        fact=str(uuid4())
+        self.db.execute('INSERT INTO facts(id,version_id,subject_key,page_id,ready) VALUES(%s,%s,%s,%s,false)',
+                        (fact,self.version,self.ids['cliff'],self.page))
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(fact,self.root))
+        self.assertEqual(self.ready(),{'region','sector','neighbour','other-route'})
+        self.db.execute("INSERT INTO interpretation_projection_heads VALUES(%s,'[]')",(self.root,))
+        self.assertEqual(self.ready(),set(self.ids))
+        self.assertFalse(self.db.execute('SELECT ready FROM facts WHERE id=%s',(fact,)).fetchone()['ready'])
 
 
 class SettledMapEvidence(unittest.TestCase):
