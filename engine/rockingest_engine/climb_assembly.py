@@ -60,7 +60,7 @@ def maintain(db):
     for row in due:
         if enabled(db,row['id']):
             enqueue(db,'reconcile_climb_inventory',f"reconcile-climbs:{row['id']}:{int(time.time())//600}",
-                [str(row['id']),0],queue='delivery')
+                [str(row['id']),0],queue='climbs')
         else:request(db,row['id'])
     rows = db.execute('''SELECT q.* FROM climb_assembly_requests q JOIN versions v ON v.id=q.version_id
         JOIN sources s ON s.id=v.source_id WHERE q.generation>q.queued_generation AND v.current
@@ -250,7 +250,7 @@ def queue(db, version, payload, owner=None):
     db.execute('''INSERT INTO climb_outbox(id,assembly_id,source_id,version_id,climb_id,revision,payload,payload_sha256)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s)''', (payload['idempotencyKey'], payload['assembly']['id'], version['source_id'], version['id'],
         payload['climbId'], payload['revision'], Jsonb(payload), wire_digest(payload)))
-    enqueue(db, 'deliver_climb', f"deliver-climb:{payload['idempotencyKey']}:0", [payload['idempotencyKey'], 0], queue='delivery')
+    enqueue(db, 'deliver_climb', f"deliver-climb:{payload['idempotencyKey']}:0", [payload['idempotencyKey'], 0], queue='climbs')
 
 
 def withdraw_climb(db,version,owner,head,authorization,review=None):
@@ -520,7 +520,7 @@ def deliver_once(delivery_id, attempt):
         if not row or row['state'] in ('delivered', 'superseded'):
             return
         if owner_deliveries_paused(db):
-            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:held:{int(time.time())//300}', [delivery_id, attempt], queue='delivery', delay=300)
+            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:held:{int(time.time())//300}', [delivery_id, attempt], queue='climbs', delay=300)
             return
     try:
         # An acknowledgement lost after acceptance is reconciled before source
@@ -560,7 +560,7 @@ def deliver_once(delivery_id, attempt):
                 request(db, row['version_id'],climb_id=row['climb_id'])
                 return
             db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s", (attempt+1, code[:200], delivery_id))
-            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='delivery', delay=retry_delay(code, attempt))
+            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='climbs', delay=retry_delay(code, attempt))
 
 
 @DBOS.workflow(name='deliver_climb', max_recovery_attempts=None)

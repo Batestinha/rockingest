@@ -108,6 +108,14 @@ control to the climb scheduler instead of immediately resuming the whole source
 page. Other runnable work remains eligible, with shared work and geographical
 neighbours preferred when they advance completion efficiently.
 
+The engine starts climb maintenance independently of its source-wide catalogue
+maintenance loop. Bounded discovery and requirement admission use a separate
+control queue; single-climb completion, owner reconciliation and sealed delivery
+use the climb queue. Media staging has its own bounded queue, so an upload cannot
+hold completion. None waits behind retained source-wide assembly jobs. Prepared
+work keeps the existing provider admission limits,
+source ordering, pause controls and paid-call fences.
+
 A photograph's quality proof does not depend on every climb shown in it. A
 checked subset of line associations can reuse that photograph's existing proof.
 New line associations reuse the cleaned bytes and still require independent

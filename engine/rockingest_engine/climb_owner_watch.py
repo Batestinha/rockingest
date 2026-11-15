@@ -49,7 +49,7 @@ def reconcile_once(version_id,attempt=0):
         # Failure to contact the owner is unknown inventory, never zero.
         with connect() as db:
             enqueue(db,'reconcile_climb_inventory',f'reconcile-climbs:{version_id}:{int(time.time())//60}:retry:{attempt+1}',
-                [version_id,attempt+1],queue='delivery',delay=min(3600,60*2**min(attempt,6)))
+                [version_id,attempt+1],queue='climbs',delay=min(3600,60*2**min(attempt,6)))
 
 
 @DBOS.workflow(name='reconcile_climb_inventory',max_recovery_attempts=None)

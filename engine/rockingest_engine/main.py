@@ -7,7 +7,7 @@ import time
 from dbos import DBOS
 
 from .db import APP, database_url, migrate, connect, enqueue
-from . import workflows, delivery, accounts, climb_assembly, climb_work, climb_owner_watch
+from . import workflows, delivery, accounts, climb_assembly, climb_work, climb_owner_watch, climb_execution
 
 
 def main():
@@ -15,6 +15,8 @@ def main():
     inference = '--inference-worker' in sys.argv
     worker = '--worker' in sys.argv or inference
     queues = os.environ.get('ENGINE_QUEUES', 'inference' if inference else 'capture' if worker else 'control').split(',')
+    if not worker:
+        queues=list(dict.fromkeys([*queues,climb_execution.CONTROL,climb_execution.QUEUE,climb_execution.MEDIA]))
     # Recovered workflows must not race schema DDL on the same tables.
     migrate()
     if inference:
@@ -30,6 +32,9 @@ def main():
     DBOS.register_queue('extract', worker_concurrency=1, global_concurrency=1)
     DBOS.register_queue('inference', worker_concurrency=1, global_concurrency=2)
     DBOS.register_queue('delivery', worker_concurrency=1, global_concurrency=1)
+    DBOS.register_queue(climb_execution.CONTROL,worker_concurrency=1,global_concurrency=1)
+    DBOS.register_queue(climb_execution.QUEUE,worker_concurrency=1,global_concurrency=1)
+    DBOS.register_queue(climb_execution.MEDIA,worker_concurrency=1,global_concurrency=1)
     if worker:
         stop = threading.Event()
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -54,6 +59,7 @@ def main():
         DBOS.destroy(workflow_completion_timeout_sec=1860)
     else:
         with connect() as db:
+            climb_execution.start(db)
             prior = db.execute("SELECT 1 FROM dbos.workflow_status WHERE name='maintain' AND status IN ('ENQUEUED','PENDING','DELAYED') LIMIT 1").fetchone()
             if not prior:
                 enqueue(db, 'maintain', 'maintain:' + str(time.time_ns()), [])

@@ -1193,8 +1193,6 @@ WAIT_RETRY_MAX_SECONDS = 30
 def maintain_once():
     with connect(MAINTENANCE_STATEMENT_TIMEOUT_MS) as db:
         from .accounts import backfill_identities, reconcile_connections, route_pending_tasks
-        from .climb_assembly import maintain as maintain_climbs
-        maintain_climbs(db)
         route_pending_tasks(db)
         reconcile_connections(db)
         backfill_identities(db)
@@ -1327,7 +1325,6 @@ def maintain_once():
 @DBOS.workflow(name='maintain', max_recovery_attempts=None)
 def maintain_workflow():
     maintain_once()
-    deliver_source_topos()
 
 
 def recover_jobs(db):
