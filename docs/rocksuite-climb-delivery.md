@@ -151,6 +151,13 @@ An optional one-field comparison (such as grade or opening date) cannot reopen
 the identity and ancestry it copies as read-only context. Its field may be
 enriched after import. Required evidence and any original-source identity
 rechecks it requests still have to pass before that climb can be delivered.
+Assembly recovery for a missing physical rock or whereabouts targets that
+climb's current native source readings. Its shared ancestors' unrelated facts
+must not be reopened. Identify the affected climb and native targets explicitly
+in the review request, and reuse that request while those source dependencies
+are unchanged. Progress on a neighbour, container or media preparation must not
+trigger another paid review of the same accepted evidence. A material change to
+the affected source targets still requires fresh independent verification.
 A region or area name in a local topo's heading normally locates that topo's
 climbs; it does not independently define the container. Rockingest retains the
 reference and original evidence without assigning definition scope unless the
