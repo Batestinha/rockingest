@@ -190,6 +190,11 @@ results, independent verification and immutable requests remain enforced.
 Before a native call, a busy source lock defers admission without consuming
 semantic allowance or recording an unproductive model turn. The exact budget,
 source revision and accepted checks remain unchanged while waiting.
+Provider admission respects that scheduler's choice. A recently retried or
+merely queued request cannot reserve an idle account while it has no executing
+worker. FIFO order applies among live contenders, with the original timestamp
+retained when deferred work returns. Actual paid calls keep their existing
+account leases; account choices, call limits and native checks are unchanged.
 The native work boundary is a **climb context**: one climb's current required
 source targets and their physical dependencies. It is versioned by those exact
 dependency hashes, not the completion state of the whole guide or the revision

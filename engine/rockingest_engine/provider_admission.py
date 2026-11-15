@@ -222,15 +222,19 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
                 (work_id, attempt, unit['attempt'] if unit else None, task, needs_vision, quality_first,
                  route_offset, Jsonb(health_probe) if health_probe else None, Jsonb(pinned) if pinned else None))
             rows = db.execute("""SELECT r.*,u.id AS unit_id,
-                (u.id IS NULL OR w.status IN ('ENQUEUED','PENDING') OR r.renewed_at>clock_timestamp()-interval '90 seconds') AS live FROM provider_admissions r
+                (u.id IS NULL OR (w.status='PENDING' AND EXISTS(
+                    SELECT 1 FROM execution_spans s WHERE s.unit_id=u.id AND s.attempt=u.attempt
+                    AND s.outcome='running' AND s.heartbeat_at>clock_timestamp()-interval '15 seconds'))) AS live
+                FROM provider_admissions r
                 LEFT JOIN units u ON u.id=r.work_id LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                 WHERE r.state IN ('waiting','running') ORDER BY r.requested_at,r.work_id""").fetchall()
             active = [r for r in rows if r['state'] == 'running']
-            # Only work that can still take its turn is planned for: a waiter still enqueued or
-            # pending, or one that asked within the retry cadence. A request whose workflow has
-            # ended or that was handed back to the source scheduler keeps its place in the order
-            # but must not hold a slot nobody will use: two such rows at the head of the queue
-            # admitted nothing for three hours (2026-11-07).
+            # Source arbitration owns which work runs next. Only its current
+            # caller and other workers actually executing may claim free native
+            # capacity. Merely ENQUEUED or recently retried work has no worker to
+            # consume that reservation. It keeps its FIFO timestamp for when it
+            # runs again, but cannot defeat a newly selected climb's priority.
+            # Existing paid calls retain their actual session/credential leases.
             waiting = [r for r in rows if r['state'] == 'waiting' and (r['live'] or str(r['work_id']) == str(work_id)) and not (
                 latest and latest['paused'] and r['unit_id'])]
             limited = limits(db)
