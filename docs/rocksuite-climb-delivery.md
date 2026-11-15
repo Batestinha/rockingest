@@ -64,8 +64,9 @@ Rockingest must enforce these invariants before sealing or queueing a delivery:
 - Only the required, connected context for the climb is emitted. Parent-only
   deliveries, disconnected ancestors and empty source containers are forbidden.
 - An independently ready climb can finish while unrelated source work continues.
-  New source work requests another assembly pass; it must not repeatedly discard
-  all valid branches of a pass already running. Each delivered climb is checked
+  Discovery and completion are separate durable workflows. A change wakes the
+  climbs that depend on it; it does not request another source-wide assembly.
+  Each delivered climb is checked
   against its own current evidence and required processing before enqueueing and
   before delivery.
 - References are resolved, available photos and lines are correctly associated,
@@ -83,6 +84,62 @@ Rockingest also owns the coherent withdrawal or replacement of source context
 when it revises its delivered climbs; it must not create unsupported containers
 and expect Rockexplorer to tidy them later. Independent records and human work
 remain protected.
+
+## Durable climb completion
+
+`requirements-v1` is the producer workflow. A source entry owns a durable climb
+work item before independent verification or approval; this inventory is work
+to do, never published truth. Native verification alone binds source identities
+and publishes their Raw Facts. A changed candidate identity supersedes only an
+unpublished work item, never an accepted climb or human contribution.
+
+The work item references versioned requirements for source identity and parentage,
+whereabouts, original media, cleanup and line registration, maps, approach
+calculation and classification, and each genuinely missing element. Their inputs
+identify the relevant original bytes and semantic question, not the assembly
+generation or the revision of an unrelated source graph. Shared requirements
+have shared work and retained proofs. Current native checks can revoke readiness;
+an old proof is history, not authority to bypass a new challenge.
+
+Completion retrieves one climb's asserted context, assembles that climb, and
+commits its outbox entry independently. The shared context accompanies the first
+accepted climb and is reused by its neighbours. A successful native check returns
+control to the climb scheduler instead of immediately resuming the whole source
+page. Other runnable work remains eligible, with shared work and geographical
+neighbours preferred when they advance completion efficiently.
+
+A photograph's quality proof does not depend on every climb shown in it. A
+checked subset of line associations can reuse that photograph's existing proof.
+New line associations reuse the cleaned bytes and still require independent
+verification. A rejected line withholds that association, not other verified
+climbs on the same photo. No unverified subject association is published.
+
+Absence is a question about one element and its relevant original evidence. Every
+evidence slice must pass independent assessment. PRESENT or UNRESOLVED requests
+targeted recovery; failures, unreadability, pending work and exhausted budgets
+cannot produce ABSENT. A seal only reads retained proofs and current authority;
+it cannot enqueue assessment, cleanup or interpretation work.
+
+`pending`, `running`, `waiting`, `blocked`, `failed`, `ready` and `queued` describe
+producer work. Only the owner's canonical inventory establishes an import count.
+Delivery acknowledgements are reconciled before retrying or checking new source
+freshness, so a lost acknowledgement cannot duplicate an import. Discovery,
+approved facts, native activity and cleaned images are never reported as imports.
+
+Activation is explicit per source during rollout. An optional list of source
+subjects bounds the initial cohort; it confers no approval or weaker validation.
+The first real climb must be accepted and visible in both clients before widening
+that cohort. Retained native requests keep their inputs, receipts, provider choices
+and budgets. Source recapture and destructive resets are not rollout steps.
+Use the qualified engine's `python -m rockingest_engine.climb_workflow_rollout`
+with the exact source and current version, a stable request ID and either
+`--subjects` or `--all`. The default is a read-only proposal; `--apply` records
+the source policy transition and wakes the admitted work. It cannot author a
+fact, approval or native check. A cohort limits new admission while already
+paid calls finish. After it expands to all climbs, remaining source details
+and saved plans resume automatically once their required dependency work has
+finished, using the original budget. Successful import does not abandon
+available grades or descriptions.
 
 Source citations, source asset references, hashes and review receipts may
 accompany a RockSuite Climb as provenance. They do not constitute a Raw Fact

@@ -1,6 +1,6 @@
 """The retained topo cleanup stack, now an obligatory part of climb delivery.
 
-One job per photograph and complete set of reviewed lines; PDF and web images
+One cleanup per photograph, with independently checked line associations; PDF and web images
 use the same bounded ink removal and independent quality check. Originals are
 immutable. A failed/unrun job never becomes a preservation decision.
 """
@@ -42,16 +42,38 @@ def key(asset_id, lines):
     return wire_digest([RECIPE, asset_id, lines])
 
 
+def reusable(db, version_id, asset_id, lines=None):
+    """Reuse actual independent proofs, including a checked superset of lines.
+
+    A neighbour's missing review cannot invalidate already checked photo bytes.
+    Compare original line inputs, since cleanup may refine their tracing.
+    """
+    wanted={wire_digest(line) for line in lines} if lines is not None else None
+    rows=db.execute('''SELECT u.id,u.input,u.receipt FROM units u
+        JOIN climb_media_assets a ON a.asset_id=%s
+        WHERE u.version_id=%s AND u.kind='climb_topo_verify' AND u.input->>'assetId'=%s
+        AND u.receipt ? 'preparation' AND u.receipt#>>'{preparation,originalSha256}'=a.sha256
+        ORDER BY u.ordinal DESC LIMIT 128''',(asset_id,version_id,asset_id)).fetchall()
+    for row in rows:
+        if wanted is None or wanted<={wire_digest(line) for line in row['input']['lines']}:
+            return row
+    return None
+
+
 def plan(db, version_id, values):
     version = db.execute('SELECT original_blob,media_type FROM versions WHERE id=%s', (version_id,)).fetchone()
     for asset_id, group in groups(values).items():
+        if reusable(db,version_id,asset_id,group['lines']):
+            continue
         if not group['established']:
             check = db.execute("SELECT receipt FROM units WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s", (version_id, asset_id)).fetchone()
             if not check or not check['receipt'] or check['receipt'].get('photograph') is not True: continue
         asset = db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s', (asset_id,)).fetchone()
+        retained = reusable(db,version_id,asset_id)
         add_unit(db, version_id, 'climb_topo_cleanup', key(asset_id, group['lines']), {
             'assetId': asset_id, 'originalSha256': asset['sha256'], 'imageBlob': asset['image_blob'],
             'subjectIds': group['subjects'], 'sourcePages': group['pages'], 'lines': group['lines'],
+            **({'reusePreparationId':str(retained['id'])} if retained else {}),
             **({'pdfOriginal': {'blob': version['original_blob'], **group['originalPage']}}
                if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
         if registration.recover(db, version_id, key(asset_id, group['lines'])):
@@ -67,6 +89,10 @@ def prepared(db, version_id, values):
     from .climb_topo_review import keys
     result = {}
     for asset_id, group in groups(values).items():
+        retained = reusable(db,version_id,asset_id,group['lines'])
+        if retained:
+            result[asset_id]=retained['receipt']
+            continue
         row = db.execute("""SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_topo_verify'
                          AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1""",
                          (version_id, keys(key(asset_id, group['lines'])))).fetchone()
@@ -174,7 +200,19 @@ def work(model, deadline):
                     with connect() as db:
                         if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: raise RepairYielded()
                 try:
-                    if unit['input'].get('sourceLineRegistration'):
+                    if unit['input'].get('reusePreparationId'):
+                        with connect() as db:
+                            prior=db.execute('SELECT input,receipt FROM units WHERE id=%s AND version_id=%s',
+                                (unit['input']['reusePreparationId'],unit['version_id'])).fetchone()
+                            if (not prior or not prior['receipt'] or not prior['receipt'].get('preparation')
+                                    or prior['input']['originalSha256']!=unit['input']['originalSha256']):
+                                raise ValueError('topo_reuse_proof_binding')
+                            asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',
+                                (prior['receipt']['assetId'],)).fetchone()
+                            result={**prior['input']['result'],'imageBlob':asset['image_blob'],
+                                'imageSha256':asset['sha256'],'width':asset['width'],'height':asset['height'],
+                                'lines':unit['input']['lines'],'reusedVerificationId':unit['input']['reusePreparationId']}
+                    elif unit['input'].get('sourceLineRegistration'):
                         with connect() as db:
                             result = registration.result(db, unit)
                     else:
@@ -290,5 +328,5 @@ def commit(db, unit, result):
             recheck_photo(db, {**unit, 'input': {**data, 'assetId': data['assetId']}}, 'Topo cleanup verification: '+result['reason'])
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=%s,retry_at=NULL WHERE id=%s',
                (Jsonb(receipt), None if accepted else 'topo_verification_unresolved', unit['id']))
-    request(db, unit['version_id'])
+    request(db, unit['version_id'],unit_id=unit['id'])
     enqueue(db, 'advance_source', 'topo-verified:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])

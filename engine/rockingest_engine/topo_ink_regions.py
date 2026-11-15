@@ -260,7 +260,7 @@ def commit(db, unit, result):
                       (planned['parts'],)).fetchone():
         add_unit(db, unit['version_id'], 'climb_topo_verify', keys(step['baseKey'])[1], {
             **plan['input'], KEY: {**plan['input'][KEY], 'stage': 'ink_join', 'planId': str(plan['id'])}})
-    request(db, unit['version_id'])
+    request(db, unit['version_id'],unit_id=unit['id'])
     enqueue(db, 'advance_source', 'topo-ink-localized:'+str(unit['id']),
             [str(unit['version_id']), str(unit['id'])])
 

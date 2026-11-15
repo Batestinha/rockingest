@@ -66,7 +66,7 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
 
 /** All source interpretation happens here, before the outbox exists. No receiver
  * repair, invented containers, proximity parenting or parent-only candidate. */
-export function assemble(raw:AssemblyInput):Candidate[]{
+export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   const input=AssemblyInputSchema.parse(raw);
   if(input.snapshot.sourceId!==input.sourceId)throw Error('assembly_source_binding');
   const aliases=new Map(input.snapshot.aliases),settled=new Set(input.settledSubjectIds);
@@ -130,6 +130,7 @@ export function assemble(raw:AssemblyInput):Candidate[]{
   const out:Candidate[]=[];
   for(const [subjectId,kind] of kinds){
     if(!isClimb(kind))continue;
+    if(onlySubjectId&&subjectFor(onlySubjectId)!==subjectId)continue;
     try{
     const errors:string[]=[],own=groups.get(subjectId)!;
     if(!own.some(r=>r.fact.operation==='upsert'))continue;
@@ -233,6 +234,16 @@ export function assemble(raw:AssemblyInput):Candidate[]{
       errors:['assembly_failed:'+(error instanceof Error?error.message:'invalid evidence').slice(0,200)],dependencySha256:sha(groups.get(subjectId))});}
   }
   return out;
+}
+
+/** A caller supplies only this climb's connected source evidence. The source
+ * inventory is discovery input, never an instruction to assemble its siblings. */
+export function assembleClimb(raw:AssemblyInput&{climbSubjectId:string}):Candidate{
+  const {climbSubjectId,...input}=raw;
+  z.string().uuid().parse(climbSubjectId);
+  const candidates=assemble(input,climbSubjectId);
+  if(candidates.length!==1)throw Error('climb_definition_pending');
+  return candidates[0]!;
 }
 
 /** The same shared validator is run before sealing, enqueueing and every send. */

@@ -82,6 +82,7 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],before)
 
     def test_cleanup_follows_source_family_order_not_assembly_enqueue_order(self):
+        fixtures.save_settings(self,{'configuration':{},'revision':1})
         oldest=self.fixture();newer=self.fixture();linked=self.fixture()
         with connect() as db:
             db.execute('UPDATE settings SET paused=false WHERE id=1')
@@ -104,6 +105,7 @@ class ClimbDeliveryTests(unittest.TestCase):
             db.execute("DELETE FROM units WHERE version_id=ANY(%s::uuid[]) AND kind='climb_topo_cleanup'",([newer['version'],linked['version']],))
 
     def test_cleanup_finishes_a_photos_correction_before_its_next_neighbour(self):
+        fixtures.save_settings(self,{'configuration':{},'revision':1})
         f=self.fixture();root='photo-first-'+uid();seen=[]
         with connect() as db:
             db.execute('UPDATE settings SET paused=false WHERE id=1')
@@ -120,6 +122,7 @@ class ClimbDeliveryTests(unittest.TestCase):
         with connect() as db:db.execute("DELETE FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",(f['version'],))
 
     def test_cleanup_lock_survives_slow_work_without_an_idle_transaction(self):
+        fixtures.save_settings(self,{'configuration':{},'revision':1})
         f=self.fixture();asset=uid();key='cleanup-lock-regression'
         data={'assetId':asset,'originalSha256':f['sha'],'imageBlob':f['sha'],
               'subjectIds':[f['subject']],'sourcePages':[1],'lines':[]}
@@ -567,12 +570,14 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertIsNone(assessment.omissions(db,{**version,'capture_closed':False},candidate,identifier))
             self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchone())
             self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
-            unit=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchone()
-            result={'assessments':[{'element':element,'status':'ABSENT','reason':'Synthetic original does not supply this element','pageIds':[f['page']]} for element in candidate['missing']]}
-            assessment.commit(db,unit,result)
-            self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
-            verify=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence'",(f['version'],)).fetchone()
-            assessment.commit(db,verify,result)
+            units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' ORDER BY id",(f['version'],)).fetchall()
+            self.assertEqual(len(units),len(candidate['missing']))
+            for unit in units:
+                result={'assessments':[{'element':element,'status':'ABSENT','reason':'Synthetic original does not supply this element','pageIds':[f['page']]} for element in unit['input']['elements']]}
+                assessment.commit(db,unit,result)
+                self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
+                verify=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",(f['version'],unit['input_key'])).fetchone()
+                assessment.commit(db,verify,result)
             self.assertEqual(len(assessment.omissions(db,version,candidate,identifier)),6)
 
     def test_present_or_unresolved_evidence_never_becomes_an_omission(self):
@@ -580,7 +585,7 @@ class ClimbDeliveryTests(unittest.TestCase):
         with connect() as db:
             assessment.omissions(db,version,candidate,identifier)
             unit=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchone()
-            result={'assessments':[{'element':element,'status':'UNRESOLVED','reason':'Synthetic evidence is unreadable','pageIds':[f['page']]} for element in candidate['missing']]}
+            result={'assessments':[{'element':element,'status':'UNRESOLVED','reason':'Synthetic evidence is unreadable','pageIds':[f['page']]} for element in unit['input']['elements']]}
             assessment.commit(db,unit,result)
             self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
 

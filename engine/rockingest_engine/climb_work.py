@@ -1,0 +1,452 @@
+"""Event-driven, durable completion of one climb and its connected context.
+
+The source-wide request is discovery only. A climb owns its assembly transaction,
+and shared source/media requirements wake only their current consumers.
+"""
+from dbos import DBOS
+from psycopg.types.json import Jsonb
+
+from .db import connect, enqueue, stable_id, audit
+from .fact_revisions import wire_digest
+from . import climb_requirements as requirements
+
+POLICY = 'requirements-v1'
+MAX_CONTEXT = 256
+
+
+def preparation_sql(alias='u'):
+    """Apply the requirement boundary before LIMIT, so stale jobs cannot starve it."""
+    return f'''(NOT EXISTS(SELECT 1 FROM versions cv JOIN sources cs ON cs.id=cv.source_id
+        WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1') OR EXISTS(
+        SELECT 1 FROM climb_requirements cr JOIN climb_dependencies cd ON cd.requirement_id=cr.id
+        JOIN climb_work cw ON cw.id=cd.work_id JOIN sources cs ON cs.id=cw.source_id
+        WHERE cw.version_id={alias}.version_id AND cd.generation=greatest(cw.completed_generation,cw.queued_generation)
+        AND (cs.climb_rollout_subjects IS NULL OR cw.subject_id=ANY(cs.climb_rollout_subjects))
+        AND (cr.work_ids @> ARRAY[{alias}.id] OR cr.input->>'assetId'={alias}.input->>'assetId')))'''
+
+
+def scheduling_rows(db, versions):
+    """Queue preferences come from current requirements, not past failures."""
+    jobs=db.execute('''SELECT w.*,a.candidate FROM climb_work w JOIN sources s ON s.id=w.source_id
+        LEFT JOIN climb_assemblies a ON a.id=w.assembly_id WHERE w.version_id=ANY(%s::uuid[])
+        AND s.climb_workflow=%s AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+        AND w.state NOT IN ('imported','withdrawn','superseded') LIMIT 10001''',(versions,POLICY)).fetchall()
+    if len(jobs)>10000:raise ValueError('climb_scheduling_bound')
+    deps=db.execute('''SELECT d.work_id,r.kind,r.input,r.state,i.revision_id
+        FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id
+        JOIN climb_requirements r ON r.id=d.requirement_id
+        LEFT JOIN interpretation_units i ON i.id::text=r.input->>'rootId'
+        WHERE w.id=ANY(%s::uuid[]) AND d.generation=greatest(w.completed_generation,w.queued_generation)
+        LIMIT 100001''',([j['id'] for j in jobs],)).fetchall()
+    if len(deps)>100000:raise ValueError('climb_scheduling_requirement_bound')
+    indexed={str(j['id']):{'version_id':j['version_id'],'climb_id':j['climb_id'] or str(j['id']),
+        'state':j['state'],'dependencies':[str(j['subject_id'])],'errors':j['blocker'] or ['required_work_pending'],
+        'required_work':{},'neighbourhood':j['neighbourhood'],'point':j['neighbourhood'].get('point')} for j in jobs}
+    for dep in deps:
+        info=indexed[str(dep['work_id'])]; data=dep['input']
+        if data.get('subjectId'):info['dependencies'].append(data['subjectId'])
+        if dep['kind']=='native' and dep['state']!='verified':
+            root=info['required_work'].setdefault(data['rootId'],{'revisionId':str(dep['revision_id']),'targets':[]})
+            root['targets'].append(data['target'])
+    return list(indexed.values())
+
+
+def eligible_units(db, units):
+    """Do not spend on obsolete page-wide/preparation work after activation.
+
+    Existing running calls are outside admission and finish normally. A cohort
+    is a rollout boundary only; after it is removed, discovery proceeds beside
+    completion, with all identified climbs eligible for the shared scheduler.
+    """
+    if not units:return units
+    versions=sorted({str(u['version_id']) for u in units})
+    modes={str(r['id']):r['climb_rollout_subjects'] for r in db.execute('''SELECT v.id,s.climb_rollout_subjects
+        FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[]) AND s.climb_workflow=%s''',
+        (versions,POLICY))}
+    if not modes:return units
+    rows=db.execute('''SELECT w.version_id,r.input,r.work_ids FROM climb_work w JOIN sources s ON s.id=w.source_id
+        JOIN climb_dependencies d ON d.work_id=w.id AND d.generation=greatest(w.completed_generation,w.queued_generation)
+        JOIN climb_requirements r ON r.id=d.requirement_id WHERE w.version_id=ANY(%s::uuid[])
+        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects)) LIMIT 100001''',(list(modes),)).fetchall()
+    if len(rows)>100000:raise ValueError('climb_scheduling_requirement_bound')
+    roots=set();assets=set();work=set()
+    claimed={str(r['root_id']) for r in db.execute('''SELECT DISTINCT o.root_id FROM climb_work_origins o
+        JOIN climb_work w ON w.id=o.work_id WHERE w.version_id=ANY(%s::uuid[])''',(list(modes),))}
+    for row in rows:
+        version=str(row['version_id']); data=row['input']
+        if data.get('rootId'):roots.add((version,data['rootId']))
+        if data.get('assetId'):assets.add((version,data['assetId']))
+        work.update(str(i) for i in row['work_ids'])
+    result=[]
+    for unit in units:
+        version=str(unit['version_id']);data=unit['input']
+        if version not in modes or data.get('feedbackId') or unit.get('retained_result_retry'):
+            result.append(unit);continue
+        root=data.get('rootId')
+        if root and ((version,root) in roots or modes[version] is None and (unit['kind']=='understand' or root not in claimed)):
+            result.append(unit)
+        elif str(unit['id']) in work or (version,data.get('assetId')) in assets:
+            result.append(unit)
+        elif not root and not unit['kind'].startswith('climb_'):
+            result.append(unit) # Capture and deterministic source prerequisites.
+    return result
+
+
+def enabled(db, version_id):
+    return bool(db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.id=%s AND s.climb_workflow=%s''', (version_id, POLICY)).fetchone())
+
+
+def discover(db, version_id):
+    """Register identified entries before approval, without accepting any fact."""
+    rows = db.execute('''SELECT DISTINCT v.source_id,b.source_subject_id
+        FROM versions v JOIN entities e ON e.version_id=v.id
+        JOIN source_entity_bindings b ON b.entity_key=e.key
+        WHERE v.id=%s AND e.kind IN ('problem','route','pitch') LIMIT 50001''', (version_id,)).fetchall()
+    if len(rows)>50000:
+        raise ValueError('climb_inventory_bound')
+    for row in rows:
+        identifier = stable_id('climb-work-v1', row['source_id'], row['source_subject_id'])
+        db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id)
+            VALUES(%s,%s,%s,%s) ON CONFLICT(source_id,subject_id) DO UPDATE
+            SET version_id=excluded.version_id,generation=climb_work.generation+1,state='pending',updated_at=now()
+            WHERE climb_work.version_id<>excluded.version_id''',
+            (identifier, row['source_id'], version_id, row['source_subject_id']))
+
+
+def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb_id=None):
+    """Events identify their dependency; a source tick is not invalidation."""
+    data = {}
+    if unit_id:
+        unit = db.execute('SELECT input,receipt FROM units WHERE id=%s', (unit_id,)).fetchone()
+        data = unit['input'] if unit else {}
+        if unit and not db.execute('''INSERT INTO climb_work_events(version_id,event_key) VALUES(%s,%s)
+            ON CONFLICT DO NOTHING RETURNING event_key''',
+            (version_id,str(unit_id)+':'+wire_digest(unit['receipt']))).fetchone():
+            return
+    related = set(str(s) for s in (subjects or [])) | set(data.get('subjectIds') or [])
+    root = data.get('rootId') or data.get('interpretationId')
+    climb = climb_id or (data.get('climb') or {}).get('id') or (data.get('climbContext') or {}).get('climbId')
+    asset = str(asset_id) if asset_id else data.get('assetId')
+    if not (related or root or climb or asset or unit_id):
+        return
+    db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now()
+        WHERE (w.version_id=%s OR %s::text IS NOT NULL AND EXISTS(SELECT 1 FROM versions v WHERE v.id=w.version_id AND v.current))
+        AND (w.subject_id::text=ANY(%s::text[]) OR w.climb_id=%s OR EXISTS(
+            SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.generation=greatest(w.completed_generation,w.queued_generation)
+            AND (r.input->>'subjectId'=ANY(%s::text[]) OR r.input->>'rootId'=%s
+                 OR r.input->>'assetId'=%s OR %s::uuid=ANY(r.work_ids))))''',
+        (version_id, asset, sorted(related), climb, sorted(related), root, asset, unit_id))
+
+
+def context(db, version_id, subject_id):
+    """Retrieve asserted ancestors, including competing/unpublished parents.
+
+    This is retrieval, not parent selection: the producer must still settle the
+    relationships and the assembler rejects unresolved competing branches.
+    """
+    from .climb_assembly import approved_rows
+    seen = set()
+    pending = {str(subject_id)}
+    collected = {}
+    while pending:
+        batch = sorted(pending-seen)
+        if not batch:
+            break
+        seen.update(batch)
+        if len(seen)>MAX_CONTEXT:
+            raise ValueError('climb_context_bound')
+        rows = approved_rows(db, version_id, batch)
+        for row in rows:
+            collected[str(row['revision_id'])] = row
+        parents = set()
+        for row in rows:
+            fact = row['payload']; value = fact['value']
+            if fact['operation']!='upsert' or not isinstance(value, dict):
+                continue
+            if fact['field']=='subject_relation' and value.get('relation')=='parent':
+                parent = value.get('targetSourceSubjectId')
+            elif fact['field']=='spatial_observation':
+                parent = (value.get('subject') or {}).get('parentSourceSubjectId')
+            else:
+                parent = None
+            if parent:
+                parents.add(parent)
+        for row in db.execute('''SELECT parent.source_subject_id FROM source_entity_bindings b
+            JOIN entities e ON e.key=b.entity_key JOIN source_entity_bindings parent ON parent.entity_key=e.parent_key
+            WHERE e.version_id=%s AND b.source_subject_id=ANY(%s::uuid[])''', (version_id, batch)):
+            parents.add(str(row['source_subject_id']))
+        pending = parents-seen
+    return sorted(seen), sorted(collected.values(), key=lambda r:(r['created_at'],str(r['revision_id'])))
+
+
+def maintain(db):
+    settings = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()
+    if not settings or settings['paused']:
+        return
+    from .climb_discovery import maintain as discover_entries
+    discover_entries(db)
+    resume_details(db)
+    rows = db.execute('''SELECT w.id,w.generation FROM climb_work w JOIN versions v ON v.id=w.version_id
+        JOIN sources s ON s.id=w.source_id WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
+        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+        AND w.generation>w.queued_generation AND w.state NOT IN ('running','superseded')
+        AND (w.retry_at IS NULL OR w.retry_at<=now())
+        ORDER BY CASE WHEN w.assembly_id IS NOT NULL THEN 0 ELSE 1 END,
+            jsonb_array_length(w.blocker),w.last_progress_at,w.id LIMIT 4 FOR UPDATE OF w SKIP LOCKED''', (POLICY,)).fetchall()
+    for row in rows:
+        key = f"complete-climb:{row['id']}:{row['generation']}"
+        enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='delivery')
+        db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
+
+
+def source_requirements(db, job, subjects, rows, settled, pending, obligations):
+    result = []
+    for subject in subjects:
+        evidence = sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId']==subject)
+        inputs = {'subjectId':subject, 'evidenceRevisionIds':evidence,
+                  'native':{root:{target:item['sha256'] for target,item in targets.items()}
+                      for root,targets in obligations.get(subject,{}).items()}}
+        requirement = requirements.require(db, job['version_id'], 'subject:'+subject, 'source-evidence', inputs)
+        if subject in settled and evidence:
+            requirements.finish(db, requirement['id'], 'verified', receipt={'evidenceRevisionIds':evidence,
+                'nativeRequirementsSettled':True})
+        result.append(requirement)
+        for root, targets in obligations.get(subject, {}).items():
+            for target, item in targets.items():
+                requirement = requirements.require(db, job['version_id'], 'native:'+root+':'+target, 'native',
+                    {'rootId':root,'target':target,'dependencySha256':item['sha256']})
+                requirements.native_status(db,requirement,item['verified'],item['proof'])
+                result.append(requirement)
+        for root, work in pending.get(subject,{}).items():
+            if not work['revisionId']:
+                result.append(requirements.require(db,job['version_id'],'discovery:'+root,'source-discovery',{'rootId':root}))
+    requirements.attach(db, job['id'], job['generation'], result)
+    return result
+
+
+def ensure_native(db, version_id, candidate):
+    """Admit missing exact target checks without reopening accepted siblings."""
+    import json
+    from . import interpretation as native, blobs
+    from .climb_context_work import POLICY as CONTEXT, evidence, targets
+    from .interpretation_budget import spent_root
+    from .interpretation_publish import verification_closure
+    if candidate.get('requiredWork'):
+        # Native interpretation consistently takes version then root. Do not
+        # hold a climb row lock while joining that short planning transaction.
+        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
+    for root, pending in candidate.get('requiredWork',{}).items():
+        # Existing work keeps its paid request and budget. Queue arbitration
+        # scopes unspent work against these same durable dependency edges.
+        row=db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',(root,)).fetchone()
+        if not row or not row['revision_id'] or not pending['targets'] or spent_root(row):
+            continue
+        if db.execute("SELECT 1 FROM units WHERE input->>'rootId'=%s AND receipt IS NULL LIMIT 1",(root,)).fetchone():
+            continue
+        graph=native.graph_for(db,row); packet=json.loads(blobs.read(row['evidence_blob']))
+        hashes,checks=native.check_status(db,row,graph,packet)
+        verified=verification_closure(graph,packet,lambda target:checks.get(target)=='accepted')
+        needed=[t for t in pending['targets'] if t in hashes and (checks.get(t)!='accepted'
+            or t.startswith(('entity:','feature:')) and t not in verified)]
+        if not needed:continue
+        context={'policy':CONTEXT,'climbId':candidate['id'],'rootId':root,
+                 'originRevisionId':str(row['revision_id']),'targets':needed}
+        context['evidence']=evidence(graph,context)
+        scope=targets(graph,packet,context)
+        issues=[f for f in native.findings(db,root) if f['target'] in scope or f['target']=='graph']
+        if issues:
+            native.queue_repair(db,row,packet,graph,climbContext=context,cycle=POLICY)
+        else:
+            native.next_review(db,row,packet,graph,climbContext=context,cycle=POLICY)
+
+
+def resume_details(db):
+    """Keep source enrichment moving once this root's required checks are done.
+
+    The rollout cohort deliberately limits admission. Outside that gate, a
+    saved native plan or remaining grades/descriptions retain their original
+    budget and ordinary scheduler priority; they cannot strand at a checkpoint.
+    """
+    import json
+    from . import interpretation as native, blobs
+    from .interpretation_budget import spent_root
+    from .climb_plan_checkpoint import resume
+    rows=db.execute('''SELECT i.id,i.version_id FROM interpretation_units i
+        JOIN versions v ON v.id=i.version_id JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
+        AND s.climb_rollout_subjects IS NULL AND i.state='waiting_requirements'
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM climb_work_origins o JOIN climb_work w ON w.id=o.work_id
+            WHERE o.root_id=i.id AND w.state<>'superseded' AND w.generation>w.completed_generation)
+        AND NOT EXISTS(SELECT 1 FROM climb_requirements r JOIN climb_dependencies d ON d.requirement_id=r.id
+            JOIN climb_work w ON w.id=d.work_id WHERE r.input->>'rootId'=i.id::text
+            AND r.kind='native' AND r.state<>'verified'
+            AND d.generation=greatest(w.completed_generation,w.queued_generation))
+        ORDER BY i.ordinal LIMIT 1''',(POLICY,)).fetchall()
+    for item in rows:
+        if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',(item['version_id'],)).fetchone():continue
+        row=db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',(item['id'],)).fetchone()
+        if row['state']!='waiting_requirements' or spent_root(row):continue
+        graph=native.graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
+        deps,checks=native.check_status(db,row,graph,packet);issues=native.findings(db,row['id'])
+        if deps and not issues and all(checks.get(t)=='accepted' for t in deps):
+            native.finish_verified(db,row);continue
+        last=db.execute('''SELECT * FROM units WHERE input->>'rootId'=%s AND input ? 'climbContext'
+            AND receipt IS NOT NULL ORDER BY ordinal DESC LIMIT 1''',(str(row['id']),)).fetchone()
+        if last and resume(db,row,graph,packet,last,checks,issues):continue
+        extra={'cycle':'details:'+str(last['id'] if last else row['revision_id'])}
+        if issues:native.queue_repair(db,row,packet,graph,**extra)
+        else:native.next_review(db,row,packet,graph,**extra)
+        audit(db,None,'rocksuite.source_details_resumed',row['id'],{'revisionId':str(row['revision_id']),
+            'budgetPreserved':True,'acceptedChecksAuthored':False})
+
+
+def owner_references(db,job,rows,owner):
+    """Watch accepted main problems and pitches without importing them twice.
+
+    The assembler enforces variant/route existence. A route's stated pitches
+    may arrive later, so these edges wake consumers but do not hold its import.
+    """
+    references=set()
+    for row in rows:
+        fact=row['payload'];value=fact['value']
+        if fact['sourceSubjectId']!=str(job['subject_id']) or fact['operation']!='upsert' or not isinstance(value,dict):continue
+        if fact['field']=='source_variant_of' and value.get('mainSourceSubjectId'):
+            references.add(value['mainSourceSubjectId'])
+        if fact['field']=='pitch_sequence':references.update(value.get('pitchSourceSubjectIds') or [])
+    # Older sources may express pitch order through child entities instead of
+    # a sequence claim. The owner receipt of each pitch still refreshes its route.
+    references.update(str(r['source_subject_id']) for r in db.execute('''SELECT b.source_subject_id
+        FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+        JOIN source_entity_bindings p ON p.entity_key=e.parent_key
+        WHERE e.version_id=%s AND e.kind='pitch' AND p.source_subject_id=%s''',
+        (job['version_id'],job['subject_id'])))
+    aliases=dict(owner['aliases']);records={r['record']['id']:r['record'] for r in owner['records']}
+    for subject in sorted(references):
+        canonical=aliases.get('climbing_ingest:'+str(job['source_id'])+':'+subject)
+        record=records.get(canonical)
+        requirement=requirements.require(db,job['version_id'],'owner:'+subject,'owner-record',
+            {'subjectId':subject,'canonicalId':canonical,'available':bool(record and record['stage']!='ARCHIVED')})
+        requirements.attach(db,job['id'],job['generation'],[requirement],blocking=False)
+
+
+def complete(work_id, generation):
+    from . import climb_assembly as assembly, climb_assets as assets
+    from .climb_readiness import settled_subjects, pending_climb_work
+    with connect() as db:
+        job = db.execute('SELECT * FROM climb_work WHERE id=%s', (work_id,)).fetchone()
+        if not job or job['completed_generation']>=generation or not enabled(db, job['version_id']):
+            return
+        version = db.execute('SELECT * FROM versions WHERE id=%s AND current', (job['version_id'],)).fetchone()
+        if not version:
+            return
+        if assembly.source_rebuild_held(db,job['source_id']):
+            db.execute("UPDATE climb_work SET state='waiting',queued_generation=completed_generation WHERE id=%s", (work_id,))
+            return
+        db.execute("UPDATE climb_work SET state='running',updated_at=now() WHERE id=%s", (work_id,))
+        db.commit()
+        job = {**job,'generation':generation}
+        subjects, rows = context(db, version['id'], job['subject_id'])
+        pending = {}; obligations = {}
+        settled = sorted(settled_subjects(db, version['id'], subjects, pending_work=pending,obligations=obligations))
+        from .climb_discovery import obligations as original_obligations
+        original_obligations(db,job,pending,obligations)
+        source_requirements(db, job, subjects, rows, settled, pending, obligations)
+        # Resolving a shared requirement can wake another climb. Release those
+        # row locks before native recovery takes its version -> root locks.
+        db.commit()
+        ensure_native(db,version['id'],{'id':job['climb_id'] or str(job['id']),
+            'requiredWork':pending_climb_work(subjects,pending,{})})
+        if not any(r['payload']['sourceSubjectId']==str(job['subject_id']) and r['payload']['operation']=='upsert' for r in rows):
+            review=assembly.retracted_climbs(rows).get(str(job['subject_id']))
+            if review and assembly.processing_gate(db,version['id'],[str(job['subject_id'])]):
+                db.commit()
+                owner=assembly.snapshot(str(version['source_id']))
+                canonical=job['climb_id'] or dict(owner['aliases']).get('climbing_ingest:'+str(version['source_id'])+':'+str(job['subject_id']))
+                head=next((h for h in owner['heads'] if h['climb_id']==canonical),None)
+                if head and head['operation']=='UPSERT':
+                    assembly.withdraw_climb(db,version,owner,head,{'kind':'CLIMB_RETRACTED',
+                        'requestId':str(review['request_id']),'actorId':str(review['actor_id']),
+                        'reason':review['payload']['retractionReason']},review)
+                db.execute('''UPDATE climb_work SET state=%s,blocker='[]',completed_generation=greatest(completed_generation,%s),
+                    updated_at=now() WHERE id=%s''',('queued' if head and head['operation']=='UPSERT' else 'withdrawn',generation,work_id))
+                assembly.reconcile_inventory(db,version,owner)
+                return
+            db.execute('''UPDATE climb_work SET state='waiting',blocker='["source_definition_pending"]',
+                completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',(generation,work_id))
+            return
+        assets.plan(db, version['id'], subjects=subjects, job=job)
+        media, pending_media = assets.photos(db, version['id'], subjects=subjects)
+        from .source_labels import labels
+        label = next((s for s in labels(db) if s['sourceId']==str(version['source_id'])), None)
+    owner = assembly.snapshot(str(version['source_id']))
+    raw = [{'sequence':i+1,'receivedAt':r['created_at'].isoformat(), 'fact':{**r['payload'],
+        'approval':{'kind':'system_derivation' if r['automatic'] else 'fact_decision'}}} for i,r in enumerate(rows)]
+    candidate = assembly.compiler('assembleClimb', {'climbSubjectId':str(job['subject_id']),
+        'sourceId':str(version['source_id']),'rows':raw,'snapshot':owner,'settledSubjectIds':settled,
+        'photos':media,'pendingMediaSubjects':pending_media,
+        **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})})
+    candidate.update(_workId=work_id,_generation=generation,
+        evidenceRevisionIds=sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in candidate['dependencies']),
+        mediaSha256=wire_digest([m for m in media if m['subjectId'] in candidate['dependencies']]),
+        requiredWork=pending_climb_work(candidate['dependencies'], pending, {}))
+    with connect() as db:
+        # DBOS serializes the durable invocation. Native planning above and
+        # recovery below take the native version lock before any requirement
+        # completion can wake and lock another climb. This transaction only
+        # prepares one climb; the owner HTTP request already finished above.
+        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version['id'],))
+        fresh_rows=assembly.approved_rows(db,version['id'],subjects)
+        fresh_settled=sorted(settled_subjects(db,version['id'],subjects))
+        fresh_media,fresh_pending=assets.photos(db,version['id'],subjects=subjects)
+        if (sorted(str(r['revision_id']) for r in fresh_rows)!=sorted(str(r['revision_id']) for r in rows)
+                or fresh_settled!=settled or wire_digest([fresh_media,fresh_pending])!=wire_digest([media,pending_media])):
+            # The completion event may have committed just before these new
+            # dependency edges became visible. Reconcile that bounded race;
+            # waiting for another source event could strand this climb forever.
+            db.execute('''UPDATE climb_work SET state='pending',generation=greatest(generation,%s+1),
+                completed_generation=greatest(completed_generation,%s),climb_id=%s,
+                blocker='["inputs_changed_during_completion"]',updated_at=now() WHERE id=%s''',
+                (generation,generation,candidate['id'],work_id))
+            return
+        owner_references(db,job,rows,owner)
+        assembly.persist_candidate(db, version, candidate, rows, owner)
+        identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], assembly.RECIPE)
+        outbox = db.execute('SELECT state FROM climb_outbox WHERE assembly_id=%s ORDER BY revision DESC LIMIT 1', (identifier,)).fetchone()
+        state = ('imported' if outbox['state']=='delivered' else 'queued') if outbox else (
+            'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'blocked' if candidate['errors'] else 'ready')
+        changed_input = job['input_sha256']!=candidate['dependencySha256']
+        neighbourhood={k:candidate['records'][0]['fields']['climb'].get(k)
+            for k in ('rockId','sectorId','areaId','regionId')} if candidate['records'] else {}
+        db.execute('''UPDATE climb_work SET climb_id=%s,state=%s,assembly_id=%s,blocker=%s,input_sha256=%s,
+            completed_generation=greatest(completed_generation,%s),updated_at=now(),attempts=0,retry_at=NULL,neighbourhood=%s,
+            last_progress_at=CASE WHEN %s THEN now() ELSE last_progress_at END WHERE id=%s''',
+            (candidate['id'],state,identifier,Jsonb(candidate['errors']),candidate['dependencySha256'],generation,Jsonb(neighbourhood),changed_input,work_id))
+        assembly.reconcile_inventory(db, version, owner)
+        from .climb_owner_watch import observe
+        observe(db,version,owner)
+        audit(db,None,'rocksuite.climb_work.completed',work_id,{'generation':generation,'state':state,
+            'climbId':candidate['id'],'requirements':len(subjects),'errors':candidate['errors']})
+
+
+@DBOS.step(name='complete_climb_once')
+def complete_once(work_id, generation):
+    try:
+        complete(work_id, generation)
+    except Exception as error:
+        code = str(error)[:200] if isinstance(error,ValueError) else type(error).__name__
+        with connect() as db:
+            db.execute('''UPDATE climb_work SET state='failed',blocker=%s,updated_at=now(),
+                completed_generation=greatest(completed_generation,%s),generation=generation+1,
+                attempts=attempts+1,retry_at=now()+least(3600,30*power(2,least(attempts,7)))*interval '1 second'
+                WHERE id=%s''',
+                (Jsonb([code]), generation, work_id))
+            audit(db,None,'rocksuite.climb_work.failed',work_id,{'generation':generation,'reason':code})
+        raise
+
+
+@DBOS.workflow(name='complete_climb',max_recovery_attempts=None)
+def complete_workflow(work_id: str, generation: int):
+    complete_once(work_id, generation)

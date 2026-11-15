@@ -1,6 +1,6 @@
 """Finish runnable climbs, sharing useful work without waiting for a favourite.
 
-These are scheduling hints from existing assembly failures and source bindings.
+Requirements own scheduling for migrated sources; retained sources use assembly hints.
 They confer no verification, approval or delivery authority, and never rewrite
 a unit's input. Missing/oversized hints leave ordinary queue arbitration intact.
 """
@@ -27,20 +27,21 @@ def preparation(db, first, kinds):
     """
     if not first or not first['kind'].startswith('climb_'):
         return first
+    from .climb_work import preparation_sql
     rows = db.execute('''SELECT id,version_id,kind,ordinal,attempt,
         jsonb_build_object('subjectIds',coalesce(input->'subjectIds','[]'::jsonb),
+          'assetId',input->'assetId',
           'approachId',coalesce(input->'approachId',input#>'{approach,id}'),
           'climb',jsonb_build_object('id',input#>'{climb,id}')) input
-        FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
+        FROM units u WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
         AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())
-        ORDER BY ordinal LIMIT 257''',
+        AND '''+preparation_sql()+''' ORDER BY ordinal LIMIT 257''',
         (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
-    if len(rows) > 256:
-        return first
-    annotate(db, rows)
-    selected = choose(rows)
-    if not selected:
-        return first
+    from .climb_work import eligible_units
+    rows=eligible_units(db,rows)
+    if not rows:return None
+    if len(rows)<=256:annotate(db, rows)
+    selected = choose(rows) or next((r for r in rows if r['id']==first['id']),rows[0])
     # Callers executing cleanup need the exact original input, not the hints.
     full = db.execute('SELECT * FROM units WHERE id=%s', (selected['id'],)).fetchone()
     full.update({key: selected[key] for key in ('climb_work', 'climb_focus', 'climb_anchor') if key in selected})
@@ -66,9 +67,13 @@ def annotate(db, units):
                 WHEN 'SECTOR' THEN 2 WHEN 'AREA' THEN 3 ELSE 4 END LIMIT 1) point
         FROM (
           SELECT DISTINCT ON(version_id,climb_id) version_id,climb_id,state,candidate,created_at,id
-          FROM climb_assemblies WHERE version_id=ANY(%s::uuid[])
+          FROM climb_assemblies WHERE version_id=ANY(%s::uuid[]) AND NOT EXISTS(
+            SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+            WHERE v.id=climb_assemblies.version_id AND s.climb_workflow='requirements-v1')
           ORDER BY version_id,climb_id,created_at DESC,id DESC
         ) latest LIMIT %s''', (versions, MAX_CLIMBS + 1)).fetchall()
+    from .climb_work import scheduling_rows
+    rows.extend(scheduling_rows(db,versions))
     if not rows or len(rows) > MAX_CLIMBS:
         return
     anchors = {str(row['resource_id']): row['details']['focus'] for row in db.execute('''

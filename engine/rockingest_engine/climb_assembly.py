@@ -39,23 +39,39 @@ def source_rebuild_held(db, source_id):
     return bool(db.execute('SELECT 1 FROM climb_source_rebuilds WHERE source_id=%s AND released_at IS NULL', (source_id,)).fetchone())
 
 
-def request(db, version_id):
+def request(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb_id=None):
+    from .climb_work import enabled, changed
+    if enabled(db, version_id):
+        changed(db, version_id, unit_id=unit_id, subjects=subjects,asset_id=asset_id,climb_id=climb_id)
     db.execute('''INSERT INTO climb_assembly_requests(version_id,generation) VALUES(%s,1)
         ON CONFLICT(version_id) DO UPDATE SET generation=climb_assembly_requests.generation+1''', (version_id,))
 
 
 def maintain(db):
+    from .climb_work import maintain as maintain_work
+    maintain_work(db)
     # Bounded owner reconciliation also notices permanent identity merges and human enrichment.
     due=db.execute("""SELECT v.id FROM versions v JOIN climb_reconciliation c ON c.source_id=v.source_id
         LEFT JOIN climb_assembly_requests q ON q.version_id=v.id WHERE v.current
         AND c.checked_at<now()-interval '10 minutes' AND coalesce(q.generation,0)=coalesce(q.queued_generation,0)
         AND coalesce(q.completed_generation,0)>=coalesce(q.queued_generation,0)
         ORDER BY c.checked_at LIMIT 2""").fetchall()
-    for row in due:request(db,row['id'])
+    from .climb_work import enabled
+    for row in due:
+        if enabled(db,row['id']):
+            enqueue(db,'reconcile_climb_inventory',f"reconcile-climbs:{row['id']}:{int(time.time())//600}",
+                [str(row['id']),0],queue='delivery')
+        else:request(db,row['id'])
     rows = db.execute('''SELECT q.* FROM climb_assembly_requests q JOIN versions v ON v.id=q.version_id
         JOIN sources s ON s.id=v.source_id WHERE q.generation>q.queued_generation AND v.current
         AND v.sha256 IS NOT NULL AND (s.retired_at IS NULL OR EXISTS(SELECT 1 FROM climb_withdrawal_requests w WHERE w.source_id=s.id)) ORDER BY q.version_id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''').fetchall()
     for row in rows:
+        from .climb_work import enabled, discover
+        if enabled(db, row['version_id']) and not db.execute('''SELECT 1 FROM versions v
+            JOIN climb_withdrawal_requests w ON w.source_id=v.source_id WHERE v.id=%s''',(row['version_id'],)).fetchone():
+            discover(db, row['version_id'])
+            db.execute('UPDATE climb_assembly_requests SET queued_generation=generation,completed_generation=generation WHERE version_id=%s', (row['version_id'],))
+            continue
         enqueue(db, 'assemble_climbs', f"assemble-climbs:{row['version_id']}:{row['generation']}",
                 [str(row['version_id']), row['generation']], queue='delivery')
         db.execute('UPDATE climb_assembly_requests SET queued_generation=%s WHERE version_id=%s', (row['generation'], row['version_id']))
@@ -77,7 +93,10 @@ def approved_rows(db, version_id, subjects=None):
           FROM decisions d JOIN source_fact_revisions r ON r.fact_id=d.fact_id AND r.sha256=d.fact_sha256
           WHERE d.fact_id=f.id AND d.decision='approved'
             AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[])) OFFSET 0
-         ) r ON true WHERE f.version_id=%s AND NOT f.superseded AND '''+active_sql()+'''
+         ) r ON true WHERE f.version_id=%s AND NOT f.superseded
+         AND (%s::text[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
+             WHERE b.entity_key=f.subject_key AND b.source_subject_id::text=ANY(%s::text[])))
+         AND '''+active_sql()+'''
         ), requests AS MATERIALIZED (
          SELECT q.id,q.authorization_id,q.payload_sha256,q.input ? 'system' automatic
          FROM (SELECT DISTINCT request_id FROM reviewed) r JOIN decision_requests q ON q.id=r.request_id
@@ -90,7 +109,7 @@ def approved_rows(db, version_id, subjects=None):
          ORDER BY r.observation_id,r.revision DESC,r.decision_created_at DESC LIMIT 100001
         )
         SELECT jsonb_set(jsonb_set(r.payload,'{citation,sourceText}','""'::jsonb),'{citation,locator}','{}'::jsonb) payload,a.*
-        FROM accepted a JOIN source_fact_revisions r ON r.id=a.revision_id''', (subjects,subjects,version_id))
+        FROM accepted a JOIN source_fact_revisions r ON r.id=a.revision_id''', (subjects,subjects,version_id,subjects,subjects))
         while batch:=cursor.fetchmany(128):
             # Includes approval metadata retained in Python, not just the Raw
             # Facts sent to the compiler, whose own 64 MiB input gate still applies.
@@ -159,6 +178,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
                 if record['fields']['parentId'] is None and record['fields']['kind'] != 'REGION':
                     element = {'SECTOR': 'area', 'AREA': 'region', 'BOULDER': 'sector', 'CLIFF': 'sector'}[record['fields']['kind']]
                     record['fields']['parentOmission'] = next(o for o in assessed if o['element'] == element)
+    if candidate.get('_workId') and not candidate['errors']:
+        from .climb_requirements import manifest
+        candidate['requirementProofs']=manifest(db,candidate['_workId'],candidate['_generation'])
     state = 'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'pending' if candidate['errors'] else 'ready'
     db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
         VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state=excluded.state
@@ -276,6 +298,12 @@ def retracted_climbs(rows):
 
 def assemble(version_id, generation):
     with connect() as db:
+        from .climb_work import enabled, discover
+        if enabled(db, version_id) and not db.execute('''SELECT 1 FROM versions v
+            JOIN climb_withdrawal_requests w ON w.source_id=v.source_id WHERE v.id=%s''',(version_id,)).fetchone():
+            discover(db, version_id)
+            db.execute('UPDATE climb_assembly_requests SET completed_generation=greatest(completed_generation,%s) WHERE version_id=%s',(generation,version_id))
+            return
         version = db.execute('SELECT * FROM versions WHERE id=%s AND current', (version_id,)).fetchone()
         if not version:
             return
@@ -438,14 +466,19 @@ def proof(db, body):
     if sorted(str(r['revision_id']) for r in current if r['payload']['sourceSubjectId'] in deps)!=candidate['candidate']['evidenceRevisionIds']:
         raise ValueError('climb_evidence_changed')
     from .climb_assets import photos
-    media,pending=photos(db,row['version_id'])
+    media,pending=photos(db,row['version_id'],subjects=deps)
     if set(pending)&set(deps) or wire_digest([m for m in media if m['subjectId'] in deps])!=candidate['candidate']['mediaSha256']:
         raise ValueError('climb_evidence_changed')
     if candidate['candidate']['missing']:
         from .climb_assessment import omissions
         version=db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
-        assessed=omissions(db,version,candidate['candidate'],str(row['assembly_id'])) if version else None
+        assessed=omissions(db,version,candidate['candidate'],str(row['assembly_id']),plan=False) if version else None
         if assessed!=row['payload']['records'][0]['fields']['climb']['omissions']:raise ValueError('climb_evidence_changed')
+    if candidate['candidate'].get('requirementProofs') is not None:
+        from .climb_requirements import proofs
+        expected=candidate['candidate']['requirementProofs']
+        if proofs(db,[r['id'] for r in expected])!=expected:
+            raise ValueError('climb_evidence_changed')
     actual={str(r['request_id']):r for r in current if r['payload']['sourceSubjectId'] in deps}
     if {a['requestId'] for a in row['payload']['approvals']}!=set(actual):raise ValueError('climb_evidence_changed')
     for approval in row['payload']['approvals']:
@@ -472,7 +505,12 @@ def accepted(db,row,receipt):
     if any(receipt[k]!=row['payload'][k] for k in ('idempotencyKey','climbId','revisionId','revision','operation')) or receipt['payloadSha256']!=row['payload_sha256']:
         raise RuntimeError('climb_receipt_mismatch')
     db.execute("UPDATE climb_outbox SET state='delivered',receipt=%s,error_code=NULL,delivered_at=now() WHERE id=%s AND state<>'delivered'",(Jsonb(receipt),row['id']))
-    request(db,row['version_id'])
+    db.execute('''UPDATE climb_work SET state=%s,last_progress_at=now(),updated_at=now()
+        WHERE source_id=%s AND climb_id=%s AND state<>%s''',
+        ('imported' if receipt['operation']=='UPSERT' else 'withdrawn',row['source_id'],row['climb_id'],
+         'imported' if receipt['operation']=='UPSERT' else 'withdrawn'))
+    candidate=db.execute('SELECT subject_id FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()
+    request(db,row['version_id'],subjects=[str(candidate['subject_id'])] if candidate else None)
 
 
 @DBOS.step(name='deliver_rocksuite_climb_once')
@@ -519,7 +557,7 @@ def deliver_once(delivery_id, attempt):
         with connect() as db:
             if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb'):
                 db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
-                request(db, row['version_id'])
+                request(db, row['version_id'],climb_id=row['climb_id'])
                 return
             db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s", (attempt+1, code[:200], delivery_id))
             enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='delivery', delay=retry_delay(code, attempt))

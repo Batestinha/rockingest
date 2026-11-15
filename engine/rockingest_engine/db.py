@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 51
+SCHEMA_VERSION = 52
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -276,6 +276,7 @@ def schedule_next(db, version_id):
         if row:
             from .climb_work_order import preparation,record_admission
             row=preparation(db,row,kinds)
+            if not row:continue
             if queue=='extract':
                 from .source_inference_order import blocked
                 if blocked(db,row):continue

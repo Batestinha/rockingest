@@ -479,7 +479,7 @@ def _deliver_locked(plan, expected_sha256, owner_proof, send=None):
     with connect() as db:
         checked(db)
         from .climb_assembly import request
-        request(db,row['version_id'])
+        request(db,row['version_id'],subjects=[row['payload']['sourceSubjectId']])
         audit(db,None,ACTION+'.assembly_requested',adoption_id,{'mapSetId':str(row['id']),'ownerProofSha256':digest(owner_proof)})
     return {'replayed':False,'mapSetId':str(row['id']),'delivery':None,'state':'CLIMB_ASSEMBLY_PENDING'}
 

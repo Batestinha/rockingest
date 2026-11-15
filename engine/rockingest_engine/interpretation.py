@@ -1719,6 +1719,8 @@ def commit(db,unit,version,result):
         row={**row,'revision_id':revision,'evidence_blob':data['evidenceBlob']}
         save_findings(db,row,revision,result['validation'],'structural')
         result.update(revisionId=revision,graphBlob=blob)
+        from .climb_discovery import register as discover_climbs
+        discover_climbs(db,row,graph,packet)
         next_review(db,row,packet,graph,previousChecks=before_checks,
                     previousFindingIds=[f['id'] for f in before_findings],repairPlan=data.get('repairPlan'),
                     scope=data.get('scope'),evidenceScope=data.get('evidenceScope'),lane=data.get('lane','recovery'),
@@ -1806,6 +1808,18 @@ def commit(db,unit,version,result):
     result['published']=publish(db,row,previous,packet,current,deps,unit['id'],blocked)
     result['progress']=gain
     complete=not data.get('repairPlan') and not open_issues and bool(deps) and all(current.get(t)=='accepted' for t in deps)
+    from .climb_work import enabled as climb_work_enabled
+    if (climb_work_enabled(db,row['version_id']) and context_active(data.get('climbContext'))
+            and not data.get('repairPlan') and not context_pending(previous,packet,data,current,open_issues)):
+        # The immutable checkpoint remains available. Completion of a climb
+        # must not automatically resume an unrelated page-wide native plan.
+        if complete:finish_verified(db,row)
+        else:db.execute("UPDATE interpretation_units SET state='waiting_requirements',completed_at=NULL WHERE id=%s",(row['id'],))
+        audit(db,None,'rocksuite.native_requirement_completed',row['id'],{
+            'workId':str(unit['id']),'climbId':data['climbContext']['climbId'],
+            'targets':sorted(context_targets(previous,packet,data['climbContext'])),
+            'sourceComplete':complete})
+        return
     from .climb_plan_checkpoint import resume as resume_native_plan
     if resume_native_plan(db,row,previous,packet,unit,current,open_issues):
         return

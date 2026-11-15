@@ -957,7 +957,7 @@ def advance_source_once(version_id,unit_id):
         if row:record_pages(db,version_id,row['page_ids'])
         if unit_id:
             from .climb_assembly import request
-            request(db,version_id)
+            request(db,version_id,unit_id=unit_id)
         schedule_next(db,version_id)
 
 

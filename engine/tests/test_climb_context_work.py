@@ -190,6 +190,50 @@ class ContextScopeTests(unittest.TestCase):
 
 
 class ContextNativePersistence(unittest.TestCase):
+    def test_unverified_entry_owns_work_and_finished_context_does_not_resume_whole_page(self):
+        from rockingest_engine.climb_context_work import admit
+        from rockingest_engine.db import connect
+        identifier,work_id,packet,graph=self.fixture()
+        with connect() as db,patch.object(engine,'handoff_context',side_effect=lambda db,row,packet,**kw:packet):
+            original=db.execute('SELECT * FROM units WHERE id=%s',(work_id,)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(original['version_id'],)).fetchone()
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s",(version['source_id'],))
+            engine.commit(db,original,version,{'graph':graph,'validation':k.validate(graph,packet)})
+            jobs=db.execute('SELECT * FROM climb_work WHERE version_id=%s',(version['id'],)).fetchall()
+            self.assertEqual(len(jobs),1,'Discovery must precede native acceptance')
+            self.assertFalse(db.execute('SELECT 1 FROM facts WHERE version_id=%s',(version['id'],)).fetchone())
+            self.assertFalse(db.execute('SELECT 1 FROM source_entity_bindings WHERE source_subject_id=%s',(jobs[0]['subject_id'],)).fetchone())
+            root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            general=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND kind='review_interpretation' ORDER BY ordinal DESC LIMIT 1",(identifier,)).fetchone()
+            general['climb_focus']={'climbId':str(jobs[0]['id']),'requiredTargets':['entity:3'],'requiredRevisionId':str(root['revision_id'])}
+            selected=admit(db,general)
+            before=db.execute('SELECT count(*) n FROM units WHERE version_id=%s',(version['id'],)).fetchone()['n']
+            assessment={'checks':[{'target':t,'status':'accepted','reason':'Synthetic independent identity check'}
+                for t in selected['input']['targets']],'findings':[],'dispositions':[]}
+            engine.commit(db,selected,version,{'assessment':assessment})
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'waiting_requirements')
+            self.assertEqual(db.execute('SELECT count(*) n FROM units WHERE version_id=%s',(version['id'],)).fetchone()['n'],before)
+            self.assertFalse(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(version['id'],)).fetchone())
+            # The unit workflow records its response after native commit.
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=ANY(%s::uuid[])",([str(work_id),str(selected['id'])],))
+            from rockingest_engine.climb_work import resume_details
+            resume_details(db)
+            self.assertEqual(db.execute('SELECT count(*) n FROM units WHERE version_id=%s',(version['id'],)).fetchone()['n'],before,
+                'First finish planning the climb requirements')
+            db.execute('UPDATE climb_work SET completed_generation=generation,queued_generation=generation WHERE id=%s',(jobs[0]['id'],))
+            db.execute('UPDATE sources SET climb_rollout_subjects=%s WHERE id=%s',([jobs[0]['subject_id']],version['source_id']))
+            resume_details(db)
+            self.assertEqual(db.execute('SELECT count(*) n FROM units WHERE version_id=%s',(version['id'],)).fetchone()['n'],before,
+                'A qualification cohort does not admit unrelated source work')
+            db.execute('UPDATE sources SET climb_rollout_subjects=NULL WHERE id=%s',(version['source_id'],))
+            resume_details(db)
+            followup=db.execute("SELECT * FROM units WHERE input->>'rootId'=%s ORDER BY ordinal DESC LIMIT 1",(identifier,)).fetchone()
+            self.assertNotEqual(followup['id'],selected['id'])
+            self.assertIn('claim:grade3',followup['input']['targets'],'Optional grades must continue automatically')
+            self.assertNotIn('entity:3',followup['input']['targets'],'Accepted identity is retained')
+            self.assertEqual(db.execute('SELECT budget_from FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['budget_from'],root['budget_from'])
+            db.rollback()
+
     def setUp(self):
         from test_interpretation_v2 import InterpretationPersistenceTests
         InterpretationPersistenceTests.setUp(self)

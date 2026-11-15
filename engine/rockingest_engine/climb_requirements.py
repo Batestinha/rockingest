@@ -1,0 +1,99 @@
+"""Versioned completion requirements shared by neighbouring climbs.
+
+This ledger records evidence-backed results; it never grants native acceptance
+or fact approval. Its immutable inputs do not include scheduler/assembly state.
+"""
+from psycopg.types.json import Jsonb
+
+from .db import stable_id
+from .fact_revisions import wire_digest
+
+POLICY = 'climb-requirements-v1'
+SATISFIED = frozenset(('verified', 'absent'))
+
+
+def require(db, version_id, resource, kind, inputs, *, work_ids=()):
+    fingerprint = wire_digest({'policy': POLICY, 'kind': kind, 'input': inputs})
+    identifier = stable_id(POLICY, version_id, resource, kind, fingerprint)
+    db.execute('''INSERT INTO climb_requirements(id,version_id,resource_key,kind,input_sha256,input,work_ids)
+        VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING''',
+        (identifier, version_id, resource, kind, fingerprint, Jsonb(inputs), list(work_ids)))
+    if work_ids:
+        db.execute('''UPDATE climb_requirements SET work_ids=(
+            SELECT ARRAY(SELECT DISTINCT x FROM unnest(work_ids||%s::uuid[]) x ORDER BY x))
+            WHERE id=%s AND NOT work_ids @> %s::uuid[]''', (list(work_ids), identifier, list(work_ids)))
+    return db.execute('SELECT * FROM climb_requirements WHERE id=%s', (identifier,)).fetchone()
+
+
+def finish(db, identifier, state, *, receipt=None, reason=None):
+    if state in SATISFIED and receipt is None:
+        raise ValueError('requirement_proof_required')
+    current = db.execute('SELECT * FROM climb_requirements WHERE id=%s FOR UPDATE', (identifier,)).fetchone()
+    if not current:
+        raise ValueError('requirement_not_found')
+    if current['receipt'] is not None:
+        if state != current['state'] or receipt != current['receipt']:
+            raise ValueError('requirement_result_immutable')
+        return current
+    changed = db.execute('''UPDATE climb_requirements SET state=%s,receipt=%s,reason=%s,updated_at=now()
+        WHERE id=%s AND ROW(state,receipt,reason) IS DISTINCT FROM ROW(%s,%s::jsonb,%s) RETURNING *''',
+        (state, Jsonb(receipt) if receipt is not None else None, reason, identifier,
+         state, Jsonb(receipt) if receipt is not None else None, reason)).fetchone()
+    if changed:
+        # Only current consumers are woken. Historical dependency edges remain
+        # audit evidence, but cannot re-open a completed unrelated revision.
+        db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now(),
+            last_progress_at=CASE WHEN %s THEN now() ELSE last_progress_at END
+            WHERE EXISTS(SELECT 1 FROM climb_dependencies d WHERE d.work_id=w.id
+                AND d.generation=greatest(w.completed_generation,w.queued_generation) AND d.requirement_id=%s)''',
+            (state in SATISFIED, identifier))
+    return changed or current
+
+
+def attach(db, work_id, generation, requirements, *, blocking=True):
+    for requirement in requirements:
+        db.execute('''INSERT INTO climb_dependencies(work_id,generation,requirement_id,blocking)
+            VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+            (work_id, generation, requirement['id'], blocking))
+
+
+def proofs(db, identifiers):
+    ids = sorted(set(str(i) for i in identifiers))
+    rows = db.execute('SELECT * FROM climb_requirements WHERE id=ANY(%s::uuid[]) ORDER BY id', (ids,)).fetchall()
+    if len(rows) != len(ids) or any(r['state'] not in SATISFIED or r['receipt'] is None for r in rows):
+        raise ValueError('climb_requirements_pending')
+    return [{'id': str(r['id']), 'inputSha256': r['input_sha256'], 'state': r['state'],
+             'receiptSha256': wire_digest(r['receipt'])} for r in rows]
+
+
+def unit(db, version_id, candidate, resource, kind, inputs, work_ids, receipt=None):
+    """Join existing durable work; native unit receipts retain truth authority."""
+    if not candidate.get('_workId'):
+        return None
+    requirement = require(db, version_id, resource, kind, inputs, work_ids=work_ids)
+    if receipt is not None and requirement['receipt'] is None:
+        finish(db, requirement['id'], 'verified', receipt=receipt)
+    if candidate.get('_workId'):
+        attach(db, candidate['_workId'], candidate['_generation'], [requirement])
+    return requirement
+
+
+def manifest(db, work_id, generation):
+    ids = [str(r['requirement_id']) for r in db.execute('''SELECT requirement_id FROM climb_dependencies
+        WHERE work_id=%s AND generation=%s AND blocking ORDER BY requirement_id''', (work_id,generation))]
+    return proofs(db, ids)
+
+
+def native_status(db, requirement, verified, proof):
+    """Reflect current native authority, retaining any former proof as history.
+
+    A new challenge can revoke acceptance without changing the original bytes.
+    Only the live native checks can restore it; scheduler state cannot do so.
+    """
+    if verified and proof and requirement['receipt'] is None:
+        finish(db,requirement['id'],'verified',receipt=proof)
+    elif requirement['receipt'] is not None:
+        db.execute('''UPDATE climb_requirements SET state=%s,reason=%s,updated_at=now()
+            WHERE id=%s AND state<>%s''',
+            ('verified' if verified else 'blocked',None if verified else 'native_proof_revoked',
+             requirement['id'],'verified' if verified else 'blocked'))

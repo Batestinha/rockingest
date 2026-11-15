@@ -14,7 +14,7 @@ PUBLICATION_RECIPE = 'source-block-presentation-v4'
 # v4: use current verified projections, retaining former readings as history.
 PARENT_PROJECTION_RECIPE = 'verified-parent-projections-v4'
 SUBJECT_PROJECTION_POLICY = 'candidate-subject-projections-v2'
-READINESS_POLICY = 'current-native-dependencies-v4'
+READINESS_POLICY = 'current-native-dependencies-v5'
 
 
 def caption_field(field):
@@ -331,8 +331,9 @@ def verification_closure(graph,packet,accepted):
         else:
             item=index['features'][ref]
             if item['kind'] in ('symbol','legend') and not accepted('coverage:'+item['anchorId']):valid=False
-            required.update('entity:'+subject for subject in item['subjectIds'])
-            required.update('feature:'+feature for feature in item['relatedFeatures'])
+            subjects,features=k.feature_requirements(item,index)
+            required.update('entity:'+subject for subject in subjects)
+            required.update('feature:'+feature for feature in features)
         for dependency in required:required_by[dependency].add(target)
         referenced.update(required)
         if valid:ready.add(target)
@@ -403,9 +404,9 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     def feature_subjects(item):
         # A map locates a referenced climb even when its description lives on
         # another page. Text annotations still follow the definition policy.
-        if item['kind']!='annotation': return item['subjectIds']
+        if item['kind']!='annotation': return [s for s in item['subjectIds'] if entity_accepted(s)]
         return [s for s in item['subjectIds'] if k.supports_definition(
-            index['entities'][s],[item['anchorId']],packet)]
+            index['entities'][s],[item['anchorId']],packet) and entity_accepted(s)]
 
     def publishable(target):
         kind,_,ref=target.partition(':')
@@ -534,7 +535,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         target='feature:'+item['id']
         if not feature_accepted(item['id']): continue
         anchor=anchors[item['anchorId']];identifier=stable_id(row['id'],item['id'],deps[target])
-        links={'subjectKeys':[entities[s]['key'] for s in item['subjectIds']],
+        links={'subjectKeys':[entities[s]['key'] for s in item['subjectIds'] if entity_accepted(s)],
                'featureKeys':[stable_id(row['id'],f) for f in item['relatedFeatures']]}
         previous_feature=db.execute('SELECT relationships FROM topo_features WHERE id=%s',(identifier,)).fetchone()
         if previous_feature and previous_feature['relationships']!=links:
@@ -584,7 +585,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     if not field_scope:refresh_parent_projections(db,version_id,[*(item['key'] for item in entities.values()),*retired_subjects])
     if retired_subjects:
         from .climb_assembly import request
-        request(db,version_id)
+        request(db,version_id,unit_id=work_id)
     audit(db,None,'interpretation.projection_updated',row['id'],
           {'recipe':PUBLICATION_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
            'readinessPolicy':READINESS_POLICY,'evidenceSha256':row['evidence_blob'],
