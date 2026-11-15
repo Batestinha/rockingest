@@ -178,12 +178,18 @@ checks. Every check remains required. Explicit native plans and already paid
 attempts retain their exact scope and input, and reordering grants no approval.
 Scheduling prefers finishing a runnable climb's required dependencies. It must
 never reserve an idle worker for a blocked, running, locked or delayed climb:
-other ready work uses that capacity. A shared parent, map or topo may take
-precedence when it advances more climbs per estimated work time. Estimates use
-measured native turns and current assembly blockers; they are scheduling hints,
+other ready work uses that capacity. Compare estimated remaining work to finish
+one climb first. Summed fractional progress across a large unfinished guidebook
+must not continually overtake a finishable climb. A shared parent, map or topo
+breaks ties when it helps more climbs at the same estimated completion cost.
+Estimates use measured native turns, current assembly blockers and the fraction
+of required targets covered by the actual immutable scope; they are scheduling hints,
 not evidence or permission to omit work. An unproductive turn loses this
 preference and returns to ordinary fair scheduling. Source order, retained paid
 results, independent verification and immutable requests remain enforced.
+Before a native call, a busy source lock defers admission without consuming
+semantic allowance or recording an unproductive model turn. The exact budget,
+source revision and accepted checks remain unchanged while waiting.
 The native work boundary is a **climb context**: one climb's current required
 source targets and their physical dependencies. It is versioned by those exact
 dependency hashes, not the completion state of the whole guide or the revision

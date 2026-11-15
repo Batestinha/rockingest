@@ -117,8 +117,16 @@ def exhausted(db, row, packet, *, unit=None, graph=None):
         return {'calls': calls, 'budget': budget} if calls >= budget else None
     from .db import audit
     from .interpretation import graph_for
-    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (row['version_id'],))
-    current = db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE', (row['id'],)).fetchone()
+    from .inference_admission import Deferred
+    if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
+                      (row['version_id'],)).fetchone():
+        # Maintenance may own this source for longer than a statement budget.
+        # No native call has started: release this slot as a wait, not a failed
+        # semantic turn which then loses its climb scheduling preference.
+        raise Deferred('inference_source_busy')
+    current = db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE SKIP LOCKED', (row['id'],)).fetchone()
+    if current is None:
+        raise Deferred('inference_source_busy')
     if current['revision_id'] != row['revision_id'] or current['budget_from'] != row.get('budget_from'):
         raise ValueError('interpretation_budget_context_changed')
     budget, progress = allowance(db, current, packet, graph if graph is not None else graph_for(db, current))

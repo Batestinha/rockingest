@@ -9,6 +9,7 @@ from math import cos, radians
 from statistics import median
 
 POLICY = 'runnable-climb-dependencies-v1'
+RANKING = 'climb-completion-cost-v1'
 MAX_CLIMBS = 10000
 ACTION = 'rocksuite.climb_work_scheduled'
 
@@ -103,7 +104,7 @@ def annotate(db, units):
             # A partial review containing only optional checks cannot take a
             # required dependency's priority. Repairs/plans may need more than
             # one step before that exact dependency can be reviewed again.
-            if unit['kind'] == 'review_interpretation' and targets and not targets.intersection(pending['targets']):
+            if (unit['kind'] == 'review_interpretation' or data.get('scope')) and targets and not targets.intersection(pending['targets']):
                 continue
             related[info['climbId']] = {**info, 'requiredTargets': pending['targets'],
                                       'requiredRevisionId': pending['revisionId']}
@@ -153,18 +154,18 @@ def record_admission(db, unit):
         return
     from .db import audit
     audit(db, None, ACTION, unit['version_id'], {
-        'policy': POLICY, 'workId': str(unit['id']), 'focus': unit['climb_focus'],
+        'policy': POLICY, 'ranking': RANKING, 'workId': str(unit['id']), 'focus': unit['climb_focus'],
         'affectedClimbs': len(unit['climb_work']), 'acceptedCoverage': False})
 
 
 def choose(candidates, history=None):
     """Prefer the closest runnable climb, unless another job buys more progress.
 
-    One required blocker is a larger fraction of a nearly finished climb. A
-    shared parent/map/topo contributes that fraction to each affected climb.
-    Compare this benefit per measured native-turn second; without history all
-    jobs use the same estimate. This is a queue heuristic, never a completeness
-    claim. Callers have already excluded running, locked and future-retry work.
+    Compare the estimated remaining work to finish one climb, not the sum of
+    fractional progress across an arbitrarily large unfinished guidebook. Shared
+    work breaks equal completion-cost ties. Actual immutable scopes bound both
+    estimates. These are queue hints, never completeness or acceptance claims.
+    Callers have already excluded running, locked and future-retry work.
     """
     history = history or {}
     eligible = [c for c in candidates if c.get('climb_work')]
@@ -183,26 +184,38 @@ def choose(candidates, history=None):
     default_seconds = median(durations) if durations else 60
     def seconds(c):
         old = previous(c)
-        return max(1, old.get('seconds') or default_seconds)
+        duration = old.get('seconds') if old.get('kind') in (None, c['kind']) else None
+        return max(1, duration or default_seconds)
     anchor = next((c.get('climb_anchor') for c in eligible if c.get('climb_anchor')), None)
     def context(c):
+        retained = c['input'].get('climbContext') or {}
+        if retained.get('climbId') in c['climb_work']:
+            # A scoped job cannot be ranked as though it were a different
+            # neighbour's full repair just because both mention the same root.
+            return c['climb_work'][retained['climbId']]
         return min(c['climb_work'].values(),
                    key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))
+    def selected_targets(c):
+        return set(c['input'].get('scope') or context(c).get('requiredTargets', []))
+    def fraction(c, info):
+        selected = selected_targets(c)
+        needed = set(info.get('requiredTargets', []))
+        return len(selected & needed) / len(needed) if selected and needed else 1
+    def completion_cost(c):
+        info = context(c)
+        covered = fraction(c, info)
+        return seconds(c) * max(1, info['blockers']) / covered if covered else float('inf')
     def benefit(c):
         # The admitted request now covers one climb context, not every target
         # anywhere on a shared page. Count only work that this scope can help.
-        selected = set(context(c).get('requiredTargets', []))
-        def fraction(info):
-            needed = set(info.get('requiredTargets', []))
-            return len(selected & needed) / len(needed) if selected and needed else 1
-        return sum(fraction(info) / max(1, info['blockers']) for info in c['climb_work'].values()) / seconds(c)
-    focus = min((info for c in eligible for info in c['climb_work'].values()),
+        return sum(fraction(c, info) / max(1, info['blockers']) for info in c['climb_work'].values()) / seconds(c)
+    focus = min((context(c) for c in eligible),
                 key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))['climbId']
     def order(c):
-        return (-benefit(c), not (c.get('review_after_correction') or c.get('review_after_partial')),
+        return (completion_cost(c), -benefit(c), not (c.get('review_after_correction') or c.get('review_after_partial')),
                 c.get('ordinal', 0), str(c['id']))
-    focused = min((c for c in eligible if focus in c['climb_work']), key=order)
+    focused = min((c for c in eligible if context(c)['climbId'] == focus), key=order)
     efficient = min(eligible, key=order)
-    selected = efficient if benefit(efficient) > benefit(focused) else focused
+    selected = efficient if (completion_cost(efficient), -benefit(efficient)) < (completion_cost(focused), -benefit(focused)) else focused
     selected['climb_focus'] = context(selected)
     return selected
