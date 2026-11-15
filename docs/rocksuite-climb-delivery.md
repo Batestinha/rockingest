@@ -180,6 +180,11 @@ independent verification of the current reading and source coverage; unfinished
 removal checks remain attached to the affected climb. Facts, citations, human
 corrections, checks and approval history are preserved. Neither a draft change
 nor a budget-settled uncertainty grants retirement authority.
+The same current projection governs source identity suggestions and automatic
+publication holds. A retired reading must not return as supposedly independent
+context and make the native reviewer repair the same obsolete relationship again.
+An explicit historical key can still locate its originals for a source-based
+comparison; that lookup confers no current-definition or approval authority.
 
 Completeness does not require a grade or every possible characteristic. A
 complete climb can receive further descriptions, grades, disciplines, access

@@ -469,6 +469,7 @@ def refresh_identity_citations(db, version_id):
 
 def identities(db, version_id, packet, *, priority_anchors=()):
     """Source-grounded identity retrieval, pinned before a request is enqueued."""
+    from .current_publications import active_sql
     priority_anchors=set(priority_anchors)
     pages={a['pageId'] for a in packet['anchors']}
     texts=' '.join(a.get('text','') for a in packet['anchors']).casefold()
@@ -480,9 +481,10 @@ def identities(db, version_id, packet, *, priority_anchors=()):
     # Superseded projections remain immutable history, but orphan identities
     # from them must not be offered as current candidates to later agents.
     supported={r['key'] for r in db.execute('''
-        SELECT subject_key AS key FROM facts WHERE version_id=%s AND NOT superseded AND NOT removed
-        UNION SELECT value->>'subjectKey' FROM facts WHERE version_id=%s AND NOT superseded
-            AND NOT removed AND field IN ('parent','climb_reference')
+        SELECT subject_key AS key FROM facts f WHERE version_id=%s AND NOT superseded AND NOT removed
+            AND '''+active_sql()+'''
+        UNION SELECT value->>'subjectKey' FROM facts f WHERE version_id=%s AND NOT superseded
+            AND NOT removed AND field IN ('parent','climb_reference') AND '''+active_sql()+'''
         UNION SELECT jsonb_array_elements_text(f.relationships->'subjectKeys') FROM topo_features f
             JOIN interpretation_units i ON i.id=f.interpretation_id
             WHERE i.version_id=%s AND i.state<>'excluded' AND f.ready AND NOT f.superseded''',
@@ -592,6 +594,7 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     Explicit existing keys remain available for their normal source-based check.
     """
     from .claim_meanings import pin
+    from .current_publications import active_sql
     packet=pin(packet)
     from .geometry_review import pin as pin_geometry_review
     packet=pin_geometry_review(packet)
@@ -613,9 +616,10 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     own_only={r['key'] for r in db.execute('''SELECT DISTINCT f.subject_key AS key
         FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
         WHERE p.interpretation_id=%s AND NOT f.superseded AND NOT f.removed
+        AND '''+active_sql()+'''
         AND NOT EXISTS(SELECT 1 FROM facts other JOIN interpretation_publications op ON op.fact_id=other.id
             WHERE other.version_id=%s AND other.subject_key=f.subject_key AND NOT other.superseded
-            AND NOT other.removed AND op.interpretation_id<>%s)''',
+            AND NOT other.removed AND op.interpretation_id<>%s AND '''+active_sql('other')+''')''',
         (row['id'],row['version_id'],row['id'])).fetchall()}
     # A reference-only subject can have a retrieval index without a defining
     # name fact of its own. It is still this graph's projection, not new
@@ -625,13 +629,16 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     independent={r['key'] for r in db.execute('''
         SELECT f.subject_key AS key FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
             WHERE f.version_id=%s AND p.interpretation_id<>%s AND NOT f.superseded AND NOT f.removed
+            AND '''+active_sql()+'''
         UNION SELECT f.value->>'subjectKey' FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
             WHERE f.version_id=%s AND p.interpretation_id<>%s AND NOT f.superseded AND NOT f.removed
             AND f.field IN ('parent','climb_reference')
+            AND '''+active_sql()+'''
         UNION SELECT b.entity_key FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
             JOIN source_entity_bindings b ON b.source_subject_id::text=f.value->>'targetSourceSubjectId'
             WHERE f.version_id=%s AND p.interpretation_id<>%s AND NOT f.superseded AND NOT f.removed
             AND f.field='subject_relation'
+            AND '''+active_sql()+'''
         UNION SELECT jsonb_array_elements_text(f.relationships->'subjectKeys') FROM topo_features f
             JOIN interpretation_units i ON i.id=f.interpretation_id WHERE i.version_id=%s AND i.id<>%s
             AND i.state<>'excluded' AND f.ready AND NOT f.superseded''',

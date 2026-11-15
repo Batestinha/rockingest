@@ -42,7 +42,7 @@ class IdentityComparisonTests(unittest.TestCase):
                            (anchor['id'],first,anchor['pageId'],digest(anchor),anchor['kind'],Jsonb(anchor)))
             second=uid();page=uid();other=copy.deepcopy(packet);other['sourceKey']='other-view'
             other['targets']=['t2','i2'];other['anchors'][0].update(id='t2',pageId=page)
-            text='Area Coast. '+other['anchors'][0]['text']
+            text='Sector Coast. '+other['anchors'][0]['text']
             if different_parent:text=text.replace('Boulder C','Boulder D')
             sha=blobs.put(text.encode());other['anchors'][0].update(text=text,sourceSha256=sha)
             image=blobs.put(b'second isolated photograph')
@@ -60,7 +60,7 @@ class IdentityComparisonTests(unittest.TestCase):
             if text_definition:other_graph['entities'][1]['definitionEvidence']=['t2']
             other_graph['entities'][0].update(existingKey=None if different_parent else parent,parentId='coast')
             if different_parent:other_graph['entities'][0].update(name='Boulder D',label='D')
-            other_graph['entities'].append({'id':'coast','kind':'area','name':'Coast','label':'','parentId':None,
+            other_graph['entities'].append({'id':'coast','kind':'sector','name':'Coast','label':'','parentId':None,
                 'existingKey':None,'evidence':['t2'],'definitionEvidence':['t2']})
             row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(second,)).fetchone()
             work=engine.work(db,row,'understand',other)

@@ -99,6 +99,7 @@ def independent(db, row, packet, current, keys):
     have supplied the index's current name, parent and locator itself.
     """
     from .interpretation import compact_identity
+    from .current_publications import active_sql
 
     keys=sorted(set(keys)&current.keys())
     if not keys:return current
@@ -109,6 +110,7 @@ def independent(db, row, packet, current, keys):
         JOIN interpretation_units i ON i.id=p.interpretation_id
         WHERE f.version_id=%s AND f.subject_key=ANY(%s) AND i.id<>%s
         AND i.state<>'excluded' AND NOT f.superseded AND NOT f.removed
+        AND '''+active_sql()+'''
         AND p.target LIKE 'entity:%%' AND f.field IN ('name','source_label')
         ORDER BY f.subject_key,i.ordinal,i.id,(f.field='name') DESC,f.created_at DESC,f.id''',
         (row['version_id'],keys,row['id'])).fetchall()
@@ -161,6 +163,7 @@ def independent(db, row, packet, current, keys):
         JOIN interpretation_units i ON i.id=p.interpretation_id
         WHERE f.version_id=%s AND i.id<>%s
         AND i.state<>'excluded' AND f.ready AND NOT f.superseded AND NOT f.removed
+        AND '''+active_sql()+'''
         AND p.target LIKE 'entity:%%' AND (f.field='parent' OR (
             f.field='subject_relation' AND f.value->>'relation'='parent'
             AND EXISTS(SELECT 1 FROM source_entity_bindings b
