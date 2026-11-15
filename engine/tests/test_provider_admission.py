@@ -59,6 +59,18 @@ class AdmissionTests(unittest.TestCase):
         db=stack.enter_context(connect());db.autocommit=True
         return db
 
+    def worker(self, unit, status='PENDING', heartbeat='now()'):
+        from rockingest_engine.db import enqueue
+        key='unit:'+str(unit['id'])+':0'
+        with connect() as db:
+            enqueue(db,'unit',key,[str(unit['id']),0],queue='inference')
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,unit['id']))
+            db.execute('UPDATE dbos.workflow_status SET status=%s WHERE workflow_uuid=%s',(status,key))
+            if status=='PENDING':
+                db.execute('''INSERT INTO execution_spans(id,unit_id,version_id,attempt,stage,heartbeat_at)
+                    VALUES(%s,%s,%s,0,'verification','''+heartbeat+')',
+                    (uid(),unit['id'],unit['version_id']))
+
     def test_learning_budget_is_configured_and_paid_results_survive_budget_changes(self):
         self.settings['interpretation_limits']={'callSeconds':1700,'outputTokens':24000}
         for kind in ('parser_repair','parser_observe','parser_verify_observation'):
@@ -126,6 +138,8 @@ class AdmissionTests(unittest.TestCase):
                 with connect() as db:
                     original=db.execute('SELECT requested_at FROM provider_admissions WHERE work_id=%s',(parser['id'],)).fetchone()['requested_at']
                     db.execute('UPDATE units SET attempt=1 WHERE id=%s',(parser['id'],))
+                self.worker(parser)
+                with connect() as db:db.execute('UPDATE execution_spans SET attempt=1 WHERE unit_id=%s',(parser['id'],))
             finally:running.__exit__(None,None,None)
             with self.assertRaises(admission.Waiting):
                 with admission.reserve(c,'topo_extraction',str(new['id']),0,self.settings):pass
@@ -152,17 +166,48 @@ class AdmissionTests(unittest.TestCase):
             with self.assertRaises(admission.Waiting):
                 with admission.reserve(sessions[2],'topo_extraction',str(units[2]['id']),0,self.settings):pass
 
-    def test_worker_loss_releases_lease_and_preserves_recovered_work_priority(self):
+    def test_worker_loss_releases_lease_and_preserves_the_recovered_request(self):
         old,new=self.unit(),self.unit()
         with connect() as db:
             db.execute("INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,needs_vision,quality_first,route_offset,state,exclusive_key) VALUES(%s,0,0,'topo_extraction',false,false,0,'running',%s)",
                        (old['id'],admission.exclusive_key(self.account)))
         with ExitStack() as stack:
             a,b=self.session(stack),self.session(stack)
-            with self.assertRaises(admission.Waiting):
-                with admission.reserve(b,'topo_extraction',str(new['id']),0,self.settings):pass
+            with admission.reserve(b,'topo_extraction',str(new['id']),0,self.settings):pass
             with admission.reserve(a,'topo_extraction',str(old['id']),0,self.settings):pass
             with admission.reserve(b,'topo_extraction',str(new['id']),0,self.settings):pass
+
+    def waiting_without_worker(self, status=None, heartbeat='now()'):
+        old,selected=self.unit(),self.unit()
+        with credential_lock(self.account['credential_file'],'subscription'):
+            with ExitStack() as stack:
+                db=self.session(stack)
+                with self.assertRaises(admission.Waiting):
+                    with admission.reserve(db,'topo_extraction',str(old['id']),0,self.settings):pass
+        if status:self.worker(old,status,heartbeat)
+        with connect() as db:
+            before=db.execute('SELECT * FROM provider_admissions WHERE work_id=%s',(old['id'],)).fetchone()
+        with ExitStack() as stack:
+            db=self.session(stack)
+            try:
+                with admission.reserve(db,'topo_extraction',str(selected['id']),0,self.settings):pass
+            except admission.Waiting:
+                self.fail('A waiter with no executing worker reserved an idle native slot')
+        with connect() as db:
+            after=db.execute('SELECT * FROM provider_admissions WHERE work_id=%s',(old['id'],)).fetchone()
+            self.assertEqual(after['requested_at'],before['requested_at'])
+            self.assertEqual(after['state'],'waiting')
+            self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts WHERE unit_id=ANY(%s::uuid[])',
+                                       ([old['id'],selected['id']],)).fetchone()['n'],0)
+
+    def test_recently_retried_work_returned_to_scheduler_cannot_reserve_a_slot(self):
+        self.waiting_without_worker()
+
+    def test_enqueued_work_cannot_reserve_a_slot_before_its_worker_starts(self):
+        self.waiting_without_worker('ENQUEUED')
+
+    def test_stale_pending_work_cannot_reserve_a_slot_after_worker_loss(self):
+        self.waiting_without_worker('PENDING',"now()-interval '30 seconds'")
 
     def test_paid_response_replay_does_not_wait_for_busy_account(self):
         unit=self.unit()
