@@ -190,6 +190,13 @@ groups. The last admitted climb retains this preference across restarts; it
 does not reserve capacity. More efficient shared work or a shorter ready path
 to another climb can take precedence. Queue hints never change guidebook
 boundaries or establish a location that the source has not supplied.
+Original guide-map inventories run while climb interpretation is still in
+progress, including before the first branch settles. They must not wait for
+the entire guide to finish. A current source map marker can nominate an
+original for inspection without a coordinate calibration; nomination does not
+establish map content, ownership or geographic position. The existing bounded
+native inspection, configured provider scope, pause controls and independent
+climb delivery checks still apply.
 
 An approval is an immutable historical decision, not a permanent instruction
 to project that reading into every later climb. Rockingest retains a separate
