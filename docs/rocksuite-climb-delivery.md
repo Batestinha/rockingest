@@ -349,7 +349,12 @@ including white endpoint centres, numbers and grade labels. Localization cannot
 accept a photo. It first identifies bounding rectangles as work locations, then
 traces actual ink in small crops of those regions. Rectangles never authorize
 pixel removal. Every crop needs a completed native response; their bound union
-retains the existing per-polygon and total-mask limits. The full repaired photo
+retains the existing per-polygon and total-mask limits. If overlapping work
+rectangles alone exceed the crop-count bound, Rockingest partitions their exact
+pixel union into disjoint work rectangles under the unchanged count and area
+limits. This drops neither source coverage nor holes between marks, changes no
+native answer, and grants no mask or acceptance authority. Successful existing
+partitions retain their original boundaries. The full repaired photo
 still needs an independent verdict. Failed monolithic localization retains its
 paid partial reply and moves once to these smaller tasks. A completed legacy
 localization whose mask was rejected also moves once to region localization,

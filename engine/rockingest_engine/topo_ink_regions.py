@@ -95,6 +95,18 @@ def recover(db, unit):
 
 def parts(regions, width, height):
     """Subdivide work areas, not masks; no pixel is removed by a box."""
+    try:
+        return split_parts(regions, width, height)
+    except ValueError as error:
+        if str(error) != 'topo_ink_work_bound':
+            raise
+    # Retain successful legacy partitions; recover excessive duplicated work
+    # with its exact union. The same part count and area limits still apply.
+    from .topo_work_union import disjoint
+    return split_parts(disjoint(regions, width, height), width, height)
+
+
+def split_parts(regions, width, height):
     result = []
     for region in regions:
         left, top, right, bottom = [region[name] for name in ('left', 'top', 'right', 'bottom')]
@@ -217,7 +229,9 @@ def commit(db, unit, result):
                     **data, 'region': region, 'regionImages': images,
                     KEY: {**step, 'stage': 'ink_region', 'planId': str(unit['id']), 'part': number}})
             identifiers.append(str(identifier))
-        receipt = {**result, 'parts': identifiers, 'acceptedCoverage': False, 'policy': POLICY}
+        from .topo_work_union import POLICY as WORK_PARTITION_POLICY
+        receipt = {**result, 'parts': identifiers, 'acceptedCoverage': False, 'policy': POLICY,
+                   'workPartitionPolicy': WORK_PARTITION_POLICY}
     elif step['stage'] == 'ink_region':
         jsonschema.validate({k: v for k, v in result.items() if k != 'provider'}, INK_SCHEMA)
         # Serialize siblings' final commits so the last completed part always
