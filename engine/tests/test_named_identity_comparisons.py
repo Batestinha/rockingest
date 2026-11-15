@@ -63,11 +63,16 @@ class NamedPlaceComparisonTests(unittest.TestCase):
     def pair(self):
         first,unused,packet,graph=self.fixture(with_topo=True,definition_policy=True)
         # Complete the synthetic capture setup before any provider attempt.
-        text=packet['anchors'][0]['text'].replace('Boulder C.','Area Cabo da Roca. Sector Praia da Aroeira.')
+        text=packet['anchors'][0]['text'].replace('Boulder C.','Area Cabo da Roca. Sector Praia da Aroeira. Boulder R.')
         sha=blobs.put(text.encode());packet['anchors'][0].update(text=text,sourceSha256=sha)
         graph['entities'][0].update(kind='sector',name='Praia da Aroeira',label='',parentId='cabo',
             evidence=['i1','t1'],definitionEvidence=['i1','t1'])
         graph['entities'].append(dict(id='cabo',kind='area',name='Cabo da Roca',label='',parentId=None,
+            existingKey=None,evidence=['t1'],definitionEvidence=['t1']))
+        # Named-place identity tests still need the current physical ownership
+        # contract: a problem belongs to a boulder, below the compared sector.
+        graph['entities'][1]['parentId']='rock'
+        graph['entities'].append(dict(id='rock',kind='boulder',name='Boulder R',label='R',parentId='c',
             existingKey=None,evidence=['t1'],definitionEvidence=['t1']))
         with connect() as db:
             row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(first,)).fetchone()

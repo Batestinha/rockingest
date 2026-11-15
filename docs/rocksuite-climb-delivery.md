@@ -425,6 +425,12 @@ Read-only context references in another climb's reading do not reopen an already
 verified parent. That reading's own climb still requires its complete verified
 parent and feature dependencies. New definitions, required observations or media
 about the parent remain real work for that parent.
+Identity suggestions must retain their external source reading. A foreign topo
+reference to a key does not make the consumer's own published name, kind or
+parent independent evidence. If no external reading is retained, retrieve the
+current foreign definition and originals as unverified context; never fall back
+to the consumer's mutable display index. Actual changed foreign definitions
+still require review, and no lookup may author an accepted check.
 
 Missing ancestry or a precise/estimated position must remain explicitly unknown
 when genuinely unavailable. Completely unknown whereabouts prevents import;
