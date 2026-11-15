@@ -134,11 +134,16 @@ def assessment_ids(records):
     return sorted(result)
 
 
-def schema(evidence, unassessed_continuation=False):
+def schema(evidence, unassessed_continuation=False, *, local=False):
+    """The provider output schema, or with local=True the full local check.
+
+    The official subscription client's strict output schema rejects uniqueItems
+    and duplicate enum values; uniqueness is kept at the local boundaries."""
+    evidence = list(dict.fromkeys(evidence))
     def rating(values):
         return {'type': 'object', 'properties': {'rating': {'enum': ['UNKNOWN'] if unassessed_continuation else values},
             'reason': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
-            'evidenceIds': {'type': 'array', 'items': {'enum': evidence}, 'minItems': 1, 'uniqueItems': True}},
+            'evidenceIds': {'type': 'array', 'items': {'enum': evidence}, 'minItems': 1, **({'uniqueItems': True} if local else {})}},
             'required': ['rating', 'reason', 'evidenceIds'], 'additionalProperties': False}
     return {'type': 'object', 'properties': {'verified': {'type': 'boolean'},
         'steepness': rating(['GENTLE', 'MODERATE', 'STEEP', 'UNKNOWN']),
@@ -168,7 +173,12 @@ source section in the reasons; do not imply the continuation is safe or surveyed
     expected = schema(data['evidenceIds'], extended)
     response = invoke('topo_verification', instructions+'\n'+json.dumps(data, ensure_ascii=False),
                       expected, str(unit['id']), unit['attempt'], settings)
-    jsonschema.validate(response['output'], expected)
+    for key in ('steepness', 'exposure'):
+        rating = response['output'].get(key)
+        # Evidence cited twice is one citation.
+        if isinstance(rating, dict) and isinstance(rating.get('evidenceIds'), list):
+            rating['evidenceIds'] = list(dict.fromkeys(rating['evidenceIds']))
+    jsonschema.validate(response['output'], schema(data['evidenceIds'], extended, local=True))
     return {**response['output'], 'provider': response['provider']}
 
 
@@ -176,7 +186,7 @@ def commit(db, unit, result):
     from .climb_assembly import request
     data = unit['input']
     jsonschema.validate({k: result[k] for k in ('verified', 'steepness', 'exposure')},
-                        schema(data['evidenceIds'], bool((data.get('routing') or {}).get('unassessedContinuation'))))
+                        schema(data['evidenceIds'], bool((data.get('routing') or {}).get('unassessedContinuation')), local=True))
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s', (Jsonb(result), unit['id']))
     if unit['kind'] == 'climb_access_assess':
         add_unit(db, unit['version_id'], 'climb_access_verify', unit['input_key'], {**data, 'proposal': result})
