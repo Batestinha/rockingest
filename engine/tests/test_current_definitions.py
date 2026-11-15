@@ -9,6 +9,28 @@ from test_interpretation_v2 import sample
 
 
 class CurrentDefinitionTests(unittest.TestCase):
+    def test_current_fingerprints_match_retained_protocol_without_hashing_discarded_legacy_closures(self):
+        # Recorded with the pre-optimization code at 1526377360. Both supported
+        # packet policies and an unaccounted original retain their exact hashes.
+        packet,graph=sample();packet['anchors'][0]['pageId']='00000000-0000-4000-8000-000000000001'
+        packet['targets'].append('t2');packet['anchors'].append({**packet['anchors'][0],'id':'t2','text':'Synthetic unaccounted original'})
+        golden={
+            'direct-feature-support-v1':[
+                '6d10cde2bb37fdc9d391a353be86e8597b39de0a5df1deeb8403ee5731a538d4',
+                'e02774938c0570e2f9793621c7661df58a1485e3473745dc81dfc4e9d6b6d918',
+                'b92de953293ebc0044a9e20ada6d014ad84c52940654a3c94d69ee460665e7f5'],
+            'direct-feature-support-v2':[
+                '010abc837560101d0e889c643d9c87aea9c23d36b3185c1a363009b7eee2cfe9',
+                '8120e4f2047bb5d2c652c8dbeb9b69b76b8c36d82080ff527bffe26eda1255a7',
+                '50745815b8dd4723b0bd0df92c688833d60887ca0bcc27718010c03e74b56561']}
+        for policy,values in golden.items():
+            expected=dict(zip(['entity:c','entity:3','claim:grade3'],values))
+            expected.update({'coverage:t1':'e2eb1d21b74b2599be9533d1cca2d391e57958eb5c5d0693c674733e66e35be5',
+                'coverage:t2':'54377fe1d89a7cda739127fa60c1800e9b6f757ffc4a57b7977a2d882c6532a5'})
+            with self.subTest(policy=policy),patch.object(k,'source_dependencies',wraps=k.source_dependencies) as traversals:
+                self.assertEqual(k.dependencies(graph,{**packet,'dependencyPolicy':policy}),expected)
+                self.assertEqual(traversals.call_count,1)
+
     def setUp(self):
         definitions._targets.cache_clear()
         self.addCleanup(definitions._targets.cache_clear)

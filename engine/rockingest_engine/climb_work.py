@@ -349,6 +349,10 @@ def complete(work_id, generation):
         db.commit()
         job = {**job,'generation':generation}
         subjects, rows = context(db, version['id'], job['subject_id'])
+        from .auto_publish import review_context
+        if review_context(db,version,subjects):
+            db.commit()
+            subjects,rows=context(db,version['id'],job['subject_id'])
         pending = {}; obligations = {}
         settled = sorted(settled_subjects(db, version['id'], subjects, pending_work=pending,obligations=obligations))
         from .climb_discovery import obligations as original_obligations

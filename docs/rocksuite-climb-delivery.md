@@ -115,6 +115,10 @@ use the climb queue. Media staging has its own bounded queue, so an upload canno
 hold completion. None waits behind retained source-wide assembly jobs. Prepared
 work keeps the existing provider admission limits,
 source ordering, pause controls and paid-call fences.
+For sources authorizing automatic publication, completion applies the existing
+independent-check and review rules to the climb and its asserted ancestors.
+Those verified facts do not wait for a source-wide catalogue pass. Active human
+reviews, administrative pauses and source rebuild holds still take precedence.
 
 A photograph's quality proof does not depend on every climb shown in it. A
 checked subset of line associations can reuse that photograph's existing proof.

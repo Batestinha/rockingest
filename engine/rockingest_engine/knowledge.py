@@ -771,9 +771,14 @@ def support_dependencies(graph,bundle):
     from .image_variants import semantic_anchor
     index=index_graph(graph);anchors={a['id']:semantic_anchor(a) for a in bundle['anchors']}
     identities={e['key']:identity_support(e) for e in bundle.get('identities',[])}
-    legacy={**bundle};legacy.pop('dependencyPolicy',None)
-    legacy.pop('identityContextPolicy',None);legacy.pop('identityContextSha256',None)
-    complete_dependencies=dependencies(graph,legacy)
+    # Only the target keys were used from the legacy dependency traversal.
+    # Hashing every legacy transitive closure first (then discarding every
+    # value) stalls large guidebook readings under their source lock. Enumerate
+    # the identical keys directly; every current fingerprint below is unchanged.
+    complete_dependencies=dict.fromkeys(prefix+':'+key for prefix,collection in
+        (('entity','entities'),('claim','claims'),('feature','features'),('coverage','coverage'))
+        for key in index[collection])
+    for anchor in bundle['targets']:complete_dependencies.setdefault('coverage:'+anchor,None)
     result={}
     for target in complete_dependencies:
         kind,_,ref=target.partition(':')

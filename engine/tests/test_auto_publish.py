@@ -32,6 +32,42 @@ class WhatReachesTheCatalogue(unittest.TestCase):
     source = fixtures.PersistenceTests.source
     ready_fact = fixtures.PersistenceTests.ready_fact
 
+    def test_climb_context_automatic_review_is_scoped_and_keeps_source_and_pause_authority(self):
+        source,base=self.ready_fact()
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(base['version_id'],)).fetchone()
+            subject=fact_revisions.bind_subject(db,source['id'],{'key':base['subject_key']})
+            fact_revisions.materialize(db,base,subject_id=subject,
+                observation=fact_revisions.observation_id(db,source['id'],subject,base['field']))
+            other=uid();other_fact=uid()
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)',(other,source['id']))
+            db.execute('''INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation)
+                VALUES(%s,%s,'boulder','Other synthetic rock','Synthetic source','["Other synthetic rock"]',%s)''',
+                (other,version['id'],Jsonb(base['citation'])))
+            db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(other,other))
+            db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,
+                citation,fact_sha256,evidence_sha256,ready,recipe)
+                VALUES(%s,%s,%s,%s,%s,'boulder','Other synthetic rock','name','"Other synthetic rock"',%s,%s,%s,true,%s)''',
+                (other_fact,version['id'],base['page_id'],base['unit_id'],other,Jsonb(base['citation']),
+                 'a'*64,base['evidence_sha256'],base['recipe']))
+            fact_revisions.materialize(db,db.execute('SELECT * FROM facts WHERE id=%s',(other_fact,)).fetchone(),
+                subject_id=other,observation=fact_revisions.observation_id(db,source['id'],other,'name'))
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1',auto_publish=false WHERE id=%s",(source['id'],))
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            self.assertFalse(auto_publish.review_context(db,version,[subject]))
+            db.execute('UPDATE sources SET auto_publish=true WHERE id=%s',(source['id'],))
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            self.assertFalse(auto_publish.review_context(db,version,[subject]))
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            self.assertTrue(auto_publish.review_context(db,version,[subject]))
+            self.assertFalse(auto_publish.review_context(db,version,[subject]))
+            self.assertFalse(db.execute('SELECT 1 FROM decisions WHERE fact_id=%s',(other_fact,)).fetchone())
+            decisions=db.execute('''SELECT d.note,q.input FROM decisions d JOIN decision_requests q ON q.id=d.request_id
+                WHERE d.fact_id=%s''',(base['id'],)).fetchall()
+            self.assertTrue(decisions)
+            self.assertTrue(all(d['note'].startswith('Automatic:') and d['input'].get('system') for d in decisions))
+            db.rollback()
+
     def released(self, *facts, native=False, fresh=True, accepted=True, retired=False):
         """Fields released for each (subject, kind, field, value, uncertain) of an invented place."""
         source, base = self.ready_fact()
