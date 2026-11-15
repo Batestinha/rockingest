@@ -164,7 +164,8 @@ def resolve(db, unit, result):
 def localize(db, unit, result):
     data = unit['input']
     if (data[KEY]['stage'] != 'review' or result['outcome'] != 'UNRESOLVED'
-            or not result['linesRegistered'] or not result['rockPhotograph']):
+            or not result['linesRegistered'] or not result['rockPhotograph']
+            or data.get('repairRound', 0) >= recovery.MAX_ROUNDS):
         return None
     from .topo_ink_regions import data_for, keys as region_keys
     identifier = add_unit(db, unit['version_id'], 'climb_topo_verify',

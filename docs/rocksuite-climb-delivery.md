@@ -320,6 +320,15 @@ failure within the same corrective-pass budget, preserving the source lines
 and requiring a new independent check. A failure with the current tracer, or
 a wrong source crop, returns to source interpretation. The search radius for
 finding ink must not loosen the fidelity of the resulting editable line.
+Native ink masks include a bounded four-to-eight-pixel source-image margin for
+antialiased label edges; the existing per-polygon and total-mask limits remain.
+A photo rejected after the old narrow-margin renderer may have its exact retained
+native mask recomputed once per corrective round with the versioned fixed
+renderer. This creates a new output and independent full-photo verification;
+the original, previous output, native polygons and verdict remain immutable.
+It neither adds polygons nor resets the two-pass corrective budget. Current
+renderer failures remain unresolved, and a spent corrective budget must not
+queue further localization that cannot be used.
 An assembly request delayed in the queue consumes the current source progress
 when it starts. New work arriving during that pass remains a subsequent request;
 it must not require the whole guidebook to become quiet before any climb can

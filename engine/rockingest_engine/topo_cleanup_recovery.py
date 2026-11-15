@@ -12,6 +12,7 @@ from .db import add_unit
 from .fact_revisions import wire_digest
 
 RECIPE = 'topo-cleanup-recovery-v1'
+MASK_RECIPE = 'topo-native-ink-margin-v1'
 MAX_ROUNDS = 2
 MAX_REGION_SHARE = .02
 MAX_MASK_SHARE = .12
@@ -31,7 +32,12 @@ def repair_key(root, number):
 
 
 def verification_keys(root):
-    return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + 1)]]
+    return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + 1)],
+            *[mask_key(root, n) for n in range(1, MAX_ROUNDS + 1)]]
+
+
+def mask_key(root, number):
+    return wire_digest([root, MASK_RECIPE, number])
 
 
 def mask(shape, regions):
@@ -48,10 +54,56 @@ def mask(shape, regions):
         if area < 1 or area / (h * w) > MAX_REGION_SHARE:
             raise ValueError('topo_repair_region_bound')
         cv2.fillPoly(output, [points], 1)
-    output = cv2.dilate(output, np.ones((3, 3), 'uint8'))
+    # A traced glyph still has a faint antialiased fringe. Leaving that fringe
+    # visible makes inpainting reconstruct the label inside its native mask.
+    # Cover four to eight source pixels on each side, never a whole corridor.
+    edge = max(9, min(17, round(max(h, w) * .008) | 1))
+    output = cv2.dilate(output, np.ones((edge, edge), 'uint8'))
     if output.mean() > MAX_MASK_SHARE:
         raise ValueError('topo_repair_mask_bound')
     return output
+
+
+def recover_mask(db, version_id, root):
+    """Recompute an old renderer's exact native mask once, keeping its round.
+
+    This supplies no new polygons and spends no additional corrective pass.
+    The original, failed output and paid verdict stay immutable; the corrected
+    renderer creates a new output needing another independent full-photo check.
+    """
+    from .climb_topo_review import keys
+    row = db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_verify'
+        AND input_key=ANY(%s) AND receipt IS NOT NULL
+        AND (input#>>'{topoVerification,stage}'='review' OR NOT input ? 'topoVerification')
+        ORDER BY ordinal DESC LIMIT 1""", (version_id, keys(root))).fetchone()
+    if not row:
+        return
+    data = row['input']; verdict = row['receipt']; number = data.get('repairRound', 0)
+    if (verdict.get('outcome') != 'UNRESOLVED' or not verdict.get('linesRegistered')
+            or not verdict.get('rockPhotograph') or not data.get('repairRegions')
+            or not 1 <= number <= MAX_ROUNDS
+            or data['result'].get('repairMaskRecipe') == MASK_RECIPE
+            or data.get('repairMaskRecipe') == MASK_RECIPE):
+        return
+    key = mask_key(root, number)
+    if db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",
+                  (version_id, key)).fetchone():
+        return
+    cleaned = db.execute("SELECT receipt FROM units WHERE id=%s AND version_id=%s AND kind='climb_topo_cleanup'",
+                         (data['cleanupId'], version_id)).fetchone()
+    if not cleaned or cleaned['receipt'] != data['result']:
+        raise ValueError('topo_cleanup_receipt_binding')
+    # Bounds still apply with the corrected margin. Never turn a rejected
+    # native mask into permission to paint a larger part of the photograph.
+    try:
+        mask((data['result']['height'], data['result']['width']), data['repairRegions'])
+    except (ValueError, jsonschema.ValidationError):
+        return
+    next_data = {k: copy.deepcopy(v) for k, v in data.items()
+                 if k not in ('result', 'cleanupId', 'images', 'topoVerification')}
+    next_data.update(cleanupRootKey=root, repairMaskRecipe=MASK_RECIPE,
+                     repairReason='mask_margin_recipe_changed', previousVerificationId=str(row['id']))
+    add_unit(db, version_id, 'climb_topo_cleanup', key, next_data)
 
 
 def queue(db, unit, result):

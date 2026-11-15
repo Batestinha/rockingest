@@ -58,6 +58,61 @@ class TopoReviewStepsTests(unittest.TestCase):
         return {'outcome': outcome, 'reason': 'Synthetic visible white label remains' if outcome == 'UNRESOLVED' else 'Synthetic clean result',
                 'linesRegistered': True, 'rockPhotograph': True, 'provider': {'attemptId': uid()}}
 
+    def test_exhausted_corrective_passes_do_not_buy_another_unused_localization(self):
+        _, unit, _ = self.fixture(staged=True)
+        unit['input']['repairRound'] = recovery.MAX_ROUNDS
+        with patch.object(steps, 'add_unit') as add:
+            self.assertIsNone(steps.localize(None, unit, self.verdict()))
+            add.assert_not_called()
+
+    def test_old_margin_is_recomputed_once_without_resetting_repairs_or_accepting_it(self):
+        self.assertTrue(callable(getattr(recovery, 'recover_mask', None)),
+                        'An old technical renderer failure needs bounded recipe recovery')
+        f, original, values = self.fixture(staged=True)
+        from test_topo_cleanup_recovery import region
+        with connect() as db:
+            root = original['input_key']; base = recovery.repair_key(root, recovery.MAX_ROUNDS)
+            data = {k: copy.deepcopy(v) for k, v in original['input'].items()
+                    if k not in ('result', 'cleanupId', 'images', 'topoVerification')}
+            data.update(cleanupRootKey=root, repairRound=recovery.MAX_ROUNDS,
+                        repairRecipe=recovery.RECIPE, repairRegions=[region()])
+            cleanup = add_unit(db, f['version'], 'climb_topo_cleanup', base, data)
+            result = original['input']['result']
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(result), cleanup))
+            data = steps.input_for({**data, 'cleanupId': str(cleanup), 'result': result,
+                                    'images': original['input']['images']}, root, base)
+            old_id = add_unit(db, f['version'], 'climb_topo_verify', steps.step_key(base, 'review'), data)
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(self.verdict()), old_id))
+            old = db.execute('SELECT * FROM units WHERE id=%s', (old_id,)).fetchone()
+            recovery.recover_mask(db, f['version'], root)
+            recovery.recover_mask(db, f['version'], root)
+            fresh = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",
+                               (f['version'], recovery.mask_key(root, recovery.MAX_ROUNDS))).fetchone()
+            self.assertIsNotNone(fresh)
+            self.assertIsNone(fresh['receipt'])
+            for key in ('repairRound', 'repairRegions', 'imageBlob', 'originalSha256', 'assetId', 'lines'):
+                self.assertEqual(fresh['input'][key], data[key])
+            self.assertEqual(fresh['input']['previousVerificationId'], str(old_id))
+            self.assertEqual(fresh['input']['repairMaskRecipe'], recovery.MASK_RECIPE)
+            self.assertNotIn('result', fresh['input']); self.assertNotIn('topoVerification', fresh['input'])
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s', (old_id,)).fetchone(), old)
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+            self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'", (f['version'],)).fetchone()['n'], 3)
+            # No third corrective pass and no replay of the new renderer.
+            current = steps.input_for({**fresh['input'], 'cleanupId': str(fresh['id']),
+                'result': {**result, 'repairMaskRecipe': recovery.MASK_RECIPE},
+                'images': data['images']}, root, fresh['input_key'])
+            identifier = add_unit(db, f['version'], 'climb_topo_verify',
+                                  steps.step_key(fresh['input_key'], 'review'), current)
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(self.verdict()), identifier))
+            with patch.object(recovery, 'add_unit') as add:
+                recovery.recover_mask(db, f['version'], root)
+                add.assert_not_called()
+                row = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+                self.assertEqual(recovery.queue(db, row, {**self.verdict(), 'remainingInk': [region()]}), 'budget_exhausted')
+                add.assert_not_called()
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+
     def legacy_localization(self, db, unit):
         """Retain the deployed v1 ink shape while new work uses small regions."""
         data=unit['input'];result=self.verdict()
