@@ -54,6 +54,7 @@ def plan(db, version_id, values):
             **({'pdfOriginal': {'blob': version['original_blob'], **group['originalPage']}}
                if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
         recovery.recover_legacy(db, version_id, key(asset_id, group['lines']))
+        recovery.recover_mask(db, version_id, key(asset_id, group['lines']))
         recovery.recover_tracing(db, version_id, key(asset_id, group['lines']))
         from .climb_topo_review import recover
         recover(db, version_id, key(asset_id, group['lines']))
@@ -105,6 +106,7 @@ def clean(data, model, checkpoint):
     return {'imageBlob': blobs.put(rendered), 'imageSha256': hashlib.sha256(rendered).hexdigest(),
             'width': width, 'height': height, 'lines': lines, 'attempted': attempted,
             'lineTracingRecipe': repair.LINE_TRACING_RECIPE,
+            **({'repairMaskRecipe': recovery.MASK_RECIPE} if data.get('repairRegions') else {}),
             'maskOutcome': 'PDF_ORIGINAL_EXTRACTED' if embedded is not None else 'INK_REMOVED' if attempted else 'NO_SEPARABLE_INK' if lines else 'NO_DRAWN_LINES'}
 
 

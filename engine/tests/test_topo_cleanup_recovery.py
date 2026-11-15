@@ -13,6 +13,13 @@ def region(x=.48, y=.7, w=.02, h=.02):
 
 
 class CleanupRecoveryTests(unittest.TestCase):
+    def test_native_mask_includes_the_bounded_antialiased_label_edge(self):
+        # Native polygons trace the visible glyph. Leaving its faint outside
+        # edge makes LaMa reconstruct the same printed label inside the hole.
+        small = recovery.mask((1497, 993), [region(.5, .2, .02, .02)])
+        self.assertTrue(small[310, 492], 'Include the label edge five pixels outside its traced glyph')
+        self.assertFalse(small[310, 480], 'The margin must not become a whole rock corridor')
+
     def test_mask_is_small_and_bound_to_normalized_image_coordinates(self):
         small = recovery.mask((400, 600), [region()])
         large = recovery.mask((800, 1200), [region()])
