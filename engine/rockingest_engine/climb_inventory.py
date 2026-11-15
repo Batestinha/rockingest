@@ -436,7 +436,6 @@ def ensure(db, version, structure, sector, candidate=None):
 
 def commit(db, unit, result):
     from . import climb_requirements as requirements
-    from .climb_assembly import request
     data = unit['input']
     sector = data['sectorSubjectId']
     version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
@@ -482,8 +481,11 @@ def commit(db, unit, result):
                   review={'advisory': advisory[:200], 'appliedUnresolved': findings if applied else []})
         else:
             next_round(data['proposal'], findings)
+    # Register the next round with the shared requirement. Its waiting climbs keep
+    # their current dependency, so that round is dispatchable at once; adoption or
+    # a block finishes the requirement, which wakes them (Cabo, 2026-11-15: waking
+    # them after a reading left its check undispatchable until one re-completed).
     requirement(db, version, sector)
-    request(db, unit['version_id'], unit_id=unit['id'])
 
 
 def adopt(db, version, sector, read_unit_id, verify_unit_id, proposal, input_sha, review=None):

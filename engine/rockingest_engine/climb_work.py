@@ -375,6 +375,7 @@ def ensure_native(db, version_id, candidate):
     if candidate.get('requiredWork'):
         # Native interpretation consistently takes version then root. Do not
         # hold a climb row lock while joining that short planning transaction.
+        db.execute("SET LOCAL statement_timeout='150s'")
         db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
     for root, pending in candidate.get('requiredWork',{}).items():
         # Existing work keeps its paid request and budget. Queue arbitration
@@ -582,6 +583,9 @@ def complete(work_id, generation):
         # recovery below take the native version lock before any requirement
         # completion can wake and lock another climb. This transaction only
         # prepares one climb; the owner HTTP request already finished above.
+        # A source preparation pass holds this lock for its whole pass; waiting for
+        # it is ordinary, and failing after 30 s only retried the climb later.
+        db.execute("SET LOCAL statement_timeout='150s'")
         db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version['id'],))
         fresh_rows=[*assembly.approved_rows(db,version['id'],subjects),
                     *outline_evidence(db,version['id'],structure,subjects)[0]]
