@@ -482,15 +482,21 @@ async def approval_seal(request: Request):
         return review.proof(db, body)
 
 
-@app.post('/climb-seal')
-async def climb_seal(request: Request):
+def _climb_seal(body):
     from .climb_assembly import proof
-    body = await request.json()
     with connect() as db:
         try:
             return proof(db, body)
         except ValueError as error:
             raise HTTPException(409, {'error': str(error)}) from error
+
+
+@app.post('/climb-seal')
+async def climb_seal(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    body = await request.json()
+    # The proof reads the database and the owner snapshot; never on the event loop.
+    return await run_in_threadpool(_climb_seal, body)
 
 
 @app.get('/automation-control')
