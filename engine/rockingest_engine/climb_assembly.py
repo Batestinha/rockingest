@@ -281,7 +281,8 @@ def queue(db, version, payload, owner=None):
     db.execute('''INSERT INTO climb_outbox(id,assembly_id,source_id,version_id,climb_id,revision,payload,payload_sha256)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s)''', (payload['idempotencyKey'], payload['assembly']['id'], version['source_id'], version['id'],
         payload['climbId'], payload['revision'], Jsonb(payload), wire_digest(payload)))
-    enqueue(db, 'deliver_climb', f"deliver-climb:{payload['idempotencyKey']}:0", [payload['idempotencyKey'], 0], queue='climbs')
+    from .climb_execution import DELIVERY
+    enqueue(db, 'deliver_climb', f"deliver-climb:{payload['idempotencyKey']}:0", [payload['idempotencyKey'], 0], queue=DELIVERY)
 
 
 def withdraw_climb(db,version,owner,head,authorization,review=None):
@@ -557,7 +558,7 @@ def deliver_once(delivery_id, attempt):
         if not row or row['state'] in ('delivered', 'superseded'):
             return
         if owner_deliveries_paused(db):
-            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:held:{int(time.time())//300}', [delivery_id, attempt], queue='climbs', delay=300)
+            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:held:{int(time.time())//300}', [delivery_id, attempt], queue='climb-delivery', delay=300)
             return
     try:
         # An acknowledgement lost after acceptance is reconciled before source
@@ -597,7 +598,7 @@ def deliver_once(delivery_id, attempt):
                 request(db, row['version_id'],climb_id=row['climb_id'])
                 return
             db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s", (attempt+1, code[:200], delivery_id))
-            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='climbs', delay=retry_delay(code, attempt))
+            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='climb-delivery', delay=retry_delay(code, attempt))
 
 
 @DBOS.workflow(name='deliver_climb', max_recovery_attempts=None)
