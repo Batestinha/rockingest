@@ -5,7 +5,7 @@ import re
 from . import blobs
 
 
-def pending_definitions(db,row,packet,current,graph,active,*,maximum=8192):
+def pending_definitions(db,row,packet,current,graph,active,*,maximum=8192,targets=None):
     """Supply current source-defined comparison candidates during peer repair.
 
     Publication readiness is not a technical ID registry. A withheld catalogue
@@ -21,11 +21,23 @@ def pending_definitions(db,row,packet,current,graph,active,*,maximum=8192):
     from .interpretation_publish import projected_identities
     from .semantics import normalize
 
-    wanted={e['existingKey'] for e in graph['entities'] if e.get('existingKey')}
-    wanted.update(c['key'] for q in packet.get('identityComparisons',{}).get('questions',[]) for c in q['candidates'])
+    from .climb_context_work import targets as dependency_targets
+    selected=None if targets is None else dependency_targets(graph,packet,{'targets':targets})
+    entities=[e for e in graph['entities'] if selected is None or 'entity:'+e['id'] in selected]
+    wanted={e['existingKey'] for e in entities if e.get('existingKey')}
+    wanted.update(c['key'] for q in packet.get('identityComparisons',{}).get('questions',[])
+                  if selected is None or q['target'] in selected for c in q['candidates'])
+    # A newly referenced parent may not know the defining reading's key yet.
+    # Shared defining originals can retrieve that reading as a candidate; a
+    # name match alone cannot. Native comparison still decides identity.
+    context_refs={}
+    for entity in entities:
+        definitions=set(k.definition_evidence(entity,packet))&set(entity['evidence'])
+        if definitions and not definitions&set(packet['targets']):
+            context_refs.setdefault(entity['kind'],set()).update(definitions)
     names={};preferred={};subjects={e['id']:e for e in graph['entities']}
     for finding in active:
-        if finding.get('code')!='identity':continue
+        if finding.get('code')!='identity' or selected is not None and finding.get('target') not in selected:continue
         mentioned={value.lower() for value in re.findall(
             r'\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b',
             finding.get('reason','')+' '+finding.get('resolution',''))}
@@ -35,36 +47,42 @@ def pending_definitions(db,row,packet,current,graph,active,*,maximum=8192):
             if subject and subject['name']:names.setdefault(key,set()).add(normalize(subject['name']).casefold())
             preferred.setdefault(key,set()).update(finding.get('evidence',[]))
     wanted=sorted(wanted-current.keys())[:64]
-    if not wanted:return current,{}
+    if not wanted and not context_refs:return current,{}
     records=db.execute('SELECT key,citation FROM entities WHERE version_id=%s AND key=ANY(%s)',
                        (row['version_id'],wanted)).fetchall()
     registered={r['key'] for r in records}
-    if not registered:return current,{}
+    if not registered and not context_refs:return current,{}
     # A checked entity can be indexed before its image coverage allows any
     # fact publication. Its original anchor (and native finding evidence)
     # locates the defining unit in that case. These are lookup hints only;
     # the current foreign graph must still project the exact requested key.
     refs={r['citation'].get('locator',{}).get('anchorId',r['citation'].get('anchorId')) for r in records}
     refs.update(ref for f in active if f.get('code')=='identity' for ref in f.get('evidence',[]))
-    refs=sorted(refs-{None})[:64]
+    context_anchors={ref for values in context_refs.values() for ref in values}
+    refs=(sorted(context_anchors)+sorted(refs-context_anchors-{None}))[:64]
     owners=db.execute('''WITH owners AS MATERIALIZED (
-        SELECT p.interpretation_id FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+        SELECT p.interpretation_id,0 priority FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
             WHERE f.version_id=%s AND f.subject_key=ANY(%s) AND NOT f.removed AND p.target LIKE 'entity:%%'
-        UNION SELECT a.interpretation_id FROM evidence_anchors a WHERE a.id=ANY(%s))
-        SELECT i.* FROM owners o JOIN interpretation_units i ON i.id=o.interpretation_id
+        UNION ALL SELECT a.interpretation_id,CASE WHEN a.id=ANY(%s) THEN 2 ELSE 1 END
+            + CASE WHEN i.page_ids ? a.page_id::text THEN 1 ELSE 0 END
+            FROM evidence_anchors a JOIN interpretation_units i ON i.id=a.interpretation_id WHERE a.id=ANY(%s)),
+        ranked AS (SELECT interpretation_id,max(priority) priority FROM owners GROUP BY interpretation_id)
+        SELECT i.* FROM ranked o JOIN interpretation_units i ON i.id=o.interpretation_id
         JOIN versions v ON v.id=i.version_id
         WHERE i.version_id=%s AND v.current AND i.id<>%s AND i.state<>'excluded'
-        AND i.revision_id IS NOT NULL ORDER BY i.ordinal,i.id LIMIT 32''',
-        (row['version_id'],sorted(registered),refs,row['version_id'],row['id'])).fetchall()
+        AND i.revision_id IS NOT NULL ORDER BY o.priority DESC,i.ordinal,i.id LIMIT 32''',
+        (row['version_id'],sorted(registered),sorted(context_anchors),refs,row['version_id'],row['id'])).fetchall()
     result=dict(current);origins={};cost=0;numbers={};candidates={}
     for owner in owners:
         source=json.loads(blobs.read(owner['evidence_blob']));draft=graph_for(db,owner)
         projections=projected_identities(owner,draft,source);anchors={a['id']:a for a in source['anchors']}
         for entity in draft['entities']:
             projection=projections.get(entity['id'])
-            if not projection or projection['key'] not in registered-result.keys():continue
+            if not projection or projection['key'] in result:continue
             local=[ref for ref in k.definition_evidence(entity,source) if ref in source['targets'] and ref in anchors]
             if not local:continue
+            if (projection['key'] not in registered
+                    and not set(local)&context_refs.get(entity['kind'],set())):continue
             anchor=anchors[local[0]];page=anchor['pageId']
             if page not in numbers:
                 original=db.execute('SELECT number FROM pages WHERE id=%s AND version_id=%s',

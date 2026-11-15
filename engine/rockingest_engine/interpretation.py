@@ -691,7 +691,7 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
         retained=resolve_existing_references(db,row['version_id'],{**packet,'identities':list(current.values())},graph,extra_keys=needed)
         current=independent_views(db,row,packet,{i['key']:i for i in retained['identities']},projected&independent)
     from .identity_views import pending_definitions
-    current,pending_origins=pending_definitions(db,row,packet,current,graph,findings(db,row['id']))
+    current,pending_origins=pending_definitions(db,row,packet,current,graph,active,targets=identity_scope)
     selected=[current[key] for key in sorted(current)]
     from .fact_revisions import source_history
     history=source_history(db,row['version_id']) if 'sourceIdentities' not in packet else {}
@@ -1386,11 +1386,12 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     pending=db.execute("""SELECT u.*,EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id) attempted
         FROM units u WHERE input->>'interpretationId'=%s AND receipt IS NULL FOR UPDATE OF u""",
         (str(identifier),)).fetchall()
+    checkpoint=None
     if pending:
         # A required climb correction must not wait for an unrelated whole-page
-        # review. Only untouched ordinary requests may yield. Explicit native
-        # plans, human feedback, paid inputs and reserved workflows retain
-        # their ownership; a subsequent assembly pass will retry normally.
+        # review. Untouched ordinary requests may yield; a native plan must be
+        # checkpointed for resumption. Human feedback, paid inputs and reserved
+        # workflows retain ownership; a subsequent assembly pass retries.
         replaceable=lambda u:(u['kind'] in ('review_interpretation','repair_interpretation')
             and not u['workflow_id'] and not u['attempted']
             and not any(u['input'].get(key) for key in ('scope','climbContext','repairPlan',
@@ -1399,7 +1400,11 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
             and u['input'].get('repairPlan') is None
             and u['input'].get('evidenceScope') is None
             and u['input'].get('revisionId')==str(row['revision_id']))
-        if not (technical and climb_id and all(replaceable(u) for u in pending)):
+        from .climb_plan_checkpoint import eligible as checkpoint_eligible
+        if (technical and climb_id and len(pending)==1 and not pending[0]['attempted']
+                and checkpoint_eligible(pending[0])):
+            checkpoint=pending[0]
+        if not checkpoint and not (technical and climb_id and all(replaceable(u) for u in pending)):
             raise ValueError('recheck_work_in_progress')
     graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
     claims={'claim:'+c['id']:c for c in graph['claims']}
@@ -1429,7 +1434,10 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
                   'originRevisionId':str(row['revision_id']),'targets':required}
         selected['evidence']=evidence(graph,selected)
         context={'climbContext':selected}
-    retained_instructions=list(dict.fromkeys(text for u in sorted(pending,key=lambda u:u['ordinal'])
+        if checkpoint:
+            from .climb_plan_checkpoint import KEY,POLICY as CHECKPOINT_POLICY
+            context[KEY]={'policy':CHECKPOINT_POLICY,'workId':str(checkpoint['id'])}
+    retained_instructions=[] if checkpoint else list(dict.fromkeys(text for u in sorted(pending,key=lambda u:u['ordinal'])
         for key in ('instructions','reviewInstructions') if (text:=u['input'].get(key))))
     instructions='\n\n'.join([*retained_instructions,reason])
     if retained_instructions:context['reviewInstructions']='\n\n'.join(retained_instructions)
@@ -1438,7 +1446,8 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     for previous in pending:
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s AND receipt IS NULL''',(Jsonb({'replacedByClimbRecovery':str(work_id),
-                'requestId':request_id,'acceptedCoverage':False}),previous['id']))
+                'requestId':request_id,'acceptedCoverage':False,
+                **({'checkpointedForClimb':climb_id} if checkpoint else {})}),previous['id']))
     # Human feedback is new work. Automatic dependency recovery retains the
     # original budget and cannot mint another allowance by requesting a recheck.
     db.execute("""UPDATE interpretation_units SET state='verifying',completed_at=NULL,

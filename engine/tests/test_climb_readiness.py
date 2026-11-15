@@ -22,7 +22,8 @@ class CurrentClimbReadiness(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute("SET statement_timeout='5s'")
         self.db.execute('''
-            CREATE TEMP TABLE entities(key text,version_id uuid);
+            CREATE TEMP TABLE entities(key text,version_id uuid,citation jsonb DEFAULT '{}');
+            CREATE TEMP TABLE evidence_anchors(id text,interpretation_id uuid);
             CREATE TEMP TABLE source_entity_bindings(entity_key text,source_subject_id uuid);
             CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,page_id uuid,field text,
                 fact_sha256 text,ready boolean DEFAULT true,superseded boolean DEFAULT false,removed boolean DEFAULT false);
@@ -38,7 +39,7 @@ class CurrentClimbReadiness(unittest.TestCase):
             CREATE TEMP TABLE units(version_id uuid,kind text,receipt jsonb,input jsonb);
         ''')
         self.version,self.subject,self.page,self.fact,self.root,self.revision=[str(uuid4()) for _ in range(6)]
-        self.db.execute('INSERT INTO entities VALUES(%s,%s)',(self.subject,self.version))
+        self.db.execute('INSERT INTO entities(key,version_id) VALUES(%s,%s)',(self.subject,self.version))
         self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)',(self.subject,self.subject))
         self.db.execute("INSERT INTO facts(id,version_id,subject_key,page_id,field,fact_sha256) VALUES(%s,%s,%s,%s,'name','current')",
                         (self.fact,self.version,self.subject,self.page))
@@ -141,6 +142,24 @@ class CurrentClimbReadiness(unittest.TestCase):
         pending={}
         settled_subjects(self.db,self.version,[self.subject],pending_work=pending)
         self.assertEqual(pending,{})
+
+    def test_registered_parent_without_facts_keeps_its_defining_original_in_the_climb_queue(self):
+        self.db.execute('DELETE FROM facts')
+        self.root_row(state='verifying',revision=self.revision,pages=[])
+        self.db.execute('UPDATE entities SET citation=%s',
+                        (json.dumps({'locator':{'anchorId':'source'}}),))
+        self.db.execute('INSERT INTO evidence_anchors VALUES(%s,%s)',('source',self.root))
+        pending={}
+        self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],pending_work=pending))
+        self.assertEqual(pending[self.subject][self.root]['targets'],['entity:rock'])
+        self.checks['entity:rock']='accepted'
+        self.assertTrue(self.ready())
+        self.checks['entity:rock']='pending'
+        self.graph['entities'][0]['definitionEvidence']=[]
+        self.assertTrue(self.ready(),'A context mention is not a defining-source obligation')
+        self.graph['entities'][0]['definitionEvidence']=['source']
+        self.db.execute("UPDATE interpretation_units SET state='excluded'")
+        self.assertTrue(self.ready(),'Retired inventories do not hold unpublished identities')
 
     def test_accepted_child_exposes_its_actual_unverified_parent_as_required_work(self):
         self.root_row(state='verifying',revision=self.revision)

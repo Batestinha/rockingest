@@ -59,39 +59,47 @@ def qualified_whereabouts(fact='f.'):
 def clean_facts(db, version_id, limit=BATCH):
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     from .current_publications import active_sql
-    native_verified = '''EXISTS(SELECT 1 FROM interpretation_publications p
-        JOIN current_native_roots n ON n.id=p.interpretation_id
-        JOIN interpretation_checks c ON c.interpretation_id=p.interpretation_id
-            AND c.target=p.target AND c.dependency_sha256=p.dependency_sha256 AND c.status='accepted'
-        WHERE p.fact_id=f.id)'''
     return db.execute(f'''WITH RECURSIVE {held_subjects_cte('%(version)s')},
-        current_native_roots AS MATERIALIZED (
-            SELECT i.id FROM interpretation_units i WHERE i.version_id=%(version)s
-            AND i.revision_id IS NOT NULL AND i.state<>'excluded' AND EXISTS(
-                SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.projection_updated'
-                AND a.details->>'recipe'=%(publication_recipe)s AND a.details->>'revisionId'=i.revision_id::text
-                AND a.details->>'readinessPolicy'=%(readiness_policy)s AND a.details->>'evidenceSha256'=i.evidence_blob)),
-        flagged AS (SELECT DISTINCT subject_key FROM facts flagged_fact WHERE version_id=%(version)s AND NOT superseded AND NOT removed
-            AND {doubt()} AND {active_sql('flagged_fact')})
-        SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
-        WHERE f.version_id=%(version)s AND NOT f.superseded AND NOT f.removed
-            AND (NOT {doubt('f.')} OR ({qualified_whereabouts()} AND {native_verified}))
-            AND {active_sql()}
-            -- Native publication already validates each target's current parent
-            -- and feature closure. A different climb still being repaired in
-            -- the same reading must not withhold this verified shared context.
-            -- Legacy facts retain the whole-branch hold; stale projections and
-            -- reopened checks cannot use the native exception.
-            AND (NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key)
-                OR {native_verified})
+        unreviewed AS MATERIALIZED (
+            SELECT f.id FROM facts f WHERE f.version_id=%(version)s
+            AND NOT f.superseded AND NOT f.removed AND f.ready
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
-            AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)
+            AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)),
+        candidates AS MATERIALIZED (
+        SELECT f.* FROM unreviewed u JOIN facts f ON f.id=u.id
+            JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
+        WHERE (NOT {doubt('f.')} OR {qualified_whereabouts()})
+            AND {active_sql()}
             -- A later approved revision of the same statement means this one has been overtaken.
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions later JOIN decisions d ON d.fact_id=later.fact_id AND d.fact_sha256=later.sha256
                 AND d.decision='approved' WHERE later.observation_id=r.observation_id
-                AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)
-            AND (f.field=ANY(%(structure)s) OR f.subject_key NOT IN (SELECT subject_key FROM flagged)
-                OR (f.field=ANY(%(climb_fields)s) AND {native_verified}))
+                AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)),
+        current_native_roots AS MATERIALIZED (
+            SELECT i.id FROM interpretation_units i WHERE i.version_id=%(version)s
+            AND i.revision_id IS NOT NULL AND i.state<>'excluded'
+            AND EXISTS(SELECT 1 FROM candidates f JOIN interpretation_publications p ON p.fact_id=f.id
+                WHERE p.interpretation_id=i.id)
+            AND EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action='interpretation.projection_updated'
+                AND a.details->>'recipe'=%(publication_recipe)s AND a.details->>'revisionId'=i.revision_id::text
+                AND a.details->>'readinessPolicy'=%(readiness_policy)s AND a.details->>'evidenceSha256'=i.evidence_blob)),
+        native_verified AS MATERIALIZED (
+            SELECT DISTINCT p.fact_id FROM candidates f
+            JOIN interpretation_publications p ON p.fact_id=f.id
+            JOIN current_native_roots n ON n.id=p.interpretation_id
+            JOIN interpretation_checks c ON c.interpretation_id=p.interpretation_id
+                AND c.target=p.target AND c.dependency_sha256=p.dependency_sha256 AND c.status='accepted'),
+        flagged AS (SELECT DISTINCT subject_key FROM facts flagged_fact WHERE version_id=%(version)s AND NOT superseded AND NOT removed
+            AND {doubt()} AND {active_sql('flagged_fact')})
+        SELECT f.* FROM candidates f LEFT JOIN native_verified n ON n.fact_id=f.id
+        WHERE (NOT {doubt('f.')} OR n.fact_id IS NOT NULL)
+            -- CASE makes the existing native exception operational: a verified
+            -- candidate need not first expand the entire source's legacy holds.
+            -- The fallback retains those holds for every unverified/legacy fact.
+            AND CASE WHEN n.fact_id IS NOT NULL THEN true ELSE
+                NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key) END
+            AND CASE WHEN f.field=ANY(%(structure)s) THEN true
+                WHEN f.field=ANY(%(climb_fields)s) AND n.fact_id IS NOT NULL THEN true
+                ELSE f.subject_key NOT IN (SELECT subject_key FROM flagged) END
         ORDER BY f.id LIMIT %(limit)s''', {'version': version_id,
                                             'publication_recipe': PUBLICATION_RECIPE, 'readiness_policy': READINESS_POLICY,
                                             'structure': list(STRUCTURE_FIELDS),

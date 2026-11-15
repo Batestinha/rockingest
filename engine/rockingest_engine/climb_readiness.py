@@ -87,11 +87,17 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None):
           AND '''+active_sql()+''')
         OR (i.state<>'excluded' AND (
           EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id AND r.subject_key=ANY(%s))
+          OR EXISTS(SELECT 1 FROM entities e JOIN evidence_anchors a
+            ON a.id=COALESCE(e.citation->'locator'->>'anchorId',e.citation->>'anchorId')
+            WHERE e.version_id=i.version_id AND e.key=ANY(%s) AND a.interpretation_id=i.id)
           OR i.page_ids ?| %s::text[]))) LIMIT 10001''',
-        (version_id,FIELD_RECONCILIATION,list(REQUIRED_FIELDS),list(keys),list(keys),
+        (version_id,FIELD_RECONCILIATION,list(REQUIRED_FIELDS),list(keys),list(keys),list(keys),
          list({str(f['page_id']) for f in facts}))).fetchall()
     if len(units)>10000:
         raise ValueError('climb_readiness_bound')
+    # Registered identities can precede their first published fact. Their cited
+    # originals locate unfinished defining readings too. The exact projected
+    # key and primary definition checks below exclude context-only mentions.
     # Retired page inventories and comparisons remain provenance, not current
     # obligations. A retained live publication still requires its native checks
     # even when its former interpretation root has been excluded.

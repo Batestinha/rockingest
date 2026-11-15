@@ -248,7 +248,15 @@ requests may be replaced with an immutable climb-context request and a technical
 replacement receipt, which grants no accepted coverage.
 
 An accepted child held by an unverified ancestor exposes that ancestor's missing
-checks in its required work. An unattempted, unreserved native repair-plan step
+checks in its required work. A registered parent's cited defining original is
+also required work before that original emits its first fact. Context-only
+mentions and retired readings cannot claim that priority. A dangling published
+parent reference returns to native review of the child relationship. Shared
+original definition anchors retrieve possible parent identities, including when
+the reference has no existing key. These are fallible comparison hints, never
+proof of identity or permission to manufacture a parent. The native reviewer
+must establish the relationship from the originals, with independent checking.
+An unattempted, unreserved native repair-plan step
 for an unrelated branch may checkpoint at this boundary. Rockingest retains the
 entire original request, scope, evidence, instructions and remaining ordered
 steps, then issues a separate immutable request for the selected climb context.
@@ -259,13 +267,13 @@ a paid request, authors source facts, grants approval, or finishes the source.
 Human feedback, active/paid steps, image inspections and comparisons cannot yield
 through this mechanism. A pending or rejected context keeps the checkpoint.
 
-An assembly finding about a climb's missing rock or whereabouts creates a
+An assembly finding about a climb's missing rock, parent definition or whereabouts creates a
 climb-scoped native recheck. An unstarted ordinary page-wide review may yield
 to that required work; the old request remains immutable with a replacement
 receipt. Other unchecked records remain pending and return to ordinary
-arbitration after the context is resolved. Paid work, reserved workflows,
-explicit native plans and human feedback tasks cannot be replaced by this recheck.
-The scheduler's separate checkpoint mechanism retains an unstarted plan as
+arbitration after the context is resolved. Paid work, reserved workflows and
+human feedback tasks cannot be replaced by this recheck. An unattempted native
+plan uses the same immutable checkpoint and independently checked resumption
 described above. Existing
 reading instructions are retained through the climb correction and the later
 page remainder. This handoff
