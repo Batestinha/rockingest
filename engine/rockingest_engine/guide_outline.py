@@ -309,7 +309,10 @@ def perform(unit):
         if data.get('previous'):
             body['previousProposal'] = data['previous']; body['findingsToCorrect'] = data['findings']
         prompt = RULES + '\n' + json.dumps(body, ensure_ascii=False)
-        task = 'topo_extraction'
+        # The direct route sends the bounded input in the prompt. The artifact
+        # route made the model page through the input file and its correction
+        # round exceeded the call limit (Cabo, 2026-11-15: agent_provider_cutoff).
+        task = 'topo_verification'
     else:
         expected = verdict_schema()
         prompt = VERIFY_RULES + RULES + '\n' + json.dumps({'guide': data['outlineInput'], 'proposal': data['proposal'],
