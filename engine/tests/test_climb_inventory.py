@@ -177,10 +177,55 @@ class ClimbInventoryTests(outline_tests.GuideOutlineTests):
             self.assertEqual(proof['payloadSha256'], rows[0]['payload_sha256'])
 
 
+class ClimbInventoryCorrectionTests(ClimbInventoryTests):
+    def test_a_matched_reading_missing_the_printed_grade_gets_the_verified_value(self):
+        f = self.fixture()
+        other = self.fixture(f)
+        _, _, owner, _ = self.candidate(f)
+        sector = self.legacy(f, 'sector', 'Praia do Exemplo')
+        for climb in (f, other):
+            self.relation({**f, 'subject': climb['rock'], 'subject_kind': 'boulder'}, sector)
+            self.pending_fact(climb, 'source_name', 'A reading still under native review')
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s,auto_publish=false WHERE id=%s',
+                       (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            jobs = [db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (c['subject'],)).fetchone()['id'] for c in (f, other)]
+        self.complete(jobs[0], owner)
+        self.adopt_single_sector(f, [
+            {'subjectId': sector['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'sector'},
+            {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'},
+            {'subjectId': other['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}])
+        with connect() as db:
+            inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)
+        self.complete(jobs[0], owner)
+        with connect() as db:
+            read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone()
+            graded = {**_climb('c1', f['rock']), 'grade': '6a+'}
+            # The second reading's rock differs from the guide's: a structural difference stays held.
+            moved = {**_climb('c2', f['rock'], 'Ocean arete'), 'grade': '5'}
+            proposal = {'climbs': [graded, moved], 'readings': [_reading(f['subject'], 'SAME_CLIMB', 'c1', 'MISMATCH'),
+                        _reading(other['subject'], 'SAME_CLIMB', 'c2', 'MISMATCH')], 'summary': 'Two problems'}
+            inventory.commit(db, read, {**proposal, 'provider': {}})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.VERIFY)).fetchone()
+            inventory.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+            row = inventory.adopted(db, f['version'], read['input']['sectorSubjectId'])
+            self.assertEqual(row['structure']['readings'][f['subject']]['corrected'], ['grade'])
+            self.assertEqual(inventory.decision(row['structure'], f['subject']), ('settled', str(verify['id'])))
+            self.assertEqual(inventory.decision(row['structure'], other['subject']), 'climb_inventory_mismatch')
+            grade = db.execute("""SELECT f.value,q.input->>'system' sys FROM facts f JOIN decisions d ON d.fact_id=f.id
+                JOIN decision_requests q ON q.id=d.request_id WHERE f.subject_key=%s AND f.field='grade' AND f.recipe=%s""",
+                (f['subject'], inventory.POLICY)).fetchone()
+            self.assertEqual(grade['value'], '6a+')
+            self.assertEqual(grade['sys'], inventory.REASON)
+            self.assertEqual(inventory.apply_corrections(db, db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone(), row), [],
+                             'corrections apply once')
+
+
 def load_tests(loader, tests, pattern):
     """Only this module's own tests; the inherited outline and delivery suites run in their modules."""
     suite = unittest.TestSuite()
-    for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests):
+    for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests, ClimbInventoryCorrectionTests):
         for name in sorted(vars(case)):
             if name.startswith('test_'):
                 suite.addTest(case(name))
