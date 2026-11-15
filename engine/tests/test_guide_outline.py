@@ -179,6 +179,83 @@ class GuideOutlineTests(ClimbDeliveryTests):
             self.assertEqual(proof['payloadSha256'], rows[0]['payload_sha256'])
             self.assertEqual(db.execute('SELECT count(*) n FROM units').fetchone()['n'], before)
 
+    def adopt_single_sector(self, f, legacy_assignments, sector_maps='ABSENT'):
+        with connect() as db:
+            read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], outline.READ)).fetchone()
+            proposal = {'nodes': [_node('region', 'REGION', None, 'Cabo Exemplo'), _node('area', 'AREA', 'region', 'Praia Grande Exemplo'),
+                                  _node('sector', 'SECTOR', 'area', 'Praia do Exemplo', maps=sector_maps)],
+                        'legacy': legacy_assignments, 'summary': ''}
+            outline.commit(db, read, {**proposal, 'provider': {}})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
+                                (f['version'], outline.VERIFY, str(read['id']))).fetchone()
+            outline.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+
+    def test_sector_climbs_share_one_location_question(self):
+        f = self.fixture()
+        neighbour = self.fixture(f)
+        _, _, owner, _ = self.candidate(f)
+        sector = self.legacy(f, 'sector', 'Praia do Exemplo')
+        for climb in (f, neighbour):
+            self.relation({**f, 'subject': climb['rock'], 'subject_kind': 'boulder'}, sector)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s,auto_publish=true WHERE id=%s',
+                       (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            jobs = [db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (c['subject'],)).fetchone()['id'] for c in (f, neighbour)]
+        self.complete(jobs[0], owner)
+        self.adopt_single_sector(f, [
+            {'subjectId': sector['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'sector'},
+            {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'},
+            {'subjectId': neighbour['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}])
+        for job in jobs:
+            self.complete(job, owner)
+        with connect() as db:
+            units = db.execute('''SELECT input_key,input FROM units WHERE version_id=%s AND kind='climb_assess'
+                AND input->'elements'->>0='location' ''', (f['version'],)).fetchall()
+            self.assertTrue(units)
+            self.assertEqual({u['input']['climb']['kind'] for u in units}, {'SECTOR'})
+            self.assertEqual(len({u['input_key'] for u in units}), len(units), 'one shared set of slices')
+            per_climb = db.execute('''SELECT count(DISTINCT input->'climb'->>'id') n FROM units WHERE version_id=%s
+                AND kind='climb_assess' AND input->'elements'->>0<>'location' ''', (f['version'],)).fetchone()['n']
+            self.assertEqual(per_climb, 2, 'photograph/line questions stay per climb')
+            for unit in db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'", (f['version'],)).fetchall():
+                proposal = {'assessments': [{'element': unit['input']['elements'][0], 'status': 'ABSENT',
+                    'reason': 'Isolated synthetic original omits this element', 'pageIds': [f['page']]}]}
+                assessment.commit(db, unit, proposal)
+                check = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                                   (f['version'], unit['input_key'])).fetchone()
+                assessment.commit(db, check, proposal)
+        for job in jobs:
+            self.complete(job, owner)
+        with connect() as db:
+            rows = db.execute('SELECT payload FROM climb_outbox WHERE version_id=%s', (f['version'],)).fetchall()
+            self.assertEqual(len(rows), 2)
+            locations = [next(o for o in r['payload']['records'][0]['fields']['climb']['omissions'] if o['element'] == 'location') for r in rows]
+            self.assertEqual(locations[0]['assessmentId'], locations[1]['assessmentId'])
+
+    def test_unresolved_outline_maps_ask_the_targeted_question_instead_of_blocking(self):
+        f = self.fixture()
+        _, _, owner, _ = self.candidate(f)
+        sector = self.legacy(f, 'sector', 'Praia do Exemplo')
+        self.relation({**f, 'subject': f['rock'], 'subject_kind': 'boulder'}, sector)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s,auto_publish=true WHERE id=%s',
+                       (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            job = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['id']
+        self.complete(job, owner)
+        self.adopt_single_sector(f, [
+            {'subjectId': sector['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'sector'},
+            {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}], sector_maps='UNRESOLVED')
+        state = self.complete(job, owner)
+        self.assertFalse([b for b in state['blocker'] if b.startswith('container_outline_maps_unresolved:')])
+        self.assertTrue([b for b in state['blocker'] if b.startswith('container_map_assessment_pending:')], state['blocker'])
+        with connect() as db:
+            unit = db.execute('''SELECT input FROM units WHERE version_id=%s AND kind='climb_assess'
+                AND input->'elements'->>0='guidebook_map' ''', (f['version'],)).fetchone()
+            self.assertIsNotNone(unit)
+            self.assertIn(f['rock'], unit['input']['subjectIds'], 'the sector question covers the places it holds')
+
     def test_rejected_or_invalid_outline_is_corrected_not_adopted(self):
         f = self.fixture()
         _, _, owner, _ = self.candidate(f)
