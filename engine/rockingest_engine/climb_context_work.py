@@ -132,7 +132,7 @@ def admit(db, unit):
     checkpoint = focus.get('nativePlanCheckpoint') and eligible(unit)
     protected = ('imageVariantComparison', 'reconciliationProtocol', 'feedbackId',
                  'imageInspectionStage', 'planInspectionPolicy', 'formatSourceBlob')
-    if (unit['kind'] not in ('review_interpretation', 'repair_interpretation')
+    if (unit['kind'] not in ('review_interpretation', 'repair_interpretation', 'diagnose_interpretation')
             or not focus.get('requiredTargets') or active(data.get('climbContext'))
             or any(data.get(key) for key in protected)
             or not checkpoint and (data.get('scope') or data.get('repairPlan')
@@ -164,7 +164,8 @@ def admit(db, unit):
     selected_issues = [f for f in issues if f['target'] in scope]
     mechanical = [f for f in k.validate(graph, packet) if f['target'] in scope]
     extra['findings'] += [f for f in mechanical if f not in extra['findings']]
-    kind = 'repair_interpretation' if selected_issues or mechanical else 'review_interpretation'
+    kind = ('diagnose_interpretation' if unit['kind'] == 'diagnose_interpretation' else
+            'repair_interpretation' if selected_issues or mechanical else 'review_interpretation')
     if kind == 'review_interpretation':
         _, checks = engine.check_status(db, row, graph, packet)
         extra['targets'] = sorted(t for t in scope if checks.get(t) != 'accepted')

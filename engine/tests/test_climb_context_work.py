@@ -212,6 +212,59 @@ class ContextNativePersistence(unittest.TestCase):
         from test_interpretation_v2 import InterpretationPersistenceTests
         return InterpretationPersistenceTests.fixture(self)
 
+    def test_unspent_diagnosis_uses_selected_climb_without_becoming_a_repair(self):
+        from rockingest_engine.climb_context_work import admit
+        from rockingest_engine.db import connect
+        identifier,work_id,packet,graph=self.fixture()
+        with connect() as db, patch.object(engine,'handoff_context',side_effect=lambda db,row,packet,**kw:packet):
+            original=db.execute('SELECT * FROM units WHERE id=%s',(work_id,)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(original['version_id'],)).fetchone()
+            engine.commit(db,original,version,{'graph':graph,'validation':k.validate(graph,packet)})
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            diagnosis=engine.work(db,row,'diagnose_interpretation',packet,
+                                  instructions='Diagnose the stalled source relationship.')
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(diagnosis,)).fetchone()
+            before=copy.deepcopy(unit['input'])
+            unit['climb_focus']={'climbId':'fixture-climb','requiredTargets':['entity:3'],
+                                 'requiredRevisionId':str(row['revision_id'])}
+            selected=admit(db,unit)
+            self.assertNotEqual(selected['id'],unit['id'],'Diagnosis must receive the selected climb boundary')
+            self.assertEqual(selected['kind'],'diagnose_interpretation')
+            self.assertEqual(set(selected['input']['scope']),{'entity:3','entity:c'})
+            self.assertEqual(selected['input']['instructions'],before['instructions'])
+            self.assertEqual(db.execute('SELECT input FROM units WHERE id=%s',(diagnosis,)).fetchone()['input'],before)
+            self.assertEqual(db.execute('SELECT budget_from FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['budget_from'],row['budget_from'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM interpretation_checks WHERE interpretation_id=%s',(identifier,)).fetchone()['n'],0)
+            db.rollback()
+
+    def test_scoped_native_patch_applies_to_full_retained_candidate(self):
+        from rockingest_engine.db import connect
+        identifier,work_id,packet,graph=self.fixture()
+        other={**graph['entities'][1],'id':'unrelated','name':'Other climb','parentId':None}
+        graph['entities'].append(other)
+        with connect() as db, patch.object(engine,'handoff_context',side_effect=lambda db,row,packet,**kw:packet):
+            original=db.execute('SELECT * FROM units WHERE id=%s',(work_id,)).fetchone()
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(original['version_id'],)).fetchone()
+            engine.commit(db,original,version,{'graph':graph,'validation':k.validate(graph,packet)})
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            context={'policy':POLICY,'climbId':'fixture-climb','rootId':identifier,
+                     'originRevisionId':str(row['revision_id']),'targets':['entity:3'],'evidence':['t1']}
+            work=engine.work(db,row,'repair_interpretation',packet,climbContext=context)
+            unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
+            retained=engine.graph_for(db,row)
+        output={'baseRevision':unit['input']['revisionId'],
+                **{'upsert'+key.title():[] for key in k.COLLECTIONS},
+                **{'remove'+key.title():[] for key in k.COLLECTIONS}}
+        with patch('rockingest_engine.provider.invoke',return_value={'output':output,'provider':{}}) as invoke:
+            result=engine.perform(unit,{'configuration':{}})
+        sent=invoke.call_args.kwargs['structured_input']
+        self.assertEqual(sent['climbPrompt']['authority'],'transport_view_only')
+        self.assertNotIn('unrelated',{e['id'] for e in sent['candidate']['entities']})
+        self.assertEqual(result['graph'],retained)
+        self.assertEqual(result['validation'],k.validate(retained,packet))
+        with connect() as db:
+            self.assertFalse(db.execute('SELECT 1 FROM interpretation_checks WHERE interpretation_id=%s',(identifier,)).fetchone())
+
     def test_selected_context_publishes_only_checked_targets_without_finishing_source(self):
         from rockingest_engine.climb_context_work import admit
         from rockingest_engine.db import connect

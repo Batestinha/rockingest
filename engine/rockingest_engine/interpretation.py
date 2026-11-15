@@ -427,6 +427,8 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
         extra=scoped_climb(graph_for(db,row),packet,extra)
     if kind=='review_interpretation' and native_review_boundary(extra):
         extra=limit_native_review(graph_for(db,row),packet,extra)
+    from .climb_prompt import pin as pin_climb_prompt
+    extra=pin_climb_prompt(kind,extra)
     data={'recipe':k.RECIPE,'interpretationId':str(row['id']),'rootId':str(row['id']),
           'lane':'advance' if kind=='understand' else 'recovery',
           'evidenceBlob':blobs.put(canonical(packet)),'revisionId':str(row['revision_id']) if row.get('revision_id') else None,
@@ -764,7 +766,9 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         reorder=(unit['kind']=='review_interpretation'
             and not (data.get('scope') or data.get('repairPlan') or data.get('imageInspectionStage'))
             and ordered_targets(graph,data.get('targets',[]))!=data.get('targets',[]))
-        if refreshed==packet and not convert and not mechanical and not restored and not inspect and not reorder:continue
+        from .climb_prompt import pin as pin_climb_prompt
+        prompt_changed=pin_climb_prompt(unit['kind'],data)!=data
+        if refreshed==packet and not convert and not mechanical and not restored and not inspect and not reorder and not prompt_changed:continue
         extra={key:value for key,value in unit['input'].items() if key not in
                ('recipe','interpretationId','rootId','evidenceBlob','revisionId','strategy')}
         if evidence_scope is not None:extra['evidenceScope']=evidence_scope
@@ -799,6 +803,7 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
                'previousEvidenceBlob':unit['input']['evidenceBlob'],
                'evidenceBlob':blobs.put(canonical(refreshed)),
                'reviewOrderChanged':reorder,
+               'climbPromptChanged':prompt_changed,
                'candidateChanged':False,'nativeChecksChanged':False})
     return replacements
 
@@ -985,6 +990,11 @@ def request_context(db, unit):
     return row,packet,graph
 
 
+def prompt_view(packet,graph,data):
+    from .climb_prompt import view
+    return view(packet,graph,data)
+
+
 def prompt_packet(packet,include_prior):
     """Send source meaning and stable references, not storage/DOM bookkeeping.
 
@@ -1075,11 +1085,13 @@ def perform(unit, settings):
         from .interpretation_budget import exhausted
         with connect() as db:spent=exhausted(db,row,packet,unit=unit,graph=graph)
         if spent:return {'budgetSettled':spent,'newAgentResponse':False,'acceptedCoverage':False}
-    visible_packet=prompt_packet(packet,kind=='understand')
-    payload={'source':visible_packet,'candidate':graph,'baseRevision':data['revisionId'],
+    visible_packet,prompt_graph,prompt_scope=prompt_view(packet,graph,data)
+    if kind=='understand':visible_packet=prompt_packet(packet,True)
+    payload={'source':visible_packet,'candidate':prompt_graph,'baseRevision':data['revisionId'],
              'findings':data.get('findings',[]),'strategy':data.get('strategy',0),
              'scopedInstructions':data.get('instructions'),'repairPlan':data.get('repairPlan'),'scope':data.get('scope'),
              'evidenceScope':data.get('evidenceScope')}
+    if prompt_scope:payload['climbPrompt']=prompt_scope
     if packet.get('retainedImageVariantReadings'):
         payload['retainedImageVariantReadings']=[
             {**reading,'candidate':json.loads(blobs.read(reading['graphBlob'])) if reading.get('graphBlob') else None}
@@ -1087,7 +1099,9 @@ def perform(unit, settings):
     if graph.get('entities'):
         from .interpretation_publish import projected_identities,SUBJECT_PROJECTION_POLICY
         payload['subjectProjections']={'policy':SUBJECT_PROJECTION_POLICY,
-            'authority':'technical_identifiers_only','entities':projected_identities(row,graph,packet)}
+            'authority':'technical_identifiers_only','entities':{
+                key:value for key,value in projected_identities(row,graph,packet).items()
+                if not prompt_scope or key in {e['id'] for e in prompt_graph['entities']}}}
     images=list(dict.fromkeys(a.get('originalImageSha256',a['imageSha256']) for a in attached_images(packet)))
     if packet.get('identityImageContext'):
         payload['source']['identityImageContext']=packet['identityImageContext']
@@ -1171,6 +1185,9 @@ originals and material relationships are accounted for; do not merely endorse ea
 Only this final review can accept the whole record. Reject concrete errors or contradictions with
 actionable findings. Do not require every original in one call or treat bounded delivery as ambiguity.'''
     if kind!='format_interpretation':
+        if prompt_scope:
+            from .climb_prompt import GUIDANCE as CLIMB_PROMPT_GUIDANCE
+            instruction+='\n'+CLIMB_PROMPT_GUIDANCE
         from .climb_context_work import active as climb_context_active, GUIDANCE as CLIMB_CONTEXT_GUIDANCE
         if climb_context_active(data.get('climbContext')):
             instruction=instruction.replace('The first review must cover the entire interpretation.',
