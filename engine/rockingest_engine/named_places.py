@@ -27,7 +27,7 @@ def candidates(db,version_id):
           ON b.entity_key=f.citation->'locator'->'subject'->>'parent_key'
         WHERE f.version_id=%s AND f.field='name' AND jsonb_typeof(f.value)='string'
         AND f.ready AND NOT f.superseded AND NOT f.removed AND i.state<>'excluded'
-        AND p.target LIKE 'entity:%%' AND (f.subject_kind IN ('area','sector') OR (
+        AND p.target LIKE 'entity:%%' AND (f.subject_kind IN ('region','area','sector') OR (
           f.subject_kind='boulder' AND coalesce(f.citation->'locator'->'subject'->>'label','')=''))
         ORDER BY i.ordinal,p.interpretation_id,p.target,f.subject_key''',(version_id,)).fetchall()
     return discover(current_definitions.publications(rows))

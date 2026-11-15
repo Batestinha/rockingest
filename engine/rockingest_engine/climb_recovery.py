@@ -81,7 +81,7 @@ def recheck_rock(db,version_id,candidate):
 
 
 def recheck_ancestry(db,version_id,candidate,raw_rows):
-    """A dangling parent reference owes native identity/definition recovery.
+    """Missing or conflicting parents owe native relationship recovery.
 
     Target only the published child relationship. The source reviewer must
     resolve it against defining originals; this function creates no parents.
@@ -89,14 +89,26 @@ def recheck_ancestry(db,version_id,candidate,raw_rows):
     from .current_publications import active_sql
     from .interpretation import graph_for
     available={r['payload']['sourceSubjectId'] for r in raw_rows if r['payload']['operation']=='upsert'}
-    affected=[]
+    conflicts={error.removeprefix('source_parent_conflict:') for error in candidate.get('errors',[])
+        if error.startswith('source_parent_conflict:')}
+    affected=[];competing=[]
     for row in raw_rows:
         fact=row['payload'];value=fact['value']
         if fact['sourceSubjectId'] not in candidate['dependencies'] or fact['operation']!='upsert' or not isinstance(value,dict):continue
         parent=(value.get('targetSourceSubjectId') if fact['field']=='subject_relation' and value.get('relation')=='parent'
                 else (value.get('subject') or {}).get('parentSourceSubjectId') if fact['field']=='spatial_observation' else None)
-        if parent and parent not in available:affected.append(str(row['revision_id']))
+        if parent and (parent not in available or fact['sourceSubjectId'] in conflicts):
+            affected.append(str(row['revision_id']))
+            if fact['sourceSubjectId'] in conflicts:
+                competing.append((fact['sourceSubjectId'],parent,str(row['revision_id'])))
     if not affected:return
+    # The complete competing set, not unrelated ancestor progress, determines
+    # whether an already requested comparison needs new source evidence.
+    competing=sorted(set(competing))
+    choices=db.execute('''SELECT b.source_subject_id,e.key,e.kind,e.name FROM source_entity_bindings b
+        JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s
+        AND b.source_subject_id=ANY(%s::uuid[]) ORDER BY b.source_subject_id,e.key''',
+        (version_id,sorted({parent for _,parent,_ in competing}))).fetchall() if competing else []
     rows=db.execute('''SELECT p.interpretation_id,array_agg(DISTINCT p.target) targets
         FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
         JOIN interpretation_publications p ON p.fact_id=f.id
@@ -108,10 +120,21 @@ def recheck_ancestry(db,version_id,candidate,raw_rows):
         graph=graph_for(db,source);packet=json.loads(blobs.read(source['evidence_blob']))
         deps=knowledge.dependencies(graph,packet);targets=sorted(set(row['targets'])&deps.keys())
         if not targets:continue
-        request_id=stable_id('climb-missing-parent-definition-v1',version_id,row['interpretation_id'],
+        request_id=stable_id('climb-conflicting-parent-definitions-v1',version_id,row['interpretation_id'],
+                            competing,[(target,deps[target]) for target in targets]) if competing else stable_id(
+                            'climb-missing-parent-definition-v1',version_id,row['interpretation_id'],
                             [(target,deps[target]) for target in targets])
-        recheck(db,row['interpretation_id'],targets,
-            'A published parent reference has no current defining source facts for RockSuite assembly. '
+        reason=('RockSuite assembly found conflicting direct parent statements for the same source subject. '
+            'Compare these source relationships and their original definitions: '+json.dumps({
+                'relationships':[{'childSourceSubjectId':child,'parentSourceSubjectId':parent,'revisionId':revision}
+                    for child,parent,revision in competing],
+                'registeredParentSuggestions':choices},default=str)+'. '
+            'Determine from the originals whether the parent keys denote the same place, different places, '
+            'or an incorrect hierarchy classification. A matching name is a comparison hint, not proof. '
+            'Correct this reading to the source-supported direct parent and stable source identity; '
+            'never keep a second identity merely because another reading created it. '
+            if competing else 'A published parent reference has no current defining source facts for RockSuite assembly. ')
+        recheck(db,row['interpretation_id'],targets,reason+
             'Inspect the cited original definitions and compare their registered source identities. '
             'Reuse the actual source-defined parent key when the originals establish the same place; '
             'a read-only context mention alone cannot create a new area or region. '
