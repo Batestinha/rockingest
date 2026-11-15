@@ -127,6 +127,8 @@ class ClimbInventoryTests(outline_tests.GuideOutlineTests):
                         _reading(twin['subject'], 'DUPLICATE', 'c1')], 'summary': 'One problem printed twice'}
             inventory.commit(db, read, {**proposal, 'provider': {}})
             verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.VERIFY)).fetchone()
+            self.assertTrue(db.execute(f"SELECT {work.preparation_sql('u')} ok FROM units u WHERE u.id=%s", (verify['id'],)).fetchone()['ok'],
+                            'the check is dispatchable without re-completing the waiting climbs')
             inventory.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
             sector_subject = read['input']['sectorSubjectId']
             self.assertIsNotNone(inventory.adopted(db, f['version'], sector_subject))
