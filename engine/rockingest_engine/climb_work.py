@@ -243,9 +243,15 @@ def ensure_native(db, version_id, candidate):
         row=db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',(root,)).fetchone()
         if not row or not row['revision_id'] or not pending['targets'] or spent_root(row):
             continue
+        graph=native.graph_for(db,row); packet=json.loads(blobs.read(row['evidence_blob']))
+        from .support_scope import adopt
+        if adopt(db,row,graph,packet,packet,targets=pending['targets']):
+            from .interpretation_publish import reconcile
+            from .climb_assembly import request
+            reconcile(db,row,force=True)
+            request(db,version_id,climb_id=candidate['id'])
         if db.execute("SELECT 1 FROM units WHERE input->>'rootId'=%s AND receipt IS NULL LIMIT 1",(root,)).fetchone():
             continue
-        graph=native.graph_for(db,row); packet=json.loads(blobs.read(row['evidence_blob']))
         hashes,checks=native.check_status(db,row,graph,packet)
         verified=verification_closure(graph,packet,lambda target:checks.get(target)=='accepted')
         needed=[t for t in pending['targets'] if t in hashes and (checks.get(t)!='accepted'

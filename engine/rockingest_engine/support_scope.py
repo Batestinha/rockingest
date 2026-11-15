@@ -1,6 +1,8 @@
-"""Reuse native value/geometry checks independently of identity suggestions.
+"""Retain native checks when their exact obligations only become narrower.
 
-Identity and coverage still require current native checks. This module never
+Identity changes and coverage still require native checks. A retired unused
+identity alternative can preserve an actual stronger relationship check.
+This module never
 changes a candidate or decides a source reading: it can only retain a stronger
 accepted native check for the exact same local records and original evidence.
 """
@@ -10,7 +12,7 @@ from .db import audit, canonical
 
 LEGACY_POLICY = 'independent-source-support-v1'
 POLICY = 'independent-source-support-v2'
-RECONCILIATION = 'canonical-native-support-v3'
+RECONCILIATION = 'canonical-native-support-v4'
 
 
 def defining_subject(item, packet):
@@ -30,16 +32,17 @@ def pin(packet):
         **packet, 'independentSupportPolicy': POLICY}
 
 
-def proof_sources(db, row, graph, before, after):
+def proof_sources(db, row, graph, before, after, *, targets=None):
     """Return retained native receipts proving the narrower obligations; read-only."""
     from . import blobs, knowledge as k
 
     if after.get('independentSupportPolicy') != POLICY or not row.get('revision_id'):
         return {}
     prior = k.dependencies(graph, before)
-    current = k.dependencies(graph, after)
+    current = prior if before==after else k.dependencies(graph, after)
     candidates = {t for t in prior.keys() & current.keys()
-                  if t.startswith(('claim:', 'feature:'))}
+                  if t.startswith(('claim:', 'feature:', 'entity:'))}
+    if targets is not None:candidates &= set(targets)
     if not candidates:
         return {}
     saved = db.execute('''SELECT c.target,c.dependency_sha256,c.status,c.work_id,u.ordinal
@@ -88,10 +91,15 @@ def proof_sources(db, row, graph, before, after):
         # obligation must equal the current one. No inferred acceptance.
         checked_graph=json.loads(blobs.read(checked['graph_blob']))
         legacy = k.dependencies(checked_graph, packet)
-        narrowed = k.dependencies(checked_graph, pin(packet))
+        pinned=pin(packet)
+        narrowed = legacy if pinned==packet else k.dependencies(checked_graph, pinned)
+        from .identity_checks import narrower_dependencies
+        identities=narrower_dependencies(checked_graph,packet,after,candidates-proven.keys())
         for target in sorted(candidates - proven.keys()):
             old = legacy.get(target)
-            if (not old or narrowed.get(target) != current[target]
+            identity=identities.get(target)
+            narrow=(identity['dependency'] if identity else None) if target.startswith('entity:') else narrowed.get(target)
+            if (not old or narrow != current[target]
                     or target not in accepted
                     or source['ordinal']<=latest_block.get(target,-1)
                     or states.get((target, old)) != 'accepted'
@@ -99,13 +107,14 @@ def proof_sources(db, row, graph, before, after):
                 continue
             proven[target] = {'oldDependency': old, 'newDependency': current[target],
                               'nativeWorkId': source['id'],'nativeRevisionId':revision,
-                              'nativeEvidenceBlob':source['input']['evidenceBlob']}
+                              'nativeEvidenceBlob':source['input']['evidenceBlob'],
+                              **({'retiredIdentityKeys':identity['retiredIdentityKeys']} if identity else {})}
     return proven
 
 
-def adopt(db, row, graph, before, after):
+def adopt(db, row, graph, before, after, *, targets=None):
     proven = set()
-    proofs=proof_sources(db,row,graph,before,after)
+    proofs=proof_sources(db,row,graph,before,after,targets=targets)
     if proofs:
         from . import blobs
         evidence_blob=blobs.put(canonical(after))
@@ -119,12 +128,14 @@ def adopt(db, row, graph, before, after):
             (proof['newDependency'], row['id'], target, proof['oldDependency'],
              proof['nativeWorkId'])).rowcount
         if copied:
+            from .identity_checks import NARROWING_POLICY
             audit(db, None, 'interpretation.source_support_reused', row['id'], {
-                'policy': POLICY, 'target': target,
-                **{key: str(value) for key,value in proof.items()},
+                'policy': NARROWING_POLICY if target.startswith('entity:') else POLICY, 'target': target,
+                **{key: value if isinstance(value,list) else str(value) for key,value in proof.items()},
                 'candidateRevisionId':str(row['revision_id']),'candidateEvidenceBlob':evidence_blob,
                 'candidateChanged': False, 'nativeResponseChanged': False,
-                'identityAndCoverageChecksReused': False})
+                'identityAndCoverageChecksReused': target.startswith('entity:'),
+                'coverageChecksReused':False})
         current = db.execute('''SELECT status FROM interpretation_checks
             WHERE interpretation_id=%s AND target=%s AND dependency_sha256=%s''',
             (row['id'], target, proof['newDependency'])).fetchone()

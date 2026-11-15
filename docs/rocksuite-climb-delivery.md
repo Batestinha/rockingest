@@ -100,6 +100,11 @@ identify the relevant original bytes and semantic question, not the assembly
 generation or the revision of an unrelated source graph. Shared requirements
 have shared work and retained proofs. Current native checks can revoke readiness;
 an old proof is history, not authority to bypass a new challenge.
+Retiring an unused identity alternative may narrow an existing native check.
+Reuse requires the actual accepted receipt, unchanged selected identity,
+parentage and originals, and an exact match to the current narrower dependency.
+New alternatives, changed evidence, open findings and later rejections or
+explicit rechecks prevent reuse. Coverage acceptance is never inferred this way.
 
 Completion retrieves one climb's asserted context, assembles that climb, and
 commits its outbox entry independently. The shared context accompanies the first

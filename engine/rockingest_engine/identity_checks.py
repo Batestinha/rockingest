@@ -3,6 +3,7 @@ from .db import digest,audit
 from .semantics import normalize,placeholder
 
 POLICY='scoped-source-identities-v2'
+NARROWING_POLICY='retired-identity-alternatives-v1'
 
 def relevant(graph,bundle,target):
     index={e['id']:e for e in graph['entities']};known={e['key']:e for e in bundle.get('identities',[])}
@@ -63,6 +64,37 @@ def dependencies(graph,bundle,base):
     # elsewhere in the source; the entity checks review those relationships.
     return {target:obligation(target,value) if target.startswith('entity:') else value
             for target,value in base.items()}
+
+
+def narrower_dependencies(graph,before,after,targets):
+    """A removed unused alternative can narrow an actual native obligation.
+
+    Start with the immutable graph and packet the reviewer saw. Remove only
+    retired identity suggestions; preserve every original, policy, selected
+    key, relationship and remaining suggestion. The caller must still compare
+    this derived fingerprint with the CURRENT obligation and prove acceptance
+    from the retained native receipt. This function grants no acceptance.
+    """
+    from . import knowledge as k
+    if before.get('identityContextPolicy')!=POLICY or after.get('identityContextPolicy')!=POLICY:
+        return {}
+    result={};memo={};entities={e['id']:e for e in graph['entities']}
+    for target in sorted(t for t in targets if t.startswith('entity:')):
+        known=relevant(graph,before,target);needed=relevant(graph,after,target)
+        removed=tuple(sorted(known.keys()-needed.keys()))
+        if not removed or any(known.get(key)!=value for key,value in needed.items()):continue
+        selected=set();seen=set();ref=target.removeprefix('entity:')
+        while ref in entities and ref not in seen:
+            seen.add(ref);item=entities[ref]
+            if item.get('existingKey'):selected.add(item['existingKey'])
+            ref=item['parentId']
+        if selected.intersection(removed):continue
+        if removed not in memo:
+            narrowed={**before,'identities':[item for item in before.get('identities',[]) if item['key'] not in removed]}
+            memo[removed]=k.dependencies(graph,narrowed)
+        if target in memo[removed]:
+            result[target]={'dependency':memo[removed][target],'retiredIdentityKeys':list(removed)}
+    return result
 
 def adopt(db,row,graph,before,after):
     """A previous broader native check proves an unchanged narrower obligation."""
