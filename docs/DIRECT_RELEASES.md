@@ -43,6 +43,16 @@ The source bundle and release directory are also stored by commit. A failed
 activation restores the previous environment and running images. The command
 never discards the completed build.
 
+On the commissioned engine graph, a long inference drain can leave the unchanged
+API container unhealthy until its next scheduled health check, even after the
+engine has recovered. If reload fails, the deployer first verifies all eight
+services are running the intended images and Compose configuration. It observes
+those same containers for at most 180 seconds, checking metadata every 30 seconds,
+then retries reload once after health recovers. It does not restart containers
+to refresh health or shorten paid-call drains. Missing, stopped, replaced or
+mismatched containers and persistent health failures retain the existing
+rollback behavior. Rollback uses the same bounded recovery check.
+
 The direct release environment is
 `/etc/topomare/rockingest/direct-releases/current.env`. The production service
 uses `/opt/topomare/rockingest/direct-current` and that environment, so other
