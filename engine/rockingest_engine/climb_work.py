@@ -15,14 +15,22 @@ MAX_CONTEXT = 256
 
 
 def preparation_sql(alias='u'):
-    """Apply the requirement boundary before LIMIT, so stale jobs cannot starve it."""
-    return f'''(NOT EXISTS(SELECT 1 FROM versions cv JOIN sources cs ON cs.id=cv.source_id
-        WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1') OR EXISTS(
-        SELECT 1 FROM climb_requirements cr JOIN climb_dependencies cd ON cd.requirement_id=cr.id
+    """Apply the requirement boundary before LIMIT, so stale jobs cannot starve it.
+
+    The boundary is one set per statement, probed once per unit. Joining every
+    current requirement per unit re-read both JSON inputs for each pair: Cabo da
+    Roca's ~500 queued climb units against ~1,800 requirements (2026-11-16) kept
+    the dispatcher past its statement timeout, so nothing was admitted for hours.
+    """
+    current = '''FROM climb_requirements cr JOIN climb_dependencies cd ON cd.requirement_id=cr.id
         JOIN climb_work cw ON cw.id=cd.work_id JOIN sources cs ON cs.id=cw.source_id
-        WHERE cw.version_id={alias}.version_id AND cd.generation=greatest(cw.completed_generation,cw.queued_generation)
-        AND (cs.climb_rollout_subjects IS NULL OR cw.subject_id=ANY(cs.climb_rollout_subjects))
-        AND (cr.work_ids @> ARRAY[{alias}.id] OR cr.input->>'assetId'={alias}.input->>'assetId')))'''
+        WHERE cd.generation=greatest(cw.completed_generation,cw.queued_generation)
+        AND (cs.climb_rollout_subjects IS NULL OR cw.subject_id=ANY(cs.climb_rollout_subjects))'''
+    return f'''(NOT EXISTS(SELECT 1 FROM versions cv JOIN sources cs ON cs.id=cv.source_id
+        WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1')
+        OR coalesce(({alias}.version_id,{alias}.id) IN (SELECT cw.version_id,unnest(cr.work_ids) {current}),false)
+        OR coalesce(({alias}.version_id,{alias}.input->>'assetId') IN (
+            SELECT cw.version_id,cr.input->>'assetId' {current} AND cr.input ? 'assetId'),false))'''
 
 
 def scheduling_rows(db, versions):
