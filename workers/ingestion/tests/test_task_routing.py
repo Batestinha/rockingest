@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 import unittest
@@ -92,10 +93,13 @@ class TaskRoutingTests(unittest.TestCase):
 
     def test_claude_fable_5_2_has_the_fable_profile(self):
         # The most capable Claude model is the escalation route for exhausted topo repairs (user, 2026-11-16).
-        for model in ('claude-fable-5-2','claude-fable-5-1','claude-mythos-5-2'):
-            self.assertTrue(native.profile('anthropic',model).get('vision'),model)
-        self.assertEqual(native.profile('anthropic','claude-fable-5-2'),native.profile('anthropic','claude-fable-5-1'))
-        self.assertIn('claude-fable-5-2',native.registry()['suggestedModels']['anthropic'])
+        # Read the candidate registry: an installed /app/providerRegistry.json may be an older release's.
+        candidate=json.loads((Path(native.__file__).resolve().parents[4]/'packages/core/src/providerRegistry.json').read_text())
+        with patch.object(native,'registry',return_value=candidate):
+            for model in ('claude-fable-5-2','claude-fable-5-1','claude-mythos-5-2'):
+                self.assertTrue(native.profile('anthropic',model).get('vision'),model)
+            self.assertEqual(native.profile('anthropic','claude-fable-5-2'),native.profile('anthropic','claude-fable-5-1'))
+            self.assertIn('claude-fable-5-2',native.registry()['suggestedModels']['anthropic'])
 
     def test_provider_adapters_forward_exact_parameters_without_turning_thinking_on(self):
         cases=[('deepseek','deepseek-v4-flash',{'reasoning_effort':'max'}),('qwen','qwen3.8-plus',{'reasoning_effort':'xhigh'}),
