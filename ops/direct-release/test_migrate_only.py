@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import subprocess
 from contextlib import contextmanager, ExitStack
 import tempfile
 import unittest
@@ -167,6 +168,28 @@ class RuntimeMigrationRecoveryTest(unittest.TestCase):
             def activate(migrate=True):
                 deploy.activate(source,'a'*40,'c'*40,source,root/'new.bundle',{'api':'new'},migrate)
             yield root,source,previous,compose,command,activate
+
+    def test_recovered_reload_keeps_the_new_release_and_records_activation(self):
+        with self.release(workflow=False) as (root,source,previous,compose,command,activate):
+            command.side_effect = [subprocess.CalledProcessError(1, 'systemctl'), None]
+            with patch.object(deploy, 'engine_compose_arguments', return_value=['--file', 'engine.yaml']), \
+                    patch.object(deploy, 'wait_for_engine_health') as health:
+                activate(migrate=False)
+                health.assert_called_once()
+            self.assertEqual(command.call_count, 2)
+            self.assertEqual((root/'current').resolve(), source)
+            self.assertTrue((root/'state'/('a'*40)/'active.json').exists())
+
+    def test_failed_health_recovery_restores_previous_release_without_success_receipt(self):
+        with self.release(workflow=False) as (root,source,previous,compose,command,activate):
+            command.side_effect = [subprocess.CalledProcessError(1, 'systemctl'), None, None]
+            with patch.object(deploy, 'engine_compose_arguments', return_value=['--file', 'engine.yaml']), \
+                    patch.object(deploy, 'wait_for_engine_health', side_effect=RuntimeError('health deadline')):
+                with self.assertRaisesRegex(RuntimeError, 'health deadline'):
+                    activate(migrate=False)
+            self.assertEqual((root/'current').resolve(), previous)
+            self.assertEqual((root/'release.env').read_text(), 'ROCKINGEST_API_IMAGE=old\n')
+            self.assertFalse((root/'state'/('a'*40)/'active.json').exists())
 
     def test_cutover_without_migration_cannot_activate_new_workers(self):
         with self.release() as (root,source,previous,compose,command,activate):

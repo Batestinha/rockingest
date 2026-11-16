@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -48,10 +49,21 @@ ROLES = {
     "automation": ("ROCKINGEST_AUTOMATION_IMAGE", "workers/auto_patch/Dockerfile"),
 }
 
+ENGINE_SERVICE_IMAGES = {
+    "database": "ROCKINGEST_DATABASE_IMAGE",
+    "engine": "ROCKINGEST_ENGINE_IMAGE",
+    "inference-a": "ROCKINGEST_ENGINE_IMAGE",
+    "inference-b": "ROCKINGEST_ENGINE_IMAGE",
+    "archive": "ROCKINGEST_ARCHIVE_API_IMAGE",
+    "api": "ROCKINGEST_API_IMAGE",
+    "web": "ROCKINGEST_WEB_IMAGE",
+    "gateway": "ROCKINGEST_GATEWAY_IMAGE",
+}
 
-def run(*args, cwd=None, capture=False):
+
+def run(*args, cwd=None, capture=False, timeout=None):
     result = subprocess.run(args, cwd=cwd, text=True, check=True,
-                            stdout=subprocess.PIPE if capture else None)
+                            stdout=subprocess.PIPE if capture else None, timeout=timeout)
     return result.stdout.strip() if capture else None
 
 
@@ -239,12 +251,93 @@ def engine_compose_arguments():
     return ["--file", str(CURRENT / "ops/production/compose.engine.yaml")] if read_env().get("ROCKINGEST_ENGINE_IMAGE") else []
 
 
-def compose(*args):
+def compose(*args, capture=False, timeout=None):
     return run("docker", "compose", "--project-name", "rockingest",
                "--env-file", str(RUNTIME_ENV), "--env-file", str(ENV_STORE),
                "--file", str(CURRENT / "ops/production/compose.yaml"),
                "--file", str(SECURITY_COMPOSE),
-               "--file", str(AGENT_SANDBOX_COMPOSE), *activity_compose_arguments(), *engine_compose_arguments(), *args)
+               "--file", str(AGENT_SANDBOX_COMPOSE), *activity_compose_arguments(), *engine_compose_arguments(), *args,
+               capture=capture, timeout=timeout)
+
+
+def wait_for_engine_health(timeout=180):
+    """Observe the exact deployed graph; never restart it to refresh health."""
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise RuntimeError("engine release health did not recover before the deadline")
+        return min(15, seconds)
+
+    services = tuple(ENGINE_SERVICE_IMAGES)
+    hashes = dict(line.split() for line in compose(
+        "--profile", "core", "config", "--hash", ",".join(services),
+        capture=True, timeout=remaining()).splitlines())
+    if set(hashes) != set(services):
+        raise RuntimeError("engine release service configuration is incomplete")
+    environment = read_env()
+    references = [environment[key] for key in ENGINE_SERVICE_IMAGES.values()]
+    images = run("docker", "image", "inspect", *references, "--format", "{{.Id}}",
+                 capture=True, timeout=remaining()).splitlines()
+    if len(images) != len(services):
+        raise RuntimeError("engine release image identities are incomplete")
+    names = [f"rockingest-{service}-1" for service in services]
+    # Do not capture container environments, credentials or healthcheck output.
+    template = ('{"id":{{json .Id}},"image":{{json .Image}},'
+                '"status":{{json .State.Status}},'
+                '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
+                '"labels":{{json .Config.Labels}}}')
+    identities = None
+    last_pending = None
+    while True:
+        containers = [json.loads(line) for line in run(
+            "docker", "inspect", *names, "--format", template,
+            capture=True, timeout=remaining()).splitlines()]
+        if len(containers) != len(services):
+            raise RuntimeError("engine release containers are incomplete")
+        current_ids = [container["id"] for container in containers]
+        if identities is not None and current_ids != identities:
+            raise RuntimeError("engine release containers changed during health recovery")
+        identities = current_ids
+        pending = []
+        for service, image, container in zip(services, images, containers):
+            labels = container["labels"] or {}
+            if (labels.get("com.docker.compose.project") != "rockingest"
+                    or labels.get("com.docker.compose.service") != service
+                    or labels.get("com.docker.compose.config-hash") != hashes[service]
+                    or container["image"] != image):
+                raise RuntimeError(f"engine release identity differs for {service}")
+            if container["status"] != "running":
+                raise RuntimeError(f"engine release {service} is {container['status']}")
+            health = container["health"]
+            if health in ("starting", "unhealthy"):
+                pending.append(f"{service}={health}")
+            elif health not in (None, "healthy"):
+                raise RuntimeError(f"engine release has unknown health for {service}")
+        remaining()
+        if not pending:
+            return
+        if pending != last_pending:
+            print("waiting for existing container health: " + ", ".join(pending), flush=True)
+            last_pending = pending
+        # Docker performs the checks itself; metadata reads need no faster poll.
+        time.sleep(min(30, max(0, deadline - time.monotonic())))
+
+
+def reload_services():
+    try:
+        run("systemctl", "reload", "topomare-rockingest.service")
+    except subprocess.CalledProcessError:
+        if not engine_compose_arguments():
+            raise
+        # A paid inference drain can outlast the API health retries. Compose
+        # rejects its stale unhealthy status before the next scheduled check,
+        # even though the replacement engine is ready. Wait only if every
+        # intended container is already running with its exact configuration.
+        wait_for_engine_health()
+        print("container health recovered; retrying reload once", flush=True)
+        run("systemctl", "reload", "topomare-rockingest.service")
 
 
 def active_direct_source():
@@ -414,7 +507,7 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
                     atomic_text(attempt / 'native-migration.done', 'Resume this exact release after activation failure.\n')
                 compose("--profile", "runtime-access", "run", "--rm", "runtime-access")
                 atomic_text(attempt / "migration.done", "done\n")
-        run("systemctl", "reload", "topomare-rockingest.service")
+        reload_services()
         compose("--profile", "core", "ps", "--status", "running")
         atomic_text(attempt / "active.json", json.dumps({"commit": commit, "tree": tree,
                     "images": images}) + "\n")
@@ -434,7 +527,7 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
             atomic_text(DROPIN, previous_dropin, 0o644)
         run("systemctl", "daemon-reload")
         try:
-            run("systemctl", "reload", "topomare-rockingest.service")
+            reload_services()
         except Exception as error:
             print(f"rollback reload failed: {error}", file=sys.stderr)
         raise
@@ -540,6 +633,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
+    except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
         print(f"direct release failed: {error}", file=sys.stderr)
         sys.exit(1)
