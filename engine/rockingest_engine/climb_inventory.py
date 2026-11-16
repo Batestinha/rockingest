@@ -732,9 +732,11 @@ Return "rocks": only the NEW rocks your assignments use, each once, with id ("r1
 face, slab or sea cliff; BOULDER for a block or boulder), name exactly as printed or null when the guide prints none,
 evidence (one or two exact short quotes with page numbers) and whereabouts: an exact short quote of where the guide locates
 it or what holds it (required for an unnamed rock). Never invent a name and never list a supplied rock again.
-A rock the guide distinguishes is one it names for its climbs (for example a sub-sector, block or boulder heading or field
-such as "Sub Sector Boulder X" listing them) or shows with the climbs drawn or numbered on it. One boulder or face the guide
-gives a group of climbs on is one rock; do not split it or merge distinct rocks. A climb's own name is not a rock name.
+A rock the guide distinguishes is one it names for its climbs (for example a block or boulder heading or field such as
+"Sub Sector Boulder X" listing them) or shows with the climbs drawn or numbered on it. One boulder or face the guide gives a
+group of climbs on is one rock; do not split it or merge distinct rocks. A name is the rock's only when the guide prints it
+for the rock itself: a heading that names a sector or area, or a climb's own name, is not a rock name. Such a rock has name
+null and that heading quoted as its whereabouts.
 Keep every quote and reason short. Return JSON only.'''
 
 ROCK_CORRECT_RULES = '''You are CORRECTING your previous answer (previousProposal) to satisfy every finding (findingsToCorrect).
