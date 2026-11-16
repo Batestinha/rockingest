@@ -62,5 +62,35 @@
       "AREA",
       "SECTOR"
     ]
+  },
+  "containerDefinitions": {
+    "SECTOR": {
+      "children": [
+        "BOULDER",
+        "CLIFF"
+      ],
+      "parent": "AREA",
+      "geometry": "CHILDREN"
+    },
+    "AREA": {
+      "children": [
+        "SECTOR"
+      ],
+      "parent": "REGION",
+      "geometry": "CHILDREN"
+    },
+    "REGION": {
+      "children": [
+        "AREA"
+      ],
+      "parent": null,
+      "geometry": "CHILDREN"
+    }
+  },
+  "newImportRules": {
+    "version": 3,
+    "completeAncestry": true,
+    "positionedRocks": true,
+    "containerGeometry": "CHILDREN"
   }
 }

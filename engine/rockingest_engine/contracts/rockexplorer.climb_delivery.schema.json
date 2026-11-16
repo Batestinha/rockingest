@@ -77,7 +77,10 @@
         },
         "rulesVersion": {
           "type": "number",
-          "const": 2
+          "enum": [
+            2,
+            3
+          ]
         },
         "completedAt": {
           "type": "string",

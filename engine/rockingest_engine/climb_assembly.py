@@ -21,7 +21,7 @@ from .fact_revisions import wire_digest
 from .delivery import checked_json, token, owner_deliveries_paused, source_copy, retry_delay
 
 CONTRACT = 'rocksuite.climb-delivery.v1'
-RECIPE = 'rocksuite-climb-assembly-v2'
+RECIPE = 'rocksuite-climb-assembly-v3'
 BUNDLE = Path(__file__).with_name('assembly') / 'assembler.mjs'
 
 
@@ -189,10 +189,10 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     # repeating its full native dependency read for every pending neighbour.
     if not candidate['errors'] and not processing_gate(db, version['id'], settlement_subjects(candidate)):
         candidate['errors'] = sorted(set([*candidate['errors'], 'required_processing_pending']))
-    if candidate['errors']==['climb_location_not_established']:
+    if any(error in ('climb_location_not_established','rock_position_unresolved') for error in candidate['errors']):
         from .climb_recovery import recheck_whereabouts
         recheck_whereabouts(db,version['id'],candidate)
-    if (any(error=='source_parent_unresolved' or error.startswith('source_parent_conflict:')
+    if (any(error in ('source_parent_unresolved','container_ancestry_unresolved') or error.startswith('source_parent_conflict:')
             for error in candidate['errors'])
             and 'unfinished_subject:'+candidate['subjectId'] not in candidate['errors']):
         from .climb_recovery import recheck_ancestry
@@ -263,7 +263,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
         'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(identifier, 'revision', str(revision)),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
-        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 2, 'dependencySha256': candidate['dependencySha256'],
+        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 3, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
                      'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in candidate.get('approachRouting', [])})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
