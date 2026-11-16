@@ -68,6 +68,48 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertIn('native:1',status['issues'][0]['reasons'])
             self.assertEqual(status['issues'][1]['name'],'Synthetic climb')
 
+    def test_dispatch_eligibility_reads_current_requirements_once_per_statement(self):
+        # Cabo da Roca, 2026-11-16: joining every current requirement once per
+        # queued unit kept the climb dispatcher past its statement timeout (~500
+        # units, ~1,800 requirements), so no climb work was admitted for hours.
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import add_unit
+        f=self.fixture();outside=self.fixture(f);legacy=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,climb_rollout_subjects=%s WHERE id=%s',
+                (work.POLICY,[f['subject']],f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],)).fetchall()}
+            unit=lambda kind,data:add_unit(db,f['version'],kind,kind+':'+uid(),data)
+            listed=unit('climb_assess',{});photo=unit('climb_topo_verify',{'assetId':'needed-photo'})
+            unneeded=[unit('climb_topo_verify',{'assetId':f'other-photo-{n}'}) for n in range(4)]+[unit('climb_assess',{})]
+            beyond=unit('climb_topo_verify',{'assetId':'outside-cohort-photo'})
+            elsewhere=add_unit(db,legacy['version'],'climb_assess','legacy:'+uid(),{})
+            for subject,needs in ((f['subject'],[requirements.require(db,f['version'],'unit:'+uid(),'source-evidence',{},work_ids=[listed]),
+                                                 requirements.require(db,f['version'],'photo:'+uid(),'source-evidence',{'assetId':'needed-photo'})]),
+                                  (outside['subject'],[requirements.require(db,f['version'],'photo:'+uid(),'source-evidence',
+                                                                             {'assetId':'outside-cohort-photo'})])):
+                job=jobs[subject]
+                requirements.attach(db,job['id'],job['generation'],needs)
+                db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+            eligible={str(r['id']):r['ok'] for r in db.execute(f'''SELECT u.id,{work.preparation_sql('u')} ok
+                FROM units u WHERE u.id=ANY(%s::uuid[])''',([listed,photo,*unneeded,beyond,elsewhere],)).fetchall()}
+            self.assertIs(eligible[str(listed)],True,'listed by a current cohort requirement')
+            self.assertIs(eligible[str(photo)],True,"the photo a cohort climb's requirement reads")
+            self.assertIs(eligible[str(elsewhere)],True,'sources outside requirements-v1 keep the ordinary queue')
+            for identifier in [*unneeded,beyond]:
+                self.assertIs(eligible[str(identifier)],False,'not needed by the cohort: false, never NULL')
+            plan=db.execute(f'''EXPLAIN (ANALYZE,FORMAT JSON) SELECT u.id FROM units u
+                WHERE u.version_id=%s AND {work.preparation_sql('u')}''',(f['version'],)).fetchone()['QUERY PLAN'][0]['Plan']
+            def nodes(node):
+                yield node
+                for child in node.get('Plans',[]):yield from nodes(child)
+            reads=[n for n in nodes(plan) if n.get('Parent Relationship')=='SubPlan'
+                   and any(m.get('Relation Name')=='climb_requirements' for m in nodes(n))]
+            self.assertTrue(reads,'requirements are read by the eligibility probes')
+            self.assertEqual({n['Actual Loops'] for n in reads},{1},
+                             'each requirement set is built once per statement, not once per queued unit')
+
     def test_climb_execution_starts_despite_pending_source_maintenance_and_legacy_backlog(self):
         from rockingest_engine import climb_execution as execution,climb_work as work
         from rockingest_engine.db import enqueue
