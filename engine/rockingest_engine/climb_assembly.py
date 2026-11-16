@@ -612,24 +612,26 @@ def resume_deliveries(db):
     A delivery whose own failure handling could not commit ended without a next
     attempt; its waiting revision then held every later revision of the climb.
     Resuming repeats only the ordinary delivery: the receipt lookup, freshness
-    checks and seal decide again."""
-    rows = db.execute('''SELECT id,attempt FROM climb_outbox WHERE state IN ('pending','waiting')
-        AND created_at<now()-%s*interval '1 minute' ORDER BY created_at LIMIT 64''', (RESUME_AFTER_MINUTES,)).fetchall()
-    if not rows:
-        return []
+    checks and seal decide again.
+
+    Scheduled deliveries and this window's resumes are excluded before the
+    bound: otherwise 64 older, scheduled rows hide every stranded one behind
+    them."""
     from .climb_execution import DELIVERY
     queues = [DELIVERY, 'delivery', 'climbs']
-    active = {w['workflow_uuid'].split(':')[1] for w in db.execute('''SELECT workflow_uuid FROM dbos.workflow_status
+    active = sorted({w['workflow_uuid'].split(':')[1] for w in db.execute('''SELECT workflow_uuid FROM dbos.workflow_status
         WHERE queue_name=ANY(%s) AND status IN ('ENQUEUED','PENDING')
         UNION ALL SELECT workflow_uuid FROM dbos.workflow_status WHERE status='DELAYED' AND queue_name=ANY(%s)''',
-        (queues, queues)).fetchall() if w['workflow_uuid'].startswith('deliver-climb:')}
+        (queues, queues)).fetchall() if w['workflow_uuid'].startswith('deliver-climb:')})
+    window = int(time.time())//(RESUME_AFTER_MINUTES*60)
+    rows = db.execute('''SELECT o.id,o.attempt FROM climb_outbox o WHERE o.state IN ('pending','waiting')
+        AND o.created_at<now()-%s*interval '1 minute' AND NOT o.id::text=ANY(%s::text[])
+        AND NOT EXISTS(SELECT 1 FROM dbos.workflow_status w
+            WHERE w.workflow_uuid='deliver-climb:'||o.id::text||':'||o.attempt::text||':resumed:'||%s::text)
+        ORDER BY o.created_at LIMIT 64''', (RESUME_AFTER_MINUTES, active, window)).fetchall()
     resumed = []
     for row in rows:
-        if str(row['id']) in active:
-            continue
-        key = f"deliver-climb:{row['id']}:{row['attempt']}:resumed:{int(time.time())//(RESUME_AFTER_MINUTES*60)}"
-        if db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s', (key,)).fetchone():
-            continue
+        key = f"deliver-climb:{row['id']}:{row['attempt']}:resumed:{window}"
         enqueue(db, 'deliver_climb', key, [str(row['id']), row['attempt']], queue=DELIVERY)
         resumed.append(str(row['id']))
     if resumed:

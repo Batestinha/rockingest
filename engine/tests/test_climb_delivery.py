@@ -651,6 +651,30 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()['generation'],
                              before+1,'the climb is woken without the shared row')
 
+    def test_older_scheduled_deliveries_never_hide_a_stranded_one(self):
+        from rockingest_engine import climb_execution as execution
+        from rockingest_engine.db import enqueue
+        f,version,owner,row=self.ready()
+        with connect() as db:
+            db.execute("UPDATE climb_outbox SET state='waiting',attempt=6,created_at=now()-interval '1 hour' WHERE id=%s",(row['id'],))
+            db.execute("UPDATE dbos.workflow_status SET status='ERROR' WHERE workflow_uuid=%s",('deliver-climb:'+str(row['id'])+':0',))
+            scheduled=[]
+            for n in range(64):
+                clone=uid();scheduled.append(clone)
+                db.execute('''INSERT INTO climb_outbox(id,assembly_id,source_id,version_id,climb_id,revision,payload,payload_sha256,created_at)
+                    SELECT %s,assembly_id,source_id,version_id,climb_id,revision,jsonb_set(payload,'{idempotencyKey}',to_jsonb(%s::text)),
+                    payload_sha256,now()-interval '2 hours'-%s*interval '1 second' FROM climb_outbox WHERE id=%s''',(clone,clone,n,row['id']))
+                enqueue(db,'deliver_climb','deliver-climb:'+clone+':0',[clone,0],queue=execution.DELIVERY)
+            resumed=[]
+            # This disposable database may also hold other tests' stranded rows;
+            # each pass resumes up to 64 of them, and resumed rows leave the bound.
+            for _ in range(10):
+                batch=assembly.resume_deliveries(db);resumed+=batch
+                if str(row['id']) in batch or not batch:break
+            self.assertIn(str(row['id']),resumed,'64 older, scheduled deliveries do not hide it')
+            self.assertFalse(set(scheduled)&set(resumed),'a scheduled delivery is left alone')
+            db.rollback()
+
     def test_a_waiting_delivery_without_a_scheduled_attempt_is_resumed_once(self):
         f,version,owner,row=self.ready();key='deliver-climb:'+str(row['id'])+':0'
         with connect() as db:
