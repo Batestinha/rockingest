@@ -1,5 +1,5 @@
 FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef AS clients
-RUN npm install -g @openai/codex@0.159.3 @anthropic-ai/claude-code@2.1.286 @google/gemini-cli@0.62.0 @xai-official/grok@1.0.49
+RUN npm install -g @openai/codex@0.159.3 @anthropic-ai/claude-code@2.1.323 @google/gemini-cli@0.62.0 @xai-official/grok@1.0.49
 FROM clients AS climb-assembly
 WORKDIR /assembly-input/packages/climb-assembly
 COPY vendor/rockexplorer /assembly-input/vendor/rockexplorer
@@ -19,7 +19,7 @@ COPY --from=clients /usr/local/lib/node_modules/@xai-official /usr/local/lib/nod
 RUN ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude && ln -s /usr/local/lib/node_modules/@google/gemini-cli/bundle/gemini.js /usr/local/bin/gemini \
   && ln -s /usr/local/lib/node_modules/@xai-official/grok/bin/grok-native /usr/local/bin/grok \
   && test "$(codex --version | awk '{print $2}')" = "0.159.3" \
-  && test "$(HOME=/tmp claude --version | awk '{print $1}')" = "2.1.286" \
+  && test "$(HOME=/tmp claude --version | awk '{print $1}')" = "2.1.323" \
   && test "$(HOME=/tmp gemini --version)" = "0.62.0" \
   && test "$(HOME=/tmp GROK_HOME=/tmp/.grok grok --version | awk '{print $2}')" = "1.0.49" && rm -rf /tmp/.grok
 COPY engine/requirements.txt /app/requirements.txt
