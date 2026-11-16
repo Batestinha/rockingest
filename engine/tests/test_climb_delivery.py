@@ -128,14 +128,14 @@ class ClimbDeliveryTests(unittest.TestCase):
 
     def test_cleanup_finishes_a_photos_correction_before_its_next_neighbour(self):
         fixtures.save_settings(self,{'configuration':{},'revision':1})
-        f=self.fixture();root='photo-first-'+uid();seen=[]
+        f=self.fixture();root='photo-first-'+uid();asset=uid();seen=[]
         with connect() as db:
             db.execute('UPDATE settings SET paused=false WHERE id=1')
             db.execute('UPDATE sources SET auto_publish=true WHERE id=%s',(f['source'],))
-            first=add_unit(db,f['version'],'climb_topo_cleanup',root,{'photo':'first'})
+            first=add_unit(db,f['version'],'climb_topo_cleanup',root,{'photo':'first','assetId':asset})
             db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(first,))
-            add_unit(db,f['version'],'climb_topo_cleanup','photo-neighbour-'+uid(),{'photo':'neighbour'})
-            add_unit(db,f['version'],'climb_topo_cleanup','photo-correction-'+uid(),{'photo':'first-correction','cleanupRootKey':root})
+            add_unit(db,f['version'],'climb_topo_cleanup','photo-neighbour-'+uid(),{'photo':'neighbour','assetId':uid()})
+            add_unit(db,f['version'],'climb_topo_cleanup','photo-correction-'+uid(),{'photo':'first-correction','assetId':asset,'cleanupRootKey':root})
         def observe(data,*args):
             from rockingest_engine.topo_repair import RepairYielded
             seen.append(data['photo']);raise RepairYielded()

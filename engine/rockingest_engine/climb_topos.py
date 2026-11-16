@@ -28,7 +28,7 @@ def display_ready(receipt):
     """Preserving source evidence does not prove a clean display photograph."""
     return bool(receipt and receipt.get('preparation')
                 and receipt.get('outcome') == receipt['preparation'].get('outcome')
-                and receipt['preparation']['outcome'] in ('CLEANED', 'ALREADY_CLEAN'))
+                and receipt['preparation'].get('outcome') in ('CLEANED', 'ALREADY_CLEAN'))
 
 
 def groups(values):
