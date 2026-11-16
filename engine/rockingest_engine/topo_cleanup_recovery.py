@@ -24,6 +24,7 @@ ESCALATION_ROUNDS = 2
 SWEEP_SECONDS = 600
 MAX_REGION_SHARE = .02
 MAX_MASK_SHARE = .12
+MAX_LOCALIZATION_PARTS = 64
 REGIONS_SCHEMA = {'type': 'array', 'maxItems': 96, 'items': {
     'type': 'object', 'properties': {
         'reason': {'type': 'string', 'minLength': 1, 'maxLength': 300},
@@ -78,11 +79,28 @@ def mask_key(root, number):
     return wire_digest([root, MASK_RECIPE, number])
 
 
-def mask(shape, regions):
+def localization_limit(result):
+    """A bound union has one single-response allowance per validated part.
+
+    The join resolver verifies the exact retained parts before this result reaches
+    commit. Ordinary native responses retain their original 96-polygon bound.
+    """
+    parts = result.get('localization', {}).get('assembledNativeLocalizations')
+    if parts is None:
+        return REGIONS_SCHEMA['maxItems']
+    if not isinstance(parts, list) or len(parts) > MAX_LOCALIZATION_PARTS or len(set(parts)) != len(parts):
+        raise ValueError('topo_ink_parts_bound')
+    return len(parts) * REGIONS_SCHEMA['maxItems']
+
+
+def mask(shape, regions, *, max_regions=REGIONS_SCHEMA['maxItems']):
     """Reject wide/degenerate masks instead of repainting a rock face."""
     import cv2
     import numpy as np
-    jsonschema.validate(regions, REGIONS_SCHEMA)
+    if (type(max_regions) is not int or not 0 <= max_regions <=
+            MAX_LOCALIZATION_PARTS * REGIONS_SCHEMA['maxItems'] * (MAX_ROUNDS + ESCALATION_ROUNDS)):
+        raise ValueError('topo_repair_regions_bound')
+    jsonschema.validate(regions, {**REGIONS_SCHEMA, 'maxItems': max_regions})
     h, w = shape[:2]
     output = np.zeros((h, w), 'uint8')
     for region in regions:
@@ -134,7 +152,8 @@ def recover_mask(db, version_id, root):
     # Bounds still apply with the corrected margin. Never turn a rejected
     # native mask into permission to paint a larger part of the photograph.
     try:
-        mask((data['result']['height'], data['result']['width']), data['repairRegions'])
+        mask((data['result']['height'], data['result']['width']), data['repairRegions'],
+             max_regions=data.get('repairRegionLimit', REGIONS_SCHEMA['maxItems']))
     except (ValueError, jsonschema.ValidationError):
         return
     next_data = {k: copy.deepcopy(v) for k, v in data.items()
@@ -162,14 +181,18 @@ def queue(db, unit, result):
     # Enforce geometric bounds before admitting expensive image work. The
     # normalized polygons also bind correctly when display_photo upscales.
     try:
-        if accumulated:mask((data['result']['height'], data['result']['width']), accumulated)
+        limit = localization_limit(result)
+        jsonschema.validate(regions, {**REGIONS_SCHEMA, 'maxItems': limit})
+        limit = (data.get('repairRegionLimit', REGIONS_SCHEMA['maxItems']) if data.get('repairRegions') else 0) + limit
+        if accumulated:
+            mask((data['result']['height'], data['result']['width']), accumulated, max_regions=limit)
     except (ValueError, jsonschema.ValidationError):
         return 'mask_rejected'
     root = data.get('cleanupRootKey', unit['input_key'])
     next_data = {k: copy.deepcopy(v) for k, v in data.items()
                  if k not in ('result', 'cleanupId', 'images', 'topoVerification', 'sourceLineRegistration')}
     next_data.update({'cleanupRootKey': root, 'repairRecipe': RECIPE,
-                     'repairRound': number + 1, 'repairRegions': accumulated,
+                     'repairRound': number + 1, 'repairRegions': accumulated, 'repairRegionLimit': limit,
                      'repairReason': 'line_tracing_recipe_changed' if retrace else 'remaining_ink',
                      'previousVerificationId': str(unit['id'])})
     add_unit(db, unit['version_id'], 'climb_topo_cleanup', repair_key(root, number + 1), next_data)

@@ -5,6 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
+import jsonschema
 from PIL import Image
 from psycopg.types.json import Jsonb
 
@@ -165,6 +166,81 @@ class InkRegionTests(unittest.TestCase):
             forged=copy.deepcopy(part);forged['input']['cleanupId']=uid()
             with self.assertRaisesRegex(ValueError,'topo_ink_review_binding'):
                 regions.commit(db,forged,self.ink())
+
+    def joined_parts(self, db, unit, boxes, count=1):
+        plan = self.plan(db, unit)
+        climb_topos.commit(db, plan, {'reason': 'Synthetic independent ink regions', 'regions': boxes, 'provider': {}})
+        ids = db.execute('SELECT receipt FROM units WHERE id=%s', (plan['id'],)).fetchone()['receipt']['parts']
+        for identifier in ids:
+            part = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            result = self.ink()
+            result['remainingInk'] = [copy.deepcopy(result['remainingInk'][0]) for _ in range(count)]
+            climb_topos.commit(db, part, result)
+        return db.execute('SELECT * FROM units WHERE version_id=%s AND input_key=%s',
+                          (unit['version_id'], regions.keys(unit['input_key'])[1])).fetchone(), ids
+
+    def test_more_than_one_response_of_retained_ink_reaches_bounded_cleanup(self):
+        f, unit, values = self.fixture(staged=True)
+        boxes = [{'reason': 'Small ink', 'left': x, 'right': x+.1, 'top': x, 'bottom': x+.1} for x in (.1, .6)]
+        with connect() as db, patch('rockingest_engine.provider.invoke') as native:
+            joined, ids = self.joined_parts(db, unit, boxes, count=50)
+            before = db.execute('SELECT id,input,receipt FROM units WHERE id=ANY(%s::uuid[]) ORDER BY id', (ids,)).fetchall()
+            result = regions.combine(db, joined)
+            self.assertEqual(len(result['remainingInk']), 100)
+            with self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate({'reason': result['reason'], 'remainingInk': result['remainingInk']}, steps.INK_SCHEMA)
+            climb_topos.commit(db, joined, result)
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (joined['id'],)).fetchone()['receipt']
+            self.assertEqual(receipt['repairStatus'], 'queued')
+            self.assertEqual(receipt['outcome'], 'UNRESOLVED')
+            retry = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",
+                               (f['version'], recovery.repair_key(unit['input_key'], 1))).fetchone()
+            self.assertEqual(retry['input']['repairRegions'], result['remainingInk'])
+            self.assertEqual(retry['input']['repairRegionLimit'], len(ids)*recovery.REGIONS_SCHEMA['maxItems'])
+            with patch('rockingest_engine.topo_repair._session'), \
+                    patch('rockingest_engine.topo_repair.paint_out', side_effect=lambda session, rgb, mask, checkpoint: rgb), \
+                    patch('rockingest_engine.topo_repair.clear_leftovers', side_effect=lambda session, rgb, fixed, *args: fixed), \
+                    patch('rockingest_engine.topo_repair.display_photo', side_effect=lambda image: image):
+                cleaned = climb_topos.clean(retry['input'], 'unused', lambda: None)
+            self.assertTrue(cleaned['attempted'])
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+            self.assertEqual(db.execute('SELECT id,input,receipt FROM units WHERE id=ANY(%s::uuid[]) ORDER BY id', (ids,)).fetchall(), before)
+            native.assert_not_called()
+            # A larger union never relaxes a part's bound or its image binding.
+            with db.transaction(force_rollback=True):
+                broken = copy.deepcopy(before[0]['input']); broken['images'] = ['wrong-image']
+                db.execute('UPDATE units SET input=%s WHERE id=%s', (Jsonb(broken), before[0]['id']))
+                with self.assertRaisesRegex(ValueError, 'topo_ink_part_binding'):
+                    regions.combine(db, joined)
+            with db.transaction(force_rollback=True):
+                broken = copy.deepcopy(before[0]['receipt']); broken['remainingInk'] *= 2
+                db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(broken), before[0]['id']))
+                with self.assertRaises(jsonschema.ValidationError):
+                    regions.combine(db, joined)
+
+    def test_over_area_union_finishes_unresolved_without_an_identical_retry(self):
+        f, unit, values = self.fixture(staged=True)
+        boxes = [{'reason': 'Scattered ink', 'left': x, 'right': x+.1, 'top': y, 'bottom': y+.1}
+                 for x in (.1, .3, .5, .7) for y in (.1, .3, .5, .7)]
+        with connect() as db:
+            joined, _ = self.joined_parts(db, unit, boxes)
+            result = regions.combine(db, joined)
+            climb_topos.commit(db, joined, result)
+            completed = db.execute('SELECT * FROM units WHERE id=%s', (joined['id'],)).fetchone()
+            self.assertEqual(completed['receipt']['repairStatus'], 'mask_rejected')
+            self.assertEqual(completed['receipt']['outcome'], 'UNRESOLVED')
+            self.assertEqual(completed['error_code'], 'topo_verification_unresolved')
+            self.assertIsNotNone(completed['completed_at'])
+            self.assertIsNone(completed['retry_at'])
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+            self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'", (f['version'],)).fetchone()['n'], 1)
+
+    def test_a_native_verdict_cannot_claim_an_unvalidated_union_allowance(self):
+        _, unit, _ = self.fixture()
+        verdict = {**self.verdict(), 'remainingInk': self.ink()['remainingInk']*100,
+                   'localization': {'assembledNativeLocalizations': [uid(), uid()]}}
+        with connect() as db, self.assertRaises(jsonschema.ValidationError):
+            climb_topos.commit(db, unit, verdict)
 
     def test_empty_localization_never_accepts_a_photo_or_masks_a_rectangle(self):
         f,unit,values=self.fixture(staged=True)

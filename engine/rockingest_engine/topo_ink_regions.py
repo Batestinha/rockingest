@@ -16,7 +16,7 @@ from .db import add_unit, audit, enqueue
 POLICY = 'topo-ink-regions-v1'
 KEY = 'topoVerification'
 STAGES = ('ink_regions', 'ink_region', 'ink_join')
-MAX_PARTS = 64
+MAX_PARTS = recovery.MAX_LOCALIZATION_PARTS
 # Rounding/dilation still fit the existing 2% polygon bound.
 PART_SHARE = .015
 NUMBER = {'type': 'number', 'minimum': 0, 'maximum': 1}
@@ -284,10 +284,13 @@ def combine(db, unit):
         if (not part['receipt'] or part['input'][KEY].get('planId') != str(plan['id'])
                 or part['input'][KEY]['stage'] != 'ink_region' or not same_cleanup(part['input'], data)):
             raise ValueError('topo_ink_part_binding')
+        jsonschema.validate(part['receipt']['remainingInk'], recovery.REGIONS_SCHEMA)
         regions += part['receipt']['remainingInk']
-    jsonschema.validate(regions, recovery.REGIONS_SCHEMA)
-    if regions:
-        recovery.mask((data['result']['height'], data['result']['width']), regions)
+    jsonschema.validate(regions, {**recovery.REGIONS_SCHEMA,
+                                'maxItems': len(ids) * recovery.REGIONS_SCHEMA['maxItems']})
+    # queue() checks the complete accumulated mask. A valid localization whose
+    # union exceeds the area bound must finish as unresolved/mask_rejected,
+    # rather than retrying this deterministic join forever.
     return {'remainingInk': regions, 'reason': plan['receipt']['reason'],
             'provider': {'assembledNativeLocalizations': ids, 'planId': str(plan['id'])}}
 

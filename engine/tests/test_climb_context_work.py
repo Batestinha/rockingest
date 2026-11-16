@@ -190,6 +190,84 @@ class ContextScopeTests(unittest.TestCase):
 
 
 class ContextNativePersistence(unittest.TestCase):
+    def recovery_fixture(self, db, fixture):
+        identifier, work_id, packet, graph = fixture
+        original = db.execute('SELECT * FROM units WHERE id=%s', (work_id,)).fetchone()
+        version = db.execute('SELECT * FROM versions WHERE id=%s', (original['version_id'],)).fetchone()
+        db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s", (version['source_id'],))
+        with patch.object(engine, 'handoff_context', side_effect=lambda db, row, packet, **kw: packet):
+            engine.commit(db, original, version, {'graph': graph, 'validation': k.validate(graph, packet)})
+        job = db.execute('SELECT * FROM climb_work WHERE version_id=%s', (version['id'],)).fetchone()
+        root = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+        review = db.execute("SELECT * FROM units WHERE input->>'rootId'=%s AND kind='review_interpretation' ORDER BY ordinal DESC LIMIT 1", (identifier,)).fetchone()
+        context = {'policy': 'climb-context-work-v1', 'climbId': str(job['id']), 'rootId': identifier,
+                   'originRevisionId': str(root['revision_id']), 'targets': ['entity:c']}
+        return version, job, root, {**review, 'input': {**review['input'], 'climbContext': context}}
+
+    def test_current_climb_recovery_survives_replaced_native_requirements(self):
+        from rockingest_engine import climb_work
+        from rockingest_engine.db import connect, add_unit, uid
+        fixture = self.fixture()
+        with connect() as db:
+            version, job, root, unit = self.recovery_fixture(db, fixture)
+            self.assertFalse(db.execute('SELECT 1 FROM climb_dependencies WHERE work_id=%s', (job['id'],)).fetchone())
+            broad = {**unit, 'input': {k: v for k, v in unit['input'].items() if k != 'climbContext'}}
+            self.assertEqual(climb_work.eligible_units(db, [broad]), [], 'A claimed page still cannot resume optional work')
+            before = copy.deepcopy(unit)
+            for kind in ('review_interpretation', 'repair_interpretation', 'diagnose_interpretation'):
+                selected = {**unit, 'kind': kind}
+                self.assertEqual(climb_work.eligible_units(db, [selected]), [selected])
+            self.assertEqual(unit, before)
+            self.assertEqual(db.execute('SELECT * FROM interpretation_units WHERE id=%s', (root['id'],)).fetchone(), root)
+            self.assertFalse(db.execute('SELECT 1 FROM interpretation_checks WHERE interpretation_id=%s', (root['id'],)).fetchone())
+            self.assertFalse(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s', (version['id'],)).fetchone())
+            # A repaired graph retains its original selected context.
+            revision = uid(); work = add_unit(db, version['id'], 'repair_interpretation', uid(), {})
+            db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)
+                SELECT %s,interpretation_id,id,%s,graph_blob,validation FROM interpretation_revisions WHERE id=%s''',
+                (revision, work, root['revision_id']))
+            db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s', (revision, root['id']))
+            self.assertEqual(climb_work.eligible_units(db, [unit]), [unit])
+            canonical = uid()
+            db.execute('UPDATE climb_work SET climb_id=%s WHERE id=%s', (canonical, job['id']))
+            self.assertEqual(climb_work.eligible_units(db, [unit]), [unit], 'A selected work ID remains bound after canonical assembly')
+            unit['input']['climbContext']['climbId'] = canonical
+            self.assertEqual(climb_work.eligible_units(db, [unit]), [unit])
+            db.rollback()
+
+    def test_recovery_context_rejects_stale_foreign_and_outside_cohort_work(self):
+        from rockingest_engine import climb_work
+        from rockingest_engine.db import connect, uid
+        fixture = self.fixture(); foreign = self.fixture()
+        with connect() as db:
+            version, job, root, unit = self.recovery_fixture(db, fixture)
+            other_version, _, other_root, _ = self.recovery_fixture(db, foreign)
+            for changes in ({'policy': 'other'}, {'climbId': uid()}, {'rootId': str(other_root['id'])},
+                            {'originRevisionId': str(other_root['revision_id'])}, {'originRevisionId': 'bad'},
+                            {'targets': []}, {'targets': ['graph']}, {'targets': 'entity:c'}):
+                with self.subTest(context=changes):
+                    bad = {**unit, 'input': {**unit['input'], 'climbContext': {**unit['input']['climbContext'], **changes}}}
+                    self.assertEqual(climb_work.eligible_units(db, [bad]), [])
+            foreign_unit = {**unit, 'version_id': other_version['id']}
+            self.assertEqual(climb_work.recovery_context_units(db, [foreign_unit]), set())
+            for state in ('imported', 'withdrawn', 'superseded'):
+                db.execute('UPDATE climb_work SET state=%s WHERE id=%s', (state, job['id']))
+                self.assertEqual(climb_work.eligible_units(db, [unit]), [])
+            db.execute("UPDATE climb_work SET state='blocked' WHERE id=%s", (job['id'],))
+            db.execute('UPDATE sources SET climb_rollout_subjects=%s WHERE id=%s', ([uid()], version['source_id']))
+            self.assertEqual(climb_work.eligible_units(db, [unit]), [])
+            db.execute('UPDATE sources SET climb_rollout_subjects=%s WHERE id=%s', ([job['subject_id']], version['source_id']))
+            self.assertEqual(climb_work.eligible_units(db, [unit]), [unit])
+            db.execute('UPDATE sources SET retired_at=now() WHERE id=%s', (version['source_id'],))
+            self.assertEqual(climb_work.eligible_units(db, [unit]), [])
+            db.execute('UPDATE sources SET retired_at=NULL WHERE id=%s', (version['source_id'],))
+            db.execute('UPDATE versions SET current=false WHERE id=%s', (version['id'],))
+            self.assertEqual(climb_work.eligible_units(db, [unit]), [])
+            db.execute('UPDATE versions SET current=true WHERE id=%s', (version['id'],))
+            db.execute('UPDATE climb_work SET source_id=%s WHERE id=%s', (other_version['source_id'], job['id']))
+            self.assertEqual(climb_work.eligible_units(db, [unit]), [])
+            db.rollback()
+
     def test_unverified_entry_owns_work_and_finished_context_does_not_resume_whole_page(self):
         from rockingest_engine.climb_context_work import admit
         from rockingest_engine.db import connect

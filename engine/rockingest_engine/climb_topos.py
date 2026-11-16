@@ -111,7 +111,8 @@ def clean(data, model, checkpoint):
     checkpoint()
     mask = repair.ink_mask(rgb, lines) if lines else None
     if data.get('repairRegions'):
-        extra = recovery.mask(rgb.shape, data['repairRegions'])
+        extra = recovery.mask(rgb.shape, data['repairRegions'],
+                              max_regions=data.get('repairRegionLimit', recovery.REGIONS_SCHEMA['maxItems']))
         mask = extra if mask is None else mask | extra
     fixed = rgb
     attempted = bool(mask is not None and mask.any())
@@ -293,7 +294,12 @@ def commit(db, unit, result):
         return topo_ink_regions.commit(db, unit, result)
     if climb_topo_review.active(unit['input']):
         result = climb_topo_review.resolve(db, unit, result)
-    jsonschema.validate({k: result[k] for k in VERIFY_SCHEMA['properties'] if k in result}, VERIFY_SCHEMA)
+    joined = (topo_ink_regions.active(unit['input'])
+              and unit['input']['topoVerification']['stage'] == 'ink_join')
+    limit = recovery.localization_limit(result) if joined else recovery.REGIONS_SCHEMA['maxItems']
+    schema = {**VERIFY_SCHEMA, 'properties': {**VERIFY_SCHEMA['properties'],
+        'remainingInk': {**recovery.REGIONS_SCHEMA, 'maxItems': limit}}}
+    jsonschema.validate({k: result[k] for k in schema['properties'] if k in result}, schema)
     data = unit['input']
     cleaned = db.execute("SELECT receipt FROM units WHERE id=%s AND kind='climb_topo_cleanup'", (data['cleanupId'],)).fetchone()
     if not cleaned or cleaned['receipt'] != data['result']: raise ValueError('topo_cleanup_receipt_binding')

@@ -59,6 +59,49 @@ def scheduling_rows(db, versions):
     return list(indexed.values())
 
 
+def recovery_context_units(db, units):
+    """Keep required native recovery runnable after outline/inventory adoption.
+
+    Those proofs can replace a native requirement while a missing position still
+    needs that original reading. The retained context must belong to an unfinished
+    climb in the current source/cohort and to a real revision of the same root.
+    Repairs may advance the root beyond that origin revision.
+    """
+    from uuid import UUID
+    from .climb_context_work import active
+    contexts=[]
+    for unit in units:
+        data=unit['input']; context=data.get('climbContext')
+        if (unit['kind'] not in ('review_interpretation','repair_interpretation','diagnose_interpretation')
+                or not active(context) or context.get('rootId') != data.get('rootId')
+                or not isinstance(context.get('climbId'),str) or not context['climbId']
+                or not isinstance(context.get('targets'),list) or not context['targets']
+                or any(not isinstance(t,str) or t.partition(':')[0] not in
+                       ('entity','claim','feature','coverage') or not t.partition(':')[2]
+                       for t in context['targets'])):
+            continue
+        try:
+            identifiers={key:str(UUID(str(value))) for key,value in {
+                'version_id':unit['version_id'],'root_id':data['rootId'],
+                'revision_id':context.get('originRevisionId')}.items()}
+        except (ValueError,TypeError,AttributeError):
+            continue
+        contexts.append({**identifiers,'unit_id':str(unit['id']),'climb_id':context['climbId']})
+    if not contexts:return set()
+    return {r['unit_id'] for r in db.execute('''SELECT DISTINCT c.unit_id
+        FROM jsonb_to_recordset(%s) AS c(unit_id text,version_id uuid,root_id uuid,revision_id uuid,climb_id text)
+        JOIN interpretation_units i ON i.id=c.root_id AND i.version_id=c.version_id
+        JOIN interpretation_revisions r ON r.id=c.revision_id AND r.interpretation_id=i.id
+        JOIN climb_work w ON w.version_id=c.version_id
+            AND (w.climb_id=c.climb_id OR w.id::text=c.climb_id)
+        JOIN versions v ON v.id=w.version_id AND v.source_id=w.source_id
+        JOIN sources s ON s.id=w.source_id
+        WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
+        AND w.state NOT IN ('imported','withdrawn','superseded')
+        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))''',
+        (Jsonb(contexts),POLICY))}
+
+
 def eligible_units(db, units):
     """Do not spend on obsolete page-wide/preparation work after activation.
 
@@ -87,6 +130,7 @@ def eligible_units(db, units):
         if data.get('rootId'):roots.add((version,data['rootId']))
         if data.get('assetId'):assets.add((version,data['assetId']))
         work.update(str(i) for i in row['work_ids'])
+    recovery=recovery_context_units(db,[u for u in units if str(u['version_id']) in modes])
     result=[]
     for unit in units:
         version=str(unit['version_id']);data=unit['input']
@@ -95,7 +139,7 @@ def eligible_units(db, units):
         root=data.get('rootId')
         if root and ((version,root) in roots or modes[version] is None and (unit['kind']=='understand' or root not in claimed)):
             result.append(unit)
-        elif str(unit['id']) in work or (version,data.get('assetId')) in assets:
+        elif str(unit['id']) in recovery or str(unit['id']) in work or (version,data.get('assetId')) in assets:
             result.append(unit)
         elif not root and not unit['kind'].startswith('climb_'):
             result.append(unit) # Capture and deterministic source prerequisites.
