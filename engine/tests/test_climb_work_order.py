@@ -191,7 +191,7 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
         self.db.execute('''
             CREATE TEMP TABLE climb_assemblies(id uuid,version_id uuid,climb_id text,state text,
                 candidate jsonb,created_at timestamptz DEFAULT now());
-            CREATE TEMP TABLE units(id uuid,version_id uuid,kind text,ordinal bigint,attempt integer DEFAULT 0,
+            CREATE TEMP TABLE units(id uuid,version_id uuid,kind text,input_key text,ordinal bigint,attempt integer DEFAULT 0,
                 input jsonb,receipt jsonb,workflow_id text,retry_at timestamptz);
             CREATE TEMP TABLE facts(id uuid,field text,subject_key text,ready boolean DEFAULT false,
                 superseded boolean DEFAULT false,removed boolean DEFAULT false);
@@ -372,6 +372,44 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
             self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (ids[1],))
             self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), ids[0])
         self.assertTrue(all(r['receipt'] is None for r in self.db.execute('SELECT receipt FROM units').fetchall()))
+
+    def test_topo_followups_keep_the_photo_position_in_a_large_queue(self):
+        root, followup, asset = [str(uuid4()) for _ in range(3)]
+        original = {'assetId': asset, 'images': ['immutable-original']}
+        self.db.execute('''INSERT INTO units(id,version_id,kind,input_key,ordinal,input,receipt)
+            VALUES(%s,%s,'climb_topo_cleanup','photo-root',1,%s,'{}')''',
+            (root, self.version, Jsonb(original)))
+        waiting = [str(uuid4()) for _ in range(300)]
+        with self.db.cursor() as cursor:
+            cursor.executemany('''INSERT INTO units(id,version_id,kind,ordinal,input)
+                VALUES(%s,%s,'climb_topo_verify',%s,'{}')''',
+                [(identifier, self.version, n + 10) for n, identifier in enumerate(waiting)])
+        data = {**original, 'cleanupRootKey': 'photo-root', 'repairRound': 1,
+                'topoVerification': {'stage': 'ink_region'}}
+        self.db.execute('''INSERT INTO units(id,version_id,kind,ordinal,input)
+            VALUES(%s,%s,'climb_topo_verify',1000,%s)''', (followup, self.version, Jsonb(data)))
+        first = self.db.execute('SELECT * FROM units WHERE id=%s', (waiting[0],)).fetchone()
+        chosen = order.preparation(self.db, first, ['climb_topo_verify'])
+        self.assertEqual(str(chosen['id']), followup,
+                         'A continuation must not fall beyond the bounded candidate window')
+        self.assertEqual(chosen['input'], data)
+        self.assertIsNone(chosen['receipt'])
+        for condition in ("retry_at=now()+interval '1 hour'", "workflow_id='running'"):
+            self.db.execute('UPDATE units SET retry_at=NULL,workflow_id=NULL WHERE id=%s', (followup,))
+            self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (followup,))
+            self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), waiting[0])
+        self.db.execute('UPDATE units SET retry_at=NULL,workflow_id=NULL WHERE id=%s', (followup,))
+        for change in ({'assetId': str(uuid4())}, {'cleanupRootKey': 'another-photo'}):
+            self.db.execute('UPDATE units SET input=%s WHERE id=%s', (Jsonb({**data, **change}), followup))
+            self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), waiting[0])
+        self.db.execute('UPDATE units SET input=%s WHERE id=%s', (Jsonb(data), followup))
+        for column, value in (('version_id', str(uuid4())), ('kind', 'climb_photo_check'), ('receipt', None)):
+            with self.subTest(column=column):
+                self.db.execute('SAVEPOINT wrong_root')
+                self.db.execute('UPDATE units SET '+column+'=%s WHERE id=%s', (value, root))
+                self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), waiting[0])
+                self.db.execute('ROLLBACK TO SAVEPOINT wrong_root')
+        self.assertEqual(self.db.execute('SELECT input FROM units WHERE id=%s', (followup,)).fetchone()['input'], data)
 
     def test_oversized_hint_inventory_falls_back_without_dropping_or_editing_work(self):
         self.assembly(); self.publication()

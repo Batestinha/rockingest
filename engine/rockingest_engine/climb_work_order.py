@@ -28,14 +28,21 @@ def preparation(db, first, kinds):
     if not first or not first['kind'].startswith('climb_'):
         return first
     from .climb_work import preparation_sql
-    rows = db.execute('''SELECT id,version_id,kind,ordinal,attempt,
-        jsonb_build_object('subjectIds',coalesce(input->'subjectIds','[]'::jsonb),
-          'assetId',input->'assetId',
-          'approachId',coalesce(input->'approachId',input#>'{approach,id}'),
-          'climb',jsonb_build_object('id',input#>'{climb,id}')) input
-        FROM units u WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
-        AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())
-        AND '''+preparation_sql()+''' ORDER BY ordinal LIMIT 257''',
+    # A photo's bounded cleanup/review/localization chain keeps its original
+    # queue position. Otherwise every new follow-up falls outside this window
+    # again (Cabo, 2026-11-16: a finished cleanup's review behind 1,033 jobs).
+    rows = db.execute('''SELECT u.id,u.version_id,u.kind,u.ordinal,u.attempt,
+        jsonb_build_object('subjectIds',coalesce(u.input->'subjectIds','[]'::jsonb),
+          'assetId',u.input->'assetId',
+          'approachId',coalesce(u.input->'approachId',u.input#>'{approach,id}'),
+          'climb',jsonb_build_object('id',u.input#>'{climb,id}')) input
+        FROM units u LEFT JOIN units photo_root ON u.kind IN ('climb_topo_cleanup','climb_topo_verify')
+          AND photo_root.version_id=u.version_id AND photo_root.kind='climb_topo_cleanup'
+          AND photo_root.input_key=u.input->>'cleanupRootKey'
+          AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL
+        WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
+        AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
+        AND '''+preparation_sql()+''' ORDER BY coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 257''',
         (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
     from .climb_work import eligible_units
     rows=eligible_units(db,rows)
@@ -49,7 +56,7 @@ def preparation(db, first, kinds):
         selected = structure[0]
     else:
         if len(rows)<=256:annotate(db, rows)
-        selected = choose(rows) or next((r for r in rows if r['id']==first['id']),rows[0])
+        selected = choose(rows) or rows[0]
     # Callers executing cleanup need the exact original input, not the hints.
     full = db.execute('SELECT * FROM units WHERE id=%s', (selected['id'],)).fetchone()
     full.update({key: selected[key] for key in ('climb_work', 'climb_focus', 'climb_anchor') if key in selected})
