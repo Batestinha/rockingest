@@ -1,4 +1,5 @@
 """Import totals come from the owner's canonical inventory, never fact receipts."""
+from .climb_requirements import current_generation_sql
 
 
 def summary(db, source_id, version_id):
@@ -21,10 +22,10 @@ def summary(db, source_id, version_id):
             WHERE version_id=%s GROUP BY state''',(version_id,))}
         states={'pending':sum(work_states.get(s,0) for s in ('pending','running','waiting','blocked')),
                 'failed':work_states.get('failed',0)}
-        issues=db.execute('''SELECT coalesce(w.climb_id,w.id::text) climb_id,
-            coalesce(nullif(a.candidate#>>'{records,0,fields,name}',''),
-                CASE WHEN a.candidate#>'{records,0}' IS NOT NULL THEN
-                    'Unnamed climb'||coalesce(' · '||nullif(a.candidate#>>'{records,0,fields,printedLabel}',''),'')
+        issues=db.execute(f'''SELECT coalesce(w.climb_id,w.id::text) climb_id,
+            coalesce(nullif(a.candidate#>>'{{records,0,fields,name}}',''),
+                CASE WHEN a.candidate#>'{{records,0}}' IS NOT NULL THEN
+                    'Unnamed climb'||coalesce(' · '||nullif(a.candidate#>>'{{records,0,fields,printedLabel}}',''),'')
                 WHEN entry.name IS NULL THEN 'Source climb awaiting evidence'
                 ELSE coalesce(nullif(entry.name,''),'Unnamed climb'||coalesce(' · '||nullif(entry.source_label,''),'')) END,
                 'Source climb awaiting evidence') name,
@@ -32,7 +33,7 @@ def summary(db, source_id, version_id):
             w.blocker||jsonb_build_array('workflow_stage:'||w.state)||coalesce((
                 SELECT jsonb_agg(kind||':'||n) FROM (SELECT r.kind,count(*) n
                 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
-                WHERE d.work_id=w.id AND d.generation=greatest(w.completed_generation,w.queued_generation)
+                WHERE d.work_id=w.id AND d.generation={current_generation_sql()}
                 AND r.state NOT IN ('verified','absent') GROUP BY r.kind ORDER BY r.kind) needs),'[]'::jsonb) reasons
             FROM climb_work w JOIN sources s ON s.id=w.source_id
             LEFT JOIN climb_assemblies a ON a.id=w.assembly_id
