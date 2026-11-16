@@ -1758,8 +1758,10 @@ class ExtendedPersistenceTests(PersistenceTests):
             with self.assertRaisesRegex(RuntimeError,'provider_input_changed'):
                 provider.invoke('topo_extraction','prompt',semantics.SCHEMA,identifier,0,settings,image_blobs=list(reversed(images)))
 
-    def test_delivery_copies_evidence_then_sends_exact_seal(self):
-        from pathlib import Path
+    def test_retained_fact_delivery_sends_nothing_and_requests_climb_assembly(self):
+        # Since 2026-11-14 (e419153) facts reach RockDB only inside sealed climb
+        # deliveries. A retained raw-fact delivery copies no source and posts no
+        # payload: it is marked reviewed and asks for the climbs to be reassembled.
         source, fact = self.ready_fact()
         body = {'requestId': uid(), 'runId': str(fact['version_id']), 'decisions': [{'subjectKey': fact['subject_key'], 'field': fact['field'],
             'factSha256': fact['fact_sha256'], 'evidenceSha256': fact['evidence_sha256'], 'decision': 'approved', 'note': ''}]}
@@ -1768,38 +1770,26 @@ class ExtendedPersistenceTests(PersistenceTests):
             authorization = {'schemaVersion': 1, 'contract': 'platform.approved-delivery.v1', 'id': uid(), 'payloadSha256': prepared['payloadSha256'],
                 'idempotencyKey': body['requestId'], 'approvingUserId': ACTOR, 'destination': 'rockdb', 'applicationKey': 'climbing-ingest'}
             review.commit(db, ACTOR, str(source['id']), body['requestId'], authorization)
-            version = db.execute('SELECT * FROM versions WHERE id=%s', (fact['version_id'],)).fetchone()
-        received = bytearray(); sent = []
-        token_path = blobs.root() / 'delivery-test-token'; token_path.write_text('isolated-test')
-        receipt = {'contract': 'topomare.rockdb.source-copy.v1', 'sourceDocumentId': str(version['id']), 'sha256': version['sha256'],
-                   'sizeBytes': blobs.path(version['original_blob']).stat().st_size, 'objectKey': 'source-copies/objects/' + version['sha256'],
-                   'verifiedAt': '2026-10-13T00:00:00Z'}
-        receipt['receiptSha256'] = digest(receipt)
+            self.assertEqual(db.execute('SELECT state FROM deliveries WHERE id=%s', (body['requestId'],)).fetchone()['state'], 'reviewed',
+                             'a new approval schedules no raw delivery')
+            # A delivery admitted before the retirement is still pending in DBOS.
+            db.execute("UPDATE deliveries SET state='pending' WHERE id=%s", (body['requestId'],))
+            before = db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s', (fact['version_id'],)).fetchone()
+        requested = []
         def handle(request):
-            import json, hashlib
-            self.assertEqual(request.headers['authorization'], 'Bearer isolated-test')
-            if request.url.path.endswith('/approved-deliveries'):
-                value = json.loads(request.content); self.assertEqual(value['payload'], prepared['payload']); self.assertEqual(value['authorizationId'], authorization['id'])
-                sent.append(value)
-                return httpx.Response(200, json={'id': uid(), 'payloadSha256': prepared['payloadSha256'], 'idempotencyKey': body['requestId']})
-            if '/chunks/' in request.url.path:
-                self.assertEqual(hashlib.sha256(request.content).hexdigest(), request.headers['x-chunk-sha256']); received.extend(request.content)
-            if request.url.path.endswith('/complete'):
-                return httpx.Response(200, json=receipt)
-            return httpx.Response(200, json={'offset': len(received), 'complete': False, 'receipt': None})
+            requested.append(str(request.url)); return httpx.Response(500)
         real_client = httpx.Client
         def mocked_client(**kwargs): return real_client(transport=httpx.MockTransport(handle), **kwargs)
-        try:
-            with patch.dict(os.environ, {'ROCKDB_SOURCE_COPY_ORIGIN': 'https://media.example', 'ROCKDB_SOURCE_COPY_TOKEN_FILE': str(token_path),
-                'ROCKDB_APPROVED_DELIVERY_ORIGIN': 'https://catalog.example', 'ROCKDB_APPROVED_DELIVERY_TOKEN_FILE': str(token_path)}), patch('rockingest_engine.delivery.httpx.Client', mocked_client):
-                delivery.deliver_once(body['requestId'], 0)
-                self.assertEqual(sent, [])
-                delivery.deliver_once(body['requestId'], 1)
-                delivery.deliver_once(body['requestId'], 2)
-                self.assertEqual(len(sent), 1)
-            self.assertEqual(bytes(received), blobs.read(version['original_blob']))
-        finally:
-            token_path.unlink()
+        with patch.dict(os.environ, {'ROCKDB_SOURCE_COPY_ORIGIN': 'https://media.example', 'ROCKDB_APPROVED_DELIVERY_ORIGIN': 'https://catalog.example'}), \
+                patch('rockingest_engine.delivery.httpx.Client', mocked_client):
+            delivery.deliver_once(body['requestId'], 0)
+            delivery.deliver_once(body['requestId'], 1)
+        self.assertEqual(requested, [], 'nothing is copied or posted')
+        with connect() as db:
+            row = db.execute('SELECT state,error_code FROM deliveries WHERE id=%s', (body['requestId'],)).fetchone()
+            after = db.execute('SELECT generation FROM climb_assembly_requests WHERE version_id=%s', (fact['version_id'],)).fetchone()
+        self.assertEqual((row['state'], row['error_code']), ('reviewed', 'raw_fact_delivery_retired'))
+        self.assertEqual(after['generation'], (before['generation'] if before else 0) + 1, 'reassembled once; a reviewed delivery is final')
 
     def test_version_comparison_keeps_real_approval_and_requires_removal_review(self):
         from rockingest_engine.versions import reconcile
