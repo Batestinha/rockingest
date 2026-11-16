@@ -286,7 +286,7 @@ def wait_for_engine_health(timeout=180):
     # Do not capture container environments, credentials or healthcheck output.
     template = ('{"id":{{json .Id}},"image":{{json .Image}},'
                 '"status":{{json .State.Status}},'
-                '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
+                '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},'
                 '"labels":{{json .Config.Labels}}}')
     identities = None
     last_pending = None

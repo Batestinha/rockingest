@@ -97,6 +97,15 @@ class ReloadHealthTest(unittest.TestCase):
                 deploy.reload_services()
             self.assertEqual(len(reloads), 2)
 
+    def test_running_services_without_healthchecks_are_allowed(self):
+        rows = self.snapshot()
+        for row in rows:
+            if row['labels']['com.docker.compose.service'] in ('archive', 'web', 'gateway'):
+                row['health'] = None
+        with self.runtime([rows]) as (_, reloads, *_):
+            deploy.reload_services()
+            self.assertEqual(len(reloads), 2)
+
     def test_persistent_unhealthy_status_expires_without_reload_loop(self):
         with self.runtime([self.snapshot(health='unhealthy')] * 6) as (_, reloads, _, _, sleeper):
             with self.assertRaisesRegex(RuntimeError, 'deadline'):
