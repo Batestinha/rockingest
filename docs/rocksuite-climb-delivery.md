@@ -518,14 +518,24 @@ editable lines registered to those exact image bytes. Preserve the immutable
 original and the processing provenance. A shared photograph is processed once
 for all its climbs. These responsibilities apply to web sources as well as PDFs.
 
-If removing ink would destroy rock detail or cannot be done reliably, retain the
-original photograph and explicitly record that outcome, with its separate line
-and the reason. That is a completed, evidenced preservation decision, never a
-fallback for an unrun, failed or abandoned cleanup job. Unfinished topo cleanup,
+If removing ink destroys rock detail or cannot be done reliably, retain the
+original photograph as evidence and explicitly record the unresolved cleanup.
+That original must not become the display image beneath editable route lines.
+Only independently verified `CLEANED` or genuinely `ALREADY_CLEAN` pixels can
+complete preparation. Historical `ORIGINAL_PRESERVED` receipts remain immutable
+evidence but cannot be reused as display proofs. Unfinished topo cleanup,
 line matching, quality checks or byte delivery blocks import. Genuinely absent
 topo information remains an explicit omission; a map or diagram is not a rock
 photograph. Retiring the old standalone topo delivery transport must never retire
 this processing stack: its outputs belong inside the climb delivery.
+
+The pixel renderer blends overlapping predictions made from unchanged source
+windows, modifying only the ink mask and its antialiased fringe. Preserved
+results from the former renderer receive one versioned rerender from their
+immutable source, retaining their corrective round and any bounded masks. They
+must pass a fresh independent check for both residual annotations and damaged
+rock. This recovery also reaches completed deliveries without reviewer action;
+it neither resets the repair budget nor authorizes facts or publication.
 
 An independent rejection for leftover ink must return to image cleanup, with
 localized evidence, rather than repeatedly rereading otherwise correct source

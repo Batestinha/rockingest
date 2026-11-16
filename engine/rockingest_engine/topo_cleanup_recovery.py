@@ -37,7 +37,8 @@ REGIONS_SCHEMA = {'type': 'array', 'maxItems': 96, 'items': {
 
 
 def repair_key(root, number):
-    return wire_digest([root, RECIPE, number])
+    from .topo_repair import PAINT_RECIPE
+    return wire_digest([root, RECIPE, PAINT_RECIPE, number])
 
 
 def escalation_key(root, number):
@@ -70,7 +71,10 @@ def spent(data, verdict):
 
 def verification_keys(root):
     from .topo_line_registration import key as registration_key
+    from .topo_pixel_cleanup import key as repaint_key
     return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + ESCALATION_ROUNDS + 1)],
+            *[wire_digest([root, RECIPE, n]) for n in ('review', *range(1, MAX_ROUNDS + ESCALATION_ROUNDS + 1))],
+            *[repaint_key(root, n) for n in range(MAX_ROUNDS + ESCALATION_ROUNDS + 1)],
             *[mask_key(root, n) for n in range(1, MAX_ROUNDS + 1)], registration_key(root),
             *[escalation_key(root, n) for n in range(MAX_ROUNDS + 1)]]
 

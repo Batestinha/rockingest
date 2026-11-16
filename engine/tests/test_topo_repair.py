@@ -100,6 +100,51 @@ class FindingInk(unittest.TestCase):
         self.assertIsNotNone(colour)
 
 
+class OverlappingPredictions(unittest.TestCase):
+    class Model:
+        def __init__(self): self.inputs = []
+
+        def get_inputs(self):
+            from types import SimpleNamespace
+            return [SimpleNamespace(name='image'), SimpleNamespace(name='mask')]
+
+        def run(self, _, inputs):
+            image = inputs['image']
+            self.inputs.append(image.copy())
+            # Different window contexts produce different fills. A last-tile
+            # overwrite has a hard step; overlap blending must remove it.
+            return [np.full_like(image, .2 if image[0, 0, 0, 0] < .3 else .8)]
+
+    def test_overlaps_use_unchanged_context_and_have_no_tile_boundary_step(self):
+        image = np.repeat(np.linspace(0, 255, 928, dtype='uint8')[None, :, None], 200, axis=0)
+        image = np.repeat(image, 3, axis=2)
+        before = image.copy()
+        mask = np.zeros(image.shape[:2], 'uint8'); mask[80:120, 350:580] = 1
+        model = self.Model()
+        result = repair.paint_out(model, image, mask)
+        np.testing.assert_array_equal(image, before)
+        corners = sorted(repair.windows(mask))
+        for given, (x, y) in zip(model.inputs, corners, strict=True):
+            expected = cv2.resize(image[y:y+512, x:x+512], (512, 512), interpolation=cv2.INTER_CUBIC)
+            np.testing.assert_allclose(given[0], expected.transpose(2, 0, 1).astype('float32') / 255)
+        self.assertLessEqual(np.abs(np.diff(result[100, 413:515, 0].astype('int16'))).max(), 3)
+        untouched = cv2.dilate(mask, np.ones((5, 5), 'uint8')) == 0
+        np.testing.assert_array_equal(result[untouched], before[untouched])
+        reversed_result = repair.paint_out(self.Model(), image, mask, corners=list(reversed(corners)))
+        np.testing.assert_array_equal(result, reversed_result)
+
+    def test_a_small_image_and_empty_mask_preserve_unmasked_pixels(self):
+        image = np.full((80, 120, 3), 100, 'uint8')
+        empty = np.zeros(image.shape[:2], 'uint8')
+        model = self.Model()
+        np.testing.assert_array_equal(repair.paint_out(model, image, empty), image)
+        self.assertEqual(model.inputs, [])
+        empty[0:5, 0:5] = 1
+        result = repair.paint_out(model, image, empty)
+        self.assertFalse(np.array_equal(result[0, 0], image[0, 0]))
+        np.testing.assert_array_equal(result[10:, 10:], image[10:, 10:])
+
+
 class FindingPhotos(unittest.TestCase):
     def page(self):
         """An invented scan: two rows of photo beside plain paper, split by a pale gutter."""

@@ -21,6 +21,14 @@ from . import topo_cleanup_recovery as recovery
 from . import topo_line_registration as registration
 
 RECIPE = 'topo-cleanup-v1'
+DISPLAY_POLICY = 'clean-topo-pixels-v1'
+
+
+def display_ready(receipt):
+    """Preserving source evidence does not prove a clean display photograph."""
+    return bool(receipt and receipt.get('preparation')
+                and receipt.get('outcome') == receipt['preparation'].get('outcome')
+                and receipt['preparation']['outcome'] in ('CLEANED', 'ALREADY_CLEAN'))
 
 
 def groups(values):
@@ -55,7 +63,7 @@ def reusable(db, version_id, asset_id, lines=None):
         AND u.receipt ? 'preparation' AND u.receipt#>>'{preparation,originalSha256}'=a.sha256
         ORDER BY u.ordinal DESC LIMIT 128''',(asset_id,version_id,asset_id)).fetchall()
     for row in rows:
-        if wanted is None or wanted<={wire_digest(line) for line in row['input']['lines']}:
+        if display_ready(row['receipt']) and (wanted is None or wanted<={wire_digest(line) for line in row['input']['lines']}):
             return row
     return None
 
@@ -65,24 +73,30 @@ def plan(db, version_id, values):
     for asset_id, group in groups(values).items():
         if reusable(db,version_id,asset_id,group['lines']):
             continue
+        from .topo_pixel_cleanup import preserved_root, recover as recover_pixels
+        retained_root = preserved_root(db, version_id, asset_id, group['lines'])
         if not group['established']:
             check = db.execute("SELECT receipt FROM units WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s", (version_id, asset_id)).fetchone()
             if not check or not check['receipt'] or check['receipt'].get('photograph') is not True: continue
         asset = db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s', (asset_id,)).fetchone()
         retained = reusable(db,version_id,asset_id)
-        add_unit(db, version_id, 'climb_topo_cleanup', key(asset_id, group['lines']), {
-            'assetId': asset_id, 'originalSha256': asset['sha256'], 'imageBlob': asset['image_blob'],
-            'subjectIds': group['subjects'], 'sourcePages': group['pages'], 'lines': group['lines'],
-            **({'reusePreparationId':str(retained['id'])} if retained else {}),
-            **({'pdfOriginal': {'blob': version['original_blob'], **group['originalPage']}}
-               if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
-        if registration.recover(db, version_id, key(asset_id, group['lines'])):
+        root = retained_root or key(asset_id, group['lines'])
+        if not retained_root:
+            add_unit(db, version_id, 'climb_topo_cleanup', root, {
+                'assetId': asset_id, 'originalSha256': asset['sha256'], 'imageBlob': asset['image_blob'],
+                'subjectIds': group['subjects'], 'sourcePages': group['pages'], 'lines': group['lines'],
+                **({'reusePreparationId':str(retained['id'])} if retained else {}),
+                **({'pdfOriginal': {'blob': version['original_blob'], **group['originalPage']}}
+                   if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
+        if recover_pixels(db, version_id, root):
             continue
-        recovery.recover_legacy(db, version_id, key(asset_id, group['lines']))
-        recovery.recover_mask(db, version_id, key(asset_id, group['lines']))
-        recovery.recover_tracing(db, version_id, key(asset_id, group['lines']))
-        from .climb_topo_review import recover
-        recover(db, version_id, key(asset_id, group['lines']))
+        if registration.recover(db, version_id, root):
+            continue
+        recovery.recover_legacy(db, version_id, root)
+        recovery.recover_mask(db, version_id, root)
+        recovery.recover_tracing(db, version_id, root)
+        from .climb_topo_review import recover as recover_review
+        recover_review(db, version_id, root)
 
 
 def prepared(db, version_id, values):
@@ -96,7 +110,7 @@ def prepared(db, version_id, values):
         row = db.execute("""SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_topo_verify'
                          AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1""",
                          (version_id, keys(key(asset_id, group['lines'])))).fetchone()
-        if row and row['receipt'] and row['receipt'].get('preparation'):
+        if row and display_ready(row['receipt']):
             result[asset_id] = row['receipt']
     return result
 
@@ -136,6 +150,7 @@ def clean(data, model, checkpoint):
     with Image.open(io.BytesIO(rendered)) as shown: width, height = shown.size
     return {'imageBlob': blobs.put(rendered), 'imageSha256': hashlib.sha256(rendered).hexdigest(),
             'width': width, 'height': height, 'lines': lines, 'attempted': attempted,
+            'pixelCleanupRecipe': repair.PAINT_RECIPE,
             'lineTracingRecipe': registration.POLICY if data.get('lineRegistrationPolicy') == registration.POLICY else repair.LINE_TRACING_RECIPE,
             **({'repairMaskRecipe': recovery.MASK_RECIPE} if data.get('repairRegions') else {}),
             'maskOutcome': 'PDF_ORIGINAL_EXTRACTED' if embedded is not None else 'INK_REMOVED' if attempted else 'NO_SEPARABLE_INK' if lines else 'NO_DRAWN_LINES'}
@@ -208,11 +223,15 @@ def work(model, deadline):
                             if (not prior or not prior['receipt'] or not prior['receipt'].get('preparation')
                                     or prior['input']['originalSha256']!=unit['input']['originalSha256']):
                                 raise ValueError('topo_reuse_proof_binding')
-                            asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',
-                                (prior['receipt']['assetId'],)).fetchone()
-                            result={**prior['input']['result'],'imageBlob':asset['image_blob'],
-                                'imageSha256':asset['sha256'],'width':asset['width'],'height':asset['height'],
-                                'lines':unit['input']['lines'],'reusedVerificationId':unit['input']['reusePreparationId']}
+                            result = None
+                            if display_ready(prior['receipt']):
+                                asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',
+                                    (prior['receipt']['assetId'],)).fetchone()
+                                result={**prior['input']['result'],'imageBlob':asset['image_blob'],
+                                    'imageSha256':asset['sha256'],'width':asset['width'],'height':asset['height'],
+                                    'lines':unit['input']['lines'],'reusedVerificationId':unit['input']['reusePreparationId']}
+                        if result is None:
+                            result = clean(unit['input'], model, checkpoint)
                     elif unit['input'].get('sourceLineRegistration'):
                         with connect() as db:
                             result = registration.result(db, unit)
@@ -247,6 +266,16 @@ VERIFY_SCHEMA = {'type': 'object', 'properties': {
     'required': ['outcome', 'reason', 'linesRegistered', 'rockPhotograph'], 'additionalProperties': False}
 
 
+def verdict_schema():
+    """New calls cannot choose the retired display-preservation outcome.
+
+    Commit still understands retained/in-flight old replies and rejects their
+    display proof without discarding the paid provider evidence.
+    """
+    return {**VERIFY_SCHEMA, 'properties': {**VERIFY_SCHEMA['properties'],
+        'outcome': {'enum': ['CLEANED', 'ALREADY_CLEAN', 'UNRESOLVED']}}}
+
+
 def perform(unit):
     from .provider import invoke
     with connect() as db: settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
@@ -260,9 +289,10 @@ Check that this is a rock photograph, that every supplied normalized line follow
 original printed line, that cleanup preserved rock detail, and that route ink and labels are removed.
 CLEANED requires a clean result with correctly registered lines and intact rock detail.
 ALREADY_CLEAN requires visible evidence that the original contains no route ink/labels to remove.
-ORIGINAL_PRESERVED is allowed only after this completed attempt when ink cannot be separated
-reliably or removal damages rock detail. Explain the visible reason for preserving the original;
-the retained independent lines must still match it. UNRESOLVED is required for missing lines,
+The original is always retained as evidence. ORIGINAL_PRESERVED is not an acceptable display
+outcome: an original with printed marks must never be delivered beneath editable lines.
+UNRESOLVED is required when removal damages rock detail or cannot separate ink reliably,
+as well as for missing lines,
 wrong crop, mismatched lines, incomplete removal that can be corrected, or insufficient evidence.
 A failure or unrun cleanup is never a reason to mark ORIGINAL_PRESERVED. Do not accept a diagram
 as a rock photograph. Describe the visible evidence and return JSON.
@@ -277,10 +307,11 @@ each independently verified again. A spent repair budget never makes a result ac
     summary = {k: data[k] for k in ('originalSha256', 'lines')}
     summary['result'] = {k: data['result'][k] for k in ('lines', 'attempted', 'maskOutcome')}
     summary['repairRound'] = data.get('repairRound', 0)
+    schema = {**verdict_schema(), 'required': [*VERIFY_SCHEMA['required'], 'remainingInk']}
     response = invoke('topo_verification', instructions+'\n'+json.dumps(summary, ensure_ascii=False),
-                      {**VERIFY_SCHEMA, 'required': [*VERIFY_SCHEMA['required'], 'remainingInk']},
+                      schema,
                       str(unit['id']), unit['attempt'], settings, image_blobs=data['images'])
-    jsonschema.validate(response['output'], {**VERIFY_SCHEMA, 'required': [*VERIFY_SCHEMA['required'], 'remainingInk']})
+    jsonschema.validate(response['output'], schema)
     return {**response['output'], 'provider': response['provider']}
 
 
@@ -303,7 +334,7 @@ def commit(db, unit, result):
     data = unit['input']
     cleaned = db.execute("SELECT receipt FROM units WHERE id=%s AND kind='climb_topo_cleanup'", (data['cleanupId'],)).fetchone()
     if not cleaned or cleaned['receipt'] != data['result']: raise ValueError('topo_cleanup_receipt_binding')
-    accepted = result['outcome'] != 'UNRESOLVED' and result['linesRegistered'] and result['rockPhotograph']
+    accepted = result['outcome'] in ('CLEANED', 'ALREADY_CLEAN') and result['linesRegistered'] and result['rockPhotograph']
     if result.get('remainingInk'): accepted = False
     if result['outcome'] == 'CLEANED' and not data['result']['attempted']: accepted = False
     # Retained old provider outputs may finish after a rollout. Preserve them;
@@ -311,7 +342,7 @@ def commit(db, unit, result):
     receipt = {**result, **({'repairRecipe': recovery.RECIPE} if 'remainingInk' in result else {})}
     if accepted:
         source_id = str(db.execute('SELECT source_id FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()['source_id'])
-        original = result['outcome'] in ('ORIGINAL_PRESERVED', 'ALREADY_CLEAN')
+        original = result['outcome'] == 'ALREADY_CLEAN'
         image_blob = data['imageBlob'] if original else data['result']['imageBlob']
         with Image.open(io.BytesIO(blobs.read(image_blob))) as image: width, height = image.size
         sha = data['originalSha256'] if original else data['result']['imageSha256']

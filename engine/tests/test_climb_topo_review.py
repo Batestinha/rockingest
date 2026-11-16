@@ -57,6 +57,73 @@ class TopoReviewStepsTests(unittest.TestCase):
                        ('retry:'+str(unit['id'])+':42', unit['id']))
         return attempt
 
+    def test_preserving_an_annotated_original_never_completes_display_preparation(self):
+        f, unit, values = self.fixture(staged=True)
+        with connect() as db:
+            climb_topos.commit(db, unit, self.verdict('ORIGINAL_PRESERVED'))
+            saved = db.execute('SELECT receipt,error_code FROM units WHERE id=%s', (unit['id'],)).fetchone()
+            self.assertNotIn('preparation', saved['receipt'])
+            self.assertEqual(saved['error_code'], 'topo_verification_unresolved')
+            self.assertIsNone(climb_topos.reusable(db, f['version'], values[0]['assetId']))
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+
+    def test_a_recent_seal_cannot_publish_an_old_preserved_original(self):
+        from unittest.mock import MagicMock
+        from rockingest_engine import climb_assembly
+        from rockingest_engine.fact_revisions import wire_digest
+        payload = {'operation': 'UPSERT', 'records': [{'fields': {'media': [
+            {'preparation': {'outcome': 'ORIGINAL_PRESERVED'}}]}}]}
+        sha = wire_digest(payload)
+        db = MagicMock()
+        db.execute.return_value.fetchone.return_value = {'state': 'pending', 'payload': payload, 'payload_sha256': sha}
+        with patch.object(climb_assembly, 'snapshot', side_effect=AssertionError('Reject before seal reuse or owner lookup')):
+            with self.assertRaisesRegex(ValueError, 'climb_evidence_changed'):
+                climb_assembly.proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1',
+                    'idempotencyKey': uid(), 'payloadSha256': sha})
+
+    def test_a_genuinely_clean_original_remains_a_valid_display_photo(self):
+        f, unit, values = self.fixture(staged=True)
+        with connect() as db:
+            climb_topos.commit(db, unit, self.verdict('ALREADY_CLEAN'))
+            ready = climb_topos.prepared(db, f['version'], values)[values[0]['assetId']]
+            self.assertEqual(ready['preparation']['outputSha256'], unit['input']['originalSha256'])
+
+    def test_old_preservation_is_replanned_once_without_reusing_it_or_resetting_rounds(self):
+        from rockingest_engine import topo_pixel_cleanup as pixels
+        f, unit, values = self.fixture()
+        data = {**unit['input'], 'repairRound': recovery.MAX_ROUNDS}
+        original = {**self.verdict('ORIGINAL_PRESERVED'), 'assetId': values[0]['assetId'], 'lines': [],
+                    'preparation': {'outcome': 'ORIGINAL_PRESERVED', 'originalSha256': data['originalSha256']}}
+        with connect() as db:
+            db.execute('UPDATE units SET input=%s,receipt=%s WHERE id=%s', (Jsonb(data), Jsonb(original), unit['id']))
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+            climb_topos.plan(db, f['version'], values)
+            climb_topos.plan(db, f['version'], values)
+            repairs = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",
+                (f['version'], pixels.key(unit['input_key'], recovery.MAX_ROUNDS))).fetchall()
+            self.assertEqual(len(repairs), 1)
+            retry = repairs[0]['input']
+            self.assertEqual(retry['imageBlob'], data['imageBlob'])
+            self.assertEqual(retry['lines'], data['lines'])
+            self.assertEqual(retry['repairRound'], recovery.MAX_ROUNDS)
+            self.assertEqual(retry['previousVerificationId'], str(unit['id']))
+            self.assertNotIn('reusePreparationId', retry)
+            self.assertNotIn('result', retry)
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt'], original)
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+            self.assertIn(repairs[0]['input_key'], steps.keys(unit['input_key']))
+
+    def test_a_current_renderer_failure_is_not_retried_or_accepted_as_preservation(self):
+        from rockingest_engine import topo_pixel_cleanup as pixels
+        f, unit, values = self.fixture(staged=True)
+        data = copy.deepcopy(unit['input']); data['result']['pixelCleanupRecipe'] = pixels.PAINT_RECIPE
+        with connect() as db:
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(data['result']), data['cleanupId']))
+            db.execute('UPDATE units SET input=%s WHERE id=%s', (Jsonb(data), unit['id']))
+            climb_topos.commit(db, {**unit, 'input': data}, self.verdict('ORIGINAL_PRESERVED'))
+            self.assertIsNone(pixels.recover(db, f['version'], unit['input_key']))
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+
     def verdict(self, outcome='UNRESOLVED'):
         return {'outcome': outcome, 'reason': 'Synthetic visible white label remains' if outcome == 'UNRESOLVED' else 'Synthetic clean result',
                 'linesRegistered': True, 'rockPhotograph': True, 'provider': {'attemptId': uid()}}
