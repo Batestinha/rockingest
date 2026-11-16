@@ -44,11 +44,14 @@ class Delivering(unittest.TestCase):
     def setUp(self):
         migrate()
 
-    def test_nothing_is_sent_without_a_configured_destination(self):
+    def test_raw_topo_delivery_is_retired_and_sends_nothing(self):
+        # Since 2026-11-14 topos reach RockDB only inside reviewed climb deliveries;
+        # the raw path refuses before it reads any destination.
         with patch.dict('os.environ', {}, clear=False):
             import os
             os.environ.pop('ROCKDB_APPROVED_DELIVERY_ORIGIN', None)
-            self.assertEqual(topos.deliver_pending(), 0)
+            with self.assertRaisesRegex(RuntimeError, 'raw_fact_delivery_retired'):
+                topos.deliver_pending()
 
     def test_schema_tracks_each_photo_once_per_revision(self):
         with connect() as db:
