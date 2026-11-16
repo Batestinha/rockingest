@@ -60,8 +60,8 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   const fields=emptySourceFields(input.kind,resolved.name);
   fields.parentId=input.parentId;fields.generated=input.generated??false;
   fields.sources=[{sourceId:input.sourceId,subjectId:input.subjectId}];
-  // A place is shown where its boulders are; until any are located, at the position the source states for it
-  // (a printed coordinate is the anchor its sketch-placed contents are drawn round).
+  // Retain source spatial observations verbatim. The shared owner derives
+  // container display geometry from children, including for imported groups.
   const shown=input.display&&(input.display.point||!resolved.position)?input.display:undefined;
   const point=shown?shown.point:resolved.position,footprint=shown?shown.footprint:PolygonSchema.nullable().parse(resolved.footprint);
   const uncertainty=canonicalValue(point)===canonicalValue(resolved.position)?resolved.positionUncertaintyMetres:null;

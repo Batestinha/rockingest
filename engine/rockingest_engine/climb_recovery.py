@@ -65,6 +65,17 @@ def recheck_climb(db,version_id,candidate,reason,kind):
 
 
 def recheck_whereabouts(db,version_id,candidate):
+    if 'rock_position_unresolved' in candidate.get('errors',[]):
+        for record in candidate['records']:
+            if record['fields']['kind'] not in ('BOULDER','CLIFF'):
+                continue
+            for source in record['fields']['sources']:
+                recheck_climb(db,version_id,{**candidate,'subjectId':source['subjectId']},
+                    'This physical rock lacks a source-supported point. Inspect the defining originals, maps and '
+                    'coordinates for a precise, estimated or sketch position with its actual uncertainty. '
+                    'Container pins and text-only whereabouts are not rock coordinates. Preserve unknowns; '
+                    'never invent a position to make an import pass.','rock-position')
+        return
     recheck_climb(db,version_id,candidate,
         'This climb has no supported whereabouts. Inspect the source for a containing place, '
         'approach description or sketch association. A vague location is enough; a name is not required. '
@@ -88,6 +99,15 @@ def recheck_ancestry(db,version_id,candidate,raw_rows):
     """
     from .current_publications import active_sql
     from .interpretation import graph_for
+    if 'container_ancestry_unresolved' in candidate.get('errors',[]):
+        for record in candidate['records']:
+            if record['fields']['kind'] not in ('AREA','SECTOR','BOULDER','CLIFF') or record['fields']['parentId']:
+                continue
+            for source in record['fields']['sources']:
+                recheck_climb(db,version_id,{**candidate,'subjectId':source['subjectId']},
+                    'The required boulder/cliff -> sector -> area -> region hierarchy is incomplete. '
+                    'Reinspect this child\'s defining source and its context for its actual parent. '
+                    'Do not invent containers or replace the missing parent with a coordinate.','container-parent')
     available={r['payload']['sourceSubjectId'] for r in raw_rows if r['payload']['operation']=='upsert'}
     conflicts={error.removeprefix('source_parent_conflict:') for error in candidate.get('errors',[])
         if error.startswith('source_parent_conflict:')}

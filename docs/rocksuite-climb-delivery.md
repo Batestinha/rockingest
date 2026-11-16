@@ -83,9 +83,11 @@ Rockingest must enforce these invariants before sealing or queueing a delivery:
   contract exclusively. No Raw Fact payload, compatibility path or error fallback
   may bypass assembly and validation.
 
-If the sector is genuinely unknown, the climb may explicitly carry that
-omission. It must not carry a newly created area without a sector. Source hints
-that cannot yet form valid context remain Raw Facts within Rockingest.
+Under preparation rules 3, every new import includes its positioned physical
+rock and the complete sector, area and region ancestry. Historical omissions
+remain readable, but unknown parents or rock positions keep a new delivery
+pending recovery. Source hints that cannot yet form valid context remain Raw
+Facts within Rockingest. Containers require no independent coordinates.
 Rockingest also owns the coherent withdrawal or replacement of source context
 when it revises its delivered climbs; it must not create unsupported containers
 and expect Rockexplorer to tidy them later. Independent records and human work
@@ -252,6 +254,8 @@ At minimum, a climb is an **identified climbing problem with at least a vague,
 source-supported notion of where it is**. A name and printed number are optional.
 A numbered entry, a distinct drawn problem or another original source feature may
 establish identity. Missing names remain missing; a display label is not a name.
+That observation minimum does not by itself admit an import: rules version 3
+also require the physical rock's supported point and complete container ancestry.
 A broad containing place, approach description or rough sketch can establish
 whereabouts without pretending to locate the climb precisely. A name alone with
 no location information does not qualify. A boulder, cliff, sector, raw fact or
@@ -272,8 +276,10 @@ A complete climb has all of the following:
 - An owning boulder or cliff, under a sector, area and region.
 
 The ownership relationship is `climb -> boulder or cliff -> sector -> area -> region`.
-A boulder or cliff is defined by its precise or vague, source-supported location;
-it may be unnamed. Every imported climb has that physical owner. A missing rock
+A boulder or cliff is defined by its source-supported position: a precise,
+estimated or sketch point with its uncertainty retained. It may be unnamed.
+Textual whereabouts remain evidence for locating it, but do not by themselves
+establish a position for a new import. Every imported climb has that physical owner. A missing rock
 name does not require inventing one or drawing a region on a context-only image.
 A defining text entry with source-supported whereabouts may establish an unnamed
 rock or climb. Its identity, whereabouts claim, cited target coverage and physical
@@ -580,32 +586,40 @@ still applies.
 
 ## A sector, an area and a region
 
-- A **sector**, at minimum, is one or more neighbouring climbs, together with
-  one or more original guidebook maps whenever those maps exist.
+- A **sector**, at minimum, contains one or more neighbouring positioned boulders
+  or cliffs and their climbs, together with original guidebook maps whenever
+  those maps exist. Its position and outline derive from its physical children.
 - A **complete sector** meets that minimum and has one or more parking locations
   and one or more approaches connecting a parking location to the sector's
   border. A parking point without a connected approach, or an approach that
   stops short of the border, does not make the sector complete.
 - An **area** is one or more neighbouring sectors, together with one or more
-  original guidebook maps whenever those maps exist.
+  original guidebook maps whenever those maps exist. Its geometry derives from
+  its sectors' complete outlines.
 - A **region** is one or more neighbouring areas, together with one or more
-  original guidebook maps whenever those maps exist.
+  original guidebook maps whenever those maps exist. Its geometry derives from
+  its areas' complete outlines.
 
 For places created in RockDev, its configurable clustering distances determine
 when boulders form sectors, sectors form areas, and areas form regions. Imported
-guidebook groups are the explicit exception: they retain guidebook membership
-and guidebook boundaries, rather than being regrouped by those distance settings.
+guidebook groups retain explicit guidebook membership instead of being regrouped
+by those distance settings. The geometry rule is shared by both kinds of group.
 Shared wording or an arbitrary distance threshold cannot invent an imported group.
-An imported container boundary must be logically valid: one continuous container;
+Containers need no separately supplied coordinates or boundaries. The shared
+owner derives sectors from positioned rocks, areas from sectors and regions
+from areas, then resolves sibling overlaps and child containment. A derived
+container boundary must be logically valid: one continuous container;
 every child container smaller than and fully contained by its immediate parent;
 and no overlapping unrelated containers. Ancestor–descendant nesting is the
 permitted family overlap; siblings are disjoint (touching borders are allowed).
-Rounded borders are preferred only where they preserve these rules and source
-evidence. Do not round away an explicit guidebook boundary merely for appearance.
-Rockingest validates source boundaries and resolves contradictions against the
-source before delivery. A missing boundary stays unknown; an invalid one is
-pending correction, never silently replaced by consumer clustering or clipping.
-Rockexplorer validates and retains the delivered boundary and membership.
+Source pins, polygons and original maps remain immutable evidence. They neither
+replace child-derived geometry nor locate a child without its own supporting
+evidence. Rockingest validates rock positions and the complete connected
+hierarchy before delivery. Rockexplorer retains that membership and computes
+the common geography for both applications. An unlocated historical branch has
+no geometry until source-backed positions are recovered; no coordinates are
+invented. Child movement, reparenting or withdrawal recomputes ancestors and
+publishes only actual changes.
 The first imported climb may establish the first sector, area and region in its
 connected branch. Later neighbours reuse those same identities. Empty sectors,
 sectorless areas and arealess regions are not valid imported containers.
@@ -715,9 +729,10 @@ current foreign definition and originals as unverified context; never fall back
 to the consumer's mutable display index. Actual changed foreign definitions
 still require review, and no lookup may author an accepted check.
 
-Missing ancestry or a precise/estimated position must remain explicitly unknown
-when genuinely unavailable. Completely unknown whereabouts prevents import;
-this requirement cannot be waived by an absence assessment. Rockingest must not fabricate parents, coordinates, photographs or
+Missing ancestry or a rock position remains explicitly unresolved and prevents
+a new import under preparation rules version 3. An absence assessment cannot
+waive the connected hierarchy or physical position requirement. Historical
+text-only records and their evidence remain readable. Rockingest must not fabricate parents, coordinates, photographs or
 lines to meet the completeness definition. Both applications must make imported
 incomplete climbs discoverable and show what is missing.
 
@@ -791,7 +806,7 @@ interprets and assembles its observations into those records.
   checked source evidence for omissions. A diagram cannot satisfy the rock-photo
   requirement. `climb_topos.py` completes and verifies cleanup before bytes are promised.
   `climb_preparation.py` establishes original map availability and delivers approach classifications and preference.
-- New upserts require `assembly.rulesVersion=2`: physical ownership, prepared containers,
+- New upserts require `assembly.rulesVersion=3`: positioned physical ownership, complete ancestry, prepared containers,
   verified topos and producer-owned approach classifications. Historical accepted envelopes
   remain readable and exactly replayable.
 - `rocksuite.climb-delivery.v1` and `rocksuite.climb-receipt.v1` replace the live

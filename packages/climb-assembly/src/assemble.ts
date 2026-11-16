@@ -190,6 +190,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const sector=at('SECTOR'),area=sector?at('AREA'):null,region=area?at('REGION'):null;
     const rock=chain.find(id=>['BOULDER','CLIFF'].includes(kinds.get(id)??''))??null,route=kind==='PITCH'?at('ROUTE'):null;
     if(!rock)errors.push('physical_rock_unresolved');
+    if(!sector||!area||!region)errors.push('container_ancestry_unresolved');
     const evidenceSubjects=[...new Set(dependencies.flatMap(id=>(groups.get(id)??[]).map(r=>r.fact.sourceSubjectId)))];
     // An outline-assigned reading's identity question is settled by the verified outline; only its
     // reviewed facts are used, and its media must still be ready.
@@ -219,6 +220,8 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       return {id,fields,aliases:identitySubjects.flatMap(id=>['climbing_ingest:'+input.sourceId+':'+id,input.sourceId+':'+id]),evidenceIds:claim.claimIds,replaces:replacements(id)};
     });
     const climb=records[0]!,rockRecord=rock?records.find(r=>r.id===canonical(rock)):undefined;
+    if(rockRecord&&(!rockRecord.fields.spatial.point||rockRecord.fields.spatial.precision==='UNKNOWN'||!rockRecord.fields.spatial.evidenceIds.length))
+      errors.push('rock_position_unresolved');
     climb.fields.name=sourceClimbName(own);
     // The rock's position is a supported location for a climb on that rock.
     if(!climb.fields.spatial.point&&rockRecord?.fields.spatial.point&&rockRecord.fields.spatial.precision!=='UNKNOWN')

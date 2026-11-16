@@ -62,6 +62,28 @@ class ClimbDeliveryTests(unittest.TestCase):
             db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(rock['subject'],rock['subject']))
         self.add_fact(rock,'subject_kind','boulder')
         if located:self.add_fact(rock,'location_description','Synthetic source places this rock in the western coastal sector')
+        parent=None
+        for kind in ('region','area','sector'):
+            if base:
+                parent=f[kind]
+                continue
+            context={**f,'subject':uid(),'subject_kind':kind,'observation':uid()}
+            with connect() as db:
+                db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)',(context['subject'],f['source']))
+                db.execute("INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation) VALUES(%s,%s,%s,'Synthetic container','','[]',%s)",
+                    (context['subject'],f['version'],kind,Jsonb(citation)))
+                db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)',(context['subject'],context['subject']))
+            self.add_fact(context,'subject_kind',kind)
+            if parent:self.add_fact(context,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1','relation':'parent','targetSourceSubjectId':parent})
+            f[kind]=parent=context['subject']
+        self.add_fact(rock,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1','relation':'parent','targetSourceSubjectId':f['sector']})
+        if located:
+            # This fixture now explicitly positions its physical rock. Container
+            # coordinates remain absent; text-only whereabouts cannot admit it.
+            position=copy.deepcopy(reviewed.FIXTURES['observation'])
+            position['subject'].update(sourceSubjectId=rock['subject'],kind='boulder',parentSourceSubjectId=f['sector'])
+            position['role']='subject_position'
+            self.add_fact(rock,'spatial_observation',position)
         self.add_fact(f,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1','relation':'parent','targetSourceSubjectId':rock['subject']})
         f['rock']=rock['subject']
         return f
@@ -285,7 +307,8 @@ class ClimbDeliveryTests(unittest.TestCase):
         f=self.fixture();neighbor=self.fixture(f);unrelated=self.fixture()
         with connect() as db:
             rows=assembly.approved_rows(db,f['version'])
-            self.assertEqual({r['payload']['sourceSubjectId'] for r in rows},{f['subject'],f['rock'],neighbor['subject'],neighbor['rock']})
+            self.assertEqual({r['payload']['sourceSubjectId'] for r in rows},
+                {f['subject'],f['rock'],neighbor['subject'],neighbor['rock'],f['sector'],f['area'],f['region']})
             self.assertNotIn(unrelated['subject'],{r['payload']['sourceSubjectId'] for r in rows})
             scoped=assembly.approved_rows(db,f['version'],[f['subject']])
             self.assertEqual(len(scoped),3)
@@ -367,8 +390,8 @@ class ClimbDeliveryTests(unittest.TestCase):
         f,version,owner,row=self.ready()
         self.assertEqual(row['payload']['contract'],'rocksuite.climb-delivery.v1')
         self.assertNotIn('facts',row['payload'])
-        self.assertEqual(len(row['payload']['records']),2)
-        self.assertEqual(len(row['payload']['records'][0]['fields']['climb']['omissions']),6)
+        self.assertEqual(len(row['payload']['records']),5)
+        self.assertEqual({o['element'] for o in row['payload']['records'][0]['fields']['climb']['omissions']},{'photograph','line'})
         malformed={**row['payload'],'idempotencyKey':uid(),'facts':[]}
         with connect() as db:
             with self.assertRaises(ValueError):assembly.queue(db,version,malformed,owner)
@@ -399,7 +422,7 @@ class ClimbDeliveryTests(unittest.TestCase):
                     if row:
                         climb=row['payload']['records'][0]['fields']
                         self.assertEqual(climb['name'],'')
-                        self.assertIsNone(climb['spatial']['point'])
+                        self.assertIsNotNone(climb['spatial']['point'])
                         self.assertIn('name',[o['element'] for o in climb['climb']['omissions']])
 
     def test_unfinished_required_review_prevents_queueing_without_blocking_another_subject(self):
@@ -587,7 +610,8 @@ class ClimbDeliveryTests(unittest.TestCase):
                 self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
                 verify=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",(f['version'],unit['input_key'])).fetchone()
                 assessment.commit(db,verify,result)
-            self.assertEqual(len(assessment.omissions(db,version,candidate,identifier)),6)
+            self.assertEqual({item['element'] for item in assessment.omissions(db,version,candidate,identifier)},
+                             {'photograph','line'})
 
     def test_present_or_unresolved_evidence_never_becomes_an_omission(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f);identifier=uid()
