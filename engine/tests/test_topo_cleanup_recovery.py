@@ -62,6 +62,27 @@ class CleanupRecoveryTests(unittest.TestCase):
             self.assertIsNone(recovery.queue(None, unit, {**result, 'rockPhotograph': False}))
             add.assert_not_called()
 
+    def test_bound_localization_allowances_accumulate_without_relaxing_area_or_rounds(self):
+        data = {'imageBlob': 'original', 'assetId': 'asset', 'lines': [],
+                'result': {'height': 400, 'width': 600}, 'cleanupId': 'cleanup'}
+        unit = {'id': 'join', 'input_key': 'root', 'version_id': 'version', 'input': data}
+        result = {'linesRegistered': True, 'rockPhotograph': True, 'remainingInk': [region()]*100,
+                  'localization': {'assembledNativeLocalizations': ['part-a', 'part-b']}}
+        with patch.object(recovery, 'add_unit') as add:
+            self.assertEqual(recovery.queue(None, unit, result), 'queued')
+            retry = add.call_args.args[4]
+            self.assertEqual(retry['repairRegionLimit'], 192)
+            second = {**unit, 'input': {**retry, 'result': data['result']}}
+            self.assertEqual(recovery.queue(None, second, result), 'queued')
+            last = add.call_args.args[4]
+            self.assertEqual(len(last['repairRegions']), 200)
+            self.assertEqual(last['repairRegionLimit'], 384)
+            add.reset_mock()
+            self.assertEqual(recovery.queue(None, {**unit, 'input': {**last, 'result': data['result']}}, result), 'budget_exhausted')
+            self.assertEqual(recovery.queue(None, unit, {**result, 'remainingInk': [region(0, 0, 1, 1)]}), 'mask_rejected')
+            self.assertEqual(recovery.queue(None, unit, {k: v for k, v in result.items() if k != 'localization'}), 'mask_rejected')
+            add.assert_not_called()
+
     def test_an_old_line_simplification_failure_gets_one_current_retrace_without_changing_source_lines(self):
         data={'imageBlob':'immutable-original','assetId':'asset','lines':[{'points':[{'x':.2,'y':.3},{'x':.4,'y':.5}]}],
               'result':{'height':400,'width':600,'imageBlob':'old-output'},'cleanupId':'cleanup',
