@@ -15,6 +15,8 @@ test('migration pins each task’s actual eligible selection without inventing a
   assert.deepEqual(migrated.routing.tasks.topo_verification.primary?.reasoningSettings,{'reasoning.effort':'high'});
   assert.deepEqual(migrated.routing.tasks.runtime_review.primary?.reasoningSettings,{});
   assert.equal(migrated.routing.preferredAccountId,id);
+  // Escalation is chosen by a person; a legacy selection never becomes the escalation model.
+  assert.deepEqual(migrated.routing.tasks.topo_escalation,{primary:null,fallbacks:[]});
 });
 test('migration keeps an explicit group override and a different eligible selection as visible fallback',()=>{
   const value:any=snapshot();value.routing.tasks.verification.override={provider:'openai',model:'gpt-6-astra',reasoningEffort:'high',accountPreferences:[id]};

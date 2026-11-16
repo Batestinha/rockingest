@@ -648,6 +648,9 @@ def official_login(identifier, account):
             require_child_uid_reaped(child)
 
 
+CHECK_WAIT_SECONDS = 1800
+
+
 @DBOS.step()
 def run_account(identifier):
     from . import connection_health
@@ -747,6 +750,16 @@ def run_account(identifier):
     except Exception as error:
         # A fixed code naming the failure class; never the message, which may quote provider output.
         code = getattr(error, 'error_code', None) or 'provider_account_' + re.sub(r'[^a-z0-9]+', '_', type(error).__name__.lower())
+        from .provider_admission import WAIT
+        if code == WAIT and row['kind'] == 'test':
+            # The account is busy with other work: keep this check's place in the
+            # admission queue and answer on its turn (2026-11-16: two checks failed
+            # outright the moment ordinary work resumed on the same subscription).
+            with connect() as db:
+                waiting = db.execute('''UPDATE account_tasks SET state='queued',error_code=%s WHERE id=%s AND state='running'
+                    AND created_at>now()-%s::int*interval '1 second' RETURNING id''', (code, identifier, CHECK_WAIT_SECONDS)).fetchone()
+            if waiting:
+                return max(1, int(getattr(error, 'retry_after', 5)))
         with connect() as db:
             db.execute("UPDATE account_tasks SET state='failed',error_code=%s,public='{}',login_code=NULL WHERE id=%s AND state<>'cancelled'", (code, identifier))
 

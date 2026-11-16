@@ -2,18 +2,26 @@
 
 Every pass starts from the immutable original. Verification supplies small ink
 polygons, never replacement source facts; another verification must accept the
-result. Exhausting the budget leaves the photo unresolved.
+result. Exhausting the budget leaves the photo unresolved, unless the person has
+chosen a topo escalation model: that model reviews the last result again and may
+run its own bounded rounds (user, 2026-11-16: "when the budget is exhausted
+(3 rounds) escalate to more intelligent model if one exists").
 """
 import copy
+import time
 
 import jsonschema
 
-from .db import add_unit
+from .db import add_unit, audit
 from .fact_revisions import wire_digest
 
 RECIPE = 'topo-cleanup-recovery-v1'
 MASK_RECIPE = 'topo-native-ink-margin-v1'
 MAX_ROUNDS = 2
+ESCALATION_POLICY = 'topo-escalation-v1'
+ESCALATION_TASK = 'topo_escalation'
+ESCALATION_ROUNDS = 2
+SWEEP_SECONDS = 600
 MAX_REGION_SHARE = .02
 MAX_MASK_SHARE = .12
 REGIONS_SCHEMA = {'type': 'array', 'maxItems': 96, 'items': {
@@ -31,10 +39,39 @@ def repair_key(root, number):
     return wire_digest([root, RECIPE, number])
 
 
+def escalation_key(root, number):
+    return wire_digest([root, ESCALATION_POLICY, number])
+
+
+def escalated(data):
+    return (data.get('escalation') or {}).get('policy') == ESCALATION_POLICY
+
+
+def task(data):
+    """Escalated work answers on its own configured route, never the ordinary verifiers'."""
+    return ESCALATION_TASK if escalated(data) else 'topo_verification'
+
+
+def call_limits(data):
+    """The escalation model gets the quality-first call window; ordinary verification is unchanged."""
+    return {'quality_first': True} if escalated(data) else {}
+
+
+def rounds(data):
+    return MAX_ROUNDS + (ESCALATION_ROUNDS if escalated(data) else 0)
+
+
+def spent(data, verdict):
+    """Correctable leftover ink on a registered rock photograph, with no repair round left."""
+    return (verdict.get('outcome') == 'UNRESOLVED' and verdict.get('linesRegistered') is True
+            and verdict.get('rockPhotograph') is True and data.get('repairRound', 0) >= rounds(data))
+
+
 def verification_keys(root):
     from .topo_line_registration import key as registration_key
-    return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + 1)],
-            *[mask_key(root, n) for n in range(1, MAX_ROUNDS + 1)], registration_key(root)]
+    return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + ESCALATION_ROUNDS + 1)],
+            *[mask_key(root, n) for n in range(1, MAX_ROUNDS + 1)], registration_key(root),
+            *[escalation_key(root, n) for n in range(MAX_ROUNDS + 1)]]
 
 
 def mask_key(root, number):
@@ -119,8 +156,8 @@ def queue(db, unit, result):
                and data['result'].get('lineTracingRecipe') != LINE_TRACING_RECIPE)
     if not result['rockPhotograph'] or not retrace and (not regions or not result['linesRegistered']):
         return None
-    if number >= MAX_ROUNDS:
-        return 'budget_exhausted'
+    if number >= rounds(data):
+        return 'escalation_exhausted' if escalated(data) else 'budget_exhausted'
     accumulated = [*data.get('repairRegions', []), *(regions if result['linesRegistered'] else [])]
     # Enforce geometric bounds before admitting expensive image work. The
     # normalized polygons also bind correctly when display_photo upscales.
@@ -168,3 +205,71 @@ def recover_legacy(db, version_id, root):
         return
     add_unit(db, version_id, 'climb_topo_verify', repair_key(root, 'review'),
              {**row['input'], 'cleanupRootKey': root, 'repairRecipe': RECIPE})
+
+
+def escalation_route(db):
+    row = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+    policy = (row['configuration'].get('routing') or {}).get('tasks', {}).get(ESCALATION_TASK) if row else None
+    return bool(policy and policy.get('primary'))
+
+
+def root_of(unit):
+    data = unit['input']
+    return (data.get('topoVerification') or {}).get('rootKey') or data.get('cleanupRootKey', unit['input_key'])
+
+
+def escalate(db, unit):
+    """Queue one escalated review of the same completed cleanup.
+
+    The spent verdict and its paid receipts stay immutable. Without a chosen
+    escalation route nothing changes and the photo keeps waiting. The escalated
+    review inspects the originals independently; its own verdict alone can
+    accept the photo or plan the escalation's bounded rounds.
+    """
+    data = unit['input']
+    if escalated(data) or not data.get('images') or not data.get('result') or not data.get('cleanupId'):
+        return None
+    if not escalation_route(db):
+        return None
+    from .climb_topo_review import KEY, POLICY
+    root = root_of(unit); number = data.get('repairRound', 0)
+    key = escalation_key(root, number)
+    if not db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
+                      (unit['version_id'], key)).fetchone():
+        next_data = {k: copy.deepcopy(v) for k, v in data.items() if k not in (KEY, 'region', 'regionImages')}
+        next_data.update(cleanupRootKey=root, escalation={
+            'policy': ESCALATION_POLICY, 'task': ESCALATION_TASK, 'fromVerificationId': str(unit['id'])})
+        next_data[KEY] = {'policy': POLICY, 'stage': 'review', 'rootKey': root, 'baseKey': key}
+        add_unit(db, unit['version_id'], 'climb_topo_verify', key, next_data)
+        audit(db, None, 'topo.verification_escalated', unit['id'], {
+            'policy': ESCALATION_POLICY, 'task': ESCALATION_TASK, 'repairRound': number,
+            'reason': 'repair_budget_exhausted', 'acceptedCoverage': False})
+    return 'escalation_queued'
+
+
+_swept = [float('-inf')]
+
+
+def sweep(db, *, clock=time.monotonic):
+    """Escalate photos that spent their budget before an escalation model was chosen."""
+    if clock() - _swept[0] < SWEEP_SECONDS or not escalation_route(db):
+        return 0
+    _swept[0] = clock()
+    from .climb_topo_review import keys
+    # Before escalation existed, a spent review step was recorded as an unresolved localization.
+    rows = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id AND v.current
+        JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
+        WHERE u.kind='climb_topo_verify' AND u.receipt->>'outcome'='UNRESOLVED'
+        AND u.receipt->>'repairStatus' IN ('budget_exhausted','repair_localization_unresolved')
+        AND COALESCE((u.input->>'repairRound')::int,0)>=%s AND NOT u.input ? 'escalation'
+        ORDER BY u.ordinal""", (MAX_ROUNDS,)).fetchall()
+    queued = 0
+    for row in rows:
+        if not spent(row['input'], row['receipt']):
+            continue
+        latest = db.execute("""SELECT id FROM units WHERE version_id=%s AND kind='climb_topo_verify'
+            AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1""", (row['version_id'], keys(root_of(row)))).fetchone()
+        # Only the photo's current verdict; a newer review or repair already supersedes it.
+        if latest and latest['id'] == row['id'] and escalate(db, row):
+            queued += 1
+    return queued

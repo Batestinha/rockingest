@@ -319,6 +319,12 @@ def commit(db, unit, result):
         receipt.update(localizationId=localized, repairStatus='localization_queued')
     else:
         repair_status = registration.queue(db, unit, result) or recovery.queue(db, unit, result)
+        if repair_status is None and recovery.spent(data, result):
+            # A review step leaves localization to a later task, so it has no ink to
+            # queue; its spent budget is still exhausted, not an unresolved localization.
+            repair_status = 'escalation_exhausted' if recovery.escalated(data) else 'budget_exhausted'
+        if repair_status == 'budget_exhausted':
+            repair_status = recovery.escalate(db, unit) or repair_status
         receipt['repairStatus'] = repair_status or ('source_correction_required'
             if not result['linesRegistered'] or not result['rockPhotograph'] else 'repair_localization_unresolved')
         # Ink removal is technical image work. Only a source association/line

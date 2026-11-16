@@ -70,7 +70,9 @@ def hand_off(version_id):
 def stages():
     from .climb_assembly import maintain, resume_deliveries
     from .interpretation_schedule import schedule
-    return [('completion',maintain),('preparation',preparation),('native_admission',schedule),('deliveries',resume_deliveries)]
+    from .topo_cleanup_recovery import sweep
+    return [('completion',maintain),('preparation',preparation),('native_admission',schedule),('deliveries',resume_deliveries),
+            ('topo_escalations',sweep)]
 
 
 @DBOS.step(name='maintain_climbs_once',retries_allowed=True,interval_seconds=10,max_attempts=100000,backoff_rate=1)

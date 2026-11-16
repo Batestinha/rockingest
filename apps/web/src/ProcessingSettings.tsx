@@ -248,7 +248,8 @@ const activityItems=(activity:Settings['activity'])=>[
 ];
 
 const roles=Object.keys(TASK_TYPES) as TaskRole[];
-const taskLabels:Record<TaskRole,string>={topo_extraction:'Topo extraction',topo_verification:'Topo verification',runtime_review:'Source review',candidate_review:'Candidate review',fact_correction:'Fact correction',parser_repair:'Parser repair',targeted_repair:'Targeted repair'};
+const taskLabels:Record<TaskRole,string>={topo_extraction:'Topo extraction',topo_verification:'Topo verification',topo_escalation:'Topo escalation',runtime_review:'Source review',candidate_review:'Candidate review',fact_correction:'Fact correction',parser_repair:'Parser repair',targeted_repair:'Targeted repair'};
+const taskNotes={topo_escalation:'Used only after topo verification spends a photo’s repair rounds. Without a model here, those photos keep waiting.'};
 const tabs=['tasks','accounts','models','system'];
 const initialTab=()=>{const key=new URLSearchParams(location.search).get('settingsTab')??'tasks';return tabs.includes(key)?key:'tasks';};
 const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
@@ -266,6 +267,7 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
   const remove=(index:number)=>{const list=[value.primary!,...value.fallbacks].filter((_,i)=>i!==index);
     onChange({...value,primary:list[0]??null,fallbacks:list.slice(1),primaryCount:Math.max(1,primaryCount-(index<primaryCount?1:0))});};
   return <Card className="task-policy-card" title={<Space wrap><Text strong>{t(taskLabels[role])}</Text>{!value.primary?<Tag>{t('Unconfigured')}</Tag>:null}</Space>}>
+    {role==='topo_escalation'?<Paragraph type="secondary">{t(taskNotes.topo_escalation)}</Paragraph>:null}
     <div className="task-recommendation"><Text strong>{t('Next eligible configuration')}</Text>
       {next?<><div>{configurationLabel(next)}</div><div>{connections.find(connection=>connection.id===next.connectionId)?connectionLabel(connections.find(connection=>connection.id===next.connectionId)!):null}</div><Tag>{t(next.basis==='primary'?'Primary':'Fallback')} {next.position||''}</Tag></>:
         <Paragraph>{t(preview?'Waiting for an eligible configuration':'Loading selection…')}</Paragraph>}

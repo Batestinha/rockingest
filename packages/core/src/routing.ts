@@ -5,9 +5,9 @@ import {NativeSettingsSchema} from './nativeReasoning.js';
 export {modelProfile} from './nativeReasoning.js';
 export const PROVIDERS=registry.providers;
 export const MODEL_REGISTRY_VERSION=registry.version;
-export const TASK_TYPES={topo_extraction:'extraction',topo_verification:'verification',runtime_review:'verification',
+export const TASK_TYPES={topo_extraction:'extraction',topo_verification:'verification',topo_escalation:'verification',runtime_review:'verification',
   candidate_review:'verification',fact_correction:'verification',parser_repair:'recovery',targeted_repair:'recovery'} as const;
-export const TaskNameSchema=z.enum(['topo_extraction','topo_verification','runtime_review','candidate_review','fact_correction','parser_repair','targeted_repair']);
+export const TaskNameSchema=z.enum(['topo_extraction','topo_verification','topo_escalation','runtime_review','candidate_review','fact_correction','parser_repair','targeted_repair']);
 export type TaskRole=z.infer<typeof TaskNameSchema>;
 export const ExactConfigurationSchema=z.object({provider:AgentProviderSchema,model:AgentModelSchema,
   accessType:z.enum(['api','subscription']),endpoint:z.string().max(1000).nullable().default(null),
@@ -25,8 +25,10 @@ export const TaskPolicySchema=z.object({primary:ExactConfigurationSchema.nullabl
     if(!value.primary&&value.fallbacks.length)ctx.addIssue({code:'custom',message:'Choose a primary configuration before adding fallbacks.'});
     if((value.primaryCount??1)>1+value.fallbacks.length)ctx.addIssue({code:'custom',message:'Primary count exceeds configured models.'});
   });
+// Topo escalation runs only after topo verification spends a photo's repair rounds. Routing saved
+// before it existed reads as unconfigured, so those photos keep waiting until a model is chosen.
 export const TaskRoutingSchema=z.object({version:z.literal(3),preferredAccountId:z.string().uuid().nullable(),tasks:z.object({
-  topo_extraction:TaskPolicySchema,topo_verification:TaskPolicySchema,runtime_review:TaskPolicySchema,candidate_review:TaskPolicySchema,
+  topo_extraction:TaskPolicySchema,topo_verification:TaskPolicySchema,topo_escalation:TaskPolicySchema.default({primary:null,fallbacks:[]}),runtime_review:TaskPolicySchema,candidate_review:TaskPolicySchema,
   fact_correction:TaskPolicySchema,parser_repair:TaskPolicySchema,targeted_repair:TaskPolicySchema}).strict()}).strict();
 export type TaskRouting=z.infer<typeof TaskRoutingSchema>;
 export const defaultRouting=():TaskRouting=>TaskRoutingSchema.parse({version:3,preferredAccountId:null,

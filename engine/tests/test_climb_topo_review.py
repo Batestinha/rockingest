@@ -14,6 +14,9 @@ from rockingest_engine.db import add_unit, connect, uid
 from test_engine import PersistenceTests as DatabaseFixture
 from test_reviewed_delivery import RevisionTests as SourceFixture
 
+FABLE = {'provider': 'anthropic', 'accessType': 'subscription', 'endpoint': None, 'model': 'claude-fable-5-2',
+         'reasoningSettings': {}, 'accountPreferences': []}
+
 
 class TopoReviewStepsTests(unittest.TestCase):
     @classmethod
@@ -57,6 +60,100 @@ class TopoReviewStepsTests(unittest.TestCase):
     def verdict(self, outcome='UNRESOLVED'):
         return {'outcome': outcome, 'reason': 'Synthetic visible white label remains' if outcome == 'UNRESOLVED' else 'Synthetic clean result',
                 'linesRegistered': True, 'rockPhotograph': True, 'provider': {'attemptId': uid()}}
+
+    def escalation_route(self, primary):
+        """Choose (or clear) the topo escalation model for this test only."""
+        with connect() as db:
+            row = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+            saved = row['configuration'] if row else None
+            config = copy.deepcopy(saved) if saved else {}
+            config.setdefault('routing', {'version': 3, 'preferredAccountId': None, 'tasks': {}})
+            config['routing'].setdefault('tasks', {})['topo_escalation'] = {'primary': primary, 'fallbacks': []}
+            db.execute('''INSERT INTO settings(id,configuration) VALUES(1,%s)
+                ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration''', (Jsonb(config),))
+        def restore():
+            with connect() as db:
+                if saved is None: db.execute('DELETE FROM settings WHERE id=1')
+                else: db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(saved),))
+        self.addCleanup(restore)
+
+    def spent(self, unit):
+        data = {**unit['input'], 'repairRound': recovery.MAX_ROUNDS}
+        with connect() as db:
+            db.execute('UPDATE units SET input=%s WHERE id=%s', (Jsonb(data), unit['id']))
+        return {**unit, 'input': data}
+
+    def test_a_spent_photo_keeps_waiting_until_an_escalation_model_is_chosen(self):
+        _, unit, _ = self.fixture(staged=True)
+        self.escalation_route(None)
+        unit = self.spent(unit)
+        key = recovery.escalation_key(unit['input_key'], recovery.MAX_ROUNDS)
+        with connect() as db:
+            climb_topos.commit(db, unit, self.verdict())
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']
+            self.assertEqual(receipt['repairStatus'], 'budget_exhausted')
+            recovery._swept[0] = float('-inf')
+            self.assertEqual(recovery.sweep(db), 0)
+            self.assertIsNone(db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s',
+                                         (unit['version_id'], key)).fetchone())
+        # Choosing a model later escalates the retained spent verdict once.
+        # (Other tests' spent photos share this database, so count only this one.)
+        self.escalation_route(FABLE)
+        escalations = lambda db: db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
+                                            (unit['version_id'], key)).fetchone()['n']
+        with connect() as db:
+            recovery._swept[0] = float('-inf')
+            self.assertGreaterEqual(recovery.sweep(db, clock=lambda: 0.0), 1)
+            self.assertEqual(escalations(db), 1)
+            self.assertEqual(recovery.sweep(db, clock=lambda: 1.0), 0, 'Sweeps are rate limited')
+            recovery._swept[0] = float('-inf')
+            self.assertEqual(recovery.sweep(db), 0, 'Escalated reviews supersede the spent verdicts')
+            self.assertEqual(escalations(db), 1)
+            escalated = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
+                                   (unit['version_id'], key)).fetchone()
+            self.assertEqual(escalated['input']['escalation']['fromVerificationId'], str(unit['id']))
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt'], receipt,
+                             'The spent verdict stays immutable')
+
+    def test_the_chosen_model_reviews_the_same_cleanup_and_gets_bounded_rounds_of_its_own(self):
+        f, unit, values = self.fixture(staged=True)
+        self.escalation_route(FABLE)
+        unit = self.spent(unit)
+        key = recovery.escalation_key(unit['input_key'], recovery.MAX_ROUNDS)
+        with connect() as db:
+            climb_topos.commit(db, unit, self.verdict())
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']
+            self.assertEqual(receipt['repairStatus'], 'escalation_queued')
+            review = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
+                                (f['version'], key)).fetchone()
+            for name in ('cleanupId', 'result', 'images', 'originalSha256', 'lines', 'assetId', 'repairRound'):
+                self.assertEqual(review['input'][name], unit['input'][name], name)
+            self.assertEqual(review['input']['topoVerification']['stage'], 'review')
+            self.assertEqual(recovery.escalate(db, unit), 'escalation_queued')
+            self.assertEqual(db.execute('SELECT count(*) n FROM units WHERE version_id=%s AND input_key=%s',
+                                        (f['version'], key)).fetchone()['n'], 1)
+            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='topo.verification_escalated' AND resource_id=%s",
+                                        (unit['id'],)).fetchone()['n'], 1)
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {}, 'Escalating accepts nothing')
+        def respond(*args, **kwargs):
+            return {'output': {k: v for k, v in self.verdict().items() if k != 'provider'}, 'provider': {'attemptId': uid()}}
+        with patch('rockingest_engine.provider.invoke', side_effect=respond) as native:
+            climb_topos.perform(review)
+        self.assertEqual(native.call_args.args[0], 'topo_escalation')
+        self.assertIs(native.call_args.kwargs['quality_first'], True)
+        self.assertEqual(native.call_args.kwargs['image_blobs'], unit['input']['images'])
+        with connect() as db:
+            # Its own unresolved verdict plans escalated localization past the ordinary budget.
+            located = steps.localize(db, review, self.verdict())
+            self.assertIsNotNone(located)
+            self.assertTrue(recovery.escalated(db.execute('SELECT input FROM units WHERE id=%s', (located,)).fetchone()['input']))
+            db.rollback()
+        with connect() as db:
+            # An accepted escalated review is the photo's preparation.
+            climb_topos.commit(db, review, self.verdict('CLEANED'))
+            accepted = climb_topos.prepared(db, f['version'], values)[unit['input']['assetId']]
+            self.assertEqual(accepted['preparation']['verificationId'], str(review['id']))
+            db.rollback()
 
     def test_exhausted_corrective_passes_do_not_buy_another_unused_localization(self):
         _, unit, _ = self.fixture(staged=True)

@@ -81,5 +81,32 @@ class CleanupRecoveryTests(unittest.TestCase):
             self.assertEqual(recovery.queue(None,exhausted,verdict),'budget_exhausted');add.assert_not_called()
         self.assertEqual(unit,before)
 
+    def test_an_escalated_photo_gets_its_own_bounded_rounds_on_its_own_route_then_stops(self):
+        # User 2026-11-16: when the budget is exhausted (3 rounds), escalate to a more intelligent model.
+        escalation = {'policy': recovery.ESCALATION_POLICY, 'task': recovery.ESCALATION_TASK, 'fromVerificationId': 'spent'}
+        data = {'imageBlob': 'immutable-original', 'assetId': 'asset', 'lines': [], 'repairRound': recovery.MAX_ROUNDS,
+                'cleanupRootKey': 'root', 'escalation': escalation, 'cleanupId': 'cleanup',
+                'result': {'height': 400, 'width': 600, 'imageBlob': 'cleanup'}, 'images': ['immutable-original', 'cleanup']}
+        unit = {'id': 'verify', 'input_key': 'escalated', 'version_id': 'version', 'input': data}
+        result = {'outcome': 'UNRESOLVED', 'linesRegistered': True, 'rockPhotograph': True, 'remainingInk': [region()]}
+        self.assertEqual((recovery.task(data), recovery.call_limits(data)), ('topo_escalation', {'quality_first': True}))
+        self.assertEqual((recovery.task({}), recovery.call_limits({})), ('topo_verification', {}),
+                         'Ordinary verification keeps its route and call window')
+        self.assertFalse(recovery.spent(data, result))
+        with patch.object(recovery, 'add_unit') as add:
+            self.assertEqual(recovery.queue(None, unit, result), 'queued')
+            self.assertEqual(add.call_args.args[3], recovery.repair_key('root', recovery.MAX_ROUNDS + 1))
+            self.assertEqual(add.call_args.args[4]['escalation'], escalation)
+            self.assertEqual(add.call_args.args[4]['imageBlob'], 'immutable-original')
+            add.reset_mock()
+            last = {**unit, 'input': {**data, 'repairRound': recovery.MAX_ROUNDS + recovery.ESCALATION_ROUNDS}}
+            self.assertEqual(recovery.queue(None, last, result), 'escalation_exhausted')
+            self.assertTrue(recovery.spent(last['input'], result))
+            self.assertIsNone(recovery.escalate(None, last), 'An escalation never escalates itself')
+            add.assert_not_called()
+        keys = recovery.verification_keys('root')
+        self.assertIn(recovery.repair_key('root', recovery.MAX_ROUNDS + recovery.ESCALATION_ROUNDS), keys)
+        self.assertIn(recovery.escalation_key('root', recovery.MAX_ROUNDS), keys)
+
 
 if __name__ == '__main__': unittest.main()

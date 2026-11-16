@@ -160,6 +160,29 @@ class ConnectionHealthTests(unittest.TestCase):
             self.assertTrue(health.admits(db,account))
             self.assertEqual(db.execute('SELECT state FROM account_tasks WHERE id=%s',(second,)).fetchone()['state'],'succeeded')
 
+    def test_a_check_on_a_busy_account_waits_its_turn_instead_of_failing(self):
+        from rockingest_engine import accounts
+        from rockingest_engine.provider_admission import Waiting,WAIT
+        account,_=self.configuration()
+        with connect() as db:
+            job=accounts.task(db,account['id'],'test',{'model':'fixture','needsVision':False})
+        with patch.object(provider,'invoke',side_effect=Waiting(WAIT,7)):
+            self.assertEqual(accounts.run_account(job),7)
+        with connect() as db:
+            row=db.execute('SELECT state,error_code FROM account_tasks WHERE id=%s',(job,)).fetchone()
+            self.assertEqual((row['state'],row['error_code']),('queued',WAIT))
+        with patch.object(provider,'invoke',return_value={'output':{'ok':True}}):
+            self.assertIsNone(accounts.run_account(job))
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM account_tasks WHERE id=%s',(job,)).fetchone()['state'],'succeeded')
+            late=accounts.task(db,account['id'],'test',{'model':'fixture','needsVision':False})
+            db.execute("UPDATE account_tasks SET created_at=now()-interval '31 minutes' WHERE id=%s",(late,))
+        with patch.object(provider,'invoke',side_effect=Waiting(WAIT,7)):
+            self.assertIsNone(accounts.run_account(late))
+        with connect() as db:
+            row=db.execute('SELECT state,error_code FROM account_tasks WHERE id=%s',(late,)).fetchone()
+            self.assertEqual((row['state'],row['error_code']),('failed',WAIT),'A check cannot wait forever')
+
     def test_ordinary_success_cannot_clear_authentication_or_future_quota(self):
         account,_ = self.configuration()
         with connect() as db:

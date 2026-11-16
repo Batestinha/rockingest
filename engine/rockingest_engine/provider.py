@@ -161,7 +161,7 @@ immutable work input, nor silently issues a replacement paid call.
 
 # Tasks whose results are small: the client's own structured final message is
 # enough. Graphs and patches keep the file handoff for their large outputs.
-DIRECT_TASKS = {'topo_verification'}
+DIRECT_TASKS = {'topo_verification', 'topo_escalation'}
 
 
 def artifact_transport(task, schema, quality_first):
