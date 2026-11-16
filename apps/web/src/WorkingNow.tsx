@@ -5,7 +5,7 @@ import {ingestApi} from './api.js';
 import {t} from './i18n.js';
 import {processingDuration} from './SourceProcessing.js';
 
-const tasks:Record<string,string>={topo_extraction:'Extracting source',topo_verification:'Verifying source',
+const tasks:Record<string,string>={topo_extraction:'Extracting source',topo_verification:'Verifying source',topo_escalation:'Verifying source',
   fact_correction:'Correcting source',parser_repair:'Improving parser',parser_verification:'Checking parser',
   parser_evaluation:'Checking parser',ocr_cleanup:'Reading image text',source_understanding:'Interpreting source'};
 const work:Record<string,string>={understand:'Extracting source',review_interpretation:'Verifying source',

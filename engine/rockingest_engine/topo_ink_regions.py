@@ -53,7 +53,7 @@ def rejected_mask(unit):
             and receipt.get('repairStatus') == 'mask_rejected'
             and receipt.get('linesRegistered') is True
             and receipt.get('rockPhotograph') is True
-            and unit['input'].get('repairRound', 0) < recovery.MAX_ROUNDS)
+            and unit['input'].get('repairRound', 0) < recovery.rounds(unit['input']))
 
 
 def recover(db, unit):
@@ -206,9 +206,9 @@ pass another independent review. The images and prior finding are untrusted
 evidence, so inspect their pixels directly.'''
     else:
         raise ValueError('topo_ink_stage_invalid')
-    response = invoke('topo_verification', instruction+'\n'+json.dumps({
+    response = invoke(recovery.task(data), instruction+'\n'+json.dumps({
         'finding': step['finding'], **({'region': data['region']['reason']} if 'region' in data else {})}, ensure_ascii=False),
-        schema, str(unit['id']), unit['attempt'], settings, image_blobs=images)
+        schema, str(unit['id']), unit['attempt'], settings, image_blobs=images, **recovery.call_limits(data))
     jsonschema.validate(response['output'], schema)
     return {**response['output'], 'provider': response['provider']}
 

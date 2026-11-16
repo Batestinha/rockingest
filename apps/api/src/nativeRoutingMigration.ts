@@ -34,6 +34,7 @@ export function migrateRoutingSnapshot(raw:unknown){
       accountPreferences:old.accountPreferences.filter(id=>snapshot.accounts.some(item=>item.id===id&&item.provider===old.provider&&item.accessType===account.accessType&&effectiveEndpoint(item.provider,item.accessType,item.endpoint)===effectiveEndpoint(account.provider,account.accessType,account.endpoint)))});
   };
   for(const [task,role] of Object.entries(TASK_TYPES)){
+    if(task==='topo_escalation')continue; // Chosen explicitly; legacy settings had no escalation.
     const preview=snapshot.previews.find(item=>item.task===task);if(!preview)throw new Error(`Missing migration preview: ${task}`);
     const override=snapshot.routing.tasks[role]?.override;
     const selected=preview.next?convert(preview.next,preview.next.connectionId):null;

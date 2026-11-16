@@ -125,8 +125,9 @@ result must still pass a new independent review before publication.'''
         summary = {'originalSha256': data['originalSha256'], 'finding': data[KEY]['finding']}
     else:
         raise ValueError('topo_verification_stage_invalid')
-    response = invoke('topo_verification', instruction+'\n'+json.dumps(summary, ensure_ascii=False),
-                      schema, str(unit['id']), unit['attempt'], settings, image_blobs=data['images'])
+    response = invoke(recovery.task(data), instruction+'\n'+json.dumps(summary, ensure_ascii=False),
+                      schema, str(unit['id']), unit['attempt'], settings, image_blobs=data['images'],
+                      **recovery.call_limits(data))
     jsonschema.validate(response['output'], schema)
     return {**response['output'], 'provider': response['provider']}
 
@@ -165,7 +166,7 @@ def localize(db, unit, result):
     data = unit['input']
     if (data[KEY]['stage'] != 'review' or result['outcome'] != 'UNRESOLVED'
             or not result['linesRegistered'] or not result['rockPhotograph']
-            or data.get('repairRound', 0) >= recovery.MAX_ROUNDS):
+            or data.get('repairRound', 0) >= recovery.rounds(data)):
         return None
     from .topo_ink_regions import data_for, keys as region_keys
     identifier = add_unit(db, unit['version_id'], 'climb_topo_verify',

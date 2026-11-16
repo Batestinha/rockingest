@@ -1222,5 +1222,7 @@
   "{0}: {1}": "{0}: {1}",
   "Only accepted climbs count as imported. Unfinished checks do not count as missing information.": "Só as escaladas aceites contam como importadas. As verificações por concluir não contam como informação em falta.",
   "Source climb awaiting evidence": "Escalada da fonte à espera de evidências",
-  "Unnamed climb": "Escalada sem nome"
+  "Unnamed climb": "Escalada sem nome",
+  "Topo escalation": "Verificação de topo reforçada",
+  "Used only after topo verification spends a photo’s repair rounds. Without a model here, those photos keep waiting.": "Usada apenas depois de a verificação de topo esgotar as rondas de reparação de uma fotografia. Sem um modelo aqui, essas fotografias ficam à espera."
 }
