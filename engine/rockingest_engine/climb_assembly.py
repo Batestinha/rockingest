@@ -493,6 +493,12 @@ def proof(db, body, *, recent=True):
     row = db.execute('SELECT * FROM climb_outbox WHERE id=%s AND payload_sha256=%s', (body['idempotencyKey'], body['payloadSha256'])).fetchone()
     if not row or row['state'] == 'superseded' or wire_digest(row['payload']) != row['payload_sha256']:
         raise ValueError('climb_seal_unavailable')
+    # A short-lived seal from before the display policy changed must not let
+    # an already queued original-with-ink bypass the new preparation gate.
+    if row['payload']['operation'] == 'UPSERT' and any(media.get('preparation', {}).get('outcome') == 'ORIGINAL_PRESERVED'
+           for record in row['payload'].get('records', [])
+           for media in record.get('fields', {}).get('media', [])):
+        raise ValueError('climb_evidence_changed')
     if recent and row['payload']['operation'] == 'UPSERT':
         candidate = db.execute('SELECT * FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
         checked = candidate and candidate['state'] == 'ready' and db.execute('''SELECT 1 FROM climb_seal_checks

@@ -2,8 +2,8 @@
 
 Each traced line says where to look; the ink's own colour, read from the photo along that line,
 says what to remove, so no guide's colours are assumed. Black or white ink shows no colour, so it is
-told from the rock by standing out as a thin stroke. Where neither works the photo keeps its printed
-line, with the editable one on top. Each editable line then follows the printed ink, not the trace.
+told from the rock by standing out as a thin stroke. Where neither works, the original remains
+evidence and display preparation stays unresolved. Editable lines follow the printed ink.
 
 Usage: python -m rockingest_engine.topo_repair plan <version> <out> [page ...]
        python -m rockingest_engine.topo_repair queue <version> <out>
@@ -30,6 +30,7 @@ INK_TOP_PERCENT, INK_SMALLEST_SAMPLE = 15, 12
 HUE_REACH, INK_CLOSENESS = 8, 0.72
 WIDE_REACH, WIDE_CLOSENESS = 3, 0.88
 WINDOW, WINDOW_OVERLAP = 512, 96  # What the model takes, and how far its windows overlap.
+PAINT_RECIPE = 'masked-overlap-blend-v1'
 STROKE_CONTRAST, STROKE_SHARE = 45, 0.6  # How much a colourless stroke stands out, and how much of its line must show it.
 PLAIN_DARKEST, PLAIN_DARK_LIMIT, PLAIN_LIGHTEST, PLAIN_LIGHT_LIMIT, PLAIN_STEP = 20, 70, 245, 200, 5  # Brightness bars tried for black and white ink.
 PATH_NARROWING = 4  # How much narrower than the corridor a line's own colour is measured, when the corridor's is not on the line.
@@ -393,25 +394,45 @@ def windows(mask, size=WINDOW, overlap=WINDOW_OVERLAP):
 
 
 def paint_out(session, rgb, mask, checkpoint=None, corners=None):
-    """Paint out the mask window by window, so the rock keeps its detail."""
+    """Blend masked predictions from unchanged source windows.
+
+    Feeding an earlier tile's fill into the next prediction compounded damage;
+    replacing overlaps with the last tile also cut hard seams across the rock.
+    Interior tile edges now fade into neighbouring predictions. Only the mask
+    and its two-pixel antialiased fringe can change.
+    """
     import cv2
     import numpy as np
     names = [item.name for item in session.get_inputs()]
-    result = rgb.copy()
     h, w = rgb.shape[:2]
-    for x, y in (windows(mask) if corners is None else corners):
+    total = np.zeros((h, w, 3), 'float32')
+    weights = np.zeros((h, w), 'float32')
+    soft = cv2.GaussianBlur((mask > 0).astype('float32'), (5, 5), 0)
+    soft = np.maximum(soft, mask > 0)
+    for x, y in sorted(set(windows(mask) if corners is None else corners)):
         if checkpoint:
             checkpoint()
-        crop, hole = result[y:y + WINDOW, x:x + WINDOW], mask[y:y + WINDOW, x:x + WINDOW]
+        crop, hole = rgb[y:y + WINDOW, x:x + WINDOW], mask[y:y + WINDOW, x:x + WINDOW]
         ch, cw = crop.shape[:2]
         image = cv2.resize(crop, (WINDOW, WINDOW), interpolation=cv2.INTER_CUBIC).astype('float32') / 255
         small = (cv2.resize(hole, (WINDOW, WINDOW), interpolation=cv2.INTER_NEAREST) > 0).astype('float32')
         out = session.run(None, {names[0]: image.transpose(2, 0, 1)[None], names[1]: small[None, None]})[0][0].transpose(1, 2, 0)
         out = out * 255 if out.max() <= 1.5 else out
-        back = cv2.resize(np.clip(out, 0, 255).astype('uint8'), (cw, ch), interpolation=cv2.INTER_CUBIC)
-        soft = cv2.GaussianBlur((hole > 0).astype('float32'), (5, 5), 0)[..., None]
-        soft = np.maximum(soft, (hole > 0)[..., None].astype('float32'))
-        result[y:y + ch, x:x + cw] = (back * soft + crop * (1 - soft)).astype('uint8')
+        back = cv2.resize(np.clip(out, 0, 255), (cw, ch), interpolation=cv2.INTER_CUBIC)
+        wx, wy = np.ones(cw, 'float32'), np.ones(ch, 'float32')
+        if x > 0: wx = np.minimum(wx, (np.arange(cw) + .5) / WINDOW_OVERLAP)
+        if x + cw < w: wx = np.minimum(wx, (np.arange(cw, 0, -1) - .5) / WINDOW_OVERLAP)
+        if y > 0: wy = np.minimum(wy, (np.arange(ch) + .5) / WINDOW_OVERLAP)
+        if y + ch < h: wy = np.minimum(wy, (np.arange(ch, 0, -1) - .5) / WINDOW_OVERLAP)
+        weight = (wy[:, None] * wx[None, :]).astype('float32')
+        weight *= soft[y:y + ch, x:x + cw] > 0
+        total[y:y + ch, x:x + cw] += back * weight[..., None]
+        weights[y:y + ch, x:x + cw] += weight
+    result = rgb.copy()
+    covered = weights > 0
+    alpha = soft[covered, None]
+    filled = total[covered] / weights[covered, None]
+    result[covered] = np.rint(np.clip(filled * alpha + rgb[covered] * (1 - alpha), 0, 255)).astype('uint8')
     return result
 
 

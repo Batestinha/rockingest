@@ -79,23 +79,25 @@ def recover(db, version_id, root):
 
 
 def perform(unit, settings):
-    from .climb_topos import VERIFY_SCHEMA
+    from .climb_topos import verdict_schema
     from .provider import invoke
     data = unit['input']; stage = data[KEY]['stage']
     from . import topo_ink_regions
     if topo_ink_regions.active(data):
         return topo_ink_regions.perform(unit, settings)
     if stage == 'review':
-        schema = {**VERIFY_SCHEMA, 'properties': {
-            key: value for key, value in VERIFY_SCHEMA['properties'].items() if key != 'remainingInk'}}
+        schema = verdict_schema()
+        schema = {**schema, 'properties': {
+            key: value for key, value in schema['properties'].items() if key != 'remainingInk'}}
         instruction = '''Verify this completed topo cleanup against both original images.
 Image 1 is the immutable source crop; image 2 is its cleanup result. Check that
 it is a rock photograph, every supplied line follows the original printed line,
 and cleanup removed route ink and labels while retaining the rock detail.
 CLEANED requires all three. ALREADY_CLEAN requires the original to contain no
-route ink or labels. ORIGINAL_PRESERVED requires a visible reason why removal
-cannot reliably separate ink from rock detail, with correctly registered lines.
-Use UNRESOLVED for correctable leftover ink, mismatched lines, wrong crops or
+route ink or labels. Source originals always remain immutable evidence, but
+ORIGINAL_PRESERVED is not a cleaned display image and must not be accepted.
+Use UNRESOLVED when cleanup damages rock, ink cannot be reliably separated,
+or for correctable leftover ink, mismatched lines, wrong crops or
 insufficient evidence. A timeout or unrun cleanup never justifies preservation.
 Return the verdict and visible reason now. A separate native task will locate
 leftover ink for another bounded cleanup; do not draw masks in this review.

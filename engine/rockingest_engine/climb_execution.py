@@ -71,8 +71,9 @@ def stages():
     from .climb_assembly import maintain, resume_deliveries
     from .interpretation_schedule import schedule
     from .topo_cleanup_recovery import sweep
+    from .topo_pixel_cleanup import sweep as recover_pixels
     return [('completion',maintain),('preparation',preparation),('native_admission',schedule),('deliveries',resume_deliveries),
-            ('topo_escalations',sweep)]
+            ('topo_escalations',sweep),('topo_pixels',recover_pixels)]
 
 
 @DBOS.step(name='maintain_climbs_once',retries_allowed=True,interval_seconds=10,max_attempts=100000,backoff_rate=1)

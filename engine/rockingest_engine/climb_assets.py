@@ -170,13 +170,13 @@ def plan(db,version_id, *, subjects=None, job=None):
     plan_topos(db,version_id,values)
     if job:
         from . import climb_requirements as requirements
-        from .climb_topos import groups,prepared
+        from .climb_topos import groups,prepared,DISPLAY_POLICY
         ready=prepared(db,version_id,values)
         candidate={'_workId':job['id'],'_generation':job['generation']}
         for asset,group in groups(values).items():
             proof=ready.get(asset)
             requirements.unit(db,version_id,candidate,'photo:'+asset,'photo-preparation',
-                {'assetId':asset,'lines':group['lines']},[],
+                {'assetId':asset,'lines':group['lines'],'displayPolicy':DISPLAY_POLICY},[],
                 {'preparation':proof['preparation']} if proof else None)
         staged={v['assetId'] for v in values if not v.get('unavailable')}
         staged.update(p['assetId'] for p in ready.values())
