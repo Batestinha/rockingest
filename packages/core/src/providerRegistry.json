@@ -423,7 +423,7 @@
     {
       "provider": "anthropic",
       "vision": true,
-      "pattern": "^claude-(fable|mythos)-5(-1)?(-[0-9]{8})?$",
+      "pattern": "^claude-(fable|mythos)-5(-[12])?(-[0-9]{8})?$",
       "controls": {
         "api": [
           {
@@ -1812,6 +1812,7 @@
     "anthropic": [
       "claude-haiku-4-5",
       "claude-sonnet-5-5",
+      "claude-fable-5-2",
       "claude-fable-5-1",
       "claude-opus-5-5",
       "claude-sonnet-5",
