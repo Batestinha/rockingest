@@ -270,6 +270,18 @@ class ClimbInventoryRockRulesTests(unittest.TestCase):
         row['structure']['rocks'] = {'verificationId': 'v2', 'rocks': {'new': {}}, 'assignments': {'c2': 'new'}}
         self.assertEqual(inventory.current_placement(row, 'b'), ('new', 'v2'))
 
+    def test_a_text_only_placement_that_left_climbs_unplaced_is_read_again(self):
+        # Cabo da Roca 2026-11-15: the text-only reading placed none of Boulder do Abano's problems.
+        row = {'structure': {'rocks': None}}
+        self.assertTrue(inventory.rocks_pending(row))
+        row['structure']['rocks'] = {'verificationId': 'v1', 'rocks': {}, 'assignments': {'c1': None}}
+        self.assertEqual(inventory.recipe(row['structure']['rocks']), 'rocks-v1')
+        self.assertTrue(inventory.rocks_pending(row))
+        row['structure']['rocks']['assignments'] = {'c1': 'rock'}
+        self.assertFalse(inventory.rocks_pending(row), 'a placement that placed every climb stands')
+        row['structure']['rocks'] = {'verificationId': 'v2', 'recipe': inventory.ROCK_RECIPE, 'rocks': {}, 'assignments': {'c1': None}}
+        self.assertFalse(inventory.rocks_pending(row), 'a current reading that placed nothing is final')
+
 
 class ClimbInventoryRockTests(ClimbInventoryTests):
     def test_a_climb_read_only_in_its_sector_is_owned_by_the_rock_the_inventory_verifies(self):
@@ -305,6 +317,8 @@ class ClimbInventoryRockTests(ClimbInventoryTests):
             rocks = db.execute("SELECT * FROM units WHERE version_id=%s AND kind=%s AND input->>'stage'='rocks'",
                                (f['version'], inventory.READ)).fetchone()
             self.assertIsNotNone(rocks, 'the inventory plans the rock reading of its matched climb')
+            self.assertEqual(rocks['input']['rocksInput']['recipe'], inventory.ROCK_RECIPE)
+            self.assertIn('imagePages', rocks['input']['rocksInput'])
             self.assertEqual([c['id'] for c in rocks['input']['rocksInput']['climbs']], ['c1'])
             self.assertEqual(rocks['input']['rocksInput']['rocks'], [], 'a reading the outline rejected is not offered as a rock')
             self.assertTrue(db.execute(f"SELECT {work.preparation_sql('u')} ok FROM units u WHERE u.id=%s", (rocks['id'],)).fetchone()['ok'])
@@ -336,6 +350,62 @@ class ClimbInventoryRockTests(ClimbInventoryTests):
             self.assertTrue(assembly.inventory_current(db, f['version'], candidate))
             self.assertFalse(assembly.inventory_current(db, f['version'], {**candidate, 'rockPlacement':
                              {**candidate['rockPlacement'], 'verificationId': uid()}}), 'a changed placement is not sealed')
+
+    def test_an_earlier_placement_that_left_the_climb_unplaced_is_read_again_and_replaced(self):
+        f = self.fixture()
+        _, _, owner, _ = self.candidate(f)
+        sector = self.legacy(f, 'sector', 'Praia do Exemplo')
+        self.relation(f, sector)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s,auto_publish=false WHERE id=%s',
+                       (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            job = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['id']
+        self.complete(job, owner)
+        self.adopt_single_sector(f, [
+            {'subjectId': sector['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'sector'},
+            {'subjectId': f['rock'], 'disposition': 'NOT_A_PLACE', 'nodeId': None, 'reason': 'not a rock of the guide'}])
+        with connect() as db:
+            inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)
+        self.complete(job, owner)
+        with connect() as db:
+            read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone()
+            sector_subject = read['input']['sectorSubjectId']
+            inventory.commit(db, read, {'climbs': [_climb('c1', None)], 'readings': [_reading(f['subject'], 'SAME_CLIMB', 'c1', 'MATCH')],
+                                        'summary': '', 'provider': {}})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.VERIFY)).fetchone()
+            inventory.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+            # A text-only reading (no recipe recorded) placed nothing.
+            row = inventory.adopted(db, f['version'], sector_subject)
+            db.execute('UPDATE climb_inventories SET structure=%s WHERE version_id=%s AND sector_subject_id=%s',
+                       (Jsonb({**row['structure'], 'rocks': {'verificationId': uid(), 'readUnitId': uid(), 'rocks': {},
+                                                             'assignments': {'c1': None}}}), f['version'], sector_subject))
+        state = self.complete(job, owner)
+        self.assertIn('physical_rock_unresolved', state['blocker'])
+        with connect() as db:
+            reading = db.execute('''SELECT * FROM units WHERE version_id=%s AND kind=%s AND input->>'stage'='rocks'
+                AND input#>>'{rocksInput,recipe}'=%s''', (f['version'], inventory.READ, inventory.ROCK_RECIPE)).fetchone()
+            self.assertIsNotNone(reading, 'the current recipe reads the unplaced climb again')
+            waits = db.execute('''SELECT r.resource_key FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+                JOIN climb_work w ON w.id=d.work_id AND d.generation=greatest(w.completed_generation,w.queued_generation)
+                WHERE w.id=%s AND r.kind=%s''', (job, inventory.ROCK_REQUIREMENT)).fetchall()
+            self.assertEqual([w['resource_key'].rsplit(':', 1)[1] for w in waits], [inventory.ROCK_RECIPE],
+                             'the climb waits for the new reading, not the earlier receipt')
+            inventory.commit(db, reading, {'rocks': [_rock('r1', 'Boulder Exemplo', None)],
+                                           'assignments': [{'climbId': 'c1', 'rockId': 'r1', 'reason': 'Listed under it'}],
+                                           'summary': '', 'provider': {}})
+            check = db.execute('''SELECT * FROM units WHERE version_id=%s AND kind=%s AND input->>'stage'='rocks'
+                AND input#>>'{rocksInput,recipe}'=%s''', (f['version'], inventory.VERIFY, inventory.ROCK_RECIPE)).fetchone()
+            inventory.commit(db, check, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+            row = inventory.adopted(db, f['version'], sector_subject)
+            self.assertEqual(row['structure']['rocks']['recipe'], inventory.ROCK_RECIPE)
+            rock = row['structure']['rocks']['assignments']['c1']
+            self.assertIsNotNone(rock)
+            named = db.execute('''SELECT f.value FROM facts f JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+                WHERE b.source_subject_id=%s AND f.field='name' ''', (rock,)).fetchone()
+            self.assertEqual(named['value'], 'Boulder Exemplo', 'a printed rock name is kept as printed')
+        state = self.complete(job, owner)
+        self.assertNotIn('physical_rock_unresolved', state['blocker'] or [])
 
 
 def load_tests(loader, tests, pattern):
