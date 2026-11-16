@@ -22,9 +22,9 @@ def preparation_sql(alias='u'):
     Roca's ~500 queued climb units against ~1,800 requirements (2026-11-16) kept
     the dispatcher past its statement timeout, so nothing was admitted for hours.
     """
-    current = '''FROM climb_requirements cr JOIN climb_dependencies cd ON cd.requirement_id=cr.id
+    current = f'''FROM climb_requirements cr JOIN climb_dependencies cd ON cd.requirement_id=cr.id
         JOIN climb_work cw ON cw.id=cd.work_id JOIN sources cs ON cs.id=cw.source_id
-        WHERE cd.generation=greatest(cw.completed_generation,cw.queued_generation)
+        WHERE cd.generation={requirements.current_generation_sql('cw')}
         AND (cs.climb_rollout_subjects IS NULL OR cw.subject_id=ANY(cs.climb_rollout_subjects))'''
     return f'''(NOT EXISTS(SELECT 1 FROM versions cv JOIN sources cs ON cs.id=cv.source_id
         WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1')
@@ -40,11 +40,11 @@ def scheduling_rows(db, versions):
         AND s.climb_workflow=%s AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
         AND w.state NOT IN ('imported','withdrawn','superseded') LIMIT 10001''',(versions,POLICY)).fetchall()
     if len(jobs)>10000:raise ValueError('climb_scheduling_bound')
-    deps=db.execute('''SELECT d.work_id,r.kind,r.input,r.state,i.revision_id
+    deps=db.execute(f'''SELECT d.work_id,r.kind,r.input,r.state,i.revision_id
         FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id
         JOIN climb_requirements r ON r.id=d.requirement_id
         LEFT JOIN interpretation_units i ON i.id::text=r.input->>'rootId'
-        WHERE w.id=ANY(%s::uuid[]) AND d.generation=greatest(w.completed_generation,w.queued_generation)
+        WHERE w.id=ANY(%s::uuid[]) AND d.generation={requirements.current_generation_sql()}
         LIMIT 100001''',([j['id'] for j in jobs],)).fetchall()
     if len(deps)>100000:raise ValueError('climb_scheduling_requirement_bound')
     indexed={str(j['id']):{'version_id':j['version_id'],'climb_id':j['climb_id'] or str(j['id']),
@@ -72,8 +72,8 @@ def eligible_units(db, units):
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[]) AND s.climb_workflow=%s''',
         (versions,POLICY))}
     if not modes:return units
-    rows=db.execute('''SELECT w.version_id,r.input,r.work_ids FROM climb_work w JOIN sources s ON s.id=w.source_id
-        JOIN climb_dependencies d ON d.work_id=w.id AND d.generation=greatest(w.completed_generation,w.queued_generation)
+    rows=db.execute(f'''SELECT w.version_id,r.input,r.work_ids FROM climb_work w JOIN sources s ON s.id=w.source_id
+        JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
         JOIN climb_requirements r ON r.id=d.requirement_id WHERE w.version_id=ANY(%s::uuid[])
         AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects)) LIMIT 100001''',(list(modes),)).fetchall()
     if len(rows)>100000:raise ValueError('climb_scheduling_requirement_bound')
@@ -109,13 +109,18 @@ def enabled(db, version_id):
 
 def discover(db, version_id):
     """Register identified entries before approval, without accepting any fact."""
-    rows = db.execute('''SELECT DISTINCT v.source_id,b.source_subject_id
+    rows = db.execute('''SELECT DISTINCT v.source_id,b.source_subject_id,known.version_id known_version_id
         FROM versions v JOIN entities e ON e.version_id=v.id
         JOIN source_entity_bindings b ON b.entity_key=e.key
+        LEFT JOIN climb_work known ON known.source_id=v.source_id AND known.subject_id=b.source_subject_id
         WHERE v.id=%s AND e.kind IN ('problem','route','pitch') LIMIT 50001''', (version_id,)).fetchall()
     if len(rows)>50000:
         raise ValueError('climb_inventory_bound')
     for row in rows:
+        # ON CONFLICT ... WHERE still locks an unchanged row. Repeated discovery
+        # must not contend with completions and requirement wakeups already due.
+        if str(row['known_version_id'])==str(version_id):
+            continue
         identifier = stable_id('climb-work-v1', row['source_id'], row['source_subject_id'])
         db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id)
             VALUES(%s,%s,%s,%s) ON CONFLICT(source_id,subject_id) DO UPDATE
@@ -140,11 +145,11 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
     asset = str(asset_id) if asset_id else data.get('assetId')
     if not (related or root or climb or asset or unit_id):
         return
-    db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now()
+    db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now()
         WHERE (w.version_id=%s OR %s::text IS NOT NULL AND EXISTS(SELECT 1 FROM versions v WHERE v.id=w.version_id AND v.current))
         AND (w.subject_id::text=ANY(%s::text[]) OR w.climb_id=%s OR EXISTS(
             SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
-            WHERE d.work_id=w.id AND d.generation=greatest(w.completed_generation,w.queued_generation)
+            WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
             AND (r.input->>'subjectId'=ANY(%s::text[]) OR r.input->>'rootId'=%s
                  OR r.input->>'assetId'=%s OR %s::uuid=ANY(r.work_ids))))''',
         (version_id, asset, sorted(related), climb, sorted(related), root, asset, unit_id))
@@ -448,7 +453,7 @@ def resume_details(db):
     from . import interpretation as native, blobs
     from .interpretation_budget import spent_root
     from .climb_plan_checkpoint import resume
-    rows=db.execute('''SELECT i.id,i.version_id FROM interpretation_units i
+    rows=db.execute(f'''SELECT i.id,i.version_id FROM interpretation_units i
         JOIN versions v ON v.id=i.version_id JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
         AND s.climb_rollout_subjects IS NULL AND i.state='waiting_requirements'
@@ -458,7 +463,7 @@ def resume_details(db):
         AND NOT EXISTS(SELECT 1 FROM climb_requirements r JOIN climb_dependencies d ON d.requirement_id=r.id
             JOIN climb_work w ON w.id=d.work_id WHERE r.input->>'rootId'=i.id::text
             AND r.kind='native' AND r.state<>'verified'
-            AND d.generation=greatest(w.completed_generation,w.queued_generation))
+            AND d.generation={requirements.current_generation_sql()})
         ORDER BY i.ordinal LIMIT 1''',(POLICY,)).fetchall()
     for item in rows:
         if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',(item['version_id'],)).fetchone():continue

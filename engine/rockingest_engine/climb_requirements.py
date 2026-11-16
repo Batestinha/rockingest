@@ -12,6 +12,21 @@ POLICY = 'climb-requirements-v1'
 SATISFIED = frozenset(('verified', 'absent'))
 
 
+def current_generation_sql(work='w'):
+    """Read the newest attached requirements, not an invocation's queue ticket.
+
+    Enqueue advances queued_generation before that generation has any edges.
+    Keep the existing requirements actionable until assembly attaches new ones.
+    A completed generation is the lower bound: if it has no requirements, older
+    history must not become current again. Sealing still uses an exact manifest.
+    """
+    return f'''(SELECT current_edge.generation FROM climb_dependencies current_edge
+        WHERE current_edge.work_id={work}.id
+        AND current_edge.generation BETWEEN {work}.completed_generation
+            AND greatest({work}.completed_generation,{work}.queued_generation)
+        ORDER BY current_edge.generation DESC LIMIT 1)'''
+
+
 def require(db, version_id, resource, kind, inputs, *, work_ids=()):
     fingerprint = wire_digest({'policy': POLICY, 'kind': kind, 'input': inputs})
     identifier = stable_id(POLICY, version_id, resource, kind, fingerprint)
@@ -44,10 +59,10 @@ def finish(db, identifier, state, *, receipt=None, reason=None):
     if changed:
         # Only current consumers are woken. Historical dependency edges remain
         # audit evidence, but cannot re-open a completed unrelated revision.
-        db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now(),
+        db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now(),
             last_progress_at=CASE WHEN %s THEN now() ELSE last_progress_at END
             WHERE EXISTS(SELECT 1 FROM climb_dependencies d WHERE d.work_id=w.id
-                AND d.generation=greatest(w.completed_generation,w.queued_generation) AND d.requirement_id=%s)''',
+                AND d.generation={current_generation_sql()} AND d.requirement_id=%s)''',
             (state in SATISFIED, identifier))
     return changed or current
 

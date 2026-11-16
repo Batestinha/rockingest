@@ -9,6 +9,62 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_queued_generation_keeps_requirements_actionable_until_their_replacement(self):
+        from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_reporting
+        from rockingest_engine.db import add_unit
+        f=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            unit=add_unit(db,f['version'],'climb_assess','queued-gap:'+uid(),{})
+            old=requirements.require(db,f['version'],'native:queued-gap','native',
+                {'rootId':uid(),'target':'entity:rock'},work_ids=[unit])
+            late=requirements.require(db,f['version'],'late:queued-gap','source-evidence',{})
+            requirements.attach(db,job['id'],1,[old,late])
+            db.execute("UPDATE climb_work SET state='blocked',generation=2,completed_generation=1,queued_generation=2 WHERE id=%s",(job['id'],))
+            row=db.execute('SELECT * FROM units WHERE id=%s',(unit,)).fetchone()
+
+            def admitted():
+                sql=db.execute(f'SELECT {work.preparation_sql()} ok FROM units u WHERE u.id=%s',(unit,)).fetchone()['ok']
+                return sql,bool(work.eligible_units(db,[row]))
+            self.assertEqual(admitted(),(True,True),'enqueue must not hide pending provider work')
+            schedule=work.scheduling_rows(db,[f['version']])
+            self.assertIn(old['input']['rootId'],schedule[0]['required_work'])
+            status=climb_reporting.summary(db,f['source'],f['version'])
+            self.assertIn('native:1',status['issues'][0]['reasons'])
+            work.changed(db,f['version'],unit_id=unit)
+            self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation'],3)
+            requirements.finish(db,old['id'],'verified',receipt={'independentVerificationId':uid()})
+            self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation'],4)
+
+            replacement=requirements.require(db,f['version'],'replacement:queued-gap','source-evidence',{})
+            requirements.attach(db,job['id'],2,[replacement])
+            self.assertEqual(admitted(),(False,False),'superseded requirements must stop admitting old work')
+            requirements.finish(db,late['id'],'verified',receipt={'independentVerificationId':uid()})
+            self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation'],4,
+                             'a late result for a superseded requirement must not wake this climb')
+            with self.assertRaisesRegex(ValueError,'climb_requirements_pending'):
+                requirements.manifest(db,job['id'],2)
+            # A generation can finish with no requirements. Never fall back to
+            # older dependencies after that completion boundary has advanced.
+            db.execute('UPDATE climb_work SET completed_generation=3,queued_generation=4 WHERE id=%s',(job['id'],))
+            requirements.finish(db,replacement['id'],'verified',receipt={'independentVerificationId':uid()})
+            self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation'],4)
+
+    def test_unchanged_discovery_does_not_lock_a_climb_being_completed(self):
+        from rockingest_engine import climb_work as work
+        f=self.fixture()
+        with connect() as db:
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+        with connect() as completing:
+            completing.execute('SELECT id FROM climb_work WHERE id=%s FOR UPDATE',(job['id'],))
+            with connect() as discovering:
+                discovering.execute("SET LOCAL lock_timeout='100ms'")
+                work.discover(discovering,f['version'])
+                self.assertEqual(discovering.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation'],1)
+
     def test_pending_completion_coalesces_events_and_keeps_an_admission_for_unseen_climbs(self):
         from rockingest_engine import climb_work as work
         from rockingest_engine.db import enqueue
