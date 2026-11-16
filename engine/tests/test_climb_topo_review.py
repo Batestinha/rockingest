@@ -67,6 +67,15 @@ class TopoReviewStepsTests(unittest.TestCase):
             self.assertIsNone(climb_topos.reusable(db, f['version'], values[0]['assetId']))
             self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
 
+    def test_historical_preparation_without_an_outcome_is_not_reused_or_displayed(self):
+        f, unit, values = self.fixture(staged=True)
+        invalid = {'assetId': values[0]['assetId'], 'lines': [],
+                   'preparation': {'originalSha256': unit['input']['originalSha256']}}
+        with connect() as db:
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(invalid), unit['id']))
+            self.assertIsNone(climb_topos.reusable(db, f['version'], values[0]['assetId']))
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+
     def test_a_recent_seal_cannot_publish_an_old_preserved_original(self):
         from unittest.mock import MagicMock
         from rockingest_engine import climb_assembly

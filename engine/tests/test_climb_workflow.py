@@ -388,7 +388,8 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             asset=assets.remember(db,f['version'],{'imageSha256':f['sha'],'width':200,'height':300},f['sha'])
             verification=add_unit(db,f['version'],'climb_topo_verify','checked-shared-photo',{
                 'assetId':asset,'originalSha256':f['sha'],'lines':lines})
-            receipt={'assetId':asset,'lines':lines,'preparation':{'originalSha256':f['sha'],'verificationId':verification}}
+            receipt={'assetId':asset,'lines':lines,'outcome':'CLEANED',
+                     'preparation':{'outcome':'CLEANED','originalSha256':f['sha'],'verificationId':verification}}
             db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(receipt),verification))
             value={'assetId':asset,'kind':'PHOTO','photographEstablished':True,'subjectId':f['subject'],
                 'sourcePages':[1],'drawings':[{'points':lines[0]['points'],'label':lines[0]['label']}]}
