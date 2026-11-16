@@ -222,7 +222,13 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
                     record['fields']['parentOmission'] = next(o for o in assessed if o['element'] == element)
     if candidate.get('_workId') and not candidate['errors']:
         from .climb_requirements import manifest
-        candidate['requirementProofs']=manifest(db,candidate['_workId'],candidate['_generation'])
+        try:
+            candidate['requirementProofs']=manifest(db,candidate['_workId'],candidate['_generation'])
+        except ValueError as error:
+            if str(error)!='climb_requirements_pending':raise
+            # Pending native work is an ordinary blocker. Raising here rolls
+            # back the work just planned to satisfy it, then retries forever.
+            candidate['errors'].append('climb_requirements_pending')
     state = 'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'pending' if candidate['errors'] else 'ready'
     db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
         VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state=excluded.state

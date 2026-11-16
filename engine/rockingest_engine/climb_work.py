@@ -338,17 +338,30 @@ def maintain(db):
     from .climb_discovery import maintain as discover_entries
     discover_entries(db)
     resume_details(db)
-    rows = db.execute('''SELECT w.id,w.generation FROM climb_work w JOIN versions v ON v.id=w.version_id
+    # One outstanding invocation per climb. Dependency events coalesce in its
+    # generation until that invocation starts; they must not fill the serialized
+    # queue with repeated assemblies of the same current evidence.
+    eligible = '''WITH active AS MATERIALIZED (
+        SELECT DISTINCT split_part(workflow_uuid,':',2) work_id FROM dbos.workflow_status
+        WHERE name='complete_climb' AND status IN ('ENQUEUED','PENDING','DELAYED')
+        AND workflow_uuid LIKE 'complete-climb:%%')
+        SELECT w.id,w.generation FROM climb_work w JOIN versions v ON v.id=w.version_id
         JOIN sources s ON s.id=w.source_id WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
         AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
         AND w.generation>w.queued_generation AND w.state NOT IN ('running','superseded')
+        AND NOT EXISTS(SELECT 1 FROM active a WHERE a.work_id=w.id::text)
         AND (w.retry_at IS NULL OR w.retry_at<=now())
-        ORDER BY CASE WHEN w.assembly_id IS NOT NULL THEN 0 ELSE 1 END,
-            jsonb_array_length(w.blocker),w.last_progress_at,w.id LIMIT 4 FOR UPDATE OF w SKIP LOCKED''', (POLICY,)).fetchall()
-    for row in rows:
-        key = f"complete-climb:{row['id']}:{row['generation']}"
-        enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
-        db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
+        ORDER BY CASE WHEN w.assembly_id IS {preference} NULL THEN 0 ELSE 1 END,
+            jsonb_array_length(w.blocker),w.last_progress_at,w.id LIMIT %s FOR UPDATE OF w SKIP LOCKED'''
+    # Reserve one admission for a climb whose requirements have never been
+    # discovered. Keep the other three for finishing known work. Neither lane
+    # can monopolize admission while shared evidence keeps changing.
+    for preference, limit in (('', 1), ('NOT', 3)):
+        rows = db.execute(eligible.format(preference=preference), (POLICY, limit)).fetchall()
+        for row in rows:
+            key = f"complete-climb:{row['id']}:{row['generation']}"
+            enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
+            db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
 
 
 def source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=None):
@@ -498,7 +511,7 @@ def complete(work_id, generation):
     from . import climb_assembly as assembly, climb_assets as assets
     from .climb_readiness import settled_subjects, pending_climb_work
     with connect() as db:
-        job = db.execute('SELECT * FROM climb_work WHERE id=%s', (work_id,)).fetchone()
+        job = db.execute('SELECT * FROM climb_work WHERE id=%s FOR UPDATE', (work_id,)).fetchone()
         if not job or job['completed_generation']>=generation or not enabled(db, job['version_id']):
             return
         version = db.execute('SELECT * FROM versions WHERE id=%s AND current', (job['version_id'],)).fetchone()
@@ -507,7 +520,12 @@ def complete(work_id, generation):
         if assembly.source_rebuild_held(db,job['source_id']):
             db.execute("UPDATE climb_work SET state='waiting',queued_generation=completed_generation WHERE id=%s", (work_id,))
             return
-        db.execute("UPDATE climb_work SET state='running',updated_at=now() WHERE id=%s", (work_id,))
+        # Assembly reads current inputs, never the historical inputs of its
+        # queued generation. Consume changes that arrived while waiting too.
+        # Older retained invocations then return at the completed-generation
+        # check, without another compiler call or paid recovery request.
+        generation = max(generation, job['generation'])
+        db.execute("UPDATE climb_work SET state='running',queued_generation=greatest(queued_generation,%s),updated_at=now() WHERE id=%s", (generation,work_id))
         db.commit()
         job = {**job,'generation':generation}
         from . import guide_outline

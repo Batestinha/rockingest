@@ -66,11 +66,22 @@ def recheck_climb(db,version_id,candidate,reason,kind):
 
 def recheck_whereabouts(db,version_id,candidate):
     if 'rock_position_unresolved' in candidate.get('errors',[]):
+        requested=set()
         for record in candidate['records']:
             if record['fields']['kind'] not in ('BOULDER','CLIFF'):
                 continue
-            for source in record['fields']['sources']:
-                recheck_climb(db,version_id,{**candidate,'subjectId':source['subjectId']},
+            spatial=record['fields'].get('spatial',{})
+            if spatial.get('point') and spatial.get('precision')!='UNKNOWN' and spatial.get('evidenceIds'):
+                continue
+            subjects={source['subjectId'] for source in record['fields']['sources']}
+            # Outline-created rocks have no native interpretation of their own.
+            # Recover the exact earlier readings the verified outline assigned
+            # to that rock, including readings whose position is not approved
+            # yet and therefore does not appear in the assembled sources.
+            subjects.update(reading for reading,place in candidate.get('outlineEvidence',{}).items() if place in subjects)
+            for subject in sorted(subjects-requested):
+                requested.add(subject)
+                recheck_climb(db,version_id,{**candidate,'subjectId':subject},
                     'This physical rock lacks a source-supported point. Inspect the defining originals, maps and '
                     'coordinates for a precise, estimated or sketch position with its actual uncertainty. '
                     'Container pins and text-only whereabouts are not rock coordinates. Preserve unknowns; '

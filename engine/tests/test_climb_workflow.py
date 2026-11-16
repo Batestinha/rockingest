@@ -9,6 +9,76 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_pending_completion_coalesces_events_and_keeps_an_admission_for_unseen_climbs(self):
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.db import enqueue
+        from test_engine import save_settings
+        save_settings(self,{'configuration':{},'revision':1})
+        f=self.fixture();others=[self.fixture(f) for _ in range(5)]
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            busy=jobs[f['subject']];key=f"complete-climb:{busy['id']}:1"
+            enqueue(db,'complete_climb',key,[str(busy['id']),1],queue='climbs')
+            db.execute('UPDATE climb_work SET generation=9,queued_generation=1 WHERE id=%s',(busy['id'],))
+            # Existing blocked assemblies compete against one undiscovered climb.
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            for other in others[:4]:
+                db.execute('UPDATE climb_work SET assembly_id=%s WHERE id=%s',(assembly,jobs[other['subject']]['id']))
+            with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                work.maintain(db)
+            current=list(db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],)))
+            self.assertEqual(next(r for r in current if r['id']==busy['id'])['queued_generation'],1)
+            queued=[r for r in current if r['id']!=busy['id'] and r['queued_generation']==1]
+            self.assertEqual(len(queued),4)
+            self.assertIn(jobs[others[-1]['subject']]['id'],[r['id'] for r in queued])
+            self.assertEqual(db.execute("SELECT count(*) n FROM dbos.workflow_status WHERE workflow_uuid LIKE %s",(f"complete-climb:{busy['id']}:%",)).fetchone()['n'],1)
+            db.rollback()
+
+    def test_queued_completion_consumes_latest_generation_and_old_invocations_do_no_work(self):
+        from rockingest_engine import climb_work as work,climb_assembly as assembly
+        f=self.fixture();_,_,owner,_=self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            db.execute('UPDATE climb_work SET generation=9,queued_generation=6 WHERE id=%s',(job['id'],))
+        with patch.object(assembly,'snapshot',return_value=owner):
+            work.complete(str(job['id']),1)
+        with connect() as db:
+            row=db.execute('SELECT * FROM climb_work WHERE id=%s',(job['id'],)).fetchone()
+            self.assertEqual(row['completed_generation'],9)
+            self.assertEqual(row['queued_generation'],9)
+            edges=db.execute('SELECT DISTINCT generation FROM climb_dependencies WHERE work_id=%s',(job['id'],)).fetchall()
+            self.assertEqual([e['generation'] for e in edges],[9])
+        with patch.object(assembly,'snapshot',side_effect=AssertionError('Obsolete invocation must do no work')):
+            work.complete(str(job['id']),2)
+            work.complete(str(job['id']),6)
+
+    def test_pending_manifest_commits_planned_requirements_without_queuing_a_delivery(self):
+        from rockingest_engine import climb_work as work,climb_assembly as assembly,climb_requirements as requirements
+        f=self.fixture();version,rows,owner,candidate=self.candidate(f)
+        candidate['missing']=[]
+        with connect() as db:
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            candidate.update(_workId=str(job['id']),_generation=1)
+            requirement=requirements.require(db,f['version'],'synthetic-pending','native',{'target':'entity:rock'})
+            requirements.attach(db,job['id'],1,[requirement])
+            with patch('rockingest_engine.climb_preparation.prepare'):
+                assembly.persist_candidate(db,version,candidate,rows,owner)
+        with connect() as db:
+            saved=db.execute('SELECT * FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()
+            self.assertEqual(saved['state'],'pending')
+            self.assertEqual(saved['candidate']['errors'],['climb_requirements_pending'])
+            self.assertIsNotNone(db.execute('SELECT 1 FROM climb_requirements WHERE id=%s',(requirement['id'],)).fetchone())
+            self.assertIsNone(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
+
     def test_positioning_releases_completed_source_before_reading_another_guide(self):
         from rockingest_engine import place_positions as positions,climb_work as work
         sources=[self.fixture(),self.fixture()]
@@ -113,6 +183,8 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
     def test_climb_execution_starts_despite_pending_source_maintenance_and_legacy_backlog(self):
         from rockingest_engine import climb_execution as execution,climb_work as work
         from rockingest_engine.db import enqueue
+        from test_engine import save_settings
+        save_settings(self,{'configuration':{},'revision':1})
         f=self.fixture()
         with connect() as db:
             # Other test fixtures share this disposable database. Only this
@@ -286,19 +358,25 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             work.complete(str(job['id']),1)
         with connect() as db:
             self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
-            units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchall()
-            self.assertEqual(len(units),6)
-            for unit in units:
-                proposal={'assessments':[{'element':unit['input']['elements'][0],'status':'ABSENT',
-                    'reason':'Isolated synthetic original omits this element','pageIds':[f['page']]}]}
-                assessment.commit(db,unit,proposal)
-                verification=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
-                    (f['version'],unit['input_key'])).fetchone()
-                assessment.commit(db,verification,proposal)
-            generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
-            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+        # Container maps are assessed before the remaining climb omissions.
+        # Complete both native stages; a positioned rock and full ancestry no
+        # longer create the old three missing-parent/location questions.
+        for expected in ({'guidebook_map'},{'photograph','line'}):
+            with connect() as db:
+                units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' AND receipt IS NULL",(f['version'],)).fetchall()
+                self.assertEqual({u['input']['elements'][0] for u in units},expected)
+                for unit in units:
+                    proposal={'assessments':[{'element':unit['input']['elements'][0],'status':'ABSENT',
+                        'reason':'Isolated synthetic original omits this element','pageIds':[f['page']]}]}
+                    assessment.commit(db,unit,proposal)
+                    verification=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                        (f['version'],unit['input_key'])).fetchone()
+                    assessment.commit(db,verification,proposal)
+                generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
+                db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+            with patch.object(assembly,'snapshot',return_value=owner):
+                work.complete(str(job['id']),generation)
         with patch.object(assembly,'snapshot',return_value=owner):
-            work.complete(str(job['id']),generation)
             # Recovered durable invocation cannot create another delivery.
             work.complete(str(job['id']),generation)
         with connect() as db:
