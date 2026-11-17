@@ -25,6 +25,13 @@ RECIPE = 'rocksuite-climb-assembly-v3'
 BUNDLE = Path(__file__).with_name('assembly') / 'assembler.mjs'
 
 
+class EvidenceChanged(ValueError):
+    """Keep the recovery code stable while identifying the failed proof gate."""
+    def __init__(self,check):
+        super().__init__('climb_evidence_changed')
+        self.check=check
+
+
 def compiler(operation, value):
     encoded = json.dumps({'operation': operation, 'input': value}, default=str,ensure_ascii=False,separators=(',',':')).encode()
     if len(encoded) > 64 * 1024 * 1024:
@@ -529,7 +536,7 @@ def proof(db, body, *, recent=True):
     if row['payload']['operation'] == 'UPSERT' and any(media.get('preparation', {}).get('outcome') == 'ORIGINAL_PRESERVED'
            for record in row['payload'].get('records', [])
            for media in record.get('fields', {}).get('media', [])):
-        raise ValueError('climb_evidence_changed')
+        raise EvidenceChanged('topo_preparation_policy')
     if recent and row['payload']['operation'] == 'UPSERT':
         candidate = db.execute('SELECT * FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
         checked = candidate and candidate['state'] == 'ready' and db.execute('''SELECT 1 FROM climb_seal_checks
@@ -555,17 +562,17 @@ def proof(db, body, *, recent=True):
             subject=candidate['candidate']['withdrawalSubjectId']
             r=retracted_climbs(approved_rows(db,row['version_id'],[subject])).get(subject)
             if not r or not processing_gate(db,row['version_id'],[subject]) or [str(r['revision_id'])]!=candidate['candidate']['evidenceRevisionIds'] or withdrawal!=dict(kind='CLIMB_RETRACTED',requestId=str(r['request_id']),actorId=str(r['actor_id']),reason=r['payload']['retractionReason']):
-                raise ValueError('climb_evidence_changed')
+                raise EvidenceChanged('withdrawal_evidence')
             from .review import proof as review_proof
             review_proof(db,{'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2','idempotencyKey':str(r['request_id']),
                 'payloadSha256':r['payload_sha256'],'authorizationId':str(r['authorization_id'])})
         return seal(row,candidate)
     if source_rebuild_held(db,row['source_id']):raise ValueError('climb_source_rebuild_held')
-    if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise ValueError('climb_evidence_changed')
+    if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise EvidenceChanged('source_withdrawal')
     if not processing_gate(db, row['version_id'], settlement_subjects(candidate['candidate'])):
         raise ValueError('climb_processing_pending')
     if not inventory_current(db, row['version_id'], candidate['candidate']):
-        raise ValueError('climb_evidence_changed')
+        raise EvidenceChanged('inventory')
     from .climb_approach_routing import verify_receipts
     verify_receipts(db, row['version_id'], candidate['candidate'])
     deps=candidate['candidate']['dependencies']
@@ -574,28 +581,28 @@ def proof(db, body, *, recent=True):
     evidence=candidate['candidate'].get('outlineEvidence') or {}
     current = bound_rows(db, row['version_id'], candidate['candidate'])
     if sorted(str(r['revision_id']) for r in current if r['payload']['sourceSubjectId'] in deps)!=candidate['candidate']['evidenceRevisionIds']:
-        raise ValueError('climb_evidence_changed')
+        raise EvidenceChanged('fact_revisions')
     version_row=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
     media,pending=climb_media(db,version_row,[d for d in deps if d not in outlined or d in evidence],
                               outline_structure(db,version_row),evidence=evidence)
     if set(pending)&set(deps) or wire_digest([m for m in media if m['subjectId'] in deps])!=candidate['candidate']['mediaSha256']:
-        raise ValueError('climb_evidence_changed')
+        raise EvidenceChanged('media')
     if candidate['candidate']['missing']:
         from .climb_assessment import omissions
         version=db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
         assessed=omissions(db,version,candidate['candidate'],str(row['assembly_id']),plan=False) if version else None
-        if assessed!=row['payload']['records'][0]['fields']['climb']['omissions']:raise ValueError('climb_evidence_changed')
+        if assessed!=row['payload']['records'][0]['fields']['climb']['omissions']:raise EvidenceChanged('omissions')
     if candidate['candidate'].get('requirementProofs') is not None:
         from .climb_requirements import proofs
         expected=candidate['candidate']['requirementProofs']
         if proofs(db,[r['id'] for r in expected])!=expected:
-            raise ValueError('climb_evidence_changed')
+            raise EvidenceChanged('requirement_proofs')
     actual={str(r['request_id']):r for r in current if r['payload']['sourceSubjectId'] in deps}
-    if {a['requestId'] for a in row['payload']['approvals']}!=set(actual):raise ValueError('climb_evidence_changed')
+    if {a['requestId'] for a in row['payload']['approvals']}!=set(actual):raise EvidenceChanged('approval_set')
     for approval in row['payload']['approvals']:
         r=actual[approval['requestId']]
         if approval['kind']!=('SYSTEM' if r['automatic'] else 'HUMAN') or approval['actorId']!=str(r['actor_id']) or approval['authorizationId']!=str(r['authorization_id']) or approval['payloadSha256']!=r['payload_sha256']:
-            raise ValueError('climb_evidence_changed')
+            raise EvidenceChanged('approval_binding')
     from .review import proof as review_proof
     for approval in row['payload']['approvals']:
         review_proof(db, {'schemaVersion': 2, 'contract': 'rockingest.approval-seal.request.v2',
@@ -736,6 +743,8 @@ def deliver_once(delivery_id, attempt):
         if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb'):
             with connect() as db:
                 db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
+                audit(db,None,'rocksuite.climb_delivery.superseded',delivery_id,
+                      {'reason':code,**({'check':error.check} if isinstance(error,EvidenceChanged) else {})})
             wake(row,climb_id=row['climb_id'])
             return
         with connect() as db:
