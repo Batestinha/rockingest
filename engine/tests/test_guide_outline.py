@@ -22,6 +22,13 @@ def _node(id, kind, parent, name=None, maps='ABSENT'):
                           'reason': 'The guide prints no map of this place'}}
 
 
+def _fixture_containers(f, node_ids=('region', 'area', 'sector')):
+    """Assign the ancestry now supplied by the shared climb fixture too."""
+    return [{'subjectId': f[kind], 'disposition': 'SAME_PLACE', 'nodeId': node,
+             'reason': 'Synthetic fixture container'}
+            for kind, node in zip(('region', 'area', 'sector'), node_ids)]
+
+
 class GuideOutlineRulesTests(unittest.TestCase):
     def test_correction_patch_replaces_adds_and_removes_without_touching_the_rest(self):
         previous = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a'), _node('x', 'SECTOR', 'a')],
@@ -208,7 +215,8 @@ class GuideOutlineTests(ClimbDeliveryTests):
             self.assertEqual(db.execute('SELECT count(*) n FROM climb_assemblies WHERE subject_id=%s', (f['subject'],)).fetchone()['n'], 0)
             read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], outline.READ)).fetchone()
             listed = {p['subjectId'] for p in read['input']['outlineInput']['legacyPlaces']}
-            self.assertEqual(listed, {sector['subject'], twin['subject'], heading['subject'], f['rock']})
+            self.assertEqual(listed, {sector['subject'], twin['subject'], heading['subject'], f['rock'],
+                                     f['region'], f['area'], f['sector']})
             # The climb's current requirements make the outline units dispatchable.
             self.assertTrue(db.execute(f"SELECT {work.preparation_sql('u')} ok FROM units u WHERE u.id=%s", (read['id'],)).fetchone()['ok'])
             proposal = {'nodes': [_node('region', 'REGION', None, 'Cabo Exemplo'), _node('area', 'AREA', 'region', 'Praia Grande Exemplo'),
@@ -217,7 +225,8 @@ class GuideOutlineTests(ClimbDeliveryTests):
                                    {'subjectId': twin['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'other spelling'},
                                    {'subjectId': heading['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'region',
                                     'reason': 'the guide title, read as an area'},
-                                   {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'numbered boulder'}],
+                                   {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'numbered boulder'},
+                                   *_fixture_containers(f)],
                         'summary': 'One region, one area, one sector'}
             outline.commit(db, read, {**proposal, 'provider': {}})
             verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
@@ -270,7 +279,8 @@ class GuideOutlineTests(ClimbDeliveryTests):
             for reading in (sector, twin, heading):
                 self.assertFalse(any(a.endswith(':' + reading['subject']) for r in payload['records'] for a in r['aliases']))
             candidate = db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s', (rows[0]['assembly_id'],)).fetchone()['candidate']
-            self.assertEqual(candidate['outlineSubjects'], [twin['subject']])
+            self.assertEqual(set(candidate['outlineSubjects']),
+                             {twin['subject'], f['region'], f['area'], f['sector']})
             before = db.execute('SELECT count(*) n FROM units').fetchone()['n']
             db.commit(); db.execute('SET TRANSACTION READ ONLY')
             with patch.object(assembly, 'snapshot', return_value=owner):
@@ -298,13 +308,14 @@ class GuideOutlineTests(ClimbDeliveryTests):
             read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], outline.READ)).fetchone()
             proposal = {'nodes': [_node('region', 'REGION', None, 'Cabo Exemplo'), _node('area', 'AREA', 'region', 'Praia Grande Exemplo'),
                                   _node('sector', 'SECTOR', 'area', 'Praia do Exemplo', maps=sector_maps)],
-                        'legacy': legacy_assignments, 'summary': ''}
+                        'legacy': [*legacy_assignments, *[a for a in _fixture_containers(f)
+                            if a['subjectId'] not in {r['subjectId'] for r in legacy_assignments}]], 'summary': ''}
             outline.commit(db, read, {**proposal, 'provider': {}})
             verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
                                 (f['version'], outline.VERIFY, str(read['id']))).fetchone()
             outline.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
 
-    def test_sector_climbs_share_one_location_question(self):
+    def test_positioned_rocks_need_no_container_or_location_omission_question(self):
         f = self.fixture()
         neighbour = self.fixture(f)
         _, _, owner, _ = self.candidate(f)
@@ -326,9 +337,7 @@ class GuideOutlineTests(ClimbDeliveryTests):
         with connect() as db:
             units = db.execute('''SELECT input_key,input FROM units WHERE version_id=%s AND kind='climb_assess'
                 AND input->'elements'->>0='location' ''', (f['version'],)).fetchall()
-            self.assertTrue(units)
-            self.assertEqual({u['input']['climb']['kind'] for u in units}, {'SECTOR'})
-            self.assertEqual(len({u['input_key'] for u in units}), len(units), 'one shared set of slices')
+            self.assertEqual(units, [], 'The physical rocks are positioned; containers need no coordinates')
             per_climb = db.execute('''SELECT count(DISTINCT input->'climb'->>'id') n FROM units WHERE version_id=%s
                 AND kind='climb_assess' AND input->'elements'->>0<>'location' ''', (f['version'],)).fetchone()['n']
             self.assertEqual(per_climb, 2, 'photograph/line questions stay per climb')
@@ -344,8 +353,11 @@ class GuideOutlineTests(ClimbDeliveryTests):
         with connect() as db:
             rows = db.execute('SELECT payload FROM climb_outbox WHERE version_id=%s', (f['version'],)).fetchall()
             self.assertEqual(len(rows), 2)
-            locations = [next(o for o in r['payload']['records'][0]['fields']['climb']['omissions'] if o['element'] == 'location') for r in rows]
-            self.assertEqual(locations[0]['assessmentId'], locations[1]['assessmentId'])
+            for row in rows:
+                records = row['payload']['records']
+                self.assertFalse([o for o in records[0]['fields']['climb']['omissions'] if o['element'] == 'location'])
+                rock = next(r for r in records if r['fields']['kind'] == 'BOULDER')
+                self.assertIsNotNone(rock['fields']['spatial'].get('point'))
 
     def test_unresolved_outline_maps_ask_the_targeted_question_instead_of_blocking(self):
         f = self.fixture()
@@ -380,8 +392,9 @@ class GuideOutlineTests(ClimbDeliveryTests):
         self.complete(job, owner)
         with connect() as db:
             read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], outline.READ)).fetchone()
-            legacy = [{'subjectId': p['subjectId'], 'disposition': 'INSIDE', 'nodeId': 's', 'reason': 'rock'}
-                      for p in read['input']['outlineInput']['legacyPlaces']]
+            legacy = [*_fixture_containers(f, ('r', 'a', 's')),
+                      *[{'subjectId': p['subjectId'], 'disposition': 'INSIDE', 'nodeId': 's', 'reason': 'rock'}
+                        for p in read['input']['outlineInput']['legacyPlaces'] if p['kind'] in ('cliff', 'boulder')]]
             proposal = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a'), _node('t', 'SECTOR', 'a')],
                         'legacy': legacy, 'summary': ''}
             outline.commit(db, read, {**proposal, 'provider': {}})
@@ -419,8 +432,9 @@ class GuideOutlineTests(ClimbDeliveryTests):
         self.complete(job, owner)
         with connect() as db:
             read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], outline.READ)).fetchone()
-            legacy = [{'subjectId': p['subjectId'], 'disposition': 'INSIDE', 'nodeId': 's', 'reason': 'rock'}
-                      for p in read['input']['outlineInput']['legacyPlaces']]
+            legacy = [*_fixture_containers(f, ('r', 'a', 's')),
+                      *[{'subjectId': p['subjectId'], 'disposition': 'INSIDE', 'nodeId': 's', 'reason': 'rock'}
+                        for p in read['input']['outlineInput']['legacyPlaces'] if p['kind'] in ('cliff', 'boulder')]]
             invalid = {'nodes': [_node('r', 'REGION', None), _node('s', 'SECTOR', 'r')], 'legacy': legacy, 'summary': ''}
             outline.commit(db, read, {**invalid, 'provider': {}})
             self.assertIsNone(db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s', (f['version'], outline.VERIFY)).fetchone(),
