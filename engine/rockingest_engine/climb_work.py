@@ -444,9 +444,37 @@ def prioritize_pending(db):
         AND (q.priority IS NULL OR q.priority NOT IN (1,100))''', (QUEUE, POLICY))
     if db.execute('SELECT 1 '+scope+' AND q.priority=1 LIMIT 1', (QUEUE, POLICY)).fetchone():
         return
+    # A retained queue ticket predates new native media proof. Its old assembly
+    # blocker stays pending until this invocation runs, so FIFO age alone can
+    # leave a now-finishable climb behind dozens of unchanged blocked climbs.
+    # This is only an admission hint; assembly still binds exact photo/line proof.
+    fresh_media=db.execute(f'''WITH waiting AS MATERIALIZED (
+        SELECT q.workflow_uuid,q.created_at,w.version_id,
+            ARRAY(SELECT r.input->>'assetId' FROM climb_dependencies d
+                JOIN climb_requirements r ON r.id=d.requirement_id
+                WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
+                  AND d.blocking AND r.kind='photo-preparation'
+                  AND NOT(r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
+                  AND r.input ? 'assetId') assets
+        '''+scope+''' AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND w.assembly_id IS NOT NULL AND w.state NOT IN ('running','superseded')
+        AND (w.retry_at IS NULL OR w.retry_at<=now())),
+        accepted AS MATERIALIZED (
+            SELECT u.version_id,u.input->>'assetId' asset_id,u.completed_at
+            FROM units u JOIN climb_media_assets a ON a.asset_id::text=u.input->>'assetId'
+            WHERE u.version_id IN (SELECT version_id FROM waiting) AND u.kind='climb_topo_verify'
+              AND u.completed_at>to_timestamp((SELECT min(created_at) FROM waiting)/1000.0)
+              AND u.receipt->>'outcome' IN ('CLEANED','ALREADY_CLEAN')
+              AND u.receipt->>'outcome'=u.receipt#>>'{preparation,outcome}'
+              AND u.receipt#>>'{preparation,originalSha256}'=a.sha256)
+        SELECT DISTINCT w.workflow_uuid FROM waiting w JOIN accepted a ON a.version_id=w.version_id
+            AND a.asset_id=ANY(w.assets) AND a.completed_at>to_timestamp(w.created_at/1000.0)''',
+        (QUEUE,POLICY)).fetchall()
+    fresh_ids=[r['workflow_uuid'] for r in fresh_media]
     selected=db.execute('''WITH candidates AS (
         SELECT q.workflow_uuid,q.created_at,w.id,w.assembly_id,
             row_number() OVER (PARTITION BY w.assembly_id IS NULL ORDER BY
+                CASE WHEN q.workflow_uuid=ANY(%s::text[]) THEN 0 ELSE 1 END,
                 CASE WHEN w.state IN ('imported','ready','queued') THEN 0 ELSE 1 END,
                 jsonb_array_length(w.blocker),w.last_progress_at,q.created_at,w.id) position
         '''+scope+'''
@@ -457,7 +485,7 @@ def prioritize_pending(db):
         WHERE q.status='ENQUEUED' AND q.queue_name=%s AND q.priority=100
         ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>1 ELSE c.position>3 END,
             c.position,c.created_at,c.id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''',
-        (QUEUE, POLICY, QUEUE)).fetchall()
+        (fresh_ids, QUEUE, POLICY, QUEUE)).fetchall()
     if selected:
         ids=[r['workflow_uuid'] for r in selected]
         db.execute("UPDATE dbos.workflow_status SET priority=1 WHERE workflow_uuid=ANY(%s) AND status='ENQUEUED' AND priority=100", (ids,))
