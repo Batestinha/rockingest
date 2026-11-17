@@ -223,6 +223,51 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
             db.rollback()
 
+    def test_due_discovery_retry_uses_its_reserved_slot_before_unseen_empty_blockers(self):
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.db import enqueue
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(8)]]
+        with connect() as db,db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            tickets=[]
+            for n,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1";tickets.append(key)
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                state='pending' if n==0 else 'failed' if n in (1,2,7,8) else 'blocked'
+                db.execute('UPDATE climb_work SET queued_generation=1,state=%s,assembly_id=%s,blocker=%s,attempts=%s WHERE id=%s',
+                           (state,assembly if n in (3,4,5,6) else None,
+                            Jsonb([] if n==0 else ['ReadTimeout'] if state=='failed' else ['waiting']*n),
+                            3 if state=='failed' else 0,job['id']))
+                db.execute('UPDATE dbos.workflow_status SET created_at=created_at+%s WHERE workflow_uuid=%s',(n,key))
+            db.execute("UPDATE climb_work SET retry_at=now()+interval '1 hour' WHERE id=%s",(jobs[fixtures[2]['subject']]['id'],))
+            db.execute("UPDATE dbos.workflow_status SET status='PENDING',priority=7 WHERE workflow_uuid=%s",(tickets[7],))
+            db.execute("UPDATE dbos.workflow_status SET status='DELAYED',priority=8,delay_until_epoch_ms=9999999999999 WHERE workflow_uuid=%s",(tickets[8],))
+            def saved():
+                return {r['workflow_uuid']:dict(r) for r in db.execute('SELECT * FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s)',(tickets,))}
+            before=saved()
+            retained=list(db.execute('SELECT * FROM climb_work WHERE version_id=%s ORDER BY id',(f['version'],)))
+            work.prioritize_pending(db)
+            after=saved();chosen={key for key,row in after.items() if row['priority']==1}
+            self.assertEqual(chosen,{tickets[1],tickets[3],tickets[4],tickets[5]},
+                             'The due retry keeps the one discovery slot; three known climbs still proceed')
+            self.assertEqual(list(db.execute('SELECT * FROM climb_work WHERE version_id=%s ORDER BY id',(f['version'],))),retained)
+            for key,row in after.items():
+                self.assertEqual({k:v for k,v in row.items() if k!='priority'},
+                                 {k:v for k,v in before[key].items() if k!='priority'})
+            self.assertEqual(after[tickets[7]],before[tickets[7]])
+            self.assertEqual(after[tickets[8]],before[tickets[8]])
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=ANY(%s)",(list(chosen),))
+            work.prioritize_pending(db)
+            next_batch={key for key,row in saved().items() if row['priority']==1 and row['status']=='ENQUEUED'}
+            self.assertEqual(next_batch,{tickets[0],tickets[6]},'Unseen discovery resumes after the retry takes its turn')
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
+
     def test_fresh_accepted_media_wakes_retained_ticket_without_claiming_acceptance(self):
         from rockingest_engine import climb_work as work,climb_requirements as requirements
         from rockingest_engine.db import enqueue

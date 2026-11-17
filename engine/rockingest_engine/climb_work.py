@@ -478,14 +478,17 @@ def prioritize_pending(db):
             AND a.asset_id=ANY(w.assets) AND a.completed_at>to_timestamp(w.created_at/1000.0)''',
         (QUEUE,POLICY)).fetchall()
     fresh_ids=[r['workflow_uuid'] for r in fresh_media]
-    # A technical failure can leave a ready assembly behind. Give its due
-    # retry a finishing slot; backoff, discovery and proof checks still apply.
+    # A technical failure can leave a ready assembly behind or prevent the
+    # first assembly altogether. Its due retry uses that partition's existing
+    # slot; an empty blocker list on unseen work is not a reason to postpone
+    # recovery until the entire source has been discovered. Backoff, the
+    # three-known/one-discovery split and proof checks still apply.
     selected=db.execute('''WITH candidates AS (
         SELECT q.workflow_uuid,q.created_at,w.id,w.assembly_id,
             row_number() OVER (PARTITION BY w.assembly_id IS NULL ORDER BY
                 CASE WHEN q.workflow_uuid=ANY(%s::text[]) THEN 0 ELSE 1 END,
-                CASE WHEN w.state IN ('imported','ready','queued') OR (w.state='failed' AND EXISTS(
-                    SELECT 1 FROM climb_assemblies a WHERE a.id=w.assembly_id AND a.state='ready')) THEN 0 ELSE 1 END,
+                CASE WHEN w.state IN ('imported','ready','queued') OR (w.state='failed' AND (w.assembly_id IS NULL OR EXISTS(
+                    SELECT 1 FROM climb_assemblies a WHERE a.id=w.assembly_id AND a.state='ready'))) THEN 0 ELSE 1 END,
                 jsonb_array_length(w.blocker),w.last_progress_at,q.created_at,w.id) position
         '''+scope+'''
         AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
