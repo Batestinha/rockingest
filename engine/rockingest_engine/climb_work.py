@@ -22,12 +22,14 @@ def preparation_sql(alias='u'):
     Roca's ~500 queued climb units against ~1,800 requirements (2026-11-16) kept
     the dispatcher past its statement timeout, so nothing was admitted for hours.
     """
+    from .climb_inventory_coverage import admission_sql as inventory_admission
     current = f'''FROM climb_requirements cr JOIN climb_dependencies cd ON cd.requirement_id=cr.id
         JOIN climb_work cw ON cw.id=cd.work_id JOIN sources cs ON cs.id=cw.source_id
         WHERE cd.generation={requirements.current_generation_sql('cw')}
         AND (cs.climb_rollout_subjects IS NULL OR cw.subject_id=ANY(cs.climb_rollout_subjects))'''
     return f'''(NOT EXISTS(SELECT 1 FROM versions cv JOIN sources cs ON cs.id=cv.source_id
         WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1')
+        OR {inventory_admission(alias)}
         OR coalesce(({alias}.version_id,{alias}.id) IN (SELECT cw.version_id,unnest(cr.work_ids) {current}),false)
         OR coalesce(({alias}.version_id,{alias}.input->>'assetId') IN (
             SELECT cw.version_id,cr.input->>'assetId' {current} AND cr.input ? 'assetId'
@@ -144,6 +146,8 @@ def eligible_units(db, units):
             assets.add((version,data['assetId']))
         work.update(str(i) for i in row['work_ids'])
     recovery=recovery_context_units(db,[u for u in units if str(u['version_id']) in modes])
+    from .climb_inventory_coverage import admitted as inventory_admitted
+    coverage=inventory_admitted(db,[u for u in units if str(u['version_id']) in modes])
     result=[]
     for unit in units:
         version=str(unit['version_id']);data=unit['input']
@@ -152,7 +156,7 @@ def eligible_units(db, units):
         root=data.get('rootId')
         if root and ((version,root) in roots or modes[version] is None and (unit['kind']=='understand' or root not in claimed)):
             result.append(unit)
-        elif str(unit['id']) in recovery or str(unit['id']) in work or (version,data.get('assetId')) in assets:
+        elif str(unit['id']) in recovery or str(unit['id']) in coverage or str(unit['id']) in work or (version,data.get('assetId')) in assets:
             result.append(unit)
         elif not root and not unit['kind'].startswith('climb_'):
             result.append(unit) # Capture and deterministic source prerequisites.

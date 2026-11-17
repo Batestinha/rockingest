@@ -221,14 +221,20 @@ unstaged maps remain explicit blockers and are never omissions.
 
 With an adopted guide outline a source may also opt in to `climb-inventory-v1`
 (`sources.climb_inventory_policy`, `python -m rockingest_engine.climb_inventory --source <id>
---request <id> [--apply]`). For an outline sector holding a climb reading that still waits for
-native review, Rockingest reads that sector's own climb listing once from its originals: each
+--request <id> [--apply]`). Rockingest reads each outline sector's own climb listing once from its originals: each
 climb the guide prints there with its printed number or label, its name or the absence of one,
 its grade and its rock. Every earlier climb reading of the sector is assigned once: the same climb,
 a duplicate of another reading, not a climb, outside the sector, or unresolved. The reading
 states whether each matched reading's reviewed name, label, grade and rock agree with the guide.
 An independent verification checks the inventory; correction rounds review only what they
 answered and changed, as for the guide outline.
+
+During full-source rollout, native maintenance also schedules outlined sectors with no
+earlier climb reading. It plans at most one sector per pass, using the ordinary reader,
+independent verification, bounded correction rounds and source pause controls. Their exact
+shared inventory requirement admits this work without a climb dependency. Scheduling an
+inventory creates no climb, fact, approval, omission or delivery; an unread sector is never
+treated as empty.
 
 A reading verified as the same climb with matching facts no longer waits for per-page native
 re-reviews: the inventory answered its identity question, its source-evidence requirement is
