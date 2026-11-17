@@ -126,6 +126,41 @@ class GuideOutlineRulesTests(unittest.TestCase):
 
 
 class GuideOutlineTests(ClimbDeliveryTests):
+    def test_map_proof_is_stable_across_completion_and_seal_dependency_order(self):
+        import io
+        from PIL import Image
+        from rockingest_engine import blobs,climb_assets
+        from rockingest_engine.db import stable_id
+        f=self.fixture();buffer=io.BytesIO()
+        Image.new('RGB',(16,16),(30,60,90)).save(buffer,format='JPEG')
+        data=buffer.getvalue();sha=blobs.put(data)
+        subjects=sorted([uid(),uid()])
+        structure={'nodes':{subject:{'nodeId':str(index),
+            'guideMaps':{'status':'PRESENT','pageNumbers':[1]}} for index,subject in enumerate(subjects)}}
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
+            db.execute('UPDATE pages SET image_blob=%s,width=16,height=16 WHERE id=%s',(sha,f['page']))
+            asset=climb_assets.remember(db,f['version'],{'imageSha256':sha,'width':16,'height':16},sha)
+            db.execute('UPDATE climb_media_assets SET receipt=%s WHERE asset_id=%s',
+                (Jsonb({'sha256':sha,'byteSize':len(data),'mimeType':'image/jpeg'}),asset))
+            for subject,node in structure['nodes'].items():
+                map_id=stable_id(outline.POLICY,f['version'],node['nodeId'],'1')
+                db.execute('INSERT INTO guide_outline_map_assets(map_id,asset_id) VALUES(%s,%s)',(map_id,asset))
+            # Completion sorts subjects; the seal receives dependency/ancestry
+            # order. Both must bind the same exact, already staged source maps.
+            assembled,pending=work.media(db,version,subjects,structure)
+            sealed,seal_pending=work.media(db,version,list(reversed(subjects)),structure)
+            self.assertEqual(len(assembled),2)
+            self.assertEqual((pending,seal_pending),([],[]))
+            self.assertEqual(fact_revisions.wire_digest(assembled),fact_revisions.wire_digest(sealed))
+            self.assertEqual({m['subjectId'] for m in sealed},set(subjects))
+            # Missing receiver evidence remains pending, never equivalent to
+            # the maps previously bound by assembly.
+            db.execute('UPDATE climb_media_assets SET receipt=NULL WHERE asset_id=%s',(asset,))
+            missing,waiting=work.media(db,version,subjects,structure)
+            self.assertEqual((missing,waiting),([],subjects))
+            self.assertNotEqual(fact_revisions.wire_digest(assembled),fact_revisions.wire_digest(missing))
+
     def legacy(self, f, kind, name):
         place = {**f, 'subject': uid(), 'subject_kind': kind}
         citation = {'sourceDocumentId': f['version'], 'pageId': f['page'], 'pageNumber': 1, 'sourceText': name,
