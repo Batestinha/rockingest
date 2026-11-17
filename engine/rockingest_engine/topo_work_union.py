@@ -1,5 +1,5 @@
 """Exact pixel-coordinate union of native work rectangles, never ink masks."""
-POLICY = 'bounded-source-work-union-v1'
+POLICY = 'bounded-source-work-union-v2'
 
 
 def disjoint(regions, width, height):
@@ -35,4 +35,44 @@ def disjoint(regions, width, height):
                                if x0 < right and x1 > left and y0 < bottom and y1 > top)
         result.append({'left':left/width, 'top':top/height, 'right':right/width, 'bottom':bottom/height,
                        'reason':' | '.join(reasons)})
+    return result
+
+
+def compact(regions, width, height, *, max_parts, part_share):
+    """Tile the exact union when repeated halving wastes its work allowance.
+
+    Integer boundaries retain every proposed pixel. Each rectangle chooses a
+    bounded grid; neither the part count nor the per-part area limit changes.
+    These are work crops, never masks or evidence that any ink was removed.
+    """
+    budget = int(width * height * part_share)
+    result = []
+    for region in regions:
+        left, top, right, bottom = [round(region[name] * size) for name, size in
+            (('left', width), ('top', height), ('right', width), ('bottom', height))]
+        w, h = right - left, bottom - top
+        if w <= 0 or h <= 0:
+            raise ValueError('topo_ink_region_empty')
+        remaining = max_parts - len(result)
+        options = []
+        for rows in range(1, min(h, remaining) + 1):
+            cell_height = (h + rows - 1) // rows
+            capacity = budget // cell_height
+            if not capacity:
+                continue
+            columns = (w + capacity - 1) // capacity
+            if rows * columns <= remaining:
+                cell_width = (w + columns - 1) // columns
+                aspect = max(cell_width, cell_height) / min(cell_width, cell_height)
+                options.append((rows * columns, aspect, rows, columns))
+        if not options:
+            raise ValueError('topo_ink_work_bound')
+        _, _, rows, columns = min(options)
+        for y in range(rows):
+            for x in range(columns):
+                result.append({**region,
+                    'left': (left + w * x // columns) / width,
+                    'right': (left + w * (x + 1) // columns) / width,
+                    'top': (top + h * y // rows) / height,
+                    'bottom': (top + h * (y + 1) // rows) / height})
     return result

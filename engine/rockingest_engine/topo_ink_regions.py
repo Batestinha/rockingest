@@ -102,8 +102,14 @@ def parts(regions, width, height):
             raise
     # Retain successful legacy partitions; recover excessive duplicated work
     # with its exact union. The same part count and area limits still apply.
-    from .topo_work_union import disjoint
-    return split_parts(disjoint(regions, width, height), width, height)
+    from .topo_work_union import disjoint, compact
+    union = disjoint(regions, width, height)
+    try:
+        return split_parts(union, width, height)
+    except ValueError as error:
+        if str(error) != 'topo_ink_work_bound':
+            raise
+    return compact(union, width, height, max_parts=MAX_PARTS, part_share=PART_SHARE)
 
 
 def split_parts(regions, width, height):

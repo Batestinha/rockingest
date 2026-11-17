@@ -222,9 +222,16 @@ class InkRegionTests(unittest.TestCase):
         f, unit, values = self.fixture(staged=True)
         boxes = [{'reason': 'Scattered ink', 'left': x, 'right': x+.1, 'top': y, 'bottom': y+.1}
                  for x in (.1, .3, .5, .7) for y in (.1, .3, .5, .7)]
-        with connect() as db:
+        # More than 12% actual ink before dilation, at either source or display
+        # size. Smaller polygons only exceeded the bound on the old tiny canvas.
+        ink = self.ink()
+        ink['remainingInk'][0]['points'] = [{'x':.05,'y':.05},{'x':.95,'y':.05},
+                                           {'x':.95,'y':.95},{'x':.05,'y':.95}]
+        with connect() as db, patch.object(self, 'ink', return_value=ink):
             joined, _ = self.joined_parts(db, unit, boxes)
             result = regions.combine(db, joined)
+            with self.assertRaisesRegex(ValueError, 'topo_repair_mask_bound'):
+                recovery.mask(recovery.paint_shape(unit['input']), result['remainingInk'])
             climb_topos.commit(db, joined, result)
             completed = db.execute('SELECT * FROM units WHERE id=%s', (joined['id'],)).fetchone()
             self.assertEqual(completed['receipt']['repairStatus'], 'mask_rejected')
