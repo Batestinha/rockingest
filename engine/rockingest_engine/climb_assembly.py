@@ -204,6 +204,15 @@ def payload_basis(owner,climb_id):
     return next((h for h in owner['heads'] if h['climb_id']==climb_id),None)
 
 
+def delivery_key(db,identifier):
+    # A superseded envelope is immutable even if the same candidate becomes
+    # ready again. Follow its retry chain; an active attempt retains its key.
+    while (prior:=db.execute('SELECT state FROM climb_outbox WHERE id=%s',(identifier,)).fetchone()):
+        if prior['state']!='superseded':break
+        identifier=stable_id(identifier,'superseded')
+    return identifier
+
+
 def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
     # A branch already blocked by assembly cannot enter the outbox. Avoid
@@ -286,9 +295,10 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         records.append({**record, 'revision': revision})
     head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
     revision = int(head['revision']) + 1 if head else 1
-    payload = {'schemaVersion': 1, 'contract': CONTRACT, 'idempotencyKey': stable_id(identifier,'delivery',str(revision),wire_digest(records),wire_digest(payload_basis(owner,candidate['id']))),
+    delivery_id=delivery_key(db,stable_id(identifier,'delivery',str(revision),wire_digest(records),wire_digest(payload_basis(owner,candidate['id']))))
+    payload = {'schemaVersion': 1, 'contract': CONTRACT, 'idempotencyKey': delivery_id,
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
-        'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(identifier, 'revision', str(revision)),
+        'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(delivery_id, 'revision'),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
         'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 3, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
