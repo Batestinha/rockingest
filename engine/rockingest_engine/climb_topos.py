@@ -90,6 +90,9 @@ def plan(db, version_id, values):
                    if version['media_type']=='application/pdf' and version['original_blob'] and group.get('originalPage') else {})})
         if recover_pixels(db, version_id, root):
             continue
+        from .topo_mask_recovery import plan as recover_rejected_mask
+        if recover_rejected_mask(db, version_id, root):
+            continue
         if registration.recover(db, version_id, root):
             continue
         recovery.recover_legacy(db, version_id, root)
@@ -293,6 +296,11 @@ def perform(unit):
 Image 1 is the immutable source photograph crop; image 2 is the completed cleanup result.
 Check that this is a rock photograph, that every supplied normalized line follows the correct
 original printed line, that cleanup preserved rock detail, and that route ink and labels are removed.
+The display photo must remove ALL printed route ink and labels across the whole
+photograph, including routes absent from the supplied line subset. Removing
+another route's printed ink is required cleanup, not damage. Damage means lost
+or altered natural rock detail. Check supplied lines separately against their
+original printed routes; the line subset does not limit the ink to remove.
 CLEANED requires a clean result with correctly registered lines and intact rock detail.
 ALREADY_CLEAN requires visible evidence that the original contains no route ink/labels to remove.
 The original is always retained as evidence. ORIGINAL_PRESERVED is not an acceptable display

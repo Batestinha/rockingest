@@ -257,6 +257,56 @@ class InkRegionTests(unittest.TestCase):
                 with self.assertRaises(jsonschema.ValidationError):
                     regions.combine(db, joined)
 
+    def test_changed_mask_renderer_rechecks_real_union_once_without_acceptance_or_new_budget(self):
+        from rockingest_engine import topo_mask_recovery as masks
+        f, unit, values = self.fixture(staged=True)
+        boxes = [{'reason': 'Synthetic label', 'left': .1, 'right': .2, 'top': .1, 'bottom': .2}]
+        with connect() as db, db.transaction(force_rollback=True), patch('rockingest_engine.provider.invoke') as native:
+            # Other fixtures share this disposable DB; isolate the bounded
+            # sweep in this transaction, then restore them by rolling it back.
+            db.execute('UPDATE sources SET retired_at=now() WHERE id<>%s', (f['source'],))
+            joined, ids = self.joined_parts(db, unit, boxes)
+            result = regions.combine(db, joined)
+            # Retain the actual commit shape of a former renderer rejection.
+            with patch.object(recovery, 'mask', side_effect=ValueError('topo_repair_mask_bound')):
+                climb_topos.commit(db, joined, result)
+            old = db.execute('SELECT * FROM units WHERE id=%s', (joined['id'],)).fetchone()
+            before = db.execute('SELECT * FROM units WHERE version_id=%s ORDER BY id', (f['version'],)).fetchall()
+            self.assertEqual(old['receipt']['repairStatus'], 'mask_rejected')
+            forged = {**old, 'receipt': {**old['receipt'], 'remainingInk': []}}
+            with self.assertRaisesRegex(ValueError, 'topo_ink_union_binding'):
+                masks.reconsider(db, forged)
+            spent = {**old, 'input': {**old['input'], 'repairRound': recovery.MAX_ROUNDS}}
+            self.assertFalse(masks.reconsider(db, spent), 'A renderer change cannot grant another corrective pass')
+            with db.transaction(force_rollback=True):
+                from rockingest_engine.db import add_unit
+                later = add_unit(db, f['version'], 'climb_topo_verify',
+                    steps.step_key(recovery.mask_key(unit['input_key'], 1), 'review'), old['input'])
+                self.assertFalse(masks.reconsider(db, old), 'A later native review keeps ownership')
+                self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s', (later,)).fetchone()['receipt'])
+                self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",
+                                           (f['version'],)).fetchone()['n'], 1)
+            with patch.object(masks, '_swept', [float('-inf')]):
+                self.assertEqual(masks.sweep(db, clock=lambda: 0.0), 1)
+                self.assertEqual(masks.sweep(db, clock=lambda: 1.0), 0, 'Recovery is rate limited')
+            self.assertFalse(masks.reconsider(db, old))
+            self.assertFalse(masks.plan(db, f['version'], unit['input_key']))
+            retry = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",
+                               (f['version'], recovery.repair_key(unit['input_key'], 1))).fetchone()
+            self.assertEqual(retry['input']['repairRound'], 1)
+            self.assertEqual(retry['input']['repairRegions'], result['remainingInk'])
+            self.assertEqual(retry['input']['imageBlob'], old['input']['imageBlob'])
+            self.assertEqual(retry['input']['previousVerificationId'], str(old['id']))
+            self.assertIsNone(retry['receipt'])
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=ANY(%s::uuid[]) ORDER BY id',
+                                       ([row['id'] for row in before],)).fetchall(), before)
+            self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+            audit = db.execute('SELECT details FROM audit WHERE action=%s AND resource_id=%s',
+                               (masks.ACTION, old['id'])).fetchone()['details']
+            self.assertEqual(audit['status'], 'queued')
+            self.assertFalse(audit['acceptedCoverage']); self.assertFalse(audit['budgetReset'])
+            native.assert_not_called()
+
     def test_over_area_union_finishes_unresolved_without_an_identical_retry(self):
         f, unit, values = self.fixture(staged=True)
         boxes = [{'reason': 'Scattered ink', 'left': x, 'right': x+.1, 'top': y, 'bottom': y+.1}
@@ -279,6 +329,11 @@ class InkRegionTests(unittest.TestCase):
             self.assertIsNotNone(completed['completed_at'])
             self.assertIsNone(completed['retry_at'])
             self.assertEqual(climb_topos.prepared(db, f['version'], values), {})
+            self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'", (f['version'],)).fetchone()['n'], 1)
+            from rockingest_engine import topo_mask_recovery as masks
+            self.assertFalse(masks.reconsider(db, completed), 'Even the minimum fringe cannot authorize oversized ink')
+            self.assertFalse(masks.reconsider(db, completed), 'The unchanged rejection is not recomputed indefinitely')
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s', (joined['id'],)).fetchone(), completed)
             self.assertEqual(db.execute("SELECT count(*) n FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'", (f['version'],)).fetchone()['n'], 1)
 
     def test_a_native_verdict_cannot_claim_an_unvalidated_union_allowance(self):

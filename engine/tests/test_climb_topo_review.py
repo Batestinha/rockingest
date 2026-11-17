@@ -326,6 +326,8 @@ class TopoReviewStepsTests(unittest.TestCase):
             self.assertNotIn('remainingInk', native.call_args.args[2]['properties'])
             self.assertEqual(native.call_args.kwargs['image_blobs'], unit['input']['images'])
             self.assertNotIn('quality_first', native.call_args.kwargs, 'The existing call cap is unchanged')
+            self.assertIn('ALL printed route ink and labels across the whole', native.call_args.args[1])
+            self.assertIn('the line subset does not limit the ink to remove', native.call_args.args[1])
 
     def test_localization_then_cleanup_still_requires_a_new_independent_verdict(self):
         f, unit, values = self.fixture(staged=True)
