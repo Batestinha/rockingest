@@ -686,6 +686,26 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(stale['state'],'pending')
             self.assertIn('climb_evidence_changed',stale['candidate']['errors'])
 
+    def test_stale_media_records_the_failed_proof_gate_without_posting_or_accepting(self):
+        from rockingest_engine import climb_work as work
+        f,version,owner,row=self.ready()
+        with patch.dict(os.environ,{'ROCKDB_APPROVED_DELIVERY_ORIGIN':'https://synthetic.invalid'}), \
+             patch.object(assembly,'token',return_value='synthetic'), \
+             patch.object(assembly,'owner_deliveries_paused',return_value=False), \
+             patch.object(assembly,'snapshot',return_value=owner), \
+             patch.object(work,'media',return_value=([{'subjectId':f['subject'],'changed':True}],[])), \
+             patch.object(assembly.httpx,'Client') as client:
+            client.return_value.__enter__.return_value.get.return_value=httpx.Response(404,json={})
+            inspect.unwrap(assembly.deliver_once)(str(row['id']),0)
+            client.return_value.__enter__.return_value.post.assert_not_called()
+        with connect() as db:
+            current=db.execute('SELECT state,error_code,receipt,payload,payload_sha256 FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone()
+            self.assertEqual(current,{'state':'superseded','error_code':'climb_evidence_changed','receipt':None,
+                'payload':row['payload'],'payload_sha256':row['payload_sha256']})
+            event=db.execute("SELECT details FROM audit WHERE resource_id=%s AND action='rocksuite.climb_delivery.superseded'",(row['id'],)).fetchone()
+            self.assertIsNotNone(event)
+            self.assertEqual(event['details'],{'reason':'climb_evidence_changed','check':'media'})
+
     def test_a_superseded_revision_commits_even_when_the_source_request_row_is_busy(self):
         # Cabo da Roca 2026-11-15: waiting for the source's shared assembly request row inside the
         # outcome's transaction timed out, rolled the supersession back and left no next attempt.
