@@ -692,7 +692,9 @@ def map_media(db, version, structure, subjects, *, plan=False):
     media, pending = [], set()
     pages = {p['number']: p for p in db.execute('''SELECT id,number,image_blob,width,height FROM pages
         WHERE version_id=%s AND image_blob IS NOT NULL''', (version['id'],)).fetchall()}
-    for subject in subjects:
+    # Assembly uses sorted subjects; the seal uses dependency order. The same
+    # staged maps must produce identical proof bytes in either traversal.
+    for subject in sorted(subjects):
         node = structure['nodes'].get(subject)
         if not node or node['guideMaps']['status'] != 'PRESENT':
             continue
