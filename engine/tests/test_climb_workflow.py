@@ -130,6 +130,9 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             assembly=uid()
             db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
                        (assembly,f['version'],uid(),f['subject'],'a'*64))
+            ready_assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','ready')",
+                       (ready_assembly,f['version'],uid(),fixtures[6]['subject'],'b'*64))
             tickets=[]
             for index,fixture in enumerate(fixtures):
                 job=jobs[fixture['subject']]; key=f"complete-climb:{job['id']}:1"; tickets.append(key)
@@ -137,6 +140,11 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 blockers=['waiting'] * (0 if index==7 else index+1)
                 db.execute("UPDATE climb_work SET queued_generation=1,assembly_id=%s,state=%s,blocker=%s WHERE id=%s",
                     (assembly if index>=2 else None,'ready' if index==7 else 'blocked',Jsonb(blockers),job['id']))
+                if index==6:
+                    # A technical failure after assembly is ready must not
+                    # rotate behind unchanged semantic blockers indefinitely.
+                    db.execute("UPDATE climb_work SET state='failed',assembly_id=%s,attempts=3 WHERE id=%s",
+                               (ready_assembly,job['id']))
                 db.execute('UPDATE dbos.workflow_status SET created_at=created_at+%s WHERE workflow_uuid=%s',(index,key))
             # A running invocation and a delayed retry keep their exact metadata.
             db.execute("UPDATE dbos.workflow_status SET status='PENDING',priority=7 WHERE workflow_uuid=%s",(tickets[8],))
@@ -150,8 +158,10 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             prioritize()
             after=saved()
             chosen={key for key,row in after.items() if row['priority']==1}
-            self.assertEqual(chosen,{tickets[0],tickets[2],tickets[3],tickets[7]},
-                'A new ready climb and two cheap known climbs share the batch with one undiscovered climb')
+            self.assertEqual(chosen,{tickets[0],tickets[2],tickets[6],tickets[7]},
+                'A ready climb, its due technical retry and cheap known work share the batch with discovery')
+            self.assertEqual(db.execute('SELECT state,attempts FROM climb_work WHERE id=%s',
+                (jobs[fixtures[6]['subject']]['id'],)).fetchone(),{'state':'failed','attempts':3})
             for key,row in after.items():
                 self.assertEqual({k:v for k,v in row.items() if k!='priority'},
                                  {k:v for k,v in before[key].items() if k!='priority'})
@@ -168,7 +178,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s",(tickets[0],))
             prioritize()
             next_batch={key for key,row in saved().items() if row['priority']==1 and row['status']=='ENQUEUED'}
-            self.assertEqual(next_batch,{tickets[1],tickets[4],tickets[5],tickets[6]})
+            self.assertEqual(next_batch,{tickets[1],tickets[3],tickets[4],tickets[5]})
             self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
             db.rollback()
 

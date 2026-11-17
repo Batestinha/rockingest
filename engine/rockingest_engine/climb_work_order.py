@@ -45,7 +45,12 @@ def preparation(db, first, kinds):
           AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL
         WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
         AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
-        AND '''+preparation_sql()+''' ORDER BY coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 256''',
+        AND '''+preparation_sql()+''' ORDER BY
+          CASE WHEN u.kind IN ('climb_outline_read','climb_outline_verify') THEN 0
+            WHEN u.kind IN ('climb_inventory_read','climb_inventory_verify') THEN 1
+            WHEN u.kind='climb_topo_verify' AND u.input#>>'{topoVerification,stage}' IN ('review','ink_join') THEN 2
+            ELSE 3 END,
+          coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 256''',
         (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
     from .climb_work import eligible_units
     rows=eligible_units(db,rows)
@@ -70,7 +75,11 @@ def preparation(db, first, kinds):
             row['preparation_steps']=max(1,pending.get(row['input']['topoVerification']['planId'],1))
     # The verified guide outline is a prerequisite shared by every climb of its
     # source: its reading and independent check run before per-climb work.
-    # A sector's verified climb inventory settles many climbs at once.
+    # A sector's verified climb inventory settles many climbs at once. Apply
+    # this preference before the bounded window too: old photo descendants
+    # must not hide an independent sector check outside that window. Likewise,
+    # admit whole-photo reviews and completed localization joins before partial
+    # crop work; they can finish a photo while each crop remains only a fragment.
     structure = [r for r in rows if r['kind'] in ('climb_outline_read', 'climb_outline_verify')] or \
         [r for r in rows if r['kind'] in ('climb_inventory_verify', 'climb_inventory_read')]
     if structure:

@@ -481,6 +481,51 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
             self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (ids[200],))
             self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), ids[0])
 
+    def test_shared_and_finishing_checks_remain_visible_beyond_a_full_photo_window(self):
+        root, asset, outline, inventory, ready_root, review = [str(uuid4()) for _ in range(6)]
+        self.db.execute('''INSERT INTO units(id,version_id,kind,input_key,ordinal,input,receipt)
+            VALUES(%s,%s,'climb_topo_cleanup','photo-root',1,%s,'{}')''',
+            (root, self.version, Jsonb({'assetId': asset})))
+        photos = [str(uuid4()) for _ in range(300)]
+        with self.db.cursor() as cursor:
+            cursor.executemany('''INSERT INTO units(id,version_id,kind,ordinal,input)
+                VALUES(%s,%s,'climb_topo_verify',%s,%s)''',
+                [(identifier, self.version, n + 1000, Jsonb({'assetId': asset,
+                    'cleanupRootKey': 'photo-root', 'topoVerification': {'stage': 'ink_region'}}))
+                 for n, identifier in enumerate(photos)])
+        for identifier, kind, ordinal in ((inventory, 'climb_inventory_verify', 500),
+                                           (outline, 'climb_outline_verify', 600)):
+            self.db.execute('INSERT INTO units(id,version_id,kind,ordinal,input) VALUES(%s,%s,%s,%s,%s)',
+                (identifier, self.version, kind, ordinal, Jsonb({'proposal': 'immutable synthetic proposal'})))
+        self.db.execute('''INSERT INTO units(id,version_id,kind,input_key,ordinal,input,receipt)
+            VALUES(%s,%s,'climb_topo_cleanup','ready-photo',700,%s,'{}')''',
+            (ready_root, self.version, Jsonb({'assetId': asset})))
+        self.db.execute('''INSERT INTO units(id,version_id,kind,ordinal,input)
+            VALUES(%s,%s,'climb_topo_verify',2000,%s)''', (review, self.version, Jsonb({
+                'assetId': asset, 'cleanupRootKey': 'ready-photo', 'topoVerification': {'stage': 'review'}})))
+        first = self.db.execute('SELECT * FROM units WHERE id=%s', (photos[0],)).fetchone()
+        kinds = ['climb_topo_verify', 'climb_outline_verify', 'climb_inventory_verify']
+
+        def selected():
+            before = self.db.execute('SELECT * FROM units ORDER BY ordinal').fetchall()
+            chosen = order.preparation(self.db, first, kinds)
+            self.assertEqual(self.db.execute('SELECT * FROM units ORDER BY ordinal').fetchall(), before,
+                             'Admission changes no input, receipt, retry, workflow or attempt')
+            self.assertIsNone(chosen['receipt'], 'Queue preference grants no acceptance')
+            return str(chosen['id'])
+
+        self.assertEqual(selected(), outline, 'The whole-source prerequisite retains first preference')
+        for condition in ("retry_at=now()+interval '1 hour'", "workflow_id='running'", "receipt='{}'"):
+            self.db.execute('UPDATE units SET retry_at=NULL,workflow_id=NULL,receipt=NULL WHERE id=%s', (outline,))
+            self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (outline,))
+            self.assertEqual(selected(), inventory, 'A required sector check cannot disappear behind 300 photo descendants')
+            self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (inventory,))
+            self.assertEqual(selected(), review, 'An independent whole-photo review must reach the finishing heuristic')
+            self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (review,))
+            self.assertEqual(selected(), photos[0], 'Ineligible prerequisites leave the photo queue moving')
+            self.db.execute('UPDATE units SET retry_at=NULL,workflow_id=NULL,receipt=NULL WHERE id=ANY(%s::uuid[])',
+                            ([inventory, review],))
+
     def test_topo_followups_keep_the_photo_position_in_a_large_queue(self):
         root, followup, asset = [str(uuid4()) for _ in range(3)]
         original = {'assetId': asset, 'images': ['immutable-original']}
