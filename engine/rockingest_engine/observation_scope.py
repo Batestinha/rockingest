@@ -41,11 +41,25 @@ def eligible_sql():
         WHERE NOT ('''+protected_sql()+')'
 
 
+def has_legacy(db,version_id):
+    # Most sources have no legacy identities at all. Check the source-scoped
+    # identity index before scanning retained fact revisions or taking a lock.
+    # This is only a necessary condition: the migration still applies its exact
+    # current-fact and review protections, and every pass checks again.
+    return bool(db.execute('''SELECT 1 FROM source_observation_identities o
+        JOIN versions v ON v.source_id=o.source_id
+        WHERE v.id=%s AND o.origin_key LIKE 'identity:%%' LIMIT 1''',(version_id,)).fetchone())
+
+
 def pending(db,version_id):
+    if not has_legacy(db,version_id):
+        return False
     return bool(db.execute('SELECT 1 FROM ('+eligible_sql()+') candidate LIMIT 1',(version_id,)).fetchone())
 
 
 def refresh(db,version_id):
+    if not has_legacy(db,version_id):
+        return 0
     # Same lock order as review preparation and source advancement. Prepared
     # requests and all actual decisions retain their exact immutable hashes.
     db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))

@@ -471,6 +471,56 @@ class IdentityObservationScopeTests(unittest.TestCase):
              'evidenceSha256':f['evidence_sha256'],'decision':'approved','note':'SYNTHETIC isolated actor'} for f in facts]}
         with connect() as db:return review.prepare(db,ACTOR,fixture['source'],body)
 
+    def scoped_reading(self):
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph);check=self.next_work(identifier)
+        self.execute(str(check['id']),self.accepted(check))
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['version_id']
+            facts=db.execute('SELECT * FROM facts WHERE version_id=%s AND ready AND NOT superseded AND NOT removed ORDER BY id',(version,)).fetchall()
+            self.assertTrue(facts)
+            return str(version),facts
+
+    def test_scoped_source_does_not_wait_for_version_or_retained_history_locks(self):
+        from rockingest_engine import observation_scope
+        self.readings()  # Another source still has legacy identities.
+        version,facts=self.scoped_reading()
+        with connect() as db:
+            original=[revisions.exact_revision(db,f) for f in facts]
+        with connect() as busy:
+            busy.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version,))
+            busy.execute('LOCK TABLE facts,source_fact_revisions IN ACCESS EXCLUSIVE MODE')
+            with connect() as db:
+                db.execute("SET LOCAL lock_timeout='100ms'")
+                db.execute("SET LOCAL statement_timeout='1s'")
+                self.assertFalse(observation_scope.pending(db,version))
+                self.assertEqual(observation_scope.refresh(db,version),0)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT * FROM facts WHERE version_id=%s AND ready AND NOT superseded AND NOT removed ORDER BY id',(version,)).fetchall(),facts)
+            for old in original:
+                self.assertEqual(db.execute('SELECT * FROM source_fact_revisions WHERE id=%s',(old['id'],)).fetchone(),old)
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',(version,)).fetchone()['n'],0)
+
+    def test_new_legacy_observation_is_detected_after_an_empty_pass(self):
+        from rockingest_engine import observation_scope
+        version,facts=self.scoped_reading()
+        with connect() as db:
+            self.assertFalse(observation_scope.pending(db,version))
+            self.assertEqual(observation_scope.refresh(db,version),0)
+            fact=next(f for f in facts if f['field']=='name')
+            revision=revisions.exact_revision(db,fact)
+            source=str(db.execute('SELECT source_id FROM versions WHERE id=%s',(version,)).fetchone()['source_id'])
+            subject=revision['payload']['sourceSubjectId']
+            legacy=revisions.observation_id(db,source,subject,'identity:name')
+            revisions.materialize(db,fact,subject_id=subject,observation=legacy)
+        with connect() as db:
+            self.assertTrue(observation_scope.pending(db,version))
+            self.assertEqual(observation_scope.refresh(db,version),1)
+            self.assertFalse(observation_scope.pending(db,version))
+            current=db.execute('SELECT * FROM facts WHERE id=%s',(fact['id'],)).fetchone()
+            self.assertEqual(current['fact_sha256'],fact['fact_sha256'])
+            self.assertEqual(current['value'],fact['value'])
+
     def test_two_independent_readings_can_share_one_human_approval_after_legacy_upgrade(self):
         from rockingest_engine import observation_scope
         fixture,facts=self.readings()
