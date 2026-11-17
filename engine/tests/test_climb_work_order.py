@@ -136,6 +136,25 @@ class ClimbWorkOrderTests(unittest.TestCase):
         self.assertIs(order.choose([broad, close]), close,
                       'An endless supply of broad partial progress must not postpone the first completed climb')
 
+    def test_many_shared_dependencies_have_bounded_ranking_cost(self):
+        # A 256-job live window spent over 60 s repeatedly selecting the same
+        # context inside each benefit calculation, holding the source lock.
+        broad = [work('photo-'+str(i), 'shared', 3, i) for i in range(32)]
+        for candidate in broad:
+            candidate['climb_work'] = {str(n): {'climbId': str(n), 'blockers': 3} for n in range(256)}
+        close = work('finish', 'ready', 1, 1000)
+        original = copy.deepcopy([c['input'] for c in [*broad, close]])
+        proximity = order.proximity; calls = 0
+        def bounded(info, anchor):
+            nonlocal calls
+            calls += 1
+            if calls > 20000:
+                self.fail('Scheduling must not rescan every shared context for each dependent climb')
+            return proximity(info, anchor)
+        with patch.object(order, 'proximity', side_effect=bounded):
+            self.assertIs(order.choose([*broad, close]), close)
+        self.assertEqual([c['input'] for c in [*broad, close]], original)
+
     def test_immutable_scope_cannot_claim_a_whole_shared_roots_completion_cost(self):
         close = work('close', 'neighbour', 1, 100)
         partial = work('partial', 'one', 1, 1)
