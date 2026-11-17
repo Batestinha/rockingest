@@ -10,6 +10,7 @@ from .db import audit
 from .fact_revisions import wire_digest
 
 ACTION = 'topo.rejected_mask_rechecked'
+LOCK_RETRY_SECONDS = 30
 _swept = [float('-inf')]
 
 
@@ -24,7 +25,7 @@ def reconsider(db, unit):
         return False
     if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
                       (unit['version_id'],)).fetchone():
-        return False
+        return None
     if db.execute('''SELECT 1 FROM audit WHERE action=%s AND resource_id=%s
         AND details->>'maskRecipe'=%s LIMIT 1''', (ACTION, unit['id'], recovery.MASK_RECIPE)).fetchone():
         return False
@@ -75,4 +76,10 @@ def sweep(db, *, clock=time.monotonic):
             AND a.details->>'maskRecipe'=%s)
         ORDER BY u.ordinal LIMIT 8''', (POLICY, recovery.MAX_ROUNDS, recovery.ESCALATION_POLICY,
             recovery.ESCALATION_ROUNDS, ACTION, recovery.MASK_RECIPE)).fetchall()
-    return sum(reconsider(db, row) for row in rows)
+    results = [reconsider(db, row) for row in rows]
+    if any(result is None for result in results):
+        # A busy source has not had its retained masks checked. Retry the
+        # skipped work soon, without waiting out the ten-minute interval for
+        # completed sweeps. Checked rows already have their once-only audit.
+        _swept[0] -= recovery.SWEEP_SECONDS - LOCK_RETRY_SECONDS
+    return sum(bool(result) for result in results)

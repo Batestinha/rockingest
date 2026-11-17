@@ -257,6 +257,31 @@ class InkRegionTests(unittest.TestCase):
                 with self.assertRaises(jsonschema.ValidationError):
                     regions.combine(db, joined)
 
+    def test_busy_version_does_not_spend_the_completed_mask_sweep_interval(self):
+        from rockingest_engine import topo_mask_recovery as masks
+        f,unit,_=self.fixture(staged=True)
+        boxes=[{'reason':'Synthetic label','left':.1,'right':.2,'top':.1,'bottom':.2}]
+        with connect() as db:
+            joined,_=self.joined_parts(db,unit,boxes)
+            with patch.object(recovery,'mask',side_effect=ValueError('topo_repair_mask_bound')):
+                climb_topos.commit(db,joined,regions.combine(db,joined))
+            original=db.execute('SELECT * FROM units WHERE id=%s',(joined['id'],)).fetchone()
+        with connect() as blocking:
+            blocking.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(f['version'],))
+            with connect() as db,db.transaction(force_rollback=True),patch.object(masks,'_swept',[float('-inf')]), \
+                    patch('rockingest_engine.provider.invoke') as native:
+                db.execute('UPDATE sources SET retired_at=now() WHERE id<>%s',(f['source'],))
+                self.assertEqual(masks.sweep(db,clock=lambda:0.0),0)
+                self.assertIsNone(db.execute('SELECT 1 FROM audit WHERE action=%s AND resource_id=%s',
+                                             (masks.ACTION,joined['id'])).fetchone())
+                blocking.rollback()
+                self.assertEqual(masks.sweep(db,clock=lambda:29.0),0,'Lock contention still has a bounded wait')
+                self.assertEqual(masks.sweep(db,clock=lambda:30.0),1,
+                                 'A skipped lock must not consume the ten-minute completed-sweep interval')
+                self.assertEqual(masks.sweep(db,clock=lambda:31.0),0)
+                self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(joined['id'],)).fetchone(),original)
+                native.assert_not_called()
+
     def test_changed_mask_renderer_rechecks_real_union_once_without_acceptance_or_new_budget(self):
         from rockingest_engine import topo_mask_recovery as masks
         f, unit, values = self.fixture(staged=True)
