@@ -237,15 +237,26 @@ def choose(candidates, history=None):
         duration = old.get('seconds') if old.get('kind') in (None, c['kind']) else None
         return max(1, duration or default_seconds)
     anchor = next((c.get('climb_anchor') for c in eligible if c.get('climb_anchor')), None)
+    # Context and scope are fixed for this arbitration. Recomputing the minimum
+    # inside every shared-climb benefit made a large queue quadratic and held
+    # its source lock beyond the 60 s transaction-idle limit. Cache only here;
+    # the next admission must read its own current dependencies and anchor.
+    contexts = {}
     def context(c):
+        key = id(c)
+        if key in contexts:
+            return contexts[key]
         retained = c['input'].get('climbContext') or {}
         if retained.get('climbId') in c['climb_work']:
             # A scoped job cannot be ranked as though it were a different
             # neighbour's full repair just because both mention the same root.
-            return c['climb_work'][retained['climbId']]
-        return min(c['climb_work'].values(),
-                   key=lambda info: (info.get('discoveryPending', False), proximity(info, anchor),
-                                     info['blockers'], info['climbId']))
+            selected = c['climb_work'][retained['climbId']]
+        else:
+            selected = min(c['climb_work'].values(),
+                           key=lambda info: (info.get('discoveryPending', False), proximity(info, anchor),
+                                             info['blockers'], info['climbId']))
+        contexts[key] = selected
+        return selected
     # A missing rock/location hides its ancestry and source obligations. Its
     # short error list is not an estimate of all work needed to finish it.
     # Finish enumerated contexts first; when those cannot run, discovery uses
@@ -253,10 +264,14 @@ def choose(candidates, history=None):
     established = [c for c in eligible if not context(c).get('discoveryPending', False)]
     if established:
         eligible = established
+    target_sets = {}
     def selected_targets(c):
-        if context(c).get('nativePlanCheckpoint'):
-            return set(context(c)['requiredTargets'])
-        return set(c['input'].get('scope') or context(c).get('requiredTargets', []))
+        key = id(c)
+        if key not in target_sets:
+            info = context(c)
+            target_sets[key] = set(info['requiredTargets'] if info.get('nativePlanCheckpoint')
+                                   else c['input'].get('scope') or info.get('requiredTargets', []))
+        return target_sets[key]
     def fraction(c, info):
         selected = selected_targets(c)
         needed = set(info.get('requiredTargets', []))
