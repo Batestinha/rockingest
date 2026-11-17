@@ -120,7 +120,10 @@ def clean(data, model, checkpoint):
     from . import topo_repair as repair
     with Image.open(io.BytesIO(blobs.read(data['imageBlob']))) as image:
         if image.width * image.height > 12_000_000: raise ValueError('topo_cleanup_pixel_bound')
-        rgb = np.array(image.convert('RGB'))
+        original = image.convert('RGB')
+        if data.get('repairRegions'):
+            original = original.resize(recovery.paint_size(*image.size), Image.LANCZOS)
+        rgb = np.array(original)
     lines = copy.deepcopy(data['lines'])
     checkpoint()
     mask = repair.ink_mask(rgb, lines) if lines else None
@@ -146,13 +149,16 @@ def clean(data, model, checkpoint):
         fixed = repair.clear_leftovers(session, rgb, fixed, mask, lines, checkpoint)
     output = io.BytesIO()
     Image.fromarray(fixed).save(output, 'JPEG', quality=92, optimize=True)
-    rendered = repair.display_photo(output.getvalue())
+    # Native repair already used the display canvas. Upscaling again would
+    # change the frame each round, particularly for tiny source crops.
+    rendered = output.getvalue() if data.get('repairRegions') else repair.display_photo(output.getvalue())
     with Image.open(io.BytesIO(rendered)) as shown: width, height = shown.size
     return {'imageBlob': blobs.put(rendered), 'imageSha256': hashlib.sha256(rendered).hexdigest(),
             'width': width, 'height': height, 'lines': lines, 'attempted': attempted,
             'pixelCleanupRecipe': repair.PAINT_RECIPE,
             'lineTracingRecipe': registration.POLICY if data.get('lineRegistrationPolicy') == registration.POLICY else repair.LINE_TRACING_RECIPE,
-            **({'repairMaskRecipe': recovery.MASK_RECIPE} if data.get('repairRegions') else {}),
+            **({'repairMaskRecipe': recovery.MASK_RECIPE,
+                'repairCanvasRecipe': recovery.CANVAS_RECIPE} if data.get('repairRegions') else {}),
             'maskOutcome': 'PDF_ORIGINAL_EXTRACTED' if embedded is not None else 'INK_REMOVED' if attempted else 'NO_SEPARABLE_INK' if lines else 'NO_DRAWN_LINES'}
 
 
