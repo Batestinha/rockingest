@@ -155,6 +155,25 @@ class ClimbWorkOrderTests(unittest.TestCase):
             self.assertIs(order.choose([*broad, close]), close)
         self.assertEqual([c['input'] for c in [*broad, close]], original)
 
+    def test_single_climb_question_cannot_borrow_a_neighbours_completion_cost(self):
+        question = work('question', 'actual-climb', 8)
+        question['kind'] = 'climb_assess'
+        question['input']['climb'] = {'id': 'actual-climb'}
+        question['climb_work'].update({str(n): {'climbId': str(n), 'blockers': 1} for n in range(100)})
+        close = work('photo', 'ready', 1, 1000)
+        self.assertEqual(order.choose([question])['climb_focus']['climbId'], 'actual-climb')
+        self.assertIs(order.choose([question, close]), close)
+        question['climb_work']['actual-climb']['blockers'] = 1
+        close['climb_anchor'] = {'climbId': 'ready'}
+        self.assertIs(order.choose([question, close]), close,
+                      'One climb-specific question must not claim 100 unrelated completions')
+
+    def test_shared_sector_question_can_still_help_multiple_climbs(self):
+        question = work('sector', 'one', 1, 1000)
+        question['input']['climb'] = {'id': 'shared-sector', 'kind': 'SECTOR'}
+        question['climb_work']['two'] = {'climbId': 'two', 'blockers': 1}
+        self.assertIs(order.choose([work('single', 'neighbour'), question]), question)
+
     def test_immutable_scope_cannot_claim_a_whole_shared_roots_completion_cost(self):
         close = work('close', 'neighbour', 1, 100)
         partial = work('partial', 'one', 1, 1)

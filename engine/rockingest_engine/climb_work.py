@@ -40,7 +40,7 @@ def scheduling_rows(db, versions):
         AND s.climb_workflow=%s AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
         AND w.state NOT IN ('imported','withdrawn','superseded') LIMIT 10001''',(versions,POLICY)).fetchall()
     if len(jobs)>10000:raise ValueError('climb_scheduling_bound')
-    deps=db.execute(f'''SELECT d.work_id,r.kind,r.input,r.state,i.revision_id
+    deps=db.execute(f'''SELECT d.work_id,d.blocking,r.kind,r.input,r.state,r.receipt IS NOT NULL proven,i.revision_id
         FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id
         JOIN climb_requirements r ON r.id=d.requirement_id
         LEFT JOIN interpretation_units i ON i.id::text=r.input->>'rootId'
@@ -49,9 +49,15 @@ def scheduling_rows(db, versions):
     if len(deps)>100000:raise ValueError('climb_scheduling_requirement_bound')
     indexed={str(j['id']):{'version_id':j['version_id'],'climb_id':j['climb_id'] or str(j['id']),
         'state':j['state'],'dependencies':[str(j['subject_id'])],'errors':j['blocker'] or ['required_work_pending'],
-        'required_work':{},'neighbourhood':j['neighbourhood'],'point':j['neighbourhood'].get('point')} for j in jobs}
+        'required_work':{},'pending_requirements':0,
+        'neighbourhood':j['neighbourhood'],'point':j['neighbourhood'].get('point')} for j in jobs}
     for dep in deps:
         info=indexed[str(dep['work_id'])]; data=dep['input']
+        # An error such as omission_assessment_pending can hide dozens of
+        # independent evidence slices. Each current blocking proof still costs
+        # work; optional owner references and retained history do not.
+        if dep['blocking'] and (dep['state'] not in requirements.SATISFIED or not dep['proven']):
+            info['pending_requirements'] += 1
         if data.get('subjectId'):info['dependencies'].append(data['subjectId'])
         if dep['kind']=='native' and dep['state']!='verified':
             root=info['required_work'].setdefault(data['rootId'],{'revisionId':str(dep['revision_id']),'targets':[]})

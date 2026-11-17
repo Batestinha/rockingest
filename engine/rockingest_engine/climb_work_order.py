@@ -9,7 +9,7 @@ from math import cos, radians
 from statistics import median
 
 POLICY = 'runnable-climb-dependencies-v1'
-RANKING = 'climb-completion-cost-v4'
+RANKING = 'climb-completion-cost-v5'
 # Unknown physical rock/whereabouts hide the work inventory. A known rock's
 # unresolved ancestry is explicit repair work and competes by completion cost;
 # it must not always lose to a much larger, enumerated source branch.
@@ -36,7 +36,7 @@ def preparation(db, first, kinds):
         jsonb_build_object('subjectIds',coalesce(u.input->'subjectIds','[]'::jsonb),
           'assetId',u.input->'assetId',
           'approachId',coalesce(u.input->'approachId',u.input#>'{approach,id}'),
-          'climb',jsonb_build_object('id',u.input#>'{climb,id}')) input
+          'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input
         FROM units u LEFT JOIN units photo_root ON u.kind IN ('climb_topo_cleanup','climb_topo_verify')
           AND photo_root.version_id=u.version_id AND photo_root.kind='climb_topo_cleanup'
           AND photo_root.input_key=u.input->>'cleanupRootKey'
@@ -104,7 +104,8 @@ def annotate(db, units):
             continue
         version = str(row['version_id'])
         info = {'climbId': row['climb_id'],
-                'blockers': max(len(set(row['errors'])), len(row['required_work'] or {})),
+                'blockers': max(len(set(row['errors'])), len(row['required_work'] or {}),
+                                row.get('pending_requirements', 0)),
                 'discoveryPending': any(e.split(':', 1)[0] in DISCOVERY_ERRORS for e in row['errors']),
                 **row['neighbourhood'], 'point': row['point']}
         for root, work in (row['required_work'] or {}).items():
@@ -162,6 +163,11 @@ def annotate(db, units):
         for record in (data.get('approachId'), (data.get('climb') or {}).get('id')):
             if record:
                 related.update(by_record.get((version, record), {}))
+        target = data.get('climb') or {}
+        if target.get('kind') in ('PROBLEM', 'ROUTE', 'PITCH'):
+            # These questions concern exactly one climb. Broad evidence slices
+            # can mention many neighbours, including ones already completed.
+            related = {target['id']: related[target['id']]} if target.get('id') in related else {}
         if related:
             unit['climb_work'] = related
             unit['climb_anchor'] = anchors.get(version)
@@ -247,10 +253,11 @@ def choose(candidates, history=None):
         if key in contexts:
             return contexts[key]
         retained = c['input'].get('climbContext') or {}
-        if retained.get('climbId') in c['climb_work']:
+        bound = retained.get('climbId') or (c['input'].get('climb') or {}).get('id')
+        if bound in c['climb_work']:
             # A scoped job cannot be ranked as though it were a different
             # neighbour's full repair just because both mention the same root.
-            selected = c['climb_work'][retained['climbId']]
+            selected = c['climb_work'][bound]
         else:
             selected = min(c['climb_work'].values(),
                            key=lambda info: (info.get('discoveryPending', False), proximity(info, anchor),
@@ -273,6 +280,12 @@ def choose(candidates, history=None):
                                    else c['input'].get('scope') or info.get('requiredTargets', []))
         return target_sets[key]
     def fraction(c, info):
+        # A question explicitly about one climb cannot finish its neighbours
+        # merely because its evidence slice mentions their source subjects.
+        # Shared sector questions have a sector id, not a climb in this map.
+        bound = (c['input'].get('climb') or {}).get('id')
+        if bound in c['climb_work'] and info['climbId'] != bound:
+            return 0
         selected = selected_targets(c)
         needed = set(info.get('requiredTargets', []))
         return len(selected & needed) / len(needed) if selected and needed else 1

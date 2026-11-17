@@ -191,6 +191,56 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertIsNotNone(db.execute('SELECT 1 FROM climb_requirements WHERE id=%s',(requirement['id'],)).fetchone())
             self.assertIsNone(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
 
+    def test_scheduling_counts_current_blocking_requirements_beyond_the_error_summary(self):
+        from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_work_order as order
+        f=self.fixture(); broad=self.fixture(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            near_id,broad_id=uid(),uid()
+            for fixture,climb in ((f,near_id),(broad,broad_id)):
+                db.execute("UPDATE climb_work SET climb_id=%s,state='blocked',blocker='[\"omission_assessment_pending\"]',generation=2,queued_generation=2,completed_generation=1 WHERE id=%s",
+                           (climb,jobs[fixture['subject']]['id']))
+            def attach(fixture,resource,*,generation=1,blocking=True,state=None):
+                r=requirements.require(db,f['version'],resource,'synthetic-preparation',{})
+                if state:requirements.finish(db,r['id'],state,receipt={'verificationId':uid()})
+                requirements.attach(db,jobs[fixture['subject']]['id'],generation,[r],blocking=blocking)
+                return r
+            attach(f,'one-photo')
+            for n in range(5):attach(broad,'omission-slice-'+str(n))
+            attach(broad,'already-verified',state='verified')
+            attach(broad,'verified-absence',state='absent')
+            attach(broad,'optional-owner-reference',blocking=False)
+            attach(broad,'obsolete-slice',generation=0)
+            rows={r['climb_id']:r for r in work.scheduling_rows(db,[f['version']])}
+            photo={'id':uid(),'version_id':f['version'],'kind':'climb_topo_verify','ordinal':100,
+                   'input':{'subjectIds':[f['subject']]}}
+            question={'id':uid(),'version_id':f['version'],'kind':'climb_assess','ordinal':1,
+                      'input':{'subjectIds':[broad['subject']],'climb':{'id':broad_id,'kind':'ROUTE'}}}
+            order.annotate(db,[question,photo])
+            self.assertEqual(question['climb_work'][broad_id]['blockers'],5)
+            self.assertIs(order.choose([question,photo]),photo,
+                          'Five unfinished checks cannot look as cheap as one photo review')
+            self.assertEqual(rows[near_id]['pending_requirements'],1)
+            self.assertEqual(rows[broad_id]['pending_requirements'],5,
+                'Current required slices count separately; optional, superseded and proven work do not')
+            question={k:v for k,v in question.items() if not k.startswith('climb_')}
+            question['input']['subjectIds'].append(f['subject'])
+            order.annotate(db,[question])
+            self.assertEqual(set(question['climb_work']),{broad_id})
+            # A revoked native proof remains history and counts as pending work.
+            revoked=attach(f,'revoked-proof',state='verified')
+            db.execute("UPDATE climb_requirements SET state='blocked',reason='native_proof_revoked' WHERE id=%s",(revoked['id'],))
+            rows={r['climb_id']:r for r in work.scheduling_rows(db,[f['version']])}
+            self.assertEqual(rows[near_id]['pending_requirements'],2)
+            db.execute("UPDATE climb_work SET state='imported' WHERE id=%s",(jobs[broad['subject']]['id'],))
+            optional={k:v for k,v in question.items() if not k.startswith('climb_')}
+            order.annotate(db,[optional])
+            self.assertNotIn('climb_work',optional,
+                             'A completed climb cannot borrow its unfinished neighbours priority')
+            db.rollback()
+
     def test_positioning_releases_completed_source_before_reading_another_guide(self):
         from rockingest_engine import place_positions as positions,climb_work as work
         sources=[self.fixture(),self.fixture()]
