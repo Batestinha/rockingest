@@ -99,10 +99,7 @@ class PersistenceTests(unittest.TestCase):
     def test_scheduler_fills_two_slots_with_distinct_roots_and_sources(self):
         first,w1,_,_=self.fixture();second,w2,_,_=self.fixture()
         with connect() as db:
-            versions=[db.execute('SELECT version_id FROM units WHERE id=%s',(w,)).fetchone()['version_id'] for w in (w1,w2)]
-            # Only this disposable transaction's sources participate in arbitration.
-            db.execute('UPDATE versions SET current=false WHERE NOT(id=ANY(%s::uuid[]))',(versions,))
-            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            versions=self.isolated_roots(db,(w1,w2))
             scheduler.schedule(db);scheduler.schedule(db)
             queued=db.execute("SELECT u.* FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id WHERE w.queue_name='inference' AND u.version_id=ANY(%s::uuid[]) AND w.status='ENQUEUED'",(versions,)).fetchall()
             self.assertEqual(len(queued),2)
