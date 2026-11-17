@@ -106,18 +106,27 @@ def sweep(db, *, clock=time.monotonic):
         SELECT DISTINCT r.version_id,r.input->>'assetId' asset_id
         FROM climb_requirements r JOIN versions v ON v.id=r.version_id AND v.current
         JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
-        WHERE r.kind='photo-preparation' AND r.receipt ? 'preparation')
-        SELECT u.version_id,coalesce(u.input->>'cleanupRootKey',u.input_key) root,u.ordinal
-        FROM units u JOIN clean c ON c.version_id=u.version_id AND c.asset_id=u.input->>'assetId'
+        WHERE r.kind='photo-preparation' AND r.receipt ? 'preparation'), pending AS MATERIALIZED (
+        SELECT u.id,u.ordinal FROM units u
         WHERE u.receipt IS NULL AND u.kind IN ('climb_topo_cleanup','climb_topo_verify')
-        AND NOT u.input ? 'cleanupReusePolicy' AND u.ordinal>%s AND ''' + preparation_sql() + '''
-        ORDER BY u.ordinal LIMIT 64'''
+        AND u.ordinal>%s AND u.version_id IN (SELECT version_id FROM clean)
+        ORDER BY u.ordinal LIMIT 64)
+        SELECT u.version_id,coalesce(u.input->>'cleanupRootKey',u.input_key) root,u.ordinal,
+        (NOT u.input ? 'cleanupReusePolicy'
+         AND coalesce((u.version_id,u.input->>'assetId') IN (SELECT version_id,asset_id FROM clean),false)
+         AND ''' + preparation_sql() + ''') eligible
+        FROM pending p JOIN units u ON u.id=p.id ORDER BY p.ordinal'''
     rows = db.execute(query, (_after_ordinal[0],)).fetchall()
     if not rows and _after_ordinal[0]:
         _after_ordinal[0] = 0
         rows = db.execute(query, (0,)).fetchall()
     seen, queued = set(), 0
     for row in rows:
+        # Bound JSON reads before matching assets and requirements. Even a full
+        # page of unrelated jobs must advance the cursor toward later roots.
+        if not row['eligible']:
+            _after_ordinal[0] = row['ordinal']
+            continue
         root = (str(row['version_id']), row['root'])
         if root not in seen and len(seen) >= 4:
             break

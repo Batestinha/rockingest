@@ -20,8 +20,12 @@ class CleanPhotoReuseTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls): DatabaseFixture.tearDownClass.__func__(cls)
 
-    def fixture(self, reserved_round=2, escalated=False):
+    def fixture(self, reserved_round=2, escalated=False, discovery_blockers=0):
         f = SourceFixture.fixture(self)
+        if discovery_blockers:
+            with connect() as db:
+                for _ in range(discovery_blockers):
+                    add_unit(db, f['version'], 'climb_topo_verify', uid(), {'assetId': 'unrelated-photo'})
         images = []
         for colour in ('gray', 'silver'):
             output = io.BytesIO(); Image.new('RGB', (200, 200), colour).save(output, 'PNG')
@@ -218,6 +222,17 @@ class CleanPhotoReuseTests(unittest.TestCase):
                     self.assertEqual(after['input'], original)
                     self.assertFalse(after['receipt']['acceptedCoverage'])
                     self.assertEqual(blobs.read(raw), b'Synthetic retained paid reply; not an accepted result')
+
+    def test_sweep_advances_past_a_full_bounded_page_of_unrelated_photo_jobs(self):
+        f = self.fixture(discovery_blockers=64)
+        with only_source(f['source']), patch.object(reuse, '_swept', [float('-inf')]), patch.object(reuse, '_after_ordinal', [0]):
+            with connect() as db:
+                self.assertEqual(reuse.sweep(db, clock=lambda: 1000), 0)
+                self.assertGreater(reuse._after_ordinal[0], 0)
+                self.assertIsNone(self.recovered(db, f))
+            with connect() as db:
+                self.assertEqual(reuse.sweep(db, clock=lambda: 1061), 1)
+                self.assertIsNotNone(self.recovered(db, f))
 
     def test_bound_registration_cannot_be_shadowed_by_an_inherited_reuse_directive(self):
         from rockingest_engine import topo_line_registration as registration
