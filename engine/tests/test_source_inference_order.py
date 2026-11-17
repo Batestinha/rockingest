@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from rockingest_engine import inference_admission, inference_lanes, knowledge, workflows
+from rockingest_engine import inference_admission, inference_lanes, knowledge, workflows, place_positions
 from rockingest_engine.source_inference_order import blocked
 from rockingest_engine.db import connect, uid, add_unit
 from test_engine import PersistenceTests as DatabaseFixture
@@ -70,6 +70,78 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),1)
                 self.queue(db,self.unit(db,version,'climb_access_verify'))
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),0)
+            db.rollback()
+
+    def test_ready_maps_wait_outside_inference_then_resume_with_original_attempt(self):
+        _,first,_,_=self.fixture();_,second,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(first,second));self.queue_ages(db,versions,(3,2))
+            db.execute('UPDATE settings SET interpretation_recipe=%s,paused=false WHERE id=1',(knowledge.RECIPE,))
+            maps=[self.unit(db,versions[1],'map_calibration') for _ in range(2)]
+            db.execute("UPDATE units SET attempt=7,error_code='inference_source_order' WHERE id=%s",(maps[0]['id'],))
+            before=db.execute('SELECT * FROM units WHERE id=%s',(maps[0]['id'],)).fetchone()
+            for _ in range(2):place_positions.dispatch_ready_calibrations(db,versions[1],False)
+            waiting=db.execute('SELECT * FROM units WHERE id=%s',(maps[0]['id'],)).fetchone()
+            self.assertIsNone(waiting['workflow_id'],'Waiting maps must not occupy native admission slots')
+            for field in ('input','attempt','receipt','retry_at','error_code'):
+                self.assertEqual(waiting[field],before[field])
+            with patch.object(inference_lanes,'parser_due',return_value=False):
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),2)
+            db.execute("UPDATE units SET receipt='{}' WHERE id=%s",(first,))
+            place_positions.dispatch_ready_calibrations(db,versions[1],False)
+            resumed=db.execute('SELECT * FROM units WHERE id=%s',(maps[0]['id'],)).fetchone()
+            self.assertEqual(resumed['workflow_id'],f"map-calibration:{maps[0]['id']}:7")
+            self.assertEqual(resumed['input'],before['input'])
+            self.assertIsNone(resumed['receipt'])
+            db.rollback()
+
+    def test_new_map_inventory_uses_source_order_before_queueing(self):
+        _,first,_,_=self.fixture();_,second,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(first,second));self.queue_ages(db,versions,(3,2))
+            db.execute('UPDATE settings SET interpretation_recipe=%s,paused=false WHERE id=1',(knowledge.RECIPE,))
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(versions[1],)).fetchone()
+            wanted={'key':uid(),'input':{'stage':'source_map_inventory','testEvidence':'synthetic'}}
+            with patch('rockingest_engine.source_map_figures.due',return_value=[wanted]):
+                place_positions._schedule_map_inventory(db,version,False)
+            unit=db.execute('SELECT * FROM units WHERE version_id=%s AND input_key=%s',(versions[1],wanted['key'])).fetchone()
+            self.assertIsNotNone(unit)
+            self.assertEqual(unit['input'],wanted['input'])
+            self.assertIsNone(unit['workflow_id'])
+            self.assertEqual(unit['attempt'],0)
+            db.execute("UPDATE units SET receipt='{}' WHERE id=%s",(first,))
+            place_positions.dispatch_ready_calibrations(db,versions[1],False)
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(unit['id'],)).fetchone()['workflow_id'])
+            db.rollback()
+
+    def test_map_dispatch_preserves_retained_paid_results(self):
+        _,first,_,_=self.fixture();_,second,_,_=self.fixture()
+        with connect() as db:
+            versions=self.isolated_roots(db,(first,second));self.queue_ages(db,versions,(3,2))
+            db.execute('UPDATE settings SET interpretation_recipe=%s,paused=false WHERE id=1',(knowledge.RECIPE,))
+            unit=self.unit(db,versions[1],'map_calibration')
+            attempt=uid()
+            db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state,output_blob)
+                VALUES(%s,%s,0,'map_calibration',%s,'fixture','fixture',1,'{}','fixture','succeeded','retained-fixture')''',
+                (attempt,unit['id'],uid()))
+            place_positions.dispatch_ready_calibrations(db,versions[1],False)
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(unit['id'],)).fetchone()['workflow_id'])
+            self.assertEqual(db.execute('SELECT output_blob FROM agent_attempts WHERE id=%s',(attempt,)).fetchone()['output_blob'],'retained-fixture')
+            db.rollback()
+
+    def test_map_dispatch_excludes_paused_and_obsolete_sources(self):
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=self.isolated_roots(db,(work,))[0]
+            unit=self.unit(db,version,'map_calibration')
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            place_positions.dispatch_ready_calibrations(db,version,False)
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(unit['id'],)).fetchone()['workflow_id'])
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE versions SET current=false WHERE id=%s',(version,))
+            place_positions.dispatch_ready_calibrations(db,version,False)
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(unit['id'],)).fetchone()['workflow_id'])
             db.rollback()
 
     def test_running_calls_and_retained_paid_results_finish_without_reordering(self):

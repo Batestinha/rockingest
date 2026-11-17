@@ -1306,14 +1306,35 @@ def _human_digest(db, version_id):
     return digest
 
 
+def dispatch_calibration(db, unit_id):
+    """Apply source order before map work occupies the inference queue.
+
+    Otherwise later maps occupy the inference queue only to defer at the paid
+    call fence, repeatedly hiding free slots from the older source's scheduler.
+    A deferred unit remains ready with its original input and attempt.
+    """
+    from .source_inference_order import blocked
+    if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
+        return False
+    unit = db.execute('''SELECT u.id,u.version_id,u.kind,u.attempt FROM units u
+        JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
+        WHERE u.id=%s AND u.kind='map_calibration' AND v.current AND s.retired_at IS NULL
+        AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.retry_at IS NULL
+        FOR UPDATE OF u SKIP LOCKED''', (unit_id,)).fetchone()
+    if not unit or blocked(db, unit):
+        return False
+    workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
+    db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
+    enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
+    return True
+
+
 def dispatch_ready_calibrations(db, version_id, paused):
     """A failed attempt returns here after its delay: the source scheduler has no turn for this work.
     Checked on every pass, also for a source whose positions are otherwise at rest."""
-    for unit in [] if paused else db.execute('''SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
-        AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''', (version_id,)).fetchall():
-        workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
-        enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
+    for unit in [] if paused else db.execute('''SELECT id FROM units WHERE version_id=%s AND kind='map_calibration'
+        AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL ORDER BY ordinal''', (version_id,)).fetchall():
+        dispatch_calibration(db, unit['id'])
 
 
 # One catalogue pass asks for the same sources' tokens more than once (positions, then
@@ -1424,9 +1445,7 @@ def _schedule_settled_version(db, version, paused):
     wanted = None if paused else linked_maps.due(db, version['id'])
     if wanted:
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     dispatch_ready_calibrations(db, version['id'], paused)
     # Include any calibration just scheduled by this pass before selecting facts.
     eligible = settled_subjects(db, version['id'])
@@ -1458,26 +1477,20 @@ def _schedule_map_inventory(db,version,paused):
     from . import source_map_figures
     for wanted in [] if paused else source_map_figures.due(db,version):
         unit=add_unit(db,version['id'],'map_calibration',wanted['key'],wanted['input'])
-        workflow=f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(workflow,unit))
-        enqueue(db,'unit',workflow,[str(unit),0],queue='inference')
+        dispatch_calibration(db, unit)
 
 
 def _schedule_version(db, version, paused):
     pages = calibration_pages(db, version['id'])
     for page in [] if paused else pages:
         unit = add_unit(db, version['id'], 'map_calibration', CALIBRATION_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id'])})
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings, reanchor_due
     # A guide whose sketches hang on a town (too wide for whereabouts) is looked up by its own area name once.
     wanted = None if paused else reanchor_due(db, version)
     if wanted:
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     extra = [] if paused else sketch_pages(db, version['id'])
     if not paused and not extra:
         single = locality_page(db, version)
@@ -1485,26 +1498,18 @@ def _schedule_version(db, version, paused):
     for page in extra:
         unit = add_unit(db, version['id'], 'map_calibration', UNIT_VERSION + ':' + str(page['page_id']),
                         {'pageId': str(page['page_id']), 'stage': STAGE})
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     for page in [] if paused else lost_sketch_pages(db, version['id']):
         unit = add_unit(db, version['id'], 'map_calibration', RESTORE_VERSION + ':' + str(page['page_id']),
                         {'pageId': str(page['page_id']), 'stage': STAGE})
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     from . import label_nature
     for due in [] if paused else label_nature.pages_due(db, version['id']):
         unit = add_unit(db, version['id'], 'map_calibration', due['key'], due['input'])
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     for page in [] if paused else reread_pages(db, version['id']):
         unit = add_unit(db, version['id'], 'map_calibration', REREAD_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id']), 'stage': REREAD_STAGE})
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     refit_from_siblings(db, version)
     dispatch_ready_calibrations(db, version['id'], paused)
     from . import linked_maps, source_integrity
@@ -1512,9 +1517,7 @@ def _schedule_version(db, version, paused):
     wanted = None if paused else linked_maps.due(db, version['id'])
     if wanted:
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     # Bare decimal pairs the source's own paired forms let us read, before access is read from the parking points.
     from . import coordinate_axes
     coordinate_axes.apply(db, version)
@@ -1522,17 +1525,13 @@ def _schedule_version(db, version, paused):
     wanted = None if paused else access_reading.due(db, version)
     if wanted:
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     access_reading.apply(db, version)
     # A problem filed under a sector or area is read again from its page, one question: which boulder is it on?
     from . import problem_homes
     for wanted in [] if paused else problem_homes.due(db, version['id']):
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
     problem_homes.apply(db, version)
     _schedule_map_inventory(db,version,paused)
     linked = linked_maps.apply(db, version)

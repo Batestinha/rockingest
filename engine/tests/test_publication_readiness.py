@@ -123,11 +123,11 @@ class SettledMapEvidence(unittest.TestCase):
              patch.object(linked_maps,'due',return_value=None), \
              patch.object(place_positions,'dispatch_ready_calibrations'), \
              patch.object(place_positions,'add_unit',return_value='map-work') as add, \
-             patch.object(place_positions,'enqueue') as enqueue, \
+             patch.object(place_positions,'dispatch_calibration') as dispatch, \
              patch.object(place_positions,'derive') as derive:
             place_positions._schedule_settled_version(db,version,False)
         add.assert_called_once_with(db,'v','map_calibration',wanted['key'],wanted['input'])
-        enqueue.assert_called_once_with(db,'unit','map-calibration:map-work:0',['map-work',0],queue='inference')
+        dispatch.assert_called_once_with(db,'map-work')
         derive.assert_not_called()
 
     def test_paused_source_does_not_admit_original_map_work(self):

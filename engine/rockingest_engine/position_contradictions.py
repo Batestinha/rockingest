@@ -16,7 +16,7 @@ import math
 from psycopg.types.json import Jsonb
 
 from . import fact_revisions
-from .db import add_unit, audit, digest, enqueue
+from .db import add_unit, audit, digest
 
 CONTRADICTION_METRES = 50.0
 ROUGH_POSITION_METRES = 100.0
@@ -293,11 +293,10 @@ def due(db, version):
 
 
 def schedule(db, version, paused):
+    from .place_positions import dispatch_calibration
     for wanted in [] if paused else due(db, version):
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        workflow = f'map-calibration:{unit}:0'
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit))
-        enqueue(db, 'unit', workflow, [str(unit), 0], queue='inference')
+        dispatch_calibration(db, unit)
 
 
 def perform(unit, settings):
