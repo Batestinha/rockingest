@@ -172,6 +172,74 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
             db.rollback()
 
+    def test_fresh_accepted_media_wakes_retained_ticket_without_claiming_acceptance(self):
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import enqueue
+        from test_engine import save_settings
+        save_settings(self,{'configuration':{},'revision':1})
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(6)]]
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid();asset=uid();other_asset=uid();proof=uid();sha='b'*64
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            tickets=[]
+            for index,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1";tickets.append(key)
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                db.execute("UPDATE climb_work SET queued_generation=1,assembly_id=%s,state='blocked',blocker='[\"unfinished_media\"]',last_progress_at=now()+%s*interval '1 second' WHERE id=%s",
+                           (assembly if index<6 else None,index,job['id']))
+                db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-3600000+%s WHERE workflow_uuid=%s",(index,key))
+            target=jobs[fixtures[5]['subject']]
+            requirement=requirements.require(db,f['version'],'photo:'+asset,'photo-preparation',{'assetId':asset})
+            requirements.attach(db,target['id'],1,[requirement])
+            anchor=requirements.require(db,f['version'],'source:anchor','source-evidence',{})
+            requirements.attach(db,target['id'],1,[anchor])
+            for identifier in (asset,other_asset):
+                db.execute("INSERT INTO climb_media_assets(asset_id,version_id,sha256,mime_type,width,height,image_blob) VALUES(%s,%s,%s,'image/jpeg',10,10,%s)",
+                           (identifier,f['version'],sha if identifier==asset else 'c'*64,'immutable-original'))
+            receipt={'outcome':'CLEANED','preparation':{'outcome':'CLEANED','originalSha256':sha}}
+            db.execute("INSERT INTO units(id,version_id,kind,ordinal,input,receipt,completed_at) VALUES(%s,%s,'climb_topo_verify',1,%s,%s,now())",
+                       (proof,f['version'],Jsonb({'assetId':asset}),Jsonb(receipt)))
+            def chosen():
+                db.execute("UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=ANY(%s)",(tickets,))
+                work.prioritize_pending(db)
+                return {r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
+            ordinary={tickets[i] for i in (0,1,2,6)}
+            for case in ('unresolved','preserved','missing_preparation','wrong_hash','foreign_version','other_asset','old_verdict','optional','satisfied','obsolete_edge'):
+                with self.subTest(case=case):
+                    db.execute('SAVEPOINT rejected_hint')
+                    changed={**receipt,'preparation':dict(receipt['preparation'])}
+                    if case=='unresolved':changed['outcome']='UNRESOLVED'
+                    if case=='preserved':changed['outcome']=changed['preparation']['outcome']='ORIGINAL_PRESERVED'
+                    if case=='missing_preparation':changed.pop('preparation')
+                    if case=='wrong_hash':changed['preparation']['originalSha256']='d'*64
+                    db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(changed),proof))
+                    if case=='foreign_version':db.execute('UPDATE units SET version_id=%s WHERE id=%s',(uid(),proof))
+                    if case=='other_asset':db.execute('UPDATE units SET input=%s WHERE id=%s',(Jsonb({'assetId':other_asset}),proof))
+                    if case=='old_verdict':db.execute("UPDATE units SET completed_at=now()-interval '2 hours' WHERE id=%s",(proof,))
+                    if case=='optional':db.execute('UPDATE climb_dependencies SET blocking=false WHERE requirement_id=%s',(requirement['id'],))
+                    if case=='satisfied':db.execute("UPDATE climb_requirements SET state='verified',receipt='{}' WHERE id=%s",(requirement['id'],))
+                    if case=='obsolete_edge':db.execute('UPDATE climb_dependencies SET generation=0 WHERE requirement_id=%s',(requirement['id'],))
+                    self.assertEqual(chosen(),ordinary,'Only new native proof for current pending photo work may boost a ticket')
+                    db.execute('ROLLBACK TO SAVEPOINT rejected_hint')
+                    db.execute('RELEASE SAVEPOINT rejected_hint')
+            before=db.execute('SELECT input,receipt FROM units WHERE id=%s',(proof,)).fetchone()
+            self.assertEqual(chosen(),{tickets[i] for i in (0,1,5,6)},
+                             'Fresh accepted media competes ahead of stale blockers while discovery retains a slot')
+            self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s',(proof,)).fetchone(),before)
+            retained=db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s',(requirement['id'],)).fetchone()
+            self.assertEqual(retained,{'state':'pending','receipt':None},'Priority cannot approve the photo requirement')
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
+            # An invocation queued after that proof has no stale-ticket excuse
+            # to claim this priority again; normal assembly owns its next step.
+            db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint+60000 WHERE workflow_uuid=%s",(tickets[5],))
+            self.assertEqual(chosen(),ordinary)
+            db.rollback()
+
     def test_pending_manifest_commits_planned_requirements_without_queuing_a_delivery(self):
         from rockingest_engine import climb_work as work,climb_assembly as assembly,climb_requirements as requirements
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
