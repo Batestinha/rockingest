@@ -3,18 +3,48 @@ import unittest
 
 from rockingest_engine import climb_assembly as assembly
 from rockingest_engine.db import connect
-from test_climb_delivery import ClimbDeliveryTests
+import test_climb_delivery as delivery_tests
 
 
 class AssemblyHistoryTests(unittest.TestCase):
-    fixture = ClimbDeliveryTests.fixture
-    add_fact = ClimbDeliveryTests.add_fact
+    fixture = delivery_tests.ClimbDeliveryTests.fixture
+    add_fact = delivery_tests.ClimbDeliveryTests.add_fact
 
     @classmethod
-    def setUpClass(cls): ClimbDeliveryTests.setUpClass.__func__(cls)
+    def setUpClass(cls): delivery_tests.ClimbDeliveryTests.setUpClass.__func__(cls)
 
     @classmethod
-    def tearDownClass(cls): ClimbDeliveryTests.tearDownClass.__func__(cls)
+    def tearDownClass(cls): delivery_tests.ClimbDeliveryTests.tearDownClass.__func__(cls)
+
+    def test_subject_scope_does_not_decode_unrelated_source_history(self):
+        f = self.fixture(); other = self.fixture()
+        with connect() as db:
+            before = assembly.approved_rows(db, f['version'], [f['subject']])
+            # A retained document has large quoted evidence. The output strips
+            # quotations, but an unscoped JSON predicate still detoasts them.
+            # The counter below detects unrelated reads without depending on
+            # a slow host or writing large evidence into the test database.
+            db.execute('''INSERT INTO source_fact_revisions
+                (id,fact_id,observation_id,revision,previous_revision_id,payload,sha256)
+                SELECT md5('unrelated'||r.id::text||n)::uuid,r.fact_id,r.observation_id,n+1,r.id,
+                  jsonb_set(r.payload,'{citation,sourceText}',to_jsonb(repeat('synthetic evidence ',4000))),
+                  repeat(md5('unrelated'||r.id::text||n),2)
+                FROM source_fact_revisions r CROSS JOIN generate_series(1,1000) n WHERE r.id=%s''',
+                (other['fact']['delivery_revision_id'],))
+            db.execute('ANALYZE source_fact_revisions')
+            db.execute('ANALYZE facts')
+            # Prefer the hash plan that production chose, without needing its
+            # entire database. Scope must still bound physical revision reads.
+            db.execute('SET LOCAL enable_nestloop=off')
+            db.execute('SET LOCAL jit=off')
+            reads = lambda: db.execute("""SELECT seq_tup_read+idx_tup_fetch n
+                FROM pg_stat_xact_user_tables WHERE relname='source_fact_revisions'""").fetchone()['n']
+            start = reads()
+            db.execute("SET LOCAL statement_timeout='2s'")
+            self.assertEqual(assembly.approved_rows(db, f['version'], [f['subject']]), before)
+            self.assertLessEqual(reads()-start, len(before)*4,
+                                 'A scoped climb must not scan unrelated revision history')
+            db.rollback()
 
     def test_long_history_still_selects_current_approval_within_the_query_budget(self):
         f = self.fixture()
