@@ -9,6 +9,47 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_satisfied_photo_requirements_stop_old_reviews_without_hiding_unfinished_work(self):
+        from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_work_order as ordering
+        from rockingest_engine.db import add_unit
+        f=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            photo=requirements.require(db,f['version'],'photo:shared','photo-preparation',{'assetId':'shared-photo'})
+            staged=requirements.require(db,f['version'],'asset:shared','media-staging',{'assetId':'shared-photo'})
+            needed=requirements.require(db,f['version'],'photo:unfinished','photo-preparation',{'assetId':'unfinished-photo'})
+            requirements.attach(db,job['id'],job['generation'],[photo,staged,needed])
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+            # More obsolete subset reviews than the scheduler window must not
+            # hide the next genuinely unfinished photograph.
+            old=[add_unit(db,f['version'],'climb_topo_verify','old-photo:'+str(n),
+                {'assetId':'shared-photo'}) for n in range(260)]
+            fresh=add_unit(db,f['version'],'climb_topo_verify','unfinished-photo',{'assetId':'unfinished-photo'})
+            original=db.execute('SELECT * FROM units WHERE id=%s',(old[0],)).fetchone()
+            def admitted():
+                sql=db.execute(f'SELECT {work.preparation_sql()} ok FROM units u WHERE u.id=%s',(old[0],)).fetchone()['ok']
+                return sql,bool(work.eligible_units(db,[original]))
+            self.assertEqual(admitted(),(True,True))
+            proof={'independentVerificationId':uid()}
+            requirements.finish(db,photo['id'],'verified',receipt=proof)
+            self.assertEqual(admitted(),(True,True),'A current unstaged consumer still needs asset work')
+            requirements.finish(db,staged['id'],'verified',receipt={'assetReceiptId':uid()})
+            self.assertEqual(admitted(),(False,False),'A retained satisfied asset must not keep obsolete reviews runnable')
+            selected=ordering.preparation(db,original,['climb_topo_verify'])
+            self.assertEqual(str(selected['id']),fresh,'Apply readiness before the bounded scheduler window')
+            self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(old[0],)).fetchone(),original,
+                             'No input, receipt, attempt or retry is rewritten')
+            current=db.execute('SELECT * FROM climb_requirements WHERE id=%s',(photo['id'],)).fetchone()
+            requirements.native_status(db,current,False,None)
+            self.assertEqual(admitted(),(True,True),'Revoked native proof must reopen the ordinary work')
+            requirements.native_status(db,current,True,proof)
+            self.assertEqual(admitted(),(False,False))
+            explicit=requirements.require(db,f['version'],'explicit:recheck','source-evidence',{},work_ids=[old[0]])
+            requirements.attach(db,job['id'],job['generation'],[explicit])
+            self.assertEqual(admitted(),(True,True),'A current explicit work binding keeps its authority')
+
     def test_queued_generation_keeps_requirements_actionable_until_their_replacement(self):
         from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_reporting
         from rockingest_engine.db import add_unit

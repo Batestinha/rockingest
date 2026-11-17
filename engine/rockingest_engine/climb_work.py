@@ -30,7 +30,8 @@ def preparation_sql(alias='u'):
         WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1')
         OR coalesce(({alias}.version_id,{alias}.id) IN (SELECT cw.version_id,unnest(cr.work_ids) {current}),false)
         OR coalesce(({alias}.version_id,{alias}.input->>'assetId') IN (
-            SELECT cw.version_id,cr.input->>'assetId' {current} AND cr.input ? 'assetId'),false))'''
+            SELECT cw.version_id,cr.input->>'assetId' {current} AND cr.input ? 'assetId'
+            AND (cr.state NOT IN ('verified','absent') OR cr.receipt IS NULL)),false))'''
 
 
 def scheduling_rows(db, versions):
@@ -121,7 +122,8 @@ def eligible_units(db, units):
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[]) AND s.climb_workflow=%s''',
         (versions,POLICY))}
     if not modes:return units
-    rows=db.execute(f'''SELECT w.version_id,r.input,r.work_ids FROM climb_work w JOIN sources s ON s.id=w.source_id
+    rows=db.execute(f'''SELECT w.version_id,r.input,r.work_ids,r.state,r.receipt IS NOT NULL proven
+        FROM climb_work w JOIN sources s ON s.id=w.source_id
         JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
         JOIN climb_requirements r ON r.id=d.requirement_id WHERE w.version_id=ANY(%s::uuid[])
         AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects)) LIMIT 100001''',(list(modes),)).fetchall()
@@ -134,7 +136,12 @@ def eligible_units(db, units):
     for row in rows:
         version=str(row['version_id']); data=row['input']
         if data.get('rootId'):roots.add((version,data['rootId']))
-        if data.get('assetId'):assets.add((version,data['assetId']))
+        # A retained asset reference is not unfinished image work. Otherwise
+        # a verified shared photo keeps every old subset review runnable, even
+        # after all its current consumers already hold the native clean proof.
+        # Explicit unit bindings and any unresolved consumer still admit work.
+        if data.get('assetId') and (row['state'] not in requirements.SATISFIED or not row['proven']):
+            assets.add((version,data['assetId']))
         work.update(str(i) for i in row['work_ids'])
     recovery=recovery_context_units(db,[u for u in units if str(u['version_id']) in modes])
     result=[]

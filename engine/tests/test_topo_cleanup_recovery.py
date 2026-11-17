@@ -40,6 +40,26 @@ class CleanupRecoveryTests(unittest.TestCase):
                         [region(x=x, y=y, w=.1, h=.1) for x in (.1, .3, .5, .7) for y in (.1, .3, .5, .7)]):
             with self.assertRaises(ValueError): recovery.mask((400, 600), regions)
 
+    def test_optional_fringe_fits_the_same_bound_without_losing_native_ink(self):
+        import cv2
+        import numpy as np
+        regions = [region(x=x, y=y, w=.075, h=.09)
+                   for x in (.1, .3, .5, .7, .9) for y in (.1, .4, .7)]
+        raw = np.zeros((2000, 2000), 'uint8')
+        for entry in regions:
+            points = np.array([[round(p['x']*1999), round(p['y']*1999)] for p in entry['points']], 'int32')
+            cv2.fillPoly(raw, [points], 1)
+        wide = cv2.dilate(raw, np.ones((17, 17), 'uint8'))
+        minimum = cv2.dilate(raw, np.ones((9, 9), 'uint8'))
+        self.assertGreater(wide.mean(), recovery.MAX_MASK_SHARE)
+        self.assertLessEqual(minimum.mean(), recovery.MAX_MASK_SHARE)
+        actual = recovery.mask(raw.shape, regions)
+        self.assertTrue(np.all(actual >= minimum), 'Keep all proposed ink and the four-pixel fringe')
+        self.assertLessEqual(actual.mean(), recovery.MAX_MASK_SHARE, 'The removal bound is unchanged')
+        self.assertTrue(np.any(actual > minimum), 'Use the widest allowed fringe that fits')
+        self.assertIn(recovery.mask_key('root', 1, 'topo-native-ink-margin-v1'), recovery.verification_keys('root'),
+                      'Retained native mask work stays addressable after the recipe changes')
+
     def test_retry_reuses_original_and_keeps_all_prior_masks_and_evidence(self):
         data = {'imageBlob': 'immutable-original', 'assetId': 'asset', 'lines': [],
                 'result': {'height': 400, 'width': 600, 'imageBlob': 'failed-cleanup'},

@@ -16,7 +16,8 @@ from .db import add_unit, audit
 from .fact_revisions import wire_digest
 
 RECIPE = 'topo-cleanup-recovery-v1'
-MASK_RECIPE = 'topo-native-ink-margin-v1'
+MASK_RECIPE = 'topo-native-ink-margin-v2'
+MASK_RECIPES = ('topo-native-ink-margin-v1', MASK_RECIPE)
 CANVAS_RECIPE = 'topo-native-ink-display-canvas-v1'
 MAX_ROUNDS = 2
 ESCALATION_POLICY = 'topo-escalation-v1'
@@ -76,12 +77,12 @@ def verification_keys(root):
     return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + ESCALATION_ROUNDS + 1)],
             *[wire_digest([root, RECIPE, n]) for n in ('review', *range(1, MAX_ROUNDS + ESCALATION_ROUNDS + 1))],
             *[repaint_key(root, n) for n in range(MAX_ROUNDS + ESCALATION_ROUNDS + 1)],
-            *[mask_key(root, n) for n in range(1, MAX_ROUNDS + 1)], registration_key(root),
+            *[mask_key(root, n, recipe) for recipe in MASK_RECIPES for n in range(1, MAX_ROUNDS + 1)], registration_key(root),
             *[escalation_key(root, n) for n in range(MAX_ROUNDS + 1)]]
 
 
-def mask_key(root, number):
-    return wire_digest([root, MASK_RECIPE, number])
+def mask_key(root, number, recipe=MASK_RECIPE):
+    return wire_digest([root, recipe, number])
 
 
 def localization_limit(result):
@@ -119,10 +120,14 @@ def mask(shape, regions, *, max_regions=REGIONS_SCHEMA['maxItems']):
     # visible makes inpainting reconstruct the label inside its native mask.
     # Cover four to eight canvas pixels on each side, never a whole corridor.
     edge = max(9, min(17, round(max(h, w) * .008) | 1))
-    output = cv2.dilate(output, np.ones((edge, edge), 'uint8'))
-    if output.mean() > MAX_MASK_SHARE:
-        raise ValueError('topo_repair_mask_bound')
-    return output
+    # Keep every native polygon and at least the four-pixel fringe. A wider
+    # optional fringe must not reject otherwise bounded ink: choose the widest
+    # permitted margin that still fits the same total removal limit.
+    for size in range(edge, 8, -2):
+        padded = cv2.dilate(output, np.ones((size, size), 'uint8'))
+        if padded.mean() <= MAX_MASK_SHARE:
+            return padded
+    raise ValueError('topo_repair_mask_bound')
 
 
 def paint_size(width, height):
@@ -166,8 +171,8 @@ def recover_mask(db, version_id, root):
     if (verdict.get('outcome') != 'UNRESOLVED' or not verdict.get('linesRegistered')
             or not verdict.get('rockPhotograph') or not data.get('repairRegions')
             or not 1 <= number <= MAX_ROUNDS
-            or data['result'].get('repairMaskRecipe') == MASK_RECIPE
-            or data.get('repairMaskRecipe') == MASK_RECIPE):
+            or data['result'].get('repairMaskRecipe') in MASK_RECIPES
+            or data.get('repairMaskRecipe') in MASK_RECIPES):
         return
     key = mask_key(root, number)
     if db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_topo_cleanup' AND input_key=%s",

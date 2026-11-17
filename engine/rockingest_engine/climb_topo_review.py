@@ -93,6 +93,11 @@ def perform(unit, settings):
 Image 1 is the immutable source crop; image 2 is its cleanup result. Check that
 it is a rock photograph, every supplied line follows the original printed line,
 and cleanup removed route ink and labels while retaining the rock detail.
+The display photo must remove ALL printed route ink and labels across the whole
+photograph, including routes absent from the supplied line subset. Removing
+another route's printed ink is required cleanup, not damage. Damage means lost
+or altered natural rock detail. Check supplied lines separately against their
+original printed routes; the line subset does not limit the ink to remove.
 CLEANED requires all three. ALREADY_CLEAN requires the original to contain no
 route ink or labels. Source originals always remain immutable evidence, but
 ORIGINAL_PRESERVED is not a cleaned display image and must not be accepted.
