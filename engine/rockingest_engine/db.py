@@ -267,14 +267,20 @@ def dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
 
 
 def schedule_next(db, version_id):
+    from .preparation_timings import observe
+    with observe(version_id) as call:
+        return _schedule_next(db,version_id,call)
+
+
+def _schedule_next(db, version_id, call):
     # A source contributes at most one eligible unit to each resource queue.
     # The next unit joins its tail after the previous receipt has committed.
     # Child inserts already hold FK key-share locks. NO KEY UPDATE still
     # serializes source arbitration, without making concurrent insertions
     # deadlock while both try to upgrade those locks to FOR UPDATE.
-    db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
+    call(db.execute,'SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
     from .source_categorization import prepare as prepare_categories
-    prepare_categories(db, version_id)
+    call(prepare_categories,db, version_id)
     capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
     # Packaging a large website is filesystem work, not a database commit.
     # Persist the final capture before scheduling a separately recoverable seal.
@@ -284,14 +290,14 @@ def schedule_next(db, version_id):
             AND u.kind=ANY(%s) AND u.receipt IS NULL)''', (version_id, capture_kinds)).fetchone():
         add_unit(db, version_id, 'seal_source', 'original-v1', {})
     from .web_documents import prepare
-    document_complete=prepare(db,version_id)
+    document_complete=call(prepare,db,version_id)
     if document_complete is False and not db.execute('SELECT current FROM versions WHERE id=%s',(version_id,)).fetchone()['current']:
         return  # A forward reconstruction has already scheduled its successor.
     from .web_order import pending as order_pending
-    ordering=order_pending(db,version_id)
+    ordering=call(order_pending,db,version_id)
     from .interpretation import enabled as v2_enabled
     v2=v2_enabled(db)
-    dispatch_units(db,version_id,v2=v2,ordering=ordering)
+    call(dispatch_units,db,version_id,v2=v2,ordering=ordering)
     remaining = db.execute('SELECT count(*) AS n FROM units WHERE version_id=%s AND receipt IS NULL', (version_id,)).fetchone()['n']
     if v2:
         capture_remaining=db.execute('''SELECT count(*) n FROM units WHERE version_id=%s AND kind=ANY(%s)
@@ -309,22 +315,22 @@ def schedule_next(db, version_id):
         # maintenance pass used to repeat them with nothing changed: a database
         # core spent finding nothing (2026-11-08). Repeat them only when what
         # they read changed, or at the latest after PREPARE_RECHECK_SECONDS.
-        token=preparation_token(db,version_id)
+        token=call(preparation_token,db,version_id)
         checked=_prepared.get(str(version_id))
         if checked and checked[1]==token and time.monotonic()-checked[0]<PREPARE_RECHECK_SECONDS:
             from .interpretation_schedule import schedule
-            schedule(db)
+            call(schedule,db)
             return
         if not ordering and document_complete is not False:
-            prepare_interpretations(db,version)
+            call(prepare_interpretations,db,version)
         from .interpretation_schedule import schedule
-        schedule(db)
-        if completion(db,version_id):
+        call(schedule,db)
+        if call(completion,db,version_id):
             db.execute('UPDATE versions SET complete_at=coalesce(complete_at,now()) WHERE id=%s',(version_id,))
         else:
             db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
         # Taken after this preparation's own writes; concurrent changes alter it.
-        _prepared[str(version_id)]=(time.monotonic(),preparation_token(db,version_id))
+        _prepared[str(version_id)]=(time.monotonic(),call(preparation_token,db,version_id))
         return
     from .source_context import pending_refresh
     remaining += pending_refresh(db, version_id)

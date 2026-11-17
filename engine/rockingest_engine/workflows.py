@@ -961,19 +961,20 @@ def unit_workflow(unit_id: str, attempt: int):
 
 @DBOS.step(retries_allowed=True,interval_seconds=5,max_attempts=100000,backoff_rate=1)
 def advance_source_once(version_id,unit_id):
-    with connect() as db:
+    from .preparation_timings import observe
+    with connect() as db, observe(version_id) as call:
         # All progress reconciliation takes the source lock before page locks.
-        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
+        call(db.execute,'SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
         from .throughput import record_pages
         unit=db.execute('SELECT input FROM units WHERE id=%s',(unit_id,)).fetchone()
         interpretation_id=unit['input'].get('interpretationId') if unit else None
         row=db.execute('SELECT page_ids FROM interpretation_units WHERE id=%s',
                        (interpretation_id,)).fetchone() if interpretation_id else None
-        if row:record_pages(db,version_id,row['page_ids'])
+        if row:call(record_pages,db,version_id,row['page_ids'])
         if unit_id:
             from .climb_assembly import request
-            request(db,version_id,unit_id=unit_id)
-        schedule_next(db,version_id)
+            call(request,db,version_id,unit_id=unit_id)
+        call(schedule_next,db,version_id)
 
 
 @DBOS.workflow(name='advance_source',max_recovery_attempts=None)
