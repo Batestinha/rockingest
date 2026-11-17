@@ -9,7 +9,7 @@ from math import cos, radians
 from statistics import median
 
 POLICY = 'runnable-climb-dependencies-v1'
-RANKING = 'climb-completion-cost-v5'
+RANKING = 'climb-completion-cost-v6'
 # Unknown physical rock/whereabouts hide the work inventory. A known rock's
 # unresolved ancestry is explicit repair work and competes by completion cost;
 # it must not always lose to a much larger, enumerated source branch.
@@ -36,6 +36,8 @@ def preparation(db, first, kinds):
         jsonb_build_object('subjectIds',coalesce(u.input->'subjectIds','[]'::jsonb),
           'assetId',u.input->'assetId',
           'approachId',coalesce(u.input->'approachId',u.input#>'{approach,id}'),
+          'topoVerification',jsonb_build_object('stage',u.input#>'{topoVerification,stage}',
+            'planId',u.input#>'{topoVerification,planId}'),
           'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input
         FROM units u LEFT JOIN units photo_root ON u.kind IN ('climb_topo_cleanup','climb_topo_verify')
           AND photo_root.version_id=u.version_id AND photo_root.kind='climb_topo_cleanup'
@@ -48,6 +50,24 @@ def preparation(db, first, kinds):
     from .climb_work import eligible_units
     rows=eligible_units(db,rows)
     if not rows:return None
+    # One photo requirement can contain many already-enumerated native calls.
+    # Its regions cannot finish that photo independently. Count only unfinished
+    # siblings named by the exact retained plan, without reading masks/images.
+    plans={r['input']['topoVerification']['planId'] for r in rows
+           if r['input']['topoVerification']['stage']=='ink_region'
+           and r['input']['topoVerification']['planId']}
+    if plans:
+        pending={str(r['id']):r['pending'] for r in db.execute('''
+            SELECT plan.id,count(part.id) pending FROM units plan
+            JOIN LATERAL jsonb_array_elements_text(plan.receipt->'parts') member(id) ON true
+            JOIN units part ON part.id=member.id::uuid AND part.version_id=plan.version_id
+              AND part.kind='climb_topo_verify' AND part.receipt IS NULL
+              AND part.input#>>'{topoVerification,planId}'=plan.id::text
+            WHERE plan.id=ANY(%s::uuid[]) AND plan.version_id=%s AND plan.kind='climb_topo_verify'
+              AND plan.input#>>'{topoVerification,stage}'='ink_regions'
+            GROUP BY plan.id''',(sorted(plans),first['version_id'])).fetchall()}
+        for row in rows:
+            row['preparation_steps']=max(1,pending.get(row['input']['topoVerification']['planId'],1))
     # The verified guide outline is a prerequisite shared by every climb of its
     # source: its reading and independent check run before per-climb work.
     # A sector's verified climb inventory settles many climbs at once.
@@ -60,7 +80,7 @@ def preparation(db, first, kinds):
         selected = choose(rows) or rows[0]
     # Callers executing cleanup need the exact original input, not the hints.
     full = db.execute('SELECT * FROM units WHERE id=%s', (selected['id'],)).fetchone()
-    full.update({key: selected[key] for key in ('climb_work', 'climb_focus', 'climb_anchor') if key in selected})
+    full.update({key: selected[key] for key in ('climb_work', 'climb_focus', 'climb_anchor', 'preparation_steps') if key in selected})
     return full
 
 
@@ -194,6 +214,7 @@ def record_admission(db, unit):
     from .db import audit
     audit(db, None, ACTION, unit['version_id'], {
         'policy': POLICY, 'ranking': RANKING, 'workId': str(unit['id']), 'focus': unit['climb_focus'],
+        'preparationSteps': unit.get('preparation_steps', 1),
         'affectedClimbs': len(unit['climb_work']), 'acceptedCoverage': False})
 
 
@@ -292,11 +313,12 @@ def choose(candidates, history=None):
     def completion_cost(c):
         info = context(c)
         covered = fraction(c, info)
-        return seconds(c) * max(1, info['blockers']) / covered if covered else float('inf')
+        return seconds(c) * max(1, info['blockers'], c.get('preparation_steps', 1)) / covered if covered else float('inf')
     def benefit(c):
         # The admitted request now covers one climb context, not every target
         # anywhere on a shared page. Count only work that this scope can help.
-        return sum(fraction(c, info) / max(1, info['blockers']) for info in c['climb_work'].values()) / seconds(c)
+        return sum(fraction(c, info) / max(1, info['blockers'], c.get('preparation_steps', 1))
+                   for info in c['climb_work'].values()) / seconds(c)
     focus = min((context(c) for c in eligible),
                 key=lambda info: (proximity(info, anchor), info['blockers'], info['climbId']))['climbId']
     def order(c):

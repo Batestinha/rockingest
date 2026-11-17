@@ -174,6 +174,19 @@ class ClimbWorkOrderTests(unittest.TestCase):
         question['climb_work']['two'] = {'climbId': 'two', 'blockers': 1}
         self.assertIs(order.choose([work('single', 'neighbour'), question]), question)
 
+    def test_photo_localization_siblings_count_before_shared_completion_benefit(self):
+        review = work('review', 'ready', 1, 1000)
+        region = work('region', 'many', 1, 1)
+        region['climb_work'] = {str(n): {'climbId': str(n), 'blockers': 1} for n in range(15)}
+        region['preparation_steps'] = 7
+        self.assertIs(order.choose([region, review]), review,
+                      'Seven pending native calls are not one finishing photo review')
+        self.assertIs(order.choose([region]), region,
+                      'An unfinished localization plan remains runnable')
+        region['preparation_steps'] = 1
+        self.assertIs(order.choose([region, review]), region,
+                      'Shared completion benefit returns when its siblings have finished')
+
     def test_immutable_scope_cannot_claim_a_whole_shared_roots_completion_cost(self):
         close = work('close', 'neighbour', 1, 100)
         partial = work('partial', 'one', 1, 1)
@@ -410,6 +423,43 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
             self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (ids[1],))
             self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), ids[0])
         self.assertTrue(all(r['receipt'] is None for r in self.db.execute('SELECT receipt FROM units').fetchall()))
+
+    def test_media_cost_counts_only_unfinished_members_of_the_exact_native_plan(self):
+        broad, near = str(uuid4()), str(uuid4())
+        self.assembly('many', broad)
+        self.assembly('ready', near)
+        plan, review, orphan, foreign = [str(uuid4()) for _ in range(4)]
+        parts = [str(uuid4()) for _ in range(9)]
+        region = {'subjectIds': [broad], 'images': ['immutable-original'],
+                  'topoVerification': {'stage': 'ink_region', 'planId': plan}}
+        for n, identifier in enumerate([*parts, orphan, foreign]):
+            self.db.execute('''INSERT INTO units(id,version_id,kind,ordinal,input,receipt)
+                VALUES(%s,%s,'climb_topo_verify',%s,%s,%s)''',
+                (identifier, str(uuid4()) if identifier==foreign else self.version, n, Jsonb(region),
+                 Jsonb({'native': 'finished'}) if n in (7,8) else None))
+        self.db.execute('''INSERT INTO units(id,version_id,kind,ordinal,input,receipt)
+            VALUES(%s,%s,'climb_topo_verify',-1,%s,%s)''',
+            (plan,self.version,Jsonb({'topoVerification':{'stage':'ink_regions'}}),
+             Jsonb({'parts':[*parts,foreign]})))
+        self.db.execute('''INSERT INTO units(id,version_id,kind,ordinal,input)
+            VALUES(%s,%s,'climb_topo_verify',100,%s)''',
+            (review,self.version,Jsonb({'subjectIds':[near]})))
+        first=self.db.execute('SELECT * FROM units WHERE id=%s',(parts[0],)).fetchone()
+        self.assertEqual(str(order.preparation(self.db,first,['climb_topo_verify'])['id']),review)
+        self.db.execute("UPDATE units SET retry_at=now()+interval '1 hour' WHERE id=%s",(review,))
+        chosen=order.preparation(self.db,first,['climb_topo_verify'])
+        self.assertEqual(chosen['preparation_steps'],7,
+                         'Completed parts, other versions and unlisted jobs cannot inflate remaining work')
+        self.assertEqual(chosen['input'],region,'Scheduling does not change a native request')
+        order.record_admission(self.db,chosen)
+        audit=self.db.execute('SELECT details FROM audit ORDER BY id DESC LIMIT 1').fetchone()['details']
+        self.assertEqual(audit['preparationSteps'],7)
+        self.assertFalse(audit['acceptedCoverage'])
+        self.db.execute("UPDATE units SET receipt='{}' WHERE id=ANY(%s::uuid[])",(parts[1:7],))
+        self.db.execute('UPDATE units SET retry_at=NULL WHERE id=%s',(review,))
+        chosen=order.preparation(self.db,first,['climb_topo_verify'])
+        self.assertEqual(str(chosen['id']),parts[0])
+        self.assertEqual(chosen['preparation_steps'],1,'Each admission reads current native completions')
 
     def test_large_media_queue_still_prefers_finishing_a_climb(self):
         near, broad = str(uuid4()), str(uuid4())
