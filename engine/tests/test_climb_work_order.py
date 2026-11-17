@@ -373,6 +373,26 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
             self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), ids[0])
         self.assertTrue(all(r['receipt'] is None for r in self.db.execute('SELECT receipt FROM units').fetchall()))
 
+    def test_large_media_queue_still_prefers_finishing_a_climb(self):
+        near, broad = str(uuid4()), str(uuid4())
+        self.assembly('finishable', near, blockers=1)
+        self.assembly('unfinished', broad, blockers=5)
+        ids = [str(uuid4()) for _ in range(300)]
+        with self.db.cursor() as cursor:
+            cursor.executemany('''INSERT INTO units(id,version_id,kind,ordinal,input)
+                VALUES(%s,%s,'climb_topo_verify',%s,%s)''',
+                [(identifier, self.version, n, Jsonb({'subjectIds': [near if n == 200 else broad],
+                    'images': ['immutable-original']})) for n, identifier in enumerate(ids)])
+        first = self.db.execute('SELECT * FROM units WHERE id=%s', (ids[0],)).fetchone()
+        chosen = order.preparation(self.db, first, ['climb_topo_verify'])
+        self.assertEqual(str(chosen['id']), ids[200],
+                         'A large queue cannot turn off completion preference inside its bounded window')
+        self.assertEqual(chosen['input'], {'subjectIds': [near], 'images': ['immutable-original']})
+        for condition in ("retry_at=now()+interval '1 hour'", "workflow_id='running'"):
+            self.db.execute('UPDATE units SET retry_at=NULL,workflow_id=NULL WHERE id=%s', (ids[200],))
+            self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (ids[200],))
+            self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), ids[0])
+
     def test_topo_followups_keep_the_photo_position_in_a_large_queue(self):
         root, followup, asset = [str(uuid4()) for _ in range(3)]
         original = {'assetId': asset, 'images': ['immutable-original']}

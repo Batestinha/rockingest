@@ -116,6 +116,62 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             work.complete(str(job['id']),2)
             work.complete(str(job['id']),6)
 
+    def test_completion_batch_finishes_known_work_without_starving_discovery(self):
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.db import enqueue
+        from test_engine import save_settings
+        save_settings(self,{'configuration':{},'revision':1})
+        f=self.fixture(); fixtures=[f,*[self.fixture(f) for _ in range(9)]]
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            tickets=[]
+            for index,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']]; key=f"complete-climb:{job['id']}:1"; tickets.append(key)
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                blockers=['waiting'] * (0 if index==7 else index+1)
+                db.execute("UPDATE climb_work SET queued_generation=1,assembly_id=%s,state=%s,blocker=%s WHERE id=%s",
+                    (assembly if index>=2 else None,'ready' if index==7 else 'blocked',Jsonb(blockers),job['id']))
+                db.execute('UPDATE dbos.workflow_status SET created_at=created_at+%s WHERE workflow_uuid=%s',(index,key))
+            # A running invocation and a delayed retry keep their exact metadata.
+            db.execute("UPDATE dbos.workflow_status SET status='PENDING',priority=7 WHERE workflow_uuid=%s",(tickets[8],))
+            db.execute("UPDATE dbos.workflow_status SET status='DELAYED',priority=8,delay_until_epoch_ms=9999999999999 WHERE workflow_uuid=%s",(tickets[9],))
+            def saved():
+                return {r['workflow_uuid']:dict(r) for r in db.execute('SELECT * FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s)',(tickets,))}
+            def prioritize():
+                with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                    work.maintain(db)
+            before=saved()
+            prioritize()
+            after=saved()
+            chosen={key for key,row in after.items() if row['priority']==1}
+            self.assertEqual(chosen,{tickets[0],tickets[2],tickets[3],tickets[7]},
+                'A new ready climb and two cheap known climbs share the batch with one undiscovered climb')
+            for key,row in after.items():
+                self.assertEqual({k:v for k,v in row.items() if k!='priority'},
+                                 {k:v for k,v in before[key].items() if k!='priority'})
+            self.assertEqual(after[tickets[8]],before[tickets[8]])
+            self.assertEqual(after[tickets[9]],before[tickets[9]])
+            prioritize()
+            self.assertEqual(saved(),after,'An unconsumed batch is not refilled or rewritten')
+            # Even after its known jobs finish, the reserved discovery ticket
+            # must start before another batch can jump ahead of it.
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=ANY(%s)",
+                       (list(chosen-{tickets[0]}),))
+            prioritize()
+            self.assertEqual({key for key,row in saved().items() if row['priority']==1 and row['status']=='ENQUEUED'}, {tickets[0]})
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s",(tickets[0],))
+            prioritize()
+            next_batch={key for key,row in saved().items() if row['priority']==1 and row['status']=='ENQUEUED'}
+            self.assertEqual(next_batch,{tickets[1],tickets[4],tickets[5],tickets[6]})
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
+            db.rollback()
+
     def test_pending_manifest_commits_planned_requirements_without_queuing_a_delivery(self):
         from rockingest_engine import climb_work as work,climb_assembly as assembly,climb_requirements as requirements
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
