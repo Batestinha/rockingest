@@ -177,7 +177,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
         from rockingest_engine.db import enqueue
         from test_engine import save_settings
         save_settings(self,{'configuration':{},'revision':1})
-        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(6)]]
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(6)]];foreign=self.fixture()
         with connect() as db:
             db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
             db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
@@ -202,8 +202,8 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 db.execute("INSERT INTO climb_media_assets(asset_id,version_id,sha256,mime_type,width,height,image_blob) VALUES(%s,%s,%s,'image/jpeg',10,10,%s)",
                            (identifier,f['version'],sha if identifier==asset else 'c'*64,'immutable-original'))
             receipt={'outcome':'CLEANED','preparation':{'outcome':'CLEANED','originalSha256':sha}}
-            db.execute("INSERT INTO units(id,version_id,kind,ordinal,input,receipt,completed_at) VALUES(%s,%s,'climb_topo_verify',1,%s,%s,now())",
-                       (proof,f['version'],Jsonb({'assetId':asset}),Jsonb(receipt)))
+            db.execute("INSERT INTO units(id,version_id,kind,input_key,ordinal,input,receipt,completed_at) VALUES(%s,%s,'climb_topo_verify',%s,1,%s,%s,now())",
+                       (proof,f['version'],proof,Jsonb({'assetId':asset}),Jsonb(receipt)))
             def chosen():
                 db.execute("UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=ANY(%s)",(tickets,))
                 work.prioritize_pending(db)
@@ -218,7 +218,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                     if case=='missing_preparation':changed.pop('preparation')
                     if case=='wrong_hash':changed['preparation']['originalSha256']='d'*64
                     db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(changed),proof))
-                    if case=='foreign_version':db.execute('UPDATE units SET version_id=%s WHERE id=%s',(uid(),proof))
+                    if case=='foreign_version':db.execute('UPDATE units SET version_id=%s WHERE id=%s',(foreign['version'],proof))
                     if case=='other_asset':db.execute('UPDATE units SET input=%s WHERE id=%s',(Jsonb({'assetId':other_asset}),proof))
                     if case=='old_verdict':db.execute("UPDATE units SET completed_at=now()-interval '2 hours' WHERE id=%s",(proof,))
                     if case=='optional':db.execute('UPDATE climb_dependencies SET blocking=false WHERE requirement_id=%s',(requirement['id'],))
