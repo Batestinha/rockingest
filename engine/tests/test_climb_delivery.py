@@ -651,6 +651,41 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state,error_code FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone(),
                 {'state':'superseded','error_code':'climb_owner_changed'})
 
+    def test_ready_again_after_supersession_keeps_old_envelopes_and_one_active_attempt(self):
+        f,version,owner,row=self.ready()
+        with connect() as db:
+            candidate=db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()['candidate']
+            rows=assembly.approved_rows(db,f['version'])
+        omissions=row['payload']['records'][0]['fields']['climb']['omissions']
+        originals=[]
+        with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+            for _ in range(2):
+                db.execute("UPDATE climb_outbox SET state='superseded',error_code='climb_evidence_changed' WHERE id=%s",(row['id'],))
+                originals.append(db.execute('SELECT * FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone())
+                assembly.persist_candidate(db,version,copy.deepcopy(candidate),rows,owner)
+                fresh=db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchall()
+                self.assertEqual(len(fresh),1)
+                current=fresh[0]
+                self.assertNotEqual(current['id'],row['id'])
+                self.assertNotEqual(current['payload']['revisionId'],row['payload']['revisionId'])
+                self.assertEqual(current['revision'],1,'Supersession does not advance the owner revision')
+                self.assertEqual(current['payload']['records'],row['payload']['records'])
+                self.assertIsNone(current['receipt'])
+                assembly.persist_candidate(db,version,copy.deepcopy(candidate),rows,owner)
+                self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],len(originals)+1)
+                for original in originals:
+                    self.assertEqual(db.execute('SELECT * FROM climb_outbox WHERE id=%s',(original['id'],)).fetchone(),original)
+                row=current
+        # A replacement still cannot pass with newly stale source evidence.
+        self.add_fact(f,'location_description','Additional independently approved whereabouts evidence')
+        with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+            db.execute("UPDATE climb_outbox SET state='superseded',error_code='climb_evidence_changed' WHERE id=%s",(row['id'],))
+            assembly.persist_candidate(db,version,copy.deepcopy(candidate),rows,owner)
+            self.assertIsNone(db.execute("SELECT 1 FROM climb_outbox WHERE version_id=%s AND state<>'superseded'",(f['version'],)).fetchone())
+            stale=db.execute('SELECT state,candidate FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()
+            self.assertEqual(stale['state'],'pending')
+            self.assertIn('climb_evidence_changed',stale['candidate']['errors'])
+
     def test_a_superseded_revision_commits_even_when_the_source_request_row_is_busy(self):
         # Cabo da Roca 2026-11-15: waiting for the source's shared assembly request row inside the
         # outcome's transaction timed out, rolled the supersession back and left no next attempt.
