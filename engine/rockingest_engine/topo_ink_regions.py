@@ -11,7 +11,7 @@ from PIL import Image
 from psycopg.types.json import Jsonb
 
 from . import blobs, topo_cleanup_recovery as recovery
-from .db import add_unit, audit, enqueue
+from .db import add_unit, audit
 
 POLICY = 'topo-ink-regions-v1'
 KEY = 'topoVerification'
@@ -221,7 +221,6 @@ evidence, so inspect their pixels directly.'''
 
 def commit(db, unit, result):
     from .climb_topo_review import step_key, INK_SCHEMA
-    from .climb_assembly import request
     data = unit['input']; step = data[KEY]
     parent(db, unit)
     if step['stage'] == 'ink_regions':
@@ -266,9 +265,10 @@ def commit(db, unit, result):
                       (planned['parts'],)).fetchone():
         add_unit(db, unit['version_id'], 'climb_topo_verify', keys(step['baseKey'])[1], {
             **plan['input'], KEY: {**plan['input'][KEY], 'stage': 'ink_join', 'planId': str(plan['id'])}})
-    request(db, unit['version_id'],unit_id=unit['id'])
-    enqueue(db, 'advance_source', 'topo-ink-localized:'+str(unit['id']),
-            [str(unit['version_id']), str(unit['id'])])
+    # A work plan or one localized crop cannot change photo readiness. The
+    # ordinary climb hand-off admits its descendants by their shared asset.
+    # Wake consumers when the complete union reaches climb_topos.commit, not
+    # once per crop while their exact photo requirement remains unresolved.
 
 
 def combine(db, unit):

@@ -152,6 +152,45 @@ class InkRegionTests(unittest.TestCase):
             self.assertEqual(retry['input']['previousVerificationId'],str(joined['id']))
             self.assertEqual(climb_topos.prepared(db,f['version'],values),{})
 
+    def test_partial_localizations_keep_consumers_asleep_but_descendants_runnable(self):
+        from rockingest_engine import climb_work as work, climb_requirements as requirements
+        f,unit,values=self.fixture(staged=True)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            job={'id':uid()}
+            db.execute('INSERT INTO climb_work(id,source_id,version_id,subject_id) VALUES(%s,%s,%s,%s)',
+                (job['id'],f['source'],f['version'],f['subject']))
+            requirement=requirements.require(db,f['version'],'test-photo','photo-preparation',
+                {'assetId':unit['input']['assetId']},work_ids=[unit['id']])
+            requirements.attach(db,job['id'],1,[requirement])
+            db.execute('UPDATE climb_work SET completed_generation=1,queued_generation=1 WHERE id=%s',(job['id'],))
+            plan=self.plan(db,unit)
+            def generation():
+                return db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
+            def advances():
+                return db.execute("SELECT count(*) n FROM dbos.workflow_status WHERE name='advance_source'").fetchone()['n']
+            before,queued=generation(),advances()
+            climb_topos.commit(db,plan,self.boxes())
+            self.assertEqual(generation(),before,'A work plan supplies no completed photo proof')
+            self.assertEqual(advances(),queued)
+            ids=db.execute('SELECT receipt FROM units WHERE id=%s',(plan['id'],)).fetchone()['receipt']['parts']
+            parts=[db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone() for identifier in ids]
+            self.assertEqual({str(p['id']) for p in work.eligible_units(db,parts)},set(ids))
+            for part in parts:
+                climb_topos.commit(db,part,self.ink())
+                self.assertEqual(generation(),before,'Partial masks must not reassemble the waiting climb')
+                self.assertEqual(advances(),queued)
+            joined=db.execute('SELECT * FROM units WHERE version_id=%s AND input_key=%s',
+                (f['version'],regions.keys(unit['input_key'])[1])).fetchone()
+            self.assertIsNotNone(joined)
+            self.assertEqual(work.eligible_units(db,[joined]),[joined])
+            climb_topos.commit(db,joined,regions.combine(db,joined))
+            self.assertEqual(generation(),before+1,'The completed native union wakes its consumer')
+            self.assertEqual(advances(),queued+1)
+            pending=db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s',(requirement['id'],)).fetchone()
+            self.assertEqual(pending,{'state':'pending','receipt':None})
+            self.assertEqual(climb_topos.prepared(db,f['version'],values),{},'Cleanup and independent review still remain')
+
     def test_crop_coordinates_are_mapped_to_the_exact_cleanup_frame(self):
         _,unit,_=self.fixture(staged=True)
         with connect() as db:
