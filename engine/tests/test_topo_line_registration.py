@@ -129,12 +129,11 @@ class LineRegistrationTests(unittest.TestCase):
         self.assertNotIn('sourceLineRegistration',data)
         self.assertEqual(data['lineRegistrationPolicy'],registration.POLICY)
         self.assertEqual(data['repairRound'],2)
-        rgb=np.full((200,200,3),128,dtype='uint8')
-        with patch.object(topo_repair,'ink_mask',return_value=np.ones((200,200),dtype='uint8')), \
+        with patch.object(topo_repair,'ink_mask',side_effect=lambda rgb,lines:np.ones(rgb.shape[:2],dtype='uint8')), \
              patch.object(topo_repair,'follow_ink') as follow, \
              patch.object(topo_repair,'_session'), \
-             patch.object(topo_repair,'paint_out',return_value=rgb) as paint, \
-             patch.object(topo_repair,'clear_leftovers',return_value=rgb), \
+             patch.object(topo_repair,'paint_out',side_effect=lambda session,rgb,*args:rgb) as paint, \
+             patch.object(topo_repair,'clear_leftovers',side_effect=lambda session,rgb,fixed,*args:fixed), \
              patch.object(topo_repair,'display_photo',side_effect=lambda data:data):
             result=climb_topos.clean(data,None,lambda:None)
         follow.assert_not_called();paint.assert_called_once()

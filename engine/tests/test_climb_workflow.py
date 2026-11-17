@@ -503,8 +503,10 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             reads=[n for n in nodes(plan) if n.get('Parent Relationship')=='SubPlan'
                    and any(m.get('Relation Name')=='climb_requirements' for m in nodes(n))]
             self.assertTrue(reads,'requirements are read by the eligibility probes')
-            self.assertEqual({n['Actual Loops'] for n in reads},{1},
-                             'each requirement set is built once per statement, not once per queued unit')
+            loops={n['Actual Loops'] for n in reads}
+            self.assertIn(1,loops,'the fixture exercises a current requirement set')
+            self.assertTrue(loops <= {0,1},
+                            'each used requirement set is built once; an unneeded subplan may stay unused')
 
     def test_climb_execution_starts_despite_pending_source_maintenance_and_legacy_backlog(self):
         from rockingest_engine import climb_execution as execution,climb_work as work
