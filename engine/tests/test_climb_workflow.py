@@ -625,6 +625,31 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                     'idempotencyKey':str(row['id']),'payloadSha256':row['payload_sha256']})
             self.assertEqual(proof['payloadSha256'],row['payload_sha256'])
             self.assertEqual(db.execute('SELECT count(*) n FROM units').fetchone()['n'],before)
+        # A rejected envelope remains history when the same evidence is ready
+        # again. Its tied owner revision must not hide the accepted replacement.
+        with connect() as db:
+            db.execute("UPDATE climb_outbox SET state='superseded',error_code='climb_evidence_changed' WHERE id=%s",(row['id'],))
+            work.changed(db,f['version'],climb_id=row['climb_id'])
+            generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
+        with patch.object(assembly,'snapshot',return_value=owner):
+            work.complete(str(job['id']),generation)
+        with connect() as db:
+            replacement=db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchone()
+            self.assertNotEqual(replacement['id'],row['id'])
+            self.assertEqual(replacement['revision'],row['revision'])
+            receipt={'schemaVersion':1,'contract':'rocksuite.climb-receipt.v1','id':uid(),
+                **{key:replacement['payload'][key] for key in ('idempotencyKey','climbId','revisionId','revision','operation')},
+                'payloadSha256':replacement['payload_sha256'],'complete':False,
+                'receivedAt':'2026-11-17T00:00:00Z','through':'1'}
+            assembly.accepted(db,replacement,receipt)
+            work.changed(db,f['version'],climb_id=row['climb_id'])
+            generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
+        with patch.object(assembly,'snapshot',return_value=owner):
+            work.complete(str(job['id']),generation)
+        with connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['state'],'imported')
+            self.assertEqual(db.execute('SELECT state,payload,payload_sha256 FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone(),
+                {'state':'superseded','payload':row['payload'],'payload_sha256':row['payload_sha256']})
 
     def test_source_ticks_and_duplicate_events_cannot_requeue_all_climbs(self):
         from rockingest_engine import climb_work as work, climb_assembly as assembly
