@@ -309,8 +309,12 @@ def enabled(db):
 
 def graph_for(db, row):
     if not row.get('revision_id'): return k.empty_graph()
-    revision=db.execute('SELECT graph_blob FROM interpretation_revisions WHERE id=%s',(row['revision_id'],)).fetchone()
-    return json.loads(blobs.read(revision['graph_blob']))
+    from .preparation_timings import graph_loading
+    with graph_loading() as record_size:
+        revision=db.execute('SELECT graph_blob FROM interpretation_revisions WHERE id=%s',(row['revision_id'],)).fetchone()
+        raw=blobs.read(revision['graph_blob'])
+        record_size(len(raw))
+        return json.loads(raw)
 
 
 def check_status(db, row, graph, packet):
@@ -862,59 +866,65 @@ def activate(db, row):
 
 
 def prepare(db, version):
-    if not evidence.prepare(db,version): return False
+    from .preparation_timings import observe
+    with observe(version['id'],preparation=True) as call:
+        return _prepare(db,version,call)
+
+
+def _prepare(db, version, call):
+    if not call(evidence.prepare,db,version): return False
     from .field_reconciliation_work import refresh as refresh_field_dependencies
-    refresh_field_dependencies(db,version['id'])
-    apply_feedback(db,version['id'])
+    call(refresh_field_dependencies,db,version['id'])
+    call(apply_feedback,db,version['id'])
     from .local_number_identities import refresh as refresh_number_scope
-    refresh_number_scope(db,version['id'])
+    call(refresh_number_scope,db,version['id'])
     from .image_variants import refresh as refresh_image_variants
-    refresh_image_variants(db,version['id'])
+    call(refresh_image_variants,db,version['id'])
     from .resolution_checks import refresh as refresh_resolution_checks
-    refresh_resolution_checks(db,version['id'])
+    call(refresh_resolution_checks,db,version['id'])
     # Retirement is explicit, after the replacement coverage manifest exists.
     # Drained native outputs and old candidates remain available to activate().
-    refresh_contract(db,version['id'])
+    call(refresh_contract,db,version['id'])
     from .source_links import refresh as refresh_source_links
-    refresh_source_links(db,version['id'])
+    call(refresh_source_links,db,version['id'])
     from .spatial_upgrade import refresh as refresh_geography
-    refresh_geography(db,version['id'])
-    refresh_identity_citations(db,version['id'])
-    refresh_identity_support(db,version['id'])
+    call(refresh_geography,db,version['id'])
+    call(refresh_identity_citations,db,version['id'])
+    call(refresh_identity_support,db,version['id'])
     from .feature_context import refresh as refresh_feature_context
-    refresh_feature_context(db,version['id'])
+    call(refresh_feature_context,db,version['id'])
     from .support_scope import refresh as refresh_source_support
-    refresh_source_support(db,version['id'])
+    call(refresh_source_support,db,version['id'])
     from .image_review_support import refresh as refresh_original_image_reviews
-    refresh_original_image_reviews(db,version['id'])
+    call(refresh_original_image_reviews,db,version['id'])
     from .geometry_review import refresh as refresh_geometry_review
-    refresh_geometry_review(db,version['id'])
+    call(refresh_geometry_review,db,version['id'])
     from .interpretation_publish import refresh
-    refresh(db,version['id'])
+    call(refresh,db,version['id'])
     from .identity_comparisons import refresh as compare_identities
-    compare_identities(db,version['id'])
+    call(compare_identities,db,version['id'])
     from .claim_meanings import refresh as review_claim_meanings
-    review_claim_meanings(db,version['id'])
+    call(review_claim_meanings,db,version['id'])
     from .roped_reading import refresh as review_roped_reading
-    review_roped_reading(db,version['id'])
+    call(review_roped_reading,db,version['id'])
     from .observation_scope import refresh as refresh_observation_scope
-    refresh_observation_scope(db,version['id'])
+    call(refresh_observation_scope,db,version['id'])
     from .review_batches import refresh as refresh_review_batches
-    refresh_review_batches(db,version['id'])
+    call(refresh_review_batches,db,version['id'])
     from .interpretation_budget import recover as recover_budget
-    recover_budget(db,version['id'])
+    call(recover_budget,db,version['id'])
     # After its one retained recovery, nothing may remain blocked: ingestion
     # never waits for manual input (completion_policy.settle_blocked).
     from .completion_policy import block_orphaned, settle_blocked
-    block_orphaned(db,version['id'])
-    settle_blocked(db,version['id'])
+    call(block_orphaned,db,version['id'])
+    call(settle_blocked,db,version['id'])
     db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
         WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL''',
         (Jsonb({'replacedByRecipe':k.RECIPE,'meaning':'Work replaced by source interpretation manifest; not accepted coverage.'}),version['id'],list(LEGACY)))
     # Keep fresh work available even while older units need repairs. Two
     # first-pass chains per source may be admitted; recovery has its own
     # measured allocation and cannot block the rest of a source's inventory.
-    admit_fresh(db,version['id'])
+    call(admit_fresh,db,version['id'])
     # Hold unapproved legacy projections during requalification. They remain
     # reusable input, with their exact values and receipts intact.
     from .interpretation_publish import protected_sql
