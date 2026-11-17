@@ -263,7 +263,10 @@ class CleanPhotoReuseTests(unittest.TestCase):
                     self.assertIsNotNone(self.recovered(db, fixtures[4]))
                 with connect() as db:
                     db.execute('UPDATE units SET workflow_id=NULL WHERE id=%s', (fixtures[0]['plan'],))
-                    self.assertEqual(reuse.sweep(db, clock=lambda: 1122), 1)
+                    # The bounded cursor first visits the newly queued reuse
+                    # job at the tail; its marker keeps it ineligible.
+                    self.assertEqual(reuse.sweep(db, clock=lambda: 1122), 0)
+                    self.assertEqual(reuse.sweep(db, clock=lambda: 1183), 1)
                     self.assertIsNotNone(self.recovered(db, fixtures[0]))
         finally:
             with connect() as db:
