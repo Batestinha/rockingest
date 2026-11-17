@@ -81,6 +81,10 @@ def plan(db, version_id, values):
         asset = db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s', (asset_id,)).fetchone()
         retained = reusable(db,version_id,asset_id)
         root = retained_root or key(asset_id, group['lines'])
+        if retained:
+            from .topo_clean_reuse import recover as reuse_clean_pixels
+            if reuse_clean_pixels(db, version_id, root):
+                continue
         if not retained_root:
             add_unit(db, version_id, 'climb_topo_cleanup', root, {
                 'assetId': asset_id, 'originalSha256': asset['sha256'], 'imageBlob': asset['image_blob'],
