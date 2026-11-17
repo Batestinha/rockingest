@@ -1,0 +1,379 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "accessRules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "maxItems": 64
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceDate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CLOSURE",
+              "CAPACITY_LIMIT",
+              "PERMISSION",
+              "SITE_PRACTICE"
+            ]
+          },
+          "mandatory": {
+            "type": "boolean"
+          },
+          "recurrence": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "pattern": "^\\d{2}-\\d{2}$"
+              },
+              "end": {
+                "type": "string",
+                "pattern": "^\\d{2}-\\d{2}$"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          },
+          "validFrom": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "format": "date"
+          },
+          "validUntil": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "format": "date"
+          },
+          "capacity": {
+            "type": "object",
+            "properties": {
+              "maximum": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "CLIMBERS_PER_SECTOR",
+                  "CLIMBERS_PER_PLACE",
+                  "PEOPLE_PER_GROUP",
+                  "VEHICLES"
+                ]
+              }
+            },
+            "required": [
+              "maximum",
+              "unit"
+            ],
+            "additionalProperties": false
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "text",
+          "id",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "capacity"
+              ]
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "const": "CAPACITY_LIMIT"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "maxItems": 64
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "maxItems": 64
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceDate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "FIRST_ASCENT",
+              "OPENED",
+              "EQUIPPED",
+              "FIRST_FREE_ASCENT",
+              "REBOLTED",
+              "DEVELOPMENT"
+            ]
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "maxItems": 32
+          },
+          "dateText": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "format": "date"
+          },
+          "until": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "format": "date"
+          },
+          "material": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "belayId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "text",
+          "id",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 64
+    },
+    "equipment": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "maxItems": 64
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceDate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "component": {
+            "type": "string",
+            "enum": [
+              "BOLTS",
+              "BELAY",
+              "ANCHOR",
+              "OTHER"
+            ]
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "GOOD",
+              "WORN",
+              "CORRODED",
+              "MISSING",
+              "UNSAFE",
+              "UNKNOWN"
+            ]
+          },
+          "material": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "belayId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "text",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 64
+    },
+    "descents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "maxItems": 64
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceDate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "DOWNCLIMB",
+              "WALK",
+              "RAPPEL",
+              "LOWER_OFF"
+            ]
+          },
+          "lengthMetres": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "text",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 64
+    }
+  },
+  "required": [
+    "schemaVersion"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/record_information.schema.json"
+}

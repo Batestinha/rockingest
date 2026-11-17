@@ -1201,6 +1201,8 @@ actionable findings. Do not require every original in one call or treat bounded 
             payload['nativeReviewScope']=boundary(data)
         from .claim_meanings import GUIDANCE
         instruction+='\n'+GUIDANCE+'\n'+GEOMETRY_ACCEPTANCE
+        from .climbing_information import GUIDANCE as INFORMATION_GUIDANCE
+        instruction+='\n'+INFORMATION_GUIDANCE
         from .geometry_review import POLICY as GEOMETRY_REVIEW_POLICY, GUIDANCE as GEOMETRY_REVIEW_GUIDANCE
         if packet.get('geometryReviewPolicy')==GEOMETRY_REVIEW_POLICY:
             instruction+='\n'+GEOMETRY_REVIEW_GUIDANCE

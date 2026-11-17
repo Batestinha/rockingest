@@ -2,8 +2,7 @@ import {ClimbingKindSchema,DevelopmentStageSchema,RecordFieldsSchema,PolygonSche
 import {SourceSpatialObservationV1Schema} from '@batestinha/rockexplorer/climbing/spatial-observations';
 import type {SourceProjectionFact} from './raw-facts.js';
 import {CharacteristicMutationValueSchema} from '@batestinha/rockexplorer/climbing/characteristics';
-import {assertClimbingCharacteristics,canonicalSourceKind} from '@batestinha/rockexplorer/climbing/characteristic-registry';
-import {SourceCharacteristicClaimSchema} from '@batestinha/rockexplorer/climbing/source-claims';
+import {assertClimbingCharacteristics,canonicalSourceKind,climbingCharacteristicAppliesTo} from '@batestinha/rockexplorer/climbing/characteristic-registry';
 import {qualityFromPrinted,rockTypeFromPrinted} from '@batestinha/rockexplorer/climbing/source-characteristics';
 import {gradeRange} from '@batestinha/rockexplorer/climbing/grade-normalize';
 import {sourceSubjectPlace,type SourceSubjectFact} from '@batestinha/rockexplorer/source-subject';
@@ -11,6 +10,8 @@ import {z} from 'zod';
 import {RopedClimbSchema,CliffDetailsSchema,isClimb,isRopedClimb,emptyRopedClimb,emptyRouteStructure} from '@batestinha/rockexplorer/climbing/roped-model';
 import {canonicalValue,type Contribution} from '@batestinha/rockexplorer/climbing/record-state';
 import {unsupportedSourceGuess} from './source-integrity.js';
+import {bindSourceObservation,sourceRecordInformation} from './source-information.js';
+import {narrativeCharacteristic,mergeCharacteristic,sourceCharacteristic,type ResolveRelatedProblem} from './source-characteristics.js';
 
 export type CurrentSourceFact={sequence:number;receivedAt:string;fact:SourceProjectionFact};
 export const sourceRecordKind=(value:string):ClimbingKind=>ClimbingKindSchema.parse(canonicalSourceKind(value));
@@ -54,6 +55,7 @@ export function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
  * Media associations are attached by the climb assembler; editor corrections remain with the owner. */
 export function sourceRecordContribution(input:{key:string;sourceId:string;subjectId:string;kind:ClimbingKind;parentId:string|null;
   rows:readonly CurrentSourceFact[];established:boolean;generated?:boolean;
+  resolveRelatedProblem?:ResolveRelatedProblem;
   display?:Pick<RecordFields['spatial'],'point'|'footprint'>&{sketch?:boolean|undefined}}):Contribution{
   const rows=[...input.rows].sort((a,b)=>a.sequence-b.sequence),active=rows.filter(r=>r.fact.operation==='upsert'&&!unsupportedSourceGuess(r));
   const scalar=sourceScalarFacts(rows),resolved=sourceSubjectPlace(scalar);
@@ -119,8 +121,9 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
       if(length){const metres=Number(length[1]!.replace(',','.'))*(/ft|feet/iu.test(length[2]!)?.3048:1);if(metres>0&&metres<=100000)fields.roped.lengthMetres=metres;}
       const bolts=literal('bolts');if(/^\d{1,4}$/u.test(bolts))fields.roped.boltCount=Number(bolts);
       fields.roped.gearNotes=[literal('gear'),literal('protection')].filter(Boolean).join('\n').slice(0,10000);
-      // A table's Opened by / Opened columns name who opened the route and when; an explicit first ascent statement wins.
-      fields.roped.firstAscent=(literal('first_ascent')||[literal('opened_by'),literal('opened_at')].filter(Boolean).join(', ')).slice(0,2000);
+      // Opening or equipping is not evidence of a first ascent. Their source
+      // statements are retained separately in structured history below.
+      fields.roped.firstAscent=literal('first_ascent').slice(0,2000);
       fields.roped.aidGrade=literal('aid_grade').slice(0,100)||null;
       fields.roped.seriousness=literal('seriousness').slice(0,2000)||null;
       const obligatory=literal('obligatory_grade');if(obligatory)fields.roped.obligatoryGrade={system:literal('grade_system')||'UNSPECIFIED',value:obligatory.slice(0,100)};
@@ -135,20 +138,24 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   }
   if(fields.kind==='CLIFF'){const stated=active.filter(r=>r.fact.field==='cliff_details').at(-1);
     if(stated)fields.cliff=CliffDetailsSchema.parse(stated.fact.value);}
+  const information=sourceRecordInformation(fields.kind,active,input.sourceId);
+  if(information)fields.information=information;
   const characteristics=new Map<string,RecordFields['characteristics'][number]>();
-  // A climb's printed Quality and Rock type cells are its rating and its rock (B6, 2026-11-12). Only the
-  // printed value is read: words are not a rating, and a rock type is matched to the shared taxonomy
-  // only by an exact name. An explicit characteristic claim or a reviewed edit of the same key wins.
-  if(isClimb(fields.kind)){
-    const printed=(field:string)=>{const value=scalar.filter(f=>f.operation==='upsert'&&f.field===field).at(-1)?.value;return typeof value==='string'?value:'';};
-    const quality=qualityFromPrinted(printed('quality')),rock=rockTypeFromPrinted(printed('rock_type'));
-    if(quality)characteristics.set('QUALITY',{key:'QUALITY',valueSchemaVersion:1,value:quality});
-    if(rock)characteristics.set('ROCK_TYPE',{key:'ROCK_TYPE',valueSchemaVersion:1,value:rock});
-  }
-  for(const {fact} of active){
+  // Rock type can describe a physical rock or group; quality remains a climb
+  // rating. Only exact printed taxonomy names and explicit ratings are parsed.
+  // A typed characteristic or reviewed edit of the same key wins.
+  const printed=(field:string)=>{const value=scalar.filter(f=>f.operation==='upsert'&&f.field===field).at(-1)?.value;return typeof value==='string'?value:'';};
+  const quality=climbingCharacteristicAppliesTo('QUALITY',fields.kind)?qualityFromPrinted(printed('quality')):undefined;
+  const rock=climbingCharacteristicAppliesTo('ROCK_TYPE',fields.kind)?rockTypeFromPrinted(printed('rock_type')):undefined;
+  if(quality)characteristics.set('QUALITY',{key:'QUALITY',valueSchemaVersion:1,value:quality});
+  if(rock)characteristics.set('ROCK_TYPE',{key:'ROCK_TYPE',valueSchemaVersion:1,value:rock});
+  for(const row of active){
+    const {fact}=row;
+    const narrative=narrativeCharacteristic(row,input.sourceId,input.resolveRelatedProblem);
+    if(narrative)characteristics.set(narrative.key,mergeCharacteristic(characteristics.get(narrative.key),narrative));
     if(fact.field==='characteristic'){
-      const {schemaVersion:_version,evidence:_evidence,...claim}=SourceCharacteristicClaimSchema.parse(fact.value);
-      characteristics.set(claim.key,claim);
+      const canonical=sourceCharacteristic(fact.value,row,input.sourceId,input.resolveRelatedProblem);
+      characteristics.set(canonical.key,mergeCharacteristic(characteristics.get(canonical.key),canonical));
     }else if(fact.field==='source_name_note'){
       // A note printed after a problem's name ("CS", "(trav)") that names a characteristic becomes that characteristic;
       // notes of no characteristic ("Desc.", unknown) stay evidence only. User decision 2026-11-10.
@@ -158,10 +165,12 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
     }else if(fact.field.startsWith('characteristic:')){
       // The old reviewed-development envelope retained the editor row. It is a
       // compatibility transport for the same shared value, not a second rule.
-      const row=fact.value as Record<string,unknown>;
-      const claim=CharacteristicMutationValueSchema.parse({key:row.key,valueSchemaVersion:row.valueSchemaVersion,value:row.payload});
+      const stored=fact.value as Record<string,unknown>;
+      const claim=CharacteristicMutationValueSchema.parse({key:stored.key,valueSchemaVersion:stored.valueSchemaVersion,value:stored.payload});
       if(fact.field!=='characteristic:'+claim.key)throw Error('Reviewed characteristic identity mismatch');
-      characteristics.set(claim.key,claim);
+      const bound='observations' in claim.value?CharacteristicMutationValueSchema.parse({...claim,
+        value:{observations:claim.value.observations.map(value=>bindSourceObservation(value,row,input.sourceId))}}):claim;
+      characteristics.set(bound.key,mergeCharacteristic(characteristics.get(bound.key),bound));
     }
   }
   fields.characteristics=[...characteristics.values()].sort((a,b)=>a.key.localeCompare(b.key));

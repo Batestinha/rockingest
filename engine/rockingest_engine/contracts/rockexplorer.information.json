@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "contract": "rockexplorer.information.v1",
+  "appliesTo": {
+    "accessRules": [
+      "REGION",
+      "AREA",
+      "SECTOR",
+      "BOULDER",
+      "CLIFF",
+      "PROBLEM",
+      "ROUTE",
+      "PITCH",
+      "PARKING",
+      "APPROACH",
+      "PATH_SEGMENT",
+      "CLIMBING_FACILITY"
+    ],
+    "history": [
+      "PROBLEM",
+      "ROUTE",
+      "PITCH"
+    ],
+    "equipment": [
+      "ROUTE",
+      "PITCH"
+    ],
+    "descents": [
+      "BOULDER",
+      "CLIFF",
+      "PROBLEM",
+      "ROUTE",
+      "PITCH"
+    ]
+  },
+  "rules": [
+    {
+      "schema": "characteristic",
+      "when": {
+        "key": "DRYING_TIME"
+      },
+      "path": "value.observations[]",
+      "operation": "ordered",
+      "lower": "minimumHours",
+      "upper": "maximumHours"
+    },
+    {
+      "schema": "record_information",
+      "path": "accessRules",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "history",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "equipment",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "descents",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "accessRules[]",
+      "operation": "ordered",
+      "lower": "validFrom",
+      "upper": "validUntil"
+    },
+    {
+      "schema": "record_information",
+      "path": "history[]",
+      "operation": "ordered",
+      "lower": "from",
+      "upper": "until"
+    },
+    {
+      "schema": "record_information",
+      "path": "accessRules[].validFrom",
+      "operation": "calendarDate"
+    },
+    {
+      "schema": "record_information",
+      "path": "accessRules[].validUntil",
+      "operation": "calendarDate"
+    },
+    {
+      "schema": "record_information",
+      "path": "history[].from",
+      "operation": "calendarDate"
+    },
+    {
+      "schema": "record_information",
+      "path": "history[].until",
+      "operation": "calendarDate"
+    },
+    {
+      "schema": "record_information",
+      "path": "accessRules[].recurrence.start",
+      "operation": "monthDay"
+    },
+    {
+      "schema": "record_information",
+      "path": "accessRules[].recurrence.end",
+      "operation": "monthDay"
+    }
+  ],
+  "references": {
+    "canonicalRelatedClimb": {
+      "field": "relatedClimbId",
+      "kinds": [
+        "PROBLEM"
+      ],
+      "samePhysicalRock": true,
+      "notSelf": true
+    },
+    "sourceRelatedClimb": {
+      "field": "relatedSourceSubjectId",
+      "sameSource": true,
+      "resolveBeforeDelivery": true,
+      "unresolved": "RETAIN_NARRATIVE"
+    },
+    "belay": {
+      "field": "belayId",
+      "owner": "ROUTE_OR_PITCH_OWNING_ROUTE"
+    }
+  },
+  "unknowns": "OMIT_OPTIONAL_VALUES",
+  "propagation": "DIRECT_ONLY",
+  "conflicts": "PRESERVE_SEPARATE_OBSERVATIONS"
+}

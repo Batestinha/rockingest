@@ -13,8 +13,8 @@ from collections import defaultdict
 import jsonschema
 
 from .db import digest, stable_id
-from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder
-from . import spatial
+from .semantics import obj, STRING, KINDS, FIELDS, normalize, placeholder, placeholder_grade
+from . import spatial, climbing_information
 from .climbing_core import valid_container_parent
 
 RECIPE = 'source-understanding-v3'
@@ -431,7 +431,20 @@ def validate(graph, bundle):
             issues.append(finding(key,'evidence','context_only_attribute','Read-only context does not add extraction targets.',claim['evidence']))
         if claim['field']=='grade' and subject and subject['kind'] not in ('problem','route','pitch'):
             issues.append(finding(key,'field','grade_on_container','A climb grade belongs to a climb.',claim['evidence']))
-        if claim['field']=='grade' and claim['value'] and placeholder(claim['value']):
+        information_field = outgoing.removeprefix('source_') if claim['field']=='source_attribute' else claim['field']
+        if subject and not climbing_information.applies(subject['kind'], information_field):
+            issues.append(finding(key,'field','information_on_wrong_subject',
+                'This field does not apply to this subject in the shared climbing model. '
+                'Retain the source statement on the actual subject it describes; never inherit collective information onto every climb.',claim['evidence']))
+        if claim['field'] in climbing_information.REFERENCE_FIELDS and claim['targetId'] is not None:
+            related = index['entities'].get(claim['targetId'])
+            if (claim['uncertain'] or not subject or not related or subject['kind'] != 'problem'
+                    or related['kind'] != 'problem' or related['id'] == subject['id']
+                    or not subject['parentId'] or related['parentId'] != subject['parentId']):
+                issues.append(finding(key,'targetId','unsupported_problem_reference',
+                    'Only an unambiguous, distinct problem on the same boulder may be linked. '
+                    'Keep an unresolved or uncertain reference as narrative with targetId null.',claim['evidence']))
+        if claim['field']=='grade' and claim['value'] and placeholder_grade(claim['value']):
             issues.append(finding(key,'value','placeholder_grade','Preserve an unreadable grade as uncertainty, not a grade.',claim['evidence']))
         if pitch_cells := pitch_grade_cells(claim, subject, anchors):
             issues.append(finding(key,'field','pitch_grade_sequence_on_route',

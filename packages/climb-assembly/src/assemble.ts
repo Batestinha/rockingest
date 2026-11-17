@@ -201,7 +201,12 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       const recordKind=kinds.get(subject)!,id=canonical(subject),rows=groups.get(subject)!;
       const parentSubject=subject===subjectId?rock:recordKind==='SECTOR'?area:recordKind==='AREA'?region:recordKind==='REGION'?null:sector;
       const claim=sourceRecordContribution({key:'rocksuite:'+input.sourceId+':'+id,sourceId:input.sourceId,subjectId:subject,
-        kind:recordKind,parentId:parentSubject?canonical(parentSubject):null,rows,established:true});
+        kind:recordKind,parentId:parentSubject?canonical(parentSubject):null,rows,established:true,
+        resolveRelatedProblem:reference=>{
+          const target=accepted.get(canonical(subjectFor(reference)))?.record;
+          if(recordKind!=='PROBLEM'||!parentSubject||!target||target.id===id||target.kind!=='PROBLEM'||target.stage==='ARCHIVED')return undefined;
+          return (target.climb?.rockId??target.parentId)===canonical(parentSubject)?target.id:undefined;
+        }});
       const fields=claim.fields;
       const identitySubjects=[...new Set(rows.filter(r=>!placeEvidence.has(r.fact.revisionId)&&!accessRows.has(r.fact.revisionId))
         .map(r=>r.fact.sourceSubjectId))];

@@ -527,6 +527,11 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             value={'disciplines':[item['value']]};field='climbing_discipline'
         elif item['uncertain']:
             value={'type':'source_alternatives','value':value,'alternatives':item['alternatives'],'explanation':item['note']}
+        else:
+            from .climbing_information import related_value
+            reference = related_value(item,entities)
+            if reference is not None:
+                value = reference
         if field=='source_attribute': field='source_'+re.sub(r'[^\w]+','_',semantics.identity(item['sourceField'])).strip('_')
         emit(target,entities[item['subjectId']],field,value,item['evidence'],feature=index['features'].get(item['featureId']),
              uncertain=item['uncertain'],note=item['note'],existing_observation=item.get('existingObservationId'))

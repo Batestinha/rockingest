@@ -1,6 +1,6 @@
 {
   "contract": "rockexplorer.characteristics.v1",
-  "version": 2,
+  "version": 3,
   "definitions": {
     "LANDING": {
       "key": "LANDING",
@@ -195,6 +195,10 @@
         1
       ],
       "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF",
         "PROBLEM",
         "ROUTE",
         "PITCH"
@@ -204,6 +208,251 @@
       "presentation": {
         "label": "Rock type",
         "description": "The rock the climb is on, in its source's or author's words and the shared rock types they name."
+      }
+    },
+    "DRYING_TIME": {
+      "key": "DRYING_TIME",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Drying time",
+        "description": "Source drying estimates, with their conditions and ranges."
+      }
+    },
+    "WET_SENSITIVE": {
+      "key": "WET_SENSITIVE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Wet sensitivity",
+        "description": "Susceptibility of the rock to damage when wet."
+      }
+    },
+    "WALL_ANGLE": {
+      "key": "WALL_ANGLE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF",
+        "PROBLEM",
+        "ROUTE",
+        "PITCH"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Wall angle",
+        "description": "Stated slab, vertical, overhanging or roof climbing."
+      }
+    },
+    "HOLD_TYPES": {
+      "key": "HOLD_TYPES",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF",
+        "PROBLEM",
+        "ROUTE",
+        "PITCH"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Hold types",
+        "description": "The holds described by the source or observer."
+      }
+    },
+    "MOVEMENT_STYLE": {
+      "key": "MOVEMENT_STYLE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF",
+        "PROBLEM",
+        "ROUTE",
+        "PITCH"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Movement style",
+        "description": "The movements and climbing style described by the source or observer."
+      }
+    },
+    "MORPHO": {
+      "key": "MORPHO",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM",
+        "ROUTE",
+        "PITCH"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Morpho",
+        "description": "Stated dependence on reach or body proportions; no inferred height threshold."
+      }
+    },
+    "ROCK_STABILITY": {
+      "key": "ROCK_STABILITY",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF",
+        "PROBLEM",
+        "ROUTE",
+        "PITCH"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Rock stability",
+        "description": "Qualified observations of solid, loose, fragile or friable rock."
+      }
+    },
+    "SEA_EXPOSURE": {
+      "key": "SEA_EXPOSURE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF",
+        "PROBLEM",
+        "ROUTE",
+        "PITCH",
+        "PARKING",
+        "APPROACH",
+        "PATH_SEGMENT"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Sea exposure",
+        "description": "Wave, swell and spray exposure, separate from tide dependency."
+      }
+    },
+    "SUN_EXPOSURE": {
+      "key": "SUN_EXPOSURE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Sun exposure",
+        "description": "Sun and shade with the source time and seasonal qualifications."
+      }
+    },
+    "WIND_EXPOSURE": {
+      "key": "WIND_EXPOSURE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Wind exposure",
+        "description": "Exposure or shelter, including stated wind direction."
+      }
+    },
+    "SEASONAL_SUITABILITY": {
+      "key": "SEASONAL_SUITABILITY",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "AREA",
+        "SECTOR",
+        "BOULDER",
+        "CLIFF"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Seasonal suitability",
+        "description": "Source recommendations for the time of year and conditions."
+      }
+    },
+    "START_POSITION": {
+      "key": "START_POSITION",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Start",
+        "description": "Starting position, holds and related problems."
+      }
+    },
+    "FINISH_RULE": {
+      "key": "FINISH_RULE",
+      "valueSchemaVersions": [
+        1
+      ],
+      "appliesTo": [
+        "PROBLEM"
+      ],
+      "propagation": "DIRECT_ONLY",
+      "valueMode": "AUTHORED",
+      "presentation": {
+        "label": "Finish",
+        "description": "Finish instructions and related problems."
       }
     }
   },

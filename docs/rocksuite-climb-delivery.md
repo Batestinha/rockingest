@@ -801,11 +801,34 @@ fallback that bypasses the new contract after cutover.
 
 ## Versioned implementation
 
-The shared package is `@batestinha/rockexplorer` 1.28.0 (installed under the
+The shared package is `@batestinha/rockexplorer` 1.32.0 (installed under the
 existing `@topomare/rockexplorer` alias by the two applications). Rockingest's
 `packages/climb-assembly` uses the same immutable artifact. The shared schema,
 record reducer and graph validator are the rules; Rockingest owns the code that
 interprets and assembles its observations into those records.
+
+Qualified climbing information uses the owner's observation-valued
+characteristics and optional `record_information` claim. Native interpretation
+keeps the full source statement as text; reviewed typed claims can additionally
+supply the owner's structured values. The producer consumes the generated
+`rockexplorer.information.json` rules and parity fixtures alongside the JSON
+schemas, so Python and the assembled delivery enforce the same applicability,
+dates, range ordering and entry identities.
+
+Assembly retains distinct observations, their qualifications and revision
+evidence. It never substitutes ingestion time for an unknown observation date,
+copies collective sector conditions onto every climb, converts opening/equipping
+into a first ascent, or infers LANDING stars or a separate project status.
+Start/finish source references use `relatedSourceSubjectId`; only an already
+accepted, distinct problem on the same boulder supplies a canonical
+`relatedClimbId`. Unresolved references keep their narrative. History and access
+entry IDs are namespaced by stable source observations, so retries do not create
+new entries and separate source statements do not overwrite one another.
+
+The owner and consumers must accept the same tested immutable shared package
+before these additions are enabled in the producer. Existing approvals and
+source evidence remain authoritative; a schema upgrade does not manufacture
+new approval or mark pending work complete.
 
 - `engine/rockingest_engine/climb_assembly.py` and `packages/climb-assembly`
   assemble one climb, resolve permanent aliases, check current dependencies and

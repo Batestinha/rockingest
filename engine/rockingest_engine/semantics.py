@@ -14,6 +14,7 @@ import unicodedata
 import jsonschema
 
 from .db import canonical, digest, stable_id
+from . import climbing_information
 
 RECIPE = 'source-relationships-v5'
 REVIEW_RECIPE = 'physical-source-meaning-v1'
@@ -25,6 +26,7 @@ FIELDS = ['grade_system', 'discipline', 'length', 'gear', 'obligatory_grade', 'a
           'bolts', 'access', 'protection', 'first_ascent', 'hazard', 'history', 'status',
           'opened_by', 'opened_at', 'rock_type', 'quality', 'source_attribute',
           'map_position', 'topo_line', 'visual_description', 'location_description']
+FIELDS += [field for field in climbing_information.native_fields() if field not in FIELDS]
 
 
 def obj(properties):
@@ -78,8 +80,8 @@ to French or Font. Never infer a grade system from a country's location. British
 adjectival seriousness and technical grades retain their original context.
 Extract pitch_order and pitch_count only when explicitly stated, never from the
 order of entries or a number in a pitch name. Missing pitches stay missing.
-Belays, descent and rappel instructions retain their complete text in description;
-never represent a rappel as an ordinary walking approach.
+Belays retain their complete source text. Descent and rappel instructions use
+their own qualified fields; never represent a rappel as a walking approach.
 Use parentRef for the actual area/sector/boulder/route containing an entity. Preserve
 all such headings, including continued headings and parents with no other attributes.
 Do not flatten problems into sibling boulders, or treat every heading as a sector.
@@ -108,15 +110,16 @@ Wall, is the SAME labelled rock across pages. Two separately numbered climbs sha
 name are DISTINCT entries. Different named entries with a duplicated printed number
 are ALSO distinct; preserve that source numbering instead of inventing new numbers.
 A physical boulder and a climb sharing its name are distinct.
-Do not turn ?, ??, xxxx, xxx, filler text or Proj. into names/grades. Retain numbered
-unnamed climbs; Proj. is a status. Do not invent names. Do not create subjects named
+Do not turn ?, ??, xxxx, xxx or filler text into names/grades. Retain numbered
+unnamed climbs; a printed Proj. is the existing project grade marker, never a
+guessed ascent status. Do not invent names. Do not create subjects named
 it, route, wall, some landings, etc. Resolve pronouns from context or omit the unsupported
 attribution. A field must mean what its label says: ascent duration or climbing style
 is not first_ascent. Table columns Opened and Opened by become opened_at and opened_by;
 only explicitly attributed FA information is first_ascent. Do not imply that a project
 opener completed a first ascent. Quality ratings and rock type retain their own fields.
 For a printed attribute without an exact canonical field, use field=source_attribute
-and sourceField=its EXACT printed heading. Keep WALKING TIME, DRYING TIME, STYLE,
+and sourceField=its EXACT printed heading. Keep WALKING TIME, ambiguous STYLE,
 LANDING and source counts under their own headings, not description or height.
 For canonical fields sourceField is empty. A source_attribute quote must contain
 both its heading and value. Multiple distinct values of a field are allowed; never
@@ -191,6 +194,7 @@ mandatory and quote describes the visible evidence, not an invented quotation.
 All other values must still occur verbatim in their quote. Do not describe decorative
 photos or invent meaning for ambiguous markings. Record genuine ambiguity explicitly.
 '''
+SOURCE_RULES += '\n'+climbing_information.GUIDANCE
 RULES = SOURCE_RULES + VISUAL_RULES
 TEXT_RULES = SOURCE_RULES + '''
 This is written-entry work from a captured webpage. The original FULL PAGE and
@@ -230,6 +234,11 @@ def identity(text):
 
 def placeholder(text):
     return bool(re.fullmatch(r'(?:[?xX.\s-]+|proj(?:ect|eto)?\.?|unknown|unnamed)', text.strip(), re.I))
+
+
+def placeholder_grade(text):
+    from .project_grades import is_project_marker
+    return placeholder(text) and not is_project_marker(text)
 
 
 def citation(page, quote, region=None):
@@ -383,9 +392,11 @@ def compile_graph(raw, page, unit_id, context=(), *, overview=False):
                     raise ValueError(f'extraction_field_not_in_quote; entity ref={ref!r}, sourceField={label!r}')
                 field = 'source_' + re.sub(r'[^\w]+', '_', identity(label)).strip('_')
                 cite['locator']['sourceField'] = label
+            if not climbing_information.applies(entity['kind'], field.removeprefix('source_')):
+                raise ValueError('extraction_information_on_wrong_subject')
             if field == 'grade' and entity['kind'] not in ('problem', 'route', 'pitch'):
                 raise ValueError('extraction_grade_on_container')
-            if field == 'grade' and placeholder(value):
+            if field == 'grade' and placeholder_grade(value):
                 raise ValueError('extraction_placeholder_grade')
             # Bind the interpretation and the complete chain of source headings
             # into the approved evidence hash, not just a mutable UI relation.
