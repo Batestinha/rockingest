@@ -43,7 +43,7 @@ def bound_cleanup(db, unit):
 
 def input_for(unit, cleaned, root):
     data = {k: copy.deepcopy(v) for k, v in unit['input'].items()
-            if k not in ('result', 'cleanupId', 'images', 'topoVerification')}
+            if k not in ('result', 'cleanupId', 'images', 'topoVerification', 'reusePreparationId')}
     data.update(cleanupRootKey=root, lineRegistrationPolicy=POLICY,
                 sourceLineRegistration={
                     'policy': POLICY, 'cleanupId': str(cleaned['id']),

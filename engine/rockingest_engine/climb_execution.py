@@ -73,9 +73,10 @@ def stages():
     from .topo_cleanup_recovery import sweep
     from .topo_pixel_cleanup import sweep as recover_pixels
     from .topo_mask_recovery import sweep as recover_masks
+    from .topo_clean_reuse import sweep as reuse_clean_pixels
     from .climb_inventory_coverage import maintain as inventory_coverage
     return [('completion',maintain),('inventory_coverage',inventory_coverage),('preparation',preparation),('native_admission',schedule),('deliveries',resume_deliveries),
-            ('topo_escalations',sweep),('topo_pixels',recover_pixels),('topo_masks',recover_masks)]
+            ('topo_escalations',sweep),('topo_pixels',recover_pixels),('topo_masks',recover_masks),('topo_clean_reuse',reuse_clean_pixels)]
 
 
 @DBOS.step(name='maintain_climbs_once',retries_allowed=True,interval_seconds=10,max_attempts=100000,backoff_rate=1)

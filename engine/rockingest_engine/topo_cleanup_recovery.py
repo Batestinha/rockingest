@@ -74,11 +74,12 @@ def spent(data, verdict):
 def verification_keys(root):
     from .topo_line_registration import key as registration_key
     from .topo_pixel_cleanup import key as repaint_key
+    from .topo_clean_reuse import key as clean_reuse_key
     return [root, repair_key(root, 'review'), *[repair_key(root, n) for n in range(1, MAX_ROUNDS + ESCALATION_ROUNDS + 1)],
             *[wire_digest([root, RECIPE, n]) for n in ('review', *range(1, MAX_ROUNDS + ESCALATION_ROUNDS + 1))],
             *[repaint_key(root, n) for n in range(MAX_ROUNDS + ESCALATION_ROUNDS + 1)],
             *[mask_key(root, n, recipe) for recipe in MASK_RECIPES for n in range(1, MAX_ROUNDS + 1)], registration_key(root),
-            *[escalation_key(root, n) for n in range(MAX_ROUNDS + 1)]]
+            *[escalation_key(root, n) for n in range(MAX_ROUNDS + 1)], clean_reuse_key(root)]
 
 
 def mask_key(root, number, recipe=MASK_RECIPE):
@@ -193,6 +194,7 @@ def recover_mask(db, version_id, root):
                  if k not in ('result', 'cleanupId', 'images', 'topoVerification', 'sourceLineRegistration')}
     next_data.update(cleanupRootKey=root, repairMaskRecipe=MASK_RECIPE,
                      repairReason='mask_margin_recipe_changed', previousVerificationId=str(row['id']))
+    next_data.pop('reusePreparationId', None)
     add_unit(db, version_id, 'climb_topo_cleanup', key, next_data)
 
 
@@ -228,6 +230,9 @@ def queue(db, unit, result):
                      'repairRound': number + 1, 'repairRegions': accumulated, 'repairRegionLimit': limit,
                      'repairReason': 'line_tracing_recipe_changed' if retrace else 'remaining_ink',
                      'previousVerificationId': str(unit['id'])})
+    # A review can reject shared pixels. A corrective paint pass must then
+    # process its actual mask instead of reusing the rejected image again.
+    next_data.pop('reusePreparationId', None)
     add_unit(db, unit['version_id'], 'climb_topo_cleanup', repair_key(root, number + 1), next_data)
     return 'queued'
 
